@@ -8,8 +8,12 @@ import { copyMessage } from "./ChatText";
 import { createMarkdownRenderer, Markdown } from "./Markdown";
 import { Sheet } from "./Surface";
 
-type Target = { sequence: number; ref: NonNullable<Message["bodyRef"]>; author?: string };
-export const OpenReply = createContext<(target: Target) => void>(() => {});
+type Target = { sequence: number; ref: NonNullable<Message["bodyRef"]>; author?: string; stepId?: string };
+export const OpenReply = createContext<{
+	open: (target: Target) => void;
+	reading?: Target;
+	setOwner: (button: HTMLButtonElement | null) => void;
+}>({ open: () => {}, setOwner: () => {} });
 
 export function validBodyRef(ref: Target["ref"]) {
 	return /^[a-f0-9]{64}$/.test(ref.token) && Number.isSafeInteger(ref.bytes) && ref.bytes > 0 &&
@@ -30,12 +34,21 @@ export async function readSection(api: PairedClient, scope: ChatScope, { sequenc
 	return body;
 }
 
-export function ReadBody({ item, author }: { item: Message | Activity; author?: string }) {
-	const open = useContext(OpenReply);
+export function ReadBody({ item, author, step }: { item: Message | Activity; author?: string; step?: boolean }) {
+	const { open, reading, setOwner } = useContext(OpenReply);
 	const ref = item.bodyRef;
 	if (!ref) return null;
 	if (!validBodyRef(ref)) return <small>Open the full entry on Desktop.</small>;
 	const reply = ref.format === "markdown";
+	if (step) return <button className="step-part read-body" aria-haspopup="dialog" data-destination={ref.token}
+		ref={reading?.stepId === item.id && reading.sequence === item.sequence ? setOwner : undefined}
+		onClick={event => {
+			event.currentTarget.focus({ preventScroll: true });
+			setOwner(event.currentTarget);
+			open({ sequence: item.sequence, ref, author, stepId: item.id });
+		}}>
+		{reply ? <BookOpen /> : <Terminal />}<span>{reply ? "Read full reply" : "Read full output"}</span><ChevronDown />
+	</button>;
 	return <button className="ghost read-body" data-destination={ref.token}
 		onClick={() => open({ sequence: item.sequence, ref, author })}>
 		{reply ? <BookOpen /> : <Terminal />}{reply ? "Read full reply" : "Read full output"}<ChevronRight />

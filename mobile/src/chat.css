@@ -12,7 +12,6 @@
 .byline strong, .byline .time-button { align-self: baseline; }
 .byline strong { font-weight: 500; }
 .byline small { font-size: inherit; }
-.byline .offscreen-writing { visibility: hidden; }
 .byline svg { width: 1rem; height: 1rem; }
 /* Use the bubble's padding and the space above it for the touch target. */
 .human .message-content { display: contents; }
@@ -196,12 +195,14 @@
 	color: var(--foreground); background: transparent;
 }
 .step-title strong { flex: 1; font-weight: 500; }
+.step-group .step-title[aria-expanded=false] strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .single-step button.step-title:not(.notice[aria-expanded=true]) strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .step-title small, .step-part small { display: block; color: var(--muted-foreground); font-weight: 400; font-size: .8125rem; }
 .step-title svg, .step-part svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
-.step-group > .step-title { color: var(--muted-foreground); }
-.step-group > .step-title:has(.working) { color: var(--blue); }
-.step-part { color: var(--blue); padding-inline: .875rem; border-top: 1px solid var(--border); }
+.step-group > .step-title { color: var(--muted-foreground); font-size: .8125rem; }
+.step-part { color: var(--blue); font-weight: 500; font-size: .9375rem; padding-inline: .75rem; border-top: 1px solid var(--border); }
+.step-part svg { color: inherit; }
+.step-part:first-child { border-top: none; }
 .step-part > span { display: flex; flex: 1; gap: .375rem; justify-content: space-between; align-items: center; flex-wrap: wrap; }
 .step-part > span small { margin-left: auto; }
 .step-title small.attention { color: var(--amber); }
@@ -211,10 +212,10 @@
 .step-title:focus-visible, .step-part:focus-visible { outline-offset: -3px; }
 .step-group > .step { padding-inline-start: .5rem; }
 .step-body { background: var(--sidebar); border-radius: .875rem; border: 1px solid var(--border); }
-.step-body:not([role]), .step-body > small { display: block; padding: .75rem; }
+.step-body > :is(small, p, div) { display: block; padding: .75rem; }
 .thread .step-body pre { background: none; font-size: .8125rem; margin: 0; padding: .75rem; }
 .thread .step-body pre[aria-label="Command"]::before { content: "$ "; color: var(--green); user-select: none; }
-.step-group .step { margin-inline-start: .625rem; }
+.step-group .step { margin-inline-start: .75rem; }
 .thread details.prompt-files { border: none; margin-bottom: .5rem; background: color-mix(in srgb, var(--sidebar) 22%, transparent); border-radius: .875rem; }
 .thread .prompt-files summary, .thread .pending > .attention { display: flex; align-items: center; gap: .625rem; }
 .thread .prompt-files summary { justify-content: center; padding-inline: .875rem; color: inherit; }
@@ -233,8 +234,6 @@
 :is(.step-title, .step-part)[aria-expanded=true] .icon-chevron-down { transform: rotate(180deg); }
 .step-body, .step-body pre { animation: step-reveal .2s cubic-bezier(.22, 1, .36, 1); }
 @keyframes step-reveal { from { opacity: 0; transform: translateY(-3px); } }
-.working { flex: none; color: var(--blue); }
-.working:not(.in-view) .chat-lattice-dot { animation: none; }
 
 .panel-list .model-action { font-size: 1rem; }
 .panel-list .model-action small { padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -314,11 +313,6 @@
 .ghost.read-body svg, .earlier svg { width: 1rem; height: 1rem; }
 .reply-reader .bar { justify-content: flex-start; padding-left: .375rem; gap: 0; background: var(--sidebar); }
 .reply-reader .bar .ghost { color: var(--muted-foreground); }
-.step-group .step.output-command { margin: 0; padding: 0; }
-.thread .output-command pre {
-	white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: .625rem .75rem;
-	font-size: .8125rem; color: var(--muted-foreground); user-select: text;
-}
 .reply-reader .sheet-body { display: block; padding: 0 clamp(1.125rem, 5.2vw, 2.25rem) 1.5rem; min-height: 0; }
 .full-reply { max-width: 72ch; margin: auto; user-select: text; line-height: 1.55; }
 .full-reply .byline { padding: .75rem 0; }
@@ -329,20 +323,28 @@
 
 .chat-work, .compact-event { display: flex; align-items: center; gap: 9px; }
 .chat-work {
-	flex: none; width: min(100%, 50rem); min-height: 33px; margin-inline: auto;
-	padding: 2px clamp(17px, 4vw, 1.375rem) 5px;
+	flex: none; width: min(100%, 50rem); height: var(--work-height); margin-inline: auto;
+	padding-inline: clamp(17px, 4vw, 1.375rem);
 	font-size: .875rem; font-weight: 500; color: var(--blue);
 }
-.chat-work:is(.request-link, .request-wait) { min-height: 48px; padding-block: 0; }
-.chat-work.request-link { background: transparent; color: var(--amber); justify-content: flex-start; outline-offset: -3px; }
-.chat-work.request-wait { color: var(--muted-foreground); }
-.chat-work:is(.request-link, .request-wait) svg:last-of-type { width: 1rem; height: 1rem; }
+.chat-work > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-work svg { width: 1rem; height: 1rem; }
+.chat-work .lucide-loader-circle { animation: work-spin 1.2s linear infinite; }
+@keyframes work-spin { to { transform: rotate(360deg); } }
+.chat-work:has(.request-link) { height: auto; min-height: var(--work-height); padding: 0; }
+.chat-work .request-link {
+	display: flex; align-items: center; gap: 9px; justify-content: flex-start; min-height: var(--work-height);
+	background: transparent; color: var(--amber); outline-offset: -3px; font: inherit; padding: 0 clamp(17px, 4vw, 1.375rem);
+}
 .compact-event { min-height: 20px; color: var(--muted-foreground); font-size: .8125rem; }
 .compact-event svg { width: .9375rem; height: .9375rem; }
 /* On a short IME resize, let a long draft scroll before it crowds out
    the reading pane. Keep the queue and the jump target in normal reach. */
-.chat:has(> .chat-work) { --work-height: max(33px, 1.27rem + 7px); }
-.chat:has(> .chat-work:is(.request-link, .request-wait)) { --work-height: max(48px, 1.27rem); }
+/* Leave 80% of the viewport for chat after the bar and single-line reply.
+   Keep at least one scaled line when the window is shorter. */
+.chat:has(> .chat-work) { --work-height: clamp(1.375rem, 20dvh - var(--bar) - 60px, 29px); }
+.ime .chat:has(> .chat-work) { --work-height: max(23px, 1.375rem); }
+.chat:has(> .chat-work .request-link) { --work-height: max(48px, 1.27rem); }
 .chat:has(> .chat-work) > .reply { max-height: min(75%, 100% - 48px - var(--work-height)); }
 .chat:has(> .queued-replies):has(> .chat-work) > .reply { max-height: min(75%, 100% - 96px - var(--work-height)); }
 .short .chat:has(> .chat-work) > .reply textarea {

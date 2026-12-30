@@ -577,7 +577,7 @@ it("keeps diagnostics collapsed, never executes markup and isolates drafts by co
 	fireEvent.click(button(/^1 step/));
 	fireEvent.click(button("Check"));
 	expect(screen.queryByText("One result")).toBeNull();
-	fireEvent.click(button("Output"));
+	fireEvent.click(button("Read full output"));
 	expect(screen.getByText("One result")).toBeVisible();
 	expect(document.querySelector("img, a")).toBeNull();
 	text("Private");
@@ -1747,6 +1747,8 @@ it("keeps memory, AO operations, faults and visible provider thoughts in sequenc
 	fireEvent.click(screen.getByText("2 steps"));
 	expect(screen.getByText(/Messaged session trail/)).toBeVisible();
 	expect(screen.getAllByText("Created a pull request").at(-1)).toBeVisible();
+	expect(screen.queryByText("#12 Footbridge")).toBeNull();
+	fireEvent.click(button("Created a pull request"));
 	expect(screen.getByText("#12 Footbridge")).toBeVisible();
 	expect(screen.getByText("Failed · Exit 2")).toBeVisible();
 	expect(screen.getByText("Cancelled")).toBeVisible();
@@ -1758,7 +1760,7 @@ it("keeps memory, AO operations, faults and visible provider thoughts in sequenc
 	expect(screen.getByText("the map")).toBeVisible();
 	expect(screen.queryByText("private")).toBeNull();
 	expect(button(/^Thinking/)).toHaveAttribute("aria-expanded", "false");
-	expect(document.querySelectorAll(".chat-lattice-dot")).toHaveLength(16);
+	signal("Thinking…");
 	expect(Array.from(document.querySelectorAll(".thread [data-anchor]"), e => e.getAttribute("data-sequence")))
 		.toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]);
 });
@@ -1793,7 +1795,7 @@ it("mounts only selected command, console and structured tool bodies and scopes 
 	const client = connect();
 	const app = await act(async () => render(view(client)));
 	fireEvent.click(button(/2 steps/));
-	fireEvent.click(button(/Ran tests/));
+	fireEvent.click(button(/^Ran tests/));
 	fireEvent.click(button(/report.*Pending/));
 	expect(screen.getByLabelText("Command")).toHaveTextContent("npm test");
 	expect(screen.queryByRole("button", { name: "Command" })).toBeNull();
@@ -1815,7 +1817,7 @@ it("mounts only selected command, console and structured tool bodies and scopes 
 	await act(async () => { render(view(connect())); });
 	expect(screen.getByText("2 steps")).toBeVisible();
 	fireEvent.click(button(/2 steps/));
-	expect(button(/Ran tests/)).toHaveAttribute("aria-expanded", "false");
+	expect(button(/^Ran tests/)).toHaveAttribute("aria-expanded", "false");
 	expect(document.querySelector("pre")).toBeNull();
 });
 
@@ -1887,7 +1889,7 @@ it("keeps the open result after an earlier step fails and respects an explicit c
 	render(view(client));
 	fireEvent.click(await screen.findByText("4 steps"));
 	fireEvent.click(button(/^Read file-3/));
-	fireEvent.click(button("Output"));
+	fireEvent.click(button("Read full output"));
 	state.chat.activities[1] = { ...state.chat.activities[1], status: "failed", revision: 2 };
 	act(() => client.invalidate());
 	await screen.findByText("Failed");
@@ -1897,6 +1899,65 @@ it("keeps the open result after an earlier step fails and respects an explicit c
 	expect(screen.queryByText("Result 3")).toBeNull();
 	fireEvent.click(button(/2 steps/));
 	expect(screen.getByText("Result 3")).toBeVisible();
+});
+
+it("keeps a paginated result and its pending read when an earlier step fails", async () => {
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	const ref = { ...bodyRef, format: "output" as const };
+	state.chat.mobilePage = true;
+	state.chat.activities = commands(4);
+	state.chat.activities[1].status = "running";
+	state.chat.activities[3].bodyRef = ref;
+	state.chat.latestSequence = 5;
+	render(view(client));
+	fireEvent.click(await screen.findByText("4 steps"));
+	fireEvent.click(button(/^Read file-3/));
+	fireEvent.click(button("Read full output"));
+	const dialog = screen.getByRole("dialog", { name: "Command output" });
+	const deliver = (index: number, text: string) => act(async () => calls[index].respond(200,
+		{ token: ref.token, offset: index * 4, next: index * 4 + 4, text }));
+	await deliver(0, "One ");
+	fireEvent.click(button("Load more"));
+	await deliver(1, "Two ");
+	fireEvent.click(button("Load more"));
+	state.chat.activities[1] = { ...state.chat.activities[1], status: "failed", revision: 2 };
+	act(() => client.invalidate());
+	await screen.findByText("Failed");
+	expect(screen.getByRole("dialog")).toBe(dialog);
+	expect(dialog).toHaveTextContent("One Two");
+	await deliver(2, "More");
+	expect(dialog).toHaveTextContent("One Two More");
+	expect(calls).toHaveLength(3);
+	fireEvent.click(button("Return to conversation"));
+	expect(button("Read full output")).toHaveFocus();
+	fireEvent.click(button("Read full output"));
+	fireEvent.click(button(/^2 steps/));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	fireEvent.click(button(/^2 steps/));
+	fireEvent.click(button("Read full output"));
+	state.chat.activities = state.chat.activities.slice(0, 3);
+	state.chat.messages.push(message(5, "Replaced the call"));
+	act(() => client.invalidate());
+	await screen.findByText("Replaced the call");
+	expect(screen.queryByRole("dialog")).toBeNull();
+	client.close();
+});
+
+it("identifies a discarded MCP command result without offering full output", async () => {
+	const { state, view, connect, calls } = fixture();
+	state.chat.activities = [{ ...commands(1)[0], activityKind: "mcp_tool", summary: "Called lab/shell",
+		detail: { arguments: { cmd: "npm test" }, result: { truncated: true, bytes: 9216,
+			note: "payload exceeded the daemon's tool payload cap and was not stored" } } }];
+	state.chat.latestSequence = 2;
+	render(view(connect()));
+	fireEvent.click(await screen.findByText("1 step"));
+	fireEvent.click(within(document.querySelector<HTMLElement>(".step")!).getByRole("button"));
+	expect(screen.getByLabelText("Command")).toHaveTextContent("npm test");
+	expect(screen.queryByText("Read full output")).toBeNull();
+	fireEvent.click(button("Output unavailable"));
+	expect(screen.getByText(/9 KB.*not kept/)).toBeVisible();
+	expect(calls).toHaveLength(0);
 });
 
 it("reclaims old disclosure choices for a send receipt after cycling through steps", async () => {
@@ -1923,7 +1984,7 @@ it("reclaims old disclosure choices for a send receipt after cycling through ste
 	fireEvent.click(group);
 	for (const step of document.querySelectorAll<HTMLButtonElement>(".step > button")) {
 		fireEvent.click(step);
-		fireEvent.click(screen.getByText("Output"));
+		fireEvent.click(screen.getByText("Read full output"));
 		fireEvent.click(step);
 	}
 	fireEvent.click(group);
@@ -1950,7 +2011,7 @@ it.each([true, false])("respects group collapse (%s) when a running command fail
 	const group = await screen.findByText("2 steps");
 	fireEvent.click(group);
 	fireEvent.click(button(/^Reading file-1/));
-	fireEvent.click(button("Output"));
+	fireEvent.click(button("Read full output"));
 	expect(screen.getByText("Result 1")).toBeVisible();
 	if (collapse) fireEvent.click(group);
 	state.chat.activities[1] = { ...last, status: "failed", revision: 2 };
@@ -1978,7 +2039,7 @@ it("opens a group of 900 UUIDs and remembers only the selected result on reopen"
 	expect(document.querySelectorAll(".step")).toHaveLength(900);
 	expect(document.querySelector("pre")).toBeNull();
 	fireEvent.click(document.querySelectorAll(".step > button")[899]);
-	fireEvent.click(within(document.querySelector<HTMLElement>(".step-body")!).getByRole("button", { name: "Output" }));
+	fireEvent.click(within(document.querySelector<HTMLElement>(".step-body")!).getByRole("button", { name: "Read full output" }));
 	expect(document.querySelector("pre:not([aria-label])")?.textContent).toBe("Result 899");
 	expect(state.saved.length).toBeLessThan(2048);
 	fireEvent.click(group);
@@ -2610,8 +2671,8 @@ it.each(["lead", "general", "orchestrator"])("dispatches bodyless compaction onl
 	expect(calls[0].op).toBe("compactSessionConversation");
 	expect(calls[0].args).toEqual({ sessionId: "one", expectedConversationId: "main", expectedActiveBranchId: "main:root" });
 	expect(screen.getByRole("region", { name: "Conversation" })).not.toHaveTextContent("/compact");
-	expect(screen.getByText("Compacting conversation…")).toBeVisible();
-	signal("Compacting conversation…");
+	expect(screen.getByText("Compacting…")).toBeVisible();
+	signal("Compacting…");
 	act(() => client.invalidate(progress));
 	await act(async () => calls[0].respond(202, { tokensAfter: 5 }));
 	expect(field).toHaveValue("");
@@ -3228,6 +3289,94 @@ it("keeps a linked target and composer across a prepend that trims the middle", 
 	client.close();
 });
 
+it("owns output, retries and focus per call and ignores late sections across collapse and chat changes", async () => {
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	const [first, second] = commands(2);
+	const ref = { ...bodyRef, format: "output" as const };
+	const other = { ...ref, token: "b".repeat(64) };
+	state.chat = { ...snapshot(), latestSequence: 3, mobilePage: true, activities: [
+		{ ...first, bodyRef: ref, desktopDetails: true, detail: { ...first.detail, cwd: "/survey", rawCommand: "sh survey" } },
+		{ ...second, bodyRef: other },
+	] };
+	render(view(client));
+	const group = await screen.findByRole("button", { name: /^2 steps/ });
+	const output = "Read full output";
+	const closed = () => {
+		expect(screen.queryByRole("button", { name: output })).toBeNull();
+		expect(screen.queryByLabelText("Command")).toBeNull();
+		expect(screen.queryByText(/Working directory|Original shell|Additional step|Retry section|Late/)).toBeNull();
+		expect(screen.queryByRole("dialog")).toBeNull();
+	};
+	closed();
+	fireEvent.click(group);
+	closed();
+	const a = button("Read file-0.md"), b = button("Read file-1.md");
+	expect(within(group.parentElement!).getAllByRole("button")).toEqual([group, a, b]);
+	fireEvent.click(a);
+	expect(b).toHaveAttribute("aria-expanded", "false");
+	const body = screen.getByRole("group", { name: "Read file-0.md" });
+	expect(body.firstElementChild).toHaveTextContent("cat file-0.md");
+	expect(body.children[1]).toBe(button(output));
+	expect(within(body).getByText(/Additional step/)).toBeVisible();
+	expect(calls).toHaveLength(0);
+	fireEvent.click(button(output));
+	expect(calls[0]).toMatchObject({ op: "getSessionConversationSection", args: { sequence: 2, token: ref.token, offset: 0 } });
+	await act(async () => calls[0].respond(500, {}));
+	fireEvent.click(button("Retry section"));
+	expect(calls[1].args).toEqual(calls[0].args);
+	fireEvent.click(a);
+	closed();
+	expect(a).toHaveFocus();
+	expect(group).toHaveAttribute("aria-expanded", "true");
+	fireEvent.click(b);
+	expect(screen.getByLabelText("Command")).toHaveTextContent("cat file-1.md");
+	const opener = button(output);
+	expect(calls).toHaveLength(2);
+	fireEvent.click(opener);
+	expect(calls[2]).toMatchObject({ args: { sequence: 3, token: other.token } });
+	await act(async () => calls[1].respond(200, { token: ref.token, offset: 0, next: 4, text: "Late" }));
+	expect(screen.queryByText("Late")).toBeNull();
+	await act(async () => calls[2].respond(200, { token: other.token, offset: 0, next: 4, text: "East" }));
+	expect(screen.getByText("East")).toBeVisible();
+	fireEvent.click(button("Return to conversation"));
+	expect(opener).toHaveFocus();
+	expect(a).toHaveAttribute("aria-expanded", "false");
+	fireEvent.click(opener);
+	state.chat = { ...state.chat, conversationId: "new", messages: [message(1, "Other chat")] };
+	act(() => client.invalidate());
+	await screen.findByText("Other chat");
+	fireEvent.click(button(/^2 steps/));
+	await act(async () => calls[3].respond(200, { token: other.token, offset: 0, next: 4, text: "Late" }));
+	closed();
+	expect(calls).toHaveLength(4);
+	client.close();
+});
+
+it("folds an inline result with its call while keeping an open sibling and a failed step discoverable", async () => {
+	const { state, view, connect, calls } = fixture();
+	const [first, second, failed] = commands(3);
+	state.chat.activities = [first, second, { ...failed, status: "failed", detail: { error: "Missing data", command: "cat lost" } }];
+	state.chat.latestSequence = 4;
+	render(view(connect()));
+	fireEvent.click(await screen.findByText("2 steps"));
+	const a = button("Read file-0.md"), b = button("Read file-1.md");
+	fireEvent.click(a);
+	fireEvent.click(button("Read full output"));
+	fireEvent.click(b);
+	fireEvent.click(within(b.parentElement!).getByRole("button", { name: "Read full output" }));
+	fireEvent.click(a);
+	expect(screen.queryByText("Result 0")).toBeNull();
+	expect(screen.getByText("Result 1")).toBeVisible();
+	fireEvent.click(a);
+	expect(within(a.parentElement!).getByRole("button", { name: "Read full output" })).toHaveAttribute("aria-expanded", "false");
+	expect(screen.queryByText("Missing data")).toBeNull();
+	fireEvent.click(button(/Failed/));
+	expect(screen.getByText("Missing data")).toBeVisible();
+	expect(within(screen.getByText("Missing data").parentElement!).queryByRole("button")).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
 it.each([false, true])("rechecks only the stale off-page command on its original branch (changed branch %s)", async changed => {
 	const { state, view, calls, connect } = fixture({ messageId: "cmd" });
 	const client = connect();
@@ -3237,7 +3386,8 @@ it.each([false, true])("rechecks only the stale off-page command on its original
 	state.chat = { ...snapshot(), mobilePage: true, messages: [message(2, "Latest")], oldestSequence: 2, latestSequence: 2, hasMoreBefore: true };
 	state.page = { ...snapshot(), mobilePage: true, messages: [], activities: [command] };
 	render(view(client));
-	fireEvent.click(await screen.findByText("Read full output"));
+	fireEvent.click(await screen.findByRole("button", { name: /^(Ran|Running) tests/ }));
+	fireEvent.click(button("Read full output"));
 	await act(async () => calls[0].respond(200, { token: bodyRef.token, offset: 0, next: 3, text: "Old" }));
 	fireEvent.click(button("Load more"));
 	const token = "b".repeat(64);
@@ -3310,7 +3460,8 @@ it("renders terminal controls across output sections while keeping raw offsets",
 		activityKind: "command", createdAt: "", summary: "npm test", detail: { command: "npm test" },
 		revision: 1, status: "completed", bodyRef: ref }] };
 	render(view(client));
-	fireEvent.click(await screen.findByText("Read full output"));
+	fireEvent.click(await screen.findByRole("button", { name: /^(Ran|Running) tests/ }));
+	fireEvent.click(button("Read full output"));
 	await act(async () => calls[0].respond(200, { token: ref.token, offset: 0, next: parts[0].length, text: parts[0] }));
 	fireEvent.click(button("Load more"));
 	expect(calls[1].args).toMatchObject({ offset: parts[0].length });
@@ -3426,22 +3577,23 @@ const startedCompact: Conversation["activities"][number] = {
 function signal(label?: string) {
 	const line = document.querySelector(".chat-work");
 	expect(line?.textContent).toBe(label);
-	expect(document.querySelectorAll(".chat-lattice")).toHaveLength(label ? 1 : 0);
+	expect(document.querySelectorAll(".chat-work[aria-live=polite]")).toHaveLength(label ? 1 : 0);
+	expect(document.querySelector(".thread .chat-work")).toBeNull();
 	expect(screen.queryByText("Update · Running")).toBeNull();
 }
 
 it("reopens an automatic compact, settles in place and ignores an older start in a continuing turn", async () => {
 	const { state, client, app, view, connect } = await commandFixture({ controller: "busy", turns: [running],
 		latestSequence: 2, activities: [startedCompact] });
-	signal("Compacting conversation…");
-	const original = screen.getByTestId("lattice-loader");
+	signal("Compacting…");
+	const original = document.querySelector(".chat-work");
 	const refresh = async () => {
 		const reads = state.limits.length;
 		act(() => client.invalidate(progress));
 		await waitFor(() => expect(state.limits.length).toBeGreaterThan(reads));
 	};
 	await refresh();
-	expect(screen.getByTestId("lattice-loader")).toBe(original);
+	expect(document.querySelector(".chat-work")).toBe(original);
 	state.chat.activities = [{ ...startedCompact, status: "completed", revision: 2, detail: { event: "compaction" } }];
 	await refresh();
 	expect(screen.getByText("Conversation compacted")).toBeVisible();
@@ -3458,7 +3610,7 @@ it("reopens an automatic compact, settles in place and ignores an older start in
 	signal();
 	state.chat.activeBranchId = "replacement";
 	await refresh();
-	signal("Compacting conversation…");
+	signal("Compacting…");
 	act(() => client.close());
 	app.rerender(view());
 	signal();
@@ -3472,7 +3624,7 @@ it("reopens an automatic compact, settles in place and ignores an older start in
 it.each(["failed", "cancelled"] as const)("never reports success for a %s automatic compact", async status => {
 	const { state, client } = await commandFixture({ controller: "busy", turns: [running],
 		latestSequence: 2, activities: [startedCompact] });
-	signal("Compacting conversation…");
+	signal("Compacting…");
 	state.chat.activities = [{ ...startedCompact, status, revision: 2 }];
 	state.chat.turns = [{ ...running, state: status === "cancelled" ? "interrupted" : "failed" }];
 	act(() => client.invalidate());
@@ -3488,7 +3640,7 @@ it.each([true, false])("gives the pending request priority over live steps (appr
 	render(view(connect()));
 	expect(await screen.findByText(approval ? "Permission needed" : "Answer needed")).toBeVisible();
 	expect(button(approval ? "Allow once" : "Choose answer")).toBeEnabled();
-	signal();
+	signal("Waiting for input");
 });
 
 it("keeps quiet work and empty streams visible alongside queue actions and clears them on a gap", async () => {
@@ -3532,7 +3684,8 @@ it("shows a workflow child's stream without granting write access and stops on c
 	render(view(client));
 	await screen.findByText("Checking the bridge");
 	const pane = within(screen.getByRole("region", { name: "Conversation" }));
-	expect(pane.getByText("Writing…")).toBeVisible();
+	expect(pane.queryByText("Writing…")).toBeNull();
+	signal("Writing…");
 	expect(screen.getByText(/Workflow assignment/)).toBeVisible();
 	expect(screen.queryByRole("textbox")).toBeNull();
 	expect(screen.queryByRole("button", { name: "Queue message" })).toBeNull();
@@ -3550,13 +3703,13 @@ it("keeps the earlier parallel command live when the later one finishes first", 
 	signal("Running command…");
 	fireEvent.click(screen.getByText("2 steps"));
 	const summary = document.querySelector(".step-title")!;
-	expect(summary).toHaveTextContent("second.md");
-	expect(summary.querySelector(".chat-lattice")).toBeVisible();
+	expect(summary).toHaveTextContent(/^2 steps$/);
+	signal("Running command…");
 	state.chat.activities = [first, { ...second, revision: 2, status: "completed" }];
 	act(() => client.invalidate(progress));
-	await waitFor(() => expect(summary).toHaveTextContent("first.md"));
-	expect(summary.querySelector(".chat-lattice")).toBeVisible();
-	expect(document.querySelector(".chat-work")).toBeNull();
+	await waitFor(() => expect(summary).toHaveTextContent("second.md"));
+	expect(summary).not.toHaveTextContent("first.md");
+	signal("Running command…");
 	fireEvent.click(summary);
 	signal("Running command…");
 });
@@ -3566,12 +3719,12 @@ it.each(["started", "idle", "lost"])("retains the accepted compact across a lagg
 	text("/compact");
 	fireEvent.click(button("Compact conversation"));
 	await waitFor(() => expect(calls).toHaveLength(1));
-	const lattice = screen.getByTestId("lattice-loader");
+	const slot = document.querySelector(".chat-work");
 	const reads = state.limits.length;
 	await act(async () => calls[0].respond(202, {}));
-	expect(screen.getByTestId("lattice-loader")).toBe(lattice);
+	expect(document.querySelector(".chat-work")).toBe(slot);
 	await waitFor(() => expect(state.limits.length).toBeGreaterThan(reads));
-	expect(screen.getByTestId("lattice-loader")).toBe(lattice);
+	expect(document.querySelector(".chat-work")).toBe(slot);
 	if (outcome === "lost") {
 		act(() => client.loseContinuity());
 		signal();
@@ -3583,8 +3736,8 @@ it.each(["started", "idle", "lost"])("retains the accepted compact across a lagg
 	act(() => client.invalidate(progress));
 	await waitFor(() => expect(state.limits.length).toBeGreaterThan(count));
 	if (outcome === "started") {
-		signal("Compacting conversation…");
-		expect(screen.getByTestId("lattice-loader")).toBe(lattice);
+		signal("Compacting…");
+		expect(document.querySelector(".chat-work")).toBe(slot);
 	} else signal();
 	expect(screen.queryByText("Conversation compacted")).toBeNull();
 });

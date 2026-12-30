@@ -187,11 +187,8 @@ export async function checkJump(page, pane, button, before = false, capture) {
 	console.log("Catch up", JSON.stringify({ reading, away, box }));
 	if (!before) {
 		assert.ok(await gap() > 100);
-		// When Writing scrolls away its fallback occupies one line above
-		// the reply. The arrow must stay inside the remaining reading pane.
-		const delta = await workHeight() - initialWork;
-		assert.ok(delta === 0 || delta === 33);
-		assert.deepEqual(away, { ...reading, height: reading.height - delta });
+		assert.equal(await workHeight(), initialWork);
+		assert.deepEqual(away, reading);
 		assert.equal(await jump.innerText(), "");
 		await reach(jump);
 		assert.equal(box.width, 48);

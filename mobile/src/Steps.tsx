@@ -1,6 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Activity as ActivityIcon, BookOpen, ChevronDown } from "../../frontend/src/renderer/components/app-icons";
-import { type InlineWork, Working } from "./ChatWork";
 import { actionDetailLines, describeConversationActivity } from "../../frontend/src/renderer/components/chat/activity-action";
 import { caretNotation, stripAnsi } from "../../packages/shared/chat/ansi";
 import { commandOutputText, formatJson, normalizeToolCode, toolContentText, truncationNote } from "../../frontend/src/renderer/components/chat/activity-payload";
@@ -13,11 +12,11 @@ import { aoToolView, mcpToolArguments, mcpToolLabel } from "../../frontend/src/r
 import type { ConversationActivity } from "../../frontend/src/renderer/types/conversation";
 import type { PairedClient } from "./client";
 import { crossesGap, type Activity, type Message, type ThreadSnapshot } from "./conversation";
-import { Layers } from "lucide-react";
+import { Layers, Terminal } from "lucide-react";
 import { cadence, type Clock, type Stamp } from "./ChatTime";
 import { ReadBody } from "./ReplyReader";
 import { Markdown } from "./Markdown";
-import { useView, type Scope } from "./Workspace";
+import { useClearView, useView, type Scope } from "./Workspace";
 
 const states = { running: "Running", pending: "Pending", completed: "Completed", resolved: "Resolved",
 	failed: "Failed", recovered: "Recovered", cancelled: "Cancelled" };
@@ -210,7 +209,7 @@ function title({ row, memory }: Step) {
 }
 
 type Part = { id: string; name: string; value: unknown; note?: string; shortNote?: string };
-function parts(row: Activity, label: string): Part[] {
+function parts(row: Activity, label: string) {
 	const d = row.detail ?? {};
 	const result: Part[] = [];
 	const seen = new Set<unknown>([undefined, null, ""]);
@@ -224,7 +223,16 @@ function parts(row: Activity, label: string): Part[] {
 	// Some providers supply the exact shell line only as a backticked title.
 	const command = string(d.command) || string(d.rawCommand) || string(input.command) || string(input.cmd) ||
 		(row.activityKind === "command" ? row.summary.trim().match(/^`(.+)`$/s)?.[1] : undefined);
-	if (command?.trim()) add("command", "Command", command);
+	if (command?.trim()) seen.add(command);
+	if (!row.bodyRef && d.output != null && d.output !== "") {
+		seen.delete(d.output);
+		const bytes = typeof d.outputBytes === "number" && d.outputBytes > 0 ? d.outputBytes.toLocaleString("en-US") : "";
+		const note = bytes ? "Partial output · " + bytes + " bytes on host" :
+			d.outputTruncated || monitorOutput(row) && d.textTruncated ? "Partial output · Truncated" :
+				d.outputMayBePartial ? "May be partial" : undefined;
+		add("output", "Output", d.output, note, bytes ? "Partial · " + bytes + " bytes" : undefined);
+	}
+	add("result", command && !d.output && !row.bodyRef ? "Output" : "Result", d.result);
 	add("raw", "Original shell invocation", d.rawCommand);
 	if (args && (!command || Object.keys(input).length > 1)) add("arguments", "Arguments", args);
 	seen.add(label);
@@ -247,17 +255,8 @@ function parts(row: Activity, label: string): Part[] {
 	add("plan", "Plan", d.steps);
 	add("progress", "Progress", d.progress, d.progressTruncated ? "Truncated" : undefined);
 	add("log", "Console log", d.consoleLog);
-	if (d.output != null && d.output !== "") {
-		seen.delete(d.output);
-		const bytes = typeof d.outputBytes === "number" && d.outputBytes > 0 ? d.outputBytes.toLocaleString("en-US") : "";
-		const note = bytes ? "Partial output · " + bytes + " bytes on host" :
-			d.outputTruncated || monitorOutput(row) && d.textTruncated ? "Partial output · Truncated" :
-				d.outputMayBePartial ? "May be partial" : undefined;
-		add("output", "Output", d.output, note, bytes ? "Partial · " + bytes + " bytes" : undefined);
-	}
-	add("result", command && !d.output ? "Output" : "Result", d.result);
 	add("content", "Tool response", d.content);
-	return result;
+	return { command: command?.trim() ? command : undefined, fields: result };
 }
 
 // Decode terminal controls and structured provider payloads only on demand.
@@ -270,47 +269,47 @@ function payload({ id, value }: Part) {
 	return formatJson(value);
 }
 
-function Disclosure({ scope, item, name, label, children }: {
-	scope: Scope; item: string; name: ReactNode; label?: string; children: () => ReactNode;
-}) {
-	const [open, set] = useView(scope, item, false);
+const partKey = (row: Activity, part: Part) => JSON.stringify(["part", row.id, part.id]);
+
+function Disclosure({ scope, row, part }: { scope: Scope; row: Activity; part: Part }) {
+	const [open, set] = useView(scope, partKey(row, part), false);
+	const output = part.name === "Output";
+	const name = output && truncationNote(part.value) ? "Output unavailable" :
+		output && !part.note ? (open ? "Hide full output" : "Read full output") : part.name;
 	return <>
-		<button className="step-part" aria-label={label} aria-expanded={open} onClick={() => set(open ? undefined : true)}>
-			{name}<ChevronDown />
+		<button className="step-part" aria-label={part.shortNote ? name + " · " + part.note : undefined}
+			aria-expanded={open} onClick={() => set(open ? undefined : true)}>
+			{output && <Terminal />}<span>{name}{part.note && <small>{part.shortNote ?? part.note}</small>}</span><ChevronDown />
 		</button>
-		{open && children()}
+		{open && <pre tabIndex={0}>{payload(part)}</pre>}
 	</>;
 }
 
-type Props = { inline?: InlineWork; scope: Scope; visit: (href: string) => void };
-function StepRow({ step, scope, visit, single, restore, onToggle, inline }: Props & {
+type Props = { scope: Scope; visit: (href: string) => void };
+function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
 	step: Step; single?: boolean; restore: boolean; onToggle: (open: boolean) => void;
 }) {
 	const { row } = step;
 	const { Icon, label, action, ao } = useMemo(() => title(step), [step]);
 	const thinking = row.activityKind === "reasoning";
 	const d = row.detail;
-	const live = inline?.id === row.id ? inline : undefined;
+	const clear = useClearView();
 	const summary = thinking && (string(d?.text) || string(d?.reason));
-	const fields = parts(row, label).filter(field => !row.bodyRef || field.id !== "output");
+	const { command, fields } = parts(row, label);
+	const error = ao?.error || string(d?.error);
 	const long = label.length > 80 || label.includes("\n");
 	if (long) fields.push({ id: "summary", name: "Summary", value: label });
 	const [choice, save] = useView(scope, JSON.stringify(["step", row.id]), false);
 	const expanded = restore && choice;
 	const short = long ? label.split("\n", 1)[0].slice(0, 80) + "…" : label;
-	const compactCommand = !single && row.bodyRef && row.status === "completed" && fields.length === 1 &&
-		fields[0].id === "command" && !action && !ao && !d?.error && d?.success !== false && (d?.exitCode === undefined || d.exitCode === 0);
-	if (compactCommand) return <div className="step output-command" data-anchor={row.id} data-sequence={row.sequence}>
-		<pre tabIndex={0} aria-label="Command">{string(fields[0].value)}</pre>
-		<ReadBody item={row} author={short} />
-	</div>;
-	const details = !!summary || !!fields.length || !!row.bodyRef;
 	const failed = ao?.state === "failed" || d?.success === false || d?.error ||
 		typeof d?.exitCode === "number" && d.exitCode !== 0;
 	const status = failed ? "Failed" : states[row.status];
+	const lines = action ? actionDetailLines(row).filter(line => line !== status && line !== "Completed") : [];
+	const details = !!summary || !!command || !!fields.length || !!row.bodyRef || !!row.desktopDetails ||
+		!!lines.length || !!action?.href || !!error || d?.exitCode === 0;
 	const heading = <>
-		<Icon /><strong ref={single ? live?.observe : undefined}>{short}</strong>
-		{live?.visible && single && <Working />}
+		<Icon /><strong>{short}</strong>
 		{!["Completed", "Resolved"].includes(status) && <small className={status === "Failed" ? "attention" : undefined}>
 			{status}{typeof d?.exitCode === "number" && d.exitCode !== 0 && " · Exit " + d.exitCode}
 		</small>}
@@ -318,26 +317,26 @@ function StepRow({ step, scope, visit, single, restore, onToggle, inline }: Prop
 	</>;
 	return <div className="step" data-anchor={row.id} data-sequence={row.sequence}>
 		{details ? <button className="step-title" data-disclosure={single ? row.id : undefined} aria-expanded={expanded}
-			onClick={() => { save(expanded ? undefined : true); onToggle(!expanded); }}>
+			onClick={event => {
+				event.currentTarget.focus({ preventScroll: true });
+				if (expanded) for (const part of fields) clear(scope, partKey(row, part));
+				save(expanded ? undefined : true);
+				onToggle(!expanded);
+			}}>
 			{heading}
 		</button> : <div className="step-title">{heading}</div>}
-		{action && <div>{actionDetailLines(row).filter(line => line !== status && line !== "Completed").map((line, i) => <p key={i}>{line}</p>)}
-			{action.href && <button className="ghost" onClick={() => visit(action.href!)}>{action.linkLabel}</button>}</div>}
-		{!action && (ao?.error || string(d?.error)) && <p role="alert">{ao?.error || string(d?.error)}</p>}
-		{row.bodyRef && (!single || expanded) && <ReadBody item={row} author={short} />}
-		{row.desktopDetails && <small>Additional step details are available on Desktop.</small>}
-		{expanded && summary && <div className="step-body">
-			<Markdown text={summary} open={visit} />
-			{!!d?.textTruncated && <small>This thinking text is longer than Orchestrator stores, so it stops early.</small>}
-		</div>}
-		{expanded && !!fields.length && <div className="step-body" role="group" aria-label={short}>
-			{fields.map(part => part.id === "command" ?
-				<pre tabIndex={0} key={part.id} aria-label="Command">{string(part.value)}</pre> :
-				<Disclosure key={part.id} scope={scope} item={JSON.stringify(["part", row.id, part.id])}
-					label={part.shortNote ? part.name + " · " + part.note : undefined}
-					name={<span>{part.name}{part.note && <small>{part.shortNote ?? part.note}</small>}</span>}>
-					{() => <pre tabIndex={0}>{payload(part)}</pre>}
-				</Disclosure>)}
+		{expanded && <div className="step-body" role="group" aria-label={short}>
+			{command && <pre tabIndex={0} aria-label="Command">{command}</pre>}
+			{row.bodyRef && <ReadBody item={row} author={short} step />}
+			{summary && <div>
+				<Markdown text={summary} open={visit} />
+				{!!d?.textTruncated && <small>This thinking text is longer than Orchestrator stores, so it stops early.</small>}
+			</div>}
+			{fields.map(part => <Disclosure key={part.id} scope={scope} row={row} part={part} />)}
+			{action && <div>{lines.map((line, i) => <p key={i}>{line}</p>)}
+				{action.href && <button className="ghost" onClick={() => visit(action.href!)}>{action.linkLabel}</button>}</div>}
+			{!action && error && <p role="alert">{error}</p>}
+			{row.desktopDetails && <small>Additional step details are available on Desktop.</small>}
 			{d?.exitCode === 0 && <small>Exit 0</small>}
 		</div>}
 	</div>;
@@ -381,18 +380,16 @@ export function Steps({ rows, runs, save, ...props }: Props & { rows: Step[] } &
 		return <div className="single-step"><StepRow single step={rows[0]} {...props} restore={expanded}
 			onToggle={next => save(setRun(runs, start, end, next))} /></div>;
 	}
-	const live = rows.find(({ row }) => row.id === props.inline?.id);
-	const recent = live ?? rows.findLast(step => step.row.activityKind !== "reasoning") ?? rows[0];
-	const summary = title(recent).label;
-	const indicator = live && summary && (expanded || live.row.activityKind === "reasoning") ? props.inline : undefined;
+	const recent = rows.findLast(({ row }) => row.activityKind !== "reasoning" && !stepInProgress(row));
+	const summary = recent ? title(recent).label : rows.some(({ row }) => !stepInProgress(row)) ? "Thought" : "";
 	const recovered = rows.some(({ row }) => row.status === "recovered");
 	return <div className="step-group" data-start={first.id} data-start-sequence={first.sequence}>
 		<button data-anchor={expanded ? undefined : first.id} data-sequence={expanded ? undefined : first.sequence}
 			className="step-title" data-disclosure={first.id} aria-expanded={expanded} onClick={() => save(setRun(runs, start, end, !expanded))}>
-			{indicator?.visible ? <Working /> : <Layers />}
+			<Layers />
 			<span>{rows.length} {rows.length === 1 ? "step" : "steps"}</span>{" "}
 			{recovered && <small className="attention">Recovered</small>}
-			<span ref={indicator?.observe} className="step-summary">{summary}</span><ChevronDown />
+			{summary && <span className="step-summary">{summary}</span>}<ChevronDown />
 		</button>
 		{expanded && rows.map(step => {
 			const seq = step.row.sequence;

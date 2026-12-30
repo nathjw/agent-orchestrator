@@ -70,7 +70,9 @@ export async function checkTimes({ page, button, before, capture, back, device }
 		const heights = await Promise.all([pane, row("follow"), row("answer"), group, queue].map(async node => (await node.boundingBox()).height));
 		console.log("Chat, human, agent, steps, queue heights", width, heights);
 		if (!before) {
-			assert.ok(heights[0] >= height - 162 && heights[1] <= 48 && heights[2] <= 64);
+			const slot = await page.locator(".chat-work").boundingBox();
+			assert.equal(slot.height, 29);
+			assert.ok(heights[0] + slot.height >= height - 162 && heights[1] <= 48 && heights[2] <= 64);
 			assert.deepEqual(heights.slice(3), [48, 48]);
 			await reach(time("ask"), time("answer"), button("Quote").first(), group, queue, button("Steer"));
 			assert.equal(await row("follow").locator(".byline").count(), 0);
@@ -106,7 +108,7 @@ export async function checkTimes({ page, button, before, capture, back, device }
 		const quiet = row("two").locator(".step-title");
 		await reach(quiet);
 		await quiet.tap();
-		await row("two").getByRole("button", { name: "Output" }).click();
+		await row("two").getByRole("button", { name: "Read full output" }).click();
 		assert.equal(await row("two").locator("pre").innerText(), "Checked");
 		assert.equal(await pane.locator(".step-group time, .step-group .exact").count(), 0);
 		await capture(prefix + "quiet");

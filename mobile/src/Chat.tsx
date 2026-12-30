@@ -33,7 +33,7 @@ import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./
 import { queueScope, useCreations } from "./QueueEditor";
 import { queuedReplies, QueuedReplies } from "./QueuedReplies";
 import { activityLabel, humanSteer, Steps, useTimeline } from "./Steps";
-import { compactLabel, compaction, currentWork, useManualCompact, useWorkSignal, type InlineWork } from "./ChatWork";
+import { compactLabel, compaction, currentWork, useManualCompact, WorkSignal } from "./ChatWork";
 import "./chat.css";
 
 interface Props {
@@ -62,8 +62,8 @@ function visibleActivity(item: Activity) {
 	return item.activityKind !== "system" || item.detail?.event !== "goal.updated";
 }
 
-function Bubble({ message, inline, uploads, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture }: {
-	message: Message; inline?: InlineWork; uploads: Uploads[]; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
+function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture }: {
+	message: Message; uploads: Uploads[]; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
 	handle: string; preview: ReturnType<typeof useEvidence>["open"];
 }) {
 	const content = useRef<HTMLDivElement>(null);
@@ -88,7 +88,6 @@ function Bubble({ message, inline, uploads, turn, stamp, clock, name, receipt, q
 			{!human && <div className="byline">
 				{assistant && <BotIcon />}<strong>{author}</strong>
 				{time}
-				{inline?.id === message.id && <small ref={inline.observe} aria-hidden="true" className={inline.visible ? undefined : "offscreen-writing"}>Writing…</small>}
 				{quote && canQuote(message, turn) && !!body.trim() && <button aria-label={message.bodyRef ? "Quote excerpt" : "Quote"} className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
 					onClick={e => {
 						const selection = selected() || (e.detail ? picked.current : "");
@@ -155,6 +154,13 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 	const [recordedId, markRecorded] = useState<string>();
 	const [link, inspect] = useState("");
 	const [reading, read] = useState<Parameters<typeof ReplyReader>[0]["target"]>();
+	// During a group split React detaches and reattaches the same call's
+	// button in one commit. Only close if the owner is still absent afterwards.
+	const [owner, setOwner] = useState<HTMLButtonElement | null>(null);
+	useLayoutEffect(() => {
+		if (reading?.stepId && !owner) read(undefined);
+		if (!reading && owner?.isConnected) owner.focus({ preventScroll: true });
+	}, [reading, owner]);
 	const [problem, report] = useState("");
 	const [confirm, ask] = useState<{ turn: string; provider?: string; client: PairedClient }>();
 	const [stopping, stop] = useView<string | undefined>(view, "interruptPending", undefined);
@@ -294,7 +300,6 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 	const visible = useMemo(() => ({ ...chat, activities: chat.activities.filter(visibleActivity) }), [chat]);
 	const activity = useMemo(() => verified && !request.waiting && !request.target ? currentWork(visible, manual, request.withdrawn) :
 		undefined, [visible, verified, manual, request.waiting, request.target, request.withdrawn]);
-	const { inline, signal } = useWorkSignal(activity);
 	const answers = useAnswers(lead, row, chat, !stale, reviewer && scope.instance);
 	const queue = useMemo(() => queuedReplies(chat), [chat]);
 	const clock = useLocalClock();
@@ -334,10 +339,10 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 			chat.threadState?.closedAt ? "Conversation closed" : presentation(row).label + " · " + chat.controller));
 
 	function entry(item: typeof rows[number]) {
-		if (Array.isArray(item)) return <Steps rows={item} inline={inline} scope={view} visit={visit}
+		if (Array.isArray(item)) return <Steps rows={item} scope={view} visit={visit}
 			runs={runs} save={save} />;
 		const stamp = times.get(item.id);
-		if (item.kind === "message") return <Bubble inline={inline} uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
+		if (item.kind === "message") return <Bubble uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
 			turn={turns.get(item.turnId ?? "")} open={visit} receipt={recordedId && recordedId === item.clientMessageId ? "Message recorded" : undefined}
 			capture={nav && row.kind === "orchestrator" && scope.project ? text => {
 				// Back can close the loading sheet before the editor mounts.
@@ -417,7 +422,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 			</>}
 		</article>;
 	}
-	return <OpenReply.Provider value={read}>
+	return <OpenReply.Provider value={{ open: read, reading, setOwner }}>
 		{(!reviewer || chat.reviewId === reviewer.reviewId) && <ChatContext usage={chat.usage} />}
 		{!closedLead && <ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{!closedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
@@ -477,7 +482,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 		<QueuedReplies uploads={uploads} clock={clock} client={client} scope={scope} view={view} row={row} lead={lead} target={target}
 			chat={chat} entries={queue.entries} pending={unconfirmed.filter(e => e.queued)}
 			enabled={enabled && !interruptPending} eligible={eligible && !interruptPending} report={report} />
-		{request.signal || signal}
+		<WorkSignal work={request.signal ?? activity} />
 		<FileComposer scope={fileScope} client={client} handle={handle} disabled={stale || interruptPending} closed={closed}
 			controls={{ compactRequest, compacting: activity?.label === compactLabel, snapshot: chat, row, lead, reviewer, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
 				recipient, target, feedback: problem, clearFeedback: () => report(""), interruptStatus,
