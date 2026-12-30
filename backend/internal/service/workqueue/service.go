@@ -52,6 +52,7 @@ type Store interface {
 	DeleteWorkQueueLane(context.Context, domain.ProjectID, string) error
 	CreateWorkQueueItem(context.Context, domain.WorkQueueItem) (domain.WorkQueueItem, error)
 	GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error)
+	WorkQueueSupervisor(context.Context, string) (domain.SessionID, error)
 	WorkQueueItemForSession(context.Context, domain.SessionID) (domain.WorkQueueItem, bool, error)
 	ListWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
 	ListWorkQueueFollowupOwners(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)

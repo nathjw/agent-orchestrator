@@ -292,10 +292,14 @@ func (s *Store) AdmitQueueAttentionRecovery(ctx context.Context, id string, targ
 // The orchestrator is outside the lead shutdown lease. A cancellation can
 // win after Process's last hold check on either a new or recovered delivery.
 func admitQueueAttention(ctx context.Context, q *gen.Queries, item string, target domain.SessionID) (bool, error) {
-	i, err := attentionOwner(ctx, q, item, target)
+	supervisor, err := q.WorkQueueSupervisor(ctx, item)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
+	if err != nil || supervisor != target {
+		return false, err
+	}
+	i, err := q.GetWorkQueueItem(ctx, item)
 	if err != nil {
 		return false, err
 	}

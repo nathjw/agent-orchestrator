@@ -59,6 +59,7 @@ type runtimeStore interface {
 	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
 	GetWorkQueue(context.Context, domain.ProjectID) (domain.ProjectWorkQueue, bool, error)
 	GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error)
+	WorkQueueSupervisor(context.Context, string) (domain.SessionID, error)
 	GetPR(context.Context, string) (domain.PullRequest, bool, error)
 	GetCoordinationWork(context.Context, string) (domain.CoordinationWork, bool, error)
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)

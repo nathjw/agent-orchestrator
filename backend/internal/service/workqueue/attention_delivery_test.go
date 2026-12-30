@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
@@ -249,6 +251,16 @@ func attentionDeliveryFixtureWithMode(t *testing.T, mode domain.SessionMode) (*S
 	if err != nil {
 		t.Fatal(err)
 	}
+	if mode == domain.SessionModeChat {
+		ctx := t.Context()
+		conv, err := st.CreateConversation(ctx, "lead", domain.ConversationScopeSession, i.ProjectID, lead.ID, now)
+		require.NoError(t, err)
+		require.NoError(t, st.ClaimChatControllerGeneration(ctx, lead.ID, "generation"))
+		_, err = st.AppendUserMessage(ctx, conv.ID, lead.ID, "generation", domain.ConversationMessage{ID: "prompt", Text: "work", Origin: domain.MessageOriginAutomation}, "turn", now)
+		require.NoError(t, err)
+		require.NoError(t, st.BindTurnToProvider(ctx, "turn", "provider", now))
+		require.NoError(t, st.SettleTurn(ctx, conv.ID, "provider", domain.TurnStateCompleted, "", now))
+	}
 	conversation, err := st.CreateConversation(t.Context(), "attention-conversation", domain.ConversationScopeSession, "p", orchestrator.ID, now)
 	if err != nil {
 		t.Fatal(err)
@@ -287,6 +299,111 @@ func attentionReceipt(t *testing.T, st *sqlite.Store) domain.CoordinationWork {
 		t.Fatal("expected one asynchronous attention receipt", rows, err)
 	}
 	return rows[0]
+}
+
+func retireSupervisor(t *testing.T, st *sqlite.Store, id domain.SessionID) {
+	t.Helper()
+	rec, found, err := st.GetSession(t.Context(), id)
+	require.NoError(t, err)
+	require.True(t, found)
+	rec.IsTerminated, rec.Activity.State = true, domain.ActivityExited
+	require.NoError(t, st.UpdateSession(t.Context(), rec))
+}
+
+func createSupervisor(t *testing.T, st *sqlite.Store, project domain.ProjectID) domain.SessionID {
+	t.Helper()
+	now := time.Now().UTC()
+	rec, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: project, Kind: domain.KindOrchestrator,
+		Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
+	require.NoError(t, err)
+	return rec.ID
+}
+
+func TestConflictAttentionFollowsReplacementOrchestrator(t *testing.T) {
+	s, st, rt, coordinator, delivery, item := attentionDeliveryFixtureWithMode(t, domain.SessionModeChat)
+	ctx := t.Context()
+	task := rt.Sessions.(readySessions).task
+	task.PRs = []domain.PRFacts{{URL: "pr", HeadSHA: "head", Mergeability: domain.MergeConflicting}}
+	rt.Sessions = readySessions{task: task}
+	original, err := rt.Progress(ctx, item)
+	require.NoError(t, err)
+	require.Equal(t, "needs_attention", original.State)
+	require.ErrorIs(t, rt.NotifyAttention(ctx, item, original), errRecoveryPending)
+	first := attentionReceipt(t, st)
+	retireSupervisor(t, st, item.OrchestratorID)
+	begun, err := st.BeginCoordinationDispatch(ctx, first.ID, domain.SessionModeChat, "", time.Now())
+	require.NoError(t, err)
+	require.False(t, begun, "the retired orchestrator must not accept a saved notice")
+	require.NoError(t, coordinator.Process(ctx, first.ID))
+	gap, err := rt.Progress(ctx, item)
+	require.NoError(t, err)
+	require.Equal(t, "unknown", gap.State)
+
+	next := createSupervisor(t, st, item.ProjectID)
+	conv, err := st.CreateConversation(ctx, "replacement", domain.ConversationScopeSession, item.ProjectID, next, time.Now())
+	require.NoError(t, err)
+	delivery.conversation = conv.ID
+	require.NoError(t, st.ClaimChatControllerGeneration(ctx, next, "attention-generation"))
+	for range 2 {
+		p, err := rt.Progress(ctx, item)
+		require.NoError(t, err)
+		require.Equal(t, "needs_attention", p.State)
+		require.NotEqual(t, original.Boundary, p.Boundary)
+		require.ErrorIs(t, rt.NotifyAttention(ctx, item, p), errRecoveryPending)
+	}
+	w := attentionReceipt(t, st)
+	require.Equal(t, next, w.TargetSessionID)
+	require.Equal(t, next, w.CallerSessionID)
+	require.NotEqual(t, first.ID, w.ID)
+	require.NoError(t, coordinator.Process(ctx, w.ID))
+	require.Equal(t, 1, delivery.calls)
+	inspection, err := s.Inspect(ctx, item.ID, next)
+	require.NoError(t, err)
+	require.Equal(t, item.OrchestratorID, inspection.Item.OrchestratorID, "preserve the launch owner")
+	_, err = s.Message(ctx, item.ID, item.OrchestratorID, "old", "resolve conflicts", "queue")
+	require.Error(t, err)
+
+	sink := &queueMessageSink{}
+	rt.Coordination = coordination.New(coordination.Deps{Store: st, Messenger: sink})
+	work, err := s.Message(ctx, item.ID, next, "fix", "resolve conflicts", "queue")
+	require.NoError(t, err)
+	require.Equal(t, next, work.CallerSessionID)
+	require.Equal(t, item.LeadSessionID, work.TargetSessionID)
+	require.Equal(t, 1, sink.calls)
+}
+
+func TestReplacementAttentionRespectsOwnerAndStop(t *testing.T) {
+	s, st, rt, _, _, item := attentionDeliveryFixture(t)
+	ctx := t.Context()
+	next := createSupervisor(t, st, item.ProjectID)
+	_, err := s.Inspect(ctx, item.ID, next)
+	require.Error(t, err, "a live launcher still owns supervision")
+	retireSupervisor(t, st, item.OrchestratorID)
+	p, err := rt.Progress(ctx, item)
+	require.NoError(t, err)
+	require.Equal(t, next, p.Supervisor)
+	require.ErrorIs(t, rt.NotifyAttention(ctx, item, p), errRecoveryPending)
+	w := attentionReceipt(t, st)
+	owner, found, err := st.WorkQueueItemForRequest(ctx, w.ID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, item.ID, owner.ID)
+	_, err = s.SetRunning(ctx, item.ProjectID, view(t, s).Queue.Revision, false)
+	require.NoError(t, err)
+	held, err := s.HoldWork(ctx, w)
+	require.NoError(t, err)
+	require.True(t, held)
+	begun, err := st.BeginCoordinationDispatch(ctx, w.ID, domain.SessionModeChat, "", time.Now())
+	require.NoError(t, err)
+	require.False(t, begun)
+	_, err = s.Message(ctx, item.ID, next, "stop", "resolve conflicts", "queue")
+	require.Error(t, err)
+
+	retireSupervisor(t, st, next)
+	createSupervisor(t, st, item.ProjectID)
+	held, err = s.HoldWork(ctx, w)
+	require.NoError(t, err)
+	require.True(t, held, "the old receipt must remain subject to Stop")
 }
 
 func TestAttentionReservationWaitsForActualDelivery(t *testing.T) {

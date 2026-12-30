@@ -89,6 +89,10 @@ func (s progressStore) GetCoordinationWork(context.Context, string) (domain.Coor
 	return s.work, s.work.ID != "", nil
 }
 
+func (s progressStore) WorkQueueSupervisor(context.Context, string) (domain.SessionID, error) {
+	return "orchestrator", nil
+}
+
 func TestProgressRequiresDurableCompletionAndSettledOwnership(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

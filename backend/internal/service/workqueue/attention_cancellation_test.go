@@ -78,7 +78,7 @@ func TestAttentionCancellationKeepsHandledResultAndExactOwnership(t *testing.T) 
 		require.False(t, found)
 	}
 	// Even a well-formed ID is insufficient with conflicting provenance.
-	for n, target := range []domain.SessionID{coordinationActor(t, st), i.OrchestratorID} {
+	for n, target := range []domain.SessionID{coordinationActor(t, st), i.OrchestratorID, createSupervisor(t, st, i.ProjectID)} {
 		id := fmt.Sprintf("queue-attention-%s-%024x", i.ID, 10+n)
 		m := queueFollowupMetadata(i, id, "unrelated")
 		if target == i.OrchestratorID {
@@ -278,7 +278,7 @@ func TestManualHoldObservesAttentionWithoutReplaying(t *testing.T) {
 func TestCancelledNativeAttentionRequiresMatchingEnd(t *testing.T) {
 	ctx := t.Context()
 	s, st, rt, c, delivery, i := attentionDeliveryFixture(t)
-	orch, err := st.CreateSession(ctx, domain.SessionRecord{Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI,
+	orch, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: i.ProjectID, Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI,
 		Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch"}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	require.NoError(t, err)
 	i.OrchestratorID = orch.ID

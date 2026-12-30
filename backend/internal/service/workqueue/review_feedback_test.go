@@ -131,13 +131,6 @@ func TestSavedReviewNoticeDoesNotSuppressCIOnUpgrade(t *testing.T) {
 			rt.Sessions = readySessions{task: lead}
 			rt.Store = eligibleFeedbackStore(st)
 			now := time.Now()
-			conv, err := st.CreateConversation(ctx, "lead", domain.ConversationScopeSession, item.ProjectID, lead.ID, now)
-			require.NoError(t, err)
-			require.NoError(t, st.ClaimChatControllerGeneration(ctx, lead.ID, "generation"))
-			_, err = st.AppendUserMessage(ctx, conv.ID, lead.ID, "generation", domain.ConversationMessage{ID: "prompt", Text: "work", Origin: domain.MessageOriginAutomation}, "turn", now)
-			require.NoError(t, err)
-			require.NoError(t, st.BindTurnToProvider(ctx, "turn", "provider", now))
-			require.NoError(t, st.SettleTurn(ctx, conv.ID, "provider", domain.TurnStateCompleted, "", now))
 
 			// The old scheduler stopped at the first PR. Both notices used the
 			// same turn and PR facts to identify the finished work.

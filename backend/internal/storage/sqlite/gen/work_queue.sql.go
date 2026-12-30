@@ -1916,3 +1916,21 @@ func (q *Queries) WorkQueueItemIsRetired(ctx context.Context, id string) (bool, 
 	err := row.Scan(&exists)
 	return exists, err
 }
+
+const workQueueSupervisor = `-- name: WorkQueueSupervisor :one
+SELECT s.id FROM work_queue_items i
+JOIN sessions s ON s.project_id = i.project_id
+WHERE i.id = ? AND i.orchestrator_id <> ''
+ AND s.kind = 'orchestrator' AND s.is_terminated = FALSE
+ORDER BY (s.id = i.orchestrator_id) DESC, s.created_at DESC, s.updated_at DESC, s.id DESC
+LIMIT 1
+`
+
+// Preserve the launch owner while live. A clean replacement retires it
+// before creating the next project orchestrator.
+func (q *Queries) WorkQueueSupervisor(ctx context.Context, id string) (domain.SessionID, error) {
+	row := q.db.QueryRowContext(ctx, workQueueSupervisor, id)
+	var id_2 domain.SessionID
+	err := row.Scan(&id_2)
+	return id_2, err
+}

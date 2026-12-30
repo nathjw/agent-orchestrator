@@ -79,12 +79,41 @@ func findWorkQueueItemForRequest(ctx context.Context, q *gen.Queries, id string)
 	return q.FindWorkQueueItemForRequest(ctx, id)
 }
 
+// WorkQueueSupervisor resolves an existing coordinator without changing the
+// launch receipt. During replacement there can be no active coordinator.
+func (s *Store) WorkQueueSupervisor(ctx context.Context, item string) (domain.SessionID, error) {
+	id, err := s.qr.WorkQueueSupervisor(ctx, item)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 func attentionOwner(ctx context.Context, q *gen.Queries, item string, target domain.SessionID) (gen.WorkQueueItem, error) {
 	i, err := q.GetWorkQueueItem(ctx, item)
-	if err == nil && i.OrchestratorID != string(target) {
+	if err != nil || i.OrchestratorID == string(target) {
+		return i, err
+	}
+	supervisor, err := q.WorkQueueSupervisor(ctx, item)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return gen.WorkQueueItem{}, err
+	}
+	if supervisor == target {
+		return i, nil
+	}
+	// Retain the item's Stop and cancellation fences for an earlier
+	// replacement's receipts. Dispatch checks the live supervisor separately.
+	if i.OrchestratorID == "" || supervisor == domain.SessionID(i.OrchestratorID) {
 		return gen.WorkQueueItem{}, sql.ErrNoRows
 	}
-	return i, err
+	rec, err := q.GetSession(ctx, target)
+	if err != nil {
+		return gen.WorkQueueItem{}, err
+	}
+	if !rec.IsTerminated || rec.Kind != domain.KindOrchestrator || rec.ProjectID == nil || string(*rec.ProjectID) != i.ProjectID {
+		return gen.WorkQueueItem{}, sql.ErrNoRows
+	}
+	return i, nil
 }
 
 // ListWorkQueueOwnedRequests includes joins targeted at the lead by its caller.

@@ -24,6 +24,13 @@ func (r SessionRuntime) Delivery(ctx context.Context, item domain.WorkQueueItem)
 	return *checks.delivery, nil
 }
 
+func (p Progress) supervisor(item domain.WorkQueueItem) domain.SessionID {
+	if p.Supervisor != "" {
+		return p.Supervisor
+	}
+	return item.OrchestratorID
+}
+
 func AttentionEvidence(item domain.WorkQueueItem, p Progress) workflow.Fact {
 	check := workflow.Check{State: workflow.Blocked, Reason: p.State}
 	if p.State == "manual_intervention" {
@@ -35,7 +42,7 @@ func AttentionEvidence(item domain.WorkQueueItem, p Progress) workflow.Fact {
 		check.Reason = p.Reason
 		check.Evidence = p.Boundary
 	}
-	return workflow.Evidence("ao.queueAttention", check, workflow.Identity(item.ID, item.OrchestratorID, p.Boundary), workflow.Subject{Scope: "item", Version: item.Revision, Identity: item.ID})
+	return workflow.Evidence("ao.queueAttention", check, workflow.Identity(item.ID, p.supervisor(item), p.Boundary), workflow.Subject{Scope: "item", Version: item.Revision, Identity: item.ID})
 }
 
 // ErrNoticeNotScheduled indicates that no coordination input was attempted.
@@ -68,6 +75,7 @@ func (r SessionRuntime) NotifyBoundary(ctx context.Context, item domain.WorkQueu
 
 	if errors.Is(err, errRecoveryPending) {
 		// A persisted queue input is the receipt for notification scheduling.
+		item.OrchestratorID = progress.supervisor(item)
 		if r.AttentionScheduled(ctx, item, progress.Boundary) {
 			return nil
 		}
@@ -75,26 +83,30 @@ func (r SessionRuntime) NotifyBoundary(ctx context.Context, item domain.WorkQueu
 	return err
 }
 
-// AttentionScheduled reads only the durable scheduling receipt. A saved
-// notice is not evidence that the orchestrator has processed it.
 func (r SessionRuntime) AttentionScheduled(ctx context.Context, item domain.WorkQueueItem, boundary string) bool {
+	return item.OrchestratorID != "" && r.AttentionRecipient(ctx, item, boundary) == item.OrchestratorID
+}
+
+// AttentionRecipient returns the immutable scheduling receipt's recipient.
+// A saved notice does not prove the orchestrator processed it.
+func (r SessionRuntime) AttentionRecipient(ctx context.Context, item domain.WorkQueueItem, boundary string) domain.SessionID {
 	_, w, found, err := r.attentionRequest(ctx, item, boundary)
 	if err != nil || !found || legacyReviewNotice(w) {
-		return false
+		return ""
 	}
 	id, ok := domain.WorkQueueAttentionItem(w)
 	if !ok || id != item.ID {
-		return false
+		return ""
 	}
 	if m := w.MessageMetadata; m != nil {
 		if m.Subject != nil && m.Subject.SessionID != item.LeadSessionID {
-			return false
+			return ""
 		}
-		if m.Recipient != nil && m.Recipient.SessionID != item.OrchestratorID {
-			return false
+		if m.Recipient != nil && m.Recipient.SessionID != w.TargetSessionID {
+			return ""
 		}
 	}
-	return true
+	return w.TargetSessionID
 }
 
 func (r SessionRuntime) queueCurrent(ctx context.Context, item domain.WorkQueueItem, generation int64) error {

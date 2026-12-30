@@ -643,9 +643,10 @@ func (a *Implementation) inspectSupervisor(ctx context.Context, c Claim, itemID 
 			return result(c.Effect.Key, nil)
 		}
 		item.Revision = sub.Version
-		f := workqueue.AttentionEvidence(item, workqueue.Progress{Boundary: boundary})
 		runtime := workqueue.SessionRuntime{Store: db}
-		if f.Key() == c.Effect.Occurrence && runtime.AttentionScheduled(ctx, item, boundary) {
+		recipient := runtime.AttentionRecipient(ctx, item, boundary)
+		f := workqueue.AttentionEvidence(item, workqueue.Progress{Boundary: boundary, Supervisor: recipient})
+		if recipient != "" && f.Key() == c.Effect.Occurrence {
 			return result(c.Effect.Key, nil)
 		}
 	}
