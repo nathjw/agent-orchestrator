@@ -6,7 +6,7 @@ import { EvidenceText } from "./EvidenceText";
 import { ReviewerRow } from "./ReviewerRows";
 import type { Reviewer } from "./reviewers";
 import type { Navigation } from "./Shell";
-import { Workspace } from "./Workspace";
+import { ReadingPane, Workspace } from "./Workspace";
 
 const port = { onmessage: null, postMessage: vi.fn() };
 const lead = { projectId: "lab", id: "task", createdAt: "2026-12-01" } as Session;
@@ -76,6 +76,34 @@ it("reads oversized evidence in a bounded window and resets on a changed pin", a
 	expect(screen.queryByText("End of response")).toBeNull();
 	rerender(view("Another record", "other"));
 	expect(screen.queryByText("Load previous section")).toBeNull();
+});
+
+it("restores only the expanded review whose pin owns the enclosing pane's section anchor", async () => {
+	const text = "x".repeat(130000);
+	let checkpoint = "";
+	const device = { onmessage: null, postMessage: (raw: string) => { checkpoint = JSON.parse(raw).workspace; } };
+	const reviews = () => <Workspace port={device} handle="home" initial={checkpoint}>
+		<ReadingPane scope={{ project: "lab", form: "Reviews" }} label="Task details">
+			{["first", "second"].map(pin => <EvidenceText key={pin} lead={lead} pin={pin} text={text} kind="review" description={pin} />)}
+		</ReadingPane>
+	</Workspace>;
+	const app = render(reviews());
+	for (const toggle of screen.getAllByText("Read full review")) fireEvent.click(toggle);
+	for (let i = 0; i < 7; i++) {
+		await act(async () => fireEvent.click(screen.getAllByText("Load more")[1]));
+	}
+	const pane = screen.getByRole("region", { name: "Task details" });
+	Object.defineProperty(pane, "clientHeight", { value: 600 });
+	const row = pane.querySelector<HTMLElement>('[data-anchor="second-4-256"]')!;
+	vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ top: -10, bottom: 50 } as DOMRect);
+	fireEvent.scroll(pane, { target: { scrollTop: 150 } });
+	expect(checkpoint).toContain("second-4-256");
+	app.unmount();
+	const { container } = render(reviews());
+	await screen.findByText("Load previous section");
+	expect(container.querySelector('[data-anchor="second-4-256"]')).toBeInTheDocument();
+	expect(container.querySelector('[data-anchor="second-0-0"]')).toBeNull();
+	expect(container.querySelector('[data-anchor="first-0-0"]')).toBeInTheDocument();
 });
 
 it("retries the same pinned response and cancels on collapse without marking truncated evidence complete", async () => {

@@ -610,11 +610,17 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 
 export interface Anchor { item?: string; start?: string; sequence?: number; offset: number; top: number }
 
+// Nested evidence shares its enclosing pane's checkpoint. Pass only its
+// key so scrolling doesn't re-render the pane or its readers.
+const ReadingPosition = createContext<string | undefined>(undefined);
+
 // Mark stable message/file/row identities with data-anchor. Restore relative
 // to that content after reflow or a prepend, even when rows changed height.
-export function useReadingAnchor(scope: Scope) {
+export function useReadingAnchor(scope?: Scope) {
 	const store = useStore();
-	return store.get(key(scope, "anchor")) as Anchor | undefined;
+	const parent = useContext(ReadingPosition);
+	const id = scope ? key(scope, "anchor") : parent;
+	return id ? store.get(id) as Anchor | undefined : undefined;
 }
 
 // Chromium can dispatch touch down/up to one row but synthesize the click
@@ -915,7 +921,9 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 	}, [store, id, follow, messageId, ordered, details, trackTrigger, trackFocus]);
 	return <>
 		<div className="reading" ref={ref} role="region" aria-label={label} tabIndex={0} {...tap}>
-			{refresh ? <Pull scope={id} name={refreshLabel ?? label} read={refresh}><div>{children}</div></Pull> : <div>{children}</div>}
+			<ReadingPosition.Provider value={id}>
+				{refresh ? <Pull scope={id} name={refreshLabel ?? label} read={refresh}><div>{children}</div></Pull> : <div>{children}</div>}
+			</ReadingPosition.Provider>
 		</div>
 		{missing && <p role="status">That destination changed. Choose it again from the updated list.</p>}
 		{follow && away && <button className="chat-arrow latest" aria-label="Jump to latest" onClick={jump}><ChatArrow down /></button>}

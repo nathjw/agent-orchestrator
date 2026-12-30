@@ -9,12 +9,15 @@ import { responseSource, type ResponsePin } from "./ReplyReader";
 import { TextSections } from "./TextSections";
 import { inlineSource, TextWindows } from "./textWindows";
 import { PortalSheets, Sheet } from "./Surface";
-import { useView, type Scope } from "./Workspace";
+import { useReadingAnchor, useView, type Scope } from "./Workspace";
 
 function FullText({ scope, text, client, sections, kind }: { kind: string; scope: Scope; text: string; client?: PairedClient; sections?: ResponsePin }) {
 	const windows = useMemo(() => sections ? client && new TextWindows(responseSource(client, sections)) :
 		text.length > 16384 ? new TextWindows(inlineSource(text)) : undefined,
 		[client, sections?.ref.token, sections?.ref.bytes, sections?.handle, sections?.owner, sections?.sequence, text]);
+	const saved = useReadingAnchor()?.item;
+	const prefix = scope.version + "-";
+	const index = saved?.startsWith(prefix) && /^(\d+)(?:-\d+)?$/.exec(saved.slice(prefix.length))?.[1];
 	const { open, viewer } = useEvidence(scope, client);
 	const [link, inspect] = useState("");
 	const openFile = useRef(open);
@@ -27,7 +30,8 @@ function FullText({ scope, text, client, sections, kind }: { kind: string; scope
 	}, [handle]);
 	return <>
 		<article className="document">{windows ?
-			<TextSections windows={windows} open={visit} anchor={scope.version} ending={sections?.ref.truncated ?
+			<TextSections windows={windows} open={visit} anchor={scope.version} initial={index ? Number(index) : undefined}
+				ending={sections?.ref.truncated ?
 				"End of stored response · Truncated by host" : sections?.ref.partial ? "End of stored response · Partial" : "End of " + kind} /> :
 			sections ? <small>Reconnect to read this response.</small> : <Markdown text={text} open={visit} />}</article>
 		<PortalSheets.Provider value={{}}>
