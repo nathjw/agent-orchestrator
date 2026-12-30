@@ -22,7 +22,7 @@ import java.io.FileDescriptor
 import java.io.OutputStream
 
 internal fun dimensions(width: Int, height: Int): Pair<Int, Int> {
-    require(width in 1..16384 && height in 1..16384 && width.toLong() * height <= 32000000)
+    require(width in 1..IMAGE_SIDE && height in 1..IMAGE_SIDE && width.toLong() * height <= 100_000_000L)
     val scale = 1600.0 / maxOf(width, height)
     return (width * scale).toInt().coerceAtLeast(1) to (height * scale).toInt().coerceAtLeast(1)
 }
@@ -36,6 +36,10 @@ private fun image(fd: FileDescriptor, region: ImageRegion?, thumbnail: Boolean, 
     val w = options.outWidth
     val h = options.outHeight
     dimensions(w, h)
+    // Only permit larger sources on codecs with native subsampling.
+    if (options.outMimeType !in setOf("image/png", "image/jpeg")) {
+        require(maxOf(w, h) <= 16384 && w.toLong() * h <= 32_000_000)
+    }
     val orientation = runCatching { ExifInterface(fd).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) }.getOrDefault(1)
     // Metadata readers can advance the shared file offset.
     Os.lseek(fd, 0L, OsConstants.SEEK_SET)

@@ -4781,7 +4781,7 @@ type WorkQueueAttachmentQuery workqueuesvc.AttachmentReview
 type WorkQueueAttachmentDownload struct {
 	Content      []byte `contentType:"application/octet-stream"`
 	ETag         string `header:"ETag" required:"true" description:"Quoted lowercase hex SHA-256 of the raw response bytes."`
-	Length       int64  `header:"Content-Length" required:"true" minimum:"1" maximum:"16777216"`
+	Length       int64  `header:"Content-Length" required:"true" minimum:"1" maximum:"52428800"`
 	Disposition  string `header:"Content-Disposition" required:"true" enum:"attachment"`
 	CacheControl string `header:"Cache-Control" required:"true" enum:"no-store"`
 	NoSniff      string `header:"X-Content-Type-Options" required:"true" enum:"nosniff"`

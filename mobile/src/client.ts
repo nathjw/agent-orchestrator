@@ -57,7 +57,7 @@ export interface ArchiveEntry {
 }
 export interface Archive { kind: "archive"; archive: string; entries: ArchiveEntry[] }
 export type MemberPreview = { kind: "text"; text: string; truncated: boolean } |
-	{ kind: "pdf" | "image"; src: string; pages: number; frameOnly: boolean; detail?: ImageSource };
+	{ kind: "pdf" | "image"; src: string; pages: number; frameOnly: boolean; document?: string; detail?: ImageSource };
 export type Preview = MemberPreview | Archive;
 interface Upload {
 	scope: FileScope;
@@ -207,6 +207,7 @@ interface Reads {
 	downloadConversationImage: PromptImage & { thumbnail: boolean };
 	downloadWorkQueueAttachment: QueueDownload & { page: number };
 	previewMember: { archive: string; entry: string; page: number };
+	pdfPage: { document: string; page: number };
 	imageRegion: ImageRegion & { source: string };
 	previewLocal: { scope: FileScope; file: string; page: number };
 	listSessions: Required<Pick<SessionQuery, "project" | "kind" | "limit" | "cursor">> & Pick<SessionQuery, "sort"> & { active: boolean };
@@ -229,7 +230,7 @@ type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openP
 	K extends "resumeMember" | "resumeOrchestrator" ? Output<"resumeAgent"> :
 	K extends "spawnStandalone" ? Output<"spawnSession"> :
 	K extends "openHtmlArtifact" ? { closed: true } | { versions: true } | { verified: true } :
-	K extends "previewMember" ? MemberPreview :
+	K extends "previewMember" | "pdfPage" ? MemberPreview :
 	K extends "imageRegion" ? { src: string } :
 	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
 	K extends "previewVersion" | "previewLocal" | "downloadConversationImage" | "downloadWorkQueueAttachment" ? Preview :
@@ -412,8 +413,9 @@ export class PairedClient {
 			const envelope = { v: 1, id, ...this.scope };
 			const payload = JSON.stringify({ ...envelope, op, args });
 			if (payload.length > 262144) return reject(new HostError(op, 413));
-			const jsonRead = !checked && !consume &&
-				!["openPullRequest", "openHtmlArtifact", "previewLocal", "previewVersion", "downloadConversationImage", "downloadWorkQueueAttachment", "previewMember", "imageRegion"].includes(op);
+			const download = ["previewVersion", "downloadConversationImage", "downloadWorkQueueAttachment"].includes(op);
+			const preview = download || ["previewLocal", "previewMember", "pdfPage", "imageRegion"].includes(op);
+			const jsonRead = !checked && !consume && !preview && op !== "openPullRequest" && op !== "openHtmlArtifact";
 			const chunks: string[] = [];
 			let timer: ReturnType<typeof setTimeout>;
 			const finish = () => {
@@ -444,7 +446,7 @@ export class PairedClient {
 					this.lost(new HostError(op, 0, undefined, undefined, "OFFLINE"));
 				}, consume ? 40000 : jsonRead ? 90000 : op === "openHtmlArtifact" ? 18 * 60000 :
 					["stopAgents", "spawnOrchestrator", "resumeMember", "resumeOrchestrator", "resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(op) ? 690000 :
-					["sendReviewerConversationMessage", "previewVersion", "downloadConversationImage", "downloadWorkQueueAttachment", "stageSessionAttachments", "spawnStandalone", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
+					download || ["sendReviewerConversationMessage", "stageSessionAttachments", "spawnStandalone", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
 			};
 			const malformed = () => {
 				finish();
@@ -460,7 +462,7 @@ export class PairedClient {
 				// Chunks belong only to this pending call on this generation.
 				// Acknowledge one at a time and publish only a complete result.
 				if (jsonRead && reply.progress === true) return arm();
-				if (op === "openHtmlArtifact" && typeof reply.received === "number" && Number.isSafeInteger(reply.received)) {
+				if ((download || op === "openHtmlArtifact") && typeof reply.received === "number" && Number.isSafeInteger(reply.received)) {
 					progress?.(reply.received);
 					return arm();
 				}
@@ -484,7 +486,7 @@ export class PairedClient {
 				const requestId = typeof reply.requestId === "string" ? reply.requestId : undefined;
 				if (!consume && status >= 200 && status < 300 && reply.body && typeof reply.body === "object") {
 					// Keep native snapshots and one-use rasters tied to the reader after delivery.
-					if (["downloadConversationImage", "downloadWorkQueueAttachment", "previewLocal", "previewVersion", "previewMember", "imageRegion"].includes(op) &&
+					if (preview &&
 						("src" in reply.body || "archive" in reply.body))
 						signal?.addEventListener("abort", release, { once: true });
 					// Let the snapshot consumer see removals or access loss before

@@ -27,7 +27,7 @@ function imageRequest(file: File, sequence: number, row: Session): PromptImage |
 	if (file.projectId !== (row.projectId ?? "") || !row.createdAt || file.createdAt !== row.createdAt ||
 		!Number.isSafeInteger(sequence) || sequence < 1 || !token || !/^[a-f0-9]{64}$/.test(token) ||
 		!/^attachment-[a-f0-9]{64}([.][a-zA-Z0-9_-]+)+$/.test(identity) ||
-		!/^image\/(png|jpe?g|webp|gif)$/.test(mimeType) || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > 16 * 1048576 ||
+		!/^image\/(png|jpe?g|webp|gif)$/.test(mimeType) || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > 50 * 1048576 ||
 		!name || /[\\/\p{Cc}]/u.test(name)) return;
 	return { sessionId: row.id, sequence, token, identity, name, bytes, mimeType };
 }
@@ -43,7 +43,8 @@ function Thumbnail({ gallery, request, label, position }: {
 	useEffect(() => {
 		show(undefined);
 		fail(false);
-		if (!client || client.scope.handle !== handle || typeof IntersectionObserver === "undefined") return;
+		// This route returns original bytes. Keep large images tap-to-load.
+		if (request.bytes > 16 * 1048576 || !client || client.scope.handle !== handle || typeof IntersectionObserver === "undefined") return;
 		let pending: AbortController | undefined;
 		const observer = new IntersectionObserver(entries => {
 			if (!entries.at(-1)?.isIntersecting) {
@@ -69,7 +70,7 @@ function Thumbnail({ gallery, request, label, position }: {
 		});
 		observer.observe(tile.current!);
 		return () => { observer.disconnect(); pending?.abort(); };
-	}, [client, handle, request.token]);
+	}, [client, handle, request.token, request.bytes]);
 	const title = request.name + " · " + position;
 	return <button className="prompt-tile" ref={tile} type="button" title={title}
 		aria-label={"Open " + title + (failed ? " · Thumbnail unavailable" : "")}
@@ -137,7 +138,7 @@ export function PromptFiles({ content, files = [], gallery, sequence = 0, pendin
 			</small>);
 		} else rows.push(<details key={i} className="prompt-file">
 			<summary><FileIcon path={file.name} />{number}<bdi>{file.name}</bdi><span className="sr-only"> · {position}</span><ChevronRight /></summary>
-			<small>{file.mimeType} · {sizeLabel(file.bytes)} · {file.bytes > 16 * 1048576 ? "Too large to preview here." : "Preview unavailable. Check Desktop."}</small>
+			<small>{file.mimeType} · {sizeLabel(file.bytes)} · Preview unavailable. Check Desktop.</small>
 		</details>);
 	}
 	flushGallery();

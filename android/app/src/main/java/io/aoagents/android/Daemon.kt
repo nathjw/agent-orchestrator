@@ -143,7 +143,10 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             .header("X-AO-Expected-Host-ID", host.identity)
             .header("X-Request-Id", requestId)
             .header("Accept", if (operation.stream) "text/event-stream" else "application/json")
-        if (operation.preview?.queue != null || operation.original != null) {
+        val pin = operation.original
+        val preview = operation.preview
+        val download = pin != null || preview != null
+        if (download) {
             request.header("Accept", "application/octet-stream").header("Accept-Encoding", "identity")
         }
         if (project != null) request.header("X-AO-Project-Policy", "${approval.session}:${project.live}:${project.revision}")
@@ -166,13 +169,13 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             .callTimeout(0, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS).build()
         // Bound inactivity, not total download time. Identity probes still
         // have their own short deadlines, and no request is replayed.
-        else if (operation.jsonRead || operation.original != null) client.newBuilder()
+        else if (operation.jsonRead || download) client.newBuilder()
             .callTimeout(0, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
         // Native history restore can take ten minutes. Hold drains agents sequentially.
         // Keep this below the bridge deadline, with room for the identity probes.
         else if (operation.taskLifecycle) client.newBuilder()
             .callTimeout(11, TimeUnit.MINUTES).readTimeout(11, TimeUnit.MINUTES).build()
-        else if (operation.upload != null || operation.preview != null) {
+        else if (operation.upload != null) {
             val builder = client.newBuilder().callTimeout(120, TimeUnit.SECONDS)
             // Standalone startup delivers the first turn before sending response headers.
             if (operation.standaloneLaunch) builder.readTimeout(120, TimeUnit.SECONDS)
@@ -190,19 +193,24 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
                 if (response.header("Content-Type")?.substringBefore(';') != "text/event-stream") fail(Status.INCOMPATIBLE)
                 readChanges(source, emit)
             }
-            if (response.isSuccessful && (operation.original != null || operation.preview != null)) {
+            if (response.isSuccessful && download) {
                 if (status != 200) fail(Status.STALE)
-                val body = if (operation.original != null) {
-                    val pin = operation.original
+                if (response.header("Content-Range") != null || response.header("Content-Encoding") != null) fail(Status.STALE)
+                val hash = pin?.fingerprint ?: preview?.fingerprint
+                if (hash != null) {
                     val lengths = response.headers.values("Content-Length")
-                    if (response.headers.values("ETag").singleOrNull() != "\"${pin.fingerprint}\"" ||
-                        lengths.isNotEmpty() && lengths.singleOrNull() != pin.size.toString() ||
-                        response.header("Content-Encoding") != null || response.header("Content-Range") != null) fail(Status.STALE)
+                    val size = pin?.size ?: requireNotNull(preview).size.toLong()
+                    if (response.headers.values("ETag").singleOrNull() != "\"$hash\"" ||
+                        lengths.isNotEmpty() && lengths.singleOrNull() != size.toString()) fail(Status.STALE)
+                }
+                val body = if (pin != null) {
                     verifyDownload(requireNotNull(original), checkedSource(source, host.token, work) {}, work, pin.size, pin.fingerprint) {
                         emit(mapOf("received" to it))
                     }
                     emptyMap()
-                } else requireNotNull(previews).download(requireNotNull(operation.preview), source, work, response.headers)
+                } else requireNotNull(previews).download(requireNotNull(preview), source, work, response.headers) {
+                    emit(mapOf("received" to it))
+                }
                 return mapOf("status" to status, "body" to body, "requestId" to requestId)
             }
             // Decide from decompressed bytes on this connection, including for

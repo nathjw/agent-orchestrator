@@ -10,6 +10,10 @@ class ImageRegionTest {
     @get:Rule val temp = TemporaryFolder()
 
     @Test fun limitsBeforeDecode() {
+        assertEquals(32, overviewSample(1024, 40000))
+        ImageRegion.parse(mapOf("source" to "token", "left" to 0.0, "top" to 39000.0,
+            "right" to 1024.0, "bottom" to 40000.0, "sample" to 1.0)).check(1024, 40000)
+        assertThrows(IllegalArgumentException::class.java) { ImageRegion(0, 0, 65535, 65535, 1).check(65535, 65535) }
         assertEquals(2, overviewSample(2248, 2480))
         assertEquals(4, overviewSample(3600, 2400))
         assertEquals(1, overviewSample(1600, 800))
@@ -30,7 +34,7 @@ class ImageRegionTest {
         val previews = Previews(Documents(temp.root)) { input, output, _, _, region ->
             val marker = input.run { seek(3); read() }
             input.seek(3)
-            input.write(0) // Decoder can only mutate a disposable copy.
+            assertThrows(java.io.IOException::class.java) { input.write(0) }
             output.write(marker)
             outputs.add(output)
             calls++

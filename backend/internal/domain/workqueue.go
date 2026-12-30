@@ -195,15 +195,22 @@ func workQueueAttachmentPath(hash [sha256.Size]byte, name, mime, ext string) str
 
 // VerifiedFingerprint returns the raw byte digest only for the saved identity.
 func (a WorkQueueAttachment) VerifiedFingerprint(content []byte) (string, bool) {
+	if int64(len(content)) != a.Bytes {
+		return "", false
+	}
+	return a.VerifiedDigest(sha256.Sum256(content))
+}
+
+// VerifiedDigest checks a digest computed over exactly a.Bytes canonical bytes.
+func (a WorkQueueAttachment) VerifiedDigest(hash [sha256.Size]byte) (string, bool) {
 	_, ext, ok := strings.Cut(a.Path, ".")
-	if !ok || int64(len(content)) != a.Bytes || a.Bytes <= 0 {
+	if !ok || a.Bytes <= 0 {
 		return "", false
 	}
 	name := a.Name
 	if name == a.Path {
 		name = "" // saveAttachments supplies the canonical name for unnamed uploads.
 	}
-	hash := sha256.Sum256(content)
 	if workQueueAttachmentPath(hash, name, a.MimeType, "."+ext) != a.Path {
 		return "", false
 	}

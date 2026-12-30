@@ -34,6 +34,13 @@ export function archiveHost() {
 			reply({ status: 200, body: window.snapshot });
 			return true;
 		}
+		if (op === "pdfPage") {
+			if (args.document !== window.pdfDocument) throw new Error("Invalid document identity");
+			reply(args.page === 2 && window.denySecondPage ? { status: 0, failure: "DENIED" } : { status: 200, body: {
+				kind: "pdf", pages: 2, src: "https://appassets.androidplatform.net/preview/" + crypto.randomUUID(),
+			} });
+			return true;
+		}
 		if (op !== "previewMember") return;
 		calls.push(args);
 		const entry = window.snapshot.entries.find(row => row.id === args.entry);
@@ -48,6 +55,7 @@ export function archiveHost() {
 			"## Unfolded display\nUse both panes to compare the proposed changes.";
 		const media = ["image", "pdf"].includes(entry.kind);
 		reply({ status: 200, body: media ? {
+			document: entry.kind === "pdf" ? (window.pdfDocument = crypto.randomUUID()) : undefined,
 			kind: entry.kind, pages: entry.kind === "pdf" ? 2 : 1, frameOnly: false,
 			src: "https://appassets.androidplatform.net/preview/" + crypto.randomUUID(),
 			detail: entry.kind === "image" ? window.detail : undefined,

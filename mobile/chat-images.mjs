@@ -47,7 +47,7 @@ export function imageHost(before) {
 		m(13, "I’ll check the cover and unfolded views against the same brief."),
 		mixed(14, [{ ...left, ordinal: 2 }, { ...right, ordinal: 4 }], documents),
 		mixed(15, [brief, left, { ...right, token: undefined }, notes]),
-		mixed(16, [brief, left], [documents[1]]),
+		mixed(16, [brief, { ...left, bytes: 52428799 }], [documents[1]]),
 		m(17, "End notes\n\n".repeat(24)),
 	];
 	window.imageReads = [];
@@ -195,7 +195,8 @@ export async function checkImages({ page, button, back, capture, before }) {
 				await row.evaluate(el => el.scrollIntoView({ block: "center" }));
 				await settle(page);
 				const tiles = row.locator(".prompt-tile");
-				if (id === 15) await row.getByRole("button", { name: /2 of 4 · Thumbnail unavailable/ }).waitFor();
+				if (id === 16) assert.ok(!(await reads()).some(r => r.sequence === 16 && r.thumbnail));
+				else if (id === 15) await row.getByRole("button", { name: /2 of 4 · Thumbnail unavailable/ }).waitFor();
 				else {
 					await tiles.last().locator("img").waitFor();
 					await tiles.evaluateAll(nodes => Promise.all(nodes.map(n => n.querySelector("img").decode())));

@@ -13,8 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-const MaxPreviewBytes = 16 << 20
-
 // PromptFile is captured from the upload, never imported from a worktree.
 // Saved binds the original name, type and bytes using the queue's fingerprint format.
 type PromptFile struct {
@@ -79,18 +77,10 @@ func (s *Store) Prompt(ctx context.Context, owner domain.SessionRecord, key, tex
 }
 
 // ReadPrompt never falls back to a mutable workspace or another owner.
-func (s *Store) ReadPrompt(ctx context.Context, id domain.SessionID, file PromptFile) ([]byte, error) {
+func (s *Store) ReadPrompt(ctx context.Context, id domain.SessionID, file PromptFile) (*Preview, error) {
 	name, ok := NameFromWorkspacePath(file.Path)
-	if !ok || file.Saved.Bytes <= 0 || file.Saved.Bytes > MaxPreviewBytes {
+	if !ok {
 		return nil, fs.ErrInvalid
 	}
-	f, info, err := s.Open(ctx, id, name)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	if info.Size() != file.Saved.Bytes {
-		return nil, fs.ErrInvalid
-	}
-	return io.ReadAll(io.LimitReader(contextReader{ctx: ctx, reader: f}, file.Saved.Bytes+1))
+	return s.OpenPreview(ctx, id, name, file.Saved)
 }

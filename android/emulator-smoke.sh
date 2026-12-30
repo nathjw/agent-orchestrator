@@ -6,13 +6,14 @@ workspace=$PWD
 cd "$(dirname "$0")"
 suite=${1-all}
 case "$suite" in
-  all|pairing|adaptive|downloads|policy) ;;
+  all|pairing|adaptive|downloads|media|policy) ;;
   upgrade) : "${AO_ANDROID_CANDIDATES:?Set AO_ANDROID_CANDIDATES for the upgrade suite}" ;;
-  *) echo "Usage: $0 [all|pairing|upgrade|adaptive|downloads|policy] [build-command ...]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [all|pairing|upgrade|adaptive|downloads|media|policy] [build-command ...]" >&2; exit 2 ;;
 esac
 # sdkmanager installs adb here, but the runner may omit it from PATH.
 export PATH="${ANDROID_HOME:?Set ANDROID_HOME}/platform-tools:$PATH"
-export ANDROID_SERIAL=emulator-5554
+port=${AO_EMULATOR_PORT:-5554}
+export ANDROID_SERIAL=emulator-$port
 devices=$(adb devices </dev/null)
 if grep -q "^$ANDROID_SERIAL[[:space:]]" <<< "$devices"; then
   echo "$ANDROID_SERIAL already in use" >&2
@@ -35,7 +36,7 @@ echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
 # can handle Back before the test reaches the app's callback.
 sed -i 's/^hw.keyboard=.*/hw.keyboard=yes/' "$ANDROID_AVD_HOME/ao.avd/config.ini"
 grep -qx 'hw.keyboard=yes' "$ANDROID_AVD_HOME/ao.avd/config.ini"
-"$ANDROID_HOME/emulator/emulator" -avd ao -port 5554 -no-window -no-audio -no-snapshot \
+"$ANDROID_HOME/emulator/emulator" -avd ao -port "$port" -no-window -no-audio -no-snapshot \
   -no-boot-anim -gpu off -feature -Vulkan -cores 2 -no-metrics &
 pid=$!
 if (( $# > 1 )); then
@@ -82,4 +83,7 @@ if [[ $suite == all || $suite == adaptive ]]; then
 fi
 if [[ $suite == downloads ]]; then
   phase downloads 180 python3 -u pairing-smoke.py --downloads
+fi
+if [[ $suite == media ]]; then
+  phase media 300 python3 -u pairing-smoke.py --media
 fi

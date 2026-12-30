@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -126,7 +128,7 @@ func (c *ConversationsController) promptFiles(ctx context.Context, s chatsvc.Sna
 		add := func(src promptSource, index int) {
 			a := src.file.Saved
 			d := PromptFileResponse{Name: a.Name, MimeType: a.MimeType, Bytes: a.Bytes, Identity: a.Path, CreatedAt: owner.CreatedAt, ProjectID: owner.ProjectID, Opening: opening}
-			if rasterType(a.MimeType) != "" && a.Bytes > 0 && a.Bytes <= attachmentstore.MaxPreviewBytes {
+			if rasterType(a.MimeType) != "" && a.Bytes > 0 && a.Bytes <= attachmentstore.MaxFileBytes {
 				pin, _ := json.Marshal([]any{owner.ID, s.Conversation.ID, s.Conversation.ActiveBranchID, kind, msg.ID, msg.Sequence, msg.Revision, msg.Origin, msg.TurnID, msg.ClientMessageID, msg.Text, version, index, src.file.Path, d})
 				d.Token = fmt.Sprintf("%x", sha256.Sum256(pin))
 				if want == d.Token {
@@ -243,20 +245,38 @@ func (c *ConversationsController) image(w http.ResponseWriter, r *http.Request) 
 		changed()
 		return
 	}
-	data := src.inline
-	if data == nil {
-		data, err = c.Renders.ReadPrompt(ctx, id, src.file)
+	var file workqueuesvc.AttachmentSnapshot
+	if data := src.inline; data == nil {
+		stream, err := c.Renders.ReadPrompt(ctx, id, src.file)
+		if errors.Is(err, fs.ErrInvalid) {
+			changed()
+			return
+		}
 		if err != nil {
 			envelope.WriteAPIError(w, r, 404, "not_found", "CHAT_IMAGE_MISSING", "Original image unavailable.", nil)
 			return
 		}
+		defer stream.Close()
+		if stream.Type != rasterType(src.file.Saved.MimeType) || ctx.Err() != nil || lookup() == nil {
+			changed()
+			return
+		}
+		file = workqueuesvc.AttachmentSnapshot{Stream: stream, Fingerprint: stream.Fingerprint}
+	} else {
+		fingerprint, ok := src.file.Saved.VerifiedFingerprint(data)
+		if !ok || http.DetectContentType(data) != rasterType(src.file.Saved.MimeType) || ctx.Err() != nil || lookup() == nil {
+			changed()
+			return
+		}
+		file = workqueuesvc.AttachmentSnapshot{Content: data, Fingerprint: fingerprint}
 	}
-	fingerprint, ok := src.file.Saved.VerifiedFingerprint(data)
-	if !ok || http.DetectContentType(data) != rasterType(src.file.Saved.MimeType) || ctx.Err() != nil || lookup() == nil {
-		changed()
-		return
+	if err := writeAttachment(w, r, file); err != nil {
+		if errors.Is(err, fs.ErrInvalid) {
+			changed()
+			return
+		}
+		envelope.WriteErrorWithCode(w, r, err, "CHAT_IMAGE_FAILED", "Unable to read the original image")
 	}
-	writeAttachment(w, r, workqueuesvc.AttachmentSnapshot{Content: data, Fingerprint: fingerprint})
 }
 
 // Keep the service's backing slices intact, including any cached neighbours.

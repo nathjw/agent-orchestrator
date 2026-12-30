@@ -6516,7 +6516,7 @@ paths:
               required: true
               schema:
                 format: int64
-                maximum: 1.6777216e+07
+                maximum: 5.24288e+07
                 minimum: 1
                 type: integer
               style: simple
@@ -6564,7 +6564,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Download a verified saved file up to 16 MiB at the reviewed item revision
+      summary: Download a verified saved file at the reviewed revision (16 MiB, or
+        50 MiB for supported media and ZIP)
       tags:
       - projects
   /api/v1/projects/{projectId}/work-queue/items/{itemId}/cancel:
@@ -11077,7 +11078,7 @@ paths:
               required: true
               schema:
                 format: int64
-                maximum: 1.6777216e+07
+                maximum: 5.24288e+07
                 minimum: 1
                 type: integer
               style: simple

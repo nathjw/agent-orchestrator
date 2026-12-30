@@ -142,8 +142,9 @@ internal class DataChannel(
                         deliver(mapOf("status" to 200, "body" to body), true)
                         return@Runnable
                     }
-                    if (name == "imageRegion") {
-                        val body = requireNotNull(previews).region(args, work)
+                    if (name == "imageRegion" || name == "pdfPage") {
+                        val reader = requireNotNull(previews)
+                        val body = if (name == "pdfPage") reader.page(args, work) else reader.region(args, work)
                         deliver(mapOf("status" to 200, "body" to body), true)
                         return@Runnable
                     }
@@ -209,7 +210,7 @@ internal class DataChannel(
                         daemon.execute(host, operation, previews, transfer = transfer) { frame ->
                             if (!slots.tryAcquire(1, TimeUnit.SECONDS)) fail(Status.OFFLINE)
                             work.check()
-                            deliver(mapOf("event" to frame), false)
+                            deliver(if (operation.preview != null) frame else mapOf("event" to frame), false)
                         }
                     }
                     val revoked = response["status"] == 401 && (response["body"] as? Map<*, *>)?.get("code") == "DEVICE_REVOKED"

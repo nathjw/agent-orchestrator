@@ -66,7 +66,7 @@ class ImageRegionChannelTest {
         // Open, unlinked source descriptors remain valid without the directory.
         assertTrue(directory.delete())
         channel.send("2", "imageRegion", args)
-        assertEquals("DENIED", reply("2")["failure"])
+        assertEquals("FILE_STORAGE", reply("2")["failure"])
         assertEquals(binding, channel.generation)
         channel.checkRead()
         assertTrue(directory.mkdir())

@@ -6,11 +6,15 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/stretchr/testify/require"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -20,6 +24,7 @@ import (
 
 type queueHTTPFake struct {
 	WorkQueueService
+	attachment     workqueuesvc.AttachmentSnapshot
 	project        domain.ProjectID
 	id, attempt    string
 	caller         domain.SessionID
@@ -443,7 +448,7 @@ func TestWorkQueueHTTPDependencyEditsPreserveOmissionAndClear(t *testing.T) {
 }
 
 func (f *queueHTTPFake) ReadAttachment(context.Context, domain.ProjectID, string, workqueuesvc.AttachmentReview) (workqueuesvc.AttachmentSnapshot, error) {
-	return workqueuesvc.AttachmentSnapshot{}, f.err
+	return f.attachment, f.err
 }
 
 func TestWorkQueueHTTPAttachmentStorageFailure(t *testing.T) {
@@ -460,5 +465,58 @@ func TestWorkQueueHTTPAttachmentStorageFailure(t *testing.T) {
 	body := res.Body.String()
 	if !strings.Contains(body, "WORK_QUEUE_ATTACHMENT_FAILED") || strings.Contains(body, cause.Path) || res.Header().Get("ETag") != "" {
 		t.Fatal("storage failure must return a sanitized API error without attachment headers")
+	}
+}
+
+func TestWorkQueueHTTPAttachmentStreamFailure(t *testing.T) {
+	const block = 64 << 10
+	for _, tc := range []struct {
+		name   string
+		offset int64
+		status int
+		code   string
+	}{
+		{"changed first block", 0, 409, "WORK_QUEUE_ATTACHMENT_CHANGED"},
+		{"read failure", -1, 500, "WORK_QUEUE_ATTACHMENT_FAILED"},
+		{"changed second block", block, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			store := attachmentstore.New(dir)
+			data := make([]byte, block+1)
+			copy(data, "%PDF-1.7")
+			file := attachmentstore.Uploaded("survey.pdf", "survey.pdf", "application/pdf", ".pdf", data).Saved
+			require.NoError(t, store.PutCanonical(t.Context(), "item", file.Path, data))
+			stream, err := store.OpenPreview(t.Context(), "item", file.Path, file)
+			require.NoError(t, err)
+			t.Cleanup(stream.Close)
+			// Change the already verified descriptor before the controller starts streaming.
+			path := filepath.Join(dir, "attachments", "item", file.Path)
+			if tc.offset < 0 {
+				require.NoError(t, os.Truncate(path, 0))
+			} else {
+				f, err := os.OpenFile(path, os.O_WRONLY, 0)
+				require.NoError(t, err)
+				_, err = f.WriteAt([]byte("!"), tc.offset)
+				require.NoError(t, f.Close())
+				require.NoError(t, err)
+			}
+			svc := &queueHTTPFake{attachment: workqueuesvc.AttachmentSnapshot{Stream: stream, Fingerprint: stream.Fingerprint}}
+			router := chi.NewRouter()
+			(&WorkQueueController{Svc: svc}).Register(router)
+			req := httptest.NewRequest("GET", "/projects/p/work-queue/items/item/attachment?revision=1&createdAt=2026-01-01T00:00:00Z&attachmentId="+file.Path, nil)
+			res := httptest.NewRecorder()
+			if tc.status == 0 {
+				require.PanicsWithValue(t, http.ErrAbortHandler, func() { router.ServeHTTP(res, req) })
+				require.Equal(t, data[:block], res.Body.Bytes())
+				return
+			}
+			router.ServeHTTP(res, req)
+			require.Equal(t, tc.status, res.Code)
+			require.Contains(t, res.Body.String(), tc.code)
+			for _, header := range []string{"Content-Length", "ETag", "Content-Disposition"} {
+				require.Empty(t, res.Header().Get(header))
+			}
+		})
 	}
 }

@@ -49,6 +49,27 @@ internal fun scratch(dir: File): RandomAccessFile {
     }
 }
 
+// Open both handles before unlinking. The decoder only receives a read-only
+// descriptor, even for later page and region requests on the same snapshot.
+internal fun snapshot(dir: File, write: (RandomAccessFile) -> Unit): RandomAccessFile {
+    val path = fileAccess { File.createTempFile("ao-", ".bin", dir) }
+    try {
+        fileAccess { RandomAccessFile(path, "rw") }.use { writer ->
+            val reader = fileAccess { RandomAccessFile(path, "r") }
+            try {
+                if (!path.delete()) fail(Status.FILE_STORAGE)
+                write(writer)
+                return reader
+            } catch (e: Throwable) {
+                reader.close()
+                throw e
+            }
+        }
+    } finally {
+        if (path.exists()) path.delete()
+    }
+}
+
 internal fun safeName(value: String): String {
     val name = value.substringAfterLast('/').substringAfterLast('\\')
         .replace(Regex("[\\p{C}<>:\"|?*]"), "_").trim().trim('.')

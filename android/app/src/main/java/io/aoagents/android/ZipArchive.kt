@@ -104,7 +104,7 @@ private data class Record(
         directory -> "folder"
         encrypted -> "encrypted"
         method != 0 && method != 8 || flags and 0x080e.inv() != 0 -> "unsupported"
-        size > PREVIEW_LIMIT || size > packed * MAX_RATIO -> "limit"
+        size > FILE_LIMIT || size > packed * MAX_RATIO || size > PREVIEW_LIMIT && kind(name) in setOf("text", "markdown") -> "limit"
         else -> kind(name)
     }
 
@@ -193,7 +193,7 @@ private fun index(file: RandomAccessFile, budget: Budget): List<Record> {
         valid(dos and 0x408 == 0 && (dos and 16 == 0 || name.endsWith('/')))
         val record = Record(central.uint(pos + 42), name, central.word(pos + 8), central.word(pos + 10),
             central.uint(pos + 16), central.uint(pos + 20), central.uint(pos + 24))
-        total += record.size
+        if (record.type in setOf("image", "pdf", "text", "markdown")) total += record.size
         limit(total <= MAX_TOTAL)
         pos = next
         record
@@ -282,7 +282,7 @@ internal class ZipArchive(val owner: String, private val file: RandomAccessFile,
                 written += n
                 valid(written <= record.size)
                 crc.update(bytes, 0, n)
-                output.write(bytes, 0, n)
+                fileAccess { output.write(bytes, 0, n) }
                 if (inflater != null) {
                     if (inflater.finished()) {
                         valid(inflater.bytesRead == record.packed)

@@ -126,6 +126,22 @@ it("resolves the exact completed assistant turn and rejects another conversation
 	expect((await check()).error).toBeTruthy();
 });
 
+it("pins large image evidence and releases its verified snapshot before acceptance", async () => {
+	const ref = { ...file, reference: "display.png" };
+	const owner = { ...lead, taskParentId: lead.id, id: "reader",
+		artifactFiles: [{ id: ref.artifactId, path: ref.reference, registered: true, size: 100 }] };
+	const read = vi.fn(async (op: string) => ({ body: op === "getSession" ? { session: owner } :
+		op === "listSessionArtifactVersions" ? { path: ref.reference, versions: [
+			{ version: 3, size: 100, fileFingerprint: "c".repeat(64) }, { version: 2, size: 52428799, fileFingerprint: ref.fingerprint }] } :
+			{ kind: "image" } }));
+	const api = { read, scope: { handle: "phone" } } as unknown as PairedClient;
+	const signal = new AbortController().signal;
+	const checks = await inspectResults(api, lead, [{ ...result, references: [ref] }], undefined, signal);
+	expect(await verifyFiles(api, checks, signal)).toBeUndefined();
+	expect(read).toHaveBeenLastCalledWith("previewVersion", { sessionId: "reader", path: ref.reference,
+		version: 2, size: 52428799, fingerprint: ref.fingerprint, page: 1 }, expect.objectContaining({ aborted: true }));
+});
+
 it("verifies delivered HTML for acceptance without opening the viewer or reading text", async () => {
 	const ref = { ...file, reference: "charts/bridge.HTM" };
 	const owner = { ...lead, taskParentId: lead.id, id: "reader",

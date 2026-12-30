@@ -174,4 +174,13 @@ func TestAndroidQueueAttachment(t *testing.T) {
 	require.NoError(t, err)
 	res := request(phoneToken, path(large, large.Attachments[0].Path), "", 400)
 	require.Contains(t, res.Body.String(), "WORK_QUEUE_ATTACHMENT_TOO_LARGE")
+
+	data := make([]byte, (16<<20)+1)
+	copy(data, "%PDF-1.7")
+	files[0] = workqueue.AttachmentInput{Name: "survey.pdf", Content: data, Ext: ".pdf", MimeType: "application/pdf"}
+	pdf, err := s.Create(ctx, "lab", workqueue.ItemInput{ClientRequestID: "pdf", Title: "PDF", Prompt: "Read", LaneID: lane, Attachments: &files})
+	require.NoError(t, err)
+	res = request(phoneToken, path(pdf, pdf.Attachments[0].Path), "", 200)
+	require.Equal(t, fmt.Sprintf(`"%x"`, sha256.Sum256(data)), res.Header().Get("ETag"))
+	require.True(t, bytes.Equal(data, res.Body.Bytes()))
 }

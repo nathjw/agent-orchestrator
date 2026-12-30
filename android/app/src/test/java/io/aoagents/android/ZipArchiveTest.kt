@@ -207,7 +207,7 @@ class ZipArchiveTest {
         rejects(Status.LIMIT) { download(zip("x/".repeat(16) + "file" to "")) }
         rejects(Status.LIMIT) { download(zip("a".repeat(256) to "")) }
         rejects(Status.LIMIT) { download(zip(("x".repeat(240) + "/").repeat(5) + "a" to "")) }
-        rejects(Status.LIMIT) { download(zip("huge" to "").change { putInt(it + 24, 129 * 1024 * 1024) }) }
+        rejects(Status.MALFORMED) { download(zip("huge" to "").change { putInt(it + 24, 129 * 1024 * 1024) }) }
         val data = zip("large.txt" to "x").change {
             putInt(it - 4, PREVIEW_LIMIT + 1)
             putInt(it + 24, PREVIEW_LIMIT + 1)
@@ -215,6 +215,21 @@ class ZipArchiveTest {
         val listing = download(data)
         rejects(Status.LIMIT) { previews.member(listing.args("large.txt"), Work()) }
         assertTrue(download(zip(), id = "empty").rows().isEmpty())
+    }
+
+    @Test fun largeMemberAndInaccessibleBombDoNotBlockSafeNavigation() {
+        val data = zip("huge.pdf" to "x", "safe.txt" to "ok").change {
+            putInt(it + 24, 129 * 1024 * 1024)
+            val descriptor = (0 until it).first { pos -> getInt(pos) == 0x08074b50 }
+            putInt(descriptor + 12, 129 * 1024 * 1024)
+        }
+        val mixed = download(data)
+        rejects(Status.LIMIT) { previews.member(mixed.args("huge.pdf"), Work()) }
+        assertEquals("ok", previews.member(mixed.args("safe.txt"), Work())["text"])
+        val large = zip("large.pdf" to ("%PDF-" + "a".repeat(PREVIEW_LIMIT)), stored = true)
+        val listing = download(large, "large")
+        assertTrue(outputs.isEmpty())
+        assertEquals("pdf", previews.member(listing.args("large.pdf", page = 2), Work("doc"))["kind"])
     }
 
     @Test fun cancelInflationAtAChunkBoundary() {
