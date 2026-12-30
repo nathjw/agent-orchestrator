@@ -26,13 +26,22 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], text=True, timeout=15)
 
 
-def find(description, predicate, *, index=0, **expected):
+def has_text(node, value):
+    return value.lower() in (node["text"] + node["content-desc"]).lower()
+
+
+def find(description, predicate, *, index=0, visible=(), **expected):
     for _ in range(6):
         xml = adb("exec-out", "uiautomator", "dump", "/dev/tty")
         if "</hierarchy>" not in xml:
             continue
         tree = ElementTree.fromstring(xml.split("</hierarchy>")[0] + "</hierarchy>")
-        matches = [node.attrib for node in tree.iter("node") if node.get("package") == package and predicate(node.attrib)]
+        # Each dump starts UI Automator and waits for idle. Check the current
+        # screen and the next target together, always fresh after an action.
+        nodes = [node.attrib for node in tree.iter("node") if node.get("package") == package]
+        if not all(any(has_text(node, label) for node in nodes) for label in visible):
+            continue
+        matches = [node for node in nodes if predicate(node)]
         if len(matches) > index and all(matches[index].get(k) == v for k, v in expected.items()):
             return matches[index]
     # Fixed accessibility markers only. Never print the tree or form values.
@@ -41,20 +50,20 @@ def find(description, predicate, *, index=0, **expected):
                    "Lab 0", "Manage hosts", "Offline", "Verified", "Refresh Inbox", "Tasks", "Queue"):
         if marker in xml:
             print("Visible screen marker:", marker)
-    raise RuntimeError("Missing " + description)
+    raise RuntimeError("Missing " + " with ".join((description, *visible)))
 
 
-def text(value):
-    return find(value, lambda node: value.lower() in (node["text"] + node["content-desc"]).lower())
+def text(value, *, visible=()):
+    return find(value, lambda node: has_text(node, value), visible=visible)
 
 
-def control(label):
+def control(label, *, visible=()):
     return find(label, lambda n: n["class"] == "android.widget.Button" and
-                label in (n["text"], n["content-desc"]))
+                label in (n["text"], n["content-desc"]), visible=visible)
 
 
-def destination(label):
-    tap(control("Menu"))
+def destination(label, *, visible=()):
+    tap(control("Menu", visible=visible))
     tap(find(label, lambda n: n["class"] == "android.widget.Button" and
              any(value == label or value.startswith(label + " · ") for value in (n["text"], n["content-desc"]))))
 
@@ -789,39 +798,33 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         adb("shell", "am", "force-stop", package)
         online.set()
         adb("shell", "am", "start", "-W", "-n", component)
-        text("Choose view · Tasks")
+        menu = control("Menu", visible=("Choose view · Tasks",))
         if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
             raise RuntimeError("Keyboard opened on cold launch")
-        tap(control("Menu"))
-        text("Verified")
-        text("First project")
+        tap(menu)
+        text("First project", visible=("Verified",))
         ready.set()
         text("Changed project")
         key("BACK")
         if registrations != 1 or health_checks < 2:
             raise RuntimeError("Unexpected registration or health check count")
         print("Independent pairing survived failed health and cold restart")
-        text("Survey creek crossings")
-        destination("Inbox")
-        text("Needs you · 1")
+        destination("Inbox", visible=("Survey creek crossings",))
         if upgrade:
+            text("Needs you · 1")
             check_upgrade()
             sys.exit(0)
-        text("Review Planning result")
-        destination("Tasks")
-        text("Compare trail maps")
-        text("Review Planning result")
-        destination("General Chat")
+        destination("Tasks", visible=("Needs you · 1", "Review Planning result"))
+        destination("General Chat", visible=("Compare trail maps", "Review Planning result"))
         tap(text("Packing checklist"))
         text("Bring a compass")
         key("BACK")
         text("Packing checklist")
         key("BACK")
-        text("Survey creek crossings")
+        completed = text("Check walking times", visible=("Survey creek crossings",))
         print("WebView Tasks and General Chat read full legacy rows with", len(json.dumps(inventory).encode()), "bytes of files")
-        tap(text("Check walking times"))
-        text("Timing recorded")
-        tap(control("More"))
+        tap(completed)
+        tap(control("More", visible=("Timing recorded",)))
         tap(control("Resume task"))
         text("Reopen this completed task")
         key("BACK")
@@ -866,8 +869,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
 
         closed_composer("on entry")
         tap(control("Read full reply"))
-        text("First survey section")
-        control("Load more")
+        control("Load more", visible=("First survey section",))
         key("BACK")
         control("Read full reply")
         print("WebView large reply, section and Android Back passed")
@@ -904,11 +906,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         check_health.clear()
         online.clear()
         adb("shell", "am", "start", "-W", "-n", component)
-        text("Reconnecting · Drafts only")
-        find("draft during probe", field, text="/compact")
+        find("draft during probe", field, text="/compact", visible=("Reconnecting · Drafts only",))
         check_health.set()
-        text("Offline · Drafts only")
-        find("draft while offline", field, text="/compact")
+        find("draft while offline", field, text="/compact", visible=("Offline · Drafts only",))
         retry = find("offline retry", lambda n: n["class"] == "android.widget.Button" and
                      "Reconnect" in (n["text"], n["content-desc"]) and n["enabled"] == "true")
         online.set()
@@ -922,8 +922,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         tap(send)
         if not compacted.wait(10):
             raise RuntimeError("Missing authenticated bodyless compact")
-        find("accepted command", lambda n: field(n) and n["text"] != "/compact")
-        text("8,000 of 128,000")
+        find("accepted command", lambda n: field(n) and n["text"] != "/compact", visible=("8,000 of 128,000",))
         capture_command("accepted")
         tap(text("Choose view · Survey creek crossings · Chat"))
         # WebView can expose aria-pressed choices as toggle buttons.
@@ -952,16 +951,16 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         tap(text("Pair another host"))
         text("Pair a host")
         key("BACK")
-        text("Pair another host")
-        tap(find("Host settings label", lambda n: "Settings for fixture" in (n["text"] + n["content-desc"])))
+        tap(find("Host settings label", lambda n: "Settings for fixture" in (n["text"] + n["content-desc"]),
+                 visible=("Pair another host",)))
         tap(find("paired name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixture"))
         find("focused name", lambda n: n["class"] == "android.widget.EditText" and n["focused"] == "true")
         key("MOVE_END")
         type_value("edit")
         find("edited name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixtureedit")
         adb("shell", "am", "start", "-W", "-S", "-n", component)
-        find("recovered name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixtureedit")
-        text("Verified")
+        find("recovered name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixtureedit",
+             visible=("Verified",))
         key("BACK")
         tap(find("discard button", lambda n: "Discard" in (n["text"], n["content-desc"])))
         tap(find("Host settings label", lambda n: "Settings for fixture" in (n["text"] + n["content-desc"])))
