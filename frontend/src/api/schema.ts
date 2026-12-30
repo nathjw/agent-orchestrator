@@ -1398,7 +1398,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List current human requirements or recent project activity */
+        /** List current human requirements or a versioned snapshot of project activity */
         get: operations["getInbox"];
         put?: never;
         post?: never;
@@ -8671,6 +8671,7 @@ export interface components {
             warning?: string;
         };
         InboxEntry: {
+            activityVersion?: null | number;
             agent?: string;
             /** Format: date-time */
             agentCreated?: null | string;
@@ -8697,6 +8698,8 @@ export interface components {
             updated?: null | string;
         };
         InboxResponse: {
+            /** @description Database epoch and committed Activity revision for this project, including unloaded pages. */
+            activitySnapshot?: string;
             entries: components["schemas"]["InboxEntry"][];
             hasMore: boolean;
         };

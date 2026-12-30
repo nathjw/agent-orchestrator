@@ -25,6 +25,14 @@ export function inboxHost() {
 		const item = { id: "maps", title: "Retry interrupted downloads", projectId: project, laneId: "survey", state: "pending",
 			phase: "pending", revision: 3, createdAt: lead.createdAt, error: "Launch failed", prompt: "Check downloads.", settings: {} };
 		if (op === "getInbox") {
+			if (sessionStorage.clamped) {
+				const updates = JSON.parse(sessionStorage.clamped);
+				const entries = args.view === "activity" ? updates : updates.slice(0, 2).map(e =>
+					({ ...e, kind: "waiting_input", status: undefined, updated: undefined }));
+				const activitySnapshot = "a".repeat(32) + ":" + Math.max(...updates.map(e => e.activityVersion));
+				reply({ status: 200, body: { entries, hasMore: false, activitySnapshot } });
+				return true;
+			}
 			if (sessionStorage.merges) {
 				const titles = ["Update PR #470 and #471", "Update PR #470 and #471",
 					"Check the new bridge and the northern approaches to the creek crossing in PR #472",
@@ -111,7 +119,10 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await openInbox();
 	await needs(6).waitFor();
 	await checkScan({ page, button, before, capture }, "inbox");
-	if (before) return checkTimelines({ page, button, capture, before });
+	if (before) {
+		await checkTimelines({ page, button, capture, before });
+		return checkReadActions({ page, button, capture, before });
+	}
 	assert.equal(await page.locator(".inbox-day, .inbox-row time, .inbox-row .unread").count(), 0);
 	assert.equal(await page.locator(".inbox-row .consequence").count(), 6);
 	await button(/^Choose view/).click();
@@ -134,7 +145,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await button(/^Choose view/).click();
 	await button("Activity · 4 unread").press("Enter");
 	await capture("inbox-activity");
-	await button(/Input requested/).click();
+	await button(/^Choose a creek crossing.*Input requested/).click();
 	await page.getByText("Which crossing should I mark?").waitFor();
 	await back();
 	await button(/^Choose view/).click();
@@ -261,7 +272,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await back();
 	await button(/^Choose view/).click();
 	await button("Activity · 3 unread").click();
-	await button(/Input requested/).click();
+	await button(/^Choose a creek crossing.*Input requested/).click();
 	await button("Question · Resolved").waitFor();
 	assert.equal(await missing.count(), 0);
 	assert.equal(await page.getByLabel(/Reference · select/).count(), 0);
@@ -346,6 +357,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await reach(question);
 	await checkMergeRows({ page, button, capture, back });
 	await checkTimelines({ page, button, capture, before });
+	await checkReadActions({ page, button, capture, before });
 }
 
 // Same ordered feed on the cover and unfolded, including repeated titles,
@@ -409,7 +421,7 @@ async function checkTimelines({ page, button, before, capture }) {
 	await settle(page);
 	if (!before) {
 		for (const agent of ["field", "survey"]) {
-			const row = button(new RegExp(shared + ".*" + agent));
+			const row = button(new RegExp("^" + shared + ".*" + agent));
 			assert.ok(await row.locator("strong").evaluate(el => el.clientHeight === 40 && el.scrollHeight > el.clientHeight));
 			assert.match(await row.locator("small").innerText(), new RegExp("Working · " + agent));
 		}
@@ -488,4 +500,140 @@ async function checkMergeRows({ page, button, capture, back }) {
 			}
 		}
 	}
+}
+
+async function checkReadActions({ page, button, capture, before }) {
+	const repeated = "Verify the saved reviewer settings for Android work item approval when the selected project has two reviewers using different models for ";
+	const updates = [
+		[repeated + "planning", "review_completed"], [repeated + "implementation", "review_completed"],
+		["Preserve the selected project", "ci_passing"], ["Reopen a completed task", "idle"],
+		["Compare saved versions", "automation"], ["Keep search in the title menu", "pr_merged"],
+		["Add reviewer access", "exited"], ["Preview large files", "ci_failing"],
+		["Switch to the active conversation", "active"], ["Inspect run progress", "review_completed"],
+		["Expand the image preview", "ci_passing"],
+	].map(([title, kind], i) => {
+		const id = "code-" + (314 + i);
+		const at = new Date(Date.UTC(2026, 11, 30, 7, 47 - Math.max(0, i - 1))).toISOString();
+		return { project: "lab-0", task: id, created: at, agent: id, agentCreated: at, kind, title, ref: String(i),
+			status: "unread", updated: at, activityVersion: i + 1 };
+	});
+	await page.clock.setFixedTime(new Date("2026-12-30T08:00:00Z"));
+	await page.evaluate(updates => {
+		sessionStorage.clear();
+		sessionStorage.clamped = JSON.stringify(updates);
+	}, updates);
+	await page.reload();
+	await button(/^Choose view · Tasks/).waitFor();
+	await button("Menu").tap();
+	await button(/^Inbox · 2 open/).tap();
+	const rows = page.locator(".inbox-row");
+	const dots = button(/^Mark as read ·/);
+	const all = button("Mark all as read");
+	const views = button(/^Choose view/);
+	const sizes = [[351, 758], [692, 716]];
+	async function compare(state) {
+		for (const [width, height] of sizes) {
+			for (const [theme, scale] of [["dark", 1], ["light", 1], ["dark", 1.5]]) {
+				await page.setViewportSize({ width, height });
+				await page.evaluate(({ theme, scale }) => {
+					window.aoWindow = { scale, ime: false };
+					window.dispatchEvent(new Event("ao-window"));
+					document.documentElement.dataset.theme = theme;
+				}, { theme, scale });
+				await settle(page);
+				await capture([before ? "before" : "after", state, width, theme, scale].join("-"));
+				if (before) continue;
+				const metrics = await rows.evaluateAll(rows => rows.map(row => {
+					const title = row.querySelector("strong");
+					const meta = row.querySelector("small").cloneNode(true);
+					meta.querySelector(".row-id")?.remove();
+					return { clipped: title.scrollHeight > title.clientHeight + 1, meta: meta.textContent,
+						fits: row.clientWidth >= row.scrollWidth && row.offsetHeight >= 48 };
+				}));
+				assert.ok(metrics.every(row => row.fits));
+				// Both endings wrap as whole words. A narrower system font
+				// can expose "planning" in the unfolded request column.
+				const ambiguous = metrics[0].clipped && metrics[1].clipped;
+				for (let i = 0; i < 2; i++) {
+					if (scale > 1 || state !== "needs" || width === 351)
+						assert.equal(metrics[i].clipped, scale === 1);
+					assert.equal(metrics[i].meta.includes(updates[i].task), ambiguous);
+				}
+				for (const row of metrics.slice(2)) assert.doesNotMatch(row.meta, /code-/);
+				if (state !== "needs" && state !== "all") {
+					await reach(all, dots.first());
+					assert.ok(await dots.evaluateAll(nodes => nodes.every(el => el.offsetWidth === 48 && el.offsetHeight >= 48 &&
+						el.previousElementSibling.matches("button") && el.previousElementSibling.offsetHeight >= 48)));
+				} else assert.equal(await all.count(), 0);
+			}
+		}
+		await page.setViewportSize({ width: 351, height: 758 });
+		await page.evaluate(() => {
+			document.documentElement.dataset.theme = "dark";
+			window.aoWindow = { scale: 1, ime: false };
+			window.dispatchEvent(new Event("ao-window"));
+		});
+		await settle(page);
+	}
+	await compare("needs");
+	await views.tap();
+	await button("Activity · 11 unread").tap();
+	await compare("initial");
+	if (!before) {
+		// Refresh between pointer down and Chromium's synthesized click. A
+		// revised notice can keep both the original DOM button and timestamp.
+		assert.equal(await dots.count(), 11);
+		const original = updates[2];
+		const replace = async entry => {
+			updates[2] = entry;
+			await page.evaluate(updates => {
+				sessionStorage.clamped = JSON.stringify(updates);
+				window.ordered("lab-0");
+			}, updates);
+			await rows.nth(2).getByText(entry.title, { exact: true }).waitFor();
+			await settle(page);
+		};
+		const changedTap = async (selector, entry) => {
+			await observeControl(rows.nth(2).locator(selector));
+			await dispatchTouch(page, () => replace(entry));
+			assert.ok(await page.getByRole("region", { name: "Activity" }).isVisible());
+			assert.equal(await dots.count(), entry.status === "read" ? 10 : 11);
+			assert.equal(await rows.nth(2).locator(".inbox-mark").count(), entry.status === "read" ? 0 : 1);
+		};
+		await changedTap(".inbox-mark", { ...original, activityVersion: 12, title: "Revised check" });
+		// The original dot still exists one row down. Don't forward the click.
+		const revised = updates[2];
+		const fourth = updates[3];
+		updates[3] = revised;
+		await changedTap(".inbox-mark", fourth);
+		updates[3] = fourth;
+		await changedTap(".inbox-mark", { ...revised, status: "read", title: "Already read" });
+		await replace({ ...revised, task: undefined, agent: undefined, title: "Deleted task" });
+		await changedTap(".inbox-open", { ...original, activityVersion: 13 });
+		await dots.first().tap();
+		await button(/^Choose view · Activity · 10 unread/).waitFor();
+		assert.equal(await dots.count(), 10);
+		assert.equal(await rows.first().locator("button > svg:last-child").count(), 1);
+	}
+	await compare("one");
+	if (!before) {
+		const pane = page.getByRole("region", { name: "Activity" });
+		await page.setViewportSize({ width: 351, height: 410 });
+		await pane.evaluate(el => el.scrollTop = 116);
+		await settle(page);
+		await all.press("Enter");
+		await button(/^Choose view · Activity · 0 unread/).waitFor();
+		await settle(page);
+		assert.equal(await pane.evaluate(el => el.scrollTop), 116);
+		assert.equal(await rows.count(), 11);
+		assert.equal(await dots.count(), 0);
+		await pane.evaluate(el => el.scrollTop = 0);
+		await settle(page);
+	}
+	await compare("all");
+	await views.tap();
+	await button("Needs you · 2").tap();
+	assert.equal(await rows.count(), 2);
+	await page.evaluate(() => sessionStorage.clear());
+	await page.clock.setSystemTime(new Date());
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,36 +15,43 @@ import (
 // InboxEntry is a navigation reference, never authority to submit an action.
 // No transcript, command payload, queue brief or decision answer is returned.
 type InboxEntry struct {
-	Project      string     `json:"project"`
-	Kind         string     `json:"kind" enum:"gate,inspection,planning,approval,user_input,waiting_input,blocked,setup,recovery,item,queue,cost,group_cost,merge,review,ci_pending,ci_failing,ci_passing,automation,active,idle,exited,needs_input,review_completed,review_changes_requested,pr_closed_unmerged,pr_merged,ready_to_merge,work_queue_start_failed,work_queue_failed"`
-	Ref          string     `json:"ref"`
-	Title        string     `json:"title"`
-	Task         string     `json:"task,omitempty"`
-	Created      *time.Time `json:"created,omitempty"`
-	Agent        string     `json:"agent,omitempty"`
-	AgentCreated *time.Time `json:"agentCreated,omitempty"`
-	Chat         bool       `json:"chat,omitempty"`
-	Run          string     `json:"run,omitempty"`
-	Revision     int64      `json:"revision,omitempty"`
-	Evidence     string     `json:"evidence,omitempty"`
-	PRURL        string     `json:"prUrl,omitempty"`
-	Number       int64      `json:"number,omitempty"`
-	Updated      *time.Time `json:"updated,omitempty"`
-	Status       string     `json:"status,omitempty"`
-	Item         string     `json:"item,omitempty"`
-	Group        string     `json:"group,omitempty"`
+	Project         string     `json:"project"`
+	Kind            string     `json:"kind" enum:"gate,inspection,planning,approval,user_input,waiting_input,blocked,setup,recovery,item,queue,cost,group_cost,merge,review,ci_pending,ci_failing,ci_passing,automation,active,idle,exited,needs_input,review_completed,review_changes_requested,pr_closed_unmerged,pr_merged,ready_to_merge,work_queue_start_failed,work_queue_failed"`
+	Ref             string     `json:"ref"`
+	Title           string     `json:"title"`
+	Task            string     `json:"task,omitempty"`
+	Created         *time.Time `json:"created,omitempty"`
+	Agent           string     `json:"agent,omitempty"`
+	AgentCreated    *time.Time `json:"agentCreated,omitempty"`
+	Chat            bool       `json:"chat,omitempty"`
+	Run             string     `json:"run,omitempty"`
+	Revision        int64      `json:"revision,omitempty"`
+	Evidence        string     `json:"evidence,omitempty"`
+	PRURL           string     `json:"prUrl,omitempty"`
+	Number          int64      `json:"number,omitempty"`
+	Updated         *time.Time `json:"updated,omitempty"`
+	ActivityVersion *int64     `json:"activityVersion,omitempty"`
+	Status          string     `json:"status,omitempty"`
+	Item            string     `json:"item,omitempty"`
+	Group           string     `json:"group,omitempty"`
 }
 
 const inboxSize = 60
 
 // Inbox uses one committed snapshot. Only indexed live command candidates
 // need checkpoint validation. Never replay history or inspect every run.
-func (c *Coordinator) Inbox(ctx context.Context, activity bool, project string, page int64) ([]InboxEntry, bool, error) {
+func (c *Coordinator) Inbox(ctx context.Context, activity bool, project string, page int64) ([]InboxEntry, bool, string, error) {
+	var snapshot string
 	entries := []InboxEntry{}
 	more := false
 	offset := (page - 1) * inboxSize
 	err := c.Store.WorkflowRead(ctx, func(q *gen.Queries) error {
 		if activity {
+			clock, err := q.InboxSnapshot(ctx, project)
+			if err != nil {
+				return err
+			}
+			snapshot = clock.Epoch + ":" + strconv.FormatInt(clock.Version, 10)
 			rows, err := q.InboxActivity(ctx, gen.InboxActivityParams{Project: project, PageLimit: inboxSize + 1, PageOffset: offset, WindowSize: offset + inboxSize + 1})
 			if err != nil {
 				return err
@@ -53,7 +61,7 @@ func (c *Coordinator) Inbox(ctx context.Context, activity bool, project string, 
 				entry := InboxEntry{
 					Project: project, Kind: a.Category, Ref: a.Reference, Title: a.Title,
 					Task: a.Task, Agent: a.AgentID, Chat: a.SessionMode == "chat",
-					Updated: &a.Stamp, Status: a.Seen, PRURL: a.PRURL, Number: a.Number,
+					Updated: &a.Stamp, ActivityVersion: &a.ActivityVersion, Status: a.Seen, PRURL: a.PRURL, Number: a.Number,
 				}
 				if a.Created.Valid && a.AgentCreated.Valid {
 					entry.Created = &a.Created.Time
@@ -147,7 +155,7 @@ func (c *Coordinator) Inbox(ctx context.Context, activity bool, project string, 
 		}
 		return nil
 	})
-	return entries, more, err
+	return entries, more, snapshot, err
 }
 
 func (c *Coordinator) inboxEvidence(ctx context.Context, q *gen.Queries, a gen.InboxAttentionRow) (string, error) {

@@ -29,7 +29,7 @@ func inboxPRFixture(t *testing.T, now time.Time) (*store.Store, *domain.PullRequ
 	}
 	check := func(expected ...string) {
 		t.Helper()
-		rows, more, err := c.Inbox(ctx, false, "", 1)
+		rows, more, _, err := c.Inbox(ctx, false, "", 1)
 		require.NoError(t, err)
 		require.False(t, more)
 		var kinds []string

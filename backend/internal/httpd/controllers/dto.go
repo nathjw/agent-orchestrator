@@ -5108,6 +5108,7 @@ type InboxQuery struct {
 }
 
 type InboxResponse struct {
-	Entries []workflowsvc.InboxEntry `json:"entries"`
-	HasMore bool                     `json:"hasMore"`
+	ActivitySnapshot string                   `json:"activitySnapshot,omitempty" description:"Database epoch and committed Activity revision for this project, including unloaded pages."`
+	Entries          []workflowsvc.InboxEntry `json:"entries"`
+	HasMore          bool                     `json:"hasMore"`
 }

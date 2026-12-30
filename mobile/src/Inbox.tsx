@@ -1,14 +1,15 @@
 import { BusyIcon } from "./BusyIcon";
-import { Bell, Bot, ChevronDown, ChevronUp, CircleAlert, CircleCheck, CircleStop, CircleX, ClipboardCheck, Gauge,
+import { Bell, Bot, CheckCheck, ChevronDown, ChevronUp, CircleAlert, CircleCheck, CircleStop, CircleX, ClipboardCheck, Gauge,
 	GitMerge, GitPullRequest, GitPullRequestClosed, History, ListOrdered, MessageCircle,
 	MessageCircleQuestionMark, MessageSquareDiff, ReceiptText, ShieldCheck, Workflow, type LucideIcon } from "lucide-react";
 import { HeaderOptions, ScreenHeader } from "./Header";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { useLocalClock, type Stamp } from "./ChatTime";
 import { useOpenComparison } from "./Changes";
 import type { PairedClient } from "./client";
-import { destination, entryKey, inboxCount, labels, markRead, nextStep, readKey, useInbox, type Entry, type InboxQuery } from "./inboxModel";
+import { actorOf, ownerOf, subjectOf, useInboxTitles, type InboxHint } from "./inboxTitles";
+import { activityReads, destination, entryKey, inboxCount, labels, markRead, nextStep, useInbox, type Entry, type InboxQuery } from "./inboxModel";
 import type { Navigation, Route } from "./Shell";
 import { ReadingPane, useActivityMarks, useUnconfirmedReceipt, useView } from "./Workspace";
 import { useWindow } from "./window";
@@ -72,75 +73,20 @@ function useActivityDates(active: boolean) {
 	}, [active, clock, date, full, day]);
 }
 
-const subjectOf = (e: Entry) => e.title || e.ref;
-const ownerOf = (e: Entry) => e.task ?? e.item ?? e.group;
-
-// Multiple updates from one session do not make its own title ambiguous.
-function ambiguousSubjects(rows: Entry[]) {
-	const owners = new Map<string, string>();
-	const ambiguous = new Set<string>();
-	for (const row of rows) {
-		const owner = ownerOf(row);
-		if (!owner) continue;
-		const title = subjectOf(row);
-		if (owners.has(title) && owners.get(title) !== owner) ambiguous.add(title);
-		owners.set(title, owner);
-	}
-	return ambiguous;
-}
-
-// When a title is clamped, check the reference itself. It can still be
-// visible near the start, or obscured by the ellipsis on the second line.
-function referenceVisible(title: HTMLElement, ref: string) {
-	if (title.scrollHeight <= title.clientHeight) return true;
-	const text = title.firstChild;
-	if (!(text instanceof Text)) return false;
-	const start = text.data.indexOf(ref);
-	if (start < 0) return false;
-	const range = document.createRange();
-	range.setStart(text, start);
-	range.setEnd(text, start + ref.length);
-	const bounds = title.getBoundingClientRect();
-	const style = getComputedStyle(title);
-	const firstLine = bounds.top + parseFloat(style.lineHeight);
-	const ellipsis = bounds.right - parseFloat(style.fontSize);
-	const rects = Array.from(range.getClientRects());
-	return rects.length > 0 && rects.every(rect => rect.width > 0 && rect.bottom <= bounds.bottom &&
-		(rect.bottom <= firstLine || rect.right <= ellipsis));
-}
-
-function InboxCopy({ entry: e, ambiguous, wrap, time, historyOnly, step }: {
-	entry: Entry; ambiguous: boolean; wrap: boolean; time?: Stamp; historyOnly: boolean; step?: string;
+function InboxCopy({ entry: e, hint, wrap, time, historyOnly, step }: {
+	entry: Entry; hint: InboxHint; wrap: boolean; time?: Stamp; historyOnly: boolean; step?: string;
 }) {
 	const subject = subjectOf(e);
-	const title = useRef<HTMLElement>(null);
-	const references = e.number ? subject.match(/#\d+/g) : null;
-	const unique = references?.length === 1 && references[0] === "#" + e.number ? references[0] : undefined;
-	const [visible, setVisible] = useState(false);
-	useLayoutEffect(() => {
-		const el = title.current;
-		if (!el || !unique) return;
-		const measure = () => setVisible(referenceVisible(el, unique));
-		measure();
-		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(measure);
-		observer.observe(el);
-		return () => observer.disconnect();
-	}, [subject, unique, wrap]);
-
 	const owner = ownerOf(e);
-	const actor = e.agent !== owner && e.agent !== subject && e.agent;
-	const showOwner = owner && owner !== subject && ambiguous;
-	const pr = e.number && !(unique && visible) && "PR #" + e.number;
-	const cue = [actor, showOwner && owner, pr, e.revision && "r" + e.revision, historyOnly && "History only"].filter(Boolean).join(" · ");
+	const cue = [actorOf(e), hint.owner, hint.pr, e.revision && "r" + e.revision, historyOnly && "History only"].filter(Boolean).join(" · ");
 	const Icon = icons[e.kind];
 	return <>
 		<Icon aria-hidden strokeWidth={1.7} />
 		<span className="inbox-copy">
-			<strong ref={title} title={subject} className={wrap ? "wrap" : undefined}>{subject}</strong>
+			<strong ref={hint.title} title={subject} className={wrap ? "wrap" : undefined}>{subject}</strong>
 			<small>
 				<span><span className="task-status">{labels[e.kind]}</span>{cue && " · " + cue}
-					{owner && owner !== subject && !showOwner && <span className="row-id"> · {owner}</span>}
+					{owner && owner !== subject && owner !== hint.owner && <span className="row-id"> · {owner}</span>}
 				</span>
 				{time && <time dateTime={time.at} aria-label={time.exact}>{time.short}</time>}
 				{step && <span className="consequence">{step}</span>}
@@ -171,6 +117,8 @@ function ProjectLink({ other, choose }: { other: Other; choose: (id: string) => 
 	}}>{other.label} · {other.count} open <ChevronIcon direction="right" /></button>;
 }
 
+const emptyRows: Entry[] = [];
+
 export type InboxSource = "views" | "list";
 
 export function Inbox({ project, client, attention, nav, other, switchProject }: {
@@ -182,12 +130,14 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 	const [activity, select] = useView(scope, "activity", false);
 	const updates = useInbox(client, project);
 	const [seen, mark] = useActivityMarks(project);
-	const [since, start] = useView(scope, "since", Date.now());
-	useEffect(() => { start(since); }, []);
-	const unread = (e: Entry) => e.updated && seen[readKey(e)] !== e.updated &&
-		(e.status ? e.status === "unread" : Date.parse(e.updated) > since);
-	const requests = attention.value?.rows.filter(e => e.project === project) ?? [];
-	const events = updates.value?.rows ?? [];
+	const [since, start] = useView<number | string | undefined>(scope, "since", undefined);
+	const snapshot = updates.value?.snapshot;
+	useEffect(() => {
+		if (updates.verified && since === undefined) start(snapshot ?? Date.now());
+	}, [updates.verified, since, snapshot]);
+	const { unread, epoch, covered } = activityReads(seen, since, snapshot);
+	const requests = useMemo(() => attention.value?.rows.filter(e => e.project === project) ?? [], [attention.value, project]);
+	const events = updates.value?.rows ?? emptyRows;
 	const query = activity ? updates : attention;
 	const rows = activity ? events : requests;
 	const queue = useQueue();
@@ -195,23 +145,61 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 	const receipt = useUnconfirmedReceipt(!activity && empty ? project : undefined);
 	const unseen = events.filter(unread).length;
 	const needsLabel = "Needs you · " + inboxCount(attention, requests.length);
-	const activityLabel = "Activity · " + inboxCount(updates, unseen) + " unread";
+	const partial = updates.value?.partial && !covered;
+	const count = updates.value ? unseen + (partial ? "+" : "") + (updates.verified ? "" : "?") : inboxCount(updates, unseen);
+	const activityLabel = "Activity · " + count + " unread";
 	const links = (source: InboxSource) => other.map(item =>
 		<ProjectLink key={item.id} other={item} choose={id => switchProject(id, source)} />);
-	const ambiguous = ambiguousSubjects(rows);
+	const hints = useInboxTitles(rows, scale);
+	const [failure, fail] = useState("");
+	const [result, announce] = useState("");
+	const [clearing, clear] = useState(false);
+	const latest = useRef(updates);
+	latest.current = updates;
+	async function save(entry?: Entry, dot?: HTMLButtonElement) {
+		fail("");
+		announce("");
+		if (!updates.verified || !client) {
+			fail("Couldn’t verify Activity. Refresh and try again.");
+			return;
+		}
+		if (!entry && !snapshot) {
+			fail("Update AO on the host to mark all activity as read.");
+			return;
+		}
+		if (!entry) clear(true);
+		const continuity = client.continuity;
+		const opener = dot?.previousElementSibling;
+		const focused = dot && document.activeElement === dot;
+		try {
+			await mark(current => entry ? markRead(current, events, entry, epoch) : { through: snapshot! },
+				client.signal, () => client.continuity === continuity && latest.current.verified &&
+					latest.current.value?.snapshot?.split(":")[0] === snapshot?.split(":")[0]);
+			if (focused && opener instanceof HTMLButtonElement && (document.activeElement === dot || document.activeElement === document.body))
+				opener.focus({ preventScroll: true });
+			announce(entry ? "Update marked as read." : "Current updates marked as read.");
+		} catch {
+			fail("Couldn’t save read status on this phone. Try again.");
+		} finally {
+			if (!entry) clear(false);
+		}
+	}
+	const action = activity && (unseen > 0 || partial) ? {
+		label: "Mark all as read", icon: <CheckCheck aria-hidden className="inbox-check" />, disabled: clearing, run: () => void save(),
+	} : undefined;
 	const stamp = useActivityDates(activity);
 	// A historical needs_input notification identifies the session only.
 	// An unrelated pending request must never supply its message pin.
 	function open(e: Entry, button: HTMLButtonElement) {
 		const detail = destination(e);
-		if (activity) mark(markRead(seen, events, e));
+		if (activity && unread(e)) void save(e);
 		if (detail) {
 			prepareComparison(project, detail);
 			nav.select(detail, button);
 		}
 	}
 	return <>
-		<ScreenHeader title={activity ? activityLabel : needsLabel} state="Inbox">
+		<ScreenHeader title={activity ? activityLabel : needsLabel} state="Inbox" action={action}>
 			<HeaderOptions>
 				<div role="group" aria-label="Inbox view">
 					<button className="ghost" aria-pressed={!activity} onClick={() => select(false)}><Bell />{needsLabel}</button>
@@ -221,6 +209,8 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 				{query.synced && <LastSync synced={query.synced} stale={query.stale} />}
 			</HeaderOptions>
 		</ScreenHeader>
+		<span className="sr-only" aria-live="polite">{result}</span>
+		{activity && failure && <p role="status">{failure}</p>}
 		<ReadingPane ordered refreshLabel="Inbox" refresh={() => Promise.all([attention.refreshIfIdle(), updates.refreshIfIdle()])}
 			key={String(activity)} scope={{ ...scope, form: activity ? "activity" : "attention" }} label={activity ? "Activity" : "Needs you"}>
 			<QueryState query={query} name={activity ? "recent activity" : "human requests"} />
@@ -236,18 +226,29 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 				const detail = destination(e);
 				const time = stamp?.(e.updated, rows[index - 1]?.updated);
 				const className = "task-row inbox-row " + (activity ? "inbox-event" : "inbox-request");
-				const copy = <InboxCopy entry={e} ambiguous={ambiguous.has(subjectOf(e))} wrap={scale > 1}
+				const hint = hints(key);
+				const copy = <InboxCopy entry={e} hint={hint} wrap={scale > 1}
 					time={time} historyOnly={activity && !detail} step={activity ? undefined : nextStep[e.kind]} />;
 				if (!detail && !activity) return <div key={key} data-anchor={key} className={className}>{copy}</div>;
+				const pending = activity && unread(e);
+				const selected = detail && JSON.stringify(nav.route.detail) === JSON.stringify(detail);
+				const version = activity && JSON.stringify([key, epoch, e.activityVersion, e.updated, pending]);
+				const main = <button key={key} data-anchor={key} data-destination={JSON.stringify(detail)}
+					data-activity-action={activity ? "open:" + version : undefined}
+					className={activity ? "inbox-open" : className} data-tone={activity ? undefined : "attention"}
+					aria-pressed={selected} onClick={event => open(e, event.currentTarget)}>
+					{copy}
+					{pending ? <span className="sr-only">Unread</span> : detail && <ChevronIcon direction="right" />}
+				</button>;
+				if (!activity) return main;
 				return <Fragment key={key}>
 					{time?.day && <h2 className="inbox-day">{time.day}</h2>}
-					<button data-anchor={key} data-destination={JSON.stringify(detail)} className={className}
-						data-tone={activity ? eventTone(e.kind) : "attention"}
-						aria-pressed={detail && JSON.stringify(nav.route.detail) === JSON.stringify(detail)}
-						onClick={event => open(e, event.currentTarget)}>
-						{copy}
-						{activity && unread(e) ? <span className="unread" role="img" aria-label="Unread" /> : detail && <ChevronIcon direction="right" />}
-					</button>
+					<div className={className} data-tone={eventTone(e.kind)}>
+						{main}
+						{pending && <button className="ghost inbox-mark" data-activity-action={"read:" + version}
+							aria-label={["Mark as read", subjectOf(e), labels[e.kind], actorOf(e), hint.owner, hint.pr, time?.exact].filter(Boolean).join(" · ")}
+							onClick={event => void save(e, event.currentTarget)}><span className="unread" /></button>}
+					</div>
 				</Fragment>;
 			})}
 			{query.previous && <button className="inline-action" data-destination={JSON.stringify(["previous", project, activity, query.value?.pages])}

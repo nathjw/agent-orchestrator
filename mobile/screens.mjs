@@ -201,6 +201,16 @@ export async function checkScreens({ page, button, capture, back, before }) {
 		await go("Inbox · 1 open in River Atlas");
 		await rows.first().waitFor();
 		await pending();
+		await button(/^Choose view/).click();
+		await button("Activity · 1 unread").click();
+		const mark = button(/^Mark as read · Add elevation profiles/);
+		await reach(button("Mark all as read"), mark);
+		await mark.press("Space");
+		await button(/^Choose view · Activity · 0 unread/).waitFor();
+		assert.equal(await button("Mark all as read").count(), 0);
+		await button(/^Choose view/).click();
+		await button("Needs you · 1").click();
+		await rows.filter({ hasText: "Review tool request" }).waitFor();
 	}
 
 	await page.evaluate(() => {

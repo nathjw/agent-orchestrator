@@ -148,6 +148,10 @@ SELECT q.project_id,q.project_id,'Queue',q.revision,q.created_at,'queue' FROM pr
 JOIN projects j ON j.id=q.project_id WHERE j.archived_at IS NULL AND q.error<>''
 ORDER BY 1,2,6 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 
+-- name: InboxSnapshot :one
+SELECT epoch, CAST(COALESCE((SELECT version FROM inbox_project_versions WHERE project=sqlc.arg(project)),0) AS INTEGER) AS version
+FROM inbox_clock;
+
 -- Activity combines durable notifications with recent session and CI updates.
 -- Limit each source before merging. The client never needs the transcript.
 -- name: InboxActivity :many
@@ -172,10 +176,10 @@ WITH recent AS (
  FROM notifications n WHERE n.project_id IS NULLIF(CAST(sqlc.arg(project) AS TEXT),'') AND n.dismissed_at IS NULL
  ORDER BY n.created_at DESC,n.id LIMIT sqlc.arg(window_size)
 ), activity AS (
- SELECT agent,ref,stamp,kind,url,label,seen FROM recent
- UNION ALL SELECT agent,ref,stamp,kind,url,label,seen FROM checks
- UNION ALL SELECT agent,ref,stamp,kind,url,label,seen FROM automation
- UNION ALL SELECT session_id,id,created_at,type,pr_url,title,status FROM notices
+ SELECT agent,ref,stamp,kind,url,label,seen,'session' AS source FROM recent
+ UNION ALL SELECT agent,ref,stamp,kind,url,label,seen,'ci' FROM checks
+ UNION ALL SELECT agent,ref,stamp,kind,url,label,seen,'automation' FROM automation
+ UNION ALL SELECT session_id,id,created_at,type,pr_url,title,status,'notice' FROM notices
 )
 SELECT CAST(x.kind AS TEXT) AS category,CAST(x.ref AS TEXT) AS reference,
  CAST(x.url AS TEXT) AS pr_url,CAST(COALESCE(p.number,0) AS INTEGER) AS number,
@@ -183,12 +187,13 @@ SELECT CAST(x.kind AS TEXT) AS category,CAST(x.ref AS TEXT) AS reference,
  CAST(x.seen AS TEXT) AS seen, x.stamp,
  CAST(COALESCE(root.id,'') AS TEXT) AS task,root.created_at AS created,CAST(COALESCE(s.id,'') AS TEXT) AS agent_id,
  s.created_at AS agent_created,CAST(COALESCE(s.session_mode,'') AS TEXT) AS session_mode,
- n.source_key
-FROM activity x LEFT JOIN sessions s ON s.id=x.agent AND s.project_id IS NULLIF(CAST(sqlc.arg(project) AS TEXT),'')
+ n.source_key, CAST(COALESCE(v.version,0) AS INTEGER) AS activity_version
+FROM activity x LEFT JOIN inbox_versions v ON v.source=x.source AND v.ref=x.ref
+ LEFT JOIN sessions s ON s.id=x.agent AND s.project_id IS NULLIF(CAST(sqlc.arg(project) AS TEXT),'')
  LEFT JOIN sessions root ON root.id=COALESCE(s.task_parent_id,s.id)
  LEFT JOIN pr p ON p.url=x.url AND p.session_id=s.id
  LEFT JOIN notifications n ON x.seen<>'' AND n.id=x.ref
-ORDER BY x.stamp DESC,x.ref,x.kind LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
+ORDER BY x.stamp DESC,x.ref,x.kind,x.source LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 
 -- Keep the original thread order, including resolved parents, for author reply detection.
 -- name: InboxReviewComments :many

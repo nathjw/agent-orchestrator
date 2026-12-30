@@ -53,6 +53,8 @@ function cacheKind(name: string) {
 	return undefined;
 }
 
+type ActivityMarks = Record<string, string>;
+
 // The native handle is bound to a verified identity for its entire lifetime.
 // Only view values belong here. Never store commands, consent or submissions.
 class ViewStore {
@@ -192,6 +194,40 @@ class ViewStore {
 		return encode([...saved]);
 	}
 
+	// Serialize taps against the last acknowledged marks. Concurrent navigation
+	// checkpoints must include the pending write, but readers see the old value
+	// until the registry accepts it. Never commit a trimmed or stale window.
+	private savingMarks = Promise.resolve();
+	private pendingMarks?: { name: string; previous?: ActivityMarks };
+	marks(name: string) {
+		return this.pendingMarks?.name === name ? this.pendingMarks.previous : this.get(name) as ActivityMarks | undefined;
+	}
+
+	saveMarks(name: string, update: (marks: ActivityMarks) => ActivityMarks, signal: AbortSignal, current: () => boolean) {
+		const save = this.savingMarks.then(async () => {
+			await this.drafts.durable();
+			const valid = () => !this.closed && !signal.aborted && this.activeMarks === name && current();
+			if (!valid()) throw new Error("Activity changed");
+			const previous = this.marks(name);
+			const next = update(previous ?? {});
+			this.pendingMarks = { name, previous };
+			this.write(name, next);
+			try {
+				await request(this.port, { op: "commitCheckpoint", handle: this.handle, workspace: this.snapshot() }, signal);
+				if (!valid() || this.get(name) !== next) throw new Error("Activity changed");
+			} catch (error) {
+				this.write(name, previous);
+				if (!this.closed && !this.deferred) this.checkpoint();
+				throw error;
+			} finally {
+				this.pendingMarks = undefined;
+				this.notify();
+			}
+		});
+		this.savingMarks = save.catch(() => {});
+		return save;
+	}
+
 	// Include the new value in any concurrent view checkpoints while waiting
 	// for the registry to acknowledge the write. Revert on a failed save.
 	async commit(name: string, value: unknown, signal: AbortSignal) {
@@ -287,7 +323,9 @@ export function useActivityMarks(project: string) {
 	const scope = { project, form: "inbox" };
 	const id = key(scope, "seen");
 	useLayoutEffect(() => store.activateMarks(id), [store, id]);
-	return useView<Record<string, string>>(scope, "seen", {});
+	const marks = useSyncExternalStore(store.subscribe, () => store.marks(id));
+	return [marks ?? {}, (update: (marks: ActivityMarks) => ActivityMarks, signal: AbortSignal, current: () => boolean) =>
+		store.saveMarks(id, update, signal, current)] as const;
 }
 
 export function useTaskDraft(project: string, instances: string[]) {
@@ -586,7 +624,7 @@ function useNavigationTap() {
 	const press = useRef<{ id: number; button: HTMLButtonElement; identity: string }>(undefined);
 	const [missing, report] = useState(false);
 	const identity = (button: HTMLButtonElement) => JSON.stringify([
-		button.dataset.anchor, button.dataset.created, button.dataset.destination,
+		button.dataset.anchor, button.dataset.created, button.dataset.destination, button.dataset.activityAction,
 	]);
 	return {
 		missing,
@@ -594,10 +632,10 @@ function useNavigationTap() {
 			press.current = undefined;
 			report(false);
 			if (!event.isPrimary || !(event.target instanceof Element)) return;
-			const button = event.target.closest<HTMLButtonElement>("button.task-row[data-anchor], button[data-destination]");
+			const button = event.target.closest<HTMLButtonElement>("button.task-row[data-anchor], button[data-destination], button[data-activity-action]");
 			// Mouse and pen presses on a chat also need to reject a changed
 			// request, but only touch gets synthetic click redirection.
-			if (event.pointerType !== "touch" && !button?.matches(".chat-row")) return;
+			if (event.pointerType !== "touch" && !button?.matches(".chat-row, [data-activity-action]")) return;
 			if (button && !button.matches(":disabled")) press.current = { id: event.pointerId, button, identity: identity(button) };
 		},
 		onPointerCancelCapture() { press.current = undefined; },
@@ -611,6 +649,9 @@ function useNavigationTap() {
 			if (available && button.contains(event.target as Node)) return;
 			event.preventDefault();
 			event.stopPropagation();
+			// An Activity opener can mark its row read too. Never redirect
+			// either action if the row moved or its version changed.
+			if (button.hasAttribute("data-activity-action")) return;
 			if (!available) { report(true); return; }
 			if ((event.nativeEvent as PointerEvent).pointerType !== "touch") return;
 			button.focus({ preventScroll: true });

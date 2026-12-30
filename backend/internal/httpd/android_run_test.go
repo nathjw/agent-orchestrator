@@ -120,11 +120,18 @@ func TestAndroidInbox(t *testing.T) {
 			return nil
 		}
 		var page struct {
-			Entries []svc.InboxEntry
-			HasMore bool
+			ActivitySnapshot string
+			Entries          []svc.InboxEntry
+			HasMore          bool
 		}
 		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &page))
 		require.NotNil(t, page.Entries)
+		if query == "view=activity&project=survey&page=1" {
+			require.Regexp(t, "^[0-9a-f]{32}:[0-9]+$", page.ActivitySnapshot)
+			require.NotNil(t, page.Entries[0].ActivityVersion)
+		} else {
+			require.Empty(t, page.ActivitySnapshot)
+		}
 		require.False(t, page.HasMore)
 		return page.Entries
 	}

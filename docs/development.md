@@ -530,8 +530,12 @@ time and **Reconnect** appear together above the cached content.
 The Inbox shows the project count separately from links to other projects on
 that host. Tap the Inbox title for other projects and **Activity**. The
 current project’s requests appear before links to other projects. **Activity**
-tracks recent updates for the current project. Opening
-an update marks that version seen on this device. Older projects’ read marks
+tracks recent updates for the current project. Open an update or tap its
+blue dot to mark that version read on this phone. The double check marks the
+verified project snapshot read, including unloaded pages. Later arrivals and
+revisions remain unread, even at the same timestamp. General Chat has its own
+snapshot. A host without Activity versions still supports single updates.
+Older projects’ read marks
 can expire to make room for drafts and decision receipts. AO keeps the active
 window in memory and gives it priority when saving. Only the host can resolve
 an outstanding request. Manual review feedback remains actionable on draft
