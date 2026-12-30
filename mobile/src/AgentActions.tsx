@@ -14,13 +14,13 @@ const icons = { restart: RotateCw, resume: Play, stop: Square, all: Square, rese
 const changed = "Agent, task or access changed. Review the latest state in the menu.";
 const unconfirmed = "Request unconfirmed. Check the current state before trying again.";
 
-function Confirmation({ action, review, projectLabel, cancel, apply }: {
-	action: Action; review: Review; projectLabel?: string; cancel: () => void; apply: () => void;
+function Confirmation({ action, review, projectLabel, memberName, cancel, apply }: {
+	action: Action; review: Review; projectLabel?: string; memberName?: string; cancel: () => void; apply: () => void;
 }) {
 	const { lead, row, orchestrator, project } = review;
 	const Icon = icons[action];
 	const name = <strong>{orchestrator ? projectLabel : title(lead)}</strong>;
-	const who = <strong>{agentName(row)}</strong>;
+	const who = <strong>{memberName ?? agentName(row)}</strong>;
 	const noun = orchestrator ? "project" : project ? "task" : "chat";
 	const heading = action === "all" ? "Stop all " + noun + " agents?" : labels[action] + "?";
 	const text = action === "reset" ? <>Start a new orchestrator for {name} with the current project instructions. The old conversation stays in history.</> :
@@ -52,7 +52,7 @@ function StopResults({ results, close, team }: { results: Outcome[]; close: () =
 }
 
 interface Intent { action: Action; review: Review; client: PairedClient; continuity: number }
-interface Props extends Target { client?: PairedClient; nav: Navigation; stale: boolean; member?: () => void }
+interface Props extends Target { client?: PairedClient; nav: Navigation; stale: boolean; member?: { name: string; open: () => void } }
 
 export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 	const { row, lead, project, projectLabel } = target;
@@ -153,7 +153,7 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 			if (!valid(session) || instance(session) !== instance(row) || session.kind !== row.kind ||
 				session.projectId !== row.projectId || session.taskParentId !== row.taskParentId) throw new Error();
 			mark(undefined);
-			report(agentName(row) + " · " + presentation(session).label + ". The earlier request is unconfirmed.");
+			report((member?.name ?? agentName(row)) + " · " + presentation(session).label + ". The earlier request is unconfirmed.");
 		} catch {
 			if (!signal.aborted) report("Couldn’t verify this agent.");
 		} finally {
@@ -174,12 +174,12 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 	const scopeLabel = review?.orchestrator ? projectLabel : row.taskParentId ? title(lead) : project ? "This task" : "This chat";
 	return <>
 		{member ? available && <>
-			<button className="ghost member-actions" aria-label={"Actions for " + title(row)} onClick={e => {
+			<button className="ghost member-actions" aria-label={"Actions for " + member.name} data-destination={instance(row)} onClick={e => {
 				e.currentTarget.focus(); show(true);
 			}}><MoreHorizontal /></button>
-			{menu && sheetPortal(<Sheet panel="options" title={title(row)} close={() => show(false)}>
-				<div className="panel-list" data-lifecycle="member"><strong>{title(row)}</strong>
-					<button className="ghost" onClick={member}><MessageSquare />{row.mode === "chat" ? "Open conversation" : "Open details"}</button>
+			{menu && sheetPortal(<Sheet panel="options" title={member.name} close={() => show(false)}>
+				<div className="panel-list" data-lifecycle="member"><strong>{member.name}</strong>
+					<button className="ghost" onClick={member.open}><MessageSquare />{row.mode === "chat" ? "Open conversation" : "Open details"}</button>
 					{single}{button("stop")}
 				</div>
 			</Sheet>)}
@@ -196,7 +196,7 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 			</div>}
 		</TaskFeedback>
 		{sheetPortal(<>
-			{intent && <Confirmation {...intent} projectLabel={projectLabel} cancel={() => ask(undefined)} apply={apply} />}
+			{intent && <Confirmation {...intent} memberName={member?.name} projectLabel={projectLabel} cancel={() => ask(undefined)} apply={apply} />}
 			{results && <StopResults results={results} close={() => display(undefined)}
 				team={lead.kind === "worker" ? () => {
 					display(undefined);

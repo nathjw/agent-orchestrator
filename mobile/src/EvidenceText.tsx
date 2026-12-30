@@ -43,8 +43,8 @@ function FullText({ scope, text, client, sections, kind }: { kind: string; scope
 	</>;
 }
 
-export function EvidenceText({ lead, client, pin, kind, text, description, sections }: {
-	sections?: ResponsePin;
+export function EvidenceText({ lead, client, pin, kind, text, description, sections, original }: {
+	sections?: ResponsePin; original?: boolean;
 	lead: Session; client?: PairedClient; pin: string; kind: "review" | "response"; text: string; description: string;
 }) {
 	const scope = { project: lead.projectId ?? "", instance: instance(lead), form: "evidence-text", version: pin };
@@ -58,13 +58,13 @@ export function EvidenceText({ lead, client, pin, kind, text, description, secti
 	useLayoutEffect(() => {
 		const el = excerpt.current;
 		if (expanded || more || !el) return;
-		const measure = () => clip(el.scrollHeight > el.clientHeight);
+		const measure = () => clip(el.scrollHeight > el.clientHeight || !!original && el.textContent !== text);
 		measure();
 		if (typeof ResizeObserver === "undefined") return;
 		const observer = new ResizeObserver(measure);
 		observer.observe(el);
 		return () => observer.disconnect();
-	}, [expanded, more, text]);
+	}, [expanded, more, text, original]);
 	if (!sections && !text.trim()) return null;
 	// A fold can make an excerpt fit. Keep the active control until focus leaves it.
 	const toggle = expanded || more || clipped || focused;
@@ -75,6 +75,10 @@ export function EvidenceText({ lead, client, pin, kind, text, description, secti
 			onFocus={() => focus(true)} onBlur={() => focus(false)} onClick={() => expand(expanded ? undefined : true)}>
 			{expanded ? "Collapse " : "Read full "}{kind}<ChevronDown />
 		</button>}
-		{expanded && <div id={id} key={pin} data-anchor={sections || text.length > 16384 ? undefined : "body/" + pin}><FullText {...{ scope, text, client, sections, kind }} /></div>}
+		{expanded && <div id={id} key={pin} data-anchor={sections || text.length > 16384 ? undefined : "body/" + pin}>
+			<FullText {...{ scope, text, client, sections, kind }} />
+			{original && <details><summary>Original text · select to copy</summary>
+				<div className="original-text">{text}</div></details>}
+		</div>}
 	</div>;
 }
