@@ -6,10 +6,12 @@ import { HtmlPreview } from "./HtmlPreview";
 import { Companion } from "./Shell";
 import { createContext, useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNode } from "react";
 import { fileSource, TextWindows } from "./textWindows";
-import { CopyPreview, FileTextPane, MarkdownReader, PartialPreview, type ReadingText } from "./MarkdownReader";
-import { ImageViewer } from "./ImageViewer";
+import { canDownload, Saving, sizeLabel, type DownloadSource } from "./Download";
+import { CopyPreview, FileMenu, UnavailablePreview, useFileMenu, ZoomControls, type FileOptions } from "./FileMenu";
+import { FileTextPane, MarkdownReader, PartialPreview, type ReadingText } from "./MarkdownReader";
+import { ImageViewer, type ImagePosition } from "./ImageViewer";
 import { WorkspaceIcon } from "./WorkspaceIcon";
-import { CheckIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { CheckIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { artifactAtPath, isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { artifactLink, parseArtifactLink } from "../../packages/shared/artifacts/links";
 import type { components } from "../../frontend/src/api/schema";
@@ -17,7 +19,7 @@ import { HostError, rasterUrl, type FileScope, type PairedClient, type Archive, 
 import { instance, useLive } from "./discovery";
 import type { FileEntry, Saved } from "./files";
 import type { Item } from "./queue";
-import { Sheet } from "./Surface";
+import { Sheet, sheetPortal } from "./Surface";
 import { useView, type Scope } from "./Workspace";
 
 type Version = components["schemas"]["ArtifactVersionSummary"];
@@ -59,10 +61,7 @@ export function artifactReference(handle: string, link: string, version?: number
 
 export type ReportLink = { reference: string; project?: string; sessionId?: string };
 
-export function sizeLabel(bytes: number) {
-	return bytes < 1024 ? bytes + " B" : bytes < 1048576 ? (bytes / 1024).toFixed(1) + " KiB" :
-		(bytes / 1048576).toFixed(1) + " MiB";
-}
+export { sizeLabel } from "./Download";
 
 // encodeURIComponent leaves parentheses in AO filenames. Only a closing
 // delimiter belonging to the surrounding prose or Markdown ends the link.
@@ -93,12 +92,12 @@ export function artifactRows({ text = "", reports, handle, open }: LinkProps, ou
 	const names = new Map<string, { projects: Set<string>; owners: Set<string>; paths: Set<string> }>();
 	function add(href: string, source: "text" | "report" | "output" = "text") {
 		const target = artifactReference(handle, href);
-		if (!target || source !== "text" && !isHtmlArtifact(target)) return;
+		if (!target) return;
 		const { project, sessionId, path } = target;
 		const key = JSON.stringify([project, sessionId, path]);
 		if (source !== "output" && links.has(key)) return;
 		const full = sessionId + " · " + path;
-		const label = source !== "text" ? "Preview HTML · " + full : full + (isHtmlArtifact(target) ? " · Preview HTML" : "");
+		const label = !isHtmlArtifact(target) ? full : source === "text" ? full + " · Preview HTML" : "Preview HTML · " + full;
 		const name = path.slice(path.lastIndexOf("/") + 1);
 		const link = { href, target, name, label };
 		if (source !== "output") links.set(key, link);
@@ -166,7 +165,7 @@ export async function versions(api: PairedClient, target: Artifact, signal: Abor
 
 function errorLabel(error: unknown, saved = false) {
 	if (error instanceof HostError) {
-		if ([401, 403].includes(error.status)) return "Access revoked or denied. Check the pairing.";
+		if ([401, 403].includes(error.status) || error.failure === "REVOKED") return "Access revoked or denied. Check the pairing.";
 		if (error.operation === "downloadConversationImage" && (error.status === 409 || error.status === 404 || error.failure === "STALE"))
 			return "Original image unavailable or changed. Return to the conversation and select the image again.";
 		if (saved) {
@@ -193,6 +192,8 @@ type SnapshotOptions = { bytes?: number; saved?: boolean; archive?: boolean; mem
 function previewError(error: unknown, { saved, archive, memberPage }: SnapshotOptions) {
 	const host = error instanceof HostError ? error : undefined;
 	const failure = host?.failure;
+	if (failure === "PREVIEW_UNAVAILABLE" && host?.status !== 413)
+		return "Preview unavailable. Recheck the file on the original host.";
 	if (failure === "FILE_STORAGE") return "Free space on this device and retry the preview.";
 	if (memberPage !== undefined) {
 		if (memberPage > 1 && failure !== "STALE") return "Preview unavailable for page " + memberPage + ".";
@@ -218,7 +219,7 @@ function useSnapshot(api: PairedClient | undefined, key: string,
 		pdf.current?.owner.abort();
 		pdf.current = undefined;
 	}, [api, key]);
-	const [data, set] = useState<{ generation: string; key: string; page: number; value?: LoadedPreview | Archive; error?: string; permanent?: boolean }>();
+	const [data, set] = useState<{ generation: string; key: string; page: number; value?: LoadedPreview | Archive; error?: string; permanent?: boolean; unavailable?: boolean }>();
 	const [attempt, retry] = useState(0);
 	useEffect(() => {
 		if (!api) {
@@ -254,7 +255,11 @@ function useSnapshot(api: PairedClient | undefined, key: string,
 			const permanent = error instanceof HostError && (error.failure === "MALFORMED" ||
 				options.archive && (["DENIED", "LIMIT", "STALE"].includes(error.failure ?? "") ||
 					[401, 403, 404, 410, 413].includes(error.status)));
-			set({ generation, key, page, error: previewError(error, options), permanent });
+			// Only an explicit reader limitation can offer the fallback. Native
+			// save still verifies the source independently before writing.
+			const unavailable = error instanceof HostError && (error.status === 0 || error.status === 413) &&
+				error.failure === "PREVIEW_UNAVAILABLE";
+			set({ generation, key, page, error: previewError(error, options), permanent, unavailable });
 		});
 		return () => { if (controller !== pdf.current?.owner) controller.abort(); };
 	}, [api, key, page, attempt]);
@@ -263,8 +268,8 @@ function useSnapshot(api: PairedClient | undefined, key: string,
 		{ generation: loaded!.generation, key, page, error: "Preview expired." } : current) };
 }
 
-function usePreview({ api, target, version, tools, onConflict, actions }: {
-	api?: PairedClient; target: Target; version?: Version; tools?: boolean; actions: () => void; onConflict?: () => void;
+function usePreview({ api, target, version, onConflict, actions, archiveActions }: {
+	api?: PairedClient; target: Target; version?: Version; actions: () => void; archiveActions: () => void; onConflict?: () => void;
 }) {
 	const local = "file" in target;
 	const saved = "download" in target;
@@ -279,7 +284,7 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 	const key = JSON.stringify([target.handle, scope, local && target.scope, prompt && target.prompt, saved && target.download, version?.size,
 		!local && !saved && !prompt && target.artifactId]);
 	const outer = useSnapshot(prompt || local || saved || version && !isHtmlArtifact(target) ? api : undefined, key, async (client, signal) => {
-		if (version && version.size > 50 * 1048576) throw new HostError("previewVersion", 413);
+		if (version && version.size > 50 * 1048576) throw new HostError("previewVersion", 413, undefined, undefined, "PREVIEW_UNAVAILABLE");
 		if (prompt) {
 			const result = await client.read("downloadConversationImage", { ...target.prompt, thumbnail: false }, signal);
 			if (result.body.kind !== "image") throw new HostError("downloadConversationImage", 409);
@@ -291,7 +296,7 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 				fingerprint: version!.fileFingerprint, size: version!.size, page: outerPage }, signal);
 	}, { onConflict, saved, bytes: saved ? target.download.bytes : local ? target.bytes : version?.size, archive: /\.zip$/i.test(name) }, outerPage);
 	const source = outer.loaded?.value;
-	const archive = useArchive(api && source?.kind === "archive" ? source : undefined, scope, name);
+	const archive = useArchive(api && source?.kind === "archive" ? source : undefined, scope, name, key);
 	const member = archive?.member;
 	const [innerPage, innerTurn] = useView(archive?.scope ?? scope, "page", 1);
 	const inner = useSnapshot(member ? api : undefined, JSON.stringify([archive?.source.archive, member?.id]),
@@ -300,12 +305,13 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 	const { loaded, expired, retry } = member ? inner : outer;
 	const page = member ? innerPage : outerPage;
 	const turn = member ? innerTurn : outerTurn;
-	const [expanded, expand] = useState<HTMLImageElement>();
+	const [expanded, expand] = useState<{ key: string; position: ImagePosition }>();
+	const viewKey = JSON.stringify([key, page, member?.id]);
 	const content = loaded?.value?.kind !== "archive" ? loaded?.value : undefined;
 	const media = content && content.kind !== "text" ? content : undefined;
-	const full = !!media && expanded === media.image;
+	const full = !!media && expanded?.key === viewKey;
 	const title = member?.name ?? (name.split("/").pop() || name);
-	const open = media && (() => expand(media.image));
+	const open = media && (() => expand({ key: viewKey, position: {} }));
 	const markdown = !prompt && !archive && !media && (saved && target.download.mimeType === "text/markdown" ||
 		local && target.mimeType === "text/markdown" || /\.(md|markdown)$/i.test(name));
 	useLayoutEffect(() => {
@@ -316,27 +322,38 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 		image.draggable = false;
 		image.onerror = expired;
 		if (!image.hasAttribute("src")) image.src = media.src;
-		return () => { image.onerror = null; expand(undefined); };
+		return () => { image.onerror = null; };
 	}, [media]);
+	const mediaActions = !archive ? actions : media?.kind === "image" ? () => {
+		expand(undefined);
+		archiveActions();
+	} : undefined;
+	const recovery = loaded?.error && <>
+		{page > 1 && <button disabled={!api} onClick={() => turn(1)}>Return to page 1</button>}
+		{!loaded.permanent && <button disabled={!api} onClick={retry}>Retry preview</button>}
+	</>;
 	const body = !loaded ? api && <p role="status">Loading preview…</p> :
 		!content ? loaded.error && <>
 			<p role="alert">{loaded.error}</p>
-			{page > 1 && <button disabled={!api} onClick={() => turn(1)}>Return to page 1</button>}
-			{!loaded.permanent && <button disabled={!api} onClick={retry}>Retry preview</button>}
+			{recovery}
 		</> :
 		markdown || member?.kind === "markdown" ? null : <PreviewContents key={member?.id} scope={archive?.scope ?? scope}
-			{...{ content, open, full }} tools={archive ? archive.reading : tools} name={member?.name ?? name} page={page} turn={turn} offline={!api} />;
-	return { body, scope, archive, markdown, text: content?.kind === "text" ? content : undefined, image: media?.kind === "image",
-		expand: open && media.kind === "image" && <button className="ghost" aria-label="Expand image" data-image onClick={open}><WorkspaceIcon name="expand" /></button>,
+			{...{ content, open, full }} tools={archive?.reading} name={member?.name ?? name} page={page} turn={turn} offline={!api} />;
+	return { scope, archive, markdown, verified: !!source || !!outer.loaded?.unavailable,
+		renderBody: (download?: DownloadSource) => outer.loaded?.unavailable && download ?
+			<UnavailablePreview download={download}>{page > 1 && recovery}</UnavailablePreview> : body,
+		collapse: () => expand(undefined), text: content?.kind === "text" ? content : undefined, image: media?.kind === "image",
+		expand: open && (media.kind === "image" || !archive) && <button className="ghost"
+			aria-label={media.kind === "image" ? "Expand image" : "Expand PDF"} data-image onClick={open}><WorkspaceIcon name="expand" /></button>,
 		viewer: full && <ImageViewer image={media.image} name={title} close={() => expand(undefined)}
-			api={api} detail={media.detail} actions={media.kind === "image" ? actions : undefined} /> };
+			api={api} detail={media.detail} actions={mediaActions} position={expanded.position} /> };
 }
 
 function PreviewContents({ scope, content, tools, name, page = 1, turn, offline, open, full }: {
 	scope: Scope; content: LoadedPreview; tools?: boolean; name: string; page?: number;
 	turn?: (value: number) => void; offline?: boolean; open?: () => void; full?: boolean;
 }) {
-	const [zoom, scale] = useView(scope, "zoom", 100);
+	const [zoom] = useView(scope, "zoom", 100);
 	const [copy, copying] = useState(false);
 	return <>
 		{content.kind === "pdf" && turn && <div className="reader-tools pdf-tools">
@@ -344,12 +361,9 @@ function PreviewContents({ scope, content, tools, name, page = 1, turn, offline,
 			<span aria-live="polite">Page {page} of {content.pages}</span>
 			<button className="ghost" disabled={offline || page >= content.pages} onClick={() => turn(page + 1)}>Next</button>
 		</div>}
-		{content.kind === "text" && <div className="reader-tools" hidden={!tools}>
-			<button className="ghost" aria-label="Zoom out" disabled={zoom <= 75} onClick={() => scale(zoom - 25)}>−</button>
-			<button className="ghost" aria-label="Reset zoom" onClick={() => scale(100)}>{zoom}%</button>
-			<button className="ghost" aria-label="Zoom in" disabled={zoom >= 300} onClick={() => scale(zoom + 25)}>+</button>
+		{content.kind === "text" && tools && <ZoomControls scope={scope}>
 			<button className="ghost" onClick={() => copying(true)}>Copy</button>
-		</div>}
+		</ZoomControls>}
 		{copy && content.kind === "text" && <CopyPreview content={content} close={() => copying(false)} />}
 		{content.kind === "text" && content.truncated && !content.windows && <PartialPreview />}
 		{content.kind !== "text" && content.frameOnly && <small>Still preview · Animation is not shown.</small>}
@@ -368,6 +382,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	alongside?: boolean; inline?: boolean; action?: ReactNode;
 }) {
 	const [tools, showTools] = useState(false);
+	const menu = useFileMenu();
 	const checking = useContext(Connection).phase === "checking";
 	const api = client?.scope.handle === target.handle && !client.signal.aborted ? client : undefined;
 	const prompt = "prompt" in target && target.prompt;
@@ -398,7 +413,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	const ready = !file || !!(pinned && file.fingerprint && file.version && file.instance);
 	const preview = usePreview({ api: ready && !html ? api : undefined,
 		onConflict: prompt && refreshEntry ? () => refreshEntry(prompt.sequence, prompt.token) : undefined,
-		target: file && record ? { ...file, path: record.path } : target, version: pinned, tools, actions: () => showTools(true) });
+		target: file && record ? { ...file, path: record.path } : target, version: pinned, actions: menu.open, archiveActions: () => showTools(true) });
 	const slot = useContext(Companion);
 	// Don't mount a new top-layer sheet over the full-screen viewer on fold.
 	// Keep a large file in the cover sheet it opened in. Moving it to
@@ -432,13 +447,13 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 			else previous.focus({ preventScroll: true });
 		};
 	}, [pane, inline, large, preview.image && !preview.archive, preview.markdown, !!preview.archive]);
-	// A fold can replace the retained image pane with a modal on the same
-	// commit that opens File actions. Let the reader enter the top layer first.
+	// A fold can replace the pane with a modal while File actions is open.
+	// Let the reader enter the top layer first.
 	const modal = !pane && !inline;
 	const [sheetReady, setSheetReady] = useState(modal);
 	useLayoutEffect(() => setSheetReady(modal), [modal]);
 	const showDialogs = !modal || sheetReady;
-	const [info, showInfo] = useState(false);
+
 	if (html && file) return <HtmlPreview api={api} file={file} record={record} error={history.error}
 		refresh={() => reload(n => n + 1)} select={select} />;
 	const name = "prompt" in target ? target.prompt.name : "file" in target ? target.name : record?.path ?? target.path;
@@ -450,30 +465,45 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 			No other version was substituted.</p>}
 		{!preview.image && pinned && rows[0] !== pinned && <small>A newer saved version is available. Still showing v{pinned.version}.</small>}
 	</>;
+	function original(row: Version): DownloadSource | undefined {
+		if (!file || !api || !history.verified || history.error || !record?.registered || !record.artifactId || !preview.verified ||
+			!pinned || !Number.isSafeInteger(row.version) || file.size !== undefined && file.size !== pinned.size) return;
+		const source: DownloadSource = { kind: "artifact", handle: file.handle, projectId: file.project,
+			sessionId: record.session.id, createdAt: record.session.createdAt, artifactId: record.artifactId,
+			path: record.path, version: row.version, fingerprint: row.fileFingerprint, size: row.size };
+		return canDownload(source) ? source : undefined;
+	}
+	const attachment = prompt && api && preview.verified && { kind: "prompt" as const, handle: target.handle, ...prompt };
+	const download = attachment && canDownload(attachment) ? attachment : pinned && original(pinned);
+	const body = preview.renderBody(download);
+	const versionLabel = (row: Version) => "v" + row.version + (rows[0] === row ? " · Latest" : "");
+	const status = file?.pinned ? (pinned ? versionLabel(pinned) : "v" + file.version) + " · Delivered · Pinned" :
+		pinned ? versionLabel(pinned) : file?.version ? "v" + file.version + " · Unavailable" : undefined;
+	const bytes = prompt ? prompt.bytes : "file" in target ? target.bytes : pinned?.size;
+	const options: FileOptions = {
+		download, status, action,
+		versions: file && !file.pinned ? rows.map(row => ({
+			version: row.version, latest: rows[0] === row, size: sizeLabel(row.size), selected: pinned === row,
+			choose: api ? () => choose(row) : undefined, download: original(row),
+		})) : undefined,
+		details: <>
+			<bdi>{file && (file.project || "General Chat") + " / " + file.sessionId + " / "}{name}</bdi>
+			<small>{file ? status : prompt ? "Chat attachment" : "On this device"}{bytes !== undefined && " · " + sizeLabel(bytes)}</small>
+		</>,
+	};
 	if (preview.markdown) {
 		const available = ready && (!client || !!api);
-		const versionLabel = (row: Version) => "v" + row.version + (rows[0] === row ? " · Latest" : "");
-		const status = file?.pinned ? (pinned ? versionLabel(pinned) : "v" + file.version) + " · Delivered · Pinned" :
-			pinned ? versionLabel(pinned) : file?.version ? "v" + file.version + " · Unavailable" : undefined;
-		const bytes = "file" in target ? target.bytes : pinned?.size;
 		return <MarkdownReader ref={markdownReader} name={name} scope={preview.scope} pane={pane} inline={inline} single={!!pane && !slot?.split}
-			close={close} action={action} content={available ? preview.text : undefined} status={status}
-			versions={file && !file.pinned ? rows.map(row => ({
-				label: versionLabel(row), size: sizeLabel(row.size), selected: pinned === row, choose: api ? () => choose(row) : undefined,
-			})) : undefined}
-			details={<>
-				<bdi>{file && (file.project || "General Chat") + " / " + file.sessionId + " / "}{name}</bdi>
-				<small>{file ? status : "On this device"}{bytes !== undefined && " · " + sizeLabel(bytes)}</small>
-			</>}>
+			close={close} content={available ? preview.text : undefined} {...options}>
 			{warnings}
-			{available && preview.body}
+			{available && body}
 		</MarkdownReader>;
 	}
 	const title = preview.image ? name.split("/").pop() || name : name;
 	const subtitle = prompt ? "Chat attachment · " + sizeLabel(prompt.bytes) : preview.image && file?.version ? (file.pinned ? "Delivered version " : "Version ") + file.version : file ? (file.pinned ? "Delivered version" : "Saved") +
 		(file.version ? " · v" + file.version : "") + (pinned ? " · " + sizeLabel(pinned.size) : "") : "On this device";
 	if (preview.archive) return <ArchiveReader key={preview.archive.source.archive} nav={preview.archive}
-		markdownRef={markdownReader} {...{ pane, inline, close, tools, showDialogs, warnings, subtitle }} toggle={showTools} expand={preview.expand} viewer={preview.viewer}
+		download={download} markdownRef={markdownReader} {...{ pane, inline, close, tools, showDialogs, warnings, subtitle }} toggle={showTools} expand={preview.expand} viewer={preview.viewer}
 		text={preview.text} details={<>
 			<small>{subtitle}</small>
 			{file && <small>{file.project || "General Chat"} / {file.sessionId}</small>}
@@ -482,53 +512,24 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 				{row === pinned ? <CheckIcon /> : <WorkspaceIcon name="history" />}Version {row.version}{!i && <small>Latest</small>}
 			</button>)}
 			{action}
-		</>}>{preview.body}</ArchiveReader>;
-	const controls = <>{preview.expand}<button className="ghost" aria-label={preview.image ? "File actions" : "Reading controls"}
-		aria-expanded={tools} onClick={() => showTools(!tools)}><MoreHorizontalIcon /></button></>;
+		</>}>{body}</ArchiveReader>;
+	const controls = <>{preview.expand}{menu.button}</>;
+	const actions = showDialogs && <FileMenu controls={menu} scope={preview.scope} content={preview.text} image={preview.image} onAction={preview.collapse} {...options} />;
 	const content = <div className="reader">
-		{showDialogs && preview.image && tools && <Sheet panel="files" title="File actions" close={() => showTools(false)}>
-			<div className="panel-list">
-				{file && !file.pinned && rows.map((row, index) => <button className="ghost" key={row.version}
-					aria-pressed={pinned === row} disabled={!api} onClick={() => { showTools(false); choose(row); }}>
-					{pinned === row ? <CheckIcon /> : <WorkspaceIcon name="history" />}Version {row.version}
-					{!index && <small>Latest</small>}
-				</button>)}
-				{action && <div onClick={() => showTools(false)}>{action}</div>}
-				<button className="ghost" onClick={() => { showTools(false); showInfo(true); }}><WorkspaceIcon name="info" />File information</button>
-			</div>
-		</Sheet>}
-		{showDialogs && info && <Sheet small title="File information" close={() => showInfo(false)}>
-			<bdi>{name}</bdi><small>{subtitle}{pinned && " · " + sizeLabel(pinned.size)}</small>
-			{file && <small>{file.project || "General Chat"} / {file.sessionId}</small>}
-		</Sheet>}
-		{tools && !preview.image && <>
-			{!file && <small>{name} · {subtitle}</small>}
-			{action && <div onClick={() => showTools(false)}>{action}</div>}
-			{file && <small>{file.project || "General Chat"} / {file.sessionId} / {name}</small>}
-		</>}
-		{file && !file.pinned && rows.length > 0 && !preview.image && (tools || !pinned) &&
-			<label className="version">Saved version
-				<select disabled={!api} value={pinned?.version ?? ""} onChange={e => {
-					const row = rows.find(v => String(v.version) === e.target.value);
-					if (row) choose(row);
-				}}>
-					{!pinned && <option disabled value="">Unavailable</option>}
-					{rows.map((row, index) => <option value={row.version} key={row.version}>
-						v{row.version}{index === 0 ? " · Latest saved" : ""} · {sizeLabel(row.size)}</option>)}
-				</select>
-			</label>}
 		{warnings}
-		{ready && (!client || api) && preview.body}
+		{ready && (!client || api) && body}
+		{!preview.viewer && actions}
 	</div>;
 	const reader = <div className="beside-reader">
-		<div className="bar file-heading"><h2><bdi>{title}</bdi>{!(large && preview.image) && <small>{subtitle}</small>}</h2>{controls}
+		<div ref={menu.bar} className="bar file-heading"><h2><bdi>{title}</bdi>{!(large && preview.image) && <small>{subtitle}</small>}</h2>{controls}
 			<button className="ghost" aria-label={"Close " + name} onClick={close}><XIcon /></button></div>
 		{content}
 	</div>;
 	return <>
 		{pane ? createPortal(reader, pane) : inline ? reader :
-			<Sheet title={title} subtitle={large && preview.image ? <span className="sr-only">{subtitle}</span> : subtitle} close={close} tools={controls}>{content}</Sheet>}
+			<Sheet headerRef={menu.bar} title={title} subtitle={large && preview.image ? <span className="sr-only">{subtitle}</span> : subtitle} close={close} tools={controls}>{content}</Sheet>}
 		{ready && (!client || api) && preview.viewer}
+		{preview.viewer && sheetPortal(actions)}
 	</>;
 }
 
@@ -536,6 +537,7 @@ function QueueReader({ client, target, queue, select }: {
 	client?: PairedClient; target: QueueFile; queue?: QueueSelection; select: (next?: QueueFile) => void;
 }) {
 	const [tools, showTools] = useState(false);
+	const menu = useFileMenu();
 	// A restored editor must enter the modal stack before its nested reader.
 	const [mounted, mount] = useState(false);
 	useLayoutEffect(() => mount(true), []);
@@ -544,7 +546,21 @@ function QueueReader({ client, target, queue, select }: {
 	const stale = target.invalid || !matches(target, queue);
 	const large = d.bytes > 50 * 1048576;
 	const ready = !offline && !stale && !large && target.generation === client.scope.generation;
-	const preview = usePreview({ api: mounted && ready ? client : undefined, target, tools, actions: () => showTools(true), onConflict: () => {
+	// The Save picker backgrounds this exact reader. Recheck its immutable
+	// attachment on return. A restored editor still needs explicit recheck.
+	const saving = useContext(Saving);
+	const returning = useRef<QueueFile>(undefined);
+	useLayoutEffect(() => {
+		if (offline && saving?.kind === "queue" && saving.handle === target.handle &&
+			saving.projectId === d.projectId && saving.itemId === d.itemId && saving.createdAt === d.createdAt &&
+			saving.revision === d.revision && saving.attachmentId === d.attachmentId) returning.current = target;
+		if (!offline && returning.current) {
+			if (returning.current === target && !ready && !stale && !large)
+				select({ ...target, generation: client.scope.generation });
+			returning.current = undefined;
+		}
+	}, [offline, saving, target, client, ready, stale, large]);
+	const preview = usePreview({ api: mounted && ready ? client : undefined, target, actions: menu.open, archiveActions: () => showTools(true), onConflict: () => {
 		// An integrity conflict may leave the descriptor unchanged. Keep
 		// this selection invalid until the user reopens it.
 		select({ ...target, invalid: true });
@@ -557,26 +573,31 @@ function QueueReader({ client, target, queue, select }: {
 		!ready ? <><p role="status">Connection changed. Check this saved revision again.</p>
 			<button onClick={() => select({ ...target, generation: client.scope.generation })}>Recheck preview</button></> :
 		null;
+	const source = { kind: "queue" as const, handle: target.handle, ...d };
+	const download = ready && preview.verified && canDownload(source) ? source : undefined;
+	const body = warning ?? preview.renderBody(download);
+	const details = <><bdi>{d.name}</bdi><small>Item revision {d.revision} · {sizeLabel(d.bytes)}</small>
+		<small>Saved on host · {d.mimeType || "Unknown type"}</small>
+		<bdi>{d.projectId} / {d.itemId} / {d.attachmentId}</bdi></>;
 	if (ready && preview.archive) return <ArchiveReader key={preview.archive.source.archive} nav={preview.archive}
-		tools={tools} toggle={showTools} expand={preview.expand} viewer={preview.viewer} text={preview.text}
+		download={download} tools={tools} toggle={showTools} expand={preview.expand} viewer={preview.viewer} text={preview.text}
 		returnAnchor={d.attachmentId} close={() => select(undefined)} details={<>
 			<small>Item revision {d.revision} · {sizeLabel(d.bytes)}</small>
 			<small>Saved on host · {d.mimeType || "Unknown type"}</small>
-		</>}>{preview.body}</ArchiveReader>;
+		</>}>{body}</ArchiveReader>;
 	if (preview.markdown) return <MarkdownReader name={d.name} scope={preview.scope} close={() => select(undefined)}
 		returnAnchor={d.attachmentId} content={ready ? preview.text : undefined}
-		details={<><bdi>{d.name}</bdi><small>Item revision {d.revision} · {sizeLabel(d.bytes)}</small>
-			<small>Saved on host · {d.mimeType || "Unknown type"}</small>
-			<bdi>{d.projectId} / {d.itemId} / {d.attachmentId}</bdi></>}>
-		{warning ?? preview.body}
+		details={details} download={download}>
+		{body}
 	</MarkdownReader>;
-	return <Sheet title={d.name} subtitle={"Item revision " + d.revision + " · " + sizeLabel(d.bytes)}
-		returnAnchor={d.attachmentId} close={() => select(undefined)}
-		tools={ready && <>{preview.expand}<button className="ghost" aria-label={preview.image ? "File information" : "Reading controls"}
-			aria-expanded={tools} onClick={() => showTools(!tools)}><MoreHorizontalIcon /></button></>}>
+	const actions = ready && <FileMenu controls={menu} scope={preview.scope} content={preview.text} image={preview.image}
+		details={details} download={download} />;
+	return <Sheet headerRef={menu.bar} title={d.name} subtitle={"Item revision " + d.revision + " · " + sizeLabel(d.bytes)}
+		returnAnchor={d.attachmentId} close={() => select(undefined)} tools={ready && <>{preview.expand}{menu.button}</>}>
 		<div className="reader queue-reader">
-			{ready && tools && <small>Saved on host · {d.mimeType || "Unknown type"}</small>}
-			{warning ?? <>{preview.body}{preview.viewer}</>}
+			{body}
+			{ready && preview.viewer}
+			{preview.viewer ? sheetPortal(actions) : actions}
 		</div>
 	</Sheet>;
 }

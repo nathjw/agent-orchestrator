@@ -117,7 +117,7 @@ class HtmlViewerTest {
         }
     }
 
-    // Use real DocumentsUI on a fresh offline AVD. pairing-smoke reads both
+    // Use real DocumentsUI on a fresh offline AVD. pairing-smoke reads the
     // Downloads files back independently and checks the original host bytes.
     @Test fun saveOriginals() {
         val activity = survey()
@@ -134,15 +134,21 @@ class HtmlViewerTest {
             }
         }
         test.addMonitor(monitor)
-        fun choose(name: String) {
-            val control = checkNotNull(device.wait(Until.findObject(By.text("Download $name").enabled(true)), 15000))
+        fun choose(name: String, label: String = "Download $name") {
+            val control = checkNotNull(device.wait(Until.findObject(By.text(label).enabled(true)), 15000))
             val minimum = 48 * activity.resources.displayMetrics.density
             check(control.visibleBounds.width() >= minimum && control.visibleBounds.height() >= minimum)
             control.click()
             val intent = checkNotNull(intents.poll(10, TimeUnit.SECONDS))
             check(intent.hasCategory(Intent.CATEGORY_OPENABLE))
             check(intent.getStringExtra(Intent.EXTRA_TITLE) == name)
-            check(intent.type == if (name.endsWith(".txt")) "text/plain" else "application/octet-stream")
+            check(intent.type == when (name.substringAfterLast('.')) {
+                "txt" -> "text/plain"
+                "md" -> "text/markdown"
+                "pdf" -> "application/pdf"
+                "gif" -> "image/gif"
+                else -> "application/octet-stream"
+            })
             checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text(name)), 10000))
         }
         fun confirm() {
@@ -162,10 +168,16 @@ class HtmlViewerTest {
         device.pressBack()
         text("Task files")
         device.waitForIdle()
-        choose("Design.bin")
+        check(device.wait(Until.hasObject(By.text("Download Design.bin").enabled(true)), 15000))
+        text("Design.bin ·").click()
+        text("Preview unavailable")
+        choose("Design.bin", "Download")
         device.setOrientationLeft()
         device.waitForIdle()
-        save("Design.bin")
+        confirm()
+        text("Saved Design.bin")
+        text("Preview unavailable")
+        text("Close Design.bin").click()
         device.setOrientationNatural()
         device.waitForIdle()
         choose("Survey.txt")
@@ -191,6 +203,29 @@ class HtmlViewerTest {
         checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text("Notes.txt")), 10000))
             .text = "Field.txt"
         save("Field.txt")
+        // Save from each reader, with page two and a still frame on screen.
+        // After the chooser the reconnected reader must show the same file.
+        for ((name, marker) in listOf("Checks.pdf" to "Page 2 of 38", "River.gif" to "Still preview", "Review.md" to "Current v2")) {
+            device.waitForIdle()
+            text("$name ·").click()
+            if (name.endsWith(".pdf")) {
+                text("Page 1 of 38")
+                device.waitForIdle()
+                text("Next").click()
+            }
+            text(marker)
+            text("File actions").click()
+            if (name == "Review.md") {
+                text("Saved versions").click()
+                choose("Review (v1).md", "Download version 1")
+                device.findObject(By.clazz("android.widget.EditText").text("Review (v1).md")).text = name
+            } else choose(name, "Download")
+            confirm()
+            text("Saved $name")
+            text(marker)
+            text("Close $name").click()
+            text("Task files")
+        }
         check(intents.isEmpty())
         test.removeMonitor(monitor)
         text("Choose view · Survey creek crossings").click()

@@ -22,7 +22,7 @@ import javax.net.ssl.SSLException
 
 internal enum class Status {
     STALE, ONLINE, OFFLINE, IDENTITY, INCOMPATIBLE, DENIED, LOCKED, REVOKED, INVALID_CODE,
-    LIMIT, DUPLICATE, ADDRESS, TRUST, STORAGE, CANCELLED, UNCERTAIN, TLS, MALFORMED, FILE_STORAGE
+    LIMIT, DUPLICATE, ADDRESS, TRUST, STORAGE, CANCELLED, UNCERTAIN, TLS, MALFORMED, FILE_STORAGE, PREVIEW_UNAVAILABLE
 }
 
 internal class Failure(val status: Status) : IOException()
@@ -205,6 +205,15 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
                 }
                 val body = if (pin != null) {
                     verifyDownload(requireNotNull(original), checkedSource(source, host.token, work) {}, work, pin.size, pin.fingerprint) {
+                        emit(mapOf("received" to it))
+                    }
+                    emptyMap()
+                } else if (original != null) {
+                    // The queue revision or conversation token is authorized by
+                    // this raw request. Check the very same metadata as preview.
+                    val spec = requireNotNull(preview)
+                    val expected = requireNotNull(spec.queue).fingerprint(response.headers, spec.name, spec.size)
+                    verifyDownload(original, checkedSource(source, host.token, work) {}, work, spec.size.toLong(), expected) {
                         emit(mapOf("received" to it))
                     }
                     emptyMap()

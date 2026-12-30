@@ -2,6 +2,7 @@ import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode, t
 import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronRight, FileQuestion, Folder } from "lucide-react";
 import { MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { Download, type DownloadSource } from "./Download";
 import { FileIcon } from "./ActionRow";
 import type { Archive, ArchiveEntry } from "./client";
 import { MarkdownReader, type ReadingText } from "./MarkdownReader";
@@ -17,9 +18,28 @@ const unavailable: Partial<Record<ArchiveEntry["kind"], string>> = {
 };
 
 type Position = { source: Archive; trail: ArchiveEntry[]; focus?: string; reading?: boolean };
-export function useArchive(source: Archive | undefined, scope: Scope, name: string) {
+export function useArchive(source: Archive | undefined, scope: Scope, name: string, key: string) {
 	const [position, move] = useState<Position>();
-	useLayoutEffect(() => move(undefined), [source]);
+	// Only folder names survive the picker. Entry IDs belong to one listing,
+	// even when the host returns the exact same pinned archive.
+	const folder = useRef<{ key: string; path: string[] }>(undefined);
+	useLayoutEffect(() => {
+		if (!source) return move(undefined);
+		const trail: ArchiveEntry[] = [];
+		if (folder.current?.key === key) {
+			for (const part of folder.current.path) {
+				const next = source.entries.find(entry => entry.kind === "folder" &&
+					(entry.parent ?? undefined) === trail.at(-1)?.id && entry.name === part);
+				if (!next) break;
+				trail.push(next);
+			}
+		}
+		move({ source, trail });
+	}, [source, key]);
+	useLayoutEffect(() => {
+		if (source && position?.source === source)
+			folder.current = { key, path: position.trail.filter(entry => entry.kind === "folder").map(entry => entry.name) };
+	}, [position, source, key]);
 	if (!source) return;
 	const { trail, focus, reading } = position?.source === source ? position : { trail: [] };
 	const last = trail.at(-1);
@@ -113,8 +133,8 @@ function ArchiveList({ nav }: { nav: Navigation }) {
 	</ReadingPane>;
 }
 
-export function ArchiveReader({ nav, pane, inline, markdownRef, subtitle, close, tools, showDialogs = true, toggle, details, warnings, expand, children, viewer, text, returnAnchor }: {
-	nav: Navigation; subtitle?: string; pane?: HTMLElement | null; inline?: boolean; markdownRef?: RefObject<HTMLDivElement | null>; close: () => void;
+export function ArchiveReader({ download, nav, pane, inline, markdownRef, subtitle, close, tools, showDialogs = true, toggle, details, warnings, expand, children, viewer, text, returnAnchor }: {
+	download?: DownloadSource; nav: Navigation; subtitle?: string; pane?: HTMLElement | null; inline?: boolean; markdownRef?: RefObject<HTMLDivElement | null>; close: () => void;
 	tools: boolean; showDialogs?: boolean; toggle: (value: boolean) => void; details: ReactNode; warnings?: ReactNode; expand?: ReactNode;
 	children: ReactNode; viewer?: ReactNode; text?: ReadingText; returnAnchor?: string;
 }) {
@@ -148,6 +168,7 @@ export function ArchiveReader({ nav, pane, inline, markdownRef, subtitle, close,
 			</div>
 			{tools && showDialogs && <Sheet panel="files" title="File actions" anchorBar={bar} close={() => toggle(false)}>
 				<div className="panel-list" onClick={e => { if ((e.target as Element).closest("button")) toggle(false); }}>
+					{!member && download && <Download source={download} display="row" />}
 					{member?.kind === "text" && <button className="ghost" onClick={nav.toggleReading}>
 						{nav.reading ? "Hide reading controls" : "Reading controls"}</button>}
 					{info}

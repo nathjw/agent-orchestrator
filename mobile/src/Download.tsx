@@ -2,7 +2,7 @@ import { createPortal } from "react-dom";
 import { CircleAlert, CircleCheck, CircleX, Download as DownloadIcon, X } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { NativePort } from "./bridge";
-import { HostError, type PairedClient } from "./client";
+import { HostError, type PairedClient, type PromptImage, type QueueDownload } from "./client";
 import { BusyIcon } from "./BusyIcon";
 import { useWindow } from "./window";
 
@@ -10,14 +10,32 @@ declare global {
 	interface Window { aoDownloads?: NativePort }
 }
 
+export function sizeLabel(bytes: number) {
+	return bytes < 1024 ? bytes + " B" : bytes < 1048576 ? (bytes / 1024).toFixed(1) + " KiB" :
+		(bytes / 1048576).toFixed(1) + " MiB";
+}
+
 // A caller may specify a historical version. Otherwise pin the newest row
 // only if it still matches the file the person tapped. Never pass a URL.
 export type DownloadSource = Readonly<{
 	kind: "artifact"; handle: string; projectId: string; sessionId: string; createdAt: string;
 	artifactId: string; path: string; fingerprint: string; size: number; version?: number;
-}>;
+}> | Readonly<{ kind: "queue"; handle: string } & QueueDownload> |
+	Readonly<{ kind: "prompt"; handle: string } & PromptImage>;
+
+function filename(source: DownloadSource) {
+	return source.kind === "artifact" ? source.path : source.name;
+}
 
 export function canDownload(source: DownloadSource) {
+	if (source.kind !== "artifact") {
+		const key = source.kind === "prompt" ? source.identity : source.attachmentId;
+		if (!source.handle || !source.name || !Number.isSafeInteger(source.bytes) || source.bytes < 1 ||
+			source.bytes > 50 * 1048576 || !/^attachment-[a-f0-9]{64}([.][A-Za-z0-9_-]+)+$/.test(key)) return false;
+		return source.kind === "prompt" ? !!source.sessionId && /^[a-f0-9]{64}$/.test(source.token) &&
+			Number.isSafeInteger(source.sequence) && source.sequence > 0 :
+			!!(source.projectId && source.itemId && source.createdAt) && Number.isSafeInteger(source.revision) && source.revision > 0;
+	}
 	return !!(source.handle && source.sessionId && source.createdAt && source.artifactId && source.path) &&
 		/^[a-f0-9]{64}$/.test(source.fingerprint) && Number.isSafeInteger(source.size) && source.size >= 0 &&
 		(source.version === undefined || Number.isSafeInteger(source.version) && source.version > 0);
@@ -31,12 +49,21 @@ type Notice = {
 // in its top layer while DocumentsUI retires the foreground connection.
 export const DownloadDialog = createContext<((dialog: HTMLDialogElement | null) => void) | undefined>(undefined);
 const Downloads = createContext<((source: DownloadSource) => void) | undefined>(undefined);
+export const Saving = createContext<DownloadSource | undefined>(undefined);
 let sequence = 0;
 
-export function Download({ source, label }: { source: DownloadSource; label?: string }) {
+export function Download({ source, label: customLabel, display = "icon", close }: {
+	source: DownloadSource; label?: string; display?: "icon" | "row" | "version" | "fallback"; close?: () => void;
+}) {
 	const start = useContext(Downloads);
-	return <button type="button" className="ghost download" aria-label={label ?? "Download " + source.path}
-		disabled={!start || !canDownload(source)} onClick={() => start?.(source)}><DownloadIcon aria-hidden /></button>;
+	const label = display === "version" && source.kind === "artifact" ? "Download version " + source.version :
+		display === "icon" ? "Download " + filename(source) : "Download";
+	return <button type="button" className={"ghost " + (display === "icon" ? "download" : "download-" + display)}
+		aria-label={customLabel ?? label} disabled={!start || !canDownload(source)} onClick={() => { close?.(); start?.(source); }}>
+		<DownloadIcon aria-hidden />
+		{(display === "row" || display === "fallback") && "Download"}
+		{display === "row" && <small>{sizeLabel(source.kind === "artifact" ? source.size : source.bytes)}</small>}
+	</button>;
 }
 
 // Lives at pairing scope. A foreground client is needed to start, but its
@@ -71,7 +98,7 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 		});
 		show({ source, state: "saving" });
 		try {
-			if (source.version === undefined) {
+			if (source.kind === "artifact" && source.version === undefined) {
 				const { path, sessionId } = source;
 				const { body } = await client.read("listSessionArtifactVersions", { path, sessionId }, job.signal);
 				if (job.signal.aborted) return;
@@ -108,7 +135,9 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 	}
 
 	return <Downloads.Provider value={client ? start : undefined}>
-		<DownloadDialog.Provider value={target}>{children}</DownloadDialog.Provider>
+		<DownloadDialog.Provider value={target}>
+			<Saving.Provider value={notice?.state === "saving" ? notice.source : undefined}>{children}</Saving.Provider>
+		</DownloadDialog.Provider>
 		{notice && <DownloadNotice dialog={dialog} notice={notice} retry={client ? () => start(notice.source) : undefined}
 			close={() => { active.current?.abort(); show(undefined); }} />}
 	</Downloads.Provider>;
@@ -119,7 +148,7 @@ function DownloadNotice({ notice, retry, close, dialog }: { dialog: HTMLDialogEl
 	const { source, state, progress } = notice;
 	const saving = state === "saving";
 	const retryable = state === "error" || state === "offline" || state === "interrupted";
-	const name = state === "saved" ? notice.name : source.path.split("/").at(-1);
+	const name = state === "saved" ? notice.name : filename(source).split("/").at(-1);
 	const layer = <div className="download-layer" style={safe}>
 		<div className={"download-notice " + state}>
 			{retryable ? <button className="ghost dismiss-error" onClick={close} aria-label="Dismiss download error">

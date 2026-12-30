@@ -135,7 +135,7 @@ class RenderService : Service() {
                         }
                     }
                 }
-            }.getOrDefault(RasterResult(0))
+            }.getOrElse { RasterResult(if (it is OutOfMemoryError) -1 else 0) }
             val result = Parcel.obtain()
             try {
                 result.writeInt(rendered.pages)

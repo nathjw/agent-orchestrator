@@ -1,3 +1,4 @@
+import { DownloadProvider } from "./Download";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
@@ -141,3 +142,31 @@ it.each(["Terminal only · Use Desktop", "Cancelled", "No recorded conversation"
 		expect(screen.getByRole("article")).toHaveTextContent("Another paragraph.");
 		expect(open).not.toHaveBeenCalled();
 	});
+
+it("saves a child-owned file from a review link without closing the review", async () => {
+	const path = "notes.ts";
+	const read = vi.fn(async (op: string) => ({ body: op === "getSession" ? { session: {
+		id: "child", projectId: "lab", createdAt: "2026-01-01T00:00:00Z",
+		artifactFiles: [{ path, registered: true, id: "code", sha256: "a".repeat(64) }] } } :
+		op === "listSessionArtifactVersions" ? { path, versions: [{ version: 4, size: 0, fileFingerprint: "a".repeat(64) }] } :
+		{ kind: "text", text: "", truncated: false } }));
+	const client = { scope: { handle: "home", generation: "one" }, signal: new AbortController().signal, subscribe: () => () => {}, read } as unknown as PairedClient;
+	const postMessage = vi.fn();
+	window.aoDownloads = { onmessage: null, postMessage };
+	try {
+		render(<Workspace port={port} handle="home"><DownloadProvider client={client}>
+			<EvidenceText lead={lead} client={client} pin="report" kind="review" description="Review"
+				text={"[Source](ao://sessions/lab/child/artifacts/notes.ts)\n\nSecond paragraph"} />
+		</DownloadProvider></Workspace>);
+		fireEvent.click(screen.getByText("Read full review"));
+		fireEvent.click(screen.getByText("Source"));
+		await screen.findByText("Empty file");
+		fireEvent.click(screen.getByLabelText("File actions"));
+		expect(screen.getByText("0 B")).toBeVisible();
+		fireEvent.click(screen.getByText("Download"));
+		expect(JSON.parse(postMessage.mock.calls[0][0]).source).toMatchObject({ kind: "artifact", sessionId: "child",
+			path, version: 4, size: 0, artifactId: "code" });
+		expect(screen.getByText("Empty file")).toBeVisible();
+		expect(screen.getByText("Collapse review")).toBeInTheDocument();
+	} finally { delete window.aoDownloads; }
+});

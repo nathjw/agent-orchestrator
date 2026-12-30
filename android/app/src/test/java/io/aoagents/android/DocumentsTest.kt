@@ -138,6 +138,19 @@ class DocumentsTest {
         } finally { reader.clear() }
     }
 
+    @Test fun separatesVerifiedOpaqueFilesAndMemoryPressureFromInvalidInput() {
+        val reader = Previews(Documents(temp.root)) { _, _, _, _, _ -> RasterResult(-1) }
+        fun failure(name: String, data: String, tag: String = data.encodeUtf8().sha256().hex()) = assertThrows(Failure::class.java) {
+            reader.download(Preview(name, 0, tag, data.length), Buffer().writeUtf8(data), Work(), Headers.headersOf())
+        }.status
+        assertEquals(Status.PREVIEW_UNAVAILABLE, failure("survey.bin", "ab\u0000cd"))
+        assertEquals(Status.PREVIEW_UNAVAILABLE, failure("survey.pdf", "%PDF-1.7"))
+        assertEquals(Status.STALE, failure("survey.bin", "ab\u0000cd", "0".repeat(64)))
+        assertEquals(Status.DENIED, failure("survey.pdf", "ab\u0000cd"))
+        assertEquals(Status.MALFORMED, failure("survey.zip", "ab\u0000cd"))
+        assertTrue(temp.root.list()!!.isEmpty())
+    }
+
     @Test fun largeMediaStillVerifiesTheEntireBodyBeforeRendering() {
         val pdf = ByteArray(PREVIEW_LIMIT + 1)
         "%PDF-1.7".toByteArray().copyInto(pdf)

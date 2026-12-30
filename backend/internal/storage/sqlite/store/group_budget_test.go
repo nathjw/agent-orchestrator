@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -399,8 +400,25 @@ func TestGroupBudgetResolutionPublished(t *testing.T) {
 			zero := int64(0)
 			mustNoError(t, s.SetTaskGroupLimit(ctx, p, g, &zero))
 			pub := &budgetEvents{}
-			svc := taskbudget.Service{Store: s, Notifications: notify.New(notify.Deps{Store: s, Publisher: pub}), Stop: func(context.Context, domain.SessionID) error { return nil }}
-			scan := func() { mustNoError(t, svc.Reconcile(ctx)); mustNoError(t, svc.Wait(ctx)) }
+			// Let the scan finish its notification writes before the fake stop
+			// returns. Otherwise stop confirmation can spend its 100 ms budget
+			// waiting for the same SQLite writer under the race detector.
+			var publishing sync.WaitGroup
+			svc := taskbudget.Service{
+				Store:         s,
+				Notifications: notify.New(notify.Deps{Store: s, Publisher: pub}),
+				Stop: func(context.Context, domain.SessionID) error {
+					publishing.Wait()
+					return nil
+				},
+			}
+			scan := func() {
+				t.Helper()
+				publishing.Add(1)
+				err := svc.Reconcile(ctx)
+				publishing.Done()
+				mustNoError(t, errors.Join(err, svc.Wait(ctx)))
+			}
 			if !scanner {
 				scan()
 			}
