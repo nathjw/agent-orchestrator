@@ -53,7 +53,17 @@
 .chat-arrow svg, .reply-cancel svg { width: 36px; height: 36px; padding: 8px; border-radius: 50%; background: var(--blue); }
 .reply-cancel svg { color: var(--blue); background: var(--selected); }
 .reply-context .preparing { display: flex; align-items: center; gap: .5rem; color: var(--blue); }
-.thread .latest { position: absolute; bottom: min(5px, 100% - 48px); left: 50%; transform: translateX(-50%); }
+/* The reading pane and jump button are adjacent unless a notice occupies the edge. */
+.chat:has(> .chat-work:not([hidden])) > .thread:has(> .reading + .latest)::after {
+	content: ""; pointer-events: none; position: absolute; inset-inline: 0; bottom: 0;
+	height: min(10%, clamp(18px, 4.5dvh, 34px));
+	background: linear-gradient(transparent,
+		color-mix(in srgb, var(--background) 23%, transparent) 29%,
+		color-mix(in srgb, var(--background) 72%, transparent) 68%, var(--background));
+}
+/* A keyboard focus ring can sit directly against the clipping edge. */
+.thread:has(.reading:focus-visible, .reading :focus-visible)::after { visibility: hidden; }
+.thread .latest { position: absolute; z-index: 1; bottom: min(5px, 100% - 48px); left: 50%; transform: translateX(-50%); }
 .thread .latest svg { color: var(--foreground); background: var(--card); box-shadow: 0 0 0 1px var(--border), 0 1px 8px #0005; }
 /* Keep a 48px target plus 2px on each side when reserving space for the jump arrow. */
 .thread .reading:has(+ .latest) { scroll-padding-bottom: clamp(0px, 100% - 52px, 53px); }
@@ -353,7 +363,7 @@
 	display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 	font-size: .875rem; font-weight: 400;
 }
-.chat:has(.slash-picker) .latest { visibility: hidden; }
+.chat:has(.slash-picker) .latest, .chat:has(.slash-picker) > .thread::after { visibility: hidden; }
 .writing .slash-picker { position: static; flex: none; max-height: min(12rem, 30dvh); margin-bottom: 6px; }
 
 .reply-excerpt {

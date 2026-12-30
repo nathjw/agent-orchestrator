@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { reach, settle } from "./screen-space.mjs";
+import { checkChatEdge, reach, settle } from "./screen-space.mjs";
 
 export function activityHost() {
 	const scene = sessionStorage.requestScene;
@@ -16,7 +16,7 @@ export function activityHost() {
 			role: human ? "user" : "assistant", origin: human ? "human" : "provider" });
 		const read = (sequence, path) => ({ ...row(sequence), kind: "activity", activityKind: "command",
 			summary: "Read", status: "completed", detail: { command: "cat " + path, output: "Footbridge open" } });
-		if (scene) {
+		if (scene && scene !== "edge") {
 			const approval = scene === "approval";
 			const resolved = phase === "resolved";
 			const queued = phase === "queued" || resolved && scene !== "grouped";
@@ -83,7 +83,18 @@ export function activityHost() {
 				status: phase === "thinking" ? "running" : "completed", detail: { text: "Checking signs." } },
 			{ ...read(11, "signs.md"), revision, status: phase === "tool" ? "running" : "completed" },
 			read(12, "detour.md")];
-		if (phase === "compacting" || phase === "finished") {
+		if (scene === "edge") {
+			messages.push(note(14, "Is the footbridge signposted?", true),
+				note(15, "There’s a sign at the junction with the ridge path. Follow the blue markers until you reach the old mill. " +
+					"From there the trail runs along the bank and crosses the river above the bend."),
+				note(16, "Where should we stop for lunch?", true),
+				note(17, "The picnic area is just past the bridge. There are tables under the trees and a tap beside the shelter. " +
+					"The return trail starts at the far end of the clearing and climbs back up to the ridge."),
+				note(18, "How long is the walk?", true), note(19, "Allow three hours for the full loop."));
+			const kind = { reviewing: "auto_review", finished: "auto_review", file: "file_change", map: "mcp_tool" }[phase];
+			if (kind) activities.push({ ...row(20), revision, kind: "activity", activityKind: kind,
+				summary: "Check route", status: phase === "finished" ? "completed" : "running" });
+		} else if (phase === "compacting" || phase === "finished") {
 			const done = phase === "finished";
 			activities.push({ ...row(13), kind: "activity", activityKind: "system", revision,
 				status: done ? "completed" : "running", summary: done ? "Compacted the conversation history" : "Compacting conversation history",
@@ -94,7 +105,7 @@ export function activityHost() {
 			harness: "codex", mode: "chat", settings: {}, controller: turn.state === "completed" ? "ready" : "busy",
 			usage: { contextUsed: phase === "finished" ? 16000 : 98000, contextWindow: 128000 },
 			threadState: { waitingOn: phase === "waiting" ? ["waiting_on_user_input"] : [] },
-			turns: [turn], messages, activities, latestSequence: phase === "stream" ? 14 : 13,
+			turns: [turn], messages, activities, latestSequence: Math.max(13, messages.at(-1).sequence, activities.at(-1).sequence),
 			oldestSequence: 1, hasMoreBefore: false } });
 		return true;
 	};
@@ -143,12 +154,18 @@ export async function checkActivity({ page, button, before, capture, back }) {
 			}
 		}
 	};
+	if (!before) await checkEdge({ page, button, capture, size, sizes, pane, choose, line });
 	await checkRequests({ page, button, before, capture, back, size, sizes, pane, field, choose, line });
 	await size(...sizes[0]);
 	await button(/River Atlas/).tap();
 	await button(/^Trail survey/).first().tap();
 	await field.waitFor();
 	await record("working");
+	if (!before) {
+		await size(692, 1100);
+		assert.ok(await pane.evaluate(el => el.scrollHeight === el.clientHeight));
+		await checkChatEdge(pane, false);
+	}
 	const phases = [
 		["working", "Working…"], ["thinking", "Thinking…"], ["tool", "Running command…"],
 		["writing", "Writing…"], ["compacting", "Compacting…"], ["waiting", "Waiting for input"],
@@ -290,6 +307,7 @@ export async function checkActivity({ page, button, before, capture, back }) {
 	const stream = pane.locator('[data-anchor="entry-14"]');
 	await stream.evaluate(el => el.scrollIntoView({ block: "start" }));
 	await reach(button("Jump to latest"));
+	await checkChatEdge(pane, true);
 	const top = await pane.evaluate(el => el.scrollTop);
 	await refresh();
 	assert.equal(await pane.evaluate(el => el.scrollTop), top);
@@ -303,6 +321,75 @@ export async function checkActivity({ page, button, before, capture, back }) {
 	assert.equal(await icon.count(), 0);
 	assert.equal(await line.count(), 0);
 	console.log("Chat activity passed across revisions, hidden steps, streaming, host loss, folds and reduced motion");
+}
+
+async function checkEdge({ page, button, capture, size, sizes, pane, choose, line }) {
+	await page.evaluate(() => sessionStorage.requestScene = "edge");
+	await page.reload();
+	await size(...sizes[0]);
+	await button(/River Atlas/).tap();
+	await button(/^Trail checks/).first().tap();
+	const jump = button("Jump to latest");
+	const text = pane.locator('[data-anchor="entry-17"] p');
+	const tail = pane.getByText("Allow three hours for the full loop.");
+	await tail.waitFor();
+	await checkChatEdge(pane, false);
+	async function history(name, width, height, scale, hinge) {
+		await size(width, height, scale, hinge);
+		// Clip the second line at its midpoint, independent of wrapping and font scale.
+		await text.evaluate(el => {
+			const reader = el.closest(".reading");
+			reader.scrollTop += el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).lineHeight) * 1.5 -
+				reader.getBoundingClientRect().bottom;
+		});
+		await jump.waitFor();
+		await settle(page);
+		await reach(jump);
+		await checkChatEdge(pane, true);
+		await capture("edge-" + name + "-" + width);
+		if (name === "working" && width === 351) {
+			const box = await text.boundingBox();
+			await page.mouse.dblclick(box.x + 8, box.y + 12);
+			assert.equal(await page.evaluate(() => getSelection().toString().trim()), "The");
+			await page.evaluate(() => getSelection().removeAllRanges());
+		}
+	}
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	for (const [phase, label] of [["working", "Working…"], ["thinking", "Thinking…"], ["reviewing", "Reviewing…"]]) {
+		await choose(phase);
+		await line.getByText(label).waitFor();
+		for (const dimensions of sizes) await history(phase, ...dimensions);
+	}
+	await choose("finished");
+	await page.getByText("16k / 128k").waitFor();
+	await line.waitFor({ state: "hidden" });
+	await reach(jump);
+	await checkChatEdge(pane, false);
+	await capture("edge-idle");
+	await page.evaluate(() => window.nextBranch = true);
+	await choose("thinking");
+	await line.getByText("Thinking…").waitFor();
+	await page.evaluate(() => document.documentElement.dataset.theme = "light");
+	for (const dimensions of sizes) await history("light", ...dimensions);
+	for (const dimensions of sizes) await history("large", ...dimensions, 1.4);
+	await history("keyboard", 351, 398, 1.4);
+	await history("split", 920, 716);
+	await history("fold", 740, 716, 1, { vertical: true, start: 331, end: 360 });
+	for (const [phase, label] of [["tool", "Running command…"], ["map", "Using tool…"], ["file", "Editing files…"]]) {
+		await choose(phase);
+		await line.getByText(label).waitFor();
+		await checkChatEdge(pane, true);
+	}
+	await jump.tap();
+	await settle(page);
+	await checkChatEdge(pane, false);
+	assert.ok(await pane.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2));
+	const last = await tail.boundingBox();
+	assert.ok(last.y + last.height <= (await line.boundingBox()).y);
+	await capture("edge-latest");
+	await page.emulateMedia({ reducedMotion: "no-preference" });
+	await page.evaluate(() => sessionStorage.clear());
+	await page.reload();
 }
 
 async function checkRequests({ page, button, before, capture, back, size, sizes, pane, field, choose, line }) {
@@ -408,6 +495,13 @@ async function checkRequests({ page, button, before, capture, back, size, sizes,
 		await reach(action);
 		await button("Jump to latest").tap();
 		await cue.waitFor();
+		await pane.evaluate(el => el.scrollTop -= 40);
+		await button("Jump to latest").waitFor();
+		await reach(cue);
+		await checkChatEdge(pane, true);
+		await capture("edge-" + scene);
+		await button("Jump to latest").tap();
+		await checkChatEdge(pane, false);
 		await choose("queued");
 		await button(/^Show 1 queued/).waitFor();
 		for (const [width, height] of sizes) {

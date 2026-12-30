@@ -1,7 +1,7 @@
 import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 import { coordinateTap, dispatchTouch, observeControl } from "./refresh.mjs";
-import { checkJump, reach, settle } from "./screen-space.mjs";
+import { checkChatEdge, checkJump, reach, settle } from "./screen-space.mjs";
 
 // Installed in an isolated browser frame, with no real native or network calls.
 export function chatHost(screens) {
@@ -848,6 +848,12 @@ export async function checkQueued({ page, button, before, capture, back }) {
 		const box = await line.boundingBox();
 		assert.equal(box.y, strip.y + strip.height);
 		assert.equal(box.y + box.height, (await page.locator(".reply").boundingBox()).y);
+		if (h === 275) {
+			await pane.evaluate(el => el.scrollTop -= 100);
+			await button("Jump to latest").waitFor();
+			await checkChatEdge(pane, true);
+			await button("Jump to latest").tap();
+		}
 		console.log("Queue", w, h, "strip", strip.height, "reading", (await pane.boundingBox()).height);
 	}
 	if (before) return;
@@ -867,6 +873,22 @@ export async function checkQueued({ page, button, before, capture, back }) {
 	await page.mouse.wheel(0, -400);
 	await button("Jump to latest").waitFor();
 	await reach(list, button("Jump to latest"));
+	await checkChatEdge(pane, true);
+	// Tap through the fade without Playwright scrolling the link into view.
+	const report = button("Read the field report");
+	await report.evaluate(el => {
+		const pane = el.closest(".reading");
+		const box = el.getBoundingClientRect();
+		pane.scrollTop += box.top + box.height / 2 - pane.getBoundingClientRect().bottom + 12;
+	});
+	await settle(page);
+	await checkChatEdge(pane, true);
+	const link = await report.boundingBox();
+	assert.ok(Math.abs(link.y + link.height / 2 - (await list.boundingBox()).y + 12) <= 1);
+	await capture("edge-queue");
+	await page.touchscreen.tap(link.x + 12, link.y + link.height / 2);
+	await page.getByRole("dialog", { name: /Field report.md/ }).getByText(/Revision 3/).waitFor();
+	await back();
 	await button("Attach files").tap();
 	const files = button(/^2 files/);
 	await files.waitFor();
@@ -876,9 +898,11 @@ export async function checkQueued({ page, button, before, capture, back }) {
 	await reach(files, field, list, button("Steer"), button("Jump to latest"));
 	const working = await page.locator(".chat-work").boundingBox();
 	const queued = await page.locator(".queued-replies").boundingBox();
+	await checkChatEdge(pane, true);
 	assert.ok(working.y >= queued.y + queued.height && working.y + working.height <= (await files.boundingBox()).y);
 	await resize(351, 758);
 	await button("Jump to latest").tap();
+	await checkChatEdge(pane, false);
 	await list.tap();
 	await capture("after-list");
 	await button("Steer through message 2").tap();
