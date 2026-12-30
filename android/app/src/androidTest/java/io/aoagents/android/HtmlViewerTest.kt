@@ -26,6 +26,11 @@ class HtmlViewerTest {
     private val device = UiDevice.getInstance(test)
     private fun text(value: String) = checkNotNull(device.wait(Until.findObject(By.textContains(value)), 10000))
 
+    private fun icon(label: String) = checkNotNull(device.wait(Until.findObject(By.desc(label)), 10000)).also {
+        val minimum = (48 * test.targetContext.resources.displayMetrics.density).toInt()
+        check(it.visibleBounds.width() >= minimum && it.visibleBounds.height() >= minimum && it.isFocusable)
+    }
+
     private fun visibleBrowser(view: View): WebView? {
         if (!view.isShown) return null
         if (view is WebView) return view
@@ -52,6 +57,14 @@ class HtmlViewerTest {
         check(context.packageName == "io.aoagents.android.fixture")
         device.executeShellCommand("wm size reset")
         val activity = test.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        enterWorkspace(activity)
+        text("Choose view · Tasks")
+        text("Review Planning result")
+        text("Survey creek crossings").click()
+        return activity
+    }
+
+    private fun enterWorkspace(activity: android.app.Activity) {
         fun browser() = requireNotNull(visibleBrowser(activity.window.decorView))
         // Trigger the fixture-only entry after its usual startup, using the
         // pairing already established by the offline AVD. No secrets in test IPC.
@@ -63,10 +76,6 @@ class HtmlViewerTest {
             result.poll(2, TimeUnit.SECONDS) == "true"
         }, 15000))
         test.runOnMainSync { browser().evaluateJavascript("dispatchEvent(new Event('fixture-report'))", null) }
-        text("Choose view · Tasks")
-        text("Review Planning result")
-        text("Survey creek crossings").click()
-        return activity
     }
 
     // Only substitute the DocumentsUI choice. The paired WebView imports the
@@ -189,6 +198,54 @@ class HtmlViewerTest {
         checkNotNull(device.wait(Until.findObject(draft.text("Draft")), 10000))
     }
 
+    @Test fun reportDownloads() {
+        val activity = survey()
+        text("Saved survey").click()
+        text("Isolated chart ready")
+        text("Change chart").click()
+        text("Crossings 400000 count 1")
+        val original = checkNotNull(visibleBrowser(activity.window.decorView))
+        test.runOnMainSync { original.scrollTo(0, 180) }
+        fun unchanged() {
+            text("Crossings 400000 count 1")
+            test.runOnMainSync {
+                check(original === visibleBrowser(activity.window.decorView))
+                check(original.scrollY == 180)
+            }
+        }
+        fun picker(title: String) = checkNotNull(device.wait(
+            Until.findObject(By.clazz("android.widget.EditText").text(title)), 15000))
+        fun save() {
+            checkNotNull(device.wait(Until.findObject(By.text(java.util.regex.Pattern.compile("(?i)save"))), 10000)).click()
+        }
+        val current = "Download Crossings.html · v2"
+        icon(current).click()
+        picker("Crossings.html")
+        device.pressBack()
+        unchanged()
+        icon(current).click()
+        picker("Crossings.html")
+        save()
+        unchanged()
+        // The host publishes v3 during the transfer of v2.
+        check(device.wait(Condition<UiDevice, Boolean> {
+            device.executeShellCommand("stat -c %s /sdcard/Download/Crossings.html").trim() == "16777217"
+        }, 30000))
+        checkNotNull(device.findObject(By.descContains("Version history"))).click()
+        text("Version 3 · Current")
+        text("Version 2 · Saved")
+        text("Download Crossings.html · v1").click()
+        picker("Crossings (v1).html").text = "Earlier.html"
+        save()
+        text("Saved Earlier.html")
+        text("Version 2 · Saved")
+        device.pressBack()
+        unchanged()
+        icon("Version history · Saved · v2")
+        device.pressKeyCode(android.view.KeyEvent.KEYCODE_ESCAPE)
+        text("Saved survey")
+    }
+
     @Test fun interactiveReport() {
         val context = test.targetContext
         val activity = survey()
@@ -200,8 +257,8 @@ class HtmlViewerTest {
         device.pressDPadLeft()
         text("Saved survey").click()
         text("North bridge open")
-        text("Current · v2").click()
-        text("Saved · v1").click()
+        icon("Version history · Current · v2").click()
+        text("Version 1 · Saved").click()
         text("Bridge checks underway")
         text("Isolated chart ready")
         text("Change chart").click()
@@ -245,7 +302,7 @@ class HtmlViewerTest {
             }
         }
         open()
-        val back = text("Back")
+        val back = icon("Back")
         val density = context.resources.displayMetrics.density
         check(back.visibleBounds.height() >= 48 * density && back.visibleBounds.width() >= 48 * density)
         text("Change chart").click()
@@ -271,7 +328,7 @@ class HtmlViewerTest {
                 device.displayWidth / 2, device.displayHeight / 4, 12)
         }
         text("Last crossing")
-        text("Back").click()
+        icon("Back").click()
         text("Preview HTML")
         test.runOnMainSync { check(browser().isFocusableInTouchMode && browser().hasFocus()) }
         // Tap into the real trusted editor and send hardware keys through
@@ -292,7 +349,16 @@ class HtmlViewerTest {
         text("Choose view · Survey creek crossings").click()
         checkNotNull(device.wait(Until.findObject(By.text("Results")), 10000)).click()
         open()
-        device.pressBack()
+        val backIcon = icon("Back")
+        device.pressKeyCode(android.view.KeyEvent.KEYCODE_TAB)
+        test.runOnMainSync {
+            val header = (browser().parent as ViewGroup).getChildAt(0) as ViewGroup
+            check(header.getChildAt(0).requestFocus())
+        }
+        check(backIcon.isFocusable)
+        check(device.wait(Until.hasObject(By.desc("Back").focused(true)), 5000))
+        device.pressEnter()
+        text("Preview HTML")
         open()
         test.runOnMainSync { check(WebViewCompat.getWebViewRenderProcess(browser())?.terminate() == true) }
         text("The viewer stopped")
@@ -356,6 +422,210 @@ class HtmlViewerTest {
         }
     }
 
+    @Test fun cancelVersionSwitch() {
+        val activity = survey()
+        text("Saved survey").click()
+        text("Isolated chart ready")
+        val original = requireNotNull(visibleBrowser(activity.window.decorView))
+        icon("Version history · Current · v2").click()
+        text("Version 1 · Saved").click()
+        text("Cancel").click()
+        text("Saved survey")
+        test.runOnMainSync { check(original.parent == null) }
+    }
+
+    @Test fun splitEscape() {
+        val activity = survey()
+        val shell = requireNotNull(visibleBrowser(activity.window.decorView))
+        try {
+            text("Saved survey").click()
+            text("Isolated chart ready")
+            device.executeShellCommand("wm size 2260x2400")
+            device.waitForIdle()
+            icon("Show beside task").click()
+            text("Choose view · Survey creek crossings").click()
+            val results = By.text("Results")
+            check(device.wait(Until.hasObject(results), 10000))
+            test.runOnMainSync { check(shell.hasFocus()) }
+            device.pressKeyCode(android.view.KeyEvent.KEYCODE_ESCAPE)
+            check(device.wait(Until.gone(results), 5000))
+            text("Saved survey")
+            icon("Expand report")
+            text("Isolated chart ready")
+            icon("Back").click()
+            text("Saved survey")
+        } finally {
+            device.executeShellCommand("wm size reset")
+        }
+    }
+
+    @Test fun dismissOfflineReport() {
+        val activity = survey()
+        text("Saved survey").click()
+        text("Isolated chart ready")
+        val original = requireNotNull(visibleBrowser(activity.window.decorView))
+        icon("Download Crossings.html · v2").click()
+        check(device.wait(Until.hasObject(By.clazz("android.widget.EditText").text("Crossings.html")), 15000))
+        device.pressBack()
+        text("Reconnect to the original host")
+        test.runOnMainSync { check(original.parent != null && !original.isShown) }
+        device.pressBack()
+        check(device.wait(Until.gone(By.textContains("Reconnect to the original host")), 5000))
+        test.runOnMainSync { check(original.parent == null) }
+    }
+
+    @Test fun recreateDuringSave() = recreateSave("Recreated.html", fromRow = false)
+
+    @Test fun restoredChooserOwnership() = recreateSave("Row.html", fromRow = true)
+
+    private fun recreateSave(name: String, fromRow: Boolean) {
+        val activity = survey()
+        text("Saved survey").click()
+        icon("Version history · Current · v2").click()
+        if (fromRow) text("Download Crossings.html · v1").click()
+        else {
+            text("Version 1 · Saved").click()
+            text("Bridge checks underway")
+            icon("Download Crossings.html · v1").click()
+        }
+        val picker = By.clazz("android.widget.EditText").text("Crossings (v1).html")
+        check(device.wait(Until.hasObject(picker), 15000))
+        val monitor = test.addMonitor(MainActivity::class.java.name, null, false)
+        test.runOnMainSync { activity.recreate() }
+        check(device.wait(Condition<UiDevice, Boolean> { activity.isDestroyed }, 10000))
+        checkNotNull(device.findObject(picker)).text = name
+        checkNotNull(device.findObject(By.text(java.util.regex.Pattern.compile("(?i)save")))).click()
+        val replacement = checkNotNull(test.waitForMonitorWithTimeout(monitor, 10000))
+        // The replacement can be created behind DocumentsUI before resume.
+        check(device.wait(Condition<UiDevice, Boolean> { replacement.hasWindowFocus() }, 10000))
+        enterWorkspace(replacement)
+        if (fromRow) {
+            icon("Version history · Current · v2").click()
+            text("Download Crossings.html · v2")
+            val shell = requireNotNull(visibleBrowser(replacement.window.decorView))
+            // The new shell numbers its first download 1 again. Observe its
+            // native reply and replay a late Cancel while v1 is transferring.
+            test.runOnMainSync {
+                shell.evaluateJavascript("""
+                    document.querySelector('[aria-label="Download Crossings.html · v2"]').click();
+                    const respond = aoDownloads.onmessage;
+                    aoDownloads.onmessage = event => {
+                        const {id, handle, status} = JSON.parse(event.data);
+                        window.busy = id === '1' && status === 'BUSY';
+                        aoDownloads.postMessage(JSON.stringify({v:1, id, handle, op:'cancel'}));
+                        respond(event);
+                    };
+                """.trimIndent(), null)
+            }
+            val result = LinkedBlockingQueue<String>()
+            check(device.wait(Condition<UiDevice, Boolean> {
+                test.runOnMainSync { shell.evaluateJavascript("window.busy") { result.offer(it) } }
+                result.poll(2, TimeUnit.SECONDS) == "true"
+            }, 5000))
+            device.pressBack()
+        }
+        icon("Back").click()
+        text("Saved survey")
+        check(device.wait(Condition<UiDevice, Boolean> {
+            device.executeShellCommand("stat -c %s /sdcard/Download/$name").trim() == "4194304"
+        }, 30000))
+    }
+
+    @Test fun reportAppearance() = with(Display()) {
+        try {
+            for (mode in listOf("dark", "light", "large")) {
+                val scale = if (mode == "large") 1.3f else 1f
+                device.executeShellCommand("settings put system font_scale $scale")
+                check(device.wait(Condition<UiDevice, Boolean> {
+                    activity.resources.configuration.fontScale == scale
+                }, 10000))
+                val theme = if (mode == "light") "light" else "dark"
+                test.runOnMainSync {
+                    shell.evaluateJavascript("""
+                        document.documentElement.dataset.theme = '$theme';
+                        document.documentElement.dataset.density = 'compact';
+                    """.trimIndent(), null)
+                }
+                resize(351, 758)
+                text("Saved survey").click()
+                text("Isolated chart ready")
+                capture("$mode-view-cover")
+                icon("Back")
+                icon("Download Crossings.html · v2")
+                icon("Version history · Current · v2")
+                test.runOnMainSync {
+                    val header = (visibleBrowser(activity.window.decorView)!!.parent as ViewGroup).getChildAt(0) as ViewGroup
+                    check(header.height == 104 && header.getChildAt(1).width >= 240)
+                    check((header.getChildAt(2) as android.widget.Button).text == "v2")
+                    check(header.getChildAt(0) is android.widget.ImageButton)
+                }
+                capture("$mode-view-wide")
+                checkNotNull(device.findObject(By.descContains("Version history"))).click()
+                text("Version 1 · Saved")
+                capture("$mode-menu-wide")
+                capture("$mode-menu-cover")
+                text("Version 2 · Current")
+                text("Download Crossings.html · v1")
+                device.pressBack()
+                text("Isolated chart ready")
+                device.pressBack()
+                text("Saved survey")
+            }
+        } finally {
+            device.executeShellCommand("settings put system font_scale 1")
+            device.executeShellCommand("wm size reset")
+            device.executeShellCommand("wm density reset")
+        }
+    }
+
+    @Test fun restoreDelayedReport() {
+        val activity = survey()
+        try {
+            device.executeShellCommand("wm size 920x1580")
+            device.waitForIdle()
+            // Recreate with a historical revision open. Only that exact
+            // version may be fetched again, with native scroll restored.
+            text("Saved survey").click()
+            icon("Version history · Current · v2").click()
+            text("Version 1 · Saved").click()
+            text("Isolated chart ready")
+            val original = requireNotNull(visibleBrowser(activity.window.decorView))
+            test.runOnMainSync { original.evaluateJavascript("populateTable()", null) }
+            text("Table ready")
+            test.runOnMainSync { original.scrollTo(0, 2400) }
+            device.waitForIdle()
+            test.runOnMainSync { check(original.scrollY == 2400 && original.height < 2400) }
+            val monitor = test.addMonitor(MainActivity::class.java.name, null, false)
+            test.runOnMainSync { activity.recreate() }
+            val replacement = checkNotNull(test.waitForMonitorWithTimeout(monitor, 10000))
+            enterWorkspace(replacement)
+            icon("Version history · Saved · v1")
+            val restored = requireNotNull(visibleBrowser(replacement.window.decorView))
+            fun rendered(condition: String): Boolean {
+                val result = LinkedBlockingQueue<String>()
+                return device.wait(Condition<UiDevice, Boolean> {
+                    test.runOnMainSync { restored.evaluateJavascript(condition) { result.offer(it) } }
+                    result.poll(2, TimeUnit.SECONDS) == "true"
+                }, 8000)
+            }
+            check(rendered("typeof populateTable === 'function'"))
+            // Some WebView versions remember an out-of-range native offset.
+            // Simulate those that clamp it when the short first layout paints.
+            test.runOnMainSync {
+                restored.scrollTo(0, 0)
+                restored.evaluateJavascript("populateTable()", null)
+            }
+            val belowFold = rendered("document.querySelector('#result').textContent === 'Table ready' && scrollY > innerHeight")
+            var y = 0
+            test.runOnMainSync { y = restored.scrollY }
+            device.pressBack()
+            text("Saved survey")
+            check(belowFold && y == 2400)
+        } finally {
+            device.executeShellCommand("wm size reset")
+        }
+    }
+
     @Test fun largeReports() = with(Display()) {
         val baseline = InstrumentationRegistry.getArguments().getString("baseline") == "true"
         fun compare(theme: String) {
@@ -373,10 +643,10 @@ class HtmlViewerTest {
                 for ((index, size) in listOf(52428799, 16777217, 16777215, 4194305, 4194303).withIndex()) {
                     val version = 5 - index
                     checkNotNull(device.findObject(By.descContains("Version history"))).click()
-                    text("Saved · v$version").click()
+                    text("Version $version · Saved").click()
                     val end = "End of survey v$version / $size bytes"
                     text(end)
-                    text("Saved · v$version")
+                    icon("Version history · Saved · v$version")
                     if (version == 5) {
                         resize(351, 758)
                         text(end)

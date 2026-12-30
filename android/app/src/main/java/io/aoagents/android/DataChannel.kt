@@ -72,6 +72,15 @@ internal class DataChannel(
     fun receive(origin: String, main: Boolean, raw: String, reply: (String) -> Unit) {
         if (origin != ORIGIN || !main || raw.length > 262144) return
         val msg = try { json.fromJson(raw) as? Map<*, *> } catch (_: Exception) { null } ?: return
+        // Local disposal only. The trusted frame can outlive the host
+        // connection, and the reader ID addresses just its parked page.
+        if (msg["op"] == "releaseHtml") {
+            if (msg["v"] != 1.0 || msg.keys != setOf("v", "op", "args")) return
+            val args = msg["args"] as? Map<*, *> ?: return
+            val reader = args["reader"] as? String ?: return
+            if (args.size == 1 && Regex("[a-f0-9-]{36}").matches(reader)) viewer?.release(reader)
+            return
+        }
         val id = (msg["id"] as? String)?.takeIf { Regex("[1-9][0-9]{0,15}").matches(it) } ?: return
         val host = bound ?: return
         if (msg["v"] != 1.0 || msg["handle"] != host.handle || msg["generation"] != generation) return
@@ -114,6 +123,7 @@ internal class DataChannel(
             if (html != null || viewer == null) return reject()
             html = work
         }
+        val retained = if (html === work) viewer?.retained(args["reader"] as? String) else null
         jobs[id] = work
         if (events) stream = work
         val slots = Semaphore(16) // Bound frames posted but not delivered on the UI thread.
@@ -185,16 +195,23 @@ internal class DataChannel(
                         work.check()
                     }
                     val response = if (operation.html != null) {
-                        val result = HtmlDocument.load(requireNotNull(files).dir, url, host, work, operation,
+                        val result = HtmlDocument.load(requireNotNull(files).dir, url, host, work, operation, retained,
                             progress = { frame ->
                                 if (slots.tryAcquire()) deliver(frame, false)
                             }) { page ->
                             enqueue {
-                                if (jobs[id] !== work || work.cancelled) page.close()
-                                else if (page.artifact.verifyOnly) {
+                                if (jobs[id] !== work || work.cancelled) {
+                                    if (page !== retained) page.close()
+                                } else if (page === retained && viewer?.retained(page.reader) !== page) {
+                                    deliver(mapOf("failure" to "EXPIRED"), true)
+                                } else if (page.artifact.verifyOnly) {
                                     page.close()
                                     deliver(mapOf("status" to 200, "body" to mapOf("verified" to true)), true)
                                 } else requireNotNull(viewer).show(page) { result ->
+                                    if (result == "DISPLAYED") {
+                                        reply(json.toJson(envelope + ("reader" to page.reader)))
+                                        return@show
+                                    }
                                     val message = when (result) {
                                         null -> mapOf("status" to 200, "body" to mapOf("closed" to true))
                                         "VERSIONS" -> mapOf("status" to 200, "body" to mapOf("versions" to true))

@@ -40,7 +40,10 @@ internal class DocumentSave(private val context: Context, private val selected: 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val resolver = context.contentResolver
-    private class Job(val host: Host, val work: Work, val source: DownloadSource, val send: (String, String, Int) -> Unit) {
+    // Request IDs belong to one shell. A native or reattached save has
+    // no bridge owner, even when a new shell reuses the same number.
+    private class Job(val host: Host, val work: Work, val source: DownloadSource,
+        val bridgeId: String? = null, val send: (String, String, Int) -> Unit) {
         val signal = CancellationSignal()
         @Volatile var descriptor: ParcelFileDescriptor? = null
         var destination = false
@@ -49,6 +52,26 @@ internal class DocumentSave(private val context: Context, private val selected: 
     }
     private var pending: Job? = null
     val choosing get() = (pending?.code ?: -1) >= 0
+
+    // Between launch and result no worker owns the job. Transfer just the
+    // pinned request, never a reference to the old Activity or reply port.
+    class Chooser(val host: Host, val work: Work, val source: DownloadSource, val code: Int, val launchedAt: Long)
+
+    fun detachChooser(): Chooser? {
+        val job = pending?.takeIf { it.code >= 0 } ?: return null
+        pending = null
+        return Chooser(job.host, job.work, job.source, job.code, job.launchedAt)
+    }
+
+    fun attachChooser(chooser: Chooser, reply: (String, String) -> Unit) {
+        check(pending == null)
+        pending = Job(chooser.host, chooser.work, chooser.source) { status, name, _ ->
+            if (status != "SAVING") reply(status, name)
+        }.apply {
+            code = chooser.code
+            launchedAt = chooser.launchedAt
+        }
+    }
 
     fun receive(raw: String, generation: String, send: (String) -> Unit) {
         if (raw.length > 16384) return
@@ -61,26 +84,39 @@ internal class DocumentSave(private val context: Context, private val selected: 
                 "name" to name, "progress" to progress)))
         }
         if (msg["op"] == "cancel") {
-            if (pending?.work?.id == id && pending?.host?.handle == handle) cancel()
+            if (pending?.bridgeId == id && pending?.host?.handle == handle) cancel()
             return
         }
         if (pending != null) {
-            if (pending?.work?.id != id || pending?.host?.handle != handle) reply("BUSY")
+            if (pending?.bridgeId != id || pending?.host?.handle != handle) reply("BUSY")
             return
         }
         val host = selected()
         if (host == null || host.handle != handle || host.status != Status.ONLINE || host.token.isEmpty() ||
             generation.isEmpty() || msg["generation"] != generation) return reply("OFFLINE")
-        val work = Work(id)
+        val work = Work()
         val source = try {
             require(msg.keys == setOf("v", "id", "handle", "generation", "op", "source") &&
                 msg["op"] == "save" && !raw.contains(host.token))
             ArtifactDownload(host, work, msg["source"] as Map<*, *>)
         } catch (_: Exception) { return reply("STALE") }
-        val job = Job(host, work, source, ::reply)
+        start(Job(host, work, source, id, ::reply))
+    }
+
+    fun report(document: HtmlDocument, reply: (String, String) -> Unit) {
+        if (pending != null) return reply("BUSY", "")
+        val host = document.host
+        val current = selected()
+        if (!host.matchesPairing(current) || current?.status != Status.ONLINE) return reply("OFFLINE", "")
+        val work = Work()
+        val source = ArtifactDownload(host, work, document.artifact)
+        start(Job(host, work, source) { status, name, _ -> if (status != "SAVING") reply(status, name) })
+    }
+
+    private fun start(job: Job) {
         pending = job
         run(job) {
-            val name = source.verify()
+            val name = job.source.verify()
             main.post {
                 if (pending !== job) return@post
                 try {
@@ -107,7 +143,8 @@ internal class DocumentSave(private val context: Context, private val selected: 
             if (status == Status.REVOKED) revoke(job.host)
             main.post {
                 finish(job, when (status) {
-                    Status.STALE, Status.DENIED, Status.IDENTITY -> "STALE"
+                    Status.STALE, Status.IDENTITY -> "STALE"
+                    Status.DENIED -> "DENIED"
                     Status.CANCELLED, Status.REVOKED -> "CANCELLED"
                     Status.OFFLINE -> "OFFLINE"
                     else -> if (job.destination) "ERROR" else "INTERRUPTED"

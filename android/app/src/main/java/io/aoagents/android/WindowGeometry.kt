@@ -102,7 +102,7 @@ internal class WindowGeometry(private val activity: Activity, private val root: 
             if (bounds.leftMargin != start) layer.layoutParams = bounds.apply { leftMargin = start }
             layer.setPadding(margins.left, margins.top, margins.right, margins.bottom)
             val header = layer.getChildAt(0)
-            val height = (52 * maxOf(scale, 1f) * activity.resources.displayMetrics.density + .5f).toInt()
+            val height = (52 * activity.resources.displayMetrics.density + .5f).toInt()
             if (header.layoutParams.height != height) header.layoutParams = header.layoutParams.apply { this.height = height }
         }
         view.evaluateJavascript(

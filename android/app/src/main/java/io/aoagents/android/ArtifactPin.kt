@@ -5,6 +5,10 @@ internal open class ArtifactPin(
     val path: String, val version: Long, val size: Long, val fingerprint: String,
     val saved: Boolean = false,
 ) {
+    fun sameVersion(other: ArtifactPin) = project == other.project && session == other.session &&
+        createdAt == other.createdAt && id == other.id && path == other.path && version == other.version &&
+        size == other.size && fingerprint == other.fingerprint
+
     fun checkOwner(body: Map<*, *>): Boolean {
         val row = body["session"] as? Map<*, *> ?: fail(Status.STALE)
         val files = row["artifactFiles"] as? List<*> ?: fail(Status.STALE)

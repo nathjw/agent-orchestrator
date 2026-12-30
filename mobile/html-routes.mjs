@@ -12,6 +12,18 @@ export function htmlHost() {
 	const reports = ["North.html", "South.html", "East.html", "West.html", "Creek.html", "Ridge.html"];
 	const long = "Crossing-" + "accessibility".repeat(8) + ".html";
 	const versions = [2, 1].map(version => ({ version, size: version === 2 ? 21810381 : 52428799, fileFingerprint: String(version).repeat(64) }));
+	window.aoDownloads = { postMessage(raw) {
+		const { id, handle, source } = JSON.parse(raw);
+		window.downloadPin = source;
+		window.completeDownload = status => this.onmessage?.({ data: JSON.stringify({ v: 1, id, handle, status }) });
+	} };
+	window.resetVersions = () => { versions.splice(0, 28); Object.assign(file, { size: 21810381, sha256: "2".repeat(64) }); };
+	window.moreVersions = () => {
+		for (let version = 3; version <= 30; ++version) {
+			versions.unshift({ version, size: 200, fileFingerprint: version.toString(16).padStart(64, "0") });
+		}
+		Object.assign(file, { sha256: versions[0].fileFingerprint, size: 200 });
+	};
 	const saved = { kind: "artifact", sessionId: "child", projectId: "lab-0", reference: path, artifactId: file.id, version: 1, fingerprint: first };
 	window.htmlReply = (op, args, tasks, reply) => {
 		const lead = { ...tasks[0], status: "idle", taskLifecycle: "open", artifactFiles: [file,
@@ -20,6 +32,7 @@ export function htmlHost() {
 		const child = { ...lead, id: "child", taskParentId: lead.id, displayName: "Survey assistant", createdAt: "2026-11-02T08:00:00Z" };
 		const ok = body => { reply({ status: 200, body }); return true; };
 		switch (op) {
+			case "releaseHtml": window.released = args.reader; return true;
 			case "getSession": return ok({ session: args.sessionId === child.id ? child : lead });
 			case "listTaskAgents": return ok({ agents: [child] });
 			case "listSessionArtifactVersions": return ok({ path: args.path, versions });
@@ -150,12 +163,35 @@ export async function checkHtmlRoutes({ page, button, before, capture }) {
 	await page.getByText(/Free space on this device/).waitFor();
 	await button("Retry preview").tap();
 	await request(lead, 2);
+	await page.evaluate(() => window.aoData.onmessage({ data: JSON.stringify({ ...window.report, reader: "c".repeat(36) }) }));
 	await finish(true);
-	const first = button("Saved · v1");
+	const versions = page.getByRole("group", { name: "Report versions" });
+	const first = button(/^Version 1 · Saved · 50.0 MiB/);
+	const second = button(/^Version 2 · Current · 20.8 MiB/);
+	const download = version => button("Download survey/Bridge #1.HtM · v" + version);
 	await first.waitFor();
 	await capture("after-html-picker");
 	assert.ok(await first.evaluate(el => el.offsetHeight >= 48));
+	assert.equal(await versions.locator('[aria-current=true]').count(), 1);
+	assert.equal(await second.getAttribute("aria-current"), "true");
+	assert.equal(await versions.locator("svg").count(), 4);
+	for (const target of [first, second, download(1), download(2)]) {
+		const { width, height } = await target.boundingBox();
+		assert.ok(width >= 48 && height >= 48);
+	}
+	await first.focus();
+	await page.keyboard.press("Tab");
+	assert.ok(await download(1).evaluate(el => el === document.activeElement));
+	await page.keyboard.press("Enter");
+	assert.deepEqual(await page.evaluate(() => window.downloadPin), {
+		kind: "artifact", projectId: "lab-0", sessionId: lead, createdAt: "2026-11-01T08:00:00Z",
+		path: "survey/Bridge #1.HtM", artifactId: "chart", version: 1, size: 52428799, fingerprint: "1".repeat(64),
+	});
+	await page.evaluate(() => window.completeDownload("CANCELLED"));
+	assert.equal(await second.getAttribute("aria-current"), "true");
+	assert.equal(await page.evaluate(() => window.released), undefined);
 	await first.press("Enter");
+	await page.waitForFunction(() => window.released === "c".repeat(36));
 	await request(lead, 1);
 	await page.setViewportSize({ width: 692, height: 716 });
 	await page.setViewportSize({ width: 351, height: 395 });
@@ -169,12 +205,49 @@ export async function checkHtmlRoutes({ page, button, before, capture }) {
 	await open(button(/river-200 · survey.*Preview HTML/), lead, 2);
 	await open(button(/^Preview HTML · river-200 · survey/), lead, 2);
 	await open(button(/^Preview HTML · child/), "child", 2);
-	await open(button(/Presentation.*Preview HTML/), lead, 1);
+	await button(/Presentation.*Preview HTML/).tap();
+	await request(lead, 1);
+	await page.evaluate(() => { delete window.report; window.finishReport("UNSUPPORTED"); });
+	await page.getByText(/Isolated preview unavailable/).waitFor();
+	await download(1).tap();
+	assert.equal(await page.evaluate(() => window.downloadPin.version), 1);
+	await page.evaluate(() => window.completeDownload("ERROR"));
+	await button("Retry").tap();
+	assert.equal(await page.evaluate(() => window.downloadPin.version), 1);
+	await page.evaluate(() => window.completeDownload("CANCELLED"));
+	await page.keyboard.press("Escape");
+	await page.getByRole("dialog").waitFor({ state: "detached" });
 	await open(button(/^survey.*Preview HTML/), "child", 1);
 	const tab = async name => { await button(/^Choose view/).tap(); await button(name).tap(); };
 	await tab("Results");
 	assert.ok(await button(/Pending.html.*Register this report/).isDisabled());
-	await open(button(/Delivery 2.*Preview HTML/), "child", 1);
+	await button(/Delivery 2.*Preview HTML/).tap();
+	await request("child", 1);
+	await page.evaluate(() => window.moreVersions());
+	await finish(true);
+	const delivered = button(/^Version 1 · Delivered/);
+	await delivered.waitFor();
+	assert.equal(await delivered.getAttribute("aria-current"), "true");
+	assert.equal(await button(/^Version 30 · Current/).getAttribute("aria-current"), "false");
+	await page.evaluate(() => {
+		window.aoWindow = { scale: 1.3, ime: false };
+		window.dispatchEvent(new Event("ao-window"));
+	});
+	assert.ok(await versions.evaluate(el => el.scrollHeight > el.clientHeight && el.clientHeight <= innerHeight * .61));
+	await delivered.focus();
+	await download(1).tap();
+	assert.equal(await page.evaluate(() => window.downloadPin.sessionId), "child");
+	await page.evaluate(() => window.completeDownload("STALE"));
+	await page.getByRole("dialog").getByText(/Version unavailable/).waitFor();
+	await button("Dismiss download status").tap();
+	await page.keyboard.press("Escape");
+	await request("child", 1);
+	await finish();
+	await page.evaluate(() => {
+		window.resetVersions();
+		window.aoWindow = { scale: 1, ime: false };
+		window.dispatchEvent(new Event("ao-window"));
+	});
 	await button("Inspect evidence").tap();
 	await open(button(/Delivery 1.*Preview HTML/), "child", 1);
 	await open(button(/^survey.*Preview HTML/), lead, 2);
@@ -192,6 +265,6 @@ export async function checkHtmlRoutes({ page, button, before, capture }) {
 	await button("Queue").tap();
 	await page.locator('[data-anchor="crossings"]').tap();
 	await open(button("Survey in brief"), lead, 2);
-	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => !/^(get|list|events|openHtmlArtifact)/.test(op))), []);
+	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => !/^(get|list|events|openHtmlArtifact|releaseHtml)/.test(op))), []);
 	console.log("Chat, presentation, child render, saved selection, current and previous deliveries, files, work item and Team report identities passed");
 }

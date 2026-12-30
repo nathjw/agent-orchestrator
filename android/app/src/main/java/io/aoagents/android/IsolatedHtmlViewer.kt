@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.graphics.Color
 import android.text.TextUtils
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -15,6 +14,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.webkit.ProfileStore
@@ -25,6 +25,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 internal interface HtmlViewer : AutoCloseable {
+    fun release(reader: String) {}
+    fun retained(reader: String?): HtmlDocument? = null
     fun show(document: HtmlDocument, done: (String?) -> Unit)
 }
 
@@ -75,6 +77,7 @@ private class DocumentClient(
 
 internal class IsolatedHtmlViewer(
     private val root: FrameLayout, private val shell: WebView, private val geometry: WindowGeometry,
+    private var restore: Position?, private val download: (HtmlDocument) -> Unit,
 ) : HtmlViewer {
     private companion object {
         // Chromium keeps a loaded profile until process exit. Reclaim profiles
@@ -100,8 +103,35 @@ internal class IsolatedHtmlViewer(
     private val profile = processProfile
     private var active: Page? = null
 
+    // A picker may temporarily own the screen and retire the foreground
+    // connection. A parked page has no input, focus or bridge callback.
+    private var parked: Page? = null
+    data class Position(val handle: String, val pin: HtmlArtifact, val x: Int, val y: Int)
+
+    fun position(): Position? {
+        val page = active ?: parked ?: return restore
+        page.target?.let { return it }
+        val view = page.browser ?: return null
+        return Position(page.document.host.handle, page.document.artifact, view.scrollX, view.scrollY)
+    }
+
+    fun stopRestoring() { active?.stopRestoring() }
+    fun park() { active?.park() }
+    override fun release(reader: String) { parked?.takeIf { it.document.reader == reader }?.dispose() }
+    fun discard() { parked?.dispose() }
+    override fun retained(reader: String?) = parked?.document?.takeIf { it.reader == reader }
+
     override fun show(document: HtmlDocument, done: (String?) -> Unit) {
         close()
+        val previous = parked
+        if (previous != null && previous.document === document) {
+            parked = null
+            active = previous
+            previous.done = done
+            previous.resume()
+            return
+        }
+        discard()
         val page = Page(document, done)
         active = page
         try {
@@ -119,23 +149,51 @@ internal class IsolatedHtmlViewer(
 
     override fun close() { active?.dispose() }
 
-    private inner class Page(val document: HtmlDocument, val done: (String?) -> Unit) {
+    private class ReportView(context: android.content.Context) : WebView(context) {
+        fun fits(position: Position) = width > 0 && height > 0 &&
+            computeHorizontalScrollRange() - width >= position.x &&
+            computeVerticalScrollRange() - height >= position.y
+    }
+
+    private inner class Page(val document: HtmlDocument, var done: (String?) -> Unit) {
         // Never reuse a document origin, even within the report-only profile.
         val url = "https://report-${UUID.randomUUID()}.invalid/index.html"
         val layer = LinearLayout(root.context)
-        var browser: WebView? = null
+        var browser: ReportView? = null
+        private lateinit var versions: Button
         val accessibility = shell.importantForAccessibility
         val focusable = shell.focusable
         val touchFocusable = shell.isFocusableInTouchMode
         val timeout = Runnable { finish("VIEWER") }
         val expiry = Runnable { finish("EXPIRED") }
 
+        // A committed document can still be waiting for a chart or table.
+        // Wait up to five seconds for the range, then settle for the
+        // nearest possible offset. Never move the page after user input.
+        var target: Position? = null
+        private var attempts = 0
+        private val restoreScroll = object : Runnable {
+            override fun run() {
+                val view = browser ?: return
+                val position = target ?: return
+                if (view.fits(position) || attempts++ >= 50) {
+                    view.scrollTo(position.x, position.y)
+                    stopRestoring()
+                } else root.postDelayed(this, 100)
+            }
+        }
+
+        fun stopRestoring() {
+            target = null
+            root.removeCallbacks(restoreScroll)
+        }
+
         @SuppressLint("SetJavaScriptEnabled") // Isolated profile, opaque sandbox and inline code only.
         fun open() {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return finish("UNSUPPORTED")
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return finish("UNSUPPORTED")
             val name = profile ?: return finish("UNSUPPORTED")
-            val view = WebView(root.context)
+            val view = ReportView(root.context)
             browser = view
             WebViewCompat.setProfile(view, name)
             // WebRTC can use non-HTTP transports outside connect-src.
@@ -163,38 +221,56 @@ internal class IsolatedHtmlViewer(
             }
             view.setDownloadListener { _, _, _, _, _ -> }
             view.setOnLongClickListener { true }
-            view.setOnKeyListener { _, key, event ->
-                if (key == KeyEvent.KEYCODE_ESCAPE && event.action == KeyEvent.ACTION_UP) back() else false
-            }
-            view.webViewClient = DocumentClient(document, url, { root.removeCallbacks(timeout) }, { finish("VIEWER") })
+            target = restore?.takeIf { it.handle == document.host.handle && it.pin.sameVersion(document.artifact) }
+            restore = null
+            view.webViewClient = DocumentClient(document, url, {
+                root.removeCallbacks(timeout)
+                if (target != null) root.post(restoreScroll)
+            }, { finish("VIEWER") })
             val artifact = document.artifact
             val ink = if (artifact.light) Color.rgb(21, 22, 24) else Color.WHITE
-            fun control(label: String, action: () -> Unit) = Button(root.context).apply {
-                text = label
-                isAllCaps = false
-                setTextColor(ink)
+            val muted = if (artifact.light) Color.rgb(76, 84, 96) else Color.rgb(193, 199, 210)
+            fun View.control(action: () -> Unit) {
                 background = android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x4499c1ff), null, android.graphics.drawable.ColorDrawable(ink))
+                isFocusable = true
+                setOnClickListener { action() }
+            }
+            fun icon(drawable: Int, label: String, action: () -> Unit) = ImageButton(root.context).apply {
+                contentDescription = label
+                setImageResource(drawable)
+                setColorFilter(ink)
+                control(action)
+                setPadding(0, 0, 0, 0)
+            }
+            val split = Button(root.context).apply {
+                control { layout(!beside) }
+                setPadding(0, 0, 0, 0)
+                setTextColor(ink)
+                textSize = 24f
+            }
+            versions = Button(root.context).apply {
+                control {
+                    val complete = done
+                    park()
+                    complete("VERSIONS")
+                }
+                setSingleLine()
+                isAllCaps = false
+                textSize = 14f
+                typeface = android.graphics.Typeface.DEFAULT
+                setTextColor(muted)
                 minWidth = dp(48)
                 minimumWidth = dp(48)
                 setPadding(dp(8), 0, dp(8), 0)
-                setOnClickListener { action() }
-            }
-            val split = control("") { layout(!beside) }.apply { textSize = 24f }
-            var sharing: Boolean? = null
-            changeLayout = update@{ fits, shared ->
-                split.visibility = if (fits) View.VISIBLE else View.GONE
-                if (sharing == shared) return@update
-                sharing = shared
-                split.text = if (shared) "⤢" else "◫"
-                split.contentDescription = root.context.getString(if (shared) R.string.report_expand else R.string.report_split)
-                shell.importantForAccessibility = if (shared) accessibility else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                shell.focusable = if (shared) focusable else View.NOT_FOCUSABLE
-                shell.isFocusableInTouchMode = shared && touchFocusable
+                compoundDrawablePadding = dp(4)
+                setCompoundDrawablesWithIntrinsicBounds(null, null,
+                    context.getDrawable(R.drawable.report_chevron)?.mutate()?.apply { setTint(muted) }, null)
             }
             val header = LinearLayout(root.context).apply {
+                setPadding(0, 0, dp(1), 0)
                 gravity = Gravity.CENTER_VERTICAL
-                addView(control(context.getString(R.string.report_back)) { back() }, -2, -1)
+                addView(icon(R.drawable.report_back, context.getString(R.string.report_back)) { back() }, dp(48), dp(48))
                 addView(TextView(context).apply {
                     text = artifact.path.substringAfterLast('/')
                     textSize = 16f
@@ -202,12 +278,29 @@ internal class IsolatedHtmlViewer(
                     setSingleLine()
                     ellipsize = TextUtils.TruncateAt.MIDDLE
                     isAccessibilityHeading = true
+                    setPadding(dp(4), 0, 0, 0)
                 }, LinearLayout.LayoutParams(0, -2, 1f))
-                val label = context.getString(if (document.current) R.string.report_current else R.string.report_saved, artifact.version)
-                addView(control(label) { finish("VERSIONS") }.apply {
-                    contentDescription = context.getString(R.string.report_versions, label)
-                }, -2, -1)
-                addView(split, dp(52), -1)
+                addView(versions, -2, dp(48))
+                addView(icon(R.drawable.report_download, context.getString(R.string.report_download,
+                    artifact.path, artifact.version)) { download(document) }, dp(48), dp(48))
+                addView(split, dp(52), dp(48))
+            }
+            fun updateLabel() {
+                val label = root.context.getString(if (document.current) R.string.report_current else R.string.report_saved, artifact.version)
+                versions.contentDescription = root.context.getString(R.string.report_versions, label)
+                val compact = header.width < dp(480) * root.resources.configuration.fontScale
+                val next = if (compact) root.context.getString(R.string.report_short, artifact.version) else label
+                if (versions.text != next) versions.text = next
+            }
+            header.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateLabel() }
+            changeLayout = { fits, shared ->
+                updateLabel()
+                split.visibility = if (fits) View.VISIBLE else View.GONE
+                split.text = if (shared) "⤢" else "◫"
+                split.contentDescription = root.context.getString(if (shared) R.string.report_expand else R.string.report_split)
+                shell.importantForAccessibility = if (shared) accessibility else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                shell.focusable = if (shared) focusable else View.NOT_FOCUSABLE
+                shell.isFocusableInTouchMode = shared && touchFocusable
             }
             layer.orientation = LinearLayout.VERTICAL
             layer.setBackgroundColor(if (artifact.light) Color.WHITE else Color.rgb(21, 22, 24))
@@ -224,6 +317,7 @@ internal class IsolatedHtmlViewer(
             root.postDelayed(timeout, 20000)
             root.postDelayed(expiry, 15 * 60_000L)
             view.loadUrl(url)
+            done("DISPLAYED")
         }
 
         private var beside = false
@@ -235,22 +329,49 @@ internal class IsolatedHtmlViewer(
 
         fun dp(value: Int) = (value * root.resources.displayMetrics.density).roundToInt()
 
+        fun park() {
+            if (active !== this) return
+            active = null
+            parked = this
+            done = {}
+            browser?.onPause()
+            layer.visibility = View.GONE
+            releaseShell()
+        }
+
+        fun resume() {
+            layer.visibility = View.VISIBLE
+            layout(beside)
+            browser?.onResume()
+            versions.requestFocus()
+            done("DISPLAYED")
+        }
+
         fun finish(reason: String?) {
+            if (parked === this) return dispose()
             if (active !== this) return
             dispose()
             done(reason)
         }
 
-        fun dispose() {
-            active = null
-            root.removeCallbacks(timeout)
-            root.removeCallbacks(expiry)
+        private fun releaseShell() {
             geometry.report(null)
-            root.removeView(layer)
             shell.importantForAccessibility = accessibility
             shell.focusable = focusable
             shell.isFocusableInTouchMode = touchFocusable
             shell.requestFocus()
+        }
+
+        fun dispose() {
+            if (active === this) {
+                active = null
+                releaseShell()
+            }
+            if (parked === this) parked = null
+            root.removeCallbacks(timeout)
+            stopRestoring()
+            root.removeCallbacks(expiry)
+            root.removeView(layer)
             document.close()
             browser?.let {
                 layer.removeView(it)

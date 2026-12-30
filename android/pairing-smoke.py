@@ -20,7 +20,8 @@ from xml.etree import ElementTree
 
 downloads = sys.argv[1:] == ["--downloads"]
 media_only = sys.argv[1:] == ["--media"]
-adaptive = downloads or media_only or sys.argv[1:] == ["--adaptive"]
+html_only = sys.argv[1:] == ["--html"]
+adaptive = html_only or downloads or media_only or sys.argv[1:] == ["--adaptive"]
 upgrade = len(sys.argv) == 3 and sys.argv[1] == "--upgrade"
 variant = "candidate" if upgrade else "fixture" if adaptive else "debug"
 package = "io.aoagents.android." + variant
@@ -129,6 +130,8 @@ reply_path = ".ao/attachments/attachment-1.jpg"
 report = b""
 report_versions = {}
 report_hashes = {}
+report_reads = []
+report_phase = None
 artifacts = {}
 artifact_reads = []
 leak = threading.Event()
@@ -180,6 +183,10 @@ window.onload = async () => {
   try {localStorage.setItem('x','1'); return} catch {}
   for (const url of ['http://127.0.0.1:PORT/forbidden','sibling.json','https://appassets.androidplatform.net/index.html',
                      'file:///android_asset/index.html', 'content://example.invalid/test']) if (!await blocked(url)) return;
+  const download = document.createElement('a');
+  download.download = 'untrusted.html';
+  download.href = 'data:text/html,untrusted';
+  download.click();
   result.textContent = 'Isolated chart ready';
   const draw = offset => document.querySelector('section').replaceChildren(...samples.slice(offset, offset + 9).map(n => {
     const bar = document.createElement('i');
@@ -223,7 +230,7 @@ class Listener(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        global health_checks
+        global health_checks, report, report_versions
         if self.path == "/forbidden":
             leak.set()
             return self.reply(403)
@@ -316,7 +323,25 @@ class Listener(BaseHTTPRequestHandler):
             for version, data in report_versions.items():
                 if self.path != f"/api/v1/sessions/lab-1/preview/files/Crossings.html?source=artifact&raw=true&artifactVersion={version}":
                     continue
+                if report_phase == "HtmlViewerTest#restoredChooserOwnership" and version == 1:
+                    # Keep the original transfer in flight across the replacement shell's first request.
+                    threading.Event().wait(20)
+                if report_phase == "HtmlViewerTest#dismissOfflineReport":
+                    # Fail the next health probe when DocumentsUI returns.
+                    online.clear()
+                if version == 1 and report_phase == "HtmlViewerTest#cancelVersionSwitch":
+                    # Hold verification until Cancel closes the request.
+                    self.connection.settimeout(10)
+                    self.connection.recv(1)
+                    return
                 fingerprint = report_hashes[version]
+                if downloads:
+                    report_reads.append(version)
+                    if report_reads == [2, 2]:
+                        # A later save must not retarget either pending download.
+                        report = b"<p>New crossing</p>"
+                        report_hashes[3] = hashlib.sha256(report).hexdigest()
+                        report_versions = {3: report, **report_versions}
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
                 self.send_header("ETag", f'"{fingerprint}"')
@@ -403,6 +428,8 @@ class Listener(BaseHTTPRequestHandler):
             return self.reply(404)
         health_checks += 1
         check_health.wait(15)
+        if report_phase == "HtmlViewerTest#dismissOfflineReport" and not online.is_set():
+            return self.reply(503)
         if not online.is_set():
             # Keep adaptive setup independent of automatic network retries.
             return self.reply(403 if adaptive else 503)
@@ -774,7 +801,7 @@ def check_media():
 
 
 def check_adaptive(port):
-    global report, report_versions, report_hashes
+    global report, report_versions, report_hashes, report_phase
     # Keep pairing codes and server credentials out of instrumentation.
     adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
     if downloads:
@@ -784,12 +811,23 @@ def check_adaptive(port):
         report = b"<p>Survey</p>"
         report_versions = {1: report}
         online.set()
-    phases = ("HtmlViewerTest#saveOriginals",) if downloads else (
+    phases = ("HtmlViewerTest#saveOriginals", "HtmlViewerTest#reportDownloads") if downloads else (
                   "LauncherIconTest#keyCrew", "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
                   "AdaptiveTest#isolatedFilePreviews", "AdaptiveTest#imageGestures", "WorkdayTest#cover", "WorkdayTest#expanded",
                   "HtmlViewerTest#interactiveReport", "HtmlViewerTest#reclaimAfterRestart", "HtmlViewerTest#largeReports",
                   "HtmlViewerTest#attachedReply")
+    if html_only:
+        phases = ("HtmlViewerTest#reportAppearance", "HtmlViewerTest#restoreDelayedReport",
+                  "HtmlViewerTest#cancelVersionSwitch", "HtmlViewerTest#splitEscape", "HtmlViewerTest#dismissOfflineReport",
+                  "HtmlViewerTest#recreateDuringSave", "HtmlViewerTest#restoredChooserOwnership")
+        artifacts["Survey.zip"] = b"PK"
     for phase in phases:
+        report_phase = phase
+        save_name = {"HtmlViewerTest#recreateDuringSave": "Recreated.html",
+                     "HtmlViewerTest#restoredChooserOwnership": "Row.html"}.get(phase)
+        if phase == "HtmlViewerTest#reportDownloads":
+            report = interactive_report(port).ljust(16 * 1024 * 1024 + 1)
+            report_versions = {2: report, 1: interactive_report(port).replace(b"North bridge open", b"Earlier survey")}
         if phase == "HtmlViewerTest#largeReports":
             mib = 1024 * 1024
             sizes = [round(20.8 * mib), 50 * mib - 1, 16 * mib + 1, 16 * mib - 1, 4 * mib + 1, 4 * mib - 1]
@@ -807,9 +845,21 @@ def check_adaptive(port):
                 bundle.writestr("Review.md", "# Archive review\n\nSaved crossing notes")
                 bundle.writestr("Report.html", "<script>throw 1</script>")
             artifacts["Survey.zip"] = archive.getvalue()
+        if html_only or phase == "HtmlViewerTest#interactiveReport":
             report = interactive_report(port)
             saved_report = report.replace(b"North bridge open", b"Bridge checks underway").replace(
                 b"'Crossings ' + samples.length + ' count '", b"'Saved count '")
+            if save_name:
+                saved_report = saved_report.ljust(4 * 1024 * 1024)
+            if phase == "HtmlViewerTest#restoreDelayedReport":
+                # The loading page scrolls a little, but not to the saved
+                # offset. The full table extends the range after first paint.
+                saved_report = saved_report.replace(b"110vh", b"75vh").replace(b"draw(0);", b"""
+                    draw(0);
+                    window.populateTable = () => setTimeout(() => {
+                        document.querySelector('footer').style.marginTop = '400vh';
+                        result.textContent = 'Table ready';
+                    }, 1000);""")
             report_versions = {2: report, 1: saved_report}
             online.set()
         report_hashes = {v: hashlib.sha256(data).hexdigest() for v, data in report_versions.items()}
@@ -818,7 +868,7 @@ def check_adaptive(port):
             "adb", "shell", "am", "instrument", "-w", "-e", "class",
             "io.aoagents.android." + phase,
             package + ".test/androidx.test.runner.AndroidJUnitRunner",
-        ], text=True, timeout=180 if downloads else 110)
+        ], text=True, timeout=180 if downloads or html_only else 110)
         if "OK (1 test)" not in result or "FAILURES" in result:
             # Only print test locations. Runner diagnostics can contain input values.
             for location in re.findall(r"(?:LauncherIconTest|AdaptiveTest|WorkdayTest|HtmlViewerTest|ImageDetail)[.]kt:[0-9]+", result):
@@ -834,8 +884,24 @@ def check_adaptive(port):
             if not image.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise RuntimeError("Missing synthetic report capture")
             (Path(os.environ["AO_CAPTURE"]) / "report.png").write_bytes(image)
+        if save_name:
+            saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + save_name], timeout=30)
+            if saved != report_versions[1]:
+                raise RuntimeError("Recreated save changed HTML bytes")
+            print("Verified", save_name, "v1", len(saved), "bytes", hashlib.sha256(saved).hexdigest())
         print(phase, "passed")
+    if html_only:
+        if registrations != 1 or leak.is_set() or artifact_reads:
+            raise RuntimeError("Unexpected report network access")
+        return
     if downloads:
+        if report_reads != [2, 2, 1]:
+            raise RuntimeError("Report reloaded or unexpected download")
+        for name, version in (("Crossings.html", 2), ("Earlier.html", 1)):
+            saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + name], timeout=30)
+            if saved != report_versions[version]:
+                raise RuntimeError("Wrong HTML version or changed bytes")
+            print("Verified", name, "v" + str(version), len(saved), "bytes", hashlib.sha256(saved).hexdigest())
         if artifact_reads != [*artifacts, "Notes.txt", "Notes.txt", "Notes.txt"] or leak.is_set():
             raise RuntimeError("Unexpected file transfers")
         if directory := os.getenv("AO_CAPTURE"):

@@ -12,6 +12,7 @@ import android.net.Network
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
@@ -23,6 +24,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -93,6 +95,21 @@ class MainActivity : Activity() {
     @Deprecated("Legacy Android Back")
     override fun onBackPressed() = back()
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            // Both the shell and the report handle Escape on the first down.
+            // Focus can move to a different owner before repeat or key-up.
+            if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return true
+            if (browser?.hasFocus() != true && viewer?.back() == true) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        viewer?.stopRestoring()
+    }
+
     private fun back() {
         if (viewer?.back() == true) return
         val view = browser ?: return finish()
@@ -124,6 +141,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         foreground = false
+        if (save?.choosing == true || isChangingConfigurations) viewer?.park() else viewer?.discard()
         notifyFrame("ao-background")
         geometry.stop()
         super.onStop()
@@ -134,12 +152,13 @@ class MainActivity : Activity() {
         geometry.publish()
     }
 
-    private data class Retained(val view: String, var documents: Documents?)
+    private data class Retained(val view: String, var documents: Documents?,
+        val position: IsolatedHtmlViewer.Position?, var chooser: DocumentSave.Chooser?)
 
     override fun onRetainNonConfigurationInstance(): Any {
         picker?.detach()
         picker = null
-        val retained = Retained(bridge?.view.orEmpty(), files)
+        val retained = Retained(bridge?.view.orEmpty(), files, viewer?.position(), save?.detachChooser())
         files = null
         return retained
     }
@@ -152,6 +171,7 @@ class MainActivity : Activity() {
         val local = command.local
         if (!local) channel?.bind(null)
         if (command.op in setOf("select", "forget", "save", "pair")) {
+            viewer?.discard()
             save?.cancel()
             picker?.cancel()
             files?.retain(null)
@@ -211,6 +231,18 @@ class MainActivity : Activity() {
             hosts ?: HostRegistry(SecureStore(context)).also { hosts = it }
     }
 
+    private fun downloadResult(status: String, name: String) {
+        val message = when (status) {
+            "SAVED" -> "Saved $name"
+            "STALE" -> "This version is no longer available"
+            "DENIED" -> "Access denied. Check the pairing."
+            "BUSY" -> "Another download is in progress"
+            "CANCELLED" -> null
+            else -> "Couldn’t save file. Try Download again."
+        }
+        if (message != null) Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
     @SuppressLint("SetJavaScriptEnabled") // Only packaged scripts on the app origin.
     private fun launch() {
         root.removeAllViews()
@@ -261,12 +293,14 @@ class MainActivity : Activity() {
                     documents.receive(message.data.orEmpty()) { proxy.postMessage(it) }
                 }
             }
-            val html = IsolatedHtmlViewer(root, view, geometry)
+            val html = IsolatedHtmlViewer(root, view, geometry, retained?.position) { document ->
+                if (foreground) save?.report(document, ::downloadResult)
+            }
             viewer = html
             val operations = DataChannel({ runOnUiThread(it) }, {
                 docs.retain(null)
                 registry(applicationContext).revoke(it)
-                runOnUiThread { save?.cancel() }
+                runOnUiThread { viewer?.discard(); save?.cancel() }
             }, docs, previews, html) { url ->
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
@@ -283,6 +317,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (data === operations && registry(applicationContext).selected()?.handle == host.handle) {
                         docs.retain(null)
+                        html.discard()
                         notifyFrame(event)
                     }
                 }
@@ -290,6 +325,8 @@ class MainActivity : Activity() {
                 check(foreground && !documents.launched)
                 startActivityForResult(intent, code)
             }
+            retained?.chooser?.let { downloads.attachChooser(it, ::downloadResult) }
+            retained?.chooser = null
             save = downloads
             WebViewCompat.addWebMessageListener(view, "aoDownloads", setOf(ORIGIN)) { sender, message, origin, main, proxy ->
                 if (sender === browser && foreground && main && origin.toString() == ORIGIN &&
@@ -385,6 +422,7 @@ class MainActivity : Activity() {
         dialog = null
         data?.close()
         data = null
+        viewer?.discard()
         viewer = null
         save?.close()
         save = null
