@@ -27,8 +27,14 @@ const pauses: Record<string, string> = {
 };
 const lookup = (map: Record<string, string>, key: string, fallback: string) => Object.hasOwn(map, key) ? map[key] : fallback;
 
+export function supportsMessageIntent(metadata: Metadata) {
+	return metadata.version === 1 &&
+		["agent_message", "agent_progress", "worker_report", "work_result", "queue_notice", "pause_notice", "joined_request"].includes(metadata.sourceKind) &&
+		["unknown", "request", "guidance", "decision_request", "answer", "progress", "report", "response_result", "combined_result", "task_start_request", "workflow_followup"].includes(metadata.intent);
+}
+
 export function messageIntent(text: string, metadata?: Metadata | null, reportState?: string): IntentContent {
-	if (metadata && (metadata.version !== 1 || !["agent_message", "agent_progress", "worker_report", "work_result", "queue_notice", "pause_notice", "joined_request"].includes(metadata.sourceKind) || !["unknown", "request", "guidance", "decision_request", "answer", "progress", "report", "response_result", "combined_result", "task_start_request", "workflow_followup"].includes(metadata.intent))) return { text };
+	if (metadata && !supportsMessageIntent(metadata)) return { text };
 	const source = metadata?.sourceKind;
 	const result = source === "work_result" ? metadata?.result : undefined;
 	const state = source === "worker_report" ? metadata?.reportState : reportState;

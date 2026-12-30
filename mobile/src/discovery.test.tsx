@@ -1597,7 +1597,7 @@ it("keeps an offline queue edit private while reconnecting", async () => {
 	expect(api.calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
 });
 
-async function captureOrchestrator(initial = "") {
+async function orchestratorReplies(initial = "") {
 	const api = paired("Home", true, initial);
 	const { view, client, respond } = api;
 	client.reconciled(0);
@@ -1610,10 +1610,63 @@ async function captureOrchestrator(initial = "") {
 	await respond("getSession", { session: lead });
 	choose("Chat");
 	await respond("getSessionConversation", { sessionId: task.id, mode: "chat", conversationId: "one",
-		turns: [], activities: [], controller: "ready", messages: [{ id: "m", kind: "message", role: "assistant", text: "Check access" }] });
-	fireEvent.click(button("Work item"));
+		turns: [], activities: [], controller: "ready", latestSequence: 2,
+		messages: ["Check access", "Review **the bridge** and the ford"].map((text, i) =>
+			({ id: "m" + i, sequence: i + 1, revision: 1, kind: "message", role: "assistant", origin: "provider", text })) });
 	return api;
 }
+
+async function captureOrchestrator(initial = "") {
+	const api = await orchestratorReplies(initial);
+	expect(screen.queryByRole("button", { name: "Work item" })).toBeNull();
+	fireEvent.click(button(/Reply actions .*Check access/));
+	expect(within(screen.getByRole("dialog", { name: "Reply actions" })).getByText("Check access")).toBeVisible();
+	fireEvent.click(button("Create work item"));
+	return api;
+}
+
+it("previews only the selected reply, cancels safely, then captures a passage even after focus clears selection", async () => {
+	const { calls, respond } = await orchestratorReplies();
+	const first = button(/Reply actions .*Check access/);
+	const second = button(/Reply actions .*Review/);
+	const selection = window.getSelection()!;
+	function select() {
+		const range = document.createRange();
+		range.selectNodeContents(screen.getByText("the bridge"));
+		selection.removeAllRanges();
+		selection.addRange(range);
+	}
+	select();
+	fireEvent.pointerDown(first);
+	fireEvent.click(first);
+	expect(screen.getByRole("dialog", { name: "Reply actions" })).toHaveTextContent("Check access");
+	expect(screen.getByRole("dialog", { name: "Reply actions" })).not.toHaveTextContent("the bridge");
+	back();
+	expect(first).toHaveFocus();
+	expect(calls.some(c => c.op === "getProjectWorkQueue")).toBe(false);
+	expect(JSON.stringify(phone.get("Home"))).not.toContain("Check access");
+	select();
+	fireEvent.pointerDown(second);
+	selection.removeAllRanges();
+	fireEvent.click(second);
+	expect(within(screen.getByRole("dialog", { name: "Reply actions" })).getByText("the bridge")).toBeVisible();
+	fireEvent.click(button("Create work item"));
+	await respond("getProjectWorkQueue", { ...queue, defaults: draft.settings });
+	expect(screen.getByLabelText("Brief")).toHaveValue("the bridge");
+	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
+});
+
+it("opens an existing orchestrator brief unchanged when a different reply is chosen", async () => {
+	const key = JSON.stringify([project.id, project.id, project.id, "queue/orchestrator", "1", "draft"]);
+	const initial = JSON.stringify({ v: 1, handle: "Home", entries: [
+		[JSON.stringify([project.id, null, null, "queue-edit", null, "new"]), [{ draft: "orchestrator", lane: "" }]],
+		[key, { text: "Earlier brief", start: 0, end: 0, direction: "none", top: 0 }],
+	] });
+	const { calls, respond } = await captureOrchestrator(initial);
+	await respond("getProjectWorkQueue", { ...queue, defaults: draft.settings });
+	expect(screen.getByLabelText("Brief")).toHaveValue("Earlier brief");
+	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
+});
 
 it("recovers an orchestrator capture under TUI defaults without disturbing other phone copies", async () => {
 	const { respond, calls, saved } = await captureOrchestrator(legacyEdit());

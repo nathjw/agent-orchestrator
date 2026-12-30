@@ -9,7 +9,7 @@ import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { PromptFiles, promptParts, type Gallery, type Uploads } from "./PromptFiles";
 import { excerptQuote, OpenReply, ReadBody, ReplyExcerpt, ReplyReader, validBodyRef } from "./ReplyReader";
-import { ChevronUp, CircleCheck, CircleStop, CloudAlert, History, Lock, MessageSquare, Quote, RotateCw, Square } from "lucide-react";
+import { ChevronUp, CircleCheck, CircleStop, ClipboardList, CloudAlert, Ellipsis, History, Lock, MessageSquare, Quote, RotateCw, Square } from "lucide-react";
 import { FileComposer, type Echo } from "./Attachments";
 import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
@@ -34,6 +34,7 @@ import { QueryState } from "./TaskList";
 import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./Workspace";
 import { queueScope, useCreations } from "./QueueEditor";
 import { queuedReplies, QueuedReplies } from "./QueuedReplies";
+import { Coordination, coordination } from "./Coordination";
 import { activityLabel, humanSteer, Steps, useTimeline } from "./Steps";
 import { compactLabel, compaction, currentWork, useManualCompact, WorkSignal } from "./ChatWork";
 import "./chat.css";
@@ -84,6 +85,34 @@ function visibleActivity(item: Activity) {
 	return item.activityKind !== "system" || item.detail?.event !== "goal.updated";
 }
 
+function ReplyActions({ body, sequence, selected, capture }: {
+	body: string; sequence: number; selected: () => string; capture: (text: string) => void;
+}) {
+	const picked = useRef("");
+	const button = useRef<HTMLButtonElement>(null);
+	const [brief, show] = useState("");
+	const excerpt = (text: string, length: number) => text.length > length ? text.slice(0, length).trimEnd() + "…" : text;
+	return <>
+		<button ref={button} className="ghost reply-actions" aria-haspopup="dialog" aria-expanded={!!brief}
+			aria-label={["Reply actions", sequence, excerpt(body.trim(), 60)].filter(Boolean).join(" · ")}
+			onPointerDown={() => { picked.current = selected(); }}
+			onPointerCancel={() => { picked.current = ""; }}
+			onKeyDown={() => { picked.current = ""; }}
+			onClick={() => {
+				show(picked.current || selected() || body);
+				picked.current = "";
+			}}><Ellipsis aria-hidden /></button>
+		{brief && <Sheet small title="Reply actions" returnFocus={button.current ?? undefined} close={() => show("")}>
+			<div className="capture-reply">
+				<p>{excerpt(brief, 240)}</p>
+				<button className="ghost" onClick={() => { show(""); capture(brief); }}>
+					<ClipboardList aria-hidden />Create work item
+				</button>
+			</div>
+		</Sheet>}
+	</>;
+}
+
 function Bubble({ message, gallery, uploads, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture, reports }: {
 	reports?: ReportLink[];
 	message: Message; gallery?: Gallery; uploads: Uploads[]; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
@@ -105,7 +134,7 @@ function Bubble({ message, gallery, uploads, turn, stamp, clock, name, receipt, 
 	const links = !message.bodyRef && body.includes("ao://sessions/") ? body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "") : "";
 	function selected() {
 		const selection = window.getSelection();
-		if (selection?.rangeCount && content.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+		if (selection?.rangeCount === 1 && content.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) {
 			const text = sourceSelection(selection.getRangeAt(0), selection.toString());
 			return message.bodyRef ? text : text.trim();
 		}
@@ -130,8 +159,10 @@ function Bubble({ message, gallery, uploads, turn, stamp, clock, name, receipt, 
 						range.selectNodeContents(node);
 						quote(sourceSelection(range, node.innerText ?? node.textContent ?? "").trim());
 					}}><Quote /></button>}
-				{capture && assistant && !message.bodyRef && !message.streaming && !!body.trim() &&
-					<button className="ghost" onClick={() => capture(selected() || body)}>Work item</button>}
+				{capture && assistant && (!message.origin || message.origin === "provider") && !message.presentation &&
+					!message.messageMetadata && !message.bodyRef && !message.metadataRef && !message.streaming && !!body.trim() &&
+					<ReplyActions key={JSON.stringify([message.id, message.sequence, message.revision])}
+						body={body} sequence={message.sequence} selected={selected} capture={capture} />}
 			</div>}
 			{human && (turn?.state === "queued" ? <small>Queued</small> : receipt && <small role="status">{receipt}</small>)}
 			{!opening && files}
@@ -173,8 +204,8 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 	const view = { project: scope.project, instance: scope.instance, agent: scope.owner,
 		form: scope.kind + "/" + scope.draft, version: scope.version };
 	const origin = "orchestrator";
-	const [work, seed] = useDraft(queueScope(scope.project, origin));
-	const [creations, list] = useCreations(scope.project);
+	const [, seed, readWork] = useDraft(queueScope(scope.project, origin));
+	const [, list, readCreations] = useCreations(scope.project);
 	const [quote, setQuote] = useView<DraftQuote | undefined>(view, "quote", undefined);
 	const [echoes, setEchoes] = useState<Echo[]>([]);
 	function show(value?: Echo) {
@@ -339,7 +370,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 		return start ? { ...visible, messages: visible.messages.filter(m => m.sequence >= start),
 			activities: visible.activities.filter(a => a.sequence >= start) } : visible;
 	}, [visible, request.boundary]);
-	const { rows, times, runs, save } = useTimeline(timeline, queue.hidden, view, clock, client, messageId);
+	const { rows, times, runs, save, replaced } = useTimeline(timeline, queue.hidden, view, clock, client, messageId);
 	const [uploads] = useView<Uploads[]>(view, "sentFiles", []);
 	// Attach the daemon's registered changes once, at the end of their
 	// turn. No file discovery or document loads while scrolling.
@@ -369,15 +400,24 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 	const target = reviewer ? reviewTarget(reviewer) : [recipient, title(row) !== row.id && title(row), !row.taskParentId && row.id].filter(Boolean).join(" · ");
 
 	const gallery = !reviewer && requestOwner ? { client, handle, row, open } : undefined;
-	function entry(item: typeof rows[number], reports: ReportLink[]) {
+	function entry(item: typeof rows[number], reports: ReportLink[]): ReactNode {
 		if (Array.isArray(item)) return <Steps rows={item} scope={view} visit={visit}
-			runs={runs} save={save} />;
+			runs={runs} save={save} progress={step => <Fragment key={step.id}>{entry(step, [])}</Fragment>} />;
 		const stamp = times.get(item.id);
-		if (item.kind === "message") return <Bubble gallery={gallery} reports={reports} uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
+		const projection = coordination(item);
+		if (projection && !projection.embedded) return <>
+			<Coordination item={item} projection={projection} clock={clock} handle={handle} visit={visit} preview={open}
+				tools={replaced.get(item.id)} files={<PromptFiles content={item.content} files={item.promptFiles} sequence={item.sequence} gallery={gallery} />} />
+			{item.kind === "message" && <ArtifactLinks reports={reports} handle={handle} open={open} />}
+		</>;
+		const embedded = projection && <Coordination item={item} projection={projection} clock={clock} handle={handle} visit={visit} preview={open} />;
+		if (item.kind === "message") return <>{embedded}<Bubble gallery={gallery} reports={reports} uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
 			turn={turns.get(item.turnId ?? "")} open={visit} receipt={recordedId && recordedId === item.clientMessageId ? "Message recorded" : undefined}
-			capture={nav && row.kind === "orchestrator" && scope.project ? text => {
+			capture={nav && !reviewer && row.kind === "orchestrator" && scope.project ? text => {
 				// Back can close the loading sheet before the editor mounts.
+				const creations = readCreations();
 				if (!creations.some(c => c.draft === origin)) {
+					const work = readWork();
 					list([...creations, { draft: origin, lane: "" }]);
 					if (!work.text) seed({ ...work, text });
 				}
@@ -389,7 +429,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 				report("");
 				setQuote({ text, sequence: item.sequence, messageId: item.id, revision: item.revision, conversationId: chat.conversationId });
 				editor.current?.focus({ preventScroll: true });
-			}} />;
+			}} /></>;
 		const steer = item.detail?.event === "steer";
 		const from = item.presentation?.metadata?.sender;
 		const sender = steer && (string(from?.displayName) ?? string(from?.sessionId) ??
@@ -400,9 +440,9 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 			const id = item.detail?.clientMessageId;
 			const message: Message = { ...item, kind: "message", text, role: "user", origin: "human",
 				streaming: false, editAvailable: false, clientMessageId: typeof id === "string" ? id : undefined };
-			return <Bubble gallery={gallery} uploads={uploads} message={message} stamp={stamp} clock={clock} name={name}
+			return <>{embedded}<Bubble gallery={gallery} uploads={uploads} message={message} stamp={stamp} clock={clock} name={name}
 				turn={turns.get(item.turnId ?? "")} open={visit} handle={handle} preview={open}
-				receipt={recordedId && recordedId === id ? "Message recorded" : undefined} />;
+				receipt={recordedId && recordedId === id ? "Message recorded" : undefined} /></>;
 		}
 		const feedback = steer && !item.metadataRef && pullRequestEvent(item, visit);
 		if (feedback) return <article data-anchor={item.id} data-sequence={item.sequence}>{feedback}</article>;
@@ -494,19 +534,8 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 					const previous = rows[index - 1];
 					const gap = previous && crossesGap(chat, (Array.isArray(previous) ? previous.at(-1)!.row : previous).sequence, first.sequence);
 					const id = first.id;
-					const presentation = !Array.isArray(item) ? item.presentation : undefined;
-					const metadata = presentation?.metadata ?? (!Array.isArray(item) && item.kind === "message" ? item.messageMetadata : undefined);
 					const reports: ReportLink[] = (turnFiles.get(id) ?? []).map(reference =>
 						({ reference, project: scope.project, sessionId: row.id }));
-					for (const source of metadata?.sources?.length ? metadata.sources : metadata ? [metadata] : []) {
-						const report = presentation?.reports?.find(r => r.id === source.reportId);
-						const owner = source.sender ?? source.emitter;
-						for (const a of source.result?.artifacts ?? []) reports.push({ reference: a.href });
-						for (const output of report?.outputs ?? []) {
-							if (output.kind === "artifact") reports.push({ reference: output.reference,
-								sessionId: owner?.sessionId, project: owner?.projectId });
-						}
-					}
 					return <Fragment key={id}>{gap && <div>
 						<small>Some messages between these entries are unloaded.</small>
 						<button className="ghost" onClick={() => {
@@ -626,7 +655,7 @@ export function Chat(props: Props) {
 				<p role="status">{unavailable ?? (messageId ? "The linked message" : "The assigned turn") + " isn’t in this page."}</p>
 				{earlier}
 				{props.recovery}
-			</section> : <PromptRefresh.Provider value={query.refreshEntry}><Thread search={query} refreshEntry={query.refreshEntry} earlier={earlier} recent={query.refreshFromHead} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
+			</section> : <PromptRefresh.Provider value={query.refreshEntry}><Thread search={query} refreshEntry={query.refreshEntry} earlier={earlier} recent={query.refreshFromHead} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, scope.project, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
 				availability={!emptyPage && availability} scope={{ ...scope, version: identity(chat) }} /></PromptRefresh.Provider>}
 		</>}
 	</div>;

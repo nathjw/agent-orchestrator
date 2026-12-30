@@ -16,7 +16,7 @@ export function pendingOutgoingMessage(item: ConversationItem): boolean {
 }
 
 /** Supported producer families; future contracts retain their original text. */
-export function compactMessagePresentation(item: ConversationItem): MessagePresentation | undefined {
+export function compactMessagePresentation(item: Pick<ConversationItem, "presentation">): MessagePresentation | undefined {
 	const p = item.presentation;
 	if (!p || p.version !== 1 || p.metadata?.version !== 1 || p.embedded) return undefined;
 	if (p.direction === "outgoing" || ["agent_message", "agent_progress", "worker_report", "work_result", "queue_notice", "pause_notice", "joined_request"].includes(p.metadata.sourceKind)) return p;
@@ -66,4 +66,35 @@ export function messageRowContent(value: unknown): ConversationContentSummary[] 
 	}
 	if (value && typeof value === "object" && !Array.isArray(value)) value = (value as { content?: unknown }).content;
 	return Array.isArray(value) ? value.filter((item): item is ConversationContentSummary => Boolean(item && typeof item === "object" && typeof item.type === "string")) : [];
+}
+
+const deliveryLabels = {
+	queued: "Queued",
+	processed: "Processed",
+	sent: "Sent",
+	recorded: "Recorded",
+	unknown: "Delivery unknown",
+	unconfirmed: "Delivery unconfirmed",
+	cancelled: "Cancelled",
+	failed: "Failed",
+};
+
+const intentLabels = { request: "Request", guidance: "Guidance", decision_request: "Decision needed", answer: "Answer", progress: "Progress", report: "Report", response_result: "Response result", combined_result: "Combined result", task_start_request: "Task start request", workflow_followup: "Follow-up" } as const;
+export function messageIntentLabel(intent: string) {
+	return Object.hasOwn(intentLabels, intent) ? intentLabels[intent as keyof typeof intentLabels] : "Message";
+}
+
+export function messageDelivery(delivery: MessagePresentation["delivery"], outgoing: boolean, batch: boolean, pendingDelivery?: boolean) {
+	// Outgoing never displays recipient input state, even on a malformed future record.
+	const knownState = ["queued", "processed", "sent", "recorded", "failed", "cancelled", "unconfirmed", "unknown"].includes(delivery.state) ? delivery.state : "unknown";
+	const state = outgoing && !["sent", "recorded", "failed", "cancelled", "unconfirmed", "unknown"].includes(delivery.state) ? "unconfirmed" : knownState;
+	const pending = outgoing && state === "unconfirmed" && pendingDelivery;
+	const confirming = !outgoing && !batch && state === "unconfirmed" && delivery.evidence === "provider_input_pending";
+	const deliveryStatus = confirming ? "Awaiting confirmation" : pending ? "Pending delivery" : state === "failed" && outgoing ? "Failed to send" : deliveryLabels[state];
+	const status = batch ? ["unknown", "unconfirmed"].includes(state) ? "Report batch" : `Report batch: ${deliveryStatus}` : deliveryStatus;
+	const times: [string, string | null | undefined][] = state === "sent" ? [["sent", delivery.sentAt]]
+		: state === "recorded" ? [["recorded", delivery.recordedAt]]
+		: state === "queued" ? [["queued", delivery.queuedAt]]
+		: state === "processed" ? [["queued", delivery.queuedAt], ["processed", delivery.processedAt]] : [];
+	return { state, pending, confirming, status, times };
 }
