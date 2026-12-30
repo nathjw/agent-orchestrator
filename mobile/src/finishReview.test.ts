@@ -108,6 +108,16 @@ it.each(["reopen", "restore", "start"] as const)("respects queue control and acc
 	}
 });
 
+it("accepts controller updates only within the verified open epoch after start", async () => {
+	const { task } = (await inspect("start")).data!;
+	const attempt = { action: "start" as const, epoch: task.epoch, revision: task.revision, requestId: "one" };
+	for (const revision of [task.revision, task.revision + 2])
+		expect(confirmed(attempt, { ...task, revision }, "lead")).toBe(true);
+	for (const patch of [{ taskId: "other" }, { lifecycle: "completed" as const }, { revision: task.revision - 1 },
+		{ epoch: task.epoch - 1 }, { epoch: task.epoch + 1 }])
+		expect(confirmed(attempt, { ...task, ...patch }, "lead")).toBe(false);
+});
+
 it("checks the next epoch and lifecycle, and only starts an eligible open lead", async () => {
 	const { data, start } = await inspect("start");
 	expect(start).toBe(false);

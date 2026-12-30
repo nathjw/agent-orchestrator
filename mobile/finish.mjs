@@ -50,6 +50,7 @@ export function finishHost() {
 				lab.writes.push({ op, args, handle });
 				if (lab.failStart) return send({}, 409);
 				lab.lead.activity.state = lab.lead.status = "idle";
+				task.revision++;
 				return send({ ok: true, sessionId });
 			case "applyTaskCommand":
 			case "killSession":
@@ -183,6 +184,8 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 		await button("Details").tap();
 		await choose("Resume task");
 		await button("Resume task").tap();
+		await field.or(page.getByText(/Task revision, team/)).waitFor();
+		assert.equal(await page.getByText(/Task revision, team/).count(), 0);
 		await field.waitFor();
 		await back();
 		await page.getByText("Technical details").waitFor();

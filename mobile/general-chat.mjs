@@ -48,9 +48,14 @@ export function generalHost() {
 			if (op === "listTaskAgents") return ok({ agents: [] });
 			if (op === "resumeAgent" || op === "applyTaskCommand") {
 				window.lifecycleWrites.push({ op, args });
+				if (window.dropFinish) {
+					reply({ status: 504, body: {} });
+					return true;
+				}
 				const { task, session } = row;
 				if (op === "resumeAgent") {
 					session.activity.state = session.status = "idle";
+					task.revision++;
 					return ok({ ok: true, sessionId: session.id, session });
 				}
 				task.revision++;
@@ -411,15 +416,36 @@ async function checkLifecycle({ page, button, before, capture, back, resize, tar
 	await button("Stop and archive").tap({ trial: true });
 	await record("light");
 	await back();
+	// A dropped finish request must not require a retry to unlock Send.
+	await page.evaluate(() => { window.dropFinish = true; });
+	for (const stop of [false, true]) {
+		await more();
+		await button(stop ? "Archive chat" : "Complete chat").tap();
+		await button(stop ? "Stop and archive" : "Complete chat").tap();
+		const check = button("Check task state");
+		await check.tap({ trial: true });
+		await page.evaluate(() => window.holdNext("getTaskWorkflow"));
+		await check.tap();
+		await page.waitForFunction(() => window.held.has("getTaskWorkflow"));
+		const message = stop ? "Still active" : "Continue after checking";
+		await reply.fill(message);
+		assert.ok(await button("Send message").isDisabled());
+		await page.evaluate(() => window.held.get("getTaskWorkflow")());
+		await button("Send message").tap();
+		await page.getByText(message, { exact: true }).waitFor();
+		assert.equal((await writes()).length, stop ? 6 : 5);
+	}
+	await page.evaluate(() => { window.dropFinish = false; });
 	await more();
 	await button("Archive chat").tap();
 	await button("Stop and archive").tap();
 	await page.getByText("Chat archived").waitFor();
 	const calls = await writes();
-	assert.equal(new Set(calls.map(w => w.args.requestId)).size, 5);
-	assert.deepEqual(calls, ["complete", "archive", "restore", "resumeAgent", "stop_and_archive"].map((command, i) =>
+	assert.deepEqual(calls[6], calls[5]);
+	assert.equal(new Set(calls.map(w => w.args.requestId)).size, 6);
+	assert.deepEqual(calls.slice(0, 6), ["complete", "archive", "restore", "resumeAgent", "complete", "stop_and_archive"].map((command, i) =>
 		command === "resumeAgent" ? { op: command, args: { sessionId, expectedOpenRevision: 6 } } :
-			{ op: "applyTaskCommand", args: { sessionId, command, expectedRevision: Math.min(i + 3, 6),
-				requestId: calls[i].args.requestId, ...(i === 0 && { reason: "accepted" }) } }));
+			{ op: "applyTaskCommand", args: { sessionId, command, expectedRevision: Math.min(i + 3, 7),
+				requestId: calls[i].args.requestId, ...(command === "complete" && { reason: "accepted" }) } }));
 	assert.equal(await page.evaluate(() => window.calls.includes("getProjectWorkQueue")), false);
 }

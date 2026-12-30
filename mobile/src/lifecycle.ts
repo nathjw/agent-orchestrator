@@ -10,6 +10,7 @@ export interface Receipt {
 	revision: number;
 	requestId: string;
 	fromArchive?: boolean;
+	retryOnly?: boolean;
 }
 
 // Each call owns exactly one bridge dispatch. A local stale guard can
@@ -47,8 +48,12 @@ export async function transition(api: PairedClient, signal: AbortSignal, guard: 
 }
 
 export function confirmed(attempt: Receipt, task: Workflow, sessionId: string) {
-	if (task?.taskId !== sessionId || task.operation || !Number.isSafeInteger(task.revision) ||
-		task.revision <= attempt.revision || !Number.isSafeInteger(task.epoch) || task.epoch !== attempt.epoch + (returning(attempt.action) ? 1 : 0)) return false;
+	if (task?.taskId !== sessionId || task.operation || !Number.isSafeInteger(task.revision) || !Number.isSafeInteger(task.epoch)) return false;
+	// Starting the controller can advance the session and task revisions
+	// within the open epoch. Usability is checked separately by readOutcome.
+	if (attempt.action === "start")
+		return task.lifecycle === "open" && task.epoch === attempt.epoch && task.revision >= attempt.revision;
+	if (task.revision <= attempt.revision || task.epoch !== attempt.epoch + (returning(attempt.action) ? 1 : 0)) return false;
 	switch (attempt.action) {
 		case "restore": return ["completed", "open", "on_hold"].includes(task.lifecycle);
 		case "reopen": return task.lifecycle === "open";

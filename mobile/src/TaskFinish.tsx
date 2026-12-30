@@ -81,7 +81,9 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 	const project = context?.project ?? lead.projectId ?? "";
 	const noun = project ? "task" : "chat";
 	const scope = { project, instance: instance(lead), form: "task-finish" };
-	const [receipt, save] = useView<Receipt | undefined>(scope, "receipt", undefined);
+	const [saved, save] = useView<Receipt | undefined>(scope, "receipt", undefined);
+	const receipt = saved?.retryOnly ? undefined : saved;
+	const [checking, setChecking] = useState<Receipt>();
 	const commit = useCommitView<Receipt>(scope, "receipt");
 	const [sheet, setSheet] = useState<Intent>();
 	const [submitted, setSubmitted] = useState<Intent>();
@@ -131,7 +133,7 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 		if (!settled || !receipt || !current || pending) return;
 		const nav = origin.current?.id === receipt.requestId ? origin.current.nav : undefined;
 		const same = current.epoch === receipt.epoch && current.revision === receipt.revision;
-		if (receipt.action === "start" ? same && current.lifecycle === "open" : confirmed(receipt, current, lead.id)) {
+		if (confirmed(receipt, current, lead.id)) {
 			save(undefined);
 			if (!returning(receipt.action)) nav?.finished(scope.instance, receipt.action !== "complete");
 			else if (result.value?.usable) nav?.resumed(taskRoute(result.value.lead));
@@ -146,8 +148,12 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 		} else if (!same) {
 			save(undefined);
 			report(changed);
+		} else if (checking === receipt && current.lifecycle === "open" && (receipt.action === "complete" || receipt.action === "stop")) {
+			// A fresh check found the original open version with no operation.
+			// Retain the retry ID without blocking replies or resending anything.
+			save({ ...receipt, retryOnly: true });
 		}
-	}, [current, receipt, settled, pending]);
+	}, [current, receipt, settled, pending, checking]);
 	const busy = pending || !!receipt && !settled;
 	function open(action: Finish) {
 		if (!available || busy || !base || active.current) return;
@@ -172,9 +178,9 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 		try {
 			for (;;) {
 				const { epoch, revision } = source;
-				const retry = receipt?.action === step && receipt.epoch === epoch && receipt.revision === revision;
+				const retry = saved?.action === step && saved.epoch === epoch && saved.revision === revision;
 				const attempt: Receipt = { action: step, epoch, revision, fromArchive: intent.action === "restore",
-					requestId: retry ? receipt.requestId : crypto.randomUUID() };
+					requestId: retry ? saved.requestId : crypto.randomUUID() };
 				sent = false;
 				await commit(attempt, signal);
 				const next = await guardReview(signal, undefined, guard =>
@@ -200,7 +206,7 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 				if (!previous || reason !== resumeRefused) report(reason);
 			}
 		} finally {
-			if (!sent) save(last ?? receipt);
+			if (!sent) save(last ?? saved);
 			active.current = undefined;
 			close();
 			setSubmitted(undefined);
@@ -240,7 +246,10 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 			{pending ? <p role="status">Checking the {noun} and waiting for the host…</p> : receipt && !partial && <>
 				<p role="alert">{current?.operation ? "Task operation in progress. Check Details or recover on Desktop." :
 					"Request unconfirmed. Check the latest state before acting again."}</p>
-				<button className="secondary" disabled={!client || result.loading} onClick={result.afterAttempt}>Check task state</button>
+				<button className="secondary" disabled={!client || result.loading} onClick={() => {
+					setChecking(receipt);
+					result.afterAttempt();
+				}}>Check task state</button>
 			</>}
 			{partial && <div role="status" className="restored"><strong><CircleAlert />{project ? "Task" : "Chat"} {partial.restored ? "restored" : "reopened"}</strong>
 				<p>{partial.message}</p><button className="ghost" onClick={() => setPartial(undefined)}>Dismiss</button></div>}

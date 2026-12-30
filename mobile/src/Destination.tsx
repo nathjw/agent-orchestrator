@@ -258,7 +258,8 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 	const key = JSON.stringify([target.sessionId, target.instance, target.agent, target.agentInstance]);
 	const query = useTaskRead(client, project, key, (api, signal) => readTask(api, signal, project, target));
 	const row = query.value?.row;
-	const [transition] = useView<Receipt | undefined>({ project, instance: target.instance, form: "task-finish" }, "receipt", undefined);
+	const [saved] = useView<Receipt | undefined>({ project, instance: target.instance, form: "task-finish" }, "receipt", undefined);
+	const transition = saved?.retryOnly ? undefined : saved;
 	const [copy, showCopy] = useState(false);
 	const { reply, viewsOpen, moreOpen } = useChatMenu();
 	const reviewerRoute = target.reviewer !== undefined;
