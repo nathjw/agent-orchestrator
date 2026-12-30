@@ -33,6 +33,7 @@ export interface Navigation {
 	replace: (detail: Detail) => void;
 	compare: () => void;
 	back: () => boolean;
+	consumeReturn: (anchor: string) => boolean;
 	removed: (item: DeletedItem) => void;
 	resumed: (target: Extract<Detail, { kind: "task" }>) => void;
 	finished: (instance: string, archived: boolean) => void;
@@ -132,6 +133,9 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 	const canList = !!detail && !editor && detail.kind !== "newChat" && detail.kind !== "settings" && !compare && !preview && size.split;
 	const dual = !chooser && !!detail && (compare || !!preview || canList && !collapsed) && size.split;
 	const before = history.slice(0, -1);
+	// The source stays in saved history for focus restoration. Only a live
+	// Back can ask a late-loading disclosure to reveal its opener once.
+	const pendingReturn = useRef<Route | undefined>(undefined);
 	const content = useRef<HTMLDivElement>(null);
 	function setReply(reply: boolean) {
 		if (reply === !!route.reply || currentHistory() !== stored) return;
@@ -164,8 +168,10 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 			return true;
 		}
 		if (compare) { setEditing(false); save([...before, { ...route, compare: false }]); }
-		else if (before.length) save(before);
-		else return onExit?.() ?? false;
+		else if (before.length) {
+			pendingReturn.current = before.at(-1);
+			save(before);
+		} else return onExit?.() ?? false;
 		return true;
 	}
 	useBack(back);
@@ -223,6 +229,11 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 				save(remaining.length ? remaining : [{ page: route.page }]);
 			}
 			announce((project.id ? "Task" : "Chat") + (archived ? " archived" : " marked complete"));
+		},
+		consumeReturn: anchor => {
+			if (pendingReturn.current !== route || route.sourceAnchor !== anchor) return false;
+			pendingReturn.current = undefined;
+			return true;
 		},
 		route, back: pop, foldedReply: foldedReply || !!(compare && !size.split && editing),
 		// A master-list selection starts a new detail stack, even when the
@@ -290,7 +301,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		const changed = previous.current.page !== route.page || prior?.kind !== detail?.kind ||
 			(prior?.kind === "task" && detail?.kind === "task" &&
 				(prior.instance !== detail.instance || prior.agent !== detail.agent || prior.reviewer !== detail.reviewer ||
-					detail.tab === "Details" && prior.tab !== detail.tab && !!route.sourceAnchor)) ||
+					(detail.tab === "Details" || detail.tab === "Team") && prior.tab !== detail.tab && !!route.sourceAnchor)) ||
 			(prior?.kind === "item" && detail?.kind === "item" && prior.item !== detail.item) ||
 			(prior?.kind === "settings" && detail?.kind === "settings" && !sameDrawerTarget(prior, detail)) ||
 			previous.current.compare !== route.compare;

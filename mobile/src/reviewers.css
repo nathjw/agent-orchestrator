@@ -88,3 +88,57 @@ details[open] > :is(.member-row, .review-disclosure) > svg:last-child { transfor
 .reviews .review-disclosure { min-height: max(48px, 3rem); font-size: .875rem; gap: .5rem; }
 .review-round:has(.publication) + .review-round h3 { min-height: 2rem; padding-top: 0; }
 .review-details.reviews > strong { margin-top: 1rem; }
+
+.team-list > .review-panel:has(> .team-member) { padding: 0; }
+.team-list .team-member { gap: 0; padding-inline: .875rem; }
+.team-member .team-actions { padding-block: 1px; }
+.team-member .member-row { min-height: max(48px, 4rem); gap: .75rem; padding-inline: 0; }
+.team-member .member-copy strong { font-weight: 600; white-space: pre-wrap; }
+.team-member .member-row > svg:last-child { width: 2.25rem; }
+.team-member .member-actions { margin-right: -6px; }
+.team-member .team-actions:has(.member-actions) .member-row { padding-inline-end: 6px; }
+.team-member .member-actions svg { width: 1.125rem; }
+.team-member .team-request { white-space: pre-wrap; }
+.team-member .team-request > svg:first-child, .team-member .turn-blocked,
+.team-member .turn-line .attention { color: var(--amber); }
+.team-member > p, .team-member .team-assignment > p, .team-member .original-text {
+	white-space: pre-wrap; user-select: text; margin-bottom: .625rem;
+}
+.team-member .turn-error, .team-member .turn-line .failed { color: var(--red); }
+.team-member .team-assignment { border-top: 1px solid var(--border); }
+.team-member .turn-line, .team-member .turn-line small {
+	display: flex; align-items: center; gap: .5rem; font-size: .8125rem;
+}
+.team-member .turn-line { justify-content: space-between; flex-wrap: wrap; row-gap: 0; }
+.team-member .turn-line small { min-height: max(48px, 3rem); }
+.team-member .turn-line svg { width: 1.0625rem; height: 1.0625rem; stroke-width: 1.7; }
+.team-member .turn-line .busy-icon { color: var(--green); }
+.team-member .turn-line .finished svg { color: var(--green); }
+.team-member .turn-line button {
+	font-size: inherit; font-weight: 600; padding-inline: 0; margin-inline-start: auto; gap: .3125rem;
+}
+.team-member .turn-line button svg { width: .9375rem; height: .9375rem; }
+.team-member .team-assignment .excerpt {
+	font-size: .9375rem; color: var(--foreground); white-space: pre-wrap;
+}
+.team-member > .review-disclosure {
+	width: 100%; font-size: .875rem; padding-inline: 0; text-align: start;
+}
+@container (min-width: 25rem) {
+	.team-member .team-assignment { margin-inline-start: 2.875rem; }
+}
+@container (width < 25rem) {
+	.team-member .team-assignment .excerpt { margin-inline-start: 1.5625rem; }
+}
+@container (max-width: 19rem) {
+	.team-member .member-row { gap: .5rem; }
+	.team-member .member-row > svg:last-child { width: 1.25rem; }
+}
+@container (max-width: 14rem) {
+	.team-list .team-member { padding-inline: .5rem; }
+	.team-member > .review-disclosure { gap: .375rem; }
+	.team-member > .review-disclosure svg:first-child { display: none; }
+	.team-member .review-icon { width: 1.625rem; height: 1.625rem; }
+	.team-member .member-row { gap: .25rem .375rem; }
+	.team-member .team-actions:has(.member-actions) .member-row { grid-template-columns: auto 1fr; }
+}

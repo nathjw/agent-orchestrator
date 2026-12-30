@@ -23,6 +23,35 @@ export function teamHost() {
 		if (window.finished) Object.assign(lead, { taskLifecycle: "completed", status: "idle" });
 		const agent = { ...lead, id: "field", displayName: "Survey assistant", taskParentId: lead.id, status: permitted ? "idle" : "needs_input" };
 		const worker = { ...agent, id: "reader", displayName: "Survey assistant II", status: "idle", interactionState: "workflow" };
+		if (window.finishedTurns) {
+			for (const row of [lead, agent, worker]) Object.assign(row, {
+				status: "idle", interactionState: "available", agentRevision: "c".repeat(64),
+				kind: row === lead ? "worker" : "task_agent",
+			});
+			agent.displayName = "Check trail";
+			worker.displayName = "Map crossings";
+			const requests = [agent, worker].map((member, i) => ({
+				callerSessionId: lead.id, targetSessionId: member.id, id: "work-" + i, phase: "finished",
+				operation: "spawn", outcome: "completed", resultExcerpt: i ? "Mapped" : "Clear",
+				turnId: "d742f269-77ff-487e-8db4-c2bdaf10010" + i,
+			}));
+			if (op === "listCoordinationWork") {
+				if (window.followUp) requests.unshift({ id: "follow-up", callerSessionId: lead.id,
+					targetSessionId: agent.id, operation: "send", phase: "running" });
+				return { requests };
+			}
+			if (op === "listReports") return { reports: [] };
+			const request = requests.find(r => r.targetSessionId === args.sessionId);
+			if (op === "getSessionConversation" && request) return {
+				sessionId: args.sessionId, conversationId: args.sessionId + "-chat", mode: "chat", controller: "ready",
+				turns: [{ id: request.turnId, state: "completed", requestedAt: "2026-10-14T10:00:00Z" }],
+				activities: [], latestSequence: 2, oldestSequence: 1, messages: [
+					{ id: "prompt", kind: "message", turnId: request.turnId, sequence: 1, role: "user",
+						text: "Check the northern trail.\nReport any obstructions." },
+					{ id: "response", kind: "message", turnId: request.turnId, sequence: 2, role: "assistant", text: request.resultExcerpt },
+				],
+			};
+		}
 		agent.artifactFiles = ["north/Map.html", "south/Map.html", "survey.md"].map(path =>
 			({ path, id: path, size: 1842, registered: true, sha256: "3".repeat(64) }));
 		const turn = { id: "survey-1", state: window.finished ? "completed" : "running", requestedAt: "2026-10-14T10:00:00Z" };
@@ -131,7 +160,7 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	await record("views");
 	if (!before) await page.evaluate(() => { window.failReports = true; });
 	await button("Team").tap();
-	await page.getByText(/survey · finished · completed/).waitFor();
+	await page.getByText(before ? /survey · finished · completed/ : "Response finished").waitFor();
 	if (!before) {
 		const error = page.getByText("Couldn’t load reports.");
 		await error.waitFor();
@@ -232,9 +261,105 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	await page.evaluate(() => { window.finished = false; });
 }
 
+async function finishedTurns({ page, button, back, before, capture, metrics }) {
+	await page.evaluate(() => window.finishedTurns = true);
+	await button(/Survey creek/).tap();
+	await button(/^Choose view/).tap();
+	await button("Team").tap();
+	const team = page.locator(".team-list");
+	await team.getByText("Mapped").waitFor();
+	const turn = button("View turn · Check trail");
+	for (const [width, height] of [[351, 758], [692, 716]]) {
+		await page.setViewportSize({ width, height });
+		await metrics(false);
+		await capture("assignments-" + (before ? "before-" : "") + width);
+		if (before) continue;
+		assert.equal(await team.getByText("Idle", { exact: true }).count(), 3);
+		assert.equal(await team.getByText("Response finished").count(), 2);
+		assert.doesNotMatch(await team.innerText(), /spawn|d742f269|completed/);
+		assert.deepEqual(await team.locator(".member-copy strong").allInnerTexts(), ["Codex", "Check trail", "Map crossings"]);
+		assert.ok(await team.locator("button").evaluateAll(list => list.every(b => b.offsetHeight >= 48 && b.offsetWidth >= 48)));
+		await turn.tap();
+		await page.getByText(/Check the northern trail/).waitFor();
+		await page.getByText("Clear", { exact: true }).waitFor();
+		await capture("turn-" + width);
+		await back();
+		await turn.waitFor();
+		assert.ok(await turn.evaluate(el => el === document.activeElement));
+	}
+	if (!before) {
+		await page.emulateMedia({ reducedMotion: "reduce" });
+		// The original latest assignment moves into history while its chat is open.
+		await page.setViewportSize({ width: 351, height: 325 });
+		await metrics(false);
+		await turn.evaluate(el => el.scrollIntoView({ block: "center" }));
+		const top = await turn.evaluate(el => el.getBoundingClientRect().top);
+		await turn.press("Enter");
+		await page.getByText(/Check the northern trail/).waitFor();
+		await page.evaluate(() => window.followUp = true);
+		await back();
+		await team.getByText("In progress").waitFor();
+		const dots = team.locator(".chat-lattice-dot");
+		assert.equal(await dots.count(), 16);
+		assert.ok(await dots.evaluateAll(nodes => nodes.every(dot => getComputedStyle(dot).animationName === "none")));
+		assert.equal(await turn.count(), 0);
+		const history = button("Earlier assignments · 1 · Check trail");
+		const earlier = button("View turn · Check trail · Earlier assignment 1");
+		assert.equal(await history.getAttribute("aria-expanded"), "true");
+		await earlier.waitFor();
+		assert.ok(await earlier.evaluate(el => el === document.activeElement));
+		assert.ok(Math.abs(await earlier.evaluate(el => el.getBoundingClientRect().top) - top) <= 1);
+		await history.press("Enter");
+		assert.equal(await earlier.count(), 0);
+		assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.view).entries
+			.some(([key]) => key.endsWith('"assignments"]'))), false);
+		await history.press("Enter");
+		await earlier.press("Enter");
+		await page.getByText(/Check the northern trail/).waitFor();
+		await back();
+		await earlier.waitFor();
+		assert.equal(await history.getAttribute("aria-expanded"), "true");
+		assert.ok(await earlier.evaluate(el => el === document.activeElement));
+		await history.press("Enter");
+		assert.equal(await history.getAttribute("aria-expanded"), "false");
+		// Picking another project unmounts Team but keeps its navigation history.
+		await page.setViewportSize({ width: 351, height: 758 });
+		for (const project of [/^Project 1\b/, /^River Atlas/]) {
+			await drawer(button);
+			await button(/Switch project or host/).tap();
+			await button(project).tap();
+		}
+		await team.getByText("In progress").waitFor();
+		assert.equal(await history.getAttribute("aria-expanded"), "false");
+		assert.equal(await earlier.count(), 0);
+		await page.emulateMedia({ reducedMotion: "no-preference" });
+		await page.setViewportSize({ width: 292, height: 540 });
+		await page.evaluate(() => {
+			document.documentElement.dataset.theme = "light";
+			window.aoWindow = { scale: 1.5, ime: false };
+			window.dispatchEvent(new Event("ao-window"));
+		});
+		const menu = button("Actions for Map crossings");
+		await menu.press("Enter");
+		await page.getByRole("dialog").getByText("Open conversation").waitFor();
+		await back();
+		assert.ok(await menu.evaluate(el => el === document.activeElement));
+		assert.ok(await team.evaluate(el => el.scrollWidth <= el.clientWidth));
+		await page.setViewportSize({ width: 692, height: 716 });
+		await metrics(false, { vertical: true, start: 300, end: 324 });
+		assert.ok(await team.evaluate(el => el.getBoundingClientRect().left >= 324 && el.scrollWidth <= el.clientWidth));
+		await metrics(false);
+		await page.evaluate(() => document.documentElement.dataset.theme = "dark");
+	}
+	await back();
+	await back();
+	await page.evaluate(() => window.finishedTurns = false);
+}
+
 export async function checkTeam(context) {
 	const { page, button, before, capture, back, cover, unfold } = context;
 	await button(/River Atlas/).click();
+	await finishedTurns(context);
 	await taskViews(context);
 	if (before) return;
 	await cover();
@@ -311,10 +436,20 @@ export async function checkTeam(context) {
 	await capture("team-compact");
 	await unfold();
 	await capture("team-expanded");
-	await button(/Assigned turn/).click();
+	await page.setViewportSize({ width: 351, height: 435 });
+	const view = button("View turn · Survey assistant II");
+	await view.scrollIntoViewIfNeeded();
+	const top = await view.evaluate(el => el.getBoundingClientRect().top);
+	await view.click();
 	await page.getByText(/Workflow assignment · History only/).waitFor();
 	await page.getByText("I found the old survey markers.").waitFor();
 	assert.equal(await message.count(), 0);
+	await back();
+	await view.waitFor();
+	assert.ok(await view.evaluate(el => el === document.activeElement));
+	assert.ok(await page.locator(".team-member details").evaluate(d => d.open));
+	assert.ok(Math.abs(await view.evaluate(el => el.getBoundingClientRect().top) - top) <= 1);
+	await unfold();
 	await back();
 	assert.equal(await message.inputValue(), "Keep this lead draft");
 	await checkLead();

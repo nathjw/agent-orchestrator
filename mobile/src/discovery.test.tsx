@@ -1834,21 +1834,104 @@ it("rechecks the task revision, prevents offline holds and keeps incompatible ho
 	expect(calls.filter(c => c.op === "applyTaskCommand")).toHaveLength(1);
 });
 
+it("keeps member identity, availability and assignment history separate on Team", async () => {
+	const { client, respond, calls } = paired();
+	const first = { ...task, id: "private-one", taskParentId: task.id, displayName: "Route map" };
+	const second = { ...first, id: "private-two", displayName: "Trail access" };
+	const terminal = { ...first, id: "private-three", mode: "tui" as const, displayName: "Codex" };
+	const uuid = "21c13bee-777a-41e4-b935-c5bcd76fa369";
+	const unnamed = { ...first, id: "private-four", terminalTitle: uuid, displayName: "private-four" };
+	const open = vi.fn(), replace = vi.fn();
+	const nav = { open, replace } as unknown as Navigation;
+	const { container } = render(<Workspace handle="Home" port={{ postMessage: vi.fn(), onmessage: null }}>
+		<Team handle="Home" lead={task} agents={[first, second, terminal, unnamed]} client={client} nav={nav} />
+	</Workspace>);
+	const request = { callerSessionId: task.id, targetSessionId: second.id, operation: "spawn", phase: "finished",
+		outcome: "completed", turnId: uuid };
+	// A host excerpt stops after 1,600 code points, even in the middle of a reply.
+	const reply = "Older notes  \n\n```ts\nconst path = 'track';\n```\n\n" + "🌲 along the track ".repeat(100);
+	const text = Array.from(reply).slice(0, 1600).join("") + "…";
+	await respond("listCoordinationWork", { requests: [
+		{ ...request, id: "latest", resultExcerpt: "Clear" },
+		{ ...request, id: "old", turnId: "old-turn", resultExcerpt: text },
+		{ ...request, id: "other", targetSessionId: first.id, turnId: "map-turn", resultExcerpt: "Mapped",
+			artifacts: [{ href: "ao://sessions/same/private-one/artifacts/map.md" }, { href: "javascript:bad" }] },
+		{ ...request, id: "term", targetSessionId: terminal.id },
+		{ ...request, id: "missing", targetSessionId: unnamed.id, turnId: undefined },
+		{ ...request, id: "unrelated", callerSessionId: "other", resultExcerpt: "Unrelated" },
+	] });
+	await respond("listReports", { reports: [] });
+	expect(calls.map(c => c.op)).toEqual(["listCoordinationWork", "listReports"]);
+	expect(container.textContent).not.toMatch(/private-|21c13bee|spawn|completed|Older notes|Unrelated|javascript/);
+	expect(Array.from(container.querySelectorAll(".member-copy strong"), node => node.textContent))
+		.toEqual(["Codex", "Route map", "Trail access", "Task agent 3", "Task agent 4"]);
+	expect(screen.getAllByText("Idle")).toHaveLength(5);
+	expect(screen.getAllByText("Response finished")).toHaveLength(4);
+	expect(screen.getByText("Clear").closest("pre,code,textarea")).toBeNull();
+	expect(button(/map.md/)).toBeVisible();
+	expect(screen.getAllByRole("button", { name: /^View turn/ })).toHaveLength(2);
+	fireEvent.click(button(/Task agent 3 · Codex · Idle · Open details/));
+	expect(replace).toHaveBeenCalledWith(taskRoute(task, { tab: "Details" }, terminal));
+	const latest = button("View turn · Trail access");
+	fireEvent.click(latest);
+	expect(open).toHaveBeenCalledWith(taskRoute(task, { turnId: uuid }, second), latest);
+	fireEvent.click(button("Earlier assignments · 1 · Trail access"));
+	const old = button("View turn · Trail access · Earlier assignment 1");
+	fireEvent.click(old);
+	expect(open).toHaveBeenCalledWith(taskRoute(task, { turnId: "old-turn" }, second), old);
+	expect(screen.queryByRole("button", { name: "Read full response" })).toBeNull();
+	fireEvent.click(button("Show excerpt"));
+	expect(screen.getByText("Use View turn for the full response.")).toBeVisible();
+	expect(container.querySelector("pre code")?.textContent).toBe("const path = 'track';");
+	fireEvent.click(screen.getByText(/Excerpt text · select to copy/));
+	expect(container.querySelector(".original-text")?.textContent).toBe(text);
+});
+
+it("shows real assignment states, reasons and only the available chat links", async () => {
+	const { client, respond } = paired();
+	const agent = { ...task, id: "member", taskParentId: task.id };
+	const { container } = render(<Workspace handle="Home" port={{ postMessage: vi.fn(), onmessage: null }}>
+		<Team handle="Home" lead={task} agents={[agent]} client={client} nav={{} as Navigation} />
+	</Workspace>);
+	await respond("listCoordinationWork", { requests: [
+		{ phase: "pending", blockedReason: "Needs a decision", errorMessage: "Missing\n  approval" },
+		{ phase: "pending" }, { phase: "dispatching" }, { phase: "running" },
+		{ outcome: "failed" }, { outcome: "interrupted" }, { outcome: "cancelled" },
+		{ outcome: "delivery_unknown" }, { phase: "unrecognised" }, { outcome: "completed", turnId: "terminal", targetMode: "tui" },
+	].map((fields, i) => ({ callerSessionId: task.id, targetSessionId: agent.id, phase: "finished", id: String(i), ...fields })) });
+	await respond("listReports", { reports: [] });
+	expect(screen.getByText("Blocked")).toBeVisible();
+	expect(screen.getByText("Needs a decision")).toBeVisible();
+	expect(container.querySelector(".turn-error")?.textContent).toBe("Missing\n  approval");
+	fireEvent.click(button(/Earlier assignments/));
+	expect(Array.from(container.querySelectorAll(".turn-line small"), el => el.textContent)).toEqual([
+		"Blocked", "Queued", "Starting", "In progress", "Response failed", "Response interrupted",
+		"Response cancelled", "Response status unknown", "Response status unknown", "Response finished",
+	]);
+	expect(container.querySelectorAll(".turn-line .chat-lattice-dot")).toHaveLength(32);
+	expect(screen.queryByRole("button", { name: /View turn/ })).toBeNull();
+});
+
 it("removes answered request links when the roster becomes idle before the conversation refresh", async () => {
 	vi.useFakeTimers();
 	const { client, respond, calls } = paired();
 	const agent: Session = { ...task, id: "member", taskParentId: task.id, status: "needs_input" };
 	const port = { postMessage: vi.fn(), onmessage: null };
+	const replace = vi.fn();
 	const view = (row: Session) => <Workspace handle={client.scope.handle} port={port}>
-		<Team handle={client.scope.handle} lead={task} agents={[row]} client={client} nav={{} as Navigation} />
+		<Team handle={client.scope.handle} lead={task} agents={[row]} client={client} nav={{ replace } as unknown as Navigation} />
 	</Workspace>;
 	const app = render(view(agent));
 	const pending = { mode: "chat", sessionId: agent.id, conversationId: "chat", messages: [], turns: [],
-		activities: [{ id: "q", kind: "activity", activityKind: "user_input", status: "pending", summary: "Pick a route" }] };
+		activities: [{ id: "q", kind: "activity", activityKind: "user_input", status: "pending", summary: "Pick a route" },
+			{ id: "permission", kind: "activity", activityKind: "approval", status: "pending", summary: "Check a map" }] };
 	await respond("getSessionConversation", pending);
 	await respond("listCoordinationWork", { requests: [] });
 	await respond("listReports", { reports: [] });
-	expect(button(/Answer question/)).toBeVisible();
+	fireEvent.click(button(/Answer question/));
+	expect(replace).toHaveBeenLastCalledWith(taskRoute(task, { messageId: "q", conversationId: "chat" }, agent));
+	fireEvent.click(button(/Review permission/));
+	expect(replace).toHaveBeenLastCalledWith(taskRoute(task, { messageId: "permission", conversationId: "chat" }, agent));
 	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
 	const reads = calls.filter(c => c.op === "getSessionConversation");
 	expect(reads).toHaveLength(2);
