@@ -43,9 +43,9 @@ function FullText({ scope, text, client, sections, kind }: { kind: string; scope
 	</>;
 }
 
-export function EvidenceText({ lead, client, pin, kind, text, description, sections, original }: {
-	sections?: ResponsePin; original?: boolean;
-	lead: Session; client?: PairedClient; pin: string; kind: "review" | "response"; text: string; description: string;
+export function EvidenceText({ lead, client, pin, kind, text, description, sections, hasTurn }: {
+	sections?: ResponsePin; hasTurn?: boolean;
+	lead: Session; client?: PairedClient; pin: string; kind: "review" | "response" | "excerpt"; text: string; description: string;
 }) {
 	const scope = { project: lead.projectId ?? "", instance: instance(lead), form: "evidence-text", version: pin };
 	const [expanded, expand] = useView(scope, kind, false);
@@ -58,13 +58,13 @@ export function EvidenceText({ lead, client, pin, kind, text, description, secti
 	useLayoutEffect(() => {
 		const el = excerpt.current;
 		if (expanded || more || !el) return;
-		const measure = () => clip(el.scrollHeight > el.clientHeight || !!original && el.textContent !== text);
+		const measure = () => clip(el.scrollHeight > el.clientHeight || kind === "excerpt" && el.textContent !== text);
 		measure();
 		if (typeof ResizeObserver === "undefined") return;
 		const observer = new ResizeObserver(measure);
 		observer.observe(el);
 		return () => observer.disconnect();
-	}, [expanded, more, text, original]);
+	}, [expanded, more, text, kind]);
 	if (!sections && !text.trim()) return null;
 	// A fold can make an excerpt fit. Keep the active control until focus leaves it.
 	const toggle = expanded || more || clipped || focused;
@@ -73,11 +73,12 @@ export function EvidenceText({ lead, client, pin, kind, text, description, secti
 		{toggle && <button className="inline-action read-evidence" aria-expanded={expanded} aria-controls={expanded ? id : undefined}
 			aria-description={description} data-anchor={"read/" + pin} data-destination={pin}
 			onFocus={() => focus(true)} onBlur={() => focus(false)} onClick={() => expand(expanded ? undefined : true)}>
-			{expanded ? "Collapse " : "Read full "}{kind}<ChevronDown />
+			{expanded ? "Collapse " : kind === "excerpt" ? "Show " : "Read full "}{kind}<ChevronDown />
 		</button>}
 		{expanded && <div id={id} key={pin} data-anchor={sections || text.length > 16384 ? undefined : "body/" + pin}>
+			{hasTurn && <small>Use View turn for the full response.</small>}
 			<FullText {...{ scope, text, client, sections, kind }} />
-			{original && <details><summary>Original text · select to copy</summary>
+			{kind === "excerpt" && <details><summary>Excerpt text · select to copy</summary>
 				<div className="original-text">{text}</div></details>}
 		</div>}
 	</div>;

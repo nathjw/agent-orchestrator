@@ -280,6 +280,41 @@ it("saves the reopened item's anchor in the selection checkpoint before the pane
 	expect(new Map(JSON.parse(saved()!).entries).has(anchor("lake"))).toBe(false);
 });
 
+it("reclaims Team positions and open disclosures across many tasks and a reload", () => {
+	vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
+	let saved = "";
+	const port: NativePort = { onmessage: null, postMessage: raw => { saved = JSON.parse(raw).workspace; } };
+	function TeamVisit({ index }: { index: number }) {
+		const scope = { project: "atlas", form: "Team", instance: "lead-" + index };
+		const agent = "member-" + index;
+		const [, assignments] = useView({ ...scope, agent }, "assignments", false);
+		const [, reports] = useView({ ...scope, agent }, "reports", false);
+		const [, rounds] = useView<string[]>(scope, "earlier", []);
+		const pin = JSON.stringify(["assignment", agent, "work-" + index, "turn-" + index]);
+		return <ReadingPane label="Team" scope={{ ...scope, agent: scope.instance }}>
+			<button data-anchor={pin} data-destination={pin} onClick={() => {
+				assignments(true);
+				reports(true);
+				rounds(["https://example.org/atlas/pull/" + index]);
+			}}>View turn</button>
+		</ReadingPane>;
+	}
+	const view = (index: number) => <Workspace port={port} handle={lab.handle} initial={saved}>
+		<TeamVisit index={index} />
+	</Workspace>;
+	for (const start of [0, 250]) {
+		const app = render(view(start));
+		for (let i = start; i < start + 250; i++) {
+			app.rerender(view(i));
+			fireEvent.click(app.container.querySelector("button")!);
+		}
+		expect(saved.length).toBeLessThan(workspaceLimit / 2);
+		expect(saved).toContain("turn-" + (start + 249));
+		expect(saved).not.toContain("lead-0");
+		app.unmount();
+	}
+});
+
 it("bounds Details checkpoints when focusing Technical details across many agents without scrolling", () => {
 	let saved = "";
 	const port: NativePort = { onmessage: null, postMessage: raw => { saved = JSON.parse(raw).workspace; } };

@@ -289,16 +289,31 @@ async function finishedTurns({ page, button, back, before, capture, metrics }) {
 	}
 	if (!before) {
 		await page.emulateMedia({ reducedMotion: "reduce" });
+		// The original latest assignment moves into history while its chat is open.
+		await page.setViewportSize({ width: 351, height: 325 });
+		await metrics(false);
+		await turn.evaluate(el => el.scrollIntoView({ block: "center" }));
+		const top = await turn.evaluate(el => el.getBoundingClientRect().top);
+		await turn.press("Enter");
+		await page.getByText(/Check the northern trail/).waitFor();
 		await page.evaluate(() => window.followUp = true);
-		await pull(page, "details");
+		await back();
 		await team.getByText("In progress").waitFor();
 		const dots = team.locator(".chat-lattice-dot");
 		assert.equal(await dots.count(), 16);
 		assert.ok(await dots.evaluateAll(nodes => nodes.every(dot => getComputedStyle(dot).animationName === "none")));
 		assert.equal(await turn.count(), 0);
 		const history = button("Earlier assignments · 1 · Check trail");
-		await history.press("Enter");
 		const earlier = button("View turn · Check trail · Earlier assignment 1");
+		assert.equal(await history.getAttribute("aria-expanded"), "true");
+		await earlier.waitFor();
+		assert.ok(await earlier.evaluate(el => el === document.activeElement));
+		assert.ok(Math.abs(await earlier.evaluate(el => el.getBoundingClientRect().top) - top) <= 1);
+		await history.press("Enter");
+		assert.equal(await earlier.count(), 0);
+		assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.view).entries
+			.some(([key]) => key.endsWith('"assignments"]'))), false);
+		await history.press("Enter");
 		await earlier.press("Enter");
 		await page.getByText(/Check the northern trail/).waitFor();
 		await back();

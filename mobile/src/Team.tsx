@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { ActionRow } from "./ActionRow";
 import { BusyIcon } from "./BusyIcon";
 import { EvidenceText } from "./EvidenceText";
@@ -70,6 +71,10 @@ interface MemberProps extends Props {
 	reports: Report[];
 }
 
+function assignmentPin(row: Session, work: Assignment) {
+	return JSON.stringify(["assignment", instance(row), work.id, work.turnId]);
+}
+
 function Member({ stale, handle, preview, lead, row, name, client, nav, work, reports }: MemberProps) {
 	const owner = { project: row.projectId, sessionId: row.id };
 	const chat = row.mode === "chat";
@@ -82,9 +87,19 @@ function Member({ stale, handle, preview, lead, row, name, client, nav, work, re
 	const scope = { project: lead.projectId ?? "", instance: instance(lead), agent: instance(row), form: "Team" };
 	const [earlier, toggle] = useView(scope, "assignments", false);
 	const [showReports, toggleReports] = useView(scope, "reports", false);
+	// A follow-up can move the opener into history while Chat is on screen.
+	// Consume the return target once so a later collapse stays closed.
+	const restore = useRef(nav.route?.sourceAnchor);
+	useLayoutEffect(() => {
+		if (!restore.current || !work.length) return;
+		const index = work.findIndex(w => assignmentPin(row, w) === restore.current);
+		restore.current = undefined;
+		if (index > 0 && !earlier) toggle(true);
+	}, [row, work, earlier, toggle]);
+
 	function assignment(w: Assignment, index: number) {
 		const { Icon, tone, label } = responseStatus(w);
-		const pin = JSON.stringify(["assignment", instance(row), w.id, w.turnId]);
+		const pin = assignmentPin(row, w);
 		const description = name + (index ? " · Earlier assignment " + index : "");
 		const turnId = chat && (!w.targetMode || w.targetMode === "chat") && w.turnId?.trim() ? w.turnId : undefined;
 		return <div className="team-assignment" key={pin}>
@@ -98,7 +113,7 @@ function Member({ stale, handle, preview, lead, row, name, client, nav, work, re
 			</div>
 			{w.blockedReason && <p className="turn-blocked">{w.blockedReason}</p>}
 			{w.errorMessage && w.errorMessage !== w.blockedReason && <p className="turn-error">{w.errorMessage}</p>}
-			{w.resultExcerpt && <EvidenceText lead={lead} client={client} kind="response" original
+			{w.resultExcerpt && <EvidenceText lead={lead} client={client} kind="excerpt" hasTurn={!!turnId}
 				pin={pin} description={description} text={w.resultExcerpt} />}
 			<ArtifactLinks text={w.resultExcerpt} handle={handle} open={preview}
 				reports={w.artifacts?.map(a => ({ ...owner, reference: a.href }))} />
@@ -123,7 +138,7 @@ function Member({ stale, handle, preview, lead, row, name, client, nav, work, re
 			<PendingRequests client={client} row={row} name={name} open={open} />}
 		{work[0] && assignment(work[0], 0)}
 		{work.length > 1 && <button className="ghost review-disclosure" aria-expanded={earlier}
-			aria-label={"Earlier assignments · " + (work.length - 1) + " · " + name} onClick={() => toggle(!earlier)}>
+			aria-label={"Earlier assignments · " + (work.length - 1) + " · " + name} onClick={() => toggle(earlier ? undefined : true)}>
 			<History />Earlier assignments<small>{work.length - 1}</small><ChevronIcon direction={earlier ? "down" : "right"} />
 		</button>}
 		{earlier && work.slice(1).map((w, i) => assignment(w, i + 1))}
@@ -190,7 +205,10 @@ export function Team({ agents, reviews, ...props }: Props & { agents: Session[];
 				<h3>Reviewers · PR {latest.members[0].pr}</h3>
 				{visible.map(r => <div className="review-panel" key={r.primary.id}>{r.members.map(row)}</div>)}
 				{!!past.length && <button className="ghost review-disclosure" aria-expanded={open}
-					onClick={() => toggle(open ? earlier.filter(v => v !== url) : [...earlier, url])}>
+					onClick={() => {
+						const next = open ? earlier.filter(v => v !== url) : [...earlier, url];
+						toggle(next.length ? next : undefined);
+					}}>
 					<History />Earlier rounds<small>{past.length}</small><ChevronIcon direction={open ? "down" : "right"} />
 				</button>}
 				{open && past.map(round => <div className="review-panel" key={round.primary.id}>{round.members.map(row)}</div>)}

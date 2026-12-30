@@ -1848,7 +1848,9 @@ it("keeps member identity, availability and assignment history separate on Team"
 	</Workspace>);
 	const request = { callerSessionId: task.id, targetSessionId: second.id, operation: "spawn", phase: "finished",
 		outcome: "completed", turnId: uuid };
-	const text = "Older notes  " + "along the track ".repeat(42) + "\n\n```ts\nconst path = 'track';\n```";
+	// A host excerpt stops after 1,600 code points, even in the middle of a reply.
+	const reply = "Older notes  \n\n```ts\nconst path = 'track';\n```\n\n" + "🌲 along the track ".repeat(100);
+	const text = Array.from(reply).slice(0, 1600).join("") + "…";
 	await respond("listCoordinationWork", { requests: [
 		{ ...request, id: "latest", resultExcerpt: "Clear" },
 		{ ...request, id: "old", turnId: "old-turn", resultExcerpt: text },
@@ -1877,9 +1879,11 @@ it("keeps member identity, availability and assignment history separate on Team"
 	const old = button("View turn · Trail access · Earlier assignment 1");
 	fireEvent.click(old);
 	expect(open).toHaveBeenCalledWith(taskRoute(task, { turnId: "old-turn" }, second), old);
-	fireEvent.click(button("Read full response"));
+	expect(screen.queryByRole("button", { name: "Read full response" })).toBeNull();
+	fireEvent.click(button("Show excerpt"));
+	expect(screen.getByText("Use View turn for the full response.")).toBeVisible();
 	expect(container.querySelector("pre code")?.textContent).toBe("const path = 'track';");
-	fireEvent.click(screen.getByText(/Original text/));
+	fireEvent.click(screen.getByText(/Excerpt text · select to copy/));
 	expect(container.querySelector(".original-text")?.textContent).toBe(text);
 });
 
