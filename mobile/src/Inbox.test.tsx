@@ -227,6 +227,25 @@ it("keeps manual PR feedback in Needs you and routine jobs in Activity across dr
 	home.client.close();
 });
 
+it("names the target of each same-task merge when the subject mentions both PRs", async () => {
+	const entries = [470, 471].map((number): Entry => {
+		const prUrl = "https://example.invalid/pull/" + number;
+		return { project: "same", task: "lead", agent: "lead", created: time, agentCreated: time,
+			title: "Update PR #470 and #471", kind: "merge", ref: prUrl, prUrl, number };
+	});
+	const home = fixture("Home", entries);
+	render(home.view());
+	menu(/^Inbox/);
+	const rows = await screen.findAllByRole("button", { name: /Manual merge/ });
+	expect(rows).toHaveLength(2);
+	for (const [i, { number, prUrl }] of entries.entries()) {
+		expect(rows[i]).toHaveAccessibleName(new RegExp("Manual merge · PR #" + number));
+		expect(rows[i].querySelector("small")).toHaveTextContent("Manual merge · PR #" + number);
+		expect(JSON.parse(rows[i].dataset.destination!)).toMatchObject({ tab: "Changes", pr: { number, url: prUrl } });
+	}
+	home.client.close();
+});
+
 it("opens Tasks even when the first attention request fails", async () => {
 	const home = fixture("Home", [gate]);
 	home.attention.status = 503;
@@ -486,4 +505,91 @@ it.each([
 	await act(async () => pull("Inbox"));
 	expect(!!screen.queryByText("All caught up")).toBe(!pending);
 	home.client.close();
+});
+
+it("keeps identical events, distinguishing owners, agents and exact PR numbers outside the clamped subject", async () => {
+	const title = "Check all the crossings on the northern extension of the ridge track ".repeat(3).trim();
+	const event: Entry = { ...notice, kind: "idle", title: "hi", task: "standalone-6", agent: "standalone-6", created: time, agentCreated: time };
+	const activity: Entry[] = [event, { ...event, ref: "second", agent: "standalone-5", task: "standalone-5" },
+		{ ...event, ref: "repeat" }, { ...event, ref: "own", title: "standalone-6", kind: "automation" },
+		{ ...event, ref: "peer", title, agent: "field" }, { ...event, ref: "child", title, agent: "survey" },
+		{ ...event, ref: "a", title: "Review PR #470.", number: 47, kind: "review_changes_requested" },
+		{ ...event, ref: "b", title: "Review PR #470.", number: 470, kind: "ci_pending" }];
+	const home = fixture("Home", [], "", activity);
+	render(home.view());
+	menu(/^Inbox/);
+	header(/^Choose view/);
+	fireEvent.click(await screen.findByRole("button", { name: "Activity · 8 unread" }));
+	const rows = Array.from(document.querySelectorAll(".inbox-row"));
+	expect(rows.map(row => row.querySelector("strong")?.textContent)).toEqual(activity.map(e => e.title));
+	expect(new Set(rows.map(row => row.getAttribute("data-anchor"))).size).toBe(activity.length);
+	for (const i of [0, 1, 2, 4, 5]) {
+		expect(rows[i].querySelector("small")).toHaveTextContent(activity[i].agent!);
+		expect(rows[i].querySelector(".row-id")?.textContent ?? "").not.toContain(activity[i].agent!);
+		expect(rows[i]).toHaveAccessibleName(expect.stringContaining(activity[i].title));
+		expect(rows[i]).toHaveAccessibleName(expect.stringContaining(activity[i].agent!));
+	}
+	expect(rows[3].querySelector("small")).not.toHaveTextContent("standalone-6");
+	expect(rows[6].querySelector("small")).toHaveTextContent("Review changes requested · PR #47");
+	expect(rows[7].querySelector("small")).not.toHaveTextContent("#470");
+	expect(rows[7]).toHaveAccessibleName(/Checks running.*Unread/);
+	home.client.close();
+});
+
+it("groups consecutive days without sorting and relabels at local midnight and on resume", async () => {
+	const local = (day: number) => new Date(2026, 0, day, 23, 59, 59);
+	const activity = [2, 2, 1, 2, 0].map((day, i) => ({ ...notice, ref: String(i), updated: local(day).toISOString() }));
+	const home = fixture("Home", [], "", activity);
+	const app = render(home.view());
+	menu(/^Inbox/);
+	header(/^Choose view/);
+	const open = await screen.findByRole("button", { name: "Activity · 5 unread" });
+	const days = () => Array.from(document.querySelectorAll(".inbox-day"), el => el.textContent);
+	vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+	try {
+		vi.setSystemTime(local(2));
+		fireEvent.click(open);
+		expect(days()).toEqual(["Today", "Yesterday", "Today", expect.stringContaining("2025")]);
+		const stamp = document.querySelector(".inbox-row time");
+		expect(stamp).toHaveAttribute("datetime", activity[0].updated);
+		expect(stamp).toHaveAccessibleName(/2026.*:59:59.*GMT/);
+		act(() => vi.advanceTimersByTime(1000));
+		expect(days()).toEqual(["Yesterday", expect.not.stringContaining("2026"), "Yesterday", expect.stringContaining("2025")]);
+		vi.setSystemTime(local(2));
+		fireEvent(document, new Event("visibilitychange"));
+		expect(days()[0]).toBe("Today");
+	} finally {
+		app.unmount();
+		home.client.close();
+		vi.useRealTimers();
+	}
+});
+
+it("marks history only without navigation, persisting through refresh and recreation until the version changes", async () => {
+	const activity = [{ ...notice }];
+	const first = fixture("Home", [], "", activity);
+	const app = render(first.view());
+	menu(/^Inbox/);
+	header(/^Choose view/);
+	fireEvent.click(await screen.findByRole("button", { name: "Activity · 1 unread" }));
+	const history = button(/History only.*Unread/);
+	expect(history).not.toHaveAttribute("data-destination");
+	fireEvent.click(history);
+	expect(history).toHaveAccessibleName(/History only/);
+	expect(history.querySelector(".unread, svg:last-child")).toBeNull();
+	expect(button(/^Choose view/)).toHaveTextContent("Activity · 0 unread");
+	activity[0].title = "Earlier launch";
+	pull("Inbox");
+	expect(await screen.findByText("Earlier launch")).toBeVisible();
+	expect(history).not.toHaveAccessibleName(/Unread/);
+	app.unmount();
+	const next = fixture("Home", [], first.saved(), activity);
+	render(next.view(false));
+	await screen.findByText("Earlier launch");
+	expect(button(/History only/)).not.toHaveAccessibleName(/Unread/);
+	activity[0].updated = "2026-01-01T00:00:01Z";
+	pull("Inbox");
+	expect(await screen.findByRole("button", { name: /History only.*Unread/ })).toBeVisible();
+	first.client.close();
+	next.client.close();
 });

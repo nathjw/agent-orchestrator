@@ -65,18 +65,18 @@
 }
 .queue-notice svg { color: var(--green); width: 1.125rem; height: 1.125rem; }
 .short .queue-notice { margin-block: .25rem; padding-block: .25rem; }
-:is(.queue-list .queue-row, .session-row) {
+:is(.queue-list .queue-row, .session-row, .inbox-row) {
 	background: var(--card); border: 1px solid transparent; border-radius: 12px;
 	gap: .5rem; padding: calc(.75 * var(--pad)) .625rem;
 }
 /* Adjacent buttons form a card. A heading or a different row type starts a new one. */
-.queue-list .queue-row:has(+ .queue-row), .session-row:has(+ .session-row) {
+.queue-list .queue-row:has(+ .queue-row), .session-row:has(+ .session-row), .inbox-row:has(+ .inbox-row) {
 	border-bottom-left-radius: 0; border-bottom-right-radius: 0;
 }
-.queue-list .queue-row + .queue-row, .session-row + .session-row {
+.queue-list .queue-row + .queue-row, .session-row + .session-row, .inbox-row + .inbox-row {
 	border-top-left-radius: 0; border-top-right-radius: 0; border-top-color: var(--border);
 }
-:is(.queue-list .queue-row, .session-row)[aria-pressed="true"] { border-color: var(--blue); background: var(--selected); }
+:is(.queue-list .queue-row, .session-row, .inbox-row)[aria-pressed="true"] { border-color: var(--blue); background: var(--selected); }
 .queue-row .task-status { flex: none; max-width: 32%; font-weight: 400; text-align: right; }
 .queue-copy { flex: 1; }
 .queue-copy strong { font-weight: 600; line-height: 1.375rem; }

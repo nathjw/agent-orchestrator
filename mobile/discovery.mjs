@@ -51,7 +51,7 @@ const commands = process.argv.includes("--commands");
 const times = process.argv.includes("--times");
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true,
-	...((times || commands || process.argv.includes("--activity")) && { locale: "en-AU" }),
+	...((times || commands || process.argv.includes("--activity") || process.argv.includes("--inbox")) && { locale: "en-AU" }),
 	...(["--details", "--reviewers", "--feedback", "--large-chat", "--readable"].some(flag => process.argv.includes(flag)) &&
 		{ locale: "en-AU", timezoneId: "Australia/Brisbane" }) });
 try {
