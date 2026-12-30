@@ -188,11 +188,12 @@ func (h *launchHost) deliverOpening(t *testing.T, id domain.SessionID) {
 	require.Empty(t, h.provider.sends)
 	conv, err := h.store.ConversationForSession(t.Context(), id)
 	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(t.Context())
+	// The provider ID is visible before dispatch finishes marking the controller
+	// busy. Keep the workflow alive through follow-up sends, which serialize
+	// with dispatch, and join it when the test context is cancelled.
+	ctx := t.Context()
 	done := h.workflow.Start(ctx, discardLogger())
-	defer func() { cancel(); <-done }()
-	// SendTurn records the text before returning its provider ID. Keep the
-	// workflow alive until that acknowledgement is saved for the follow-up.
+	t.Cleanup(func() { <-done })
 	require.Eventually(t, func() bool {
 		if len(h.provider.sends) == 0 {
 			return false
@@ -331,7 +332,11 @@ func TestAndroidStandaloneLaunch(t *testing.T) {
 		require.Equal(t, string(row.ID), string(thread.SessionID))
 		require.Len(t, thread.Messages, 1)
 		require.Contains(t, thread.Messages[0].Text, "Compare")
-		host.check(t, path+"/messages", `{"text":"Next question","clientMessageId":"follow-up"}`, 202)
+		response := host.check(t, path+"/messages", `{"text":"Next question","clientMessageId":"follow-up"}`, 202)
+		var queued controllers.SendConversationMessageResponse
+		require.NoError(t, json.Unmarshal([]byte(response), &queued))
+		require.Equal(t, domain.TurnStateQueued, queued.State)
+		require.Empty(t, host.provider.sends)
 		followUp, err := host.store.LoadConversationSnapshot(ctx, conv.ID)
 		require.NoError(t, err)
 		require.Len(t, followUp.Messages, 2)
