@@ -178,6 +178,9 @@ func (c *WorkQueueController) attachment(w http.ResponseWriter, r *http.Request)
 	}
 	review := WorkQueueAttachmentQuery{CreatedAt: created, Revision: revision, AttachmentID: q.Get("attachmentId")}
 	file, err := c.Svc.ReadAttachment(r.Context(), queueProject(r), chi.URLParam(r, "itemId"), workqueuesvc.AttachmentReview(review))
+	if file.Stream != nil {
+		defer file.Stream.Close()
+	}
 	if r.Context().Err() == context.Canceled {
 		return
 	}
@@ -194,8 +197,13 @@ func writeAttachment(w http.ResponseWriter, r *http.Request, file workqueuesvc.A
 	h.Set("Content-Disposition", "attachment")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Length", strconv.Itoa(len(file.Content)))
 	h.Set("ETag", strconv.Quote(file.Fingerprint))
+	if file.Stream != nil {
+		h.Set("Content-Length", strconv.FormatInt(file.Stream.Size, 10))
+		_ = file.Stream.Write(r.Context(), w)
+		return
+	}
+	h.Set("Content-Length", strconv.Itoa(len(file.Content)))
 	for len(file.Content) > 0 && r.Context().Err() == nil {
 		n := min(len(file.Content), 64*1024)
 		if _, err := w.Write(file.Content[:n]); err != nil {

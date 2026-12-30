@@ -135,10 +135,11 @@ type AttachmentReview struct {
 
 type AttachmentSnapshot struct {
 	Content     []byte
+	Stream      *attachmentstore.Preview
 	Fingerprint string
 }
 
-const maxAttachmentPreviewBytes = attachmentstore.MaxPreviewBytes
+const maxAttachmentPreviewBytes = 16 << 20
 
 var savedAttachmentID = regexp.MustCompile(`^attachment-[0-9a-f]{64}\.[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$`)
 
@@ -180,8 +181,8 @@ func (s *Service) ReadAttachment(ctx context.Context, project domain.ProjectID, 
 	if err != nil {
 		return empty, err
 	}
-	if file.Bytes > maxAttachmentPreviewBytes {
-		return empty, apierr.Invalid("WORK_QUEUE_ATTACHMENT_TOO_LARGE", "Saved attachment exceeds the 16 MiB preview limit", nil)
+	if file.Bytes > attachmentstore.MaxFileBytes {
+		return empty, apierr.Invalid("WORK_QUEUE_ATTACHMENT_TOO_LARGE", "Saved attachment exceeds the host file limit", nil)
 	}
 	fileError := func(cause error) error {
 		if err := ctx.Err(); err != nil {
@@ -197,12 +198,36 @@ func (s *Service) ReadAttachment(ctx context.Context, project domain.ProjectID, 
 		}
 		return cause
 	}
+	stale := apierr.Conflict("WORK_QUEUE_ATTACHMENT_CHANGED", "Saved attachment no longer matches the reviewed file", nil)
+	if file.Bytes > maxAttachmentPreviewBytes {
+		stream, err := s.d.Attachments.ForWorkQueue().OpenPreview(ctx, domain.SessionID(id), file.Path, file)
+		if errors.Is(err, fs.ErrInvalid) {
+			return empty, stale
+		}
+		if err != nil {
+			return empty, fileError(err)
+		}
+		current, err := lookup()
+		if err != nil || current != file {
+			stream.Close()
+			if err != nil {
+				return empty, err
+			}
+			return empty, stale
+		}
+		switch stream.Type {
+		case "image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "application/zip":
+			return AttachmentSnapshot{Stream: stream, Fingerprint: stream.Fingerprint}, nil
+		default:
+			stream.Close()
+			return empty, apierr.Invalid("WORK_QUEUE_ATTACHMENT_TOO_LARGE", "Only supported media and ZIP files can exceed 16 MiB", nil)
+		}
+	}
 	f, info, err := s.d.Attachments.ForWorkQueue().Open(ctx, domain.SessionID(id), file.Path)
 	if err != nil {
 		return empty, fileError(err)
 	}
 	defer func() { _ = f.Close() }()
-	stale := apierr.Conflict("WORK_QUEUE_ATTACHMENT_CHANGED", "Saved attachment no longer matches the reviewed file", nil)
 	if file.Bytes <= 0 || info.Size() != file.Bytes {
 		return empty, stale
 	}
