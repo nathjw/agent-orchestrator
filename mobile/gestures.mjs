@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 
 const count = (page, operation) => page.evaluate(op => window.calls.filter(call => call === op).length, operation);
 
-async function pinch(touch, x, y) {
+async function pinch(touch, x, y, started) {
 	await touch("Start", [x - 28, y], [x + 28, y]);
+	await started?.();
 	for (const span of [38, 55, 75, 105]) await touch("Move", [x - span, y], [x + span, y]);
 	await touch("End");
 }
@@ -97,6 +98,11 @@ async function checkViewer(page, touch, button, size) {
 	assert.deepEqual(await stage.boundingBox(), box);
 	await button("Fit image").click();
 	assert.deepEqual(await transform(), fit);
+	// Android can publish the same insets after both fingers are down.
+	await pinch(touch, mid, y, () => page.evaluate(() => window.dispatchEvent(new Event("ao-window"))));
+	const centered = await transform();
+	assert.ok(centered.scale > 2 && Math.abs(centered.x) < 5 && centered.viewport === 1);
+	await button("Fit image").click();
 	await page.touchscreen.tap(mid, y);
 	await page.touchscreen.tap(mid, y);
 	assert.equal((await transform()).scale, 2);

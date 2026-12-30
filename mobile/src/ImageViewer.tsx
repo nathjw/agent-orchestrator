@@ -54,8 +54,14 @@ export function ImageViewer({ image, name, close, api, detail, actions }: {
 		const stage = area.current!;
 		stage.replaceChildren(image);
 		fitted.current = 0;
+		let bounds: DOMRect | undefined;
 		function resize() {
-			cancel();
+			// The initial ResizeObserver callback or a repeated Android inset
+			// notification can arrive mid-pinch without moving the stage.
+			const next = stage.getBoundingClientRect();
+			if (bounds && (bounds.x !== next.x || bounds.y !== next.y ||
+				bounds.width !== next.width || bounds.height !== next.height)) cancel();
+			bounds = next;
 			const w = stage.clientWidth, h = stage.clientHeight;
 			if (!w || !h || !image.naturalWidth) return;
 			const width = detail?.width ?? image.naturalWidth, height = detail?.height ?? image.naturalHeight;
