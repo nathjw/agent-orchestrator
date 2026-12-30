@@ -11,7 +11,8 @@ export function finishHost() {
 		if (!lab) return false;
 		const task = lab.task;
 		const lead = { ...tasks[0], taskType: "implementation", taskLifecycle: task.lifecycle, hasActiveTaskAgent: false, status: "idle",
-			interactionState: task.lifecycle === "open" ? "available" : "blocked", ...lab.lead };
+			interactionState: task.lifecycle === "open" ? "available" : "blocked",
+			isTerminated: task.lifecycle === "archived", ...lab.lead };
 		const sessionId = lead.id;
 		const send = (body, status = 200) => { reply({ status, body }); return true; };
 		switch (op) {
@@ -45,12 +46,29 @@ export function finishHost() {
 				body.turns[0].state = "completed";
 				return send(body);
 			}
+			case "resumeAgent":
+				lab.writes.push({ op, args, handle });
+				if (lab.failStart) return send({}, 409);
+				lab.lead.activity.state = lab.lead.status = "idle";
+				return send({ ok: true, sessionId });
 			case "applyTaskCommand":
 			case "killSession":
 			case "archiveCompletedSession":
 				lab.writes.push({ op, args, handle });
 				if (lab.unsupported) return send({}, 405);
 				if (lab.drop) return send({}, 504);
+				if (["restore", "reopen"].includes(args.command)) {
+					if (lab.refuse === args.command) return send({}, 409);
+					task.lifecycle = args.command === "restore" ? lab.restore : "open";
+					task.revision++;
+					task.epoch++;
+					const status = lab.running ? "idle" : "exited";
+					lab.lead = { ...lab.lead, status, activity: { state: status } };
+					if (lab.change) lab.child = { id: "new-agent" };
+					if (lab.lost === args.command) return send({}, 504);
+					if (lab.badEpoch) return send({ task: { ...task, epoch: task.epoch - 1 } });
+					return send({ task });
+				}
 				task.lifecycle = op === "applyTaskCommand" ? "completed" : "archived";
 				task.revision++;
 				if (op === "applyTaskCommand") task.completionReason = "accepted";
@@ -83,16 +101,97 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 		}
 		await resize(351, 758);
 	}
-	async function start(lifecycle = "open") {
+	async function start(lifecycle = "open", options = {}) {
 		await page.evaluate(() => sessionStorage.clear());
 		await page.reload();
-		await page.evaluate(({ lifecycle, taskId }) => {
-			window.finish = { writes: [], task: { taskId, lifecycle, epoch: 1, revision: 4 } };
-		}, { lifecycle, taskId: sessionId });
+		await page.evaluate(({ lifecycle, taskId, options }) => {
+			window.finish = { writes: [], ...options, task: { taskId, lifecycle, epoch: 1, revision: 4 } };
+		}, { lifecycle, taskId: sessionId, options });
 		await resize(351, 758);
 		await button(/River Atlas/).tap();
+		if (lifecycle === "archived") {
+			await button(/^Choose view/).tap();
+			await button("Archived").tap();
+		}
 		await button(/Survey creek crossings/).tap();
 		await page.getByText(/Waypoint 12/).waitFor();
+	}
+	const linked = { lead: { queueOwned: true }, owner: { state: "completed", outcome: "completed", phase: "completed" } };
+	for (const lifecycle of ["completed", "archived"]) {
+		const archived = lifecycle === "archived";
+		await start(lifecycle, { ...linked, restore: "completed" });
+		await more();
+		await button(/View queue item/).waitFor();
+		await record("linked-" + lifecycle);
+		if (before) { await back(); continue; }
+		assert.equal(await button("Resume agent").count(), 0);
+		assert.equal(await field.count(), 0);
+		await button("Resume task").tap();
+		const confirm = button(archived ? "Restore and resume" : "Resume task");
+		await confirm.tap({ trial: true });
+		await record("resume-" + lifecycle);
+		await back();
+		assert.deepEqual(await writes(), []);
+		await choose("Resume task");
+		await confirm.tap({ trial: true });
+		await page.evaluate(() => window.holdNext("resumeAgent"));
+		await confirm.evaluate(b => { b.click(); b.click(); });
+		await page.waitForFunction(() => window.held.has("resumeAgent"));
+		assert.equal(await field.count(), 0);
+		await page.evaluate(() => window.held.get("resumeAgent")());
+		await field.waitFor();
+		const calls = await writes();
+		const commands = archived ? ["restore", "reopen"] : ["reopen"];
+		assert.equal(new Set(calls.map(w => w.args.requestId)).size, commands.length + 1);
+		assert.deepEqual(calls, [...commands.map((command, i) => ({ op: "applyTaskCommand", handle,
+			args: { sessionId, command, expectedRevision: 4 + i, requestId: calls[i].args.requestId } })),
+			{ op: "resumeAgent", handle, args: { sessionId, expectedOpenRevision: 4 + commands.length } }]);
+		if (archived) {
+			await back();
+			await button(/Survey creek crossings/).waitFor({ state: "hidden" });
+		}
+	}
+	if (!before) {
+		for (const options of [{ restore: "on_hold" }, { restore: "completed", lost: "restore" },
+			{ restore: "completed", refuse: "reopen" }, { restore: "open", change: true }, { restore: "open", badEpoch: true },
+			{ restore: "open", failStart: true }, { restore: "open", running: true }, { restore: "open" }]) {
+			await start("archived", options);
+			await choose("Resume task");
+			await button("Restore and resume").tap();
+			if (options.running || Object.keys(options).length === 1 && options.restore === "open") await field.waitFor();
+			else {
+				await page.getByText("Task restored").waitFor();
+				assert.equal(await field.count(), 0);
+				if (options.lost) {
+					await page.getByText(/This task is completed/).waitFor();
+					for (const size of [[351, 758], [692, 716]]) {
+						await resize(...size);
+						await capture("finish-restored-only-" + size[0]);
+					}
+					await resize(351, 758);
+				}
+				await more();
+				await button(options.restore === "completed" ? "Resume task" : options.restore === "open" ?
+					"Resume agent" : "Move to active").waitFor();
+				await back();
+			}
+			assert.deepEqual((await writes()).map(w => w.args.command ?? w.op), options.refuse ? ["restore", "reopen"] :
+				options.restore === "open" && !options.running && !options.change && !options.badEpoch ? ["restore", "resumeAgent"] : ["restore"]);
+		}
+		await start("completed");
+		await button(/^Choose view/).tap();
+		await button("Details").tap();
+		await choose("Resume task");
+		await button("Resume task").tap();
+		await field.waitFor();
+		await back();
+		await page.getByText("Technical details").waitFor();
+		await start("completed");
+		await choose("Resume task");
+		await page.evaluate(() => window.finish.task.revision++);
+		await button("Resume task").tap();
+		await page.getByText(/Task revision, team/).waitFor();
+		assert.deepEqual(await writes(), []);
 	}
 	await start();
 	await more();

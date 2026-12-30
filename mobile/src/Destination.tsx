@@ -23,6 +23,8 @@ import { ReviewCopies, ReviewerLine } from "./ReviewerRows";
 import { reviewsApply, useReviews } from "./reviewers";
 import { Team } from "./Team";
 import { hasTaskSettings, TaskSettings } from "./TaskSettings";
+import { returning } from "./finishReview";
+import type { Receipt } from "./lifecycle";
 import { TaskControls } from "./TaskControls";
 import { Changes } from "./Changes";
 import { NewChat } from "./NewChat";
@@ -256,6 +258,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 	const key = JSON.stringify([target.sessionId, target.instance, target.agent, target.agentInstance]);
 	const query = useTaskRead(client, project, key, (api, signal) => readTask(api, signal, project, target));
 	const row = query.value?.row;
+	const [transition] = useView<Receipt | undefined>({ project, instance: target.instance, form: "task-finish" }, "receipt", undefined);
 	const [copy, showCopy] = useState(false);
 	const { reply, viewsOpen, moreOpen } = useChatMenu();
 	const reviewerRoute = target.reviewer !== undefined;
@@ -352,7 +355,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 	const details = fullView && target.tab === "Details";
 	const controls = !reviewerRoute && lead.kind === "worker" && !row.taskParentId && <TaskControls key={target.instance}
 		lead={lead} client={client} stale={!query.verified} details={details}
-		finish={project && fullView && !target.orchestrator ? { agents, unavailable, nav, related, results, refresh: query.afterAttempt } : undefined} />;
+		finish={fullView && !target.orchestrator ? { project, agents, unavailable, nav, related, results, refresh: query.afterAttempt } : undefined} />;
 	const recovery = <Reference {...context} target={target} />;
 	return <>
 		<ScreenHeader compact title={reviewerRoute ? reviewer ? reviewer.name + " · Reviewer" : "Reviewer" : title(heading)}
@@ -402,7 +405,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 		</> : fullView && target.tab === "Chat" ? <PortalSheets.Provider value={{}}>
 			<QueryState query={query} name="task details" />
 			<Chat inbox={inbox} readOnlyHeader={finished} refreshTask={query.refreshIfIdle} key={JSON.stringify([key, target.messageId, target.turnId, target.conversationId])}
-				row={row} lead={lead} handle={host.handle} client={client} stale={!query.verified}
+				row={row} lead={lead} handle={host.handle} client={client} stale={!query.verified || !!transition} restoring={transition && returning(transition.action)}
 				nav={nav} recovery={recovery} conversationId={target.conversationId}
 				messageId={target.messageId} turnId={target.turnId} requestKind={target.request?.kind} withdrawn={withdrawn} />
 		</PortalSheets.Provider> : <ReadingPane scope={scope} label="Task details" refreshLabel={results ? "results" : "details"}

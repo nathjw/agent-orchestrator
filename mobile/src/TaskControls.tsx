@@ -65,7 +65,7 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 		}
 	}, [checking, state.verified]);
 	useRefreshRead(() => details && !pending && state.refreshIfIdle());
-	const data = state.value;
+	const data = state.value?.task.lifecycle === lead.taskLifecycle ? state.value : undefined;
 	const action = data?.action;
 	const refreshing = data?.task.operation || data?.budget.stopPending || data?.lead.taskOperationId;
 	useEffect(() => {
@@ -78,6 +78,7 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 	const ending = useTaskFinish({ client, lead, context: finish, data, review,
 		ready: readiness === "ready" && state.verified && !stale && !pending && !uncertain,
 		refresh: state.afterAttempt });
+	const label = action === "resume" && !project ? "Resume chat" : action ? labels[action] : "";
 	const enabled = eligible && !pending && !uncertain && !ending.busy;
 	const check = useTaskReview(client, project, eligible ? data.key : undefined);
 	useEffect(() => {
@@ -91,6 +92,7 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 		if (!client || !action || !enabled || confirm?.client !== client || confirm.key !== data.key || active.current) return;
 		const controller = new AbortController();
 		active.current = controller;
+		ending.clearPartial();
 		setPending(true);
 		ask(undefined);
 		fail("");
@@ -122,7 +124,7 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 			if (e instanceof HostError && e.unsupported && !e.failure) {
 				disable({ client, action });
 				setUncertain(undefined);
-				fail(labels[action] + " unavailable. Update AO on the host.");
+				fail(label + " unavailable. Update AO on the host.");
 			} else if (!sent) fail("Couldn’t verify the latest task state. Nothing sent. Check task state again.");
 			else if (refused(e)) {
 				setUncertain(undefined);
@@ -139,7 +141,7 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 	return <>
 		<HeaderOptions more>
 			{action && <button className="ghost" disabled={!enabled} onClick={() => client && ask({ key: data.key, client })}>
-				{action === "hold" ? <Pause /> : <Play />}{labels[action]}</button>}
+				{action === "hold" ? <Pause /> : <Play />}{label}</button>}
 			{ending.actions}
 			{!details && state.error && <button className="ghost" onClick={state.refreshIfIdle}>Retry task state
 				{state.error.unsupported && <small>Update AO on the host.</small>}</button>}
@@ -175,7 +177,7 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 				onClick={state.refreshIfIdle}>Retry task state</button>}
 		</TaskFeedback>
 		{data && confirm && confirm.client === client && action && confirm.key === data.key && sheetPortal(
-			<Confirmation disabled={!enabled} title={labels[action] + "?"} confirmLabel={labels[action]} cancel={() => ask(undefined)} confirm={apply}>
+			<Confirmation disabled={!enabled} title={label + "?"} confirmLabel={label} cancel={() => ask(undefined)} confirm={apply}>
 				{title(lead)} · {lead.id}. {effects[action]}
 			</Confirmation>)}
 	</>;

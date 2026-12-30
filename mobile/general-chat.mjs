@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 export function generalHost() {
 	const rows = JSON.parse(sessionStorage.generalRows ?? "[]");
 	window.openings = [];
+	window.lifecycleWrites = [];
 	window.confirmations = [];
 	window.generalReply = (op, args, reply) => {
 		const ok = body => { reply({ status: 200, body }); return true; };
@@ -39,6 +40,34 @@ export function generalHost() {
 			sessionId: rows.find(r => r.clientRequestId === args.clientRequestId)?.session.id ?? "" });
 		const row = rows.find(r => r.session.id === args.sessionId);
 		if (!row) return false;
+		if (row.task) {
+			if (op === "getSessionConversationModelEffort") return ok({ conversationId: "first", models: [], options: [],
+				model: "Atlas", reasoningEffort: "High", revision: "b".repeat(64) });
+			if (op === "getTaskWorkflow") return ok({ task: row.task });
+			if (op === "getTaskCostLimit") return ok({ taskId: args.sessionId, revision: 1, reached: false, stopPending: false });
+			if (op === "listTaskAgents") return ok({ agents: [] });
+			if (op === "resumeAgent" || op === "applyTaskCommand") {
+				window.lifecycleWrites.push({ op, args });
+				const { task, session } = row;
+				if (op === "resumeAgent") {
+					session.activity.state = session.status = "idle";
+					return ok({ ok: true, sessionId: session.id, session });
+				}
+				task.revision++;
+				if (args.command === "restore" || args.command === "reopen") {
+					task.epoch++;
+					task.lifecycle = "open";
+				} else {
+					task.lifecycle = args.command === "complete" ? "completed" : "archived";
+					task.completionReason = args.reason;
+				}
+				session.activity.state = session.status = "exited";
+				session.taskLifecycle = task.lifecycle;
+				session.isTerminated = task.lifecycle === "archived";
+				session.interactionState = task.lifecycle === "open" ? "available" : "blocked";
+				return ok({ task });
+			}
+		}
 		if (row.restored && op === "setSessionConversationConfigOption") {
 			window.confirmations.push(args);
 			row.policy = args.body.value;
@@ -63,7 +92,7 @@ export function generalHost() {
 		}
 		if (op === "getSession") return ok({ session: row.session });
 		if (op === "getSessionConversation") return ok({ sessionId: args.sessionId, conversationId: "first",
-			turns: [], activities: [], controller: "ready", mode: "chat", latestSequence: row.texts.length,
+			...(row.task && { capabilities: ["config_options"] }), turns: [], activities: [], controller: "ready", mode: "chat", latestSequence: row.texts.length,
 			messages: row.texts.map((text, i) => ({ kind: "message", id: "sent-" + i, sequence: i + 1, role: "user", text })) });
 		if (op === "sendSessionConversationMessage") {
 			row.texts.push(args.text);
@@ -92,6 +121,8 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 			box.y + box.height <= page.viewportSize().height, JSON.stringify(box));
 	};
 	await page.emulateMedia({ reducedMotion: "reduce" });
+	await checkLifecycle({ page, button, before, capture, back, resize, target });
+	await page.evaluate(() => sessionStorage.clear());
 	await page.evaluate(() => { sessionStorage.noProjects = "1"; });
 	await page.reload();
 	await button("General Chat").tap();
@@ -272,11 +303,12 @@ async function checkRecovery({ page, button, before, capture, back, resize, targ
 	const reply = page.locator(".reply textarea");
 	await reply.fill("Keep this draft");
 	await button("More").tap();
-	await button(before ? /Approval policy.*Use agent permissions/ : /Approval policy.*Confirmation required/).tap();
+	const legacy = before && await button(/Approval policy.*Use agent permissions/).count() > 0;
+	await button(legacy ? /Approval policy.*Use agent permissions/ : /Approval policy.*Confirmation required/).tap();
 	const choice = page.getByRole("radio", { name: /^Use agent permissions/ });
 	assert.ok(await button("Apply").isDisabled());
 	if (before) {
-		assert.ok(await choice.isDisabled());
+		assert.equal(await choice.isDisabled(), legacy);
 		await capture("ux44-recovery-before-cover");
 		await resize(692, 716);
 		await capture("ux44-recovery-before-unfolded");
@@ -299,4 +331,95 @@ async function checkRecovery({ page, button, before, capture, back, resize, targ
 	await button("More").tap();
 	await button(/Approval policy.*Use agent permissions/).waitFor();
 	await back();
+}
+
+async function checkLifecycle({ page, button, before, capture, back, resize, target }) {
+	const sessionId = "chat-0";
+	const writes = () => page.evaluate(() => window.lifecycleWrites);
+	const more = () => button("More").tap();
+	const reply = page.locator(".reply textarea");
+	async function record(label) {
+		for (const size of [[351, 758], [692, 716]]) {
+			await resize(...size);
+			await capture("lifecycle-" + (before ? "before-" : "after-") + label + "-" + size[0]);
+		}
+		await resize(351, 758);
+	}
+	await page.evaluate(id => {
+		sessionStorage.noProjects = "1";
+		sessionStorage.generalRows = JSON.stringify([{ texts: ["Hi"], task: { taskId: id, revision: 3, epoch: 1, lifecycle: "open" },
+			session: { id, kind: "worker", mode: "chat", harness: "codex", displayName: "Hi", taskType: "implementation",
+				createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-01T08:00:00Z", prs: [], taskLifecycle: "open",
+				interactionState: "available", statusReadiness: "ready", status: "idle", activity: { state: "idle" } } }]);
+	}, sessionId);
+	await page.reload();
+	await resize(351, 758);
+	await button("General Chat").tap();
+	await button(/^Hi/).tap();
+	await reply.waitFor();
+	await more();
+	await button("Put on hold").waitFor();
+	await record("general");
+	if (before) return;
+	assert.deepEqual(await page.locator(".menu-actions button").allTextContents(),
+		["Put on hold", "Complete chat", "Archive chat", "Expand reply"]);
+	await target(button("Complete chat"));
+	await target(button("Archive chat"));
+	await page.evaluate(() => window.unrelated());
+	await button("Archive chat").tap();
+	await button("Stop and archive").tap({ trial: true });
+	await record("stop");
+	await page.keyboard.press("Tab");
+	assert.ok(await button("Cancel").evaluate(el => el === document.activeElement));
+	await back();
+	await more();
+	await button("Complete chat").tap();
+	await button("Complete chat").tap({ trial: true });
+	await record("complete");
+	await resize(351, 758, 1.5);
+	await target(button("Cancel"));
+	await target(button("Complete chat"));
+	await button("Cancel").tap();
+	await resize(351, 758);
+	assert.deepEqual(await writes(), []);
+	await reply.fill("Keep this draft");
+	await more();
+	await button("Complete chat").tap();
+	await page.getByText(/Unsent replies stay/).waitFor();
+	await button("Complete chat").tap();
+	await page.getByText("Chat marked complete").waitFor();
+	await reply.waitFor({ state: "hidden" });
+	await more();
+	await button("Resume chat").waitFor();
+	await button("Archive chat").tap();
+	await button("Archive chat").tap();
+	await page.getByText("Chat archived").waitFor();
+	await button(/^Choose view/).tap();
+	await button("Archived").tap();
+	await button(/^Hi/).tap();
+	await more();
+	await button("Resume chat").tap();
+	await button("Restore and resume").tap();
+	await reply.waitFor();
+	assert.equal(await reply.inputValue(), "Keep this draft");
+	await drawer(button);
+	await button("Settings").tap();
+	await page.getByLabel("Light").check();
+	await back();
+	await more();
+	await button("Archive chat").tap();
+	await button("Stop and archive").tap({ trial: true });
+	await record("light");
+	await back();
+	await more();
+	await button("Archive chat").tap();
+	await button("Stop and archive").tap();
+	await page.getByText("Chat archived").waitFor();
+	const calls = await writes();
+	assert.equal(new Set(calls.map(w => w.args.requestId)).size, 5);
+	assert.deepEqual(calls, ["complete", "archive", "restore", "resumeAgent", "stop_and_archive"].map((command, i) =>
+		command === "resumeAgent" ? { op: command, args: { sessionId, expectedOpenRevision: 6 } } :
+			{ op: "applyTaskCommand", args: { sessionId, command, expectedRevision: Math.min(i + 3, 6),
+				requestId: calls[i].args.requestId, ...(i === 0 && { reason: "accepted" }) } }));
+	assert.equal(await page.evaluate(() => window.calls.includes("getProjectWorkQueue")), false);
 }

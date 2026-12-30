@@ -47,7 +47,7 @@ export function stopped(b: Budget) {
 	return b.stopPending || b.reached || b.groupReached || b.groupResumeRequired;
 }
 export function available({ lead, task, budget }: State): "hold" | "release_hold" | "resume" | undefined {
-	if (lead.kind !== "worker" || archived(lead) || task.operation || lead.taskOperationId || stopped(budget) ||
+	if (lead.kind !== "worker" || lead.taskParentId || lead.taskLifecycle !== task.lifecycle || archived(lead) || task.operation || lead.taskOperationId || stopped(budget) ||
 		lead.taskCostLimitReached || lead.statusReadiness !== "ready" || lead.taskAgentStopPending || lead.taskAgentLocked) return;
 	if (task.lifecycle === "on_hold" && lead.interactionState === "blocked") return "release_hold";
 	if (task.lifecycle !== "open" || restriction(lead)) return;
@@ -64,8 +64,8 @@ export async function readControls(api: PairedClient, signal: AbortSignal, expec
 	if (lead.taskGroupId && !group) throw new HostError("listTaskGroupCosts", 409);
 	const cost = group?.value;
 	const budgetKey = JSON.stringify([limits(lead, budget), cost?.revision, cost?.maxCostUsd, cost?.pendingStops, !!cost?.reached, !!cost?.resumeRequired]);
-	const action = cost?.reached || cost?.resumeRequired ? undefined : available(state);
-	const key = JSON.stringify([instance(lead), task.epoch, task.revision, task.executor, task.workflowRun, lead.interactionState,
+	const action = cost?.reached || cost?.resumeRequired || cost?.pendingStops ? undefined : available(state);
+	const key = JSON.stringify([instance(lead), task.lifecycle, task.epoch, task.revision, task.executor, task.workflowRun, lead.interactionState,
 		action === "resume" && [lead.harness, lead.model, lead.mode, lead.branch, lead.terminalGeneration],
 		lead.queueOwned, lead.taskType, action, budgetKey]);
 	return { ...state, group, action, key, budgetKey };

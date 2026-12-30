@@ -139,6 +139,11 @@ window.onload = async () => {
 </script>""").replace("PORT", port).encode()
 
 
+# The closed worker only exists on the disposable debug pairing fixture.
+closed = dict(taskId="lab-3", epoch=1, lifecycle="completed", revision=4, completionReason="accepted")
+started = threading.Event()
+
+
 class Listener(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -189,6 +194,25 @@ class Listener(BaseHTTPRequestHandler):
                     createdAt="2026-01-01T00:00:00Z", updatedAt="2026-01-02T00:00:00Z",
                     statusReadiness="ready", status="idle", interactionState="available", prs=[], harness="codex",
                     displayName="Survey creek crossings", taskGroupId="park")
+        if variant == "debug":
+            returning = dict(task, id="lab-3", taskGroupId="", taskType="implementation", displayName="Check walking times",
+                             taskLifecycle=closed["lifecycle"], status="idle" if started.is_set() else "exited",
+                             activity=dict(state="idle" if started.is_set() else "exited"),
+                             interactionState="blocked" if closed["lifecycle"] == "completed" else "available")
+            if self.path == "/api/v1/projects/lab/work-queue":
+                return self.reply(200, queue=dict(projectId="lab", running=True, revision=1), lanes=[], items=[])
+            if self.path == "/api/v1/sessions/lab-3":
+                return self.reply(200, session=returning)
+            if self.path == "/api/v1/sessions/lab-3/workflow":
+                return self.reply(200, task=closed)
+            if self.path == "/api/v1/sessions/lab-3/task-agents":
+                return self.reply(200, agents=[])
+            if self.path == "/api/v1/sessions/lab-3/cost-limit":
+                return self.reply(200, taskId="lab-3", revision=1, reached=False, stopPending=False)
+            if self.path.startswith("/api/v1/sessions/lab-3/conversation?"):
+                return self.reply(200, sessionId="lab-3", conversationId="times", mode="chat", latestSequence=1,
+                                  controller="ready" if started.is_set() else "stopped", turns=[], activities=[],
+                                  messages=[dict(kind="message", id="old", sequence=1, role="assistant", text="Timing recorded")])
         if adaptive and report:
             path = "Crossings.html"
             fingerprint = hashlib.sha256(report).hexdigest()
@@ -217,6 +241,8 @@ class Listener(BaseHTTPRequestHandler):
         if self.path == "/api/v1/projects/lab/task-groups":
             return self.reply(200, groups=[dict(projectId="lab", id="park", name="Parks", revision=1)])
         if self.path == "/api/v1/sessions?active=true&kind=worker&limit=40&sort=tasks&project=lab":
+            if variant == "debug":
+                return self.reply(200, sessions=[plan, task, returning])
             return self.reply(200, sessions=[plan, task], taskCounts=dict(active=2, onHold=0, completed=0))
         if self.path == "/api/v1/sessions?active=true&kind=worker&limit=40&project=lab":
             return self.reply(200, sessions=[task, plan])
@@ -257,6 +283,21 @@ class Listener(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global registrations
+        if self.path.startswith("/api/v1/sessions/lab-3/"):
+            if (self.headers.get("Authorization") != "Bearer " + token or
+                    self.headers.get("X-AO-Expected-Host-ID") != "isolated"):
+                return self.reply(403)
+            if self.path.endswith("/workflow") and closed["lifecycle"] == "completed":
+                data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if not data.pop("requestId", None) or data != dict(command="reopen", expectedRevision=4):
+                    return self.reply(409)
+                closed.update(lifecycle="open", revision=5, epoch=2)
+                return self.reply(200, task=closed)
+            if (self.path.endswith("/resume-agent?expectedOpenRevision=5") and closed["epoch"] == 2
+                    and self.headers.get("Content-Length") == "0" and not started.is_set()):
+                started.set()
+                return self.reply(200, ok=True, sessionId="lab-3")
+            return self.reply(409)
         if urlsplit(self.path).path == "/api/v1/sessions/lab-1/conversation/compact":
             target = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
             if target != {"expectedConversationId": ["survey"], "expectedActiveBranchId": ["survey:root"]}:
@@ -694,6 +735,23 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         destination("Tasks")
         text("Compare trail maps")
         text("Review Planning result")
+        tap(text("Check walking times"))
+        text("Timing recorded")
+        tap(control("More"))
+        tap(control("Resume task"))
+        text("Reopen this completed task")
+        key("BACK")
+        if closed["lifecycle"] != "completed":
+            raise RuntimeError("Back reopened the task")
+        tap(control("More"))
+        tap(control("Resume task"))
+        tap(find("confirmed resume", lambda n: n["class"] == "android.widget.Button" and
+                 "Resume task" in (n["text"], n["content-desc"]), enabled="true"))
+        if not started.wait(10):
+            raise RuntimeError("Missing guarded resume")
+        find("resumed chat", lambda n: n["class"] == "android.widget.EditText", enabled="true")
+        key("BACK")
+        print("WebView completed history, cancellation, reopen and guarded resume passed")
         # The IME observes this setting asynchronously. Enable it before
         # entering Chat so the first composer tap cannot race the change.
         adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")

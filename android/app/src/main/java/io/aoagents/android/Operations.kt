@@ -528,8 +528,11 @@ internal class Operation private constructor(
                         args.positive("expectedRevision")
                     } else {
                         fields("sessionId", "command", "expectedRevision", "requestId")
-                        require(args.text("command") in setOf("hold", "release_hold"))
-                        if (args["expectedRevision"] == 0.0) 0L else args.positive("expectedRevision")
+                        when (args.text("command")) {
+                            "hold", "release_hold" -> if (args["expectedRevision"] == 0.0) 0L else args.positive("expectedRevision")
+                            "archive", "stop_and_archive", "restore", "reopen" -> args.positive("expectedRevision")
+                            else -> fail(Status.CANCELLED)
+                        }
                     }
                     require(creationId.matches(args.text("requestId")))
                     val body = args.filterKeys { it != "sessionId" } + ("expectedRevision" to revision)

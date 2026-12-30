@@ -691,11 +691,23 @@ class OperationTest {
         val hold = """{"sessionId":"task","command":"hold","requestId":"one","expectedRevision":2}"""
         assertTrue(operation("applyTaskCommand", hold).url.encodedPath.endsWith("/workflow"))
         assertTrue(operation("applyTaskCommand", hold.replace("hold", "release_hold")).post!!.contains("release_hold"))
+        for (command in listOf("archive", "stop_and_archive", "restore", "reopen")) {
+            val input = hold.replace("hold", command)
+            val write = operation("applyTaskCommand", input)
+            assertEquals("/api/v1/sessions/task/workflow", write.url.encodedPath)
+            assertTrue(write.taskLifecycle)
+            assertEquals("""{"command":"$command","requestId":"one","expectedRevision":2}""", write.post)
+            for (bad in listOf(input.replace(":2", ":0"), input.replace(":2", ":1.5"),
+                input.replace("one", ""), input.dropLast(1) + ""","reason":"accepted"}""",
+                input.dropLast(1) + ""","projectId":"lab"}""")) {
+                assertThrows(Exception::class.java) { operation("applyTaskCommand", bad) }
+            }
+        }
         val complete = hold.replace("hold", "complete")
         val accept = complete.dropLast(1) + ""","reason":"accepted"}"""
         assertTrue(operation("applyTaskCommand", accept).post!!.contains("accepted"))
         for (bad in listOf(complete, accept.replace("accepted", "prs_settled"), accept.replace(":2", ":0"),
-            accept.replace("complete", "hold"), accept.replace("one", ""), hold.replace("hold", "archive"), hold.replace(":2", ":-1"), hold.replace("task", ".."))) {
+            accept.replace("complete", "hold"), accept.replace("one", ""), hold.replace("hold", "resume"), hold.replace(":2", ":-1"), hold.replace("task", ".."))) {
             assertThrows(Exception::class.java) { operation("applyTaskCommand", bad) }
         }
         val scope = """"sessionId":"task","requestId":"acp:1","expected":{"conversationId":"c","activityId":"a","revision":1}"""

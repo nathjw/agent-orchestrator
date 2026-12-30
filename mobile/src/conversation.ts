@@ -471,7 +471,7 @@ export function restriction(row: Session) {
 export function liveChatSession(session: Session) {
 	return session.mode === "chat" && session.statusReadiness === "ready" && !presentation(session).closed &&
 		!session.taskAgentLocked && !session.taskAgentStopPending && !session.taskCostLimitReached &&
-		!session.needsResume && session.provisionState !== "failed" && session.status !== "exited";
+		!session.needsResume && session.activity?.state !== "exited" && session.provisionState !== "failed" && session.status !== "exited";
 }
 
 export function canReply(session: Session) {

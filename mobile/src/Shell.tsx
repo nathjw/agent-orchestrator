@@ -34,6 +34,7 @@ export interface Navigation {
 	compare: () => void;
 	back: () => boolean;
 	removed: (item: DeletedItem) => void;
+	resumed: (target: Extract<Detail, { kind: "task" }>) => void;
 	finished: (instance: string, archived: boolean) => void;
 }
 interface Screen {
@@ -209,6 +210,10 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 			showDeletion(destination, item);
 			save([...remaining, destination]);
 		},
+		resumed: target => {
+			if (detail?.kind !== "task" || detail.instance !== target.instance || currentHistory() !== stored) return;
+			if (target.tab === "Chat" && (detail.tab !== "Chat" || hasChatPin(detail))) navigation.open(target);
+		},
 		finished: (instance, archived) => {
 			if (detail?.kind !== "task" || detail.instance !== instance || currentHistory() !== stored) return;
 			if (archived) {
@@ -217,7 +222,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 				setEditing(false);
 				save(remaining.length ? remaining : [{ page: route.page }]);
 			}
-			announce(archived ? "Task archived" : "Task marked complete");
+			announce((project.id ? "Task" : "Chat") + (archived ? " archived" : " marked complete"));
 		},
 		route, back: pop, foldedReply: foldedReply || !!(compare && !size.split && editing),
 		// A master-list selection starts a new detail stack, even when the

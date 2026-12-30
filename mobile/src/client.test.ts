@@ -473,3 +473,29 @@ it("isolates policy reads on hosts with colliding session ids and never replays 
 	guard.dispose();
 	other.close();
 });
+
+it("sends only reviewed lifecycle fields and never falls back to an unguarded resume", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	client.reconciled(0);
+	const guard = client.guard("");
+	for (const command of ["stop_and_archive", "archive", "restore", "reopen"] as const) {
+		const args = { sessionId: "chat", expectedRevision: 8, command, requestId: crypto.randomUUID() };
+		const pending = client.write("applyTaskCommand", args, guard);
+		expect(f.sent.at(-1)).toMatchObject({ ...a, op: "applyTaskCommand" });
+		expect(f.sent.at(-1)?.args).toEqual(args);
+		f.reply({ task: {} });
+		await pending;
+	}
+	const resume = () => client.write("resumeAgent", { sessionId: "chat", expectedOpenRevision: 9 }, guard);
+	const lost = resume();
+	f.deliver({ failure: "INCOMPATIBLE" });
+	await expect(lost).rejects.toMatchObject({ unsupported: false });
+	const unsupported = resume();
+	f.reply({}, 405);
+	await expect(unsupported).rejects.toMatchObject({ unsupported: true });
+	await expect(resume()).rejects.toMatchObject({ unsupported: true });
+	expect(f.sent.slice(4).map(c => c.args)).toEqual(Array(2).fill({ sessionId: "chat", expectedOpenRevision: 9 }));
+	guard.dispose();
+	client.close();
+});
