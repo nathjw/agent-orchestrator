@@ -585,11 +585,11 @@ select {
 	display: flex;
 	align-items: center;
 	min-height: 48px;
-	padding: .40625rem 7px;
+	padding: calc(.65 * var(--pad)) 7px;
 	gap: 5px;
 	--inbox-tone: var(--amber);
 }
-.master .inbox-request { padding-block: .53125rem; }
+.master .inbox-request { padding-block: calc(.85 * var(--pad)); }
 .inbox-row[data-tone="muted"] { --inbox-tone: var(--muted-foreground); }
 .inbox-row[data-tone="progress"] { --inbox-tone: var(--green); }
 .inbox-row[data-tone="automation"] { --inbox-tone: var(--blue); }
@@ -609,8 +609,8 @@ select {
 @container (min-width: 32rem) {
 	.inbox-day { padding-block: .4375rem; }
 	.master .inbox-row { padding-inline: 12px; gap: 8px; }
-	.master .inbox-event { padding-block: .3125rem; }
-	.master .inbox-request { padding-block: .625rem; }
+	.master .inbox-event { padding-block: calc(.5 * var(--pad)); }
+	.master .inbox-request { padding-block: var(--pad); }
 	.inbox-row > svg:first-child { width: 18px; height: 18px; margin: 0; align-self: center; }
 	.inbox-event .inbox-copy {
 		display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .5rem;

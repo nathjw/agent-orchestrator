@@ -227,6 +227,25 @@ it("keeps manual PR feedback in Needs you and routine jobs in Activity across dr
 	home.client.close();
 });
 
+it("names the target of each same-task merge when the subject mentions both PRs", async () => {
+	const entries = [470, 471].map((number): Entry => {
+		const prUrl = "https://example.invalid/pull/" + number;
+		return { project: "same", task: "lead", agent: "lead", created: time, agentCreated: time,
+			title: "Update PR #470 and #471", kind: "merge", ref: prUrl, prUrl, number };
+	});
+	const home = fixture("Home", entries);
+	render(home.view());
+	menu(/^Inbox/);
+	const rows = await screen.findAllByRole("button", { name: /Manual merge/ });
+	expect(rows).toHaveLength(2);
+	for (const [i, { number, prUrl }] of entries.entries()) {
+		expect(rows[i]).toHaveAccessibleName(new RegExp("Manual merge · PR #" + number));
+		expect(rows[i].querySelector("small")).toHaveTextContent("Manual merge · PR #" + number);
+		expect(JSON.parse(rows[i].dataset.destination!)).toMatchObject({ tab: "Changes", pr: { number, url: prUrl } });
+	}
+	home.client.close();
+});
+
 it("opens Tasks even when the first attention request fails", async () => {
 	const home = fixture("Home", [gate]);
 	home.attention.status = 503;

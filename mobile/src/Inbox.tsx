@@ -2,9 +2,9 @@ import { Bell, Bot, ChevronDown, ChevronUp, CircleAlert, CircleCheck, CircleStop
 	GitMerge, GitPullRequest, GitPullRequestClosed, History, ListOrdered, LoaderCircle, MessageCircle,
 	MessageCircleQuestionMark, MessageSquareDiff, ReceiptText, ShieldCheck, Workflow, type LucideIcon } from "lucide-react";
 import { HeaderOptions, ScreenHeader } from "./Header";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
-import { useLocalClock } from "./ChatTime";
+import { useLocalClock, type Stamp } from "./ChatTime";
 import { useOpenComparison } from "./Changes";
 import type { PairedClient } from "./client";
 import { destination, entryKey, inboxCount, labels, markRead, nextStep, readKey, useInbox, type Entry, type InboxQuery } from "./inboxModel";
@@ -86,6 +86,66 @@ function ambiguousSubjects(rows: Entry[]) {
 		owners.set(title, owner);
 	}
 	return ambiguous;
+}
+
+// When a title is clamped, check the reference itself. It can still be
+// visible near the start, or obscured by the ellipsis on the second line.
+function referenceVisible(title: HTMLElement, ref: string) {
+	if (title.scrollHeight <= title.clientHeight) return true;
+	const text = title.firstChild;
+	if (!(text instanceof Text)) return false;
+	const start = text.data.indexOf(ref);
+	if (start < 0) return false;
+	const range = document.createRange();
+	range.setStart(text, start);
+	range.setEnd(text, start + ref.length);
+	const bounds = title.getBoundingClientRect();
+	const style = getComputedStyle(title);
+	const firstLine = bounds.top + parseFloat(style.lineHeight);
+	const ellipsis = bounds.right - parseFloat(style.fontSize);
+	const rects = Array.from(range.getClientRects());
+	return rects.length > 0 && rects.every(rect => rect.width > 0 && rect.bottom <= bounds.bottom &&
+		(rect.bottom <= firstLine || rect.right <= ellipsis));
+}
+
+function InboxCopy({ entry: e, ambiguous, wrap, time, historyOnly, step }: {
+	entry: Entry; ambiguous: boolean; wrap: boolean; time?: Stamp; historyOnly: boolean; step?: string;
+}) {
+	const subject = subjectOf(e);
+	const title = useRef<HTMLElement>(null);
+	const references = e.number ? subject.match(/#\d+/g) : null;
+	const unique = references?.length === 1 && references[0] === "#" + e.number ? references[0] : undefined;
+	const [visible, setVisible] = useState(false);
+	useLayoutEffect(() => {
+		const el = title.current;
+		if (!el || !unique) return;
+		const measure = () => setVisible(referenceVisible(el, unique));
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, [subject, unique, wrap]);
+
+	const owner = ownerOf(e);
+	const actor = e.agent !== owner && e.agent !== subject && e.agent;
+	const showOwner = owner && owner !== subject && ambiguous;
+	const pr = e.number && !(unique && visible) && "PR #" + e.number;
+	const cue = [actor, showOwner && owner, pr, e.revision && "r" + e.revision, historyOnly && "History only"].filter(Boolean).join(" · ");
+	const Icon = icons[e.kind];
+	return <>
+		<Icon aria-hidden strokeWidth={1.7} />
+		<span className="inbox-copy">
+			<strong ref={title} title={subject} className={wrap ? "wrap" : undefined}>{subject}</strong>
+			<small>
+				<span><span className="task-status">{labels[e.kind]}</span>{cue && " · " + cue}
+					{owner && owner !== subject && !showOwner && <span className="row-id"> · {owner}</span>}
+				</span>
+				{time && <time dateTime={time.at} aria-label={time.exact}>{time.short}</time>}
+				{step && <span className="consequence">{step}</span>}
+			</small>
+		</span>
+	</>;
 }
 
 function LastSync({ synced, stale }: { synced: number; stale: boolean }) {
@@ -173,29 +233,10 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 			{rows.map((e, index) => {
 				const key = entryKey(e);
 				const detail = destination(e);
-				const subject = subjectOf(e);
-				const owner = ownerOf(e);
-				const actor = e.agent !== owner && e.agent !== subject && e.agent;
-				const showOwner = owner && owner !== subject && ambiguous.has(subject);
-				const pr = e.number && !subject.match(/#\d+/g)?.includes("#" + e.number) && "PR #" + e.number;
-				const cue = [actor, showOwner && owner, pr, e.revision && "r" + e.revision,
-					activity && !detail && "History only"].filter(Boolean).join(" · ");
-				const Icon = icons[e.kind];
 				const time = stamp?.(e.updated, rows[index - 1]?.updated);
 				const className = "task-row inbox-row " + (activity ? "inbox-event" : "inbox-request");
-				const copy = <>
-					<Icon aria-hidden strokeWidth={1.7} />
-					<span className="inbox-copy">
-						<strong title={subject} className={scale > 1 ? "wrap" : undefined}>{subject}</strong>
-						<small>
-							<span><span className="task-status">{labels[e.kind]}</span>{cue && " · " + cue}
-								{owner && owner !== subject && !showOwner && <span className="row-id"> · {owner}</span>}
-							</span>
-							{time && <time dateTime={time.at} aria-label={time.exact}>{time.short}</time>}
-							{!activity && nextStep[e.kind] && <span className="consequence">{nextStep[e.kind]}</span>}
-						</small>
-					</span>
-				</>;
+				const copy = <InboxCopy entry={e} ambiguous={ambiguous.has(subjectOf(e))} wrap={scale > 1}
+					time={time} historyOnly={activity && !detail} step={activity ? undefined : nextStep[e.kind]} />;
 				if (!detail && !activity) return <div key={key} data-anchor={key} className={className}>{copy}</div>;
 				return <Fragment key={key}>
 					{time?.day && <h2 className="inbox-day">{time.day}</h2>}

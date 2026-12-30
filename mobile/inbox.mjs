@@ -25,6 +25,18 @@ export function inboxHost() {
 		const item = { id: "maps", title: "Retry interrupted downloads", projectId: project, laneId: "survey", state: "pending",
 			phase: "pending", revision: 3, createdAt: lead.createdAt, error: "Launch failed", prompt: "Check downloads.", settings: {} };
 		if (op === "getInbox") {
+			if (sessionStorage.merges) {
+				const titles = ["Update PR #470 and #471", "Update PR #470 and #471",
+					"Check the new bridge and the northern approaches to the creek crossing in PR #472",
+					"PR #473 · Check the new bridge and the northern approaches to the creek crossing"];
+				const entries = titles.map((title, i) => {
+					const number = 470 + i, prUrl = "https://github.com/example/river/pull/" + number;
+					const entry = { ...task(lead, "merge", prUrl, title), number, prUrl };
+					return args.view === "attention" ? entry : { ...entry, kind: "ci_pending", updated, status: "unread" };
+				});
+				reply({ status: 200, body: { entries, hasMore: false } });
+				return true;
+			}
 			if (sessionStorage.timeline) {
 				const entries = args.view === "attention" ? [] : JSON.parse(sessionStorage.timeline)[args.project];
 				reply({ status: 200, body: { entries, hasMore: entries.length === 60 } });
@@ -332,6 +344,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	assert.ok(await thread.evaluate(el => el.scrollTop > 0 && el.scrollHeight > 2 * el.clientHeight));
 	assert.ok(questionBox.y >= headerBox.y + headerBox.height - 1, "Pinned question is below the sticky group heading");
 	await reach(question);
+	await checkMergeRows({ page, button, capture, back });
 	await checkTimelines({ page, button, capture, before });
 }
 
@@ -431,4 +444,48 @@ async function checkTimelines({ page, button, before, capture }) {
 	await zone("");
 	await device.detach();
 	await page.clock.setSystemTime(new Date());
+}
+
+
+// Reflow the same row instances across the two-line clamp, then use the
+// real appearance preference to compare both Inbox modes at both widths.
+async function checkMergeRows({ page, button, capture, back }) {
+	await page.evaluate(() => { sessionStorage.clear(); sessionStorage.merges = "1"; });
+	await page.reload();
+	await button(/^Choose view · Tasks/).waitFor();
+	await button("Menu").tap();
+	await button(/^Inbox · 4 open/).tap();
+	const heights = {};
+	const rows = page.locator(".inbox-row");
+	for (const spacing of ["compact", "normal"]) {
+		if (spacing === "normal") {
+			await button("Menu").tap();
+			await button("Settings").tap();
+			await page.getByRole("switch", { name: "Compact spacing" }).tap();
+			await back();
+		}
+		for (const mode of ["Needs you", "Activity"]) {
+			await button(/^Choose view/).tap();
+			await button(mode === "Activity" ? "Activity · 4 unread" : "Needs you · 4").tap();
+			await rows.last().waitFor();
+			for (const [width, height] of [[351, 758], [692, 716]]) {
+				await page.setViewportSize({ width, height });
+				await settle(page);
+				const key = mode + "-" + width;
+				const metrics = await rows.evaluateAll(nodes => nodes.map(el => {
+					const title = el.querySelector("strong");
+					return { height: el.getBoundingClientRect().height, clipped: title.scrollHeight > title.clientHeight,
+						target: el.querySelector("small").innerText.match(/#\d+/)?.[0] };
+				}));
+				console.log(spacing, key, metrics[0].height, metrics.map(row => row.target));
+				await capture("inbox-pr-" + spacing + "-" + key);
+				assert.ok(metrics.every(row => row.height >= 48));
+				assert.equal(metrics[2].clipped, width === 351);
+				assert.equal(metrics[3].clipped, width === 351);
+				assert.deepEqual(metrics.map(row => row.target), ["#470", "#471", width === 351 ? "#472" : undefined, undefined]);
+				if (spacing === "compact") heights[key] = metrics[0].height;
+				else assert.ok(metrics[0].height > heights[key]);
+			}
+		}
+	}
 }
