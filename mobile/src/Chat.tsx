@@ -9,7 +9,7 @@ import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { PromptFiles, promptParts, type Gallery, type Uploads } from "./PromptFiles";
 import { excerptQuote, OpenReply, ReadBody, ReplyExcerpt, ReplyReader } from "./ReplyReader";
-import { ChevronUp, CircleCheck, CloudAlert, History, Quote, RotateCw, Square } from "lucide-react";
+import { ChevronUp, CircleCheck, CircleStop, CloudAlert, History, Lock, Quote, RotateCw, Square } from "lucide-react";
 import { FileComposer, type Echo } from "./Attachments";
 import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
@@ -56,6 +56,25 @@ interface Props {
 	restoring?: boolean;
 	refreshTask?: () => unknown;
 	inputCard?: (activity: Activity, chat: Conversation) => ReactNode;
+}
+
+function readOnlyStatus(row: Session, chat: Conversation, reason?: string) {
+	if (reason) return <small>Read-only · {reason}</small>;
+	if (row.needsResume) return <small>Read-only · Resume from the task menu</small>;
+	if (row.provisionState === "failed") return <small>Read-only · Setup failed</small>;
+	const thread = chat.threadState;
+	if (thread?.status === "closed" || thread?.archivedAt || thread?.closedAt) return <small>Read-only · Conversation closed</small>;
+	if (thread?.status === "system_error") return <small>Read-only · Conversation error</small>;
+	if (row.statusReadiness !== "ready") return <small>Read-only · {presentation(row).label}</small>;
+	if (chat.controller === "stopped" || row.status === "exited" || row.activity?.state === "exited") {
+		return <div className="chat-stopped">
+			<span><CircleStop aria-hidden />Agent stopped</span>
+			<span><Lock aria-hidden />Read-only</span>
+		</div>;
+	}
+	const state = chat.controller === "recovering" ? "Recovering conversation" :
+		chat.controller === "connecting" ? "Connecting" : presentation(row).label;
+	return <small>Read-only · {state}</small>;
 }
 
 // Goal snapshots and clears complete an observation, even mid-turn.
@@ -341,9 +360,6 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 	const interruptStatus = waiting ? "Waiting for the turn to stop…" : retry ? "Interrupt unconfirmed. Review the turn in More." : "";
 	const recipient = row.taskParentId ? "Child · " + name + " · " + row.id : name;
 	const target = reviewer ? reviewTarget(reviewer) : [recipient, title(row) !== row.id && title(row), !row.taskParentId && row.id].filter(Boolean).join(" · ");
-	const reason = reviewReason || closed && !props.readOnlyHeader && (restriction(lead) || restriction(row) ||
-		(row.needsResume ? "Resume from the task menu" : chat.threadState?.status === "closed" || chat.threadState?.archivedAt ||
-			chat.threadState?.closedAt ? "Conversation closed" : presentation(row).label + " · " + chat.controller));
 
 	const gallery = !reviewer && requestOwner ? { client, handle, row, open } : undefined;
 	function entry(item: typeof rows[number], reports: ReportLink[]) {
@@ -436,7 +452,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 		{(!reviewer || chat.reviewId === reviewer.reviewId) && <ChatContext usage={chat.usage} />}
 		{!closedLead && <ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{!closedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
-		{reason && <small>Read-only · {reason}</small>}
+		{closed && !props.readOnlyHeader && readOnlyStatus(row, chat, reviewReason || restriction(lead) || restriction(row))}
 		<FeedbackSource.Provider value={{ client, scope, refreshEntry }}><div className="thread document" onCopy={copyMessage}>
 			<ReadingPane jumpRef={jump} scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={request.pin ?? messageId}>
 				{request.boundary ? <div className="earlier">

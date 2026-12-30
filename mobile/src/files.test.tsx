@@ -234,9 +234,10 @@ it("keeps staged identities on retry and omits the removed same-name file from t
 	async function submit() {
 		await waitFor(() => expect(send()).toBeEnabled());
 		fireEvent.click(send());
-		expect(send()).toBeDisabled();
-		expect(send()).toHaveAttribute("aria-busy", "true");
+		expect(screen.queryByRole("button", { name: /Send message/ })).toBeNull();
+		expect(screen.getByRole("button", { name: "Cancel submission" })).toBeEnabled();
 		await screen.findByText(/Delivery uncertain/);
+		expect(screen.queryByRole("button", { name: "Cancel submission" })).toBeNull();
 		expect(send()).toHaveAccessibleName("Retry · Send message");
 		expect(send()).toHaveAttribute("aria-busy", "false");
 	}

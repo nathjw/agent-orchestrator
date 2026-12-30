@@ -147,7 +147,10 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 		await resize(...size);
 		await capture("general-" + (before ? "before-" : "after-") + size[0]);
 		assert.equal((await page.locator("header").boundingBox()).height, 54);
-		if (!before) await target(plus);
+		if (!before) {
+			await target(plus);
+			await target(page.locator(".empty-chats button"));
+		}
 	}
 	await resize(351, 758);
 	await page.locator(".empty-chats button").tap();

@@ -1,3 +1,4 @@
+import { BusyIcon } from "./BusyIcon";
 import { Maximize2 } from "lucide-react";
 import type { Reviewer } from "./reviewers";
 import type { Uploads } from "./PromptFiles";
@@ -234,6 +235,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const [pending, picking] = useState(false);
 	const [delivering, lock] = useState(false);
 	const sending = delivering || !!opening?.sending;
+	const pressedAction = useRef<string | undefined>(undefined);
 	const [error, report] = useState("");
 	const [expanded, expand] = useState(false);
 	const menu = useChatMenu();
@@ -334,6 +336,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			files.length || quote ? "Remove files and quotes before compacting." :
 			attempt || savedGuidance ? "Check the previous delivery before compacting." :
 			disabled || !writable ? "Reconnect and refresh this chat before compacting." : ""));
+	const receiptBlocked = pending || !writable || disabled;
 	const blocked = requesting || commands.composing || oversized || imagesUnavailable && !!files.length || readOnly || disabled || sending || pending || state !== "ready" || !writable ||
 		!prompt.trim() && (!!opening || !files.length);
 	async function compact() {
@@ -408,7 +411,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		}
 		const recovery = checkReceipt ? guidance : undefined;
 		if (!client || active.current || (checkReceipt ? !recovery : attempt?.steer)) return;
-		if (recovery ? !writable || disabled : blocked) return;
+		if (recovery ? receiptBlocked : blocked) return;
 		const controller = new AbortController();
 		active.current = controller;
 		controls?.clearFeedback();
@@ -500,7 +503,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const notice = controls?.interruptStatus || error || (!progressing && !requesting && reason) || delivery;
 	const status = [notice, validation !== notice && validation].filter(Boolean).join(" ") || controls?.feedback;
 	const guidanceReceipt = guidance && !sending &&
-		<button disabled={!writable || disabled} onClick={() => send(true)}>Check guidance receipt</button>;
+		<button disabled={receiptBlocked} onClick={() => send(true)}>Check guidance receipt</button>;
 	const extras = <>
 		{quote && <div className="row quoted"><blockquote>{quote.text}</blockquote>
 			<button className="ghost" disabled={sending} aria-label="Remove quote" onClick={controls?.removeQuote}><XIcon /></button></div>}
@@ -513,6 +516,8 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		}} />
 	</>;
 	const discard = <button className="secondary" disabled={sending || pending} onClick={() => confirmDiscard(true)}>Discard phone copy</button>;
+	const cancel = pending ? "Cancel file preparation" : delivering ? "Cancel submission" : undefined;
+	const action = cancel ?? label;
 	const composer = <section className={"reply" + (expanded ? " writing" : "")} aria-label="Reply"
 		{...controls && commands.events} onChange={() => {
 			revision.current++;
@@ -535,8 +540,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 					controls?.editor.current?.focus();
 				}}>Start separate reply</button>
 			</>}
-			{delivering && <button className="secondary" onClick={() => active.current?.abort()}>Cancel submission</button>}
-			{pending && <button className="secondary" onClick={picker.cancel}>Preparing files… Cancel</button>}
+			{pending && <p className="preparing" role="status"><BusyIcon />Preparing files…</p>}
 		</div>
 		{commands.picker}
 		<div className="reply-line">
@@ -545,10 +549,25 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 				disabled={imagesUnavailable || requesting || sending || opening?.locked || pending || state !== "ready" || files.length >= 8} onClick={picker.pick}><PlusIcon /></button>
 			<DraftField scope={view} editor={opening?.editor ?? controls?.editor} submit={() => send()} label={opening ? "First message" : "Message " + target}
 				placeholder={opening ? "Message" : "Message " + recipient} expanded={expanded} />
-			<button className="chat-arrow" aria-label={(error && !attempt?.steer ? "Retry · " : "") + label}
-				aria-busy={requesting || sending || pending} aria-description={status || progress || undefined}
-				onPointerDown={event => { if (command || commands.picker) event.preventDefault(); }}
-				disabled={blocked || !!reason || attempt?.steer} onClick={() => send()}><ChatArrow /></button>
+			<button key={cancel ?? "submit"} className={cancel ? "reply-cancel" : "chat-arrow"}
+				aria-label={cancel ?? (error && !attempt?.steer ? "Retry · " : "") + label}
+				aria-busy={cancel ? undefined : requesting || sending} aria-description={status || progress || undefined}
+				disabled={!cancel && (blocked || !!reason || attempt?.steer)}
+				onPointerDown={event => {
+					pressedAction.current = action;
+					if (cancel || command || commands.picker) event.preventDefault();
+				}}
+				onPointerCancel={() => { pressedAction.current = undefined; }}
+				onClick={event => {
+					// Chromium can retarget a touch click when a pick finishes under
+					// the finger. Keyboard and assistive clicks have no pointer press.
+					const pressed = pressedAction.current;
+					pressedAction.current = undefined;
+					if (event.detail && pressed !== action) return;
+					if (pending) picker.cancel();
+					else if (delivering) active.current?.abort();
+					else void send();
+				}}>{cancel ? <XIcon /> : <ChatArrow />}</button>
 		</div>
 	</section>;
 	return <>

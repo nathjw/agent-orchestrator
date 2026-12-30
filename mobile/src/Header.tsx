@@ -1,4 +1,5 @@
-import { LoaderCircle, Archive, Bell, Check, CirclePause, FileDiff, FileText, FolderOpen, Inbox, Info, ListChecks, ListOrdered, MessageCircle, Users, Workflow, type LucideIcon } from "lucide-react";
+import { BusyIcon } from "./BusyIcon";
+import { Archive, Bell, Check, CirclePause, FileDiff, FileText, FolderOpen, Inbox, Info, ListChecks, ListOrdered, MessageCircle, Users, Workflow, type LucideIcon } from "lucide-react";
 import { Children, createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
@@ -41,7 +42,7 @@ export const Connection = createContext<{
 export const reconnecting = "Reconnecting · Drafts only";
 
 export function ConnectionSpinner() {
-	return <LoaderCircle className="connection-spinner" aria-hidden />;
+	return <BusyIcon className="connection-spinner" aria-hidden />;
 }
 
 const SlotsContext = createContext<Slots | null>(null);

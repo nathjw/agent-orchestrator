@@ -533,6 +533,8 @@ it("keeps identical events, distinguishing owners, agents and exact PR numbers o
 	expect(rows[6].querySelector("small")).toHaveTextContent("Review changes requested · PR #47");
 	expect(rows[7].querySelector("small")).not.toHaveTextContent("#470");
 	expect(rows[7]).toHaveAccessibleName(/Checks running.*Unread/);
+	expect(rows[7].querySelector(".chat-lattice")).toBeInTheDocument();
+	expect(rows[0].querySelector(".chat-lattice")).toBeNull();
 	home.client.close();
 });
 

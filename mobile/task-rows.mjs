@@ -43,7 +43,7 @@ export async function checkLayout(rows, wide, gutter) {
 		return {
 			y: button.top, gutter: button.left - box(row.closest(".master")).left,
 			height: button.height, width: button.width, title: first.width, titleFits,
-			icons: children.filter(el => el.matches('svg[aria-hidden="true"]')).map(el => box(el).width),
+			icons: children.filter(el => el.matches(':is(svg, .busy-icon)[aria-hidden="true"]')).map(el => box(el).width),
 			aligned: last.left >= first.right && last.right >= button.right - button.width / 3,
 			stacked: last.top >= first.bottom && first.left === last.left,
 			fits: row.scrollWidth <= row.clientWidth && status.scrollWidth <= status.clientWidth &&

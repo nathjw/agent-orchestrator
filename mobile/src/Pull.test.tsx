@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { Pull } from "./Pull";
 
@@ -65,4 +65,23 @@ it("routes keyboard refresh to the focused pane and gives the open sheet priorit
 	fireEvent.click(screen.getByRole("button", { name: "Refresh settings" }));
 	expect(sheet).toHaveBeenCalledTimes(1);
 	expect(list).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the pull arrow through release and shows the lattice only during the read", async () => {
+	let finish!: () => void;
+	const read = () => new Promise<void>(resolve => { finish = resolve; });
+	render(<div><Pull name="tasks" read={read}><p>Tasks</p></Pull></div>);
+	const action = screen.getByRole("button", { name: "Refresh tasks" });
+	drag(screen.getByText("Tasks"), () => {
+		expect(action.dataset.pull).toBe("ready");
+		expect(action.querySelector("svg")).toBeTruthy();
+		expect(action.querySelector(".chat-lattice")).toBeNull();
+	});
+	expect(action.dataset.pull).toBe("busy");
+	expect(action.querySelector(".chat-lattice")).toBeTruthy();
+	expect(action.querySelector("svg")).toBeNull();
+	await act(async () => finish());
+	expect(action.dataset.pull).toBeUndefined();
+	expect(action.querySelector(".chat-lattice")).toBeNull();
+	expect(action.querySelector("svg")).toBeTruthy();
 });

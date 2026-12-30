@@ -132,13 +132,11 @@ body { overflow: hidden; }
 .startup, .frame { position: absolute; top: 0; left: 0; width: 100%; height: 100dvh; }
 .startup-progress { max-width: none; align-items: center; }
 .startup-progress > div { display: grid; justify-items: center; gap: 20px; }
-.connection-spinner { color: var(--blue); width: 22px; height: 22px; stroke-width: 1.6; }
+.busy-icon { display: inline-grid; place-items: center; flex: none; width: 1.125rem; height: 1.125rem; }
+.connection-spinner { color: var(--blue); width: 22px; height: 22px; }
 .connection-title { display: flex; align-items: center; gap: .125rem; }
 .connection-title svg { height: 1em; }
-header .context .connection-spinner, .editor .bar .connection-spinner, .search-connection svg { color: var(--blue); width: 13px; height: 13px; vertical-align: -2px; margin-right: 5px; }
-@media (prefers-reduced-motion: no-preference) {
-	.connection-spinner { animation: refresh 1s linear infinite; }
-}
+header .connection-spinner, .editor .bar .connection-spinner, .search-connection svg { color: var(--blue); width: 13px; height: 13px; vertical-align: -2px; margin-right: 5px; }
 .frame {
 	--bar: max(54px, 3.25rem);
 	display: grid;
@@ -404,7 +402,7 @@ button.setting-switch.ghost { color: inherit; justify-content: space-between; wi
 button.task-row:active { background: var(--sidebar); }
 .task-row small { display: block; margin-top: .125rem; font-size: .8125rem; font-weight: 400; }
 .task-row strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.task-row svg { color: var(--muted-foreground); width: 1.125rem; }
+.task-row :is(svg, .busy-icon) { color: var(--muted-foreground); width: 1.125rem; }
 .unread { flex: none; width: .625rem; height: .625rem; border-radius: 100%; background: var(--blue); }
 .task-status { font-weight: 600; }
 .task-status.attention { color: var(--amber); }
@@ -595,7 +593,7 @@ select {
 .inbox-row[data-tone="automation"] { --inbox-tone: var(--blue); }
 .inbox-row[data-tone="failure"] { --inbox-tone: var(--red); }
 .inbox-row[data-tone="merged"] { --inbox-tone: var(--color-status-merged); }
-.inbox-row > svg:first-child { color: var(--inbox-tone); width: 16px; height: 16px; }
+.inbox-row > :is(svg, .busy-icon):first-child { color: var(--inbox-tone); width: 16px; height: 16px; }
 .inbox-request > svg:first-child { align-self: start; margin-top: .125rem; }
 .inbox-row > svg:last-child { width: 14px; height: 14px; }
 .inbox-row .unread { width: 7px; height: 7px; margin-inline: 3.5px; }
@@ -613,7 +611,7 @@ select {
 	/* Leave room for an extra wrapped title with wider system fonts. */
 	[data-density="compact"] .master .inbox-event { padding-block: .1875rem; }
 	.master .inbox-request { padding-block: var(--pad); }
-	.inbox-row > svg:first-child { width: 18px; height: 18px; margin: 0; align-self: center; }
+	.inbox-row > :is(svg, .busy-icon):first-child { width: 18px; height: 18px; margin: 0; align-self: center; }
 	.inbox-event .inbox-copy {
 		display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .5rem;
 		font-size: .8125rem; font-weight: 400; line-height: 1.0625rem; color: var(--muted-foreground);
@@ -680,7 +678,7 @@ button.pull-action {
 	pointer-events: none;
 }
 button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
-.pull-action svg {
+.pull-action :is(svg, .busy-icon) {
 	width: 38px;
 	height: 38px;
 	padding: 9px;
@@ -689,10 +687,6 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 	box-shadow: 0 3px 13px #0006;
 	opacity: var(--travel, 1);
 	transform: rotate(calc((var(--travel, 1) - 1) * 240deg));
-}
-@media (prefers-reduced-motion: no-preference) {
-	.pull-action[data-pull=busy] svg { animation: refresh 1s linear infinite; }
-	@keyframes refresh { to { transform: rotate(1turn); } }
 }
 
 /* Image previews keep the same fitted raster on both sides of a fold. */

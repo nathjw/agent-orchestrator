@@ -1,5 +1,6 @@
+import { BusyIcon } from "./BusyIcon";
 import { Bell, Bot, ChevronDown, ChevronUp, CircleAlert, CircleCheck, CircleStop, CircleX, ClipboardCheck, Gauge,
-	GitMerge, GitPullRequest, GitPullRequestClosed, History, ListOrdered, LoaderCircle, MessageCircle,
+	GitMerge, GitPullRequest, GitPullRequestClosed, History, ListOrdered, MessageCircle,
 	MessageCircleQuestionMark, MessageSquareDiff, ReceiptText, ShieldCheck, Workflow, type LucideIcon } from "lucide-react";
 import { HeaderOptions, ScreenHeader } from "./Header";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -14,12 +15,12 @@ import { useWindow } from "./window";
 import { useQueue } from "./useQueue";
 import { QueryState } from "./TaskList";
 
-const icons: Record<Entry["kind"], LucideIcon> = {
+const icons: Record<Entry["kind"], LucideIcon | typeof BusyIcon> = {
 	gate: Workflow, inspection: ReceiptText, planning: ClipboardCheck, approval: ShieldCheck,
 	user_input: MessageCircleQuestionMark, waiting_input: MessageCircleQuestionMark, blocked: CircleAlert,
 	setup: CircleX, recovery: CircleAlert, item: ListOrdered, queue: ListOrdered, cost: Gauge, group_cost: Gauge,
-	merge: GitMerge, review: GitPullRequest, ci_pending: LoaderCircle, ci_failing: CircleX, ci_passing: CircleCheck,
-	automation: Bot, active: LoaderCircle, idle: MessageCircle, exited: CircleStop, needs_input: MessageCircleQuestionMark,
+	merge: GitMerge, review: GitPullRequest, ci_pending: BusyIcon, ci_failing: CircleX, ci_passing: CircleCheck,
+	automation: Bot, active: BusyIcon, idle: MessageCircle, exited: CircleStop, needs_input: MessageCircleQuestionMark,
 	review_completed: ClipboardCheck, review_changes_requested: MessageSquareDiff, pr_closed_unmerged: GitPullRequestClosed,
 	pr_merged: GitMerge, ready_to_merge: GitPullRequest, work_queue_start_failed: CircleX, work_queue_failed: CircleX,
 };

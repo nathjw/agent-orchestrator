@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { BusyIcon } from "./BusyIcon";
 
 type Read = () => unknown;
 const Reads = createContext<Set<Read> | null>(null);
@@ -44,6 +45,7 @@ export function Pull({ name, read, children, scope }: {
 	const button = useRef<HTMLButtonElement>(null);
 	const latest = useRef(read);
 	latest.current = read;
+	const [refreshing, setRefreshing] = useState(false);
 	const [reads] = useState(() => new Set<Read>());
 	const run = useRef<Read>(undefined);
 	useLayoutEffect(() => {
@@ -51,6 +53,7 @@ export function Pull({ name, read, children, scope }: {
 		const pane = action.parentElement!;
 		let drag: { id: number; x: number; y: number; distance: number; target: Element } | undefined;
 		let busy = false;
+		setRefreshing(false);
 		const controller = new AbortController();
 		const { signal } = controller;
 		const active = () => !document.hidden && !pane.closest("[hidden]") &&
@@ -76,12 +79,13 @@ export function Pull({ name, read, children, scope }: {
 			if (busy || !active()) return;
 			clear();
 			busy = true;
+			setRefreshing(true);
 			progress(threshold);
 			try {
 				await Promise.all([latest.current(), ...Array.from(reads, read => read())]);
 			} finally {
 				busy = false;
-				if (!signal.aborted) clear();
+				if (!signal.aborted) { setRefreshing(false); clear(); }
 			}
 		}
 		run.current = refresh;
@@ -141,9 +145,9 @@ export function Pull({ name, read, children, scope }: {
 		{children}
 		<button ref={button} className="pull-action" aria-label={"Refresh " + name} aria-keyshortcuts="Control+r F5"
 			onClick={() => run.current?.()}>
-			<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+			{refreshing ? <BusyIcon /> : <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
 				<path d="M21 3v6h-6M21 9a9 9 0 1 0 0 6" />
-			</svg>
+			</svg>}
 		</button>
 	</Reads.Provider>;
 }

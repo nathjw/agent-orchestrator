@@ -20,7 +20,7 @@ function paired(handle = "north") {
 	const scope = { handle, generation: "1" };
 	const state = { modes: ["default", "accept-edits", "auto", "bypass-permissions"], writes: [] as StandaloneBody[], operations: [] as string[], opened: false, legacy: false,
 		committed: "", reserved: "", failDelivery: "", defaultModel: "",
-		hold: false, incomplete: false, wrongId: false, ready: true, source: "host", session: { ...row },
+		empty: false, hold: false, incomplete: false, wrongId: false, ready: true, source: "host", session: { ...row },
 		release: () => {}, receiptSupport: true, login: false, saved: false };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const request = JSON.parse(raw);
@@ -31,7 +31,7 @@ function paired(handle = "north") {
 			port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...request, body, status }) })));
 		switch (op) {
 			case "getInbox": return reply({ entries: [], hasMore: false });
-			case "listSessions": return reply({ sessions: [{ ...row, id: "unrelated" }] });
+			case "listSessions": return reply({ sessions: state.empty ? [] : [{ ...row, id: "unrelated" }] });
 			case "getStandaloneLaunch": return state.legacy ? reply({}, 501) :
 				reply({ worker: args.worker, chatHarnesses: ["codex"], memories: { source: state.source, status: "available", key: "a".repeat(64) } });
 			case "getAgentReadiness":
@@ -90,6 +90,22 @@ async function send(label = "Send message") {
 	await waitFor(() => expect(button(label)).toBeEnabled());
 	fireEvent.click(button(label));
 }
+
+it("opens the same unsent first message from the empty pill and header plus", async () => {
+	const { view, state } = paired();
+	state.empty = true;
+	render(view);
+	fireEvent.click(button("General Chat"));
+	await screen.findByText("Start a conversation");
+	expect(screen.getAllByRole("button", { name: "New chat" })).toHaveLength(2);
+	fireEvent.click(document.querySelector(".empty-chats button")!);
+	expect(field()).toHaveFocus();
+	write("Keep this draft");
+	await back();
+	header("New chat");
+	expect(field()).toHaveValue("Keep this draft");
+	expect(state.writes).toHaveLength(0);
+});
 
 it("checks exact receipts, retries only an identical upload and never creates a follow-up", async () => {
 	const { state, view } = paired();

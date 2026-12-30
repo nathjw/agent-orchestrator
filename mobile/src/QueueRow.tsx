@@ -1,4 +1,5 @@
-import { CircleAlert, CircleCheck, Clock, LoaderCircle, Pencil } from "lucide-react";
+import { BusyIcon } from "./BusyIcon";
+import { CircleAlert, CircleCheck, Clock, Pencil } from "lucide-react";
 import type { Ref } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import type { Navigation } from "./Shell";
@@ -16,7 +17,7 @@ export function QueueRow({ item, nav, order, ref }: { item: Summary; nav: Naviga
 	const selected = nav.route.detail;
 	const title = itemTitle(item);
 	const Icon = issue ? CircleAlert : item.draft ? Pencil : item.state === "completed" ? CircleCheck :
-		item.state === "in_progress" ? LoaderCircle : Clock;
+		item.state === "in_progress" && item.phase !== "paused" ? BusyIcon : Clock;
 	const metadata = [reason || types[item.taskType], state?.duplicates.has(title) && item.id].filter(Boolean);
 	return <button ref={ref} className="task-row queue-row" data-anchor={item.id} data-revision={item.revision} data-created={item.createdAt}
 		aria-pressed={selected?.kind === "item" && selected.item === item.id && (!selected.createdAt || selected.createdAt === item.createdAt)}

@@ -1,5 +1,6 @@
+import { BusyIcon } from "./BusyIcon";
 import { ActionRow } from "./ActionRow";
-import { ChevronRight, ChevronUp, FilePenLine, Circle, CircleAlert, CircleCheck, FolderOpen, GitFork, LoaderCircle } from "lucide-react";
+import { ChevronRight, ChevronUp, FilePenLine, Circle, CircleAlert, CircleCheck, FolderOpen, GitFork } from "lucide-react";
 import { WorkflowSummary } from "./WorkflowSummary";
 import { implementationRef, implementationLabel } from "../../packages/product-ui/src/workflow-default";
 import { Reference } from "./Reference";
@@ -95,7 +96,7 @@ function Progress({ view }: { view: RunView }) {
 	return <div className="sequence" role="list" aria-label="Recent progress">
 		{cards.map(card => {
 			const Icon = card.tone === "done" || card.tone === "merged" ? CircleCheck :
-				card.tone === "active" ? LoaderCircle : ["failed", "attention", "blocked"].includes(card.tone) ? CircleAlert : Circle;
+				card.tone === "active" ? BusyIcon : ["failed", "attention", "blocked"].includes(card.tone) ? CircleAlert : Circle;
 			return <div key={card.id} role="listitem">
 				<Icon className={card.tone} />
 				<span>{card.title}<small>{card.text}</small></span>
