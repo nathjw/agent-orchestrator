@@ -1,3 +1,4 @@
+import { DownloadProvider } from "./Download";
 import { Startup } from "./Startup";
 import { CloudOff, Check, Folders, Settings, Workflow } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -192,6 +193,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 			target={target} nav={nav} manage={() => manage("settings")} inbox={inbox} />;
 	const switchProject = () => show(true);
 	return <Connection value={{ phase, editor, setEditor, banner }}><QueueProvider key={id} project={id} client={live} observe={inbox.observeQueue}>
+		<DownloadProvider key={host.handle} client={live}>
 		<Shell host={displayHost} attentionCount={inbox.value ? own.length : undefined} otherCount={entries.length - own.length}
 			incomplete={inbox.stale} partial={inbox.value?.more} project={{ id, label }} banner={!editor && banner} switchContext={switchProject}
 			chooser={switching ? { content: projects, close: closeProjects, search: search.show, searching: search.open } : undefined}
@@ -208,5 +210,6 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 				Tasks: { list: nav => <TaskList attention={inbox} nav={nav} project={id} client={live} />, detail },
 				Queue: id ? { list: nav => <QueueList nav={nav} />, detail } : undefined,
 			}} />
+		</DownloadProvider>
 	</QueueProvider></Connection>;
 }

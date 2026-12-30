@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private var viewer: IsolatedHtmlViewer? = null
     private var browser: WebView? = null
     private var bridge: Bootstrap? = null
+    private var save: DocumentSave? = null
     private var picker: DocumentPicker? = null
     private var files: Documents? = null
     private var data: DataChannel? = null
@@ -104,6 +105,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == PICK_DOCUMENTS) picker?.result(resultCode == RESULT_OK, data)
+        else save?.result(requestCode, resultCode == RESULT_OK, data)
     }
 
     override fun onStart() {
@@ -150,6 +152,7 @@ class MainActivity : Activity() {
         val local = command.local
         if (!local) channel?.bind(null)
         if (command.op in setOf("select", "forget", "save", "pair")) {
+            save?.cancel()
             picker?.cancel()
             files?.retain(null)
         }
@@ -178,7 +181,10 @@ class MainActivity : Activity() {
                             browser?.evaluateJavascript("window.dispatchEvent(new Event('ao-storage-error'))", null)
                         }
                     } else if (!work.cancelled && channel === data) {
-                        if (registry(context).selected()?.status == Status.REVOKED) files?.retain(null)
+                        if (registry(context).selected()?.status == Status.REVOKED) {
+                            save?.cancel()
+                            files?.retain(null)
+                        }
                         if (foreground && result != STORAGE_ERROR) channel?.bind(registry(context).selected())
                         reply(result)
                     }
@@ -243,7 +249,10 @@ class MainActivity : Activity() {
             val previews = Previews(docs, IsolatedRenderer(applicationContext)::raster)
             val documents = DocumentPicker(applicationContext, docs, current = {
                 registry(applicationContext).selected()?.takeUnless { it.status == Status.REVOKED }?.handle
-            }) { intent -> startActivityForResult(intent, PICK_DOCUMENTS) }
+            }) { intent ->
+                check(save?.choosing != true)
+                startActivityForResult(intent, PICK_DOCUMENTS)
+            }
             picker = documents
             view.webViewClient = LocalClient(previews)
             WebViewCompat.addWebMessageListener(view, "aoDocuments", setOf(ORIGIN)) { sender, message, origin, main, proxy ->
@@ -257,6 +266,7 @@ class MainActivity : Activity() {
             val operations = DataChannel({ runOnUiThread(it) }, {
                 docs.retain(null)
                 registry(applicationContext).revoke(it)
+                runOnUiThread { save?.cancel() }
             }, docs, previews, html) { url ->
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
@@ -268,6 +278,27 @@ class MainActivity : Activity() {
                 }
             }
             data = operations
+            val downloads = DocumentSave(applicationContext, { registry(applicationContext).selected() }, { host ->
+                try { registry(applicationContext).revoke(host) }
+                finally {
+                    runOnUiThread {
+                        if (data === operations && registry(applicationContext).selected()?.handle == host.handle) {
+                            docs.retain(null)
+                            notifyFrame("ao-network")
+                        }
+                    }
+                }
+            }) { intent, code ->
+                check(foreground && !documents.launched)
+                startActivityForResult(intent, code)
+            }
+            save = downloads
+            WebViewCompat.addWebMessageListener(view, "aoDownloads", setOf(ORIGIN)) { sender, message, origin, main, proxy ->
+                if (sender === browser && foreground && main && origin.toString() == ORIGIN &&
+                    message.type == WebMessageCompat.TYPE_STRING) {
+                    downloads.receive(message.data.orEmpty(), operations.generation) { proxy.postMessage(it) }
+                }
+            }
             WebViewCompat.addWebMessageListener(view, "aoData", setOf(ORIGIN)) { sender, message, origin, main, proxy ->
                 if (sender === browser && foreground && message.type == WebMessageCompat.TYPE_STRING) {
                     operations.receive(origin.toString(), main, message.data.orEmpty()) { proxy.postMessage(it) }
@@ -357,6 +388,8 @@ class MainActivity : Activity() {
         data?.close()
         data = null
         viewer = null
+        save?.close()
+        save = null
         picker?.detach()
         picker = null
         files?.close()

@@ -18,7 +18,8 @@ from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree
 
 
-adaptive = sys.argv[1:] == ["--adaptive"]
+downloads = sys.argv[1:] == ["--downloads"]
+adaptive = downloads or sys.argv[1:] == ["--adaptive"]
 upgrade = len(sys.argv) == 3 and sys.argv[1] == "--upgrade"
 variant = "candidate" if upgrade else "fixture" if adaptive else "debug"
 package = "io.aoagents.android." + variant
@@ -170,7 +171,7 @@ i{flex:1;background:#94e8cd;border-radius:5px 5px 0 0}</style>
 window.onload = async () => {
   const blocked = async url => {try {await fetch(url);return false} catch {return true}};
   const result = document.querySelector('#result');
-  if (self.origin !== 'null' || window.aoData || window.aoDocuments || window.aoBootstrap || window.aoDrafts ||
+  if (self.origin !== 'null' || window.aoData || window.aoDownloads || window.aoDocuments || window.aoBootstrap || window.aoDrafts ||
       window.RTCPeerConnection || window.webkitRTCPeerConnection || window.open('about:blank') ||
       !document.querySelector('#dot').naturalWidth) return;
   try {localStorage.setItem('x','1'); return} catch {}
@@ -288,9 +289,14 @@ class Listener(BaseHTTPRequestHandler):
                 if self.path == f"/api/v1/sessions/lab-1/preview/files/{name}?source=artifact&raw=true&artifactVersion=1":
                     artifact_reads.append(name)
                     self.send_response(200)
-                    self.send_header("Content-Type", "application/zip" if name.endswith(".zip") else "image/png")
+                    self.send_header("ETag", f'"{digest}"')
+                    mime = {".zip": "application/zip", ".txt": "text/plain", ".png": "image/png"}
+                    self.send_header("Content-Type", mime.get(Path(name).suffix, "application/octet-stream"))
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
+                    if name == "Notes.txt" and artifact_reads.count(name) == 1:
+                        self.close_connection = True
+                        return self.wfile.write(data[:3])
                     return self.wfile.write(data)
             if self.path == "/api/v1/sessions/lab-1/artifact-versions?path=Crossings.html":
                 return self.reply(200, path=path, versions=[dict(version=v, size=len(data), fileFingerprint=report_hashes[v])
@@ -679,7 +685,14 @@ def check_adaptive(port):
     global report, report_versions, report_hashes
     # Keep pairing codes and server credentials out of instrumentation.
     adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
-    for phase in ("LauncherIconTest#keyCrew", "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
+    if downloads:
+        artifacts["Design.bin"] = bytes(range(256)) * 21
+        artifacts["Survey.txt"] = b"Landmark 1024\n" * 1300000
+        artifacts["Notes.txt"] = b"Creek notes"
+        report = b"<p>Survey</p>"
+        report_versions = {1: report}
+        online.set()
+    for phase in ("HtmlViewerTest#saveOriginals",) if downloads else ("LauncherIconTest#keyCrew", "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
                   "AdaptiveTest#isolatedFilePreviews", "AdaptiveTest#imageGestures", "WorkdayTest#cover", "WorkdayTest#expanded",
                   "HtmlViewerTest#interactiveReport", "HtmlViewerTest#reclaimAfterRestart", "HtmlViewerTest#largeReports"):
         if phase == "HtmlViewerTest#largeReports":
@@ -727,6 +740,22 @@ def check_adaptive(port):
                 raise RuntimeError("Missing synthetic report capture")
             (Path(os.environ["AO_CAPTURE"]) / "report.png").write_bytes(image)
         print(phase, "passed")
+    if downloads:
+        if artifact_reads != [*artifacts, "Notes.txt"] or leak.is_set():
+            raise RuntimeError("Unexpected file transfers")
+        if directory := os.getenv("AO_CAPTURE"):
+            image = subprocess.check_output(["adb", "exec-out", "run-as", package, "cat", "cache/picker.png"], timeout=10)
+            (Path(directory) / "picker.png").write_bytes(image)
+        if "Notes.txt" in adb("shell", "ls", "/sdcard/Download"):
+            raise RuntimeError("Partial output survived")
+        for name, original in artifacts.items():
+            if name == "Notes.txt":
+                name = "Field.txt"
+            saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + name], timeout=30)
+            if saved != original:
+                raise RuntimeError("Downloaded bytes differ")
+            print("Verified", name, len(saved), "bytes", hashlib.sha256(saved).hexdigest())
+        return
     if registrations != 1 or health_checks != 3 or leak.is_set() or artifact_reads != list(artifacts):
         raise RuntimeError("Unexpected report network access")
     print("Adaptive comparison, typing, font scale, process restart and Android Back passed")

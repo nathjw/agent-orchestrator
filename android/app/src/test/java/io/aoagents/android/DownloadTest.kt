@@ -1,0 +1,119 @@
+package io.aoagents.android
+
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okio.ByteString.Companion.encodeUtf8
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+
+class DownloadTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val bytes = "review\u0000".repeat(12000)
+    private val hash = bytes.encodeUtf8().sha256().hex()
+    private val fields = mapOf("kind" to "artifact", "projectId" to "", "sessionId" to "chat",
+        "artifactId" to "file", "createdAt" to "2026-01-01T00:00:00Z", "path" to "files/Review.bin",
+        "size" to bytes.length.toDouble(), "fingerprint" to hash, "version" to 2.0)
+
+    @Test fun closedSourceAndName() {
+        val url = destination("https://lab.invalid", false)
+        for (suffix in listOf("html", "md", "txt", "png", "pdf", "zip", "bin")) {
+            val op = Operation.download(url, fields + mapOf("path" to "a/Review #1.$suffix", "size" to 33e9))
+            assertEquals("/api/v1/sessions/chat/preview/files/a/Review%20%231.$suffix", op.url.encodedPath)
+            assertEquals("source=artifact&raw=true&artifactVersion=2", op.url.encodedQuery)
+            assertNull(op.preview)
+            assertNull(op.html)
+            assertFalse(op.jsonRead)
+            assertEquals(33000000000L, op.original!!.size)
+        }
+        for (bad in listOf("kind" to "url", "uri" to "content://provider/id", "path" to "../x", "path" to "/etc/file",
+            "path" to "http://a", "artifactId" to "", "version" to 2.5, "size" to -1.0, "fingerprint" to "")) {
+            assertThrows(Exception::class.java) { Operation.download(url, fields + bad) }
+        }
+        assertThrows(Exception::class.java) { Operation.from(url, "download", fields) }
+        assertEquals("note_.txt", suggestedName("bundle/note\u202e.txt", null))
+        assertEquals("Review (v2).md", suggestedName("files/Review.md", 2))
+        val long = suggestedName("📷".repeat(200) + ".png", 2)
+        assertTrue(long.endsWith(" (v2).png") && long.toByteArray().size <= 255)
+    }
+
+    private fun MockWebServer.response(reply: MockResponse) {
+        enqueue(MockResponse().setBody("""{"hostId":"lab","apiVersion":1}"""))
+        enqueue(MockResponse().setResponseCode(401).setBody("""{"code":"BAD_PASSWORD"}"""))
+        enqueue(reply)
+    }
+
+    private fun MockWebServer.history(created: String = fields["createdAt"].toString()) {
+        val row = mapOf("version" to 2, "size" to bytes.length, "fileFingerprint" to hash)
+        response(MockResponse().setBody(json.toJson(mapOf("path" to fields["path"],
+            "versions" to listOf(row + ("version" to 3), row)))))
+        val file = mapOf("registered" to true, "path" to fields["path"], "id" to "file", "sha256" to hash, "size" to bytes.length)
+        response(MockResponse().setBody(json.toJson(mapOf("session" to mapOf(
+            "createdAt" to created, "id" to "chat", "artifactFiles" to listOf(file))))))
+    }
+
+    private fun MockWebServer.host() = Host("device", "Lab", url("/").toString(), "lab", "aod_" + "b".repeat(64))
+    private fun raw() = MockResponse().setBody(bytes).setHeader("ETag", "\"$hash\"")
+
+    @Test fun rechecksTheExactHistoricalRowAndOwnerBeforeWriting() {
+        MockWebServer().use { server ->
+            val host = server.host()
+            val source = ArtifactDownload(host, Work(), fields)
+            server.history()
+            assertEquals("Review (v2).bin", source.verify())
+            server.response(raw())
+            server.history("2026-02-01T00:00:00Z")
+            assertEquals(Status.STALE, assertThrows(Failure::class.java) {
+                saveOriginal(temp.root, source, {}, {}) { error("Changed owner") }
+            }.status)
+            server.response(MockResponse().setResponseCode(401).setBody("""{"code":"DEVICE_REVOKED"}"""))
+            assertEquals(Status.REVOKED, assertThrows(Failure::class.java) {
+                saveOriginal(temp.root, source, {}, {}) { error("Revoked") }
+            }.status)
+            assertFalse(host.matchesPairing(host.updated(status = Status.REVOKED)))
+            assertFalse(host.matchesPairing(host.updated(address = "https://new.invalid")))
+            assertFalse(host.matchesPairing(Host("other", host.label, host.address, host.identity, host.token)))
+            assertTrue(host.matchesPairing(host.updated(workspace = "new view")))
+            assertTrue(temp.root.list()!!.isEmpty())
+        }
+    }
+
+    @Test fun errorsAndCancellationNeverReportACompleteWrite() {
+        MockWebServer().use { server ->
+            for (fault in listOf("eof", "open", "write", "close", "cancel", "success")) {
+                val work = Work()
+                val source = ArtifactDownload(server.host(), work, fields)
+                server.response(if (fault == "eof") raw().setChunkedBody(bytes.dropLast(1), 8192) else raw())
+                if (fault != "eof") server.history()
+                var closed = false
+                val output = object : ByteArrayOutputStream() {
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        check(len <= 32768)
+                        if (fault == "write") throw IOException("Full")
+                        super.write(b, off, len)
+                        if (fault == "cancel") work.cancel()
+                    }
+                    override fun close() {
+                        closed = true
+                        if (fault == "close") throw IOException("Close error")
+                    }
+                }
+                fun save() = saveOriginal(temp.root, source, work::check, {}) {
+                    check(fault != "eof")
+                    if (fault == "open") throw IOException("Denied")
+                    output
+                }
+                if (fault == "success") {
+                    save()
+                    assertArrayEquals(bytes.toByteArray(), output.toByteArray())
+                } else assertThrows(IOException::class.java) { save() }
+                assertEquals(fault !in setOf("open", "eof"), closed)
+                if (fault == "cancel") assertEquals(32768, output.size())
+                assertTrue(temp.root.list()!!.isEmpty())
+            }
+        }
+    }
+}

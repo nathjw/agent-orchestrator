@@ -9,8 +9,8 @@ export function FileIcon({ path }: { path: string }) {
 	return <Icon aria-hidden />;
 }
 
-export function ActionRow({ icon, children, className, ...props }: ComponentProps<"button"> & { icon: ReactNode }) {
+export function ActionRow({ icon, children, className, chevron = true, ...props }: ComponentProps<"button"> & { icon: ReactNode; chevron?: boolean }) {
 	return <button type="button" className={className ? "action-row " + className : "action-row"} {...props}>
-		{icon}<span>{children}</span><ChevronRight aria-hidden />
+		{icon}<span>{children}</span>{chevron && <ChevronRight aria-hidden />}
 	</button>;
 }

@@ -1,3 +1,4 @@
+import { Download } from "./Download";
 import { createContext, useContext, useLayoutEffect, useRef } from "react";
 import { CompanionChat } from "./Chat";
 import { HeaderOptions } from "./Header";
@@ -72,15 +73,20 @@ function TaskFiles({ row, host, open }: Props & { open: (file: Artifact) => void
 			const unregistered = html && file.registered !== true;
 			const hint = unregistered ? "Register this report on the host to preview it." : html ? "Preview HTML" : "Saved versions";
 			const size = sizeLabel(file.size);
-			return <ActionRow icon={<FileIcon path={file.path} />} key={file.path} data-anchor={file.path} disabled={unregistered}
-				aria-label={file.path + " · " + size + " · " + hint}
-				onClick={event => {
-					event.currentTarget.focus({ preventScroll: true });
-					open({ handle: host.handle, project: row.projectId ?? "", sessionId: row.id, artifactId: file.id,
-						instance: instance(row), path: file.path, fingerprint: file.sha256, html });
-				}}>
-				<bdi>{file.path}</bdi><small>{size}{unregistered && " · " + hint}</small>
-			</ActionRow>;
+			return <div className="file-chip" key={file.path} data-anchor={file.path}>
+				<ActionRow icon={<FileIcon path={file.path} />} chevron={!file.registered} disabled={unregistered}
+					aria-label={file.path + " · " + size + " · " + hint}
+					onClick={event => {
+						event.currentTarget.focus({ preventScroll: true });
+						open({ handle: host.handle, project: row.projectId ?? "", sessionId: row.id, artifactId: file.id,
+							instance: instance(row), path: file.path, fingerprint: file.sha256, html });
+					}}>
+					<bdi>{file.path}</bdi><small>{size}{unregistered && " · " + hint}</small>
+				</ActionRow>
+				{file.registered && <Download source={{ kind: "artifact", handle: host.handle, projectId: row.projectId ?? "",
+					sessionId: row.id, createdAt: row.createdAt, artifactId: file.id ?? "", path: file.path,
+					fingerprint: file.sha256 ?? "", size: file.size }} />}
+			</div>;
 		})}
 	</div>;
 }

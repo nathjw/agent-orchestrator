@@ -44,7 +44,7 @@ import { checkInbox, inboxHost } from "./inbox.mjs";
 import { checkRun, runHost, inspections } from "./run.mjs";
 import { checkSwitch } from "./switch.mjs";
 import { checkResults, resultsHost } from "./results.mjs";
-import { checkFiles, checkHtml } from "./files.mjs";
+import { checkDownloads, checkFiles, checkHtml } from "./files.mjs";
 import { checkSavedFiles, savedHost, savedSpec } from "./saved-files.mjs";
 import { checkBudget } from "./performance.mjs";
 import { chromium } from "playwright";
@@ -128,7 +128,8 @@ try {
 	}
 	const gestures = process.argv.includes("--gestures");
 	if (mode === "--files" || saved) await page.addInitScript(archiveHost);
-	const files = details || agents || gestures || routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
+	const downloads = mode === "--downloads";
+	const files = downloads || details || agents || gestures || routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (navigation || run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost, screens);
 	const before = process.argv.includes("--baseline");
@@ -147,7 +148,7 @@ try {
 			headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'" },
 		});
 	});
-	await page.addInitScript(({ files, gestures, map, screens, menus, html, busy }) => {
+	await page.addInitScript(({ files, gestures, map, screens, menus, html, busy, downloads }) => {
 		let handle = "a".repeat(36);
 		const host = { handle, label: "Linux lab", status: sessionStorage.offline ? "OFFLINE" : "ONLINE", address: "https://lab.invalid" };
 		window.replaceHost = () => {
@@ -211,6 +212,14 @@ try {
 			Object.assign(tasks[3], { taskLifecycle: "completed", status: "idle" });
 		}
 		if (files) tasks[0].artifactFiles = [{ path: "Field report.md", size: 1842, sha256: "3".repeat(64) }];
+		if (downloads) {
+			tasks[0].artifactFiles = ["Survey.html", "Review.md", "Cover.png", "Checks.pdf", "comparisons.zip", "Notes.txt", "Design.bin"]
+				.map((path, i) => ({ path, id: "file-" + i, registered: true, size: 1842, sha256: "3".repeat(64) }));
+			window.aoDownloads = { postMessage(raw) {
+				const { id, handle } = JSON.parse(raw);
+				window.downloadReply = (status, name) => this.onmessage?.({ data: JSON.stringify({ v: 1, id, handle, status, name, progress: 42 }) });
+			} };
+		}
 		if (html) tasks[0].artifactFiles.push({ path: "reports/Crossings.HTM", size: 1842,
 			registered: true, id: "crossings", sha256: "3".repeat(64), kind: "file" },
 			{ path: "Draft.html", size: 1842, id: "draft", sha256: "3".repeat(64), kind: "html" });
@@ -398,7 +407,7 @@ try {
 			else throw new Error("Unexpected operation");
 			reply({ status: 200, body });
 		} };
-	}, { files, gestures, screens, menus, html, busy, map: process.argv.includes("--files") });
+	}, { files, gestures, screens, menus, html, busy, downloads, map: process.argv.includes("--files") });
 	const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
 	const metrics = (ime, hinge = null) => page.evaluate(async value => {
 		window.aoWindow = value;
@@ -430,7 +439,10 @@ try {
 		await page.reload();
 		await checkProjects({ page, button, back, before, capture });
 	}
-	if (images) {
+	if (downloads) {
+		await checkDownloads({ page, button, before, capture });
+		assert.deepEqual(errors, []);
+	} else if (images) {
 		await checkImages({page,button,back,before,capture});
 		assert.deepEqual(errors, []);
 	} else if (details) {

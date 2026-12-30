@@ -1,0 +1,124 @@
+import { CircleAlert, CircleCheck, Download as DownloadIcon, X } from "lucide-react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { NativePort } from "./bridge";
+import type { PairedClient } from "./client";
+import { useWindow } from "./window";
+
+declare global {
+	interface Window { aoDownloads?: NativePort }
+}
+
+// A caller may specify a historical version. Otherwise pin the newest row
+// only if it still matches the file the person tapped. Never pass a URL.
+export type DownloadSource = Readonly<{
+	kind: "artifact"; handle: string; projectId: string; sessionId: string; createdAt: string;
+	artifactId: string; path: string; fingerprint: string; size: number; version?: number;
+}>;
+
+type Notice = {
+	source: DownloadSource; state: "saving" | "saved" | "error" | "offline" | "stale";
+	progress?: number; name?: string;
+};
+const Downloads = createContext<((source: DownloadSource) => void) | undefined>(undefined);
+let sequence = 0;
+
+export function Download({ source }: { source: DownloadSource }) {
+	const start = useContext(Downloads);
+	return <button type="button" className="ghost download" aria-label={"Download " + source.path}
+		onClick={() => start?.(source)}><DownloadIcon aria-hidden /></button>;
+}
+
+// Lives at pairing scope. A foreground client is needed to start, but its
+// signal retires when DocumentsUI opens and must not own the accepted save.
+export function DownloadProvider({ client, children }: { client?: PairedClient; children: ReactNode }) {
+	const [notice, show] = useState<Notice>();
+	const active = useRef<AbortController | undefined>(undefined);
+	useEffect(() => () => active.current?.abort(), []);
+	useEffect(() => {
+		if (notice?.state !== "saved") return;
+		const timer = setTimeout(() => show(undefined), 3500);
+		return () => clearTimeout(timer);
+	}, [notice]);
+
+	async function start(source: DownloadSource) {
+		if (active.current) return;
+		const port = window.aoDownloads;
+		if (!client || client.scope.handle !== source.handle || !port) return show({ source, state: "offline" });
+		const job = active.current = new AbortController();
+		const id = String(++sequence);
+		const { handle } = source;
+		function finish(result?: Notice) {
+			if (active.current !== job) return;
+			active.current = undefined;
+			port!.onmessage = null;
+			show(result);
+		}
+		job.signal.addEventListener("abort", () => {
+			finish();
+			port.postMessage(JSON.stringify({ v: 1, id, handle, op: "cancel" }));
+		});
+		show({ source, state: "saving" });
+		try {
+			if (!source.artifactId || !source.createdAt || !/^[a-f0-9]{64}$/.test(source.fingerprint))
+				return finish({ source, state: "stale" });
+			if (source.version === undefined) {
+				const { path, sessionId } = source;
+				const { body } = await client.read("listSessionArtifactVersions", { path, sessionId }, job.signal);
+				if (job.signal.aborted) return;
+				const latest = body.versions?.[0];
+				if (body.path !== path || !latest || latest.fileFingerprint !== source.fingerprint ||
+					latest.size !== source.size || !Number.isSafeInteger(latest.version) || latest.version < 1)
+					return finish({ source, state: "stale" });
+				source = { ...source, version: latest.version };
+			}
+			port.onmessage = ({ data }) => {
+				if (active.current !== job || typeof data !== "string" || data.length > 2048) return;
+				let reply;
+				try { reply = JSON.parse(data); } catch { return; }
+				if (reply?.v !== 1 || reply.id !== id || reply.handle !== handle) return;
+				switch (reply.status) {
+					case "SAVING": return show({ source, state: "saving", progress: reply.progress });
+					case "SAVED": return finish({ source, state: "saved", name: reply.name });
+					case "CANCELLED": return finish();
+					case "STALE": return finish({ source, state: "stale" });
+					case "OFFLINE": return finish({ source, state: "offline" });
+					default: return finish({ source, state: "error" });
+				}
+			};
+			const { handle: _, ...pin } = source;
+			port.postMessage(JSON.stringify({ v: 1, id, ...client.scope, op: "save", source: pin }));
+		} catch {
+			finish({ source, state: "offline" });
+		}
+	}
+
+	return <Downloads.Provider value={start}>
+		{children}
+		{notice && <DownloadNotice notice={notice} retry={() => start(notice.source)}
+			close={() => { active.current?.abort(); show(undefined); }} />}
+	</Downloads.Provider>;
+}
+
+function DownloadNotice({ notice, retry, close }: { notice: Notice; retry: () => void; close: () => void }) {
+	const { safe } = useWindow();
+	const { source, state, progress } = notice;
+	const saving = state === "saving";
+	const retryable = state === "error" || state === "offline";
+	const name = state === "saved" ? notice.name : source.path.split("/").at(-1);
+	return <div className="download-layer" style={safe}>
+		<div className={"download-notice " + state}>
+			{saving ? <DownloadIcon aria-hidden /> : state === "saved" ? <CircleCheck aria-hidden /> : <CircleAlert aria-hidden />}
+			<div role="status" aria-atomic="true">
+				{saving ? "Saving " : state === "saved" ? "Saved " : state === "stale" ? "Version unavailable · " : "Couldn’t save "}
+				<bdi>{name || "file"}</bdi>{saving && "…"}
+				{state === "error" && <small>Choose another location.</small>}
+				{state === "offline" && <small>Check the host connection.</small>}
+				{state === "stale" && <small>Select the file again.</small>}
+				{saving && progress !== undefined && <progress aria-label="Save progress" value={progress} max={100} />}
+			</div>
+			{retryable ? <button className="ghost" onClick={retry}>Retry</button> :
+				<button className="ghost" aria-label={saving ? "Cancel download of " + name : "Dismiss download status"}
+					onClick={close}><X aria-hidden /></button>}
+		</div>
+	</div>;
+}

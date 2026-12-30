@@ -1,5 +1,6 @@
 package io.aoagents.android
 
+import android.app.Instrumentation
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -64,6 +65,73 @@ class HtmlViewerTest {
         text("Review Planning result")
         text("Survey creek crossings").click()
         return activity
+    }
+
+    // Use real DocumentsUI on a fresh offline AVD. pairing-smoke reads both
+    // Downloads files back independently and checks the original host bytes.
+    @Test fun saveOriginals() {
+        val activity = survey()
+        val draft = By.clazz("android.widget.EditText")
+        checkNotNull(device.wait(Until.findObject(draft), 10000)).click()
+        device.executeShellCommand("input text Draft")
+        text("Choose view · Survey creek crossings").click()
+        checkNotNull(device.wait(Until.findObject(By.text("Results")), 10000)).click()
+        val intents = LinkedBlockingQueue<Intent>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action == Intent.ACTION_CREATE_DOCUMENT) intents.offer(intent)
+                return null
+            }
+        }
+        test.addMonitor(monitor)
+        fun choose(name: String) {
+            val control = text("Download $name")
+            val minimum = 48 * activity.resources.displayMetrics.density
+            check(control.visibleBounds.width() >= minimum && control.visibleBounds.height() >= minimum)
+            control.click()
+            val intent = checkNotNull(intents.poll(10, TimeUnit.SECONDS))
+            check(intent.hasCategory(Intent.CATEGORY_OPENABLE))
+            check(intent.getStringExtra(Intent.EXTRA_TITLE) == name)
+            check(intent.type == if (name.endsWith(".txt")) "text/plain" else "application/octet-stream")
+            checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text(name)), 10000))
+        }
+        fun confirm() {
+            checkNotNull(device.wait(Until.findObject(By.text(java.util.regex.Pattern.compile("(?i)save"))), 10000)).click()
+        }
+        fun save(name: String) {
+            confirm()
+            text("Saved $name")
+            text("Task files")
+        }
+        choose("Design.bin")
+        device.waitForIdle()
+        check(device.takeScreenshot(File(activity.cacheDir, "picker.png")))
+        device.pressBack()
+        text("Task files")
+        device.waitForIdle()
+        choose("Design.bin")
+        device.setOrientationLeft()
+        device.waitForIdle()
+        save("Design.bin")
+        device.setOrientationNatural()
+        device.waitForIdle()
+        choose("Survey.txt")
+        save("Survey.txt")
+        device.waitForIdle()
+        // An interrupted response must not leave an empty file. Retry the
+        // original pin into the same folder and accept a user-edited name.
+        choose("Notes.txt")
+        confirm()
+        text("Retry").click()
+        checkNotNull(intents.poll(10, TimeUnit.SECONDS))
+        checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text("Notes.txt")), 10000))
+            .text = "Field.txt"
+        save("Field.txt")
+        check(intents.isEmpty())
+        test.removeMonitor(monitor)
+        text("Choose view · Survey creek crossings").click()
+        checkNotNull(device.wait(Until.findObject(By.text("Chat")), 10000)).click()
+        checkNotNull(device.wait(Until.findObject(draft.text("Draft")), 10000))
     }
 
     @Test fun interactiveReport() {

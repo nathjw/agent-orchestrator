@@ -431,3 +431,44 @@ export async function checkHtml({ page, button, back, capture, before }) {
 		console.log("HTML task return", width, height, theme, scale, "target", box.width, box.height);
 	}
 }
+
+// Paired production entry with synthetic host metadata and picker callbacks.
+// The Android provider and byte-for-byte readback run in pairing-smoke.py.
+export async function checkDownloads({ page, button, before, capture }) {
+	await button(/River Atlas/).click();
+	await button(/Survey creek/).click();
+	await button(/^Choose view/).click();
+	await button("Results").click();
+	await page.getByText("Design.bin").waitFor();
+	for (const [theme, scale] of [["dark", 1], ["light", 1], ["dark", 1.5]]) {
+		for (const [width, height] of [[351, 758], [692, 716]]) {
+			await page.setViewportSize({ width, height });
+			await page.evaluate(async ({ theme, scale }) => {
+				document.documentElement.dataset.theme = theme;
+				window.aoWindow = { scale, ime: false };
+				dispatchEvent(new Event("ao-window"));
+				await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+			}, { theme, scale });
+			const shot = state => capture([before ? "before" : "after", theme, scale, width, state].join("-"));
+			await shot("files");
+			if (before) continue;
+			const download = button("Download comparisons.zip");
+			const box = await download.boundingBox();
+			assert.ok(box.width >= 48 && box.height >= 48);
+			await download.click();
+			await page.waitForFunction(() => !!window.downloadReply);
+			await page.evaluate(() => window.downloadReply("SAVING"));
+			await page.getByRole("progressbar").waitFor();
+			await shot("progress");
+			await page.evaluate(() => window.downloadReply("ERROR"));
+			await button("Retry").waitFor();
+			await shot("error");
+			await button("Retry").click();
+			await page.evaluate(() => window.downloadReply("SAVED", "comparisons (1).zip"));
+			await page.getByText("comparisons (1).zip").waitFor();
+			await shot("saved");
+			await button("Dismiss download status").click();
+			await page.evaluate(() => delete window.downloadReply);
+		}
+	}
+}

@@ -1,3 +1,4 @@
+import { Download, DownloadProvider, type DownloadSource } from "./Download";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -46,7 +47,7 @@ function paired(reply: (op: string, args: Record<string, unknown>) => object, ho
 	return { client, calls };
 }
 
-afterEach(() => { delete window.aoDocuments; });
+afterEach(() => { delete window.aoDocuments; delete window.aoDownloads; });
 
 it("does not adopt a cancelled selection, including Back from DocumentsUI", async () => {
 	picker("CANCELLED");
@@ -869,4 +870,78 @@ it.each(["MALFORMED", "LIMIT"])("does not offer a retry on a permanent ZIP failu
 	</Workspace>);
 	expect(await screen.findByRole("alert")).toHaveTextContent(/ZIP/);
 	expect(screen.queryByText("Retry preview")).toBeNull();
+});
+
+const original: DownloadSource = { kind: "artifact", handle, projectId: "", sessionId: "chat",
+	createdAt: "2026-08-01T00:00:00Z", path: "plans/Design.bin", artifactId: "design",
+	fingerprint: "e".repeat(64), size: 18_200_000 };
+
+function downloads() {
+	const sent: { id: string; source: DownloadSource; op: string; generation: string }[] = [];
+	const port: NativePort = { onmessage: null, postMessage(raw) { sent.push(JSON.parse(raw)); } };
+	window.aoDownloads = port;
+	function reply(id: string, status: string, name?: string) {
+		const data = JSON.stringify({ v: 1, handle, id, status, name, progress: 42 });
+		act(() => port.onmessage?.(new MessageEvent("message", { data })));
+	}
+	return { sent, reply };
+}
+
+it("pins once on Download, keeps ownership through the chooser and retries the same version", async () => {
+	const { sent, reply } = downloads();
+	const { client, calls } = paired(() => ({ body: { path: original.path, versions: [
+		{ version: 3, size: original.size, fileFingerprint: original.fingerprint },
+	] } }));
+	const view = (api?: PairedClient) => <DownloadProvider client={api}><Download source={original} /></DownloadProvider>;
+	const { rerender } = render(view(client));
+	const button = screen.getByRole("button", { name: "Download plans/Design.bin" });
+	fireEvent.click(button);
+	fireEvent.click(button);
+	await waitFor(() => expect(sent).toHaveLength(1));
+	expect(calls.map(c => c.op)).toEqual(["listSessionArtifactVersions"]);
+	const { handle: _, ...pin } = original;
+	expect(sent[0].source).toEqual({ ...pin, version: 3 });
+	client.close();
+	rerender(view());
+	reply(sent[0].id, "SAVING");
+	expect(screen.getByRole("progressbar")).toHaveValue(42);
+	reply(sent[0].id, "ERROR");
+	const next = paired(() => { throw new Error("Must not resolve latest on Retry"); }).client;
+	rerender(view(next));
+	fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+	expect(sent[1].source).toEqual(sent[0].source);
+	reply(sent[0].id, "SAVED", "late.bin");
+	expect(screen.getByRole("status")).toHaveTextContent("Saving Design.bin");
+	vi.useFakeTimers();
+	try {
+		reply(sent[1].id, "SAVED", "Design (1).bin");
+		expect(screen.getByRole("status")).toHaveTextContent("Saved Design (1).bin");
+		act(() => vi.advanceTimersByTime(4000));
+		expect(screen.queryByRole("status")).toBeNull();
+	} finally { vi.useRealTimers(); }
+});
+
+it("refuses a changed pin, cancels quietly and drops late saves after a pairing switch", async () => {
+	const { sent, reply } = downloads();
+	const { client } = paired(() => ({ body: { path: original.path, versions: [
+		{ version: 4, size: original.size, fileFingerprint: "f".repeat(64) },
+	] } }));
+	const view = (version?: number, key = handle) => <DownloadProvider key={key} client={client}>
+		<Download source={{ ...original, version }} /></DownloadProvider>;
+	const { rerender } = render(view());
+	const tap = () => fireEvent.click(screen.getByRole("button", { name: /^Download/ }));
+	tap();
+	await screen.findByText("Select the file again.");
+	expect(sent).toHaveLength(0);
+	rerender(view(2));
+	tap();
+	reply(sent[0].id, "CANCELLED");
+	expect(screen.queryByRole("status")).toBeNull();
+	tap();
+	fireEvent.click(screen.getByRole("button", { name: "Cancel download of Design.bin" }));
+	tap();
+	rerender(view(2, "new-host"));
+	reply(sent[3].id, "SAVED", "wrong.bin");
+	expect(sent.map(s => s.op)).toEqual(["save", "save", "cancel", "save", "cancel"]);
+	expect(screen.queryByRole("status")).toBeNull();
 });
