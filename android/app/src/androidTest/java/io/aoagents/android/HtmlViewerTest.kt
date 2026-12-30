@@ -136,13 +136,13 @@ class HtmlViewerTest {
 
     // Use real DocumentsUI on a fresh offline AVD. pairing-smoke reads the
     // Downloads files back independently and checks the original host bytes.
-    @Test fun saveOriginals() {
+    @Test fun saveOriginals() = saveOriginals(prompt = false)
+    @Test fun promptDownloads() = saveOriginals(prompt = true)
+
+    private fun saveOriginals(prompt: Boolean) {
         val activity = survey()
         val draft = By.clazz("android.widget.EditText")
-        checkNotNull(device.wait(Until.findObject(draft), 10000)).click()
-        device.executeShellCommand("input text Draft")
-        text("Choose view · Survey creek crossings").click()
-        checkNotNull(device.wait(Until.findObject(By.text("Results")), 10000)).click()
+        checkNotNull(device.wait(Until.findObject(draft), 10000)).text = "Draft"
         val intents = LinkedBlockingQueue<Intent>()
         val monitor = object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
@@ -178,6 +178,14 @@ class HtmlViewerTest {
             text("Saved $name")
             text("Task files")
         }
+        if (prompt) {
+            savePromptFiles(activity, { choose(it) }, ::confirm)
+            check(intents.isEmpty())
+            test.removeMonitor(monitor)
+            return
+        }
+        text("Choose view · Survey creek crossings").click()
+        checkNotNull(device.wait(Until.findObject(By.text("Results")), 10000)).click()
         choose("Design.bin")
         device.waitForIdle()
         // DocumentsUI publishes its accessibility tree before the window
@@ -222,11 +230,13 @@ class HtmlViewerTest {
         checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text("Notes.txt")), 10000))
             .text = "Field.txt"
         save("Field.txt")
+        // The status floats above the file list and can intercept the next tap.
+        check(device.wait(Until.gone(By.textContains("Saved Field.txt")), 10000))
         // Save from each reader, with page two and a still frame on screen.
         // After the chooser the reconnected reader must show the same file.
         for ((name, marker) in listOf("Checks.pdf" to "Page 2 of 38", "River.gif" to "Still preview", "Review.md" to "Current v2")) {
             device.waitForIdle()
-            text("$name ·").click()
+            checkNotNull(device.wait(Until.findObject(By.textContains("$name ·").enabled(true)), 15000)).click()
             if (name.endsWith(".pdf")) {
                 text("Page 1 of 38")
                 device.waitForIdle()
@@ -248,6 +258,11 @@ class HtmlViewerTest {
         text("Choose view · Survey creek crossings").click()
         checkNotNull(device.wait(Until.findObject(By.text("Chat")), 10000)).click()
         checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text("Draft")), 10000))
+        check(intents.isEmpty())
+        test.removeMonitor(monitor)
+    }
+
+    private fun savePromptFiles(activity: android.app.Activity, choose: (String) -> Unit, confirm: () -> Unit) {
         text("Brief.bin").click()
         choose("Brief.bin")
         confirm()
@@ -261,7 +276,19 @@ class HtmlViewerTest {
         text("Open Map.png").click()
         text("Expand image").click()
         val web = requireNotNull(visibleBrowser(activity.window.decorView))
+        fun waitForImage(condition: String) {
+            check(device.wait(Condition<UiDevice, Boolean> {
+                val result = LinkedBlockingQueue<String>()
+                test.runOnMainSync { web.evaluateJavascript(condition) { result.offer(it) } }
+                result.poll(2, TimeUnit.SECONDS) == "true"
+            }, 30000))
+        }
+        // Expand can be tapped before the overview has finished decoding.
+        waitForImage("document.querySelector('.image-stage img')?.naturalWidth > 0")
         test.runOnMainSync { web.evaluateJavascript("document.querySelector('.media-zoom').click()", null) }
+        val zoomed = """document.querySelector('.image-stage img')?.style.transform.includes('scale(2)') &&
+            document.querySelector('.image-detail img')?.naturalWidth > 0"""
+        waitForImage(zoomed)
         text("File actions").click()
         choose("Map.png")
         device.waitForIdle()
@@ -269,20 +296,11 @@ class HtmlViewerTest {
         confirm()
         text("Saved Map.png")
         // The new foreground client must supply real detail at the same zoom.
-        check(device.wait(Condition<UiDevice, Boolean> {
-            val result = LinkedBlockingQueue<String>()
-            test.runOnMainSync {
-                web.evaluateJavascript("""document.querySelector('.image-stage img')?.style.transform.includes('scale(2)') &&
-                    document.querySelector('.image-detail img')?.naturalWidth > 0""") { result.offer(it) }
-            }
-            result.poll(2, TimeUnit.SECONDS) == "true"
-        }, 30000))
+        waitForImage(zoomed)
         text("Exit full screen").click()
         text("Expand image")
         device.pressBack()
         checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text("Draft")), 10000))
-        check(intents.isEmpty())
-        test.removeMonitor(monitor)
     }
 
     @Test fun changeDownloads() {

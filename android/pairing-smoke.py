@@ -484,7 +484,7 @@ class Listener(BaseHTTPRequestHandler):
             sent = dict(kind="message", id="photo", sequence=2, revision=0, role="user", origin="human", text="Verify this map",
                         promptFiles=[dict(identity=f"attachment-{photo_key}.png", token="a" * 64, name="Map.png",
                                           mimeType="image/png", bytes=len(photo), projectId="lab", createdAt=task["createdAt"])])
-            if report_phase == "HtmlViewerTest#saveOriginals":
+            if report_phase == "HtmlViewerTest#promptDownloads":
                 sent["promptFiles"].append(dict(identity=f"attachment-{webp_key}.webp", token="c" * 64, name="Map.webp",
                     mimeType="image/webp", bytes=len(webp), projectId="lab", createdAt=task["createdAt"]))
                 sent["promptFiles"].append(dict(identity=f"attachment-{document_key}.bin", token="b" * 64, name="Brief.bin",
@@ -920,6 +920,23 @@ def check_media():
     print("Verified downloads, page turns, region detail, archive Back and fold passed", artifact_reads)
 
 
+def verify_downloads(files):
+    metadata = adb("shell", "content", "query", "--uri", "content://media/external/file",
+                   "--projection", "_display_name:mime_type:_size")
+    for name, original in files.items():
+        if name == "Notes.txt":
+            name = "Field.txt"
+        saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + name], timeout=30)
+        if saved != original:
+            raise RuntimeError("Downloaded bytes differ")
+        mime = {".png": "image/png", ".webp": "image/webp",
+                 ".txt": "text/plain", ".gif": "image/gif", ".pdf": "application/pdf", ".md": "text/markdown"}.get(
+            Path(name).suffix, "application/octet-stream")
+        if f"_display_name={name}, mime_type={mime}, _size={len(saved)}" not in metadata:
+            raise RuntimeError("Unexpected provider metadata for " + name)
+        print("Verified", name, mime, len(saved), "bytes", hashlib.sha256(saved).hexdigest())
+
+
 def check_adaptive(port):
     global report, report_versions, report_hashes, report_phase
     # Keep pairing codes and server credentials out of instrumentation.
@@ -938,7 +955,8 @@ def check_adaptive(port):
         report = b"<p>Survey</p>"
         report_versions = {1: report}
         online.set()
-    phases = ("HtmlViewerTest#saveOriginals", "HtmlViewerTest#changeDownloads", "HtmlViewerTest#reportDownloads") if downloads else (
+    phases = ("HtmlViewerTest#promptDownloads", "HtmlViewerTest#saveOriginals",
+              "HtmlViewerTest#changeDownloads", "HtmlViewerTest#reportDownloads") if downloads else (
                   "LauncherIconTest#keyCrew", "LaunchSurfaceTest#lateLightHintRecoloursVisibleError",
                   "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
                   "AdaptiveTest#isolatedFilePreviews", "AdaptiveTest#imageGestures", "WorkdayTest#cover", "WorkdayTest#expanded",
@@ -1007,6 +1025,8 @@ def check_adaptive(port):
                 if image.startswith(b"\x89PNG\r\n\x1a\n"):
                     (Path(os.environ["AO_CAPTURE"]) / "webview-failure.png").write_bytes(image)
             raise RuntimeError("Adaptive test failed: " + phase)
+        if phase == "HtmlViewerTest#promptDownloads":
+            verify_downloads({"Map.png": photo, "Map.webp": webp, "Brief.bin": document})
         if phase == "HtmlViewerTest#interactiveReport" and os.getenv("AO_CAPTURE"):
             image = subprocess.check_output(["adb", "exec-out", "run-as", package, "cat", "cache/report.png"], timeout=10)
             if not image.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -1044,20 +1064,7 @@ def check_adaptive(port):
                 (Path(directory) / capture).write_bytes(image)
         if "Notes.txt" in adb("shell", "ls", "/sdcard/Download"):
             raise RuntimeError("Partial output survived")
-        metadata = adb("shell", "content", "query", "--uri", "content://media/external/file",
-                       "--projection", "_display_name:mime_type:_size")
-        for name, original in {**artifacts, "Map.png": photo, "Map.webp": webp, "Brief.bin": document}.items():
-            if name == "Notes.txt":
-                name = "Field.txt"
-            saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + name], timeout=30)
-            if saved != original:
-                raise RuntimeError("Downloaded bytes differ")
-            mime = {".png": "image/png", ".webp": "image/webp",
-                     ".txt": "text/plain", ".gif": "image/gif", ".pdf": "application/pdf", ".md": "text/markdown"}.get(
-                Path(name).suffix, "application/octet-stream")
-            if f"_display_name={name}, mime_type={mime}, _size={len(saved)}" not in metadata:
-                raise RuntimeError("Unexpected provider metadata for " + name)
-            print("Verified", name, mime, len(saved), "bytes", hashlib.sha256(saved).hexdigest())
+        verify_downloads(artifacts)
         return
     if len(reply_writes) != 2:
         raise RuntimeError("Expected one upload and one attached reply")
