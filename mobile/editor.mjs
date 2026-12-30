@@ -687,6 +687,12 @@ async function checkRolePolicies({ page, button, before, back, capture, cover, u
 		assert.equal(edit.retained.length, 2);
 		await button("More").click();
 		await button("Edit work item").click();
+		await button("Settings").click();
+		await section(/^Reviewers/).click();
+		await section("Add supporting reviewer").click();
+		await settings.getByLabel("Supporting reviewer 2", { exact: true }).selectOption("codex");
+		await back();
+		expected.additionalReviewers.push({ harness: "codex" });
 	}
 	await page.getByRole("dialog", { name: "Edit work item" }).getByRole("button", { name: "Review", exact: true }).click();
 	const review = page.getByRole("dialog", { name: "Approve this work?" });
@@ -700,6 +706,10 @@ async function checkRolePolicies({ page, button, before, back, capture, cover, u
 		return;
 	}
 	assert.match(await review.innerText(), /Approval policy[\s\S]*Accept edits[\s\S]*Use Claude permissions[\s\S]*Primary reviewer\s*Codex · Provider default · Default effort\s*Auto[\s\S]*Supporting reviewer 1\s*Codex · Provider default · Default effort\s*Accept edits/);
+	const defaultReviewer = /Supporting reviewer 2\s*Codex · Provider default · Default effort\s*Read-only \(default\)/;
+	assert.match(await review.locator(".execution-facts").innerText(), defaultReviewer);
+	await review.getByRole("button", { name: "Execution details" }).click();
+	assert.match(await review.locator(".execution-details").innerText(), defaultReviewer);
 	assert.equal((await writes()).length, 2);
 	await button("Mark pending").click();
 	await button(/^Choose view · Work item .*Revision 3/).waitFor();
@@ -718,7 +728,7 @@ async function checkRolePolicies({ page, button, before, back, capture, cover, u
 	await settings.getByLabel("Workflow", { exact: true }).selectOption("field.open@1");
 	await section(/^Reviewers/).click();
 	await section(/Saved reviewers/).click();
-	await section(/^Approval policy.*Supporting/).click();
+	await section(/^Approval policy.*Supporting reviewer 1/).click();
 	await radio(/^Read-only/).waitFor();
 	await shot("readonly");
 	await radio(/^Read-only/).tap();

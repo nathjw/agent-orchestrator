@@ -183,7 +183,7 @@ function Settings({ item, lane, scope }: { item: Item; lane: string; scope: Scop
 				<Fact name="Memories" icon={Brain}>{lead?.agent === "claude-code" ? "Claude Code manages its own memories" : s.useMemories ? "Requested" : "Off"}</Fact>
 				<Cost budget={s.maxCostUsd} />
 				<AgentFacts agents={s.taskAgents} />
-				<ReviewerFacts reviewers={[s.reviewer, ...s.additionalReviewers ?? []]} active={!planning && s.autoReview} />
+				<ReviewerFacts reviewers={[s.reviewer, ...s.additionalReviewers ?? []]} inactive={planning} />
 			</> : <Fact name="Item" icon={Hash} stack>{item.id}<small>Saved settings unavailable</small></Fact>}
 		</ExecutionFacts>
 		<Disclosure technical anchor="technical" open={technical} toggle={() => show(!technical)}>

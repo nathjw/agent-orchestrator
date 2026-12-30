@@ -1422,3 +1422,21 @@ it("identifies an old item without attributing current defaults or automation to
 	expect(pane).toHaveTextContent(row.id);
 	expect(pane).not.toHaveTextContent(/Codex|Auto Review|Unlimited/);
 });
+
+it.each(["implementation", "planning"])("describes saved %s reviewers with Auto Review off using only saved facts", async taskType => {
+	const { calls, reply } = fixture();
+	await reply({ ...view, defaults: { autoReview: true, reviewer: { harness: "claude-code" } } });
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item: { ...row, prompt: "Read the notes", settings: { taskType, mode: "chat", autoReview: false,
+		lead: { agent: "codex", agentConfig: { permissions: "auto" } }, taskAgents: [],
+		reviewer: { harness: "codex", agentConfig: { model: "saved-model", effort: "high" } },
+		additionalReviewers: [{ harness: "codex" }] } } }, 200, "getWorkQueueItem");
+	fireEvent.click(button("Execution details"));
+	const pane = screen.getByRole("region", { name: "Work item" });
+	expect(pane).toHaveTextContent("Auto ReviewOff");
+	expect(pane).toHaveTextContent("Codex · saved-model · High");
+	expect(pane).toHaveTextContent("Codex · Model unavailable · Effort unavailable");
+	expect(pane).not.toHaveTextContent(/Claude Code|Request PR reviews/);
+	expect(within(pane).queryAllByText(/Inactive/)).toHaveLength(taskType === "planning" ? 2 : 0);
+	expect(calls).not.toContain("getTaskLaunch");
+});

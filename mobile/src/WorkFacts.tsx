@@ -78,8 +78,8 @@ export function AgentFacts({ agents }: { agents?: Schema["AgentPreset"][] }) {
 	</Fact>);
 }
 
-export function ReviewerFacts({ reviewers, active, panel, agents }: {
-	reviewers: Schema["DomainReviewerConfig"][]; active: boolean; panel?: Schema["WorkflowPanelPreview"];
+export function ReviewerFacts({ reviewers, inactive, panel, agents }: {
+	reviewers: Schema["DomainReviewerConfig"][]; inactive?: boolean; panel?: Schema["WorkflowPanelPreview"];
 	agents?: Schema["AgentReadinessSnapshot"][];
 }) {
 	return reviewers.map((r, i) => {
@@ -91,7 +91,7 @@ export function ReviewerFacts({ reviewers, active, panel, agents }: {
 		const access = rolePolicy(r.harness, r.agentConfig?.permissions, true);
 		const login = agents && (current?.account || agents.find(a => a.id === r.harness)?.authentication.account?.email);
 		return <Fact key={i} name={reviewerName(i)} icon={ShieldCheck}
-			note={join(!active && "Inactive", access.summary, r.agentConfig?.useMemories && "Memories requested", login)}>
+			note={join(inactive && "Inactive", access.summary, r.agentConfig?.useMemories && "Memories requested", login)}>
 			{roleLabel(r.harness, r.agentConfig, current)}
 		</Fact>;
 	});
