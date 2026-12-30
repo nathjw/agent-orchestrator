@@ -663,7 +663,10 @@ async function checkLiveApproval({ page, button, enter, tap, back, dialog, settl
 			await held("getWorkQueueItem");
 			await page.evaluate(action => {
 				const { items, proposal } = window.editorLab;
-				if (action === "disconnect") return window.disconnect();
+				if (action === "disconnect") {
+					sessionStorage.offline = "1";
+					return window.disconnect();
+				}
 				if (action === "unrelated item") items.find(i => i.id === "tiles").revision++;
 				else {
 					proposal.revision++;
@@ -679,7 +682,10 @@ async function checkLiveApproval({ page, button, enter, tap, back, dialog, settl
 			await button(/^Choose view · Work item .*Revision 4/).waitFor();
 			await capture("approval-live");
 		} else if (action === "disconnect") {
-			await page.getByText(/Offline. Edits stay on this phone/).waitFor();
+			const editor = dialog("Edit work item");
+			await editor.getByText("Offline · Drafts only", { exact: true }).waitFor();
+			assert.equal(await page.locator(".offline").count(), 1);
+			await editor.getByRole("button", { name: "Reconnect", exact: true }).tap({ trial: true });
 		} else {
 			await button("Use latest").waitFor();
 			if (action === "edited") await page.getByText("Changed while checking", { exact: true }).filter({ visible: true }).first().waitFor();
