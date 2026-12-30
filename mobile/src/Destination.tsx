@@ -42,7 +42,7 @@ import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { HeaderOptions, ScreenHeader, Views, connection, useChatMenu } from "./Header";
 import { TaskFeedback, type Detail, type Navigation, type TaskTab } from "./Shell";
 import { QueryState, TaskStatus } from "./TaskList";
-import { ReadingPane, useAppearance, useView, type Scope } from "./Workspace";
+import { itemScope, ReadingPane, useAppearance, useView, type Scope } from "./Workspace";
 
 interface Context { host: Host; project: string; projectLabel?: string; client?: PairedClient }
 
@@ -95,7 +95,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	// A conflicting phone copy blocks edits, but the current host run can still be stopped.
 	const stale = !!pending || !verified || !current || !latest || !latest.createdAt || !!(editable && conflict);
 	const version = editing?.revision ?? (item ? String(item.revision) : target.revision);
-	const scope = { project, form: "item", instance: target.item, version: target.createdAt || target.revision };
+	const scope = itemScope(project, target);
 	const { open, openSaved, viewer } = useEvidence(scope, client, false,
 		{ handle: context.host.handle, item: item ?? undefined, revision: item?.revision ?? 0, refresh: query.refresh });
 	const edit = !!target.edit && (item && editable || editing && latest !== undefined);

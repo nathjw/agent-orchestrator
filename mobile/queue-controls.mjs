@@ -111,6 +111,28 @@ export async function checkQueueControls({ page, button, before, capture, back, 
 		await shot("lane");
 		await back();
 		await row.tap();
+		if (!before && width === 351) {
+			await tap(/^Choose view · Work item/);
+			const choice = page.getByRole("dialog", { name: "Views" }).getByRole("button", { name: "Execution details" });
+			await choice.tap();
+			await tap("Technical details");
+			await settle(page);
+			const pane = page.getByRole("region", { name: "Work item" });
+			const top = await pane.evaluate(el => el.scrollTop);
+			assert.ok(top > 0);
+			await resize(692, 716);
+			await button("Refresh item").evaluate(el => el.click());
+			await settle(page);
+			await back();
+			await row.tap();
+			await button("Technical details").waitFor();
+			await resize(351, 758);
+			assert.equal(await button("Technical details").getAttribute("aria-expanded"), "true");
+			assert.ok(Math.abs(await pane.evaluate(el => el.scrollTop) - top) < 2);
+			await tap(/^Choose view · Work item/);
+			assert.equal(await choice.getAttribute("aria-pressed"), "true");
+			await back();
+		}
 		await more("Delete work item");
 		if (!before) await page.evaluate(() => window.holdNext("deleteWorkQueueItem"));
 		await tap("Delete item");

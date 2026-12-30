@@ -7,6 +7,7 @@ import { connectDrafts, type DraftSession } from "./draftBridge";
 import { DraftStore, draftField } from "./draftStore";
 import { Confirmation, Sheet } from "./Surface";
 import { workspaceLimit } from "./hosts";
+import type { Detail, Route } from "./Shell";
 
 export interface Scope {
 	project: string;
@@ -20,12 +21,27 @@ function key(scope: Scope, name: string) {
 	return JSON.stringify([scope.project, scope.instance, scope.agent, scope.form, scope.version, name]);
 }
 
+export function itemScope(project: string, target: Extract<Detail, { kind: "item" }>): Scope {
+	return { project, form: "item", instance: target.item, version: target.createdAt || target.revision };
+}
+
+// Keep the section and its position longest when only part of a view fits.
+const itemFields = ["technical", "execution", "section", "anchor"];
+
+function promote<T>(entries: Map<string, T>, name: string) {
+	const value = entries.get(name);
+	if (value === undefined) return;
+	entries.delete(name);
+	entries.set(name, value);
+}
+
 // Read marks, reading positions and disclosure choices share a host-wide budget.
 // Drafts, decisions and other navigation state stay outside this cache.
 function cacheKind(name: string) {
 	if (!name.startsWith("[")) return;
 	const [, , , form, version, field] = JSON.parse(name);
 	if (form === "inbox" && field === "seen") return "marks";
+	if (form === "item" && itemFields.includes(field)) return field === "anchor" ? "position" : "disclosure";
 	if (form === "Details" && field === "anchor") return "position";
 	if (form === "Details" && field === "technical") return "disclosure";
 	if (form === "evidence-text" || form === "questions" && field === "answerOpen") return "disclosure";
@@ -62,7 +78,21 @@ class ViewStore {
 		const parsed = JSON.parse(session.workspace);
 		if (parsed.v !== 1 || parsed.handle !== handle) return;
 		const legacy = new Map<string, unknown>();
-		for (const [name, value] of new Map<string, unknown>(parsed.entries)) {
+		const entries = new Map<string, unknown>(parsed.entries);
+		// A previously viewed item may be selected again without a write.
+		// Restore it last so trimming a legacy checkpoint keeps it in view.
+		const destination = entries.get(key(device, "destination")) as { id: string } | undefined;
+		if (destination) {
+			const project = destination.id;
+			const history = entries.get(key({ project }, "history")) as Route[] | undefined;
+			const detail = Array.isArray(history) && history.at(-1)?.detail;
+			if (detail && detail.kind === "item") {
+				const scope = itemScope(project, detail);
+				for (const field of itemFields) promote(entries, key(scope, field));
+			}
+			promote(entries, key({ project, form: "inbox" }, "seen"));
+		}
+		for (const [name, value] of entries) {
 			if (name === key({ project: "" }, "appearance")) continue;
 			if (draftField(name)) legacy.set(name, value);
 			else this.write(name, value);
@@ -86,6 +116,16 @@ class ViewStore {
 	// when all its activity has already been read.
 	activateMarks(name: string) {
 		this.activeMarks = name;
+	}
+
+	// Back can revisit an item without changing any values. Keep eviction
+	// and the next checkpoint in the same order without scheduling a save.
+	activateItem(scope: Scope) {
+		for (const field of itemFields) {
+			const name = key(scope, field);
+			promote(this.recent, name);
+			promote(this.values, name);
+		}
 	}
 
 	private write(name: string, value: unknown) {
@@ -133,8 +173,8 @@ class ViewStore {
 		const encode = (entries: [string, unknown][]) => JSON.stringify({ v: 1, handle: this.handle, entries });
 		const full = encode([...this.values]);
 		if (full.length <= workspaceLimit || !this.recent.size) return full;
-		// Reclaim cache space for receipts without disturbing
-		// the live reader. Omit the active window only as a last resort.
+		// Reclaim cache space for receipts without disturbing the live reader
+		// or dropping the active project's read marks.
 		let length = full.length;
 		const saved = new Map(this.values);
 		for (const [id, size] of this.recent) {
@@ -143,7 +183,6 @@ class ViewStore {
 			length -= size;
 			if (length <= workspaceLimit) break;
 		}
-		if (length > workspaceLimit && this.activeMarks) saved.delete(this.activeMarks);
 		return encode([...saved]);
 	}
 
@@ -589,6 +628,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 	}
 	useImperativeHandle(jumpRef, () => jump);
 	useLayoutEffect(() => {
+		if (scope.form === "item") store.activateItem(scope);
 		const pane = ref.current!;
 		let cached: HTMLElement[] | undefined;
 		let groups: HTMLElement[][] | undefined;
