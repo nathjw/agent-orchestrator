@@ -34,7 +34,7 @@ import { QueryState } from "./TaskList";
 import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./Workspace";
 import { queueScope, useCreations } from "./QueueEditor";
 import { queuedReplies, QueuedReplies } from "./QueuedReplies";
-import { Coordination, coordination, humanCarrier } from "./Coordination";
+import { Coordination, coordination, humanCarrier, rowArtifacts } from "./Coordination";
 import { activityLabel, humanSteer, Steps, useTimeline } from "./Steps";
 import { compactLabel, compaction, currentWork, useManualCompact, WorkSignal } from "./ChatWork";
 import "./chat.css";
@@ -400,11 +400,10 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 	const target = reviewer ? reviewTarget(reviewer) : [recipient, title(row) !== row.id && title(row), !row.taskParentId && row.id].filter(Boolean).join(" · ");
 
 	const gallery = !reviewer && requestOwner ? { client, handle, row, open } : undefined;
-	function entry(item: typeof rows[number], reports: ReportLink[]): ReactNode {
+	function entry(item: typeof rows[number], reports: ReportLink[], projection: ReturnType<typeof coordination>): ReactNode {
 		if (Array.isArray(item)) return <Steps rows={item} scope={view} visit={visit}
-			runs={runs} save={save} progress={step => <Fragment key={step.id}>{entry(step, [])}</Fragment>} />;
+			runs={runs} save={save} progress={step => <Fragment key={step.id}>{entry(step, [], coordination(step))}</Fragment>} />;
 		const stamp = times.get(item.id);
-		const projection = coordination(item);
 		if (projection && !projection.embedded) return <>
 			<Coordination item={item} projection={projection} clock={clock} handle={handle} visit={visit} preview={open}
 				tools={replaced.get(item.id)} files={<PromptFiles content={item.content} files={item.promptFiles} sequence={item.sequence} gallery={gallery} />} />
@@ -536,6 +535,8 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 					const id = first.id;
 					const reports: ReportLink[] = (turnFiles.get(id) ?? []).map(reference =>
 						({ reference, project: scope.project, sessionId: row.id }));
+					const projection = Array.isArray(item) ? undefined : coordination(item);
+					if (!projection && !Array.isArray(item)) reports.push(...rowArtifacts(item));
 					return <Fragment key={id}>{gap && <div>
 						<small>Some messages between these entries are unloaded.</small>
 						<button className="ghost" onClick={() => {
@@ -544,7 +545,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 							jump.current?.();
 							if (!messageId) recent();
 						}}>Return to recent history</button>
-					</div>}<Day stamp={times.get(id)} />{entry(item, reports)}
+					</div>}<Day stamp={times.get(id)} />{entry(item, reports, projection)}
 						{!Array.isArray(item) && item.desktopDetails && !item.metadataRef && item.kind === "message" && <small>Additional message details are available on Desktop.</small>}
 						{first.kind !== "message" && !!reports.length && <ArtifactLinks reports={reports} handle={handle} open={open} />}
 					</Fragment>;

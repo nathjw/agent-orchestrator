@@ -5377,6 +5377,27 @@ it("keeps a path split at the mobile excerpt boundary inert while preserving str
 	expect(within(reader).getByRole("button", { name: "Notes" })).toBeVisible();
 });
 
+it("keeps child report previews alongside same-path turn files on ordinary assistant replies", async () => {
+	const { state, view, connect, calls } = fixture();
+	const path = "survey/Bridge #1.HtM";
+	const presentation = {
+		metadata: { sources: [{ reportId: "r", sender: { projectId: "park", sessionId: "child" } }] },
+		reports: [{ id: "other", outputs: [{ kind: "artifact", reference: "other.html" }] },
+			{ id: "r", outputs: [{ kind: "artifact", reference: path }] }],
+	} as Projection;
+	state.chat.turns = [{ id: "done", state: "completed", requestedAt: "", artifacts: { files: [{ path, status: "added" }] } }];
+	state.chat.messages = [{ ...message(1, "Compare the routes."), turnId: "done", presentation }];
+	render(view(connect()));
+	const reply = await screen.findByText("Compare the routes.");
+	const files = within(reply.closest("article")!);
+	for (const owner of [row.id, "child"]) {
+		expect(files.getByRole("button", { name: "Preview HTML · " + owner + " · " + path }))
+			.toHaveAttribute("data-destination", "ao://sessions/park/" + owner + "/artifacts/survey/Bridge%20%231.HtM");
+	}
+	expect(files.queryByRole("button", { name: /other.html/ })).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
 it("keeps embedded report owners, blockers, missing report content and result artifacts distinct", async () => {
 	const { state, view, connect } = fixture();
 	const source = { version: 1, sourceKind: "worker_report", intent: "report", emitter: sayHi, reportId: "r", reportState: "stuck", summary: "Summary" };

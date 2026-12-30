@@ -83,6 +83,35 @@ export function humanCarrier(message: Message, projection?: Projection): Message
 	return start < 0 ? message : { ...message, text: message.text.slice(0, start) };
 }
 
+function sourceArtifacts(source: Metadata, report: Report | undefined, artifacts?: { href: string }[]): ReportLink[] {
+	const links: ReportLink[] = [];
+	if (Array.isArray(artifacts)) {
+		for (const a of artifacts) if (typeof a?.href === "string") links.push({ reference: a.href });
+	}
+	const owner = source.sender ?? source.emitter;
+	if (!Array.isArray(report?.outputs) || [owner?.projectId, owner?.sessionId].some(id =>
+		id !== undefined && (typeof id !== "string" || /[\ud800-\udfff]/u.test(id)))) return links;
+	for (const output of report.outputs) {
+		if (output?.kind === "artifact" && typeof output.reference === "string" && !/[\ud800-\udfff]/u.test(output.reference))
+			links.push({ reference: output.reference, project: owner?.projectId, sessionId: owner?.sessionId });
+	}
+	return links;
+}
+
+// Ordinary replies can carry report attachments without a coordination post.
+// Match each output to its recorded source, independently of the turn's files.
+export function rowArtifacts(item: Item): ReportLink[] {
+	const p = item.presentation;
+	const metadata = p?.metadata ?? (item.kind === "message" ? item.messageMetadata : undefined);
+	if (!metadata || (p?.version !== undefined && p.version !== 1) || (p?.source && p.source.id !== item.id)) return [];
+	const sources = Array.isArray(metadata.sources) && metadata.sources.length ? metadata.sources : [metadata];
+	return sources.flatMap(source => {
+		if (!source) return [];
+		const report = string(source.reportId) && Array.isArray(p?.reports) ? p.reports.find(r => r?.id === source.reportId) : undefined;
+		return sourceArtifacts(source, report, source.result?.artifacts);
+	});
+}
+
 type Props = {
 	item: Item; projection: Projection; clock: Clock; handle: string; visit: (href: string) => void;
 	preview: ReturnType<typeof useEvidence>["open"]; tools?: Pick<Activity, "id" | "sequence">[]; files?: ReactNode;
@@ -142,11 +171,7 @@ function Post({ item, projection: p, source, report, tools, clock, handle, visit
 	const readable = body || (result ? "No response text was included in this notice." : "");
 	const more = !!(intent.label || report || item.bodyRef || item.metadataRef || text !== intent.text || text.length > 100 || text.includes("\n"));
 	const Icon = outgoing ? ArrowUpRight : ArrowDownLeft;
-	const owner = source.sender ?? source.emitter;
-	const links: ReportLink[] = (intent.artifacts ?? []).map(a => ({ reference: a.href }));
-	for (const output of report?.outputs ?? []) {
-		if (output.kind === "artifact") links.push({ reference: output.reference, project: owner.projectId, sessionId: owner.sessionId });
-	}
+	const links = sourceArtifacts(source, report, intent.artifacts);
 	function toggle() { expand(!expanded); inspect(false); }
 	const action = { "aria-label": "Details · " + label + (more ? "" : " · " + outcome), "aria-expanded": expanded, onClick: toggle };
 	const tone = urgent ? "attention" : finished ? "finished" : "";
