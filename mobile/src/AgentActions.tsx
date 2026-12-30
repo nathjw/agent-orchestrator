@@ -1,4 +1,4 @@
-import { Check, CircleAlert, MessageSquare, MoreHorizontal, Play, RefreshCcw, RotateCw, Square, Users, X } from "lucide-react";
+import { Check, CircleAlert, CircleStop, MessageSquare, MoreHorizontal, Play, RefreshCcw, RotateCw, Square, Users, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { agentName, dispatchAgent, eligible, inspectAgent, permits, type Action, type Outcome, type Review, type Target } from "./agentControl";
 import { HostError, type PairedClient } from "./client";
@@ -11,6 +11,10 @@ import { useCommitView, useView } from "./Workspace";
 
 const labels = { restart: "Restart agent", resume: "Resume agent", stop: "Stop agent", all: "Stop all agents", reset: "Reset orchestrator" };
 const icons = { restart: RotateCw, resume: Play, stop: Square, all: Square, reset: RefreshCcw };
+const stopOrchestrator = "Stop orchestrator";
+function actionIcon(action: Action, orchestrator: boolean) {
+	return orchestrator && action === "stop" ? CircleStop : orchestrator && action === "all" ? Users : icons[action];
+}
 const changed = "Agent, task or access changed. Review the latest state in the menu.";
 const unconfirmed = "Request unconfirmed. Check the current state before trying again.";
 
@@ -18,8 +22,17 @@ function Confirmation({ action, review, projectLabel, memberName, cancel, apply 
 	action: Action; review: Review; projectLabel?: string; memberName?: string; cancel: () => void; apply: () => void;
 }) {
 	const { lead, row, orchestrator, project } = review;
-	const Icon = icons[action];
+	const Icon = actionIcon(action, orchestrator);
 	const name = <strong>{orchestrator ? projectLabel : title(lead)}</strong>;
+	if (orchestrator && action === "stop") return <Sheet title={stopOrchestrator + "?"} icon={<Icon />} small close={cancel} actions={<>
+		<button className="ghost" onClick={cancel}>Cancel</button>
+		<button className="stop-task" onClick={apply}>{stopOrchestrator}</button>
+	</>}>
+		<section className="finish-task lifecycle stop-orchestrator">
+			<p>Stop only the orchestrator for {name}. Its current response may be interrupted.</p>
+			<p>Task agents and reviewers will keep running. You can resume this conversation later.</p>
+		</section>
+	</Sheet>;
 	const who = <strong>{memberName ?? agentName(row)}</strong>;
 	const noun = orchestrator ? "project" : project ? "task" : "chat";
 	const heading = action === "all" ? "Stop all " + noun + " agents?" : labels[action] + "?";
@@ -56,7 +69,7 @@ interface Props extends Target { client?: PairedClient; nav: Navigation; stale: 
 
 export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 	const { row, lead, project, projectLabel } = target;
-	const { moreOpen } = useChatMenu();
+	const { moreOpen, close: choosePanel } = useChatMenu();
 	const [menu, show] = useState(false);
 	const [intent, ask] = useState<Intent>();
 	const [results, display] = useState<Outcome[]>();
@@ -118,7 +131,9 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 				result = await run("resume");
 				if (!current()) return;
 			}
-			mark(undefined);
+			// A malformed single-stop receipt needs the same read-only check as a lost reply.
+			const unknownStop = reviewed.orchestrator && action === "stop" && result.results?.[0]?.state === "unknown";
+			if (!unknownStop) mark(undefined);
 			if (result.changed) report((stopped ? "Stop confirmed. Start skipped. " : "") + changed);
 			else if (result.next) nav.open(taskRoute(result.next));
 			else if (result.results) display(result.results);
@@ -166,9 +181,10 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 
 	const button = (action: Action, hint?: string) => {
 		if (!review || !permits(review, action)) return null;
-		const Icon = icons[action];
+		const Icon = actionIcon(action, review.orchestrator);
+		const label = review.orchestrator && action === "stop" ? stopOrchestrator : labels[action];
 		return <button className="ghost" data-lifecycle={action} disabled={uncertain} onClick={() => choose(action)}>
-			<Icon />{labels[action]}{hint && <small>{hint}</small>}</button>;
+			<Icon />{label}{hint && <small>{hint}</small>}</button>;
 	};
 	const single = button(review?.exited ? "resume" : "restart", row.taskParentId && !member ? title(row) : undefined);
 	const scopeLabel = review?.orchestrator ? projectLabel : row.taskParentId ? title(lead) : project ? "This task" : "This chat";
@@ -184,7 +200,7 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 				</div>
 			</Sheet>)}
 		</> : <HeaderOptions more section="agents">
-			{single}{button("all", scopeLabel)}{button("reset")}
+			{single}{review?.orchestrator && button("stop")}{button("all", scopeLabel)}{button("reset")}
 		</HeaderOptions>}
 		<TaskFeedback>
 			{pending ? <p role="status">Waiting for the host…</p> : (uncertain || notice) && <div role="status">
@@ -192,11 +208,14 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 				{!uncertain && retry && review?.key === retry && review.exited && <button className="ghost" onClick={() => choose("resume")}>Retry start</button>}
 				<button className="ghost" disabled={uncertain && !ready} onClick={uncertain ? reconcile : () => {
 					report(""); offer(undefined);
-				}}>{uncertain ? "Check state" : "Dismiss"}</button>
+				}}>{uncertain ? lead.kind === "orchestrator" ? "Check status" : "Check state" : "Dismiss"}</button>
 			</div>}
 		</TaskFeedback>
 		{sheetPortal(<>
-			{intent && <Confirmation {...intent} memberName={member?.name} projectLabel={projectLabel} cancel={() => ask(undefined)} apply={apply} />}
+			{intent && <Confirmation {...intent} memberName={member?.name} projectLabel={projectLabel} cancel={() => {
+				ask(undefined);
+				if (intent.review.orchestrator && intent.action === "stop") choosePanel?.("More");
+			}} apply={apply} />}
 			{results && <StopResults results={results} close={() => display(undefined)}
 				team={lead.kind === "worker" ? () => {
 					display(undefined);

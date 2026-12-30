@@ -12,10 +12,14 @@ export function agentHost() {
 	const reader = { ...member, projectId: lead.projectId, id: "reader", taskParentId: lead.id, displayName: "Reviewer" };
 	const editor = { ...reader, id: "editor", displayName: "Map editor" };
 	const rows = [lead, chat, orch, reader, editor, member];
-	const lab = window.agents = { writes: [], member, lead, chat, orch };
+	const reviewer = { id: "review", projectId: lead.projectId, activity: { state: "active" } };
+	const lab = window.agents = { writes: [], member, lead, chat, orch, others: [lead, reader, editor, reviewer] };
 	window.agentReply = ({ op, args, handle }, reply) => {
 		const ok = body => { reply({ status: 200, body }); return true; };
-		if (op === "listSessions") return ok({ sessions: args.kind === "orchestrator" ? [current] : [args.project ? lead : chat] });
+		if (op === "listSessions") {
+			const listed = args.kind === "orchestrator" ? current : args.project ? lead : chat;
+			return ok({ sessions: [{ ...listed, interactionState: undefined }] });
+		}
 		const row = rows.find(r => r.id === args.sessionId);
 		// SQLite rebinds one project conversation. A retired owner reads
 		// its retained branch and cannot access the live composer.
@@ -27,11 +31,11 @@ export function agentHost() {
 		if (op === "getTaskWorkflow") return ok({ task: { taskId: row.id, revision, epoch: 1, lifecycle: row.taskLifecycle } });
 		if (op === "getTaskCostLimit") return ok({ taskId: row.id, revision: 1, reached: false, stopPending: false });
 		if (op === "listSessionConversationConfigOptions") return ok({ options: [], approvalPolicy: {
-			sessionId: row.id, harness: row.harness, conversationId, providerBusy: false,
+			sessionId: row.id, harness: row.harness, conversationId, activeBranchId: row.id + "-branch", providerBusy: false,
 			revision: "d".repeat(64), approvalMode: "auto", approvalModes: ["accept-edits", "auto"],
 		} });
 		if (op === "getSessionConversationModelEffort") return ok({ model: "gpt-6", reasoningEffort: "high",
-			conversationId, revision: "b".repeat(64), models: [],
+			conversationId, activeBranchId: row.id + "-branch", revision: "b".repeat(64), models: [],
 			options: [{ id: "model", type: "select", choices: [{ value: "gpt-6", name: "GPT-6" }] },
 				{ id: "reasoning_effort", type: "select", choices: [{ value: "high", name: "High" }] }] });
 		if (op === "getSessionConversation") return ok({ sessionId: row.id, mode: "chat", conversationId,
@@ -46,11 +50,29 @@ export function agentHost() {
 					{ sessionId: lead.id, state: "stopped" },
 				{ sessionId: reader.id, state: "already_stopped" },
 				{ sessionId: editor.id, state: "failed" }] });
-			if (args.scope === "project") return ok({ agents: [{ sessionId: orch.id, state: "stopped" }] });
+			if (args.scope === "project") {
+				const project = [current, ...lab.others].filter(r => r.projectId === args.projectId);
+				for (const agent of project) agent.activity.state = "exited";
+				return ok({ agents: project.map(r => ({ sessionId: r.id, state: "stopped" })) });
+			}
+			if (lab.stopFailure === "unsupported" || lab.stopFailure === "missing") {
+				reply({ status: lab.stopFailure === "missing" ? 501 : 409, body: { code: "AGENT_STOP_UNSUPPORTED" } });
+				return true;
+			}
+			if (lab.stopFailure === "refuse") {
+				reply({ status: 409, body: { code: "TASK_CHANGED" } });
+				return true;
+			}
 			revision++;
 			row.activity = { state: "exited" };
 			row.status = "exited";
 			if (lab.replace) row.agentRevision = "c".repeat(64);
+			if (lab.stopFailure === "lost") {
+				reply({ failure: "NETWORK" });
+				return true;
+			}
+			if (lab.stopFailure === "mismatch") return ok({ agents: [{ sessionId: lead.id, state: "stopped" }] });
+			if (lab.stopFailure === "contradictory") return ok({ agents: [{ sessionId: row.id, state: "stopped", errorCode: "STOP_FAILED" }] });
 			return ok({ agents: [{ sessionId: row.id, state: "stopped" }] });
 		}
 		if (lab.offline) {
@@ -79,14 +101,14 @@ export async function checkAgents({ page, button, capture, back, before }) {
 	const writes = () => page.evaluate(() => window.agents.writes);
 	const write = (op, args, expectedAgentRevision = revision) => ({ op, args: { ...args, expectedAgentRevision }, handle: "a".repeat(36) });
 	const stop = (scope, sessionId) => write("stopAgents", { scope, sessionId });
-	const resize = async (width = 351, height = 758, scale = 1) => {
+	const resize = async (width = 351, height = 758, scale = 1, hinge = null) => {
 		await page.setViewportSize({ width, height });
-		await page.evaluate(async scale => {
-			window.aoWindow = { ime: false, scale };
+		await page.evaluate(async metrics => {
+			window.aoWindow = metrics;
 			window.dispatchEvent(new Event("ao-window"));
 			await document.fonts.ready;
 			await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-		}, scale);
+		}, { ime: false, scale, hinge });
 	};
 	const dialog = page.getByRole("dialog");
 	async function record(name) {
@@ -184,6 +206,35 @@ export async function checkAgents({ page, button, capture, back, before }) {
 	await more();
 	await record("project");
 	if (before) return;
+	const stopOnly = button("Stop orchestrator");
+	assert.deepEqual(await dialog.locator(".menu-agents button").evaluateAll(rows => rows.map(r => r.dataset.lifecycle)),
+		["restart", "stop", "all", "reset"]);
+	await resize(300, 610, 1.5);
+	await stopOnly.scrollIntoViewIfNeeded();
+	assert.ok(await stopOnly.evaluate(b => b.scrollWidth <= b.clientWidth && b.offsetHeight >= 48));
+	await resize();
+	await stopOnly.click();
+	await record("stop-orchestrator");
+	const sheet = dialog.locator(".sheet-content");
+	await resize(692, 716, 1, { vertical: true, start: 330, end: 360 });
+	assert.ok((await sheet.boundingBox()).x >= 360);
+	await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+	await resize(300, 610, 1.5);
+	await capture("stop-orchestrator-narrow-light");
+	assert.ok(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth && [...el.querySelectorAll("button")].every(b =>
+		b.offsetHeight >= 48 && b.offsetWidth >= 48 && b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().bottom <= innerHeight)));
+	await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+	await resize();
+	await page.keyboard.press("Tab");
+	assert.ok(await button("Cancel").evaluate(el => el === document.activeElement));
+	await button("Cancel").click();
+	assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)));
+	await stopOnly.click();
+	await back();
+	await stopOnly.click();
+	await page.mouse.click(10, 10);
+	await stopOnly.waitFor();
+	assert.deepEqual(await writes(), []);
 	await button(/Stop all agents.*River Atlas/).click();
 	await record("all");
 	await button("Cancel").click();
@@ -218,12 +269,85 @@ export async function checkAgents({ page, button, capture, back, before }) {
 	await confirm();
 	await button("Done").waitFor();
 	assert.deepEqual(await writes(), [write("stopAgents", { scope: "project", projectId: "lab-0" })]);
+	assert.ok(await page.evaluate(() => window.agents.others.every(r => r.activity.state === "exited")));
+	await open("orch");
+	await page.evaluate(() => {
+		for (const row of window.agents.others) row.activity.state = "active";
+		window.agents.orch.activity.state = "active";
+		window.agents.orch.status = "working";
+	});
+	await page.locator(".reply textarea").fill("Keep this draft");
+	await more();
+	await stopOnly.click();
+	await stopOnly.evaluate(b => { b.click(); b.click(); });
+	await dialog.getByText("Stopped", { exact: true }).waitFor();
+	await record("orchestrator-results");
+	await button("Done").click();
+	await page.getByText("Original instructions").waitFor();
+	await page.getByText("Agent stopped").waitFor();
+	await page.getByText("Read-only", { exact: true }).waitFor();
+	assert.equal(await page.locator(".reply textarea").count(), 0);
+	for (const [width, height] of [[351, 758], [692, 716]]) {
+		await resize(width, height);
+		await capture("orchestrator-stopped-" + width);
+	}
+	await resize();
+	assert.ok(await page.evaluate(() => window.agents.others.every(r => r.activity.state === "active")));
+	await button("More").click();
+	await button("Resume agent").waitFor();
+	assert.equal(await stopOnly.count(), 0);
+	assert.equal(await button("Restart agent").count(), 0);
+	assert.deepEqual(await writes(), [stop("agent", "orch")]);
+	await button("Resume agent").click();
+	await confirm();
+	await page.getByText(/Agent resumed/).waitFor();
+	assert.equal(await page.locator(".reply textarea").inputValue(), "Keep this draft");
+	assert.deepEqual(await writes(), [stop("agent", "orch"), write("resumeOrchestrator", { sessionId: "orch" })]);
+	for (const failure of ["lost", "mismatch", "contradictory", "unsupported", "missing", "refuse"]) {
+		await open("orch");
+		await page.evaluate(value => { window.agents.stopFailure = value; }, failure);
+		await more();
+		await stopOnly.click();
+		await confirm();
+		if (failure === "refuse") {
+			await page.getByText(/host refused/).waitFor();
+			await page.locator(".reply textarea").waitFor();
+			await more();
+			assert.ok(await stopOnly.isEnabled());
+		} else if (failure === "unsupported" || failure === "missing") {
+			await page.getByText(/Action unavailable/).waitFor();
+			await more();
+			assert.equal(await stopOnly.count(), 0);
+		} else {
+			if (failure === "mismatch" || failure === "contradictory") {
+				await dialog.getByText("Stop unconfirmed").waitFor();
+				await button("Done").click();
+			}
+			await button("More").click();
+			await button("Resume agent").waitFor();
+			assert.ok(await button("Resume agent").isDisabled());
+			await back();
+			await button("Check status").click();
+			await page.getByText(/earlier request is unconfirmed/).waitFor();
+			await button("More").click();
+			await button("Resume agent").waitFor();
+			assert.ok(await button("Resume agent").isEnabled());
+		}
+		assert.deepEqual(await writes(), [stop("agent", "orch")]);
+	}
 	await open("orch");
 	await more();
 	await button("Restart agent").click();
 	await confirm();
 	await page.getByText(/Agent restarted/).waitFor();
 	assert.deepEqual(await writes(), [stop("agent", "orch"), write("resumeOrchestrator", { sessionId: "orch" })]);
+	await open("chat");
+	await team();
+	await button("Actions for Map reviewer").click();
+	await button("Stop agent").click();
+	await confirm();
+	await button("View team").waitFor();
+	assert.deepEqual(await writes(), [stop("agent", "field")]);
 	await open("chat");
 	await page.evaluate(() => { window.agents.offline = true; });
 	await more();

@@ -1,5 +1,5 @@
 import { HostError, type PairedClient, type Session, type StopSelection, type StoppedAgent, type WriteGuard } from "./client";
-import { identity, readPage, restriction } from "./conversation";
+import { acceptsMessages, identity, readPage, restriction } from "./conversation";
 import { agent, archived, instance, title, valid } from "./discovery";
 import { inspectFinish, lifecycleLead, teamBlock, teamFacts } from "./finishReview";
 import { projectNames } from "./Projects";
@@ -14,11 +14,15 @@ export interface Target {
 	projectLabel?: string;
 }
 
-export function eligible(row: Session) {
+function eligibleRuntime(row: Session) {
 	return valid(row) && /^[a-f0-9]{64}$/.test(row.agentRevision ?? "") && known(row.harness ?? "") &&
-		!archived(row) && !restriction(row) && !row.queueBlockerId && !row.queueRequestResolved &&
+		!archived(row) && !row.queueBlockerId && !row.queueRequestResolved &&
 		row.statusReadiness === "ready" && !row.hibernatedAt && !!row.status && row.status !== "no_signal" &&
 		(!row.provisionState || row.provisionState === "ready") && ["chat", "tui"].includes(row.mode);
+}
+
+export function eligible(row: Session) {
+	return eligibleRuntime(row) && !restriction(row);
 }
 
 export const agentName = (row: Session) => row.taskParentId ? title(row) :
@@ -43,21 +47,33 @@ async function currentOrchestrator(api: PairedClient, signal: AbortSignal, proje
 		body.nextCursor || body.sessions.length !== 1 || !valid(body.sessions[0]) || archived(body.sessions[0]) ||
 		instance(body.sessions[0]) !== instance(session) || body.sessions[0].kind !== "orchestrator" ||
 		body.sessions[0].projectId !== project) throw new HostError("getSession", 409);
-	return session;
+	return { session, listed: body.sessions[0] };
+}
+
+function runningOrchestrator(row: Session) {
+	return !row.taskParentId && !row.needsResume &&
+		["working", "idle", "needs_input"].includes(row.status) &&
+		["idle", "active", "waiting_input", "blocked"].includes(row.activity?.state);
 }
 
 export async function inspectAgent(api: PairedClient, signal: AbortSignal, target: Target) {
 	const { project, projectLabel, lead: expected } = target;
 	const orchestrator = expected.kind === "orchestrator";
 	let lead: Session, members: Session[] = [], revision = 0, workflow;
+	let canStopOrchestrator = false;
 	if (orchestrator) {
 		if (!project || project === "__standalone__" || !projectLabel || target.row.id !== expected.id) return;
-		const [session, { body }] = await Promise.all([currentOrchestrator(api, signal, project, expected.id),
+		const [{ session, listed }, { body }] = await Promise.all([currentOrchestrator(api, signal, project, expected.id),
 			api.read("listProjects", {}, signal)]);
 		const projects = body.projects.filter(p => !p.archivedAt);
 		const matching = projects.filter(p => p.id === project);
 		if (matching.length !== 1 || projectNames(projects)(matching[0]) !== projectLabel) return;
 		lead = session;
+		// listSessions confirms the current runtime. Only getSession supplies
+		// interactionState, checked on the displayed and fresh detail rows.
+		canStopOrchestrator = !api.stopAgentsUnavailable && eligible(expected) && eligibleRuntime(listed) &&
+			(listed.interactionState === undefined || !restriction(listed)) && listed.agentRevision === session.agentRevision &&
+			[expected, listed, session].every(runningOrchestrator);
 	} else if (expected.queueOwned) {
 		// Reuse the reopen checks for the remaining start only. A settled
 		// queue item continues to own the lead after its task reopens.
@@ -94,14 +110,15 @@ export async function inspectAgent(api: PairedClient, signal: AbortSignal, targe
 	const key = JSON.stringify([projectLabel, binding(lead), binding(row), workflow, chat && identity(chat)]);
 	const team = !orchestrator && !lead.queueOwned && !teamBlock(lead, members, true) ?
 		JSON.stringify([teamFacts(lead, members), members.map(m => [m.id, m.agentRevision, title(m)]).sort()]) : undefined;
-	return { lead, row, members, project, orchestrator, key, team, revision, exited };
+	const canStop = orchestrator ? canStopOrchestrator && (!chat || acceptsMessages(chat)) : !!row.taskParentId;
+	return { lead, row, members, project, orchestrator, key, team, revision, exited, canStop };
 }
 
 export type Review = NonNullable<Awaited<ReturnType<typeof inspectAgent>>>;
 export function permits(review: Review, action: Action) {
 	if (action === "all") return review.orchestrator || !!review.team;
 	if (action === "reset") return review.orchestrator;
-	if (action === "stop" && !review.row.taskParentId) return false;
+	if (action === "stop" && !review.canStop) return false;
 	return review.exited === (action === "resume");
 }
 
@@ -131,14 +148,17 @@ export function outcomes(review: Review, all: boolean, agents: StoppedAgent[]): 
 		const value = results.get(id);
 		const name = names.indexOf(label) !== names.lastIndexOf(label) ? label + " · " + id : label;
 		if (invalid || !value) return { name, state: "unknown" };
+		const success = value.state === "stopped" || value.state === "already_stopped";
+		const error = value.error || value.errorCode || value.reviewerFailed;
+		if (!all && review.orchestrator && (value.agentState !== undefined && value.agentState !== value.state || success && error))
+			return { name, state: "unknown" };
 		if (all && value.reviewerFailed) {
 			// Older servers only report the aggregate failure.
 			const state = value.agentState;
 			return [{ name, state: state === "stopped" || state === "already_stopped" || state === "failed" ? state : "unknown" },
 				{ name: name + " · reviewer", state: "failed" }];
 		}
-		const state = value.error || value.errorCode || value.reviewerFailed || value.state === "failed" ? "failed" :
-			["already_stopped", "stopped"].includes(value.state) ? value.state : "unknown";
+		const state = error || value.state === "failed" ? "failed" : success ? value.state : "unknown";
 		return { name, state };
 	});
 }
@@ -160,7 +180,7 @@ export async function dispatchAgent(api: PairedClient, signal: AbortSignal, guar
 			orchestrator.projectId !== project) throw new Error();
 		// A failed verification read cannot establish that the write was refused.
 		try {
-			const next = await currentOrchestrator(api, signal, project, orchestrator.id);
+			const { session: next } = await currentOrchestrator(api, signal, project, orchestrator.id);
 			return { next } as const;
 		} catch {
 			throw new Error("Replacement unconfirmed");

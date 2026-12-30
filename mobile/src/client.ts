@@ -264,6 +264,7 @@ export class HostError extends Error {
 	}
 	get unsupported() {
 		return this.status === 501 || this.status === 405 || this.body?.code === "ROUTE_NOT_FOUND" ||
+			this.operation === "stopAgents" && this.status === 409 && this.body?.code === "AGENT_STOP_UNSUPPORTED" ||
 			this.status === 404 && (!this.body?.code || ["listProjects", "events"].includes(this.operation)) ||
 			// Decoding can fail after a write committed. Only an explicit
 			// missing route should disable further guarded edits.
@@ -385,6 +386,7 @@ export class PairedClient {
 		};
 	}
 	get laneUpdatesUnavailable() { return this.missing.has("updateWorkQueueLane"); }
+	get stopAgentsUnavailable() { return this.missing.has("stopAgents"); }
 	get updateDecisionsUnavailable() { return this.missing.has("requestDaemonUpdate"); }
 	get writable() { return this.ready && !this.signal.aborted; }
 

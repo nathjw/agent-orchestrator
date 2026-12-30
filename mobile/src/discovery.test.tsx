@@ -387,6 +387,41 @@ it("marks only Project orchestrator current after resolving it from Queue", asyn
 	expect(button(/^Choose view · Work queue/)).toBeVisible();
 });
 
+it.each(["switch host", "lose continuity", "unpair", "revision", "reset"])(
+	"never carries Stop orchestrator consent across a change (%s)", async change => {
+		const home = paired(), office = paired("Office");
+		home.client.reconciled(0);
+		office.client.reconciled(0);
+		const session = { ...task, kind: "orchestrator", agentRevision: "a".repeat(64) };
+		const app = render(home.view());
+		fireEvent.click(button(/Atlas/));
+		menu("Project orchestrator");
+		await home.respond("listSessions", { sessions: [session] });
+		await home.respond("getSession", { session });
+		header("More");
+		const verify = async (current = session) => {
+			await home.respond("getSession", { session: current });
+			await home.respond("listSessions", { sessions: [current] });
+			await home.respond("listProjects", { projects: [project] });
+			await home.respond("getSessionConversation", { sessionId: session.id, mode: "chat", conversationId: "chat",
+				controller: "ready", turns: [], messages: [], activities: [] });
+		};
+		await verify();
+		fireEvent.click(button("Stop orchestrator"));
+		const dialog = screen.getByRole("dialog", { name: "Stop orchestrator?" });
+		expect(dialog).toHaveTextContent("Stop only the orchestrator for Atlas.");
+		expect(dialog).toHaveTextContent("Task agents and reviewers will keep running.");
+		if (change === "switch host") app.rerender(office.view());
+		else if (change === "lose continuity") act(() => home.client.loseContinuity());
+		else if (change === "unpair") app.rerender(home.view(undefined, false));
+		else {
+			await act(async () => fireEvent.click(button("Stop orchestrator")));
+			await verify(change === "revision" ? { ...session, agentRevision: "b".repeat(64) } : { ...session, id: "new" });
+		}
+		expect(dialog).not.toBeInTheDocument();
+		expect([...home.calls, ...office.calls].every(c => /^(get|list)/.test(c.op))).toBe(true);
+	});
+
 it.each(["same Chat", "different instance", "Details"])("returns through the right history after two orchestrator lookups from %s", async previous => {
 	const { respond, view, calls } = paired();
 	const lead = { ...task, kind: "orchestrator" as const };
