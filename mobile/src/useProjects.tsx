@@ -14,6 +14,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	// cached snapshot until the replacement feed actually reconciles.
 	const [cached, cache] = useState<{ data: SnapshotData; signal: AbortSignal; loss?: HostError | "OFFLINE" }>();
 	const [failure, setFailure] = useState<HostError>();
+	const malformed = failure?.failure === "MALFORMED";
 	const retries = useRef(0);
 	const handle = host?.handle;
 	const status = host?.status;
@@ -39,7 +40,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	useEffect(() => {
 		if (!window.aoData || !handle || busy || background || document.hidden || status === "REVOKED") return;
 		if (status === "OFFLINE" || status === "ONLINE" && !generation) {
-			if (failure?.unsupported || failure?.failure === "LIMIT" || failure?.failure === "IDENTITY" || failure?.status === 421) return;
+			if (malformed || failure?.unsupported || failure?.failure === "LIMIT" || failure?.failure === "IDENTITY" || failure?.status === 421) return;
 			const timer = setTimeout(() => {
 				if (!document.hidden) callbacks.current.reconnect();
 			}, computeSseRetryDelayMs(++retries.current));
@@ -62,13 +63,13 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 		current.current = connection;
 		setClient(connection);
 		return () => connection.close();
-	}, [generation, status, handle, busy, failure, background]);
+	}, [generation, status, handle, busy, failure, malformed, background]);
 
 	useEffect(() => {
 		function hide() { setBackground(true); pause(); }
 		function resume() {
 			setBackground(false);
-			if (!document.hidden) callbacks.current.reconnect();
+			if (!document.hidden && !malformed) callbacks.current.reconnect();
 		}
 		function visibility() { if (document.hidden) hide(); else resume(); }
 		document.addEventListener("visibilitychange", visibility);
@@ -79,7 +80,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 			window.removeEventListener("ao-background", hide);
 			window.removeEventListener("ao-network", resume);
 		};
-	}, []);
+	}, [malformed]);
 
 	const snapshot = cached?.data.handle === handle && (status === "ONLINE" || status === "OFFLINE") ? cached : undefined;
 	const checking = background || !!busy || status === "ONLINE" && !!generation &&
@@ -104,6 +105,7 @@ function connectionFailure(failure?: HostError): { status: Host["status"]; reaso
 		return { status: "IDENTITY", reason: "Host identity changed. Verify the address." };
 	}
 	const warning = failure.unsupported ? `This host doesn’t support ${failure.operation}. Update AO on the host.` :
+		failure.failure === "MALFORMED" ? "The host returned invalid data." :
 		failure.failure === "LIMIT" ? "The host response is too large for this phone." :
 		failure.status === 401 || failure.status === 403 ? "Access denied. Check this phone’s pairing." :
 		undefined;
