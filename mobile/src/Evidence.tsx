@@ -183,12 +183,13 @@ function errorLabel(error: unknown, saved = false) {
 type LoadedPreview = Extract<MemberPreview, { kind: "text" }> |
 	(Exclude<MemberPreview, { kind: "text" }> & { image: HTMLImageElement });
 
-type SnapshotOptions = { saved?: boolean; archive?: boolean; member?: boolean; onConflict?: () => void };
+type SnapshotOptions = { saved?: boolean; archive?: boolean; memberPage?: number; onConflict?: () => void };
 
-function previewError(error: unknown, { saved, archive, member }: SnapshotOptions) {
+function previewError(error: unknown, { saved, archive, memberPage }: SnapshotOptions) {
 	const host = error instanceof HostError ? error : undefined;
 	const failure = host?.failure;
-	if (member) {
+	if (memberPage !== undefined) {
+		if (memberPage > 1 && failure !== "STALE") return "Preview unavailable for page " + memberPage + ".";
 		switch (failure) {
 			case "STALE": return "Archive expired. Close it and open the saved file again.";
 			case "LIMIT": return "This file exceeds the preview limits.";
@@ -209,7 +210,7 @@ function useSnapshot(api: PairedClient | undefined, key: string,
 	useEffect(() => {
 		if (!api) {
 			// A released archive cannot be reused across a reconnect.
-			set(previous => options.member || previous?.value?.kind === "archive" ? undefined : previous);
+			set(previous => options.memberPage !== undefined || previous?.value?.kind === "archive" ? undefined : previous);
 			return;
 		}
 		const controller = new AbortController();
@@ -227,7 +228,7 @@ function useSnapshot(api: PairedClient | undefined, key: string,
 				options.onConflict();
 				return;
 			}
-			const permanent = options.member || error instanceof HostError && (error.failure === "MALFORMED" ||
+			const permanent = options.memberPage !== undefined || error instanceof HostError && (error.failure === "MALFORMED" ||
 				options.archive && (["DENIED", "LIMIT", "STALE"].includes(error.failure ?? "") ||
 					[401, 403, 404, 410, 413].includes(error.status)));
 			set({ generation, key, error: previewError(error, options), permanent });
@@ -266,7 +267,7 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 	const [innerPage, innerTurn] = useView(archive?.scope ?? scope, "page", 1);
 	const inner = useSnapshot(member ? api : undefined, JSON.stringify([archive?.source.archive, member?.id, innerPage]),
 		(client, signal) => client.read("previewMember", { archive: archive!.source.archive, entry: member!.id, page: innerPage }, signal),
-		{ member: true });
+		{ memberPage: innerPage });
 	const { loaded, expired, retry } = member ? inner : outer;
 	const page = member ? innerPage : outerPage;
 	const turn = member ? innerTurn : outerTurn;
@@ -289,8 +290,11 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 		return () => { image.onerror = null; expand(undefined); };
 	}, [media]);
 	const body = !loaded ? api && <p role="status">Loading preview…</p> :
-		!content ? loaded.error && <><p role="alert">{loaded.error}</p>{!loaded.permanent &&
-			<button disabled={!api} onClick={retry}>Retry preview</button>}</> :
+		!content ? loaded.error && <>
+			<p role="alert">{loaded.error}</p>
+			{member?.kind === "pdf" && page > 1 && <button disabled={!api} onClick={() => turn(1)}>Return to page 1</button>}
+			{!loaded.permanent && <button disabled={!api} onClick={retry}>Retry preview</button>}
+		</> :
 		markdown || member?.kind === "markdown" ? null : <PreviewContents key={member?.id} scope={archive?.scope ?? scope}
 			{...{ content, open, full }} tools={archive ? archive.reading : tools} name={member?.name ?? name} page={page} turn={turn} offline={!api} />;
 	return { body, scope, archive, markdown, text: content?.kind === "text" ? content : undefined, image: media?.kind === "image",

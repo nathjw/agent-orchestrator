@@ -791,6 +791,28 @@ it("browses a saved queue ZIP without authorizing HTML, nested or encrypted memb
 	expect(calls.filter(c => c.op === "downloadWorkQueueAttachment")).toHaveLength(1);
 });
 
+it("returns to the first PDF page after a denied ZIP member page without downloading the archive again", async () => {
+	const bundle = { ...spec, mimeType: "application/zip", name: "bundle.zip", path: spec.path.slice(0, -2) + "zip" };
+	const { client, calls } = paired((op, args) => op === "downloadWorkQueueAttachment" ? { body: {
+		kind: "archive", archive: "verified", entries: [{ id: "map", name: "Map.pdf", kind: "pdf", bytes: 800 }],
+	} } : args.page === 2 ? { status: 0, failure: "DENIED" } : { body: {
+		kind: "pdf", pages: 2, src: "https://appassets.androidplatform.net/preview/" + crypto.randomUUID(),
+	} });
+	render(<Workspace handle={handle} port={checkpoint}><QueuePreview client={client} files={[bundle]} selected={bundle} /></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	fireEvent.click(await screen.findByText("Map.pdf"));
+	await screen.findByRole("img", { name: "Map.pdf · Page 1" });
+	fireEvent.click(screen.getByText("Next"));
+	expect(await screen.findByRole("alert")).toHaveTextContent("Preview unavailable for page 2.");
+	fireEvent.click(screen.getByRole("button", { name: "Return to page 1" }));
+	await screen.findByRole("img", { name: "Map.pdf · Page 1" });
+	fireEvent.click(screen.getByRole("button", { name: "Back to bundle.zip" }));
+	fireEvent.click(screen.getByText("Map.pdf"));
+	await screen.findByRole("img", { name: "Map.pdf · Page 1" });
+	expect(calls.map(c => c.op)).toEqual(["downloadWorkQueueAttachment", ...Array(4).fill("previewMember")]);
+	expect(calls.slice(1).map(c => c.args)).toEqual([1, 2, 1, 1].map(page => ({ archive: "verified", entry: "map", page })));
+});
+
 it.each(["host", "version"])("cancels a pending ZIP member and releases the old snapshot after changing %s", async change => {
 	const sent: { id: string; op: string; handle: string; args: Record<string, unknown> }[] = [];
 	let late: () => void;

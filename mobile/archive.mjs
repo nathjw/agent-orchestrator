@@ -39,6 +39,10 @@ export function archiveHost() {
 		const entry = window.snapshot.entries.find(row => row.id === args.entry);
 		if (args.archive !== window.snapshot.archive || !entry || Object.keys(args).sort().join() !== "archive,entry,page")
 			throw new Error("Invalid member identity");
+		if (entry.kind === "pdf" && args.page === 2 && window.denySecondPage) {
+			reply({ status: 0, failure: "DENIED" });
+			return true;
+		}
 		const markdown = "# Review notes\nCheck each layout before submitting the review.\n\n" +
 			"## Cover display\n- Show the item title first.\n- Keep the primary action visible.\n\n" +
 			"## Unfolded display\nUse both panes to compare the proposed changes.";
@@ -124,6 +128,15 @@ export async function checkArchive({ page, button, back, metrics, capture }) {
 	await button("Version 2").tap();
 	await page.getByText("248 entries").waitFor();
 	assert.equal(await list.locator(".action-row").count(), 100);
+	await page.evaluate(() => { window.denySecondPage = true; });
+	await button(/^Report.pdf/).tap();
+	await page.getByText("Page 1 of 2").waitFor();
+	await button("Next").tap();
+	await page.getByRole("alert").filter({ hasText: /Preview unavailable/ }).waitFor();
+	await capture("zip-pdf-recovery");
+	await button("Return to page 1").tap();
+	await page.getByText("Page 1 of 2").waitFor();
+	await back();
 	const row = button(/^測定 62.txt/);
 	await row.evaluate(el => el.scrollIntoView({ block: "center" }));
 	await metrics(false);
