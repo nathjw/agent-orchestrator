@@ -58,6 +58,36 @@ class DownloadTest {
     private fun MockWebServer.host() = Host("device", "Lab", url("/").toString(), "lab", "aod_" + "b".repeat(64))
     private fun raw() = MockResponse().setBody(bytes).setHeader("ETag", "\"$hash\"")
 
+    @Test fun savesExactAttachmentBytesOnlyThroughPinnedRoutes() {
+        MockWebServer().use { server ->
+            val name = "survey.gif"
+            val id = "attachment-" + "$hash:$name:image/gif".encodeUtf8().sha256().hex() + ".gif"
+            val file = mapOf("name" to name, "mimeType" to "image/gif", "bytes" to bytes.length.toDouble())
+            val prompt = file + mapOf("kind" to "prompt", "sessionId" to "chat", "sequence" to 7.0,
+                "token" to "a".repeat(64), "identity" to id)
+            val queue = file + mapOf("kind" to "queue", "projectId" to "lab", "itemId" to "task",
+                "createdAt" to fields["createdAt"], "revision" to 3.0, "attachmentId" to id)
+            for (args in listOf(prompt, queue)) {
+                val source = ArtifactDownload(server.host(), Work(), args)
+                assertEquals(name, source.verify())
+                server.response(raw().setHeader("Content-Type", "application/octet-stream"))
+                val output = ByteArrayOutputStream()
+                saveOriginal(temp.root, source, {}, {}) { output }
+                assertArrayEquals(bytes.toByteArray(), output.toByteArray())
+                repeat(2) { server.takeRequest() }
+                val path = server.takeRequest().path!!
+                if (args == prompt) assertTrue(path.endsWith("/chat/conversation/image?sequence=7&token=" + "a".repeat(64)))
+                else assertTrue(path.endsWith("&revision=3&attachmentId=$id"))
+                server.response(raw().setHeader("Content-Type", "application/octet-stream").setHeader("ETag", "\"${"0".repeat(64)}\""))
+                assertEquals(Status.STALE, assertThrows(Failure::class.java) {
+                    saveOriginal(temp.root, source, {}, {}) { error("Must not write stale bytes") }
+                }.status)
+                repeat(3) { server.takeRequest() }
+                assertThrows(Exception::class.java) { ArtifactDownload(server.host(), Work(), args + ("url" to "other")) }
+            }
+        }
+    }
+
     @Test fun rechecksTheExactHistoricalRowAndOwnerBeforeWriting() {
         MockWebServer().use { server ->
             val host = server.host()

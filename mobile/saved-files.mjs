@@ -151,6 +151,15 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 		await contents.evaluate(el => el.scrollTop = 240);
 		await metrics(false);
 		assert.ok(await contents.evaluate(el => el.scrollTop > 200));
+		const position = await contents.evaluate(el => el.scrollTop);
+		await button("File actions").tap();
+		await button("Download").tap();
+		assert.deepEqual(await page.evaluate(() => window.downloadSource), {
+			kind: "queue", projectId: "lab-0", itemId: "contrast", revision: 3,
+			createdAt: "2026-01-01T00:00:00Z", attachmentId: pin, name: filename, mimeType: "text/markdown", bytes: 70042,
+		});
+		await page.evaluate(() => window.downloadReply("CANCELLED"));
+		assert.equal(await contents.evaluate(el => el.scrollTop), position);
 		await contents.evaluate(el => el.scrollTop = 0);
 		await metrics(false);
 		await returnTo(saved);

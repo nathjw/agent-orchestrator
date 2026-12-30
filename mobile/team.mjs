@@ -23,7 +23,7 @@ export function teamHost() {
 		if (window.finished) Object.assign(lead, { taskLifecycle: "completed", status: "idle" });
 		const agent = { ...lead, id: "field", displayName: "Survey assistant", taskParentId: lead.id, status: permitted ? "idle" : "needs_input" };
 		const worker = { ...agent, id: "reader", displayName: "Survey assistant II", status: "idle", interactionState: "workflow" };
-		agent.artifactFiles = ["north/Map.html", "south/Map.html"].map(path =>
+		agent.artifactFiles = ["north/Map.html", "south/Map.html", "survey.md"].map(path =>
 			({ path, id: path, size: 1842, registered: true, sha256: "3".repeat(64) }));
 		const turn = { id: "survey-1", state: window.finished ? "completed" : "running", requestedAt: "2026-10-14T10:00:00Z" };
 		const question = { kind: "activity", activityKind: "user_input", sequence: 2, turnId: turn.id, revision: 1,
@@ -292,6 +292,13 @@ export async function checkTeam(context) {
 	assert.deepEqual(await maps.locator("small:visible").allInnerTexts(), ["north/", "south/"]);
 	assert.deepEqual(await outputs.locator("strong, pre, button bdi").allInnerTexts(),
 		["artifact", "Map.html", "Survey log", "survey.md", "artifact", "Map.html", "Crossings", "https://example.invalid/pull/8"]);
+	await outputs.getByRole("button", { name: "field · survey.md" }).tap();
+	await page.getByRole("heading", { name: "Creek crossings", exact: true }).waitFor();
+	await button("File actions").tap();
+	await button("Download").tap();
+	assert.equal(await page.evaluate(() => window.downloadSource.sessionId), "field");
+	await page.evaluate(() => window.downloadReply("CANCELLED"));
+	await button("Close survey.md").tap();
 	for (const [i, path] of ["north/Map.html", "south/Map.html"].entries()) {
 		await maps.nth(i).tap();
 		await page.waitForFunction(() => !!window.report);

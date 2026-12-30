@@ -1,3 +1,4 @@
+import { readerDownloads } from "./reader-downloads.mjs";
 import { checkArchive } from "./archive.mjs";
 import { drawer, reach } from "./screen-space.mjs";
 import { readerLayout } from "./reader-layout.mjs";
@@ -22,9 +23,10 @@ async function markdownPane({ page, button, before, capture, back, metrics }) {
 			}));
 		}
 		await shot("pane");
-		await button(before ? "Reading controls" : "File actions").tap();
+		await button("File actions").tap();
 		await shot("actions");
 		if (before) {
+			await back();
 			await back();
 			continue;
 		}
@@ -37,10 +39,10 @@ async function markdownPane({ page, button, before, capture, back, metrics }) {
 			assert.ok((await bar.boundingBox()).height <= 54);
 			assert.ok(await bar.locator("button").evaluateAll(rows => rows.every(el => el.offsetWidth >= 48 && el.offsetHeight >= 48)));
 		};
-		assert.equal(await button("Copy").evaluate(el => el === document.activeElement), true);
+		assert.equal(await button("Download").evaluate(el => el === document.activeElement), true);
 		await button(/^Saved versions.*v3.*Latest/).tap();
 		await shot("versions");
-		assert.equal(await button(/^v3 /).getAttribute("aria-pressed"), "true");
+		assert.equal(await button(/^Version 3 /).getAttribute("aria-pressed"), "true");
 		await back();
 		await button("File details").tap();
 		await page.getByText(/lab-0 .* river-200 .* reports\/northern-footbridge-survey-notes.md/).waitFor();
@@ -169,6 +171,13 @@ async function longDocument({ page, button, back, metrics }) {
 	await metrics(false);
 	await back();
 	await pane.getByText("Final observation").waitFor();
+	const top = await pane.evaluate(el => el.scrollTop);
+	await button("File actions").tap();
+	await button("Download").tap();
+	assert.ok(await page.evaluate(() => window.downloadSource.size > 98304));
+	await page.evaluate(() => window.downloadReply("SAVED", "report.md"));
+	await button("Dismiss download status").tap();
+	assert.equal(await pane.evaluate(el => el.scrollTop), top);
 	assert.deepEqual(await page.evaluate(() => window.textOffsets), [0, 98304, 98304]);
 	await back();
 	await page.evaluate(() => window.archiveReply = window.savedArchiveReply);
@@ -234,6 +243,7 @@ async function checkWindowRetention({ page, button, back, metrics }) {
 export async function checkFiles({ page, button, before, capture, back, cover, unfold, metrics }) {
 	await button(/River Atlas/).press("Enter");
 	await button(/Survey creek/).click();
+	await readerDownloads({ page, button, before, capture, back, metrics });
 	if (!before) await checkArchive({ page, button, back, metrics, capture });
 	await markdownPane({ page, button, before, capture, back, metrics });
 	if (!before) await longDocument({ page, button, back, metrics });
@@ -262,7 +272,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await capture("files-expanded");
 	await button("File actions").click();
 	await button(/^Saved versions/).click();
-	await button(/^v2 /).click();
+	await button(/^Version 2 /).click();
 	await contents.getByText(/Revision 2/).waitFor();
 	assert.equal(await button(/Zoom/).count(), 0);
 	const anchor = () => page.getByRole("region", { name: "File contents" }).evaluate(el => {
@@ -368,7 +378,8 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await image.evaluate(el => el.decode());
 	const loaded = await image.elementHandle();
 	const mapReads = await reads();
-	await button("Reading controls").click();
+	await button("File actions").click();
+	await button("File details").click();
 	await button("Beside chat").click();
 	await reply.waitFor();
 	await page.getByRole("region", { name: "File contents" }).focus();

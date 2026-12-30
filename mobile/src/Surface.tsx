@@ -3,6 +3,7 @@ import { createContext, useContext, useId, useLayoutEffect, useRef, useState, ty
 import { ArrowLeft } from "lucide-react";
 import { XIcon } from "../../packages/product-ui/src/icons";
 import { useLeaveGuard } from "./Workspace";
+import { DownloadDialog } from "./Download";
 import { useWindow } from "./window";
 
 // Native Back and hardware Escape share one path. Modal dialogs own the
@@ -53,6 +54,7 @@ interface SheetProps {
 	small?: boolean;
 	panel?: "reply-reader" | "drawer" | "options" | "editor" | "work-review" | "media" | "image" | "files" | "markdown";
 	titlePane?: CSSProperties;
+	headerRef?: RefObject<HTMLDivElement | null>;
 	anchorBar?: RefObject<HTMLElement | null>;
 	pending?: boolean;
 	dismissDisabled?: boolean;
@@ -67,11 +69,13 @@ function panelFocus(dialog: HTMLDialogElement) {
 	return first?.matches("button:enabled:not(.danger)") ? first : dialog.querySelector("button");
 }
 
-export function Sheet({ title, icon, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, titlePane, anchorBar, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
+export function Sheet({ title, icon, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, titlePane, headerRef, anchorBar, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
 	const portal = useContext(PortalSheets);
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
 	const navigation = panel === "drawer" || panel === "options" || panel === "files";
+	const downloadDialog = useContext(DownloadDialog);
+	const fileReader = !!headerRef || panel === "markdown" || panel === "image";
 	const header = !navigation && panel !== "markdown";
 	const [confirm, setConfirm] = useState(false);
 	const { safe, drawerSafe } = useWindow();
@@ -96,12 +100,16 @@ export function Sheet({ title, icon, subtitle, returnAnchor, returnFocus, tools,
 		const release = portal?.present?.();
 		window.dispatchEvent(new Event("ao-navigate"));
 		dialog.showModal();
+		// Keep the notice in the reader through folding and expansion. Other
+		// sheets (including the navigation drawer) must keep their controls clear.
+		if (fileReader) downloadDialog?.(dialog);
 		focused?.focus({ preventScroll: true });
 		return () => {
 			// Nested dialogs are removed outside-in. Release the inner modal
 			// first so the original opener is no longer inert when focused.
 			for (const nested of dialog.querySelectorAll<HTMLDialogElement>("dialog[open]")) nested.close();
 			dialog.close();
+			if (fileReader) downloadDialog?.(Array.from(document.querySelectorAll<HTMLDialogElement>("dialog[open][data-file-reader]")).at(-1) ?? null);
 			release?.();
 			if (previous instanceof HTMLElement && previous.isConnected) {
 				previous.focus({ preventScroll: true });
@@ -132,7 +140,7 @@ export function Sheet({ title, icon, subtitle, returnAnchor, returnFocus, tools,
 		return () => observer?.disconnect();
 	}, [anchorBar, safe]);
 	const exit = <button className="ghost" aria-label={panel === "reply-reader" ? "Return to conversation" : done ? "Done" : "Close " + title} disabled={dismissDisabled} onClick={dismiss}>{panel === "reply-reader" ? <ArrowLeft /> : done ? "Done" : <XIcon />}</button>;
-	const dialog = <dialog ref={ref} data-title-menu={titlePane && ""}
+	const dialog = <dialog ref={ref} data-file-reader={fileReader || undefined} data-title-menu={titlePane && ""}
 		style={titlePane ?? (panel === "drawer" ? drawerSafe : safe)} aria-label={header ? undefined : title}
 		aria-labelledby={header ? titleId : undefined} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
 		aria-modal="true" className={"sheet" + (small ? " small" : panel === "image" ? " media image" : panel ? " " + panel : "") + (anchorBar ? " anchored" : "")}
@@ -147,7 +155,7 @@ export function Sheet({ title, icon, subtitle, returnAnchor, returnFocus, tools,
 		onClick={event => { if (event.target === event.currentTarget) dismiss(); }}
 		onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss(); }}>
 		<div className="sheet-content">
-			{header && <div className={subtitle ? "bar file-heading" : "bar"}>
+			{header && <div ref={headerRef} className={subtitle ? "bar file-heading" : "bar"}>
 				{(panel === "editor" || panel === "media" || panel === "reply-reader") && exit}
 				<h2 tabIndex={-1} id={titleId} aria-label={panel === "editor" ? title : undefined}>{icon}{subtitle ? <><bdi>{title}</bdi><small id={titleId + "-state"}>{subtitle}</small></> : title}</h2>
 				{tools}

@@ -255,7 +255,15 @@ internal class Previews(private val files: Documents,
                 setOf("png", "jpg", "jpeg", "gif", "webp", "pdf", "html", "htm", "mhtml", "xhtml") ||
                 declared?.substringBefore(';')?.trim()?.lowercase() in setOf("text/html", "application/xhtml+xml") ||
                 startsHtmlDocument(bytes.toString(Charsets.UTF_8))) fail(Status.DENIED)
-            val body = textPreview(bytes, length > bytes.size) + ("size" to length.toInt())
+            val body = try {
+                textPreview(bytes, length > bytes.size) + ("size" to length.toInt())
+            } catch (error: Failure) {
+                // A verified opaque file need not be UTF-8. Keep format,
+                // HTML, archive and declared-type denials above separate.
+                if (downloaded && archive == null && error.status == Status.DENIED &&
+                    declared?.startsWith("text/", true) != true) fail(Status.PREVIEW_UNAVAILABLE)
+                throw error
+            }
             if (length <= bytes.size) return body
             val token = UUID.randomUUID().toString()
             val input = if (downloaded) file else copy(file, work)
@@ -357,6 +365,7 @@ internal class Previews(private val files: Documents,
             input.seek(0)
             val result = raster(input, output, if (thumbnail) THUMBNAIL_PAGE else page, pdf, crop)
             work.check()
+            if (result.pages == -1 && archive == null && (downloaded || source?.pdf == true)) fail(Status.PREVIEW_UNAVAILABLE)
             require(result.pages in (page + 1)..2000 && output.length() in 1L..RASTER_BYTES)
             if (!pdf) dimensions(result.width, result.height)
             if (source != null) require(result == source.size)

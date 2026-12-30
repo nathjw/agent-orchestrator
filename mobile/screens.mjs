@@ -335,7 +335,7 @@ async function continuity({ page, button, field, draft, send, resize, capture })
 	await companion.getByText(/Revision 3 · Northern track/).waitFor();
 	await button("File actions").click();
 	await button(/^Saved versions/).click();
-	await button(/^v2 /).click();
+	await button(/^Version 2 /).click();
 	await companion.getByText(/Revision 2 · Northern track/).waitFor();
 	await field.focus();
 	await field.press("Control+Home");

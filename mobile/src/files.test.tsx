@@ -33,7 +33,7 @@ function picker(batch: Selected[] | string) {
 	window.aoDocuments = port;
 }
 
-function paired(reply: (op: string, args: Record<string, unknown>) => object, host = handle) {
+function paired(reply: (op: string, args: Record<string, unknown>) => object, host = handle, generation = "1") {
 	const calls: { op: string; args: Record<string, unknown> }[] = [];
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const msg = JSON.parse(raw);
@@ -42,7 +42,7 @@ function paired(reply: (op: string, args: Record<string, unknown>) => object, ho
 		const data = JSON.stringify({ ...msg, status: 200, ...reply(msg.op, msg.args) });
 		queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
 	} };
-	const client = new PairedClient(port, { handle: host, generation: "1" }, vi.fn());
+	const client = new PairedClient(port, { handle: host, generation }, vi.fn());
 	client.reconciled(0);
 	return { client, calls };
 }
@@ -570,7 +570,7 @@ it("resolves the same delivered version again when Task files omits its version"
 	await screen.findByText("home v3");
 	fireEvent.click(screen.getByLabelText("File actions"));
 	fireEvent.click(screen.getByText("Saved versions"));
-	expect(screen.getByRole("button", { name: /v3 · Latest/ })).toHaveAttribute("aria-pressed", "true");
+	expect(screen.getByRole("button", { name: /Version 3 Latest/ })).toHaveAttribute("aria-pressed", "true");
 	expect(calls.filter(c => c.op === "listSessionArtifactVersions")).toHaveLength(1);
 });
 
@@ -623,7 +623,7 @@ it("does not offer copy or quietly substitute a saved version when latest is mis
 	fireEvent.click(screen.getByLabelText("File actions"));
 	expect(screen.queryByText(/Copy|View source/)).toBeNull();
 	fireEvent.click(screen.getByText("Saved versions"));
-	fireEvent.click(screen.getByRole("button", { name: /^v2 / }));
+	fireEvent.click(screen.getByRole("button", { name: /^Version 2 / }));
 	await screen.findByText("home v2");
 	expect(calls.filter(call => call.op === "previewVersion").map(call => call.args.version)).toEqual([2]);
 });
@@ -1019,4 +1019,102 @@ it.each(["complete", "expired", "removed"])("binds saved continuation to the sel
 		expect(screen.queryByText("Last crossing")).toBeNull();
 		expect(screen.getByRole("alert")).toHaveTextContent(/expired|changed/);
 	}
+});
+
+function readerFile(preview: object, registered = true) {
+	const target = artifactReference(handle, link, 2)!;
+	const { client, calls } = paired(op => {
+		if (op === "getSession") return { body: { session: { projectId: "lab", id: "archived", createdAt: "2026-01-01T00:00:00Z",
+			artifactFiles: [{ id: "a", registered, path: target.path, sha256: "3".repeat(64) }] } } };
+		if (op === "listSessionArtifactVersions") return { body: { path: target.path, versions: [3, 2, 1].map(v =>
+			({ version: v, fileFingerprint: String(v).repeat(64), size: v * 100000 })) } };
+		return preview;
+	});
+	render(<Workspace handle={handle} port={checkpoint}><DownloadProvider client={client}>
+		<View client={client} target={target} />
+	</DownloadProvider></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	return calls;
+}
+
+it("saves an older version separately and keeps the partial Markdown source checked", async () => {
+	const { sent, reply } = downloads();
+	const calls = readerFile({ body: { kind: "text", truncated: true, text: "# First section" } });
+	await screen.findByText("First section");
+	const actions = () => fireEvent.click(screen.getByLabelText("File actions"));
+	actions();
+	fireEvent.click(screen.getByText("View source"));
+	actions();
+	fireEvent.click(screen.getByText("Saved versions"));
+	fireEvent.click(screen.getByLabelText("Download version 1"));
+	expect(sent[0].source).toEqual({ kind: "artifact", projectId: "lab", sessionId: "archived", artifactId: "a",
+		createdAt: "2026-01-01T00:00:00Z", path: "docs/a #%2F.md", fingerprint: "1".repeat(64), version: 1, size: 100000 });
+	reply(sent[0].id, "CANCELLED");
+	expect(screen.getByText("# First section")).toBeVisible();
+	actions();
+	fireEvent.click(screen.getByText("Saved versions"));
+	expect(screen.getByRole("button", { name: /^Version 2 / })).toHaveAttribute("aria-pressed", "true");
+	fireEvent.click(screen.getByText("Back to actions"));
+	fireEvent.click(screen.getByText("Download"));
+	expect(sent[1].source).toMatchObject({ version: 2, size: 200000, fingerprint: "2".repeat(64) });
+	expect(calls.filter(c => c.op === "previewVersion")).toHaveLength(1);
+});
+
+it.each(["DENIED", "MALFORMED", "STALE", "REVOKED", "PREVIEW_UNAVAILABLE"])("only offers verified fallback for %s", async failure => {
+	const { sent } = downloads();
+	readerFile({ status: 0, failure });
+	if (failure === "PREVIEW_UNAVAILABLE") {
+		await screen.findByText("Preview unavailable");
+		fireEvent.click(screen.getByText("Download"));
+		expect(sent[0].source).toMatchObject({ version: 2 });
+		return;
+	}
+	await screen.findByRole("alert");
+	fireEvent.click(screen.getByLabelText("File actions"));
+	expect(screen.queryByText("Download")).toBeNull();
+	fireEvent.click(screen.getByText("Saved versions"));
+	expect(screen.queryByRole("button", { name: /Download/ })).toBeNull();
+});
+
+it("never derives download authority from an unregistered preview", async () => {
+	readerFile({ status: 0, failure: "PREVIEW_UNAVAILABLE" }, false);
+	await screen.findByRole("alert");
+	fireEvent.click(screen.getByLabelText("File actions"));
+	expect(screen.queryByText("Download")).toBeNull();
+});
+
+it("uses the prompt token and original metadata, never the still raster", async () => {
+	const { sent } = downloads();
+	const prompt = { sessionId: "child", sequence: 8, token: "a".repeat(64), name: "Animation.gif", mimeType: "image/gif",
+		bytes: 100000, identity: "attachment-" + "c".repeat(64) + ".gif" };
+	const { client } = paired(() => ({ body: { kind: "image", frameOnly: true, pages: 1,
+		src: "https://appassets.androidplatform.net/preview/" + "b".repeat(36) } }));
+	render(<Workspace handle={handle} port={checkpoint}><DownloadProvider client={client}>
+		<Evidence target={{ prompt, handle, project: "lab" }} client={client} select={vi.fn()} />
+	</DownloadProvider></Workspace>);
+	await screen.findByText(/Still preview/);
+	fireEvent.click(screen.getByLabelText("File actions"));
+	fireEvent.click(screen.getByText("Download"));
+	expect(sent[0].source).toEqual({ kind: "prompt", ...prompt });
+});
+
+it("rechecks the same saved attachment after the chooser rotates the connection", async () => {
+	const { sent, reply } = downloads();
+	const body = { kind: "text", text: "# Survey", truncated: false };
+	const one = paired(() => ({ body })).client;
+	const two = paired(() => ({ body }), handle, "two");
+	const view = (client?: PairedClient) => <Workspace handle={handle} port={checkpoint}>
+		<DownloadProvider client={client}><QueuePreview client={client} /></DownloadProvider>
+	</Workspace>;
+	const app = render(view(one));
+	fireEvent.click(screen.getByText("Read"));
+	await screen.findByText("Survey");
+	fireEvent.click(screen.getByLabelText("File actions"));
+	fireEvent.click(screen.getByText("Download"));
+	app.rerender(view());
+	reply(sent[0].id, "CANCELLED");
+	app.rerender(view(two.client));
+	await screen.findByText("Survey");
+	expect(two.calls).toHaveLength(1);
+	expect(two.calls[0].args).toMatchObject({ attachmentId: spec.path, revision: 3, itemId: "plan" });
 });

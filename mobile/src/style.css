@@ -462,8 +462,6 @@ select {
 .reader-tools { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: .25rem; }
 .reader-tools .ghost { padding: .375rem; }
 .reader .partial { color: var(--amber); }
-.version { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
-.version select { flex: 1 0 10rem; max-width: 100%; }
 .page-image { display: block; }
 .source, .prose, .reader pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .source { font-family: monospace; }
@@ -992,7 +990,7 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 	position: fixed; top: 0; left: 0; width: 100%; height: 100dvh; z-index: 5; pointer-events: none;
 	display: grid; place-items: end center; padding: 14px;
 }
-.sheet > .download-layer { align-items: start; }
+.sheet:not([data-file-reader]) > .download-layer { align-items: start; }
 .download-notice {
 	display: flex; align-items: center; gap: .625rem; width: min(100%, 410px); padding: 4px 6px 4px 1rem;
 	pointer-events: auto; background: color-mix(in srgb, var(--card) 94%, var(--foreground));
@@ -1027,3 +1025,23 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 	border-top: 1px solid var(--border); color: var(--muted-foreground); font: .8125rem/1.4 var(--font-family-base);
 }
 .text-end svg { width: 1.125rem; height: 1.125rem; }
+
+.files .panel-list button, .reader-tools button, .no-preview button { min-height: 48px; }
+.files .panel-list .download-row, .reader .download-fallback { color: var(--blue); font-weight: 650; }
+.files .panel-list .download-row small { color: var(--muted-foreground); }
+.file-version { display: flex; align-items: center; border-radius: .75rem; }
+.file-version:has([aria-pressed=true]) { background: var(--selected); }
+.file-version > :first-child { flex: 1; }
+.file-version [aria-pressed=true] strong { color: var(--foreground); }
+.file-version [aria-pressed=true] { background: none; }
+.file-version [aria-pressed=true] small { color: var(--blue); }
+.file-version [aria-pressed=true] svg, .files .file-version .download-version svg { color: var(--blue); }
+.files .file-version .download-version { width: 48px; flex: none; padding: 0; justify-content: center; color: var(--blue); margin-right: .5rem; }
+.files .reader-tools .ghost { width: auto; min-width: 48px; justify-content: center; }
+.reader > .no-preview {
+	flex: 1 0 auto; display: flex; flex-direction: column; justify-content: center; align-items: center;
+	gap: .5rem; text-align: center; padding: 1rem;
+}
+.no-preview > svg { width: 2rem; height: 2rem; stroke-width: 1.5; color: var(--muted-foreground); margin-bottom: .5rem; }
+.no-preview strong { font-size: 1.125rem; }
+.no-preview .download-fallback { width: auto; }

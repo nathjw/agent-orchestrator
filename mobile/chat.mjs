@@ -557,7 +557,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await companion.getByText(/Revision 3/).waitFor();
 	await button("File actions").click();
 	await button(/^Saved versions/).click();
-	await button(/^v2 /).click();
+	await button(/^Version 2 /).click();
 	await companion.getByText(/Revision 2/).waitFor();
 	await editor.focus();
 	await cover();

@@ -261,3 +261,17 @@ it("pins the entire returned response including its token and refuses source tru
 	bodyRef.truncated = true;
 	expect(await verifyFiles(api, await inspect(), signal)).toMatch(/truncated/);
 });
+
+it("keeps a registered delivery beyond preview limits downloadable without enabling acceptance", async () => {
+	const owner = { ...lead, taskParentId: lead.id, id: "reader",
+		artifactFiles: [{ id: file.artifactId, path: file.reference, registered: true, size: 100 }] };
+	const read = vi.fn(async (op: string) => ({ body: op === "getSession" ? { session: owner } :
+		{ path: file.reference, versions: [{ version: 3, size: 100, fileFingerprint: "3".repeat(64) },
+			{ version: 2, size: 60000000, fileFingerprint: file.fingerprint }] } }));
+	const api = { read, scope: { handle: "phone" } } as unknown as PairedClient;
+	const signal = new AbortController().signal;
+	const checks = await inspectResults(api, lead, [{ ...result, references: [file] }], undefined, signal);
+	expect(checks[0].file).toMatchObject({ sessionId: owner.id, version: 2, size: 60000000, pinned: true });
+	expect(await verifyFiles(api, checks, signal)).toMatch(/too large/i);
+	expect(read.mock.calls.map(([op]) => op)).toEqual(["getSession", "listSessionArtifactVersions"]);
+});

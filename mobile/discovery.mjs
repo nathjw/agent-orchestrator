@@ -215,9 +215,12 @@ try {
 		if (downloads) {
 			tasks[0].artifactFiles = ["Survey.html", "Review.md", "Cover.png", "Checks.pdf", "comparisons.zip", "Notes.txt", "Design.bin"]
 				.map((path, i) => ({ path, id: "file-" + i, registered: true, size: 1842, sha256: "3".repeat(64) }));
+		}
+		if (downloads || map || window.resultLab || window.savedGeneration || window.teamReply) {
 			window.cancelledDownloads = [];
 			window.aoDownloads = { postMessage(raw) {
-				const { id, handle, op } = JSON.parse(raw);
+				const { id, handle, op, source } = JSON.parse(raw);
+				window.downloadSource = source;
 				if (op === "cancel") return window.cancelledDownloads.push(handle);
 				window.downloadReply = (status, name) => this.onmessage?.({ data: JSON.stringify({ v: 1, id, handle, status, name, progress: 42 }) });
 			} };
@@ -238,7 +241,9 @@ try {
 		}
 		if (map) tasks[0].artifactFiles.push({ path: "comparisons.zip", size: 1842, sha256: "3".repeat(64) },
 			{ path: "Map.pdf", size: 1842, sha256: "3".repeat(64) },
-			{ path: "reports/northern-footbridge-survey-notes.md", size: 1842, sha256: "3".repeat(64) },
+			{ path: "reports/northern-footbridge-survey-notes.md", registered: true, id: "notes", size: 1842, sha256: "3".repeat(64) },
+			...["Stations.gif", "Readings.ts", "Checks.pdf", "Survey.bin"].map((path, i) =>
+				({ path, registered: true, id: "report-" + i, size: 1842, sha256: "3".repeat(64) })),
 			{ path: "Uncaptured.bin", id: "pending", size: 64 * 1024 * 1024, registered: true });
 		const selection = [
 			{ name: "Field report.md", id: "one", mimeType: "text/markdown", bytes: 1842 },
@@ -336,6 +341,19 @@ try {
 				return reply({ status: 200, body: op === "previewVersion" ?
 					{ kind: "text", text, size, offset: 0, next: size, truncated: false } :
 					{ path: args.path, versions: [{ version: Number(sessionStorage.readerPin), size, fileFingerprint: "3".repeat(64) }] } });
+			}
+			if (map && op === "previewVersion") {
+				if (args.path === "Survey.bin") return reply({ status: 0, failure: "PREVIEW_UNAVAILABLE" });
+				if (args.path === "Readings.ts") return reply({ status: 200, body: {
+					kind: "text", truncated: false, text: "export const readings = [\n" +
+						Array.from({ length: 48 }, (_, i) => "  { station: " + i + ", depth: " + (i + 20) + " },").join("\n") + "\n];",
+				} });
+				if (args.path === "Stations.gif" || args.path === "Checks.pdf") {
+					const pdf = args.path === "Checks.pdf";
+					return reply({ status: 200, body: { kind: pdf ? "pdf" : "image", pages: pdf ? 2 : 1,
+						document: pdf ? window.pdfDocument = crypto.randomUUID() : undefined, frameOnly: !pdf,
+						src: "https://appassets.androidplatform.net/preview/" + crypto.randomUUID() } });
+				}
 			}
 			if (window.archiveReply?.(op, args, reply)) return;
 			if (window.detailsReply?.(op, args, reply)) return;

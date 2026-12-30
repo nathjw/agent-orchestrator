@@ -7,14 +7,15 @@ import { WorkspaceIcon } from "./WorkspaceIcon";
 
 type Point = { x: number; y: number };
 const origin = { x: 0, y: 0 };
+export type ImagePosition = { view?: Point & { scale: number }; fitted?: number };
 const fit = { ...origin, scale: 1 };
 const bound = (value: number, limit: number) => Math.min(limit, Math.max(-limit, value));
 
 // The original image stays mounted beneath optional regions. Moving it back
 // to the reader never reuses the single-use overview ticket.
-export function ImageViewer({ image, name, close, api, detail, actions }: {
+export function ImageViewer({ image, name, close, api, detail, actions, position }: {
 	image: HTMLImageElement; name: string; close: () => void;
-	api?: PairedClient; detail?: ImageSource; actions?: () => void;
+	api?: PairedClient; detail?: ImageSource; actions?: () => void; position?: ImagePosition;
 }) {
 	const refinement = useRef<ReturnType<typeof imageDetail> | undefined>(undefined);
 	const fitted = useRef(0);
@@ -53,7 +54,10 @@ export function ImageViewer({ image, name, close, api, detail, actions }: {
 	useLayoutEffect(() => {
 		const stage = area.current!;
 		stage.replaceChildren(image);
-		fitted.current = 0;
+		// DocumentsUI retires the raster. Restore only the transform belonging
+		// to this expansion after its original has been verified again.
+		view.current = position?.view ?? fit;
+		fitted.current = position?.fitted ?? 0;
 		let bounds: DOMRect | undefined;
 		function resize() {
 			// The initial ResizeObserver callback or a repeated Android inset
@@ -96,10 +100,14 @@ export function ImageViewer({ image, name, close, api, detail, actions }: {
 			window.removeEventListener("ao-background", background);
 			observer.disconnect();
 			cancel();
+			if (position) {
+				position.view = view.current;
+				position.fitted = fitted.current;
+			}
 			view.current = fit;
 			image.removeAttribute("style");
 		};
-	}, [image, detail]);
+	}, [image, detail, position]);
 	useLayoutEffect(() => {
 		if (!detail || !api) return;
 		refinement.current = imageDetail(area.current!, image, detail, api);
@@ -151,7 +159,7 @@ export function ImageViewer({ image, name, close, api, detail, actions }: {
 		<WorkspaceIcon name="fit" /></button>;
 	return <Sheet title={name} panel={actions ? "image" : "media"} close={close} tools={actions ? <>
 		<button className="ghost" aria-label="Exit full screen" onClick={close}><Minimize2 /></button>
-		<button className="ghost" aria-label="File actions" onClick={() => { close(); actions(); }}><MoreHorizontal /></button>
+		<button className="ghost" aria-label="File actions" onClick={actions}><MoreHorizontal /></button>
 	</> : fitButton}>
 		<div className="image-stage" ref={area} onPointerDown={start} onPointerMove={move} onPointerUp={end}
 			onLostPointerCapture={event => { if (fingers.current.has(event.pointerId)) { cancel(); update(); } }}

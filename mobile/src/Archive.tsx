@@ -2,6 +2,7 @@ import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode, t
 import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronRight, FileQuestion, Folder } from "lucide-react";
 import { MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { Download, type DownloadSource } from "./Download";
 import { FileIcon } from "./ActionRow";
 import type { Archive, ArchiveEntry } from "./client";
 import { MarkdownReader, type ReadingText } from "./MarkdownReader";
@@ -113,8 +114,8 @@ function ArchiveList({ nav }: { nav: Navigation }) {
 	</ReadingPane>;
 }
 
-export function ArchiveReader({ nav, pane, inline, markdownRef, subtitle, close, tools, showDialogs = true, toggle, details, warnings, expand, children, viewer, text, returnAnchor }: {
-	nav: Navigation; subtitle?: string; pane?: HTMLElement | null; inline?: boolean; markdownRef?: RefObject<HTMLDivElement | null>; close: () => void;
+export function ArchiveReader({ download, nav, pane, inline, markdownRef, subtitle, close, tools, showDialogs = true, toggle, details, warnings, expand, children, viewer, text, returnAnchor }: {
+	download?: DownloadSource; nav: Navigation; subtitle?: string; pane?: HTMLElement | null; inline?: boolean; markdownRef?: RefObject<HTMLDivElement | null>; close: () => void;
 	tools: boolean; showDialogs?: boolean; toggle: (value: boolean) => void; details: ReactNode; warnings?: ReactNode; expand?: ReactNode;
 	children: ReactNode; viewer?: ReactNode; text?: ReadingText; returnAnchor?: string;
 }) {
@@ -148,6 +149,7 @@ export function ArchiveReader({ nav, pane, inline, markdownRef, subtitle, close,
 			</div>
 			{tools && showDialogs && <Sheet panel="files" title="File actions" anchorBar={bar} close={() => toggle(false)}>
 				<div className="panel-list" onClick={e => { if ((e.target as Element).closest("button")) toggle(false); }}>
+					{!member && download && <Download source={download} display="row" />}
 					{member?.kind === "text" && <button className="ghost" onClick={nav.toggleReading}>
 						{nav.reading ? "Hide reading controls" : "Reading controls"}</button>}
 					{info}

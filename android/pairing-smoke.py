@@ -291,12 +291,22 @@ class Listener(BaseHTTPRequestHandler):
             task["artifactFiles"] = [dict(path=path, name=path, kind="html", registered=True, id="crossings",
                                           sha256=fingerprint, size=len(report))]
             for name, data in artifacts.items():
-                digest = hashlib.sha256(data).hexdigest()
+                # The reader shows v2 while the user saves v1 from history.
+                history = downloads and name == "Review.md"
+                current = b"# Current v2\r\n\r\n" + b"Updated notes.\r\n\r\n" * 7000 if history else data
+                digest = hashlib.sha256(current).hexdigest()
                 task["artifactFiles"].append(dict(path=name, name=name, kind="file", registered=True, id=name,
-                                                  sha256=digest, size=len(data)))
+                                                  sha256=digest, size=len(current)))
                 if self.path == f"/api/v1/sessions/lab-1/artifact-versions?path={name}":
-                    return self.reply(200, path=name, versions=[dict(version=1, size=len(data), fileFingerprint=digest)])
-                if self.path == f"/api/v1/sessions/lab-1/preview/files/{name}?source=artifact&raw=true&artifactVersion=1":
+                    rows = [dict(version=1, size=len(data), fileFingerprint=hashlib.sha256(data).hexdigest())]
+                    if history:
+                        rows.insert(0, dict(version=2, size=len(current), fileFingerprint=digest))
+                    return self.reply(200, path=name, versions=rows)
+                route = f"/api/v1/sessions/lab-1/preview/files/{name}?source=artifact&raw=true&artifactVersion="
+                if self.path == route + "1" or (history and self.path == route + "2"):
+                    if self.path == route + "2":
+                        data = current
+                    digest = hashlib.sha256(data).hexdigest()
                     artifact_reads.append(name)
                     self.send_response(200)
                     self.send_header("ETag", f'"{digest}"')
@@ -805,9 +815,16 @@ def check_adaptive(port):
     # Keep pairing codes and server credentials out of instrumentation.
     adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
     if downloads:
+        from media_fixture import pages
         artifacts["Design.bin"] = bytes(range(256)) * 21
         artifacts["Survey.txt"] = b"Landmark 1024\n" * 1300000
         artifacts["Notes.txt"] = b"Creek notes"
+        artifacts["Checks.pdf"] = pages(65536)
+        # Two frames with a loop extension and a comment.
+        artifacts["River.gif"] = base64.b64decode(
+            "R0lGODlhEAAQAIEAAAAA/wAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh/gZzdXJ2ZXkAIfkEABkAAAAsAAAAABAAEAAACB0A"
+            "AQgcSLCgwYMIEypcyLChw4cQI0qcSLGixYEBAQAh+QQBGQABACwAAAAAEAAQAIH/AAAAAAAAAAAAAAAIHQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFgQEBADs=")
+        artifacts["Review.md"] = ("# Overview\r\n\r\n" + "## Café ☕\r\n\r\n1. **Check** the map.  \r\n\r\n" * 420000 + "Final note").encode()
         report = b"<p>Survey</p>"
         report_versions = {1: report}
         online.set()
@@ -902,7 +919,8 @@ def check_adaptive(port):
             if saved != report_versions[version]:
                 raise RuntimeError("Wrong HTML version or changed bytes")
             print("Verified", name, "v" + str(version), len(saved), "bytes", hashlib.sha256(saved).hexdigest())
-        if artifact_reads != [*artifacts, "Notes.txt", "Notes.txt", "Notes.txt"] or leak.is_set():
+        if (artifact_reads.count("Survey.txt") != 1 or artifact_reads.count("Notes.txt") != 4 or leak.is_set() or
+                any(artifact_reads.count(name) < 2 for name in ("Design.bin", "Checks.pdf", "River.gif", "Review.md"))):
             raise RuntimeError("Unexpected file transfers")
         if directory := os.getenv("AO_CAPTURE"):
             image = subprocess.check_output(["adb", "exec-out", "run-as", package, "cat", "cache/picker.png"], timeout=10)
@@ -917,7 +935,8 @@ def check_adaptive(port):
             saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + name], timeout=30)
             if saved != original:
                 raise RuntimeError("Downloaded bytes differ")
-            mime = "text/plain" if name.endswith(".txt") else "application/octet-stream"
+            mime = {".txt": "text/plain", ".gif": "image/gif", ".pdf": "application/pdf", ".md": "text/markdown"}.get(
+                Path(name).suffix, "application/octet-stream")
             if f"_display_name={name}, mime_type={mime}, _size={len(saved)}" not in metadata:
                 raise RuntimeError("Unexpected provider metadata for " + name)
             print("Verified", name, mime, len(saved), "bytes", hashlib.sha256(saved).hexdigest())
