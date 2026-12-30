@@ -289,7 +289,8 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		const prior = previous.current.detail;
 		const changed = previous.current.page !== route.page || prior?.kind !== detail?.kind ||
 			(prior?.kind === "task" && detail?.kind === "task" &&
-				(prior.instance !== detail.instance || prior.agent !== detail.agent || prior.reviewer !== detail.reviewer)) ||
+				(prior.instance !== detail.instance || prior.agent !== detail.agent || prior.reviewer !== detail.reviewer ||
+					detail.tab === "Details" && prior.tab !== detail.tab && !!route.sourceAnchor)) ||
 			(prior?.kind === "item" && detail?.kind === "item" && prior.item !== detail.item) ||
 			(prior?.kind === "settings" && detail?.kind === "settings" && !sameDrawerTarget(prior, detail)) ||
 			previous.current.compare !== route.compare;

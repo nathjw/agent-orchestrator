@@ -1,4 +1,5 @@
-import { Pause, Play } from "lucide-react";
+import { ExecutionFacts, Fact } from "./WorkFacts";
+import { Gauge, Pause, Play, Wallet } from "lucide-react";
 import { useRefreshRead } from "./Pull";
 import { WorkflowSummary } from "./WorkflowSummary";
 import { HeaderOptions, useChatMenu } from "./Header";
@@ -15,20 +16,27 @@ import { refused, useTaskRead, useTaskReview } from "./taskReview";
 import { useView } from "./Workspace";
 
 const dollars = new Intl.NumberFormat("en", { style: "currency", currency: "USD", maximumFractionDigits: 3 });
-const cost = (amount?: number | null) => amount == null ? "Not reported" : dollars.format(amount);
+const cost = (amount?: number | null) => amount == null ? "Not reported" : dollars.format(amount) + " USD";
 
-function Spend({ name, value }: { name: string; value: Budget | GroupCost }) {
+function Spend({ value, group }: { value: Budget | GroupCost; group?: boolean }) {
+	return <ExecutionFacts>
+		<Fact name={group ? "Group spend" : "Task spend"} icon={Wallet}>{cost(value.reportedCostUsd)}</Fact>
+		<Fact name="Cost limit" icon={Gauge}>{value.maxCostUsd == null ? "Unlimited" : cost(value.maxCostUsd)}</Fact>
+	</ExecutionFacts>;
+}
+
+function GroupSpend({ name, value }: { name: string; value: GroupCost }) {
 	const max = value.maxCostUsd;
-	return <div className="usage-panel">
-		<strong>{name}</strong>
-		<span>{cost(value.reportedCostUsd)} · {max == null ? "Unlimited" : cost(max) + " limit"}</span>
+	return <>
+		<h3 data-anchor="group-cost">Group · {name}</h3>
+		<Spend group value={value} />
 		{max != null && max > 0 && value.reportedCostUsd != null &&
 			<progress aria-label={name + " budget used"} value={Math.min(max, value.reportedCostUsd)} max={max} />}
-		{"taskCount" in value && <small>{value.reportingTaskCount} of {value.taskCount} tasks reporting
+		<small>{value.reportingTaskCount} of {value.taskCount} tasks reporting
 			{!!value.pendingStops && " · " + value.pendingStops + " stops pending"}
-			{value.resumeRequired && " · Group release required on Desktop"}</small>}
+			{value.resumeRequired && " · Group release required on Desktop"}</small>
 		{value.reached && <strong className="attention">Cost limit reached</strong>}
-	</div>;
+	</>;
 }
 
 type Command = "hold" | "release_hold" | "resume";
@@ -152,11 +160,8 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 			{data.lead.interactionState === "queue_hold" && <small>Release the stop in the work queue.</small>}
 			{data.task.waitReason && <WorkflowSummary task={data.task} showLifecycle={false} />}
 			<h3 data-anchor="usage">Usage and limits</h3>
-			<dl className="facts">
-				<dt>Task spend</dt><dd>{cost(data.budget.reportedCostUsd)} USD</dd>
-				<dt>Cost limit</dt><dd>{data.budget.maxCostUsd == null ? "Unlimited" : cost(data.budget.maxCostUsd)}</dd>
-			</dl>
-			{group && <Spend {...group} />}
+			<Spend value={data.budget} />
+			{group && <GroupSpend {...group} />}
 			{refreshing && <p role="status">Shutdown or task change in progress · {data.task.operation?.phase.replaceAll("_", " ")}
 				{" "}Wait for the host to confirm.</p>}
 			{(stopped(data.budget) || data.lead.taskCostLimitReached || group?.value.reached || group?.value.resumeRequired) && <p>

@@ -1,3 +1,4 @@
+import { checkDetails, detailsHost } from "./details.mjs";
 import { agentHost, checkAgents } from "./agents.mjs";
 import { activityHost, checkActivity } from "./activity.mjs";
 import { commandHost, checkCommands } from "./commands.mjs";
@@ -51,7 +52,7 @@ const times = process.argv.includes("--times");
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true,
 	...((times || commands || process.argv.includes("--activity")) && { locale: "en-AU" }),
-	...(["--reviewers", "--feedback", "--large-chat", "--readable"].some(flag => process.argv.includes(flag)) &&
+	...(["--details", "--reviewers", "--feedback", "--large-chat", "--readable"].some(flag => process.argv.includes(flag)) &&
 		{ locale: "en-AU", timezoneId: "Australia/Brisbane" }) });
 try {
 	page.setDefaultTimeout(4500);
@@ -62,6 +63,8 @@ try {
 	const inbox = process.argv.includes("--inbox");
 	if (inbox) await page.addInitScript(inboxHost);
 	const mode = process.argv[2];
+	const details = mode === "--details";
+	if (details) await page.addInitScript(detailsHost);
 	const agents = mode === "--agents";
 	if (agents) await page.addInitScript(agentHost);
 	const reviewers = mode === "--reviewers";
@@ -121,7 +124,7 @@ try {
 		await page.addInitScript(htmlHost);
 	}
 	const gestures = process.argv.includes("--gestures");
-	const files = agents || gestures || routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
+	const files = details || agents || gestures || routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (navigation || run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost, screens);
 	const before = process.argv.includes("--baseline");
@@ -309,6 +312,7 @@ try {
 				}
 				return reply({ status: 200, body: { hasMore: busy && args.page < 5 && !(extra && args.page === 2), entries } });
 			}
+			if (window.detailsReply?.(op, args, reply)) return;
 			if (window.agentReply?.(request, reply)) return;
 			if (window.feedbackReply?.(op, args, reply)) return;
 			if (window.largeReply?.(op, args, reply)) return;
@@ -417,7 +421,10 @@ try {
 		await page.reload();
 		await checkProjects({ page, button, back, before, capture });
 	}
-	if (agents) {
+	if (details) {
+		await checkDetails({ page, button, before, capture, back, metrics });
+		assert.deepEqual(errors, []);
+	} else if (agents) {
 		await checkAgents({ page, button, before, capture, back });
 		assert.deepEqual(errors, []);
 	} else if (taskRows) {
@@ -646,7 +653,7 @@ try {
 		await button(/A very long title/).click();
 		await button(/^Choose view/).click();
 		await button("Details").click();
-		await page.getByText("Technical details").click();
+		assert.equal(await button("Technical details").getAttribute("aria-expanded"), "true");
 		await page.getByText("Interface").waitFor();
 		assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
 		await back();
@@ -662,7 +669,7 @@ try {
 		await button(/A very long title/).click();
 		await button(/^Choose view/).click();
 		await button("Details").click();
-		await page.getByText("Technical details").click();
+		assert.equal(await button("Technical details").getAttribute("aria-expanded"), "true");
 		await page.getByText("Interface").waitFor();
 		await page.evaluate(() => window.disconnect());
 		await page.getByText("Offline · Drafts only", { exact: true }).waitFor();

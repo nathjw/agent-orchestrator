@@ -11,10 +11,10 @@ export const agentName = (id: string) => getAgentIdentity(id).label;
 export const capitalise = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 export const proposer = ({ name, sessionId }: Schema["WorkQueueAgent"]) => join(name, sessionId !== name && sessionId);
 
-export function Fact({ icon: Icon, name, children, note, stack }: {
-	icon: LucideIcon; name: string; children: ReactNode; note?: ReactNode; stack?: boolean;
+export function Fact({ icon: Icon, name, children, note, stack, anchor }: {
+	icon: LucideIcon; name: string; children: ReactNode; note?: ReactNode; stack?: boolean; anchor?: string;
 }) {
-	return <div className={"review-fact" + (stack || note ? " long" : "")}>
+	return <div data-anchor={anchor} className={"review-fact" + (stack || note ? " long" : "")}>
 		<dt><Icon aria-hidden />{name}</dt>
 		<dd>{children}{note && <small>{note}</small>}</dd>
 	</div>;

@@ -158,6 +158,30 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	assert.equal(await button("Put on hold").count(), 0);
 	await back();
 	await record("details");
+	if (!before) {
+		const technical = button("Technical details");
+		await technical.tap();
+		const child = button(/^Survey assistant field/);
+		await child.scrollIntoViewIfNeeded();
+		await capture("task-reference-links");
+		await child.tap();
+		await chat.getByText(/I found the old survey markers/).waitFor();
+		await views.tap();
+		await button("Details").tap();
+		await page.getByRole("heading", { name: "Task agent" }).waitFor();
+		assert.equal(await technical.getAttribute("aria-expanded"), "false");
+		assert.equal(await page.getByText("Task spend").count(), 0);
+		await technical.tap();
+		await page.getByText("field", { exact: true }).waitFor();
+		await capture("task-locked-child");
+		await technical.tap();
+		await page.getByText("Agent locked", { exact: true }).waitFor();
+		await back();
+		await back();
+		await child.waitFor();
+		assert.ok(await child.evaluate(el => el === document.activeElement));
+		await technical.tap();
+	}
 	await back();
 	await chat.waitFor();
 	await page.evaluate(() => {
@@ -380,6 +404,12 @@ export async function checkTeam(context) {
 	await button("Details").click();
 	await page.getByText(/Group budget stop/).waitFor();
 	await page.getByText(/3 of 4 tasks reporting/).waitFor();
+	await page.getByText("$4.52 USD").waitFor();
+	assert.equal(await page.getByRole("progressbar", { name: "Parks budget used" }).getAttribute("value"), "16.71");
+	assert.equal(await button("Technical details").getAttribute("aria-expanded"), "true");
+	await button("Technical details").click();
+	await page.getByText(/Group budget stop/).waitFor();
+	await capture("task-group-stop");
 	await button("More").click();
 	assert.equal(await button("Put on hold").count(), 0);
 	assert.equal(await button("Resume agent").count(), 0);

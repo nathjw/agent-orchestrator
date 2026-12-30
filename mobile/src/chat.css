@@ -106,7 +106,7 @@
 .beside-reader { display: flex; flex-direction: column; height: 100%; }
 .beside-reader .reader { display: flex; height: auto; min-height: 0; flex: 1; }
 .beside-reader .reader > .reading { border-top: 1px solid var(--border); border-left: none; min-height: 5rem; }
-.request, .team-member, .usage-panel {
+.request, .team-member {
 	background: var(--card); padding: .875rem; border: 1px solid var(--border);
 	border-radius: .875rem; display: grid; gap: .625rem; overflow-wrap: anywhere;
 }
@@ -128,7 +128,6 @@
 .request [role="alert"] { color: var(--red); }
 
 .ime .chat:has(.answer-fields textarea:focus) .reply { display: none; }
-.usage-panel progress { width: 100%; accent-color: var(--blue); }
 
 .team-member { gap: .5rem; padding-block: .5rem; }
 .team-member .task-row { padding: .25rem 0; border: 0; }
