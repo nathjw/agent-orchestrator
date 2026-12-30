@@ -139,7 +139,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 	useLayoutEffect(() => {
 		if (current) rememberProject(current.id);
 	}, [current?.id]);
-	const previous = id === "" ? destination?.from : id ?? lastProject;
+	const previous = (id === "" ? destination?.from : id) ?? lastProject;
 	const initial = active.find(p => p.id === previous)?.id ?? active[0]?.id ?? "";
 	const [, history] = useView<Route[]>({ project: initial }, "history", []);
 	const clear = useClearView();

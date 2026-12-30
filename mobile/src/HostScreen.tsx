@@ -167,9 +167,11 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 			const result = await request(port, command, controller.signal);
 			if (controller.signal.aborted) return;
 			const next = result.snapshot;
-			// Dismissing the native code dialog never submits a pairing or changes the active host.
-			if (command.op === "pair" && result.error === "CANCELLED" && !next) return;
-			feed.bind(result.generation, next?.hosts.find(h => h.handle === next.active));
+			// Native can reject a label or stop pairing before the registry runs.
+			// Keep the paused workspace and let the form display any field error.
+			const notSubmitted = (command.op === "pair" || command.op === "save") && result.error === "LABEL" ||
+				command.op === "pair" && ["ADDRESS", "TRUST", "CANCELLED"].includes(result.error);
+			if (next || !notSubmitted) feed.bind(result.generation, next?.hosts.find(h => h.handle === next.active));
 			if (next) {
 				if (next.active !== active || command.op === "select" && !result.error) {
 					firstHost.current = undefined;

@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { HostScreen } from "./HostScreen";
+import { messages } from "./hosts";
 import type { NativePort } from "./bridge";
 
 afterEach(() => {
@@ -121,7 +122,13 @@ it("exposes recovery after a hidden mount resumes with the same offline status",
 	expect(probes()).toHaveLength(1);
 });
 
-it("returns to the cached offline workspace after cancelling another pairing", async () => {
+it.each([
+	{ op: "pair", error: "CANCELLED" },
+	{ op: "pair", error: "ADDRESS" },
+	{ op: "pair", error: "LABEL" },
+	{ op: "pair", error: "TRUST" },
+	{ op: "save", error: "LABEL" },
+] as const)("returns to the cached offline workspace after $op reports $error without a snapshot", async ({ op, error }) => {
 	const { host, initial, connected, port, api, respond, probes, control, operations } = setup();
 	await connected("First");
 	fireEvent(window, new Event("ao-network"));
@@ -129,11 +136,15 @@ it("returns to the cached offline workspace after cancelling another pairing", a
 	expect(screen.getByText("Offline · Drafts only")).toBeVisible();
 	const reads = operations.length;
 	header("Manage hosts");
-	fireEvent.click(screen.getByText("Pair another host"));
-	fireEvent.change(screen.getByLabelText("Host name"), { target: { value: "Other" } });
-	fireEvent.change(screen.getByLabelText("Address"), { target: { value: "https://other.invalid" } });
-	fireEvent.click(screen.getByText("Continue to pairing code"));
-	await respond(port, { id: control.findLast(c => c.op === "pair")!.id, result: { error: "CANCELLED" } });
+	fireEvent.click(op === "pair" ? screen.getByText("Pair another host") : screen.getByLabelText("Settings for Lab"));
+	fireEvent.change(screen.getByLabelText("Host name"), { target: { value: error === "LABEL" ? "Other\tHost" : "Other" } });
+	const address = error === "ADDRESS" ? "https://" : error === "TRUST" ? "http://other.invalid" : "https://other.invalid";
+	fireEvent.change(screen.getByLabelText("Address"), { target: { value: address } });
+	if (error === "TRUST") fireEvent.click(screen.getByRole("checkbox"));
+	fireEvent.click(screen.getByText(op === "pair" ? "Continue to pairing code" : "Save changes"));
+	await respond(port, { id: control.findLast(c => c.op === op)!.id, result: { error } });
+	if (error === "CANCELLED") expect(screen.queryByRole("alert")).toBeNull();
+	else expect(screen.getByRole("alert")).toHaveTextContent(messages[error]);
 	act(() => { window.aoBack?.(); });
 	fireEvent.click(screen.getByRole("button", { name: "Discard" }));
 	header("Return to workspace");

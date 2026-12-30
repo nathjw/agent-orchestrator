@@ -135,7 +135,12 @@ it.each([
 	home.client.close();
 });
 
-it.each([false, true])("remembers the last project after Back to the chooser unless removed (%s)", async removed => {
+it.each([
+	{ general: false, removed: false },
+	{ general: false, removed: true },
+	{ general: true, removed: false },
+	{ general: true, removed: true },
+])("restores the last project after Back to the chooser (General Chat $general, removed $removed)", async ({ general, removed }) => {
 	const home = fixture("Home", []);
 	const app = render(home.view());
 	await screen.findByText(/No tasks/);
@@ -144,6 +149,10 @@ it.each([false, true])("remembers the last project after Back to the chooser unl
 	expect(button("Choose view · Tasks")).toBeVisible();
 	act(() => { expect(window.aoBack?.()).toBe(true); });
 	expect(screen.getByText("Projects & hosts")).toBeVisible();
+	if (general) {
+		fireEvent.click(button("General Chat"));
+		expect(button("New chat")).toBeVisible();
+	}
 	app.unmount();
 	home.client.close();
 
