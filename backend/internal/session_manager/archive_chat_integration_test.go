@@ -1051,7 +1051,7 @@ func TestAndroidGuardedChatRestart(t *testing.T) {
 }
 
 func TestRetireLiveChatOrchestrator(t *testing.T) {
-	m, _, chat, _, _ := archiveChatFixture(t, func(i int, c *archiveChatConversation) ports.ChatConversation {
+	m, st, chat, _, _ := archiveChatFixture(t, func(i int, c *archiveChatConversation) ports.ChatConversation {
 		if i > 2 {
 			c.providerID = "new-provider"
 			c.sent = append(c.sent, ports.ChatUserMessage{})
@@ -1071,9 +1071,28 @@ func TestRetireLiveChatOrchestrator(t *testing.T) {
 	require.NotEmpty(t, before.Messages)
 	rec, err := m.getRecord(ctx, old)
 	require.NoError(t, err)
-	require.NoError(t, m.RetireForReplacement(WithAgentRevision(ctx, AgentRevision(rec)), old))
-	require.False(t, chat.HasLiveChatController(old))
-	next := spawn("new instructions")
+	// Back has found the old owner. Complete a reset before its page read
+	// so the same SQLite conversation ID now points at the new branch.
+	var next domain.SessionID
+	overlap := chatsvc.New(chatsvc.Options{Store: st.Store, Sessions: st.Store,
+		PageReader: chatsvc.SnapshotPageReaderFunc(func(ctx context.Context, id string, before, after, limit int64) (chatsvc.ConversationRows, error) {
+			require.NoError(t, m.RetireForReplacement(WithAgentRevision(ctx, AgentRevision(rec)), old))
+			require.False(t, chat.HasLiveChatController(old))
+			next = spawn("new instructions")
+			rows, err := st.LoadConversationSnapshotRange(ctx, id, before, after, limit)
+			require.NoError(t, err)
+			require.Equal(t, next, rows.Conversation.SessionID)
+			rows.Conversation.Settings.Model = "replacement-model"
+			return rows, nil
+		})})
+	back, err := overlap.SnapshotPage(ctx, old, 0, 0, 12)
+	require.NoError(t, err)
+	require.Equal(t, old, back.Conversation.SessionID)
+	require.Equal(t, before.Conversation.ActiveBranchID, back.Conversation.ActiveBranchID)
+	require.NotEqual(t, "replacement-model", back.Conversation.Settings.Model)
+	require.Equal(t, ports.ChatControllerStopped, back.Controller)
+	require.Len(t, back.Messages, 1)
+	require.Equal(t, "old instructions", back.Messages[0].Text)
 	fresh, err := chat.SnapshotPage(ctx, next, 0, 0, 12)
 	require.NoError(t, err)
 	require.Equal(t, before.Conversation.ID, fresh.Conversation.ID)
