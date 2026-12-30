@@ -22,14 +22,17 @@ export async function checkWorkReview({ page, button, before, capture, back, met
 	const start = page.getByRole("dialog", { name: "Start this task?" });
 	const approve = page.getByRole("dialog", { name: "Approve this work?" });
 	const brief = page.getByRole("textbox", { name: "Brief", exact: true });
-	const details = button("Execution details");
-	const load = async (autoReview = false) => {
+	const details = page.locator(".work-review").getByRole("button", { name: "Execution details" });
+	const load = async (autoReview = true) => {
 		await page.reload();
 		await page.evaluate(autoReview => {
 			const { proposal, defaults, lanes } = window.editorLab;
 			Object.assign(proposal, { prompt: "Check route labels.", title: "Check route labels", dependencies: [],
 				attachments: [], raisedByAgent: undefined });
-			Object.assign(defaults, { useMemories: true, maxCostUsd: undefined, autoMerge: true });
+			const reviewer = { harness: "codex", agentConfig: { model: "atlas", effort: "high", permissions: "auto", useMemories: true } };
+			Object.assign(defaults, { useMemories: true, maxCostUsd: undefined, autoMerge: true, reviewer });
+			window.launchLab.reviewers.splice(0, 2, reviewer,
+				{ harness: "codex", agentConfig: { model: "stream-v2", effort: "xhigh" } });
 			lanes[0].maxConcurrency = 2;
 			window.launchLab.autoReview = autoReview;
 			window.launchLab.workflowActions = ["ao.requestNativeReview", "ao.sendCI", "ao.sendFeedback",
@@ -44,33 +47,76 @@ export async function checkWorkReview({ page, button, before, capture, back, met
 		};
 		await page.setViewportSize({ width, height });
 		await load();
+		const id = "wq-check-route-labels-" + "a".repeat(48);
+		await page.evaluate(id => {
+			const { proposal, items } = window.editorLab;
+			items.find(row => row.id === "licences").dependencies = [];
+			Object.assign(proposal, { id, raisedByAgent: { name: "lab-101", sessionId: "lab-101" } });
+		}, id);
 		await drawer(button);
 		await button("Queue").tap();
-		await page.locator('[data-anchor="contrast"]').tap();
+		await page.locator('[data-anchor="' + id + '"]').tap();
+		await button(/^Choose view · Work item/).tap();
+		await page.getByRole("dialog", { name: "Views" }).getByRole("button", { name: "Execution details" }).tap();
+		const saved = page.locator(".work-item");
+		await page.locator('[data-anchor="settings"]:focus').waitFor();
+		await shot("saved");
+		if (!before) {
+			assert.match(await saved.innerText(), /Build · Revision 3[\s\S]*Unlimited · Whole task[\s\S]*Primary reviewer\s*Codex · atlas · High\s*Auto · Memories requested/);
+			assert.doesNotMatch(await saved.innerText(), /lane-0|wq-check|lab-101/);
+			const technical = button("Technical details");
+			await technical.focus();
+			await page.keyboard.press("Enter");
+			assert.equal(await technical.getAttribute("aria-expanded"), "true");
+			assert.match(await saved.innerText(), /Origin\s*lab-101[\s\S]*Item ID\s*wq-check[^\s]*[\s\S]*Lane ID\s*lane-0/);
+			await page.setViewportSize({ width: width === 351 ? 692 : 351, height });
+			await settle(page);
+			assert.ok(await technical.evaluate(el => el === document.activeElement));
+			await page.setViewportSize({ width, height });
+			await settle(page);
+			await technical.evaluate(el => el.scrollIntoView({ block: "start" }));
+			assert.ok(await saved.evaluate(el => el.scrollWidth <= el.clientWidth));
+			assert.equal(await saved.getByText(id, { exact: true }).count(), 1);
+			assert.equal((await saved.innerText()).split("lab-101").length, 2);
+		}
+		await shot("technical");
+		const technicalTop = !before && (await button("Technical details").boundingBox()).y;
 		await button("More").tap();
 		await button("Review").tap();
 		await approve.getByLabel("Brief to send").waitFor();
+		await details.evaluate(el => el.scrollIntoView({ block: "end" }));
 		await shot("approve");
-		if (before) {
-			await approve.locator("dl").evaluate(el => el.scrollIntoView({ block: "start" }));
-		} else {
+		const body = approve.locator(".sheet-body");
+		const top = await body.evaluate(el => el.scrollTop);
+		if (!before) {
 			await checkButtons(approve);
 			assert.match(await approve.innerText(), /as soon as it’s eligible[\s\S]*revision 3[\s\S]*can push[\s\S]*host can merge/);
-			assert.doesNotMatch(await approve.innerText(), /lane-0|https:|contrast/);
+			assert.doesNotMatch(await approve.innerText(), /lane-0|https:|wq-check/);
 			assert.equal(await details.getAttribute("aria-expanded"), "false");
 			assert.ok((await details.boundingBox()).height >= 48);
-			await details.tap();
+			assert.match(await approve.innerText(), /Primary reviewer\s*Codex · atlas · High\s*Auto · Memories requested/);
+		}
+		await details.tap();
+		if (!before) {
 			assert.equal(await details.getAttribute("aria-expanded"), "true");
-			assert.match(await approve.innerText(), /survey@example.invalid[\s\S]*Primary reviewer[\s\S]*Read-only[\s\S]*Item ID · contrast[\s\S]*Lane ID · lane-0/);
+			assert.match(await approve.innerText(), /survey@example.invalid[\s\S]*Primary reviewer[\s\S]*Memories requested[\s\S]*Item ID\s*wq-check[^\s]*[\s\S]*Lane ID\s*lane-0/);
 			await checkButtons(approve);
 		}
 		await shot("details");
 		if (!before) {
+			await approve.getByText("Workflow action IDs").evaluate(el => el.scrollIntoView({ block: "end" }));
+			await shot("references");
 			await details.tap();
-			assert.equal(await approve.locator(".sheet-body").evaluate(el => el.scrollTop), 0);
+			await settle(page);
+			assert.equal(await body.evaluate(el => el.scrollTop), top);
 			await button("Cancel").tap();
 			assert.equal(await brief.inputValue(), "Check route labels.");
 			assert.equal(await page.evaluate(() => window.editorLab.writes.length), 0);
+			await back();
+			await page.getByRole("dialog", { name: "Edit work item" }).waitFor({ state: "detached" });
+			await settle(page);
+			assert.equal(await button("Technical details").getAttribute("aria-expanded"), "true");
+			assert.ok(Math.abs((await button("Technical details").boundingBox()).y - technicalTop) < 2);
 		}
 		await load();
 		await button("New task").tap();
@@ -79,9 +125,11 @@ export async function checkWorkReview({ page, button, before, capture, back, met
 		await button("Review & start").tap();
 		await start.getByLabel("Brief to send").waitFor();
 		await button("Start task").tap({ trial: true });
+		await details.evaluate(el => el.scrollIntoView({ block: "end" }));
 		await shot("start");
 		if (before) continue;
 		assert.doesNotMatch(await start.innerText(), /lane|eligible|Prerequisites|revision 3/i);
+		assert.match(await start.innerText(), /Primary reviewer\s*Codex · atlas · High\s*Auto · Memories requested\s*Supporting reviewer 1\s*Codex · stream-v2 · Extra high\s*Read-only \(default\)/);
 		await checkButtons(start);
 		await button("Edit").tap();
 		const text = "  Check each bend.\n\n\tRecord distance and severity.  \n".repeat(350);
@@ -121,7 +169,11 @@ export async function checkWorkReview({ page, button, before, capture, back, met
 	assert.match(await pending.innerText(), /Previous item error · Implementation workflow approval required/);
 	assert.deepEqual(await pending.locator(".review-automation dd").allTextContents(), ["Off", "On"]);
 	await checkButtons(pending);
+	assert.doesNotMatch(await pending.innerText(), /Primary reviewer/);
 	await capture("pending-update");
+	await details.tap();
+	assert.match(await pending.innerText(), /Primary reviewer\s*Codex · atlas · High\s*Inactive · Auto · Memories requested/);
+	assert.equal(await page.evaluate(() => window.editorLab.writes.length), 0);
 	await back();
 
 	await load();
@@ -196,6 +248,12 @@ export async function checkWorkReview({ page, button, before, capture, back, met
 	await settle(page);
 	await checkButtons(start);
 	await capture("light-compact-consent");
+	await page.setViewportSize({ width: 320, height: 758 });
+	const support = start.locator(".execution-facts").getByText("Supporting reviewer 1");
+	await support.evaluate(el => el.scrollIntoView({ block: "center" }));
+	await settle(page);
+	await checkButtons(start);
+	await capture("large-reviewers");
 	await page.setViewportSize({ width: 320, height: 275 });
 	await details.click();
 	await checkButtons(start);

@@ -1356,3 +1356,87 @@ it("returns to the adjacent row without announcing a delete acknowledged after a
 	expect(receipt()).toBeNull();
 	expect(calls.filter(c => c === "deleteWorkQueueItem")).toHaveLength(1);
 });
+
+it.each([true, false])("reads execution facts only from the saved item, including history (draft %s)", async draft => {
+	const { snapshot, reply, writes } = fixture();
+	const id = "work-" + "x".repeat(96);
+	const saved = { ...row, draft, id, ...(!draft && { state: "completed" as const, phase: "completed" as const,
+		laneId: "retired-lane", completedAt: "2026-08-02T04:00:00Z" }) };
+	snapshot.items = [saved];
+	Object.assign(snapshot, { defaults: { lead: { agent: "codex", agentConfig: { model: "unrelated" } } } });
+	await reply();
+	if (!draft) choose("History");
+	fireEvent.click(button(/Collect samples/));
+	const item = { ...saved, prompt: "Record measurements", category: "bug", taskGroupId: "field-group",
+		raisedByAgent: { name: "lab-1", sessionId: draft ? "lab-1" : "lab-2" },
+		settings: { mode: "chat", taskType: "implementation", workflowRef: "lab.field@2", workflowSnapshot: "pinned",
+			workflowPublisher: { id: 42, login: "publisher" }, useMemories: true, autoReview: true, autoMerge: false,
+			lead: { agent: "codex", agentConfig: { model: "survey", effort: "high", permissions: "auto" } },
+			taskAgents: [{ name: "Mapper", harness: "codex", useMemories: true,
+				agentConfig: { model: "map", effort: "low", permissions: "accept-edits" } }],
+			reviewer: { harness: "codex", agentConfig: { model: "first-model", effort: "xhigh", permissions: "bypass-permissions" } },
+			additionalReviewers: [{ harness: "claude-code", agentConfig: { model: "second-model", effort: "medium" } },
+				{ harness: "codex", agentConfig: { model: "third-model", effort: "low" } }] } };
+	await reply({ item }, 200, "getWorkQueueItem");
+	const pane = screen.getByRole("region", { name: "Work item" });
+	const detail = within(pane);
+	const execution = detail.getByRole("button", { name: "Execution details" });
+	expect(execution).toHaveAttribute("aria-expanded", "false");
+	fireEvent.click(execution);
+	expect(detail.getByText((draft ? "Field" : "History") + " · Revision 4")).toBeVisible();
+	for (const text of ["Bug", "lab.field@2 · Pinned", "@publisher", "Codex · survey · High", "Unlimited · Whole task",
+		"Agent · Mapper", "Codex · map · Low", "On demand · Accept edits · Memories requested",
+		"Codex · first-model · Extra high", "Bypass permissions", "Claude Code · second-model · Medium",
+		"Read-only · Fixed by Claude Code", "Codex · third-model · Low", "Read-only (default)"])
+		expect(detail.getByText(text)).toBeVisible();
+	expect(pane).not.toHaveTextContent("unrelated");
+	expect(detail.getByText(id)).not.toBeVisible();
+	fireEvent.click(button("Technical details"));
+	expect(detail.getByText(id)).toBeVisible();
+	expect(detail.getByText(saved.laneId)).toBeVisible();
+	expect(detail.getByText(draft ? "lab-1" : "lab-1 · lab-2")).toBeVisible();
+	expect(detail.getByText("field-group")).toBeVisible();
+	if (!draft) {
+		expect(detail.getByText("Finished")).toBeVisible();
+		expect(detail.getByText("2026-08-02T04:00:00Z")).toBeVisible();
+	}
+	fireEvent.click(execution);
+	expect(detail.getByText(id)).not.toBeVisible();
+	fireEvent.click(execution);
+	pull("item");
+	await reply({ item }, 200, "getWorkQueueItem");
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	expect(detail.getByText(id)).toBeVisible();
+	expect(writes).toEqual([]);
+});
+
+it("identifies an old item without attributing current defaults or automation to it", async () => {
+	const { reply } = fixture();
+	await reply({ ...view, defaults: { autoReview: true, reviewer: { harness: "codex" } } });
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item: { ...row, prompt: "Read the notes" } }, 200, "getWorkQueueItem");
+	fireEvent.click(button("Execution details"));
+	const pane = screen.getByRole("region", { name: "Work item" });
+	expect(within(pane).getByText("Saved settings unavailable")).toBeVisible();
+	expect(pane).toHaveTextContent("Field · Revision 4");
+	expect(pane).toHaveTextContent(row.id);
+	expect(pane).not.toHaveTextContent(/Codex|Auto Review|Unlimited/);
+});
+
+it.each(["implementation", "planning"])("describes saved %s reviewers with Auto Review off using only saved facts", async taskType => {
+	const { calls, reply } = fixture();
+	await reply({ ...view, defaults: { autoReview: true, reviewer: { harness: "claude-code" } } });
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item: { ...row, prompt: "Read the notes", settings: { taskType, mode: "chat", autoReview: false,
+		lead: { agent: "codex", agentConfig: { permissions: "auto" } }, taskAgents: [],
+		reviewer: { harness: "codex", agentConfig: { model: "saved-model", effort: "high" } },
+		additionalReviewers: [{ harness: "codex" }] } } }, 200, "getWorkQueueItem");
+	fireEvent.click(button("Execution details"));
+	const pane = screen.getByRole("region", { name: "Work item" });
+	expect(pane).toHaveTextContent("Auto ReviewOff");
+	expect(pane).toHaveTextContent("Codex · saved-model · High");
+	expect(pane).toHaveTextContent("Codex · Model unavailable · Effort unavailable");
+	expect(pane).not.toHaveTextContent(/Claude Code|Request PR reviews/);
+	expect(within(pane).queryAllByText(/Inactive/)).toHaveLength(taskType === "planning" ? 2 : 0);
+	expect(calls).not.toContain("getTaskLaunch");
+});

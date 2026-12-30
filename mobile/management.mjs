@@ -452,7 +452,7 @@ async function checkBrief({ page, button, row, detail, capture, before, back, se
 	assert.ok((await brief.innerText()).length > 70000);
 	const jump = async name => {
 		await button(/^Choose view · Work item/).tap();
-		await button(name).tap();
+		await page.getByRole("dialog", { name: "Views" }).getByRole("button", { name }).tap();
 		await settle();
 	};
 	await jump("Saved files · 1");
@@ -495,6 +495,7 @@ async function checkBrief({ page, button, row, detail, capture, before, back, se
 		assert.ok(Math.abs((await opener.boundingBox()).y - top) < 2);
 	}
 	await jump("Execution details");
+	await button("Technical details").tap();
 	await detail.getByText(/Project orchestrator · lab-1/).waitFor();
 	await settle();
 	assert.ok((await detail.getByText(/Project orchestrator · lab-1/).boundingBox()).y < 700);

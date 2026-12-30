@@ -1004,7 +1004,7 @@ it("keeps a missing model fixable after draft review while allowing an unapprove
 	await respond("getProjectWorkQueue", { ...queue, items: [draft] });
 	await respond("getWorkQueueItem", { item: draft });
 	const approval = within(await screen.findByRole("dialog", { name: "Approve this work?" }));
-	expect(approval.getByText(/Model unavailable/)).toBeVisible();
+	expect(approval.getByText(/^Model unavailable\./)).toBeVisible();
 	expect(approval.getByRole("button", { name: "Mark pending" })).toBeDisabled();
 	back();
 	expect(button("Save draft")).toBeEnabled();
