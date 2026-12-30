@@ -15,7 +15,9 @@ class ReleaseIdentityTest {
         assertTrue(html.contains("""<meta name="ao-version" content="${BuildConfig.VERSION_NAME}">"""))
         assertTrue(Regex("""<meta name="ao-commit" content="[a-f0-9]{40}">""").containsMatchIn(html))
         val references = Regex("""(?:src|href)="(/[^"]+)"""").findAll(html).map { it.groupValues[1] }.toList()
-        assertEquals(setOf("js", "css"), references.map { it.substringAfterLast('.') }.toSet())
+        assertEquals(setOf("js", "css", "svg"), references.map { it.substringAfterLast('.') }.toSet())
+        val logo = references.single { it.endsWith(".svg") }
+        assertTrue(html.contains("""<link rel="preload" as="image" href="$logo""""))
         for (path in references) {
             val local = assetPath(ORIGIN + path, false, "GET")!!
             assertTrue(assets.resolve(local).length() > 0)
