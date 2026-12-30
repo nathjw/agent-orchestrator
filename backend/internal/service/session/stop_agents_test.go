@@ -13,12 +13,16 @@ import (
 
 type stopCommander struct {
 	*fakeCommander
+	results   []sessionmanager.StopAgentResult
 	selection StopAgentsRequest
 	err       error
 }
 
 func (c *stopCommander) StopAgents(_ context.Context, selection sessionmanager.StopAgentsSelection) ([]sessionmanager.StopAgentResult, error) {
 	c.selection = selection
+	if c.results != nil {
+		return c.results, c.err
+	}
 	return []sessionmanager.StopAgentResult{{SessionID: "lead"}, {SessionID: "child", AlreadyStopped: true}, {SessionID: "failed", Err: errors.New("private runtime credential detail")}}, c.err
 }
 
@@ -63,5 +67,24 @@ func TestAndroidGuardedOrchestratorReplacement(t *testing.T) {
 	st.sessions[original.ID] = original
 	if _, err := svc.SpawnOrchestrator(ctx, "mer", true, "", ""); err != nil || !fc.spawned || len(fc.retired) != 1 {
 		t.Fatal("reviewed replacement failed", err)
+	}
+}
+
+func TestStopAgentsIndependentReviewerFailure(t *testing.T) {
+	failure := errors.New("private failure")
+	s := &Service{manager: &stopCommander{fakeCommander: &fakeCommander{}, results: []sessionmanager.StopAgentResult{
+		{SessionID: "a", ReviewerErr: failure},
+		{SessionID: "b", ReviewerErr: failure, Err: failure},
+		{SessionID: "c", ReviewerErr: failure, AlreadyStopped: true},
+	}}}
+	out, err := s.StopAgents(t.Context(), StopAgentsRequest{Scope: "project", ProjectID: "mer"})
+	if err != nil || len(out.Agents) != 3 {
+		t.Fatal(out, err)
+	}
+	for i, want := range []string{"stopped", "failed", "already_stopped"} {
+		a := out.Agents[i]
+		if !a.ReviewerFailed || a.State != "failed" || a.AgentState != want || strings.Contains(a.Error, "private") {
+			t.Errorf("want agent %s plus reviewer failure, got %+v", want, a)
+		}
 	}
 }

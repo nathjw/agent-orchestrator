@@ -405,8 +405,54 @@ func TestStopAgentsGuardedPartial(t *testing.T) {
 	child.Metadata.RuntimeLaunchID = ""
 	st.sessions["child"] = child
 	results, err := m.StopAgents(ctx, StopAgentsSelection{Scope: "task", SessionID: "lead"})
-	if err != nil || len(results) != 2 || !results[0].ReviewerFailed || results[0].Err == nil ||
+	if err != nil || len(results) != 2 || results[0].ReviewerErr == nil || results[0].Err != nil ||
 		!errors.Is(results[1].Err, domain.ErrTaskChanged) || !reflect.DeepEqual(rt.destroyedIDs, []string{"lead"}) {
 		t.Fatalf("partial stop: %+v, %v, destroyed %v", results, err, rt.destroyedIDs)
+	}
+}
+
+type changeOrchestratorAfterList struct {
+	*taskAgentTestStore
+	retire bool
+}
+
+func (s *changeOrchestratorAfterList) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	rows, err := s.fakeStore.ListAllSessions(ctx)
+	rec := s.sessions["orch"]
+	rec.IsTerminated = s.retire
+	rec.Metadata.RuntimeLaunchID = "replacement"
+	s.sessions["orch"] = rec
+	return rows, err
+}
+
+func TestStopAgentsGuardedProjectLosesReviewedRoot(t *testing.T) {
+	for _, retire := range []bool{false, true} {
+		m, st, rt, _ := stopFixture(t)
+		old := st.sessions["orch"]
+		old.ID, old.IsTerminated = "earlier", true
+		st.sessions[old.ID] = old
+		m.store = &changeOrchestratorAfterList{&taskAgentTestStore{st}, retire}
+		reviewer := &fakeReviewerTerminator{}
+		m.SetReviewerTerminator(reviewer)
+		ctx := WithAgentRevision(t.Context(), AgentRevision(st.sessions["orch"]))
+		_, err := m.StopAgents(ctx, StopAgentsSelection{Scope: "project", ProjectID: "mer"})
+		if !errors.Is(err, domain.ErrTaskChanged) || len(rt.destroyedIDs)+len(reviewer.calls) != 0 {
+			t.Errorf("retired=%t err=%v destroyed=%v reviewers=%v", retire, err, rt.destroyedIDs, reviewer.calls)
+		}
+	}
+}
+
+func TestStopAgentsGuardedArchivedMember(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		m, st, rt, _ := stopFixture(t)
+		child := st.sessions["child"]
+		child.TaskAgentArchived, child.TaskAgentStopPending = true, pending
+		child.Activity.State = domain.ActivityExited
+		st.sessions["child"] = child
+		ctx := WithAgentRevision(t.Context(), AgentRevision(st.sessions["lead"]))
+		results, err := m.StopAgents(ctx, StopAgentsSelection{Scope: "task", SessionID: "lead"})
+		if err != nil || len(results) != 2 || results[0].Err != nil || !results[1].AlreadyStopped || (results[1].Err != nil) != pending || !reflect.DeepEqual(rt.destroyedIDs, []string{"lead"}) {
+			t.Errorf("pending=%t results=%+v err=%v", pending, results, err)
+		}
 	}
 }

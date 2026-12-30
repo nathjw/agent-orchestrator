@@ -10728,6 +10728,8 @@ export interface components {
             agents: components["schemas"]["StoppedAgent"][];
         };
         StoppedAgent: {
+            /** @enum {string} */
+            agentState?: "stopped" | "already_stopped" | "failed";
             error?: string;
             errorCode?: string;
             reviewerFailed?: boolean;

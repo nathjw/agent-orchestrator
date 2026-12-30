@@ -1,7 +1,7 @@
 import { HostError, type PairedClient, type Session, type StopSelection, type StoppedAgent, type WriteGuard } from "./client";
 import { identity, readPage, restriction } from "./conversation";
 import { agent, archived, instance, title, valid } from "./discovery";
-import { lifecycleLead, teamBlock, teamFacts } from "./finishReview";
+import { inspectFinish, lifecycleLead, teamBlock, teamFacts } from "./finishReview";
 import { projectNames } from "./Projects";
 import { readControls } from "./taskState";
 import { known } from "./workSettings";
@@ -58,6 +58,17 @@ export async function inspectAgent(api: PairedClient, signal: AbortSignal, targe
 		const matching = projects.filter(p => p.id === project);
 		if (matching.length !== 1 || projectNames(projects)(matching[0]) !== projectLabel) return;
 		lead = session;
+	} else if (expected.queueOwned) {
+		// Reuse the reopen checks for the remaining start only. A settled
+		// queue item continues to own the lead after its task reopens.
+		if (target.row.id !== expected.id || expected.activity?.state !== "exited") return;
+		const start = await inspectFinish(api, signal, expected, "start", project);
+		if (!start.data || start.data.action !== "resume" || start.data.lead.activity?.state !== "exited" ||
+			start.owner?.outcome !== "completed" || start.owner.phase !== "completed") return;
+		lead = start.data.lead;
+		members = start.agents;
+		revision = start.data.task.revision;
+		workflow = start.key;
 	} else {
 		if (!lifecycleLead(expected, project)) return;
 		const [data, roster] = await Promise.all([readControls(api, signal, expected),
@@ -81,7 +92,7 @@ export async function inspectAgent(api: PairedClient, signal: AbortSignal, targe
 	if (chat && (!chat.conversationId || chat.harness && chat.harness !== row.harness || chat.threadState?.status === "closed" || chat.threadState?.archivedAt ||
 		chat.threadState?.closedAt || (exited ? chat.controller !== "stopped" : !["busy", "ready"].includes(chat.controller)))) return;
 	const key = JSON.stringify([projectLabel, binding(lead), binding(row), workflow, chat && identity(chat)]);
-	const team = !orchestrator && !teamBlock(lead, members, true) ?
+	const team = !orchestrator && !lead.queueOwned && !teamBlock(lead, members, true) ?
 		JSON.stringify([teamFacts(lead, members), members.map(m => [m.id, m.agentRevision, title(m)]).sort()]) : undefined;
 	return { lead, row, members, project, orchestrator, key, team, revision, exited };
 }
@@ -116,12 +127,19 @@ export function outcomes(review: Review, all: boolean, agents: StoppedAgent[]): 
 	const rows = new Map(expected.map(r => [r.id, agentName(r)]));
 	if (all) for (const id of results.keys()) if (!rows.has(id)) rows.set(id, id);
 	const names = [...rows.values()];
-	return [...rows].map(([id, label]) => {
+	return [...rows].flatMap<Outcome>(([id, label]) => {
 		const value = results.get(id);
 		const name = names.indexOf(label) !== names.lastIndexOf(label) ? label + " · " + id : label;
-		const state = invalid || !value ? "unknown" : value.error || value.errorCode || value.reviewerFailed ||
-			value.state === "failed" ? "failed" : ["already_stopped", "stopped"].includes(value.state) ? value.state : "unknown";
-		return { name: value?.reviewerFailed ? name + " · reviewer" : name, state };
+		if (invalid || !value) return { name, state: "unknown" };
+		if (all && value.reviewerFailed) {
+			// Older servers only report the aggregate failure.
+			const state = value.agentState;
+			return [{ name, state: state === "stopped" || state === "already_stopped" || state === "failed" ? state : "unknown" },
+				{ name: name + " · reviewer", state: "failed" }];
+		}
+		const state = value.error || value.errorCode || value.reviewerFailed || value.state === "failed" ? "failed" :
+			["already_stopped", "stopped"].includes(value.state) ? value.state : "unknown";
+		return { name, state };
 	});
 }
 

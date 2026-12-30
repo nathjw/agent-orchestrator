@@ -31277,6 +31277,12 @@ components:
       type: object
     StoppedAgent:
       properties:
+        agentState:
+          enum:
+          - stopped
+          - already_stopped
+          - failed
+          type: string
         error:
           type: string
         errorCode:

@@ -17,6 +17,9 @@ export function agentHost() {
 		const ok = body => { reply({ status: 200, body }); return true; };
 		if (op === "listSessions") return ok({ sessions: args.kind === "orchestrator" ? [current] : [args.project ? lead : chat] });
 		const row = rows.find(r => r.id === args.sessionId);
+		// SQLite rebinds one project conversation. A retired owner reads
+		// its retained branch and cannot access the live composer.
+		const conversationId = row?.kind === "orchestrator" ? "project-chat" : row?.id + "-chat";
 		if (op === "getSession") return ok({ session: row });
 		if (op === "listTaskAgents") return ok({ agents: rows.filter(r => r.taskParentId === row.id) });
 		if (op === "listCoordinationWork") return ok({ requests: [] });
@@ -24,22 +27,24 @@ export function agentHost() {
 		if (op === "getTaskWorkflow") return ok({ task: { taskId: row.id, revision, epoch: 1, lifecycle: row.taskLifecycle } });
 		if (op === "getTaskCostLimit") return ok({ taskId: row.id, revision: 1, reached: false, stopPending: false });
 		if (op === "listSessionConversationConfigOptions") return ok({ options: [], approvalPolicy: {
-			sessionId: row.id, harness: row.harness, conversationId: row.id + "-chat", providerBusy: false,
+			sessionId: row.id, harness: row.harness, conversationId, providerBusy: false,
 			revision: "d".repeat(64), approvalMode: "auto", approvalModes: ["accept-edits", "auto"],
 		} });
 		if (op === "getSessionConversationModelEffort") return ok({ model: "gpt-6", reasoningEffort: "high",
-			conversationId: row.id + "-chat", revision: "b".repeat(64), models: [],
+			conversationId, revision: "b".repeat(64), models: [],
 			options: [{ id: "model", type: "select", choices: [{ value: "gpt-6", name: "GPT-6" }] },
 				{ id: "reasoning_effort", type: "select", choices: [{ value: "high", name: "High" }] }] });
-		if (op === "getSessionConversation") return ok({ sessionId: row.id, mode: "chat", conversationId: row.id + "-chat",
-			capabilities: ["config_options"], controller: row.activity.state === "exited" ? "stopped" : "ready", turns: [], activities: [], latestSequence: 1,
+		if (op === "getSessionConversation") return ok({ sessionId: row.id, mode: "chat", conversationId,
+			activeBranchId: row.id + "-branch", capabilities: ["config_options"], controller: row.isTerminated || row.activity.state === "exited" ? "stopped" : "ready", turns: [], activities: [], latestSequence: 1,
 			messages: [{ kind: "message", id: "m1", sequence: 1, role: "assistant", text: row === orch ? "Original instructions" :
 				row === current ? "Fresh conversation" : "I’m here whenever you’re ready." }] });
 		if (!["stopAgents", "resumeAgent", "resumeMember", "resumeOrchestrator", "spawnOrchestrator"].includes(op)) return false;
 		lab.writes.push({ op, args, handle });
 		if (op === "stopAgents") {
 			if (args.scope === "task" && row === lead) return ok({ agents: [
-				{ sessionId: lead.id, state: "stopped" }, { sessionId: reader.id, state: "already_stopped" },
+				lab.reviewer ? { sessionId: lead.id, state: "failed", reviewerFailed: true, agentState: lab.reviewer } :
+					{ sessionId: lead.id, state: "stopped" },
+				{ sessionId: reader.id, state: "already_stopped" },
 				{ sessionId: editor.id, state: "failed" }] });
 			if (args.scope === "project") return ok({ agents: [{ sessionId: orch.id, state: "stopped" }] });
 			revision++;
@@ -202,6 +207,10 @@ export async function checkAgents({ page, button, capture, back, before }) {
 	assert.equal(await page.locator(".reply textarea").inputValue(), "");
 	await back();
 	await page.getByText("Original instructions").waitFor();
+	assert.equal(await page.locator(".reply textarea").count(), 0);
+	await button(/Unsent draft.*View phone copy/).click();
+	assert.equal(await dialog.locator("textarea[readonly]").inputValue(), "Draft for original only");
+	await back();
 	assert.deepEqual(await writes(), Array(2).fill(write("spawnOrchestrator", { projectId: "lab-0", clean: true })));
 	await open("orch");
 	await more();
@@ -235,6 +244,19 @@ export async function checkAgents({ page, button, capture, back, before }) {
 	await page.getByText(/Agent resumed/).waitFor();
 	const resume = write("resumeAgent", { sessionId: "chat", expectedOpenRevision: 4 });
 	assert.deepEqual(await writes(), [stop("agent", "chat"), resume, resume]);
+	for (const agentState of ["stopped", "failed"]) {
+		await open("task");
+		await page.evaluate(value => { window.agents.reviewer = value; }, agentState);
+		await more();
+		await button(/Stop all agents/).click();
+		await confirm();
+		await dialog.getByText("Codex · reviewer").waitFor();
+		const rows = dialog.locator(".agent-results > div");
+		assert.deepEqual(await rows.locator("bdi").allTextContents(), ["Codex", "Codex · reviewer", "Reviewer", "Map editor"]);
+		assert.deepEqual(await rows.locator("small").allTextContents(),
+			[agentState === "stopped" ? "Stopped" : "Stop failed", "Stop failed", "Already stopped", "Stop failed"]);
+		assert.deepEqual(await writes(), [stop("task", "lead")]);
+	}
 	await open("task");
 	await page.evaluate(() => { window.agents.replace = true; });
 	await more();

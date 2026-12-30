@@ -25,7 +25,7 @@ type StopAgentsSelection struct {
 type StopAgentResult struct {
 	SessionID      domain.SessionID
 	AlreadyStopped bool
-	ReviewerFailed bool
+	ReviewerErr    error
 	Err            error
 }
 
@@ -35,6 +35,7 @@ type StopAgentResult struct {
 // fenced by coordination's durable wake dispatch rule.
 func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection) ([]StopAgentResult, error) {
 	guarded := ExpectedAgentRevision(ctx) != ""
+	rootID := selection.SessionID
 	var match func(domain.SessionRecord) bool
 	switch selection.Scope {
 	case "agent", "task":
@@ -101,6 +102,7 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 					if err := checkAgentRevision(ctx, rec); err != nil {
 						return nil, err
 					}
+					rootID = rec.ID
 					roots++
 				}
 			}
@@ -110,6 +112,9 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 		}
 		sort.Slice(rows, func(i, j int) bool {
 			rank := func(rec domain.SessionRecord) int {
+				if guarded && rec.ID == rootID {
+					return -1
+				}
 				if rec.Kind == domain.KindOrchestrator {
 					return 0
 				}
@@ -134,7 +139,15 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 				if guarded && rec.ID != selection.SessionID && rec.Kind != domain.KindOrchestrator {
 					stopCtx = WithAgentRevision(ctx, AgentRevision(rec))
 				}
-				if guarded && ExpectedAgentRevision(stopCtx) == "" {
+				if guarded && rec.TaskAgentArchived && result.AlreadyStopped {
+					// Archived members retain their generation and history. They
+					// cannot accept exitAgent, and require no new stop.
+					latest, err := m.getRecord(ctx, rec.ID)
+					if err != nil || rec.TaskAgentStopPending || AgentRevision(latest) != AgentRevision(rec) || !latest.TaskAgentArchived ||
+						latest.TaskAgentStopPending || latest.Activity.State != domain.ActivityExited || latest.HibernatedAt != nil {
+						result.Err = domain.ErrTaskChanged
+					}
+				} else if guarded && ExpectedAgentRevision(stopCtx) == "" {
 					// Missing runtime identity must not disable the lease check.
 					if !result.AlreadyStopped {
 						result.Err = domain.ErrTaskChanged
@@ -148,16 +161,16 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 						result.AlreadyStopped, result.Err = true, nil
 					}
 				}
-				if guarded && len(results) == 0 && errors.Is(result.Err, domain.ErrTaskChanged) {
-					return nil, result.Err
+				if guarded && rec.ID == rootID && (errors.Is(result.Err, domain.ErrTaskChanged) ||
+					errors.Is(result.Err, ErrTerminated) || errors.Is(result.Err, ErrNotFound)) {
+					return nil, domain.ErrTaskChanged
 				}
 			}
 			// A reviewer is independently owned; an exited lead does not prove
 			// its reviewer stopped. Preserve its retained transcript and results.
 			if selection.Scope != "agent" && rec.Kind == domain.KindWorker && rec.TaskParentID == "" {
 				if err := m.terminateReviewer(ctx, rec.ID, "Stopped by user"); err != nil {
-					result.ReviewerFailed = true
-					result.Err = errors.Join(result.Err, fmt.Errorf("reviewer: %w", err))
+					result.ReviewerErr = err
 				}
 			}
 			results = append(results, result)
@@ -192,19 +205,16 @@ func (m *Manager) stopCostHeldTask(ctx context.Context, id domain.SessionID) ([]
 	}
 	results := make([]StopAgentResult, len(selected))
 	var wg sync.WaitGroup
-	var mu sync.Mutex
 	for index, rec := range selected {
 		results[index] = StopAgentResult{SessionID: rec.ID, AlreadyStopped: rec.IsTerminated || rec.Activity.State == domain.ActivityExited && rec.HibernatedAt == nil}
-		run := func(key string, stop func(context.Context) error) {
+		run := func(key string, dst *error, stop func(context.Context) error) {
 			wg.Go(func() {
 				err := m.budgetStops.Do(ctx, key, 2*time.Minute, stop)
-				mu.Lock()
-				results[index].Err = errors.Join(results[index].Err, err)
-				mu.Unlock()
+				*dst = err
 			})
 		}
 		if !rec.IsTerminated {
-			run("session:"+string(rec.ID), func(stopCtx context.Context) error {
+			run("session:"+string(rec.ID), &results[index].Err, func(stopCtx context.Context) error {
 				if rec.ProvisionState.IsProvisioning() {
 					if err := m.cancelAsyncChatSpawn(stopCtx, rec.ID); err != nil {
 						return err
@@ -215,7 +225,7 @@ func (m *Manager) stopCostHeldTask(ctx context.Context, id domain.SessionID) ([]
 			})
 		}
 		if rec.TaskParentID == "" {
-			run("reviewers:"+string(rec.ID), func(stopCtx context.Context) error { return m.terminateReviewer(stopCtx, rec.ID, "Cost limit reached") })
+			run("reviewers:"+string(rec.ID), &results[index].ReviewerErr, func(stopCtx context.Context) error { return m.terminateReviewer(stopCtx, rec.ID, "Cost limit reached") })
 		}
 	}
 	wg.Wait()

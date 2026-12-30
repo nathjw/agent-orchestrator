@@ -12,15 +12,17 @@ function fixture() {
 	const budget = { taskId: "lead", revision: 1, reached: false, stopPending: false };
 	const conversation = { mode: "chat", conversationId: "chat", controller: "ready", turns: [], messages: [], activities: [] };
 	const list = { sessions: [lead] };
+	const items: object[] = [];
 	const write = vi.fn();
 	const client = { write, read: async (op: string, args: { sessionId: string }) => ({ body: {
+		getProjectWorkQueue: { queue: { projectId: "lake", revision: 1, running: true }, lanes: [], items },
 		getSession: { session: lead }, getTaskWorkflow: { task }, listTaskAgents: { agents: [child] },
 		getSessionConversation: { ...conversation, sessionId: args.sessionId }, getTaskCostLimit: budget,
 		listProjects: { projects: [{ id: "lake", name: "Lake" }] }, listSessions: list,
 	}[op] }) } as unknown as PairedClient;
 	const signal = new AbortController().signal;
 	const inspect = () => inspectAgent(client, signal, target);
-	return { client, signal, lead, child, target, budget, task, write, inspect, conversation, list };
+	return { client, signal, lead, child, target, budget, task, write, inspect, conversation, list, items };
 }
 
 it.each([
@@ -42,8 +44,14 @@ it("validates the team and budget separately from the chosen member", async () =
 	expect(permits(review, "reset")).toBe(false);
 	expect(permits(review, "resume")).toBe(false);
 	expect(outcomes(review, true, [{ sessionId: "lead", state: "failed", reviewerFailed: true }])).toEqual([
-		{ name: "Codex · reviewer", state: "failed" }, { name: "Reader", state: "unknown" },
+		{ name: "Codex", state: "unknown" }, { name: "Codex · reviewer", state: "failed" }, { name: "Reader", state: "unknown" },
 	]);
+	for (const agentState of ["failed", "stopped", "already_stopped"] as const) {
+		expect(outcomes(review, true, [{ sessionId: "lead", state: "failed", reviewerFailed: true, agentState,
+			errorCode: "STOP_FAILED" }, { sessionId: "child", state: "stopped" }])).toEqual([
+			{ name: "Codex", state: agentState }, { name: "Codex · reviewer", state: "failed" }, { name: "Reader", state: "stopped" },
+		]);
+	}
 	const stopped = { sessionId: "child", state: "stopped" } as const;
 	for (const rows of [[], [stopped, stopped], [{ ...stopped, sessionId: "lead" }], [{ ...stopped, error: "reviewer" }]])
 		expect(outcomes(review, false, rows)[0].state).not.toBe("stopped");
@@ -100,4 +108,27 @@ it("requires the sole current orchestrator, same project and verified new sessio
 	}
 	f.list.sessions.push({ ...f.lead, id: "new" });
 	await expect(f.inspect()).rejects.toThrow();
+});
+
+it("offers only resume for an exited lead owned by a verified successful item", async () => {
+	const f = fixture();
+	f.target.row = f.lead;
+	Object.assign(f.lead, { createdAt: "2026-10-01", queueOwned: true, activity: { state: "exited" }, status: "exited" });
+	f.conversation.controller = "stopped";
+	const owner = { id: "item", revision: 2, projectId: "lake", leadSessionId: "lead", createdAt: "2026-09-30",
+		state: "completed", phase: "completed", outcome: "completed" };
+	expect(await f.inspect()).toBeUndefined();
+	f.items.push(owner);
+	const reviewed = (await f.inspect())!;
+	expect(permits(reviewed, "resume")).toBe(true);
+	for (const action of ["restart", "stop", "all", "reset"] as const) expect(permits(reviewed, action)).toBe(false);
+	for (const patch of [{ outcome: "cancelled" }, { cancelRequested: true }, { followupFailed: true },
+		{ phase: "paused" }, { canCancelFollowup: true }, { createdAt: "2026-10-02" }, { draft: true }]) {
+		f.items[0] = { ...owner, ...patch };
+		expect(await f.inspect()).toBeUndefined();
+	}
+	f.items[0] = { ...owner, revision: 3 };
+	const result = await dispatchAgent(f.client, f.signal, {} as WriteGuard, vi.fn(), f.target, reviewed, "resume");
+	expect(result.changed).toBe(true);
+	expect(f.write).not.toHaveBeenCalled();
 });
