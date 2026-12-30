@@ -24173,6 +24173,8 @@ components:
         oldestSequence:
           format: int64
           type: integer
+        queueRevision:
+          type: string
         rateLimits:
           $ref: '#/components/schemas/ConversationRateLimitsPayload'
         reviewBranchGuard:

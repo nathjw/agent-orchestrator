@@ -62,6 +62,15 @@ export async function readPage(api: PairedClient, sessionId: string, signal: Abo
 					body.mobilePage && [...body.messages, ...body.activities].some(row =>
 						!Number.isSafeInteger(row.sequence) || !body.oldestSequence || row.sequence < body.oldestSequence || row.sequence >= beforeSequence)))
 				throw new HostError(operation, 409);
+			// Some hosts mark only projected prompts. Carry the evidence from
+			// a complete range before merging it into a deferred live page.
+			if (body.mobilePage && !body.turnsDeferred && !body.queueRevision) {
+				const queued = new Map(waitingTurns(body).map(turn => [turn.id, turn]));
+				for (const message of body.messages) {
+					const turn = message.turnId && queued.get(message.turnId);
+					if (turn && matchesPrompt(turn, message)) message.queued = true;
+				}
+			}
 			return body;
 		} catch (error) {
 			if (signal.aborted || !conversationPageLimit(error) || limit === 1 || api.signal?.aborted) throw error;
@@ -91,10 +100,11 @@ export function mergeHistory(older: ThreadSnapshot, newer: ThreadSnapshot): Thre
 	const deliveries = new Map([...(older.batchedDeliveries ?? []), ...(newer.batchedDeliveries ?? [])]
 		.map(d => [d.turnId, d]));
 	// Keep the original request cursor even if a later read replaces part
-	// of its range. The live page has no stable beforeSequence to replay.
+	// of its range. When the live head shifts, the old token is no longer
+	// replayable. Retain its displaced interval for an on-demand page read.
 	const ranges = [...(older.historyDetails ?? [])];
-	if (older.metadataRef?.beforeSequence) {
-		ranges.push({ start: older.headStart ?? older.oldestSequence!, end: older.metadataRef.beforeSequence, ref: older.metadataRef });
+	if (older.metadataRef) {
+		ranges.push({ start: older.headStart ?? older.oldestSequence!, end: older.metadataRef.beforeSequence ?? newer.oldestSequence!, ref: older.metadataRef });
 	}
 	const historyDetails = ranges.filter(r => r.start < newer.oldestSequence!)
 		.map(r => ({ ...r, end: Math.min(r.end, newer.oldestSequence!) })).concat(newer.historyDetails ?? []);
@@ -202,7 +212,7 @@ function prependHistory(older: Conversation, current: ThreadSnapshot): ThreadSna
 	merged.messages = merged.messages.flatMap(message => {
 		if (message.sequence >= current.oldestSequence! || message.role !== "user" ||
 			!message.turnId || !queued.has(message.turnId) && !message.queued) return [message];
-		if (current.turnsDeferred && message.queued) return [message];
+		if (current.turnsDeferred && message.queued && older.queueRevision === current.queueRevision) return [message];
 		const turn = live.get(message.turnId);
 		if (turn && matchesPrompt(turn, message)) return [message];
 		const cached = turn && current.offPage?.find(m => matchesPrompt(turn, m));
@@ -238,8 +248,12 @@ async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | und
 		// prompts and unresolved departures still need reconciliation.
 		else if (!next.turnsDeferred || ref.sequence >= floor) needed.add(ref.sequence);
 	}
+	// Only reuse membership when the full queue (including edits outside
+	// the prefix) is unchanged. Outstanding departures still need a read.
+	const stable = next.turnsDeferred && /^[a-f0-9]{64}$/.test(next.queueRevision ?? "") && next.queueRevision === previous?.queueRevision;
 	const priorIDs = new Set(prior.map(t => t.id));
 	for (const m of previous?.messages ?? []) {
+		if (stable && m.queued) continue;
 		if (m.role !== "user" || !m.turnId || m.sequence >= headStart || m.sequence < floor ||
 			!m.queued && !priorIDs.has(m.turnId) || live.has(m.turnId) || !messages.has(m.id)) continue;
 		// A missing turn in a prefix proves neither cancellation nor delivery.
@@ -252,7 +266,7 @@ async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | und
 	for (const seq of [...needed].sort((a, b) => Number(unresolved.has(b)) - Number(unresolved.has(a)) || b - a)) {
 		if (!needed.has(seq)) continue;
 		const range = await page(seq + 1);
-		if (!range) continue;
+		if (!range || next.queueRevision && range.queueRevision !== next.queueRevision) continue;
 		for (const m of range.messages) if (needed.delete(m.sequence)) messages.set(m.id, m);
 		// Sequences absent inside this authoritative range were removed.
 		for (const n of needed) if (n <= seq && n >= (range.oldestSequence ?? 0)) needed.delete(n);
@@ -384,8 +398,8 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 		if (stale && !signal.aborted) {
 			changed.current = undefined;
 			const history = stale.sequence === 0 && next.historyDetails?.find(r => r.ref.token === stale.token);
-			if (history && stale.instance === scope.instance && stale.branch === identity(next)) {
-				const range = await optionalPage(history.ref.beforeSequence!);
+			if (history && history.ref.beforeSequence && stale.instance === scope.instance && stale.branch === identity(next)) {
+				const range = await optionalPage(history.ref.beforeSequence);
 				if (range) next.historyDetails = next.historyDetails?.flatMap(r => r !== history ? [r] :
 					range.metadataRef ? [{ ...r, ref: range.metadataRef }] : []);
 			}

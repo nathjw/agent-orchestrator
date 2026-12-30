@@ -259,8 +259,10 @@ func (p *ConversationSnapshotResponse) projectActivity(ctx context.Context, a *C
 	return body, ""
 }
 
-// Index only prompts on this page, never the full deferred queue.
-func queuedRows(messages []ConversationMessageResponse, turns []ConversationTurnResponse) map[int64]bool {
+// Index only prompts on this page. Hash all queued identities and revisions
+// in delivery order from the original turns. This lets the phone reuse
+// verified membership even when adjacent pages have different turn budgets.
+func queuedRows(messages []ConversationMessageResponse, turns []ConversationTurnResponse) (map[int64]bool, string) {
 	prompts := make(map[string]*ConversationMessageResponse)
 	for i := range messages {
 		m := &messages[i]
@@ -269,17 +271,26 @@ func queuedRows(messages []ConversationMessageResponse, turns []ConversationTurn
 		}
 	}
 	queued := make(map[int64]bool)
+	var digest *json.Encoder
+	h := sha256.New()
 	for _, t := range turns {
 		if t.State != "queued" || t.RolledBack {
 			continue
 		}
+		if digest == nil {
+			digest = json.NewEncoder(h)
+		}
+		_ = digest.Encode([]any{t.ID, t.QueuedPrompt})
 		m := prompts[t.ID]
 		ref := t.QueuedPrompt
 		if m != nil && (ref == nil || ref.MessageID == m.ID && ref.Revision == m.Revision && ref.Sequence == m.Sequence) {
 			queued[m.Sequence] = true
 		}
 	}
-	return queued
+	if digest == nil {
+		return queued, ""
+	}
+	return queued, fmt.Sprintf("%x", h.Sum(nil))
 }
 
 func writeMobilePage(w http.ResponseWriter, r *http.Request, p ConversationSnapshotResponse, cursor mobileRange) {
@@ -292,13 +303,16 @@ func writeMobilePage(w http.ResponseWriter, r *http.Request, p ConversationSnaps
 		p.projectState(r, cursor)
 		size = wireSize(p)
 	}
-	var queued map[int64]bool
-	if p.TurnsDeferred {
-		queued = queuedRows(messages, owner.Turns)
-	}
+	// The revision is a mobile cache hint, separate from the referenced
+	// state. Account for it after sizing that state on either projection.
+	queued, revision := queuedRows(messages, owner.Turns)
+	p.QueueRevision = revision
 	// Walk both ordered arrays backwards. Stop at the first row that
 	// doesn't fit, even if a smaller older row would fit in its place.
 	left := mobilePageBytes - size - 128
+	if revision != "" {
+		left -= len(`,"queueRevision":""`) + len(revision)
+	}
 	i, j := len(messages), len(activities)
 	for i+j > 0 {
 		if r.Context().Err() != nil {

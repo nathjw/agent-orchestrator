@@ -469,8 +469,8 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 		{!!historyDetails?.length && <HeaderOptions more section="links">
 			{historyDetails.map(({ start, end, ref }) => {
 				const label = "Earlier conversation details · " + start + (end > start + 1 ? "–" + (end - 1) : "");
-				return <button key={ref.token} className="ghost" aria-haspopup="dialog"
-					onClick={() => read({ sequence: 0, ref, author: label })}><History />{label}</button>;
+				return <button key={start} className="ghost" aria-haspopup="dialog"
+					onClick={() => read({ sequence: 0, ref, author: label, historyBefore: ref.beforeSequence ? undefined : end })}><History />{label}</button>;
 			})}
 		</HeaderOptions>}
 		{(!reviewer || chat.reviewId === reviewer.reviewId) && <ChatContext usage={chat.usage} />}

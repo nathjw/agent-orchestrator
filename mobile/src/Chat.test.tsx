@@ -4782,3 +4782,115 @@ it("passes the original range to read page-dependent report metadata", async () 
 	expect(calls[0].args).toMatchObject({ sessionId: row.id, sequence: 1, pageLimit: 12, offset: 0, token: pageRef.token });
 	client.close();
 });
+
+it.each(["paged", "inline", "branch"])("rebinds displaced live details on demand without an Earlier messages tap (%s)", async mode => {
+	const { state, view, calls, connect } = fixture();
+	const client = connect();
+	const rows = Array.from({ length: 13 }, (_, i) => message(i + 1, "Result " + (i + 1)));
+	state.chat = { ...snapshot(), mobilePage: true, metadataRef: pageRef, latestSequence: 12, messages: rows.slice(0, 12) };
+	const ref = { ...pageRef, beforeSequence: 2, token: "e".repeat(64), bytes: 9 };
+	const earlier = vi.fn((): Conversation => ({ ...snapshot(), mobilePage: true, latestSequence: 13, messages: [rows[0]],
+		activeBranchId: mode === "branch" ? "changed" : undefined, metadataRef: mode === "inline" ? undefined : ref,
+		turns: [{ id: "done", state: "completed", requestedAt: "", plan: { explanation: "Short plan", steps: [] } }] }));
+	state.earlier = earlier;
+	render(view(client));
+	await screen.findByText("Result 12");
+	state.chat = { ...snapshot(), mobilePage: true, hasMoreBefore: true, oldestSequence: 2, latestSequence: 13, messages: rows.slice(1) };
+	act(() => client.invalidate());
+	await screen.findByText("Result 13", {}, { timeout: 2000 });
+	expect(screen.getByText("Result 1")).toBeVisible();
+	expect(screen.queryByText("Earlier messages")).toBeNull();
+	fireEvent.click(button("More"));
+	expect(earlier).not.toHaveBeenCalled();
+	fireEvent.click(button(/^Earlier conversation details/));
+	if (mode === "paged") {
+		const args = { sessionId: row.id, sequence: 0, beforeSequence: 2, pageLimit: 12, offset: 0, token: ref.token };
+		await waitFor(() => expect(calls[0]?.args).toEqual(args));
+		await act(async () => calls[0].respond(200, { token: ref.token, offset: 0, text: "full ", next: 5 }));
+		fireEvent.click(button("Load more"));
+		expect(calls[1].args).toEqual({ ...args, offset: 5 });
+		await act(async () => calls[1].respond(200, { token: ref.token, offset: 5, text: "plan", next: 9 }));
+		expect(screen.getByText("full plan")).toBeVisible();
+	} else {
+		if (mode === "branch") {
+			expect(await screen.findByRole("alert")).toHaveTextContent("unavailable");
+			expect(screen.queryByText(/Short plan/)).toBeNull();
+		} else expect(await screen.findByText(/Short plan/)).toBeVisible();
+		expect(calls).toHaveLength(0);
+	}
+	expect(earlier).toHaveBeenCalledExactlyOnceWith(2, 12);
+	if (mode !== "branch") expect(screen.getByText("End of details")).toBeVisible();
+	client.close();
+});
+
+it("keeps a complete earlier queue prompt under a deferred head through rechecks", async () => {
+	const { state, view, connect } = fixture();
+	const client = connect();
+	addQueue(state.chat);
+	const [live, desk, phone] = state.chat.turns;
+	const prompt = { ...state.chat.messages[2], text: "Beyond prefix" };
+	state.chat = { ...state.chat, mobilePage: true, turnsDeferred: true, turns: [live, desk],
+		messages: [message(4, "Head")], latestSequence: 4, oldestSequence: 4, hasMoreBefore: true };
+	state.page = { ...state.chat, turnsDeferred: false, turns: [live, desk, phone],
+		messages: [message(1, "Earlier"), prompt], oldestSequence: 1, hasMoreBefore: false };
+	render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: "Earlier messages" }));
+	await screen.findByText("Earlier");
+	state.chat.messages[0].text = "Refreshed";
+	act(() => client.invalidate());
+	await screen.findByText("Refreshed", {}, { timeout: 2000 });
+	expect(document.querySelector(".thread")).not.toHaveTextContent("Beyond prefix");
+	fireEvent.click(button(/^Show queued messages/));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Beyond prefix");
+	expect(screen.queryByRole("button", { name: /^Steer/ })).toBeNull();
+	client.close();
+});
+
+it("keeps nine deferred queue pages stable across polls and rechecks a cancellation in bounded batches", async () => {
+	const { state, view, connect } = fixture();
+	const client = connect();
+	let revision = "a".repeat(64);
+	const prompts = Array.from({ length: 108 }, (_, i) => ({
+		...message(i + 1, "Queued prompt #" + (i + 1), "local" + i), turnId: "q" + i, queued: true,
+	}));
+	const reads: number[] = [];
+	const head = (n: number) => ({ ...snapshot(), mobilePage: true, turnsDeferred: true, queueRevision: revision,
+		messages: [message(109, "Head " + n)], latestSequence: 109, oldestSequence: 109, hasMoreBefore: true });
+	state.chat = head(0);
+	state.earlier = before => {
+		reads.push(before);
+		const rows = prompts.filter(m => m.sequence < before).slice(-12);
+		return { ...head(0), messages: rows, oldestSequence: rows[0].sequence, hasMoreBefore: rows[0].sequence > 1 };
+	};
+	render(view(client));
+	await screen.findByText("Head 0");
+	for (let i = 0; i < 9; i++) await act(async () => fireEvent.click(button("Earlier messages")));
+	expect(reads).toHaveLength(9);
+	fireEvent.click(button(/^Show queued messages/));
+	const sheet = screen.getByRole("dialog");
+	const count = () => sheet.querySelectorAll(".queued-entry").length;
+	expect(count()).toBe(108);
+	async function poll(n: number) {
+		reads.length = 0;
+		state.chat = head(n);
+		act(() => client.invalidate());
+		await screen.findByText("Head " + n, {}, { timeout: 2000 });
+		expect(reads.length).toBeLessThanOrEqual(8);
+	}
+	for (const n of [1, 2]) {
+		await poll(n);
+		expect(count()).toBe(108);
+		expect(reads).toHaveLength(0);
+	}
+	revision = "b".repeat(64);
+	prompts.splice(1, 1);
+	await poll(3);
+	expect(sheet).not.toHaveTextContent(/Queued prompt #2\b/);
+	expect(document.querySelector(".thread")).not.toHaveTextContent("Queued prompt");
+	await poll(4);
+	expect(count()).toBe(107);
+	await poll(5);
+	expect(count()).toBe(107);
+	expect(reads).toHaveLength(0);
+	client.close();
+}, 15000);

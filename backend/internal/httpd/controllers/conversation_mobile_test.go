@@ -521,3 +521,53 @@ func TestMobileEarlierTurnMetadata(t *testing.T) {
 		t.Fatal("earlier plan inaccessible")
 	}
 }
+
+// The queue alone fits the ordinary state budget, but not the smaller
+// projected turn budget on the head carrying the oversized completed plan.
+func TestMobileDeferredQueueAcrossPages(t *testing.T) {
+	var turns []domain.ConversationTurn
+	for i := 1; i <= 400; i++ {
+		id := fmt.Sprintf("prompt-%04d", i)
+		turns = append(turns, domain.ConversationTurn{ID: id, State: "queued",
+			QueuedPrompt: &domain.QueuedPromptReference{MessageID: id, Sequence: int64(i), Revision: 1}})
+	}
+	fake := &fakeConversationService{page: func(before, after, limit int64) chatsvc.Snapshot {
+		s := chatsvc.Snapshot{SessionID: "task", Mode: "chat", Controller: "busy", Conversation: domain.ConversationRecord{ID: "chat", LatestSequence: 401}, Turns: turns}
+		if before == 0 {
+			s.Turns = append(s.Turns, domain.ConversationTurn{ID: "done", State: "completed", Plan: &domain.ConversationPlan{Explanation: strings.Repeat("x", 100<<10)}})
+			s.Messages = []domain.ConversationMessage{{ID: "head", TurnID: "done", Sequence: 401, Role: "assistant"}}
+		} else {
+			s.Messages = []domain.ConversationMessage{{ID: "prompt-0400", TurnID: "prompt-0400", Sequence: 400, Role: "user", Origin: "human", Revision: 1}}
+		}
+		return s
+	}}
+	srv := conversationTestServer(t, fake)
+	read := func(cursor string) controllers.ConversationSnapshotResponse {
+		t.Helper()
+		raw, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/task/conversation?mobilePage=true&limit=12"+cursor, "")
+		var p controllers.ConversationSnapshotResponse
+		if status != 200 || len(raw) > 192<<10 || json.Unmarshal(raw, &p) != nil || len(p.Messages) != 1 {
+			t.Fatal("invalid page")
+		}
+		return p
+	}
+	head, older := read(""), read("&beforeSequence=401")
+	if !head.TurnsDeferred || older.TurnsDeferred || len(older.Turns) != len(turns) || len(head.Turns) >= len(turns) {
+		t.Fatalf("expected mixed projections, got %d and %d turns", len(head.Turns), len(older.Turns))
+	}
+	if !older.Messages[0].Queued {
+		t.Fatal("complete earlier page lost prompt membership")
+	}
+	if len(head.QueueRevision) != 64 || head.QueueRevision != older.QueueRevision || read("").QueueRevision != head.QueueRevision {
+		t.Fatal("unstable queue revision")
+	}
+	turns[399].QueuedPrompt.Revision++
+	edited := read("")
+	if edited.QueueRevision == head.QueueRevision || read("&beforeSequence=401").Messages[0].Queued {
+		t.Fatal("missed edit outside prefix")
+	}
+	turns = turns[:399]
+	if read("").QueueRevision == edited.QueueRevision {
+		t.Fatal("missed cancellation outside prefix")
+	}
+}

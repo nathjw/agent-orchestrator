@@ -7921,6 +7921,7 @@ export interface components {
             nativeForkAvailableAfterSequence: number;
             /** Format: int64 */
             oldestSequence?: number;
+            queueRevision?: string;
             rateLimits?: components["schemas"]["ConversationRateLimitsPayload"];
             reviewBranchGuard?: boolean;
             reviewId?: string;

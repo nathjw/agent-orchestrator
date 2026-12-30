@@ -3725,7 +3725,7 @@ type ConversationDiffFileResponse struct {
 
 // ConversationMessageResponse is one readable block of text.
 type ConversationMessageResponse struct {
-	// Queued preserves prompt membership when the live queue is only a prefix.
+	// Queued preserves prompt membership independently of the page's turn budget.
 	Queued bool `json:"queued,omitempty"`
 	// MetadataRef reads the complete display metadata separately from the timeline body.
 	MetadataRef *ConversationBodyRef `json:"metadataRef,omitempty"`
@@ -3830,6 +3830,8 @@ type ConversationActivityResponse struct {
 
 // ConversationSnapshotResponse is the durable read model a client bootstraps from.
 type ConversationSnapshotResponse struct {
+	// QueueRevision covers the entire ordered mobile queue, including omitted prompts and edits.
+	QueueRevision string `json:"queueRevision,omitempty"`
 	// TurnsDeferred means running or queued turn evidence is incomplete.
 	TurnsDeferred bool `json:"turnsDeferred,omitempty"`
 	// LiveStateIncomplete forbids mutations when the target or state could not be represented.
