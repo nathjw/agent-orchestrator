@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { coordinateTap, observeControl } from "./refresh.mjs";
-import { settle } from "./screen-space.mjs";
+import { reach, settle } from "./screen-space.mjs";
 
 // A settled version of the settings fixture. Keep the list, roster, task
 // workflow and Chat independent so tests can change one during preflight.
@@ -102,7 +102,7 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 		}
 		await resize(351, 758);
 	}
-	async function start(lifecycle = "open", options = {}) {
+	async function start(lifecycle = "open", options = {}, search = "") {
 		await page.evaluate(() => sessionStorage.clear());
 		await page.reload();
 		await page.evaluate(({ lifecycle, taskId, options }) => {
@@ -110,6 +110,10 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 		}, { lifecycle, taskId: sessionId, options });
 		await resize(351, 758);
 		await button(/River Atlas/).tap();
+		if (search) {
+			await button("Search").tap();
+			await page.getByLabel("Search tasks").fill(search);
+		}
 		if (lifecycle === "archived") {
 			await button(/^Choose view/).tap();
 			await button("Archived").tap();
@@ -293,7 +297,7 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 	await button(/View phone copy/).tap();
 	assert.equal(await page.getByLabel("Select to copy").inputValue(), "Keep this phone draft");
 	await button(/Remove Crossings/).waitFor();
-	await start("on_hold");
+	await start("on_hold", {}, "creek");
 	await more();
 	await button("Move to active").waitFor();
 	assert.equal(await button("Mark complete").count(), 0);
@@ -301,6 +305,12 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 	await page.evaluate(() => window.finish.malformed = true);
 	await button("Stop and archive").tap();
 	await page.locator(".header-success").filter({ hasText: "Task archived" }).waitFor();
+	const search = page.getByLabel("Search tasks");
+	await button(/Survey creek crossings/).waitFor({ state: "hidden" });
+	await reach(search, button("Clear search"), button("Close search"));
+	assert.equal(await search.inputValue(), "creek");
+	assert.ok(await search.evaluate(el => document.activeElement === el));
+	await capture("archive-search");
 	assert.equal((await writes()).length, 1);
 	await start("completed");
 	await choose("Archive task");

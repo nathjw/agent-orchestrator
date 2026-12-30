@@ -54,6 +54,39 @@ it("announces success once across a fold, expires it and clears it on navigation
 	expect(screen.queryByText("Agent resumed")).toBeNull();
 });
 
+it.each([["atlas", "Task"], ["", "Chat"]])("confirms an archive back in search for project %s without disrupting editing", async (id, noun) => {
+	vi.useFakeTimers();
+	onTestFinished(() => { vi.useRealTimers(); });
+	const { port } = device();
+	resize(351);
+	const scope = { project: id, form: "Tasks" };
+	function Search() {
+		const [value, change] = useView(scope, "search", "");
+		return <ScreenHeader title="Tasks" search={{ scope, label: "Search", value, change, exclusive: true }} />;
+	}
+	render(<Workspace port={port} handle={lab.handle} initial="">
+		<Shell host={lab} project={{ id, label: "Atlas" }} screens={{ Tasks: {
+			list: nav => <><Search /><button onClick={e => nav.select({ kind: "task", sessionId: "a", instance: "a",
+				agent: "a", tab: "Chat" }, e.currentTarget)}>Survey</button></>,
+			detail: (_, nav) => <button onClick={() => nav.finished("a", true)}>Archive</button>,
+		} }} />
+	</Workspace>);
+	header("Search");
+	fireEvent.change(screen.getByRole("searchbox"), { target: { value: "survey" } });
+	fireEvent.click(button("Survey"));
+	fireEvent.click(button("Archive"));
+	const field = screen.getByRole("searchbox") as HTMLInputElement;
+	expect(field).toHaveValue("survey");
+	expect(document.querySelector("header .header-success")).toHaveTextContent(noun + " archived");
+	expect(document.querySelector(".sr-only[aria-live]")).toHaveTextContent(noun + " archived");
+	expect(field).toHaveFocus();
+	field.setSelectionRange(1, 3);
+	await act(() => vi.advanceTimersByTimeAsync(5100));
+	expect(screen.queryByText(noun + " archived")).toBeNull();
+	expect(field).toHaveFocus();
+	expect([field.selectionStart, field.selectionEnd]).toEqual([1, 3]);
+});
+
 it.each([
 	[390, 800, 1, false], [820, 700, 1, true], [520, 700, 1, false],
 	[920, 210, 1, false], [920, 700, 1.6, false], [1250, 720, 1.6, true],

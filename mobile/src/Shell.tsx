@@ -330,6 +330,8 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 		const opener = route.sourceMenu ? content.current?.closest(".frame")?.querySelector<HTMLElement>("header [aria-label=Menu]") :
 			!detail && trigger.current?.isConnected && trigger.current !== document.body ? trigger.current : undefined;
 		if (!detail) trigger.current = null;
+		// Archiving removes the opener. Keep the restored search field's focus.
+		if (!detail && searching && visible) return;
 		// After recreation the list can arrive after Back. Only transfer focus
 		// while it remains on the pane, and only to the original instance.
 		const source = () => pane && Array.from(pane.querySelectorAll<HTMLElement>("button[data-anchor]"))

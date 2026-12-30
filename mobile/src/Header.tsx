@@ -172,6 +172,7 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 		{createPortal(search && slots.searching ?
 			<>
 				{status && <span role="status" className="search-connection">{spinner || <Info aria-hidden />}<span className="sr-only">{status}</span></span>}
+				{success}
 				<SearchField {...search} close={() => slots.search(false)} />
 			</> : <>
 				{children ? <button className="context" aria-label={["Choose view", title, ...subtitle].join(" · ")}

@@ -201,10 +201,13 @@ div.context { padding-left: var(--pad); }
 .context strong, .context small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .context strong { line-height: 1.25; font-weight: 600; }
 .context small { font-size: .8125rem; font-weight: 400; line-height: 1.25; }
-.context small.header-success {
+.header-slot small.header-success {
 	display: flex; align-items: center; gap: .25rem; color: var(--green); min-width: 1em;
 }
-.context .header-success svg { width: 1em; height: 1em; color: inherit; }
+.header-slot > .header-success {
+	flex: none; max-width: 40%; margin-inline: .25rem; font-size: .8125rem; white-space: nowrap;
+}
+.header-slot .header-success svg { width: 1em; height: 1em; color: inherit; }
 .header-success span { overflow: hidden; text-overflow: ellipsis; }
 .connection-title .header-success { margin-inline-start: .25rem; flex: none; }
 @media (max-width: 32rem) {
