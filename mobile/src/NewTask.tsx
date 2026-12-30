@@ -451,7 +451,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 				{check.error && <p role="alert">{problem(check.error)}</p>}
 				{result && <WorkSummary review={result} retry={!!attempt} brief={brief} host={host}
 					attachments={<AttachmentRows files={files} disabled={sending} preview={file =>
-						local(file) && open({ ...address, file: file.id, name: file.name })} />}>
+						local(file) && open({ ...address, file: file.id, name: file.name, bytes: file.bytes, mimeType: file.mimeType })} />}>
 					{problemField?.section && <button className="secondary" disabled={sending} onClick={() => {
 						close();
 						fix(problemField);

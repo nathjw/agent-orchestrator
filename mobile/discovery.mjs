@@ -211,7 +211,8 @@ try {
 			tasks[0].artifactFiles.push({ path: "survey-inner.png", size: 1842, sha256: "3".repeat(64) });
 			tasks[5].displayName = "Improve contour labels on high contrast walking maps";
 		}
-		if (map) tasks[0].artifactFiles.push({ path: "Map.pdf", size: 1842, sha256: "3".repeat(64) });
+		if (map) tasks[0].artifactFiles.push({ path: "Map.pdf", size: 1842, sha256: "3".repeat(64) },
+			{ path: "reports/northern-footbridge-survey-notes.md", size: 1842, sha256: "3".repeat(64) });
 		const selection = [
 			{ name: "Field report.md", id: "one", mimeType: "text/markdown", bytes: 1842 },
 			{ name: "Crossings.csv", id: "two", mimeType: "text/csv", bytes: 4532 },
@@ -343,6 +344,9 @@ try {
 				messages: args.sessionId === past.id ? [{ kind: "message", id: "old", role: "assistant", text: "The archive is complete." }] :
 					gestures ? [{ kind: "message", id: "m1", role: "assistant", text:
 					"The survey is ready for review.\n\n- The northern footbridge is open.\n- The lower ford was underwater.\n\n**Screenshots**\n\n[Unfolded](ao://sessions/lab-0/river-200/artifacts/survey-inner.png)" }] :
+					map ? Array.from({ length: 20 }, (_, i) => ({ kind: "message", id: "note" + i, role: "assistant",
+						text: i === 18 ? "[Read the field report](ao://sessions/lab-0/river-200/artifacts/reports/northern-footbridge-survey-notes.md)" :
+							"Survey note " + (i + 1) + " · Check the crossing and record any signs of flooding." })) :
 					files ? [{ kind: "message", id: "m1", role: "assistant", text: "I found two crossings to check. Do you have the latest field notes?" }] : [] };
 			else if (op === "getProjectWorkQueue") body = { queue: { projectId: "lab-0", running: false, revision: 1 }, defaults: { mode: "chat", autoReview: false, reviewer: { harness: "codex" }, taskAgents: [],
 				lead: { agent: "codex", agentConfig: { model: "atlas", permissions: "auto" } } }, lanes: [{ id: "survey", projectId: "lab-0", name: "Survey", paused: false, maxConcurrency: 2 }], items: [] };
@@ -352,6 +356,10 @@ try {
 				src: "https://appassets.androidplatform.net/preview/" + String(args.version).repeat(36), frameOnly: false };
 			else if (op === "previewVersion" && args.path === "Map.pdf") body = { kind: "pdf", pages: 1,
 				src: "https://appassets.androidplatform.net/preview/" + "a".repeat(36), frameOnly: false };
+			else if (map && op === "previewLocal") body = { kind: "text", truncated: false,
+				text: "# Creek crossings\nRevision 3 · Northern track\n\nA `ford` and **bridge**.\n\n" +
+				"<script>window.previewScript = true</script>\n\n![Map](https://invalid.example/map) [Go](https://invalid.example)\n\n" +
+				"| Crossing | Notes |\n|---|---|\n| Ford | " + "wide".repeat(100) + " |\n\n```\n" + "code".repeat(80) + "\n```" };
 			else if (op === "previewVersion" || op === "previewLocal") body = { kind: "text", truncated: false,
 				text: "# Creek crossings\nRevision " + (args.version ?? 3) + " · Northern track\n\n" +
 				"## Field notes\nThe northern footbridge is open. The lower ford was underwater during the survey.\n\n" +

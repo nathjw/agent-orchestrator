@@ -238,7 +238,8 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 			assert.equal(await preview.getByText(/Offline/).count(), 0);
 		}
 		assert.deepEqual(await reads(), opened);
-		await button("Reading controls").click();
+		await button("File actions").click();
+		await back();
 		await back();
 		await choose.click();
 		await page.getByRole("searchbox", { name: "Find changed file" }).waitFor();

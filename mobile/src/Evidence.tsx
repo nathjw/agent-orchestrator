@@ -2,6 +2,7 @@ import { createPortal } from "react-dom";
 import { HtmlPreview } from "./HtmlPreview";
 import { Companion } from "./Shell";
 import { useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNode } from "react";
+import { CopyPreview, LiteralText, MarkdownReader, PartialPreview } from "./MarkdownReader";
 import { ImageViewer } from "./ImageViewer";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { CheckIcon, FileTextIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
@@ -21,7 +22,7 @@ export interface Artifact {
 	html?: boolean; requireLatest?: boolean; deliveredVersion?: number; pinned?: boolean;
 	instance?: string; artifactId?: string; version?: number; fingerprint?: string;
 }
-export interface LocalFile { handle: string; scope: FileScope; file: string; name: string }
+export interface LocalFile { handle: string; scope: FileScope; file: string; name: string; bytes?: number; mimeType?: string }
 interface QueueFile { handle: string; generation?: string; download: QueueDownload; invalid?: boolean }
 interface QueueSelection {
 	handle: string;
@@ -140,28 +141,6 @@ function errorLabel(error: unknown, saved = false) {
 	return "Couldn’t load this preview. Check your connection.";
 }
 
-// A deliberately small Markdown subset. Never pass document content to
-// an HTML parser, URL attribute, embedded viewer or privileged listener.
-export function DocumentText({ text, markdown }: { text: string; markdown: boolean }) {
-	if (!text) return <p>Empty file</p>;
-	const lines = text.split("\n");
-	if (lines.length > 2000 || text.split("**", 1001).length > 1000) return <pre>{text}</pre>;
-	let code = false;
-	return lines.map((line, index) => {
-		let content: ReactNode = line || "\n";
-		if (markdown) {
-			if (line.startsWith("```")) code = !code;
-			if (code || line.startsWith("```")) content = <code>{content}</code>;
-			else if (/^#{1,6} /.test(line)) content = <h3>{line.replace(/^#+ /, "")}</h3>;
-			else if (/^[-*] /.test(line)) content = "• " + line.slice(2);
-			else if (line.startsWith("> ")) content = <blockquote>{line.slice(2)}</blockquote>;
-			else if (line.length < 1000 && line.includes("**")) content = line.split("**").map((part, i) =>
-				i % 2 ? <strong key={i}>{part}</strong> : part);
-		}
-		return <div key={index} data-anchor={"line-" + index}>{content}</div>;
-	});
-}
-
 // Android issues a single-use, no-store URL per raster. Keep the actual
 // image with this response while its presentation moves between panes.
 type LoadedPreview = Extract<Preview, { kind: "text" }> |
@@ -218,7 +197,8 @@ function usePreview({ api, target, version, tools, onConflict }: {
 	const full = !!media && expanded === media.image;
 	const title = name.split("/").pop() || name;
 	const open = media && (() => expand(media.image));
-	const markdown = saved && target.download.mimeType === "text/markdown" || /\.(md|markdown)$/i.test(name);
+	const markdown = !media && (saved && target.download.mimeType === "text/markdown" ||
+		local && target.mimeType === "text/markdown" || /\.(md|markdown)$/i.test(name));
 	useLayoutEffect(() => {
 		if (!media) return;
 		const { image } = media;
@@ -232,18 +212,17 @@ function usePreview({ api, target, version, tools, onConflict }: {
 	}, [media]);
 	const body = !loaded ? api && <p role="status">Loading preview…</p> :
 		!content ? <><p role="alert">{loaded.error}</p><button disabled={!api} onClick={() => retry(attempt + 1)}>Retry preview</button></> :
-		<PreviewContents {...{ scope, content, markdown, tools, open, full }} name={name} page={page} turn={turn} offline={!api} />;
-	return { body, image: media?.kind === "image",
+		markdown ? null : <PreviewContents {...{ scope, content, tools, open, full }} name={name} page={page} turn={turn} offline={!api} />;
+	return { body, scope, markdown, text: content?.kind === "text" ? content : undefined, image: media?.kind === "image",
 		expand: open && <button className="ghost" aria-label="Expand image" onClick={open}><WorkspaceIcon name="expand" /></button>,
 		viewer: full && <ImageViewer image={media.image} name={title} close={() => expand(undefined)} /> };
 }
 
-export function PreviewContents({ scope, content, markdown, tools, name, page = 1, turn, offline, open, full }: {
-	scope: Scope; content: LoadedPreview; markdown: boolean; tools?: boolean; name: string; page?: number;
+function PreviewContents({ scope, content, tools, name, page = 1, turn, offline, open, full }: {
+	scope: Scope; content: LoadedPreview; tools?: boolean; name: string; page?: number;
 	turn?: (value: number) => void; offline?: boolean; open?: () => void; full?: boolean;
 }) {
 	const [zoom, scale] = useView(scope, "zoom", 100);
-	const [source, showSource] = useView(scope, "source", false);
 	const [copy, copying] = useState(false);
 	return <>
 		{content.kind === "pdf" && turn && <div className="reader-tools">
@@ -255,19 +234,14 @@ export function PreviewContents({ scope, content, markdown, tools, name, page = 
 			<button className="ghost" aria-label="Zoom out" disabled={zoom <= 75} onClick={() => scale(zoom - 25)}>−</button>
 			<button className="ghost" aria-label="Reset zoom" onClick={() => scale(100)}>{zoom}%</button>
 			<button className="ghost" aria-label="Zoom in" disabled={zoom >= 300} onClick={() => scale(zoom + 25)}>+</button>
-			{markdown && <button className="ghost" onClick={() => showSource(!source)}>
-				{source ? "Markdown" : "Source"}</button>}
 			<button className="ghost" onClick={() => copying(true)}>Copy</button>
 		</div>}
-		{copy && content.kind === "text" && <Sheet title="Copy preview" close={() => copying(false)}>
-			<label>Select to copy{content.truncated && " · Partial preview"}<textarea readOnly value={content.text} onFocus={e => e.target.select()} /></label>
-		</Sheet>}
-		{content.kind === "text" && content.truncated && <p className="partial" role="alert">
-			Partial preview · First 96 KiB only. Review the full evidence on Desktop before deciding.</p>}
+		{copy && content.kind === "text" && <CopyPreview content={content} close={() => copying(false)} />}
+		{content.kind === "text" && content.truncated && <PartialPreview />}
 		{content.kind !== "text" && content.frameOnly && <small>Still preview · Animation is not shown.</small>}
 		{content.kind === "text" ? <ReadingPane scope={scope} label="File contents" ordered>
-			<article style={{ fontSize: zoom + "%" }} className={markdown && !source ? "prose" : "source"}>
-				<DocumentText text={content.text} markdown={markdown && !source} />
+			<article style={{ fontSize: zoom + "%" }} className="source">
+				<LiteralText text={content.text} />
 			</article>
 		</ReadingPane> : <div className="media-preview" role="region" aria-label="File contents" tabIndex={-1}>
 			<button aria-label={"View " + name + " full screen"} onClick={open} ref={node => {
@@ -313,7 +287,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 		target: file && record ? { ...file, path: record.path } : target, version: pinned, tools });
 	const slot = useContext(Companion);
 	// Don't mount a new top-layer sheet over the full-screen viewer on fold.
-	const companion = !html && alongside && (slot?.split || slot?.reveal || preview.image && file && !file.pinned);
+	const companion = !html && alongside && (slot?.split || slot?.reveal || (preview.image || preview.markdown) && file && !file.pinned);
 	const previousPane = useRef<HTMLDivElement | null>(null);
 	const pane = preview.viewer ? previousPane.current : companion ? slot?.pane : null;
 	useLayoutEffect(() => { previousPane.current = pane ?? null; }, [pane]);
@@ -324,15 +298,49 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 		if (!pane || !slot) return;
 		const previous = document.activeElement;
 		slot.show(() => () => latest.current(), preview.image);
+		// The cover hides Chat until the pane is removed. Transfer focus
+		// after Shell has made the destination visible in either direction.
+		if (preview.markdown && previous?.matches("button[data-destination]")) {
+			queueMicrotask(() => pane.querySelector<HTMLElement>(".markdown-heading h2")?.focus({ preventScroll: true }));
+		}
 		return () => {
 			slot.show(undefined);
-			if (pane.contains(document.activeElement) && previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+			if (!pane.contains(document.activeElement) || !(previous instanceof HTMLElement)) return;
+			if (preview.markdown) queueMicrotask(() => previous.focus({ preventScroll: true }));
+			else previous.focus({ preventScroll: true });
 		};
-	}, [pane, preview.image]);
+	}, [pane, preview.image, preview.markdown]);
 	const [info, showInfo] = useState(false);
 	if (html && file) return <HtmlPreview api={api} file={file} record={record} error={history.error}
 		refresh={() => reload(n => n + 1)} select={select} />;
 	const name = "file" in target ? target.name : record?.path ?? target.path;
+	const warnings = <>
+		{!api && <p role="status">Offline · Reconnect to the original host to check this file.</p>}
+		{history.error && <><p role="alert">{errorLabel(history.error)}</p><button disabled={!api} onClick={history.refresh}>Retry</button></>}
+		{api && file && !record && !history.error && <p role="status">Checking saved versions…</p>}
+		{file && record && !pinned && <p role="alert">{file.version ? "Version " + file.version : "This revision"} is unavailable.
+			No other version was substituted.</p>}
+		{!preview.image && pinned && rows[0] !== pinned && <small>A newer saved version is available. Still showing v{pinned.version}.</small>}
+	</>;
+	if (preview.markdown) {
+		const available = ready && (!client || !!api);
+		const versionLabel = (row: Version) => "v" + row.version + (rows[0] === row ? " · Latest" : "");
+		const status = file?.pinned ? (pinned ? versionLabel(pinned) : "v" + file.version) + " · Delivered · Pinned" :
+			pinned ? versionLabel(pinned) : file?.version ? "v" + file.version + " · Unavailable" : undefined;
+		const bytes = "file" in target ? target.bytes : pinned?.size;
+		return <MarkdownReader name={name} scope={preview.scope} pane={pane} inline={inline} single={!!pane && !slot?.split}
+			close={close} action={action} content={available ? preview.text : undefined} status={status}
+			versions={file && !file.pinned ? rows.map(row => ({
+				label: versionLabel(row), size: sizeLabel(row.size), selected: pinned === row, choose: api ? () => choose(row) : undefined,
+			})) : undefined}
+			details={<>
+				<bdi>{file && (file.project || "General Chat") + " / " + file.sessionId + " / "}{name}</bdi>
+				<small>{file ? status : "On this device"}{bytes !== undefined && " · " + sizeLabel(bytes)}</small>
+			</>}>
+			{warnings}
+			{available && preview.body}
+		</MarkdownReader>;
+	}
 	const title = preview.image ? name.split("/").pop() || name : name;
 	const subtitle = preview.image && file?.version ? (file.pinned ? "Delivered version " : "Version ") + file.version : file ? (file.pinned ? "Delivered version" : "Saved") +
 		(file.version ? " · v" + file.version : "") + (pinned ? " · " + sizeLabel(pinned.size) : "") : "On this device";
@@ -370,12 +378,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 						v{row.version}{index === 0 ? " · Latest saved" : ""} · {sizeLabel(row.size)}</option>)}
 				</select>
 			</label>}
-		{!api && <p role="status">Offline · Reconnect to the original host to check this file.</p>}
-		{history.error && <><p role="alert">{errorLabel(history.error)}</p><button disabled={!api} onClick={history.refresh}>Retry</button></>}
-		{api && file && !record && !history.error && <p role="status">Checking saved versions…</p>}
-		{file && record && !pinned && <p role="alert">{file.version ? "Version " + file.version : "This revision"} is unavailable.
-			No other version was substituted.</p>}
-		{!preview.image && pinned && rows[0] !== pinned && <small>A newer saved version is available. Still showing v{pinned.version}.</small>}
+		{warnings}
 		{ready && (!client || api) && preview.body}
 	</div>;
 	const reader = <div className="beside-reader">
@@ -409,18 +412,26 @@ function QueueReader({ client, target, queue, select }: {
 		queue?.refresh();
 	} });
 	if (!mounted) return null;
+	const warning = offline ? <p role="status">Offline. Reconnect to the original host to check this file.</p> :
+		stale ? <p role="alert">{changed}</p> :
+		large ? <p role="alert">Too large for the 16 MiB preview limit. Inspect the saved file on Desktop.</p> :
+		!ready ? <><p role="status">Connection changed. Check this saved revision again.</p>
+			<button onClick={() => select({ ...target, generation: client.scope.generation })}>Recheck preview</button></> :
+		null;
+	if (preview.markdown) return <MarkdownReader name={d.name} scope={preview.scope} close={() => select(undefined)}
+		returnAnchor={d.attachmentId} content={ready ? preview.text : undefined}
+		details={<><bdi>{d.name}</bdi><small>Item revision {d.revision} · {sizeLabel(d.bytes)}</small>
+			<small>Saved on host · {d.mimeType || "Unknown type"}</small>
+			<bdi>{d.projectId} / {d.itemId} / {d.attachmentId}</bdi></>}>
+		{warning ?? preview.body}
+	</MarkdownReader>;
 	return <Sheet title={d.name} subtitle={"Item revision " + d.revision + " · " + sizeLabel(d.bytes)}
 		returnAnchor={d.attachmentId} close={() => select(undefined)}
 		tools={ready && <>{preview.expand}<button className="ghost" aria-label={preview.image ? "File information" : "Reading controls"}
 			aria-expanded={tools} onClick={() => showTools(!tools)}><MoreHorizontalIcon /></button></>}>
 		<div className="reader queue-reader">
 			{ready && tools && <small>Saved on host · {d.mimeType || "Unknown type"}</small>}
-			{offline ? <p role="status">Offline. Reconnect to the original host to check this file.</p> :
-				stale ? <p role="alert">{changed}</p> :
-				large ? <p role="alert">Too large for the 16 MiB preview limit. Inspect the saved file on Desktop.</p> :
-				!ready ? <><p role="status">Connection changed. Check this saved revision again.</p>
-					<button onClick={() => select({ ...target, generation: client.scope.generation })}>Recheck preview</button></> :
-				<>{preview.body}{preview.viewer}</>}
+			{warning ?? <>{preview.body}{preview.viewer}</>}
 		</div>
 	</Sheet>;
 }
