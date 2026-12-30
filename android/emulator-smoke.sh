@@ -66,7 +66,9 @@ if [[ $suite == policy ]]; then
 fi
 if [[ $suite == all || $suite == pairing ]]; then
   phase install 120 bash smoke.sh
-  phase pairing 240 python3 pairing-smoke.py
+  # The cold restart, IME, reconnect and host recovery journey can take
+  # nearly four minutes on CI. Stream milestones even if the AVD times out.
+  phase pairing 300 python3 -u pairing-smoke.py
   phase secondary 240 python3 -u pairing-smoke.py --live
 else
   # The candidate and fixture tests install their own APKs on a fresh AVD.
