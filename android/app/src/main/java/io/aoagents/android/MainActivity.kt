@@ -5,8 +5,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
@@ -14,6 +16,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -25,6 +28,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.WindowCompat
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -76,7 +80,37 @@ class MainActivity : Activity() {
         browser?.evaluateJavascript("window.dispatchEvent(new Event('$name'))", null)
     }
 
+    private var firstFrame = false
+    private var ready = false
     private var coldLaunch = false
+    private val display by lazy { getSharedPreferences(DISPLAY, MODE_PRIVATE) }
+    private val displayChanged = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        if (key == "light" && prefs.contains(key)) applyAppearance()
+    }
+    private var appearance = Appearance()
+    private val background get() = getColor(if (appearance.light) R.color.surface_light else R.color.surface_dark)
+
+    @Suppress("DEPRECATION") // API 28–34 still draw opaque system bar backgrounds.
+    private fun applyAppearance() {
+        val hint = Appearance(display.getBoolean("light", false), display.getBoolean("compact", true))
+        if (browser != null && hint == appearance) return
+        appearance = hint
+        window.setBackgroundDrawable(ColorDrawable(background))
+        root.setBackgroundColor(background)
+        browser?.setBackgroundColor(background)
+        if (Build.VERSION.SDK_INT < 35) {
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+        }
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        WindowCompat.getInsetsController(window, root).apply {
+            isAppearanceLightStatusBars = appearance.light
+            isAppearanceLightNavigationBars = appearance.light
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            splashScreen.setSplashScreenTheme(if (appearance.light) R.style.LightLaunch else R.style.AppTheme)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,11 +118,37 @@ class MainActivity : Activity() {
         root = FrameLayout(this)
         geometry = WindowGeometry(this, root)
         setContentView(root)
+        // Hand off from Android's splash to the painted local shell. Neither
+        // a host reply nor the draft channel participates in this barrier.
+        root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!firstFrame) return false
+                root.viewTreeObserver.removeOnPreDrawListener(this)
+                return true
+            }
+        })
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
         }
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(connectivity)
-        launch()
+        display.registerOnSharedPreferenceChangeListener(displayChanged)
+        if (display.contains("light")) {
+            applyAppearance()
+            launch()
+        } else {
+            // Upgrade from a build with only encrypted checkpoints. Let the
+            // normal local registry read seed the hint before the first draw.
+            val context = applicationContext
+            worker.draft {
+                runCatching { registry(context) }
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        applyAppearance()
+                        launch()
+                    }
+                }
+            }
+        }
     }
 
     @SuppressLint("GestureBackNavigation") // API 28–32 only. API 33+ uses the dispatcher above.
@@ -201,11 +261,12 @@ class MainActivity : Activity() {
                             browser?.evaluateJavascript("window.dispatchEvent(new Event('ao-storage-error'))", null)
                         }
                     } else if (!work.cancelled && channel === data) {
-                        if (registry(context).selected()?.status == Status.REVOKED) {
+                        if (result != STORAGE_ERROR && registry(context).selected()?.status == Status.REVOKED) {
                             save?.cancel()
                             files?.retain(null)
                         }
                         if (foreground && result != STORAGE_ERROR) channel?.bind(registry(context).selected())
+                        if (command.op == "hosts" && result != STORAGE_ERROR) coldLaunch = false
                         reply(result)
                     }
                 }
@@ -226,9 +287,20 @@ class MainActivity : Activity() {
     private companion object {
         val worker = RegistryWorker()
         var hosts: HostRegistry? = null
+        const val DISPLAY = "launch-display"
 
+        // Persist on the registry worker. apply() can leave an old colour
+        // on disk when Android stops the process just after a settings tap.
+        @SuppressLint("ApplySharedPref")
         @Synchronized fun registry(context: Context) =
-            hosts ?: HostRegistry(SecureStore(context)).also { hosts = it }
+            hosts ?: HostRegistry(SecureStore(context)) { hint ->
+                // A missing hint must never invalidate a committed registry write.
+                runCatching {
+                    val display = context.getSharedPreferences(DISPLAY, MODE_PRIVATE)
+                    if (hint == null) display.edit().clear().commit()
+                    else display.edit().putBoolean("light", hint.light).putBoolean("compact", hint.compact).commit()
+                }
+            }.also { hosts = it }
     }
 
     private fun downloadResult(status: String, name: String) {
@@ -260,7 +332,7 @@ class MainActivity : Activity() {
             // React applies Android font scale to rem units and pane thresholds together.
             view.settings.textZoom = 100
             geometry.attach(view)
-            view.setBackgroundColor(Color.rgb(21, 22, 24))
+            view.setBackgroundColor(background)
             view.settings.apply {
                 setSupportZoom(false)
                 builtInZoomControls = false
@@ -286,7 +358,7 @@ class MainActivity : Activity() {
                 startActivityForResult(intent, PICK_DOCUMENTS)
             }
             picker = documents
-            view.webViewClient = LocalClient(previews)
+            view.webViewClient = LocalClient(previews, appearance)
             WebViewCompat.addWebMessageListener(view, "aoDocuments", setOf(ORIGIN)) { sender, message, origin, main, proxy ->
                 if (sender === browser && foreground && main && origin.toString() == ORIGIN &&
                     message.type == WebMessageCompat.TYPE_STRING) {
@@ -364,9 +436,12 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            val channel = Bootstrap({ root.post(it) }, { root.removeCallbacks(timeout) }, ::dispatch,
+            ready = false
+            val channel = Bootstrap({ root.post(it) }, {
+                ready = true
+                if (firstFrame) root.removeCallbacks(timeout)
+            }, ::dispatch,
                 retained?.view.orEmpty(), coldLaunch) { operations.generation }
-            coldLaunch = false
             bridge = channel
             WebViewCompat.addWebMessageListener(view, PORT, setOf(ORIGIN)) { sender, message, origin, main, proxy ->
                 if (sender === browser && message.type == WebMessageCompat.TYPE_STRING) {
@@ -383,8 +458,19 @@ class MainActivity : Activity() {
         }
     }
 
-    private inner class LocalClient(private val previews: Previews) : WebViewClient() {
-        override fun onPageFinished(view: WebView, url: String) = geometry.publish()
+    private inner class LocalClient(private val previews: Previews, private val initial: Appearance) : WebViewClient() {
+        override fun onPageFinished(view: WebView, url: String) {
+            geometry.publish()
+            view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    if (view === browser) {
+                        firstFrame = true
+                        if (ready) root.removeCallbacks(timeout)
+                        root.invalidate()
+                    }
+                }
+            })
+        }
 
         // Only launch() initiates navigation. Reject even same-origin links and redirects.
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
@@ -402,7 +488,11 @@ class MainActivity : Activity() {
                 else -> return blocked()
             }
             return try {
-                WebResourceResponse(mime, "UTF-8", 200, "OK", headers, assets.open(path))
+                val stream = assets.open(path)
+                val content = if (path == "index.html") {
+                    stream.bufferedReader().use { initial.entry(it.readText()) }.byteInputStream()
+                } else stream
+                WebResourceResponse(mime, "UTF-8", 200, "OK", headers, content)
             } catch (_: IOException) {
                 blocked()
             }
@@ -444,6 +534,7 @@ class MainActivity : Activity() {
     }
 
     private fun showError() {
+        firstFrame = true
         dispose()
         root.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -451,6 +542,7 @@ class MainActivity : Activity() {
             setPadding(48, 48, 48, 48)
             addView(TextView(context).apply {
                 setText(R.string.boot_error)
+                setTextColor(if (appearance.light) Color.BLACK else Color.WHITE)
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
             })
             addView(Button(context).apply {
@@ -461,6 +553,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        display.unregisterOnSharedPreferenceChangeListener(displayChanged)
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(connectivity)
         dispose()
         super.onDestroy()

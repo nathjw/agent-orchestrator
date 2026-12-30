@@ -456,6 +456,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	return <Connections.Provider value={{ snapshot, scopes, client: feed.client, writable: feed.writable }}>
 		{/* Keep the picker usable without binding a writable workspace to an unreadable pairing. */}
 		<Workspace guard={guard} handle={draftsUnavailable || selected?.status === "REVOKED" ? "" : active}
+			preserveAppearance={draftsUnavailable && selected?.status !== "REVOKED"}
 			port={port} initial={snapshot.workspace} onOpenError={() => unavailable(true)}>
 			<DownloadProvider key={selected?.status === "REVOKED" ? "" : active} client={feed.client}>
 			{starting ? <Startup stage={feed.client ? "Loading projects…" : "Checking host…"} /> :

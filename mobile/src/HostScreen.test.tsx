@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { full, phone, unreadable } from "./test/setup";
+import { App } from "./App";
 import { HostScreen } from "./HostScreen";
 import type { NativePort } from "./bridge";
 import { HostScopes, parseResult, type Host, type Snapshot } from "./hosts";
@@ -25,6 +26,46 @@ function setup(initial: Snapshot = empty, view?: string) {
 function fill(name: string, value: string) {
 	fireEvent.change(screen.getByLabelText(name), { target: { value } });
 }
+
+const light = { theme: "light", density: "normal" };
+const workspace = JSON.stringify({ v: 1, handle: lab.handle, entries: [
+	[JSON.stringify(["", null, null, null, null, "theme"]), "light"],
+	[JSON.stringify(["", null, null, null, null, "compact"]), false],
+] });
+
+it("keeps the native entry colours through a held bootstrap, failure, retry and reconnect", async () => {
+	const root = document.documentElement;
+	Object.assign(root.dataset, light);
+	let request: { op: string; id: string };
+	const port: NativePort = { onmessage: null, postMessage(raw) { request = JSON.parse(raw); } };
+	const reply = async (op: string, result: unknown) => act(async () => {
+		expect(request.op).toBe(op);
+		port.onmessage!(new MessageEvent("message", { data: JSON.stringify({ v: 1, id: request.id, result, coldLaunch: true }) }));
+	});
+	window.aoData = { onmessage: null, postMessage() {} };
+	const app = render(<App port={port} />);
+	try {
+		expect(screen.getByRole("status")).toHaveTextContent("Starting");
+		expect(root.querySelectorAll(".startup .chat-lattice-dot")).toHaveLength(16);
+		expect(root.dataset).toMatchObject(light);
+		await reply("bootstrap", "unavailable");
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t start AO");
+		expect(root.dataset).toMatchObject(light);
+		fireEvent.click(screen.getByText("Try again"));
+		await reply("bootstrap", "started");
+		await reply("ready", "ready");
+		expect(root.dataset).toMatchObject(light);
+		await reply("hosts", { ...one, workspace, error: "" });
+		expect(screen.getByRole("status")).toHaveTextContent("Checking host");
+		expect(root.dataset).toMatchObject(light);
+		await reply("reconnect", { ...one, workspace, hosts: [{ ...lab, status: "OFFLINE" }], error: "OFFLINE" });
+		expect(screen.getByText("Reconnect")).toBeVisible();
+		expect(root.dataset).toMatchObject(light);
+	} finally {
+		app.unmount();
+		delete window.aoData;
+	}
+});
 
 it("shows the destination, requires fresh HTTP consent and leaves all code entry to Android", async () => {
 	const { latest, reply, sent } = setup();
@@ -130,10 +171,11 @@ it.each(["Settings for Lab", "Pair another host"])("locks %s only until a delaye
 });
 
 it("can switch away from unreadable phone drafts without checkpointing over them", async () => {
-	const two = { hosts: [lab, other], active: lab.handle };
+	const two = { hosts: [lab, other], active: lab.handle, workspace };
 	unreadable.add(lab.handle);
 	const { sent, reply, latest } = setup(two);
 	await reply(two);
+	expect(document.documentElement.dataset).toMatchObject(light);
 	expect(screen.getByText(/Couldn’t open phone drafts/)).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 	expect(screen.getByText(/Couldn’t open phone drafts/)).toBeVisible();
@@ -143,6 +185,7 @@ it("can switch away from unreadable phone drafts without checkpointing over them
 	expect(screen.queryByText(/Couldn’t open phone drafts/)).toBeNull();
 	expect(screen.getByRole("button", { name: /Home Selected/ })).toBeVisible();
 	expect(phone.has(other.handle)).toBe(true);
+	expect(document.documentElement.dataset).toMatchObject({ theme: "dark", density: "compact" });
 	expect(sent.some(c => c.handle === lab.handle && ["checkpoint", "commitCheckpoint"].includes(c.op))).toBe(false);
 });
 

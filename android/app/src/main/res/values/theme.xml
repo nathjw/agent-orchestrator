@@ -8,8 +8,13 @@
     <string name="report_expand">Expand report</string>
     <string name="report_split">Show beside task</string>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#151618</item>
+        <item name="android:windowBackground">@color/surface_dark</item>
         <item name="android:colorAccent">#99C1FF</item>
+    </style>
+    <style name="LightLaunch" parent="AppTheme">
+        <item name="android:windowBackground">@color/surface_light</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
     <string name="boot_error">Couldn’t start Agent Orchestrator. Update Android System WebView and try again.</string>
     <string name="retry">Try again</string>

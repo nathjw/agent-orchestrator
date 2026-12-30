@@ -1,3 +1,5 @@
 <resources>
     <color name="launcher_background">#212039</color>
+    <color name="surface_dark">#18191B</color>
+    <color name="surface_light">#FAFAFA</color>
 </resources>

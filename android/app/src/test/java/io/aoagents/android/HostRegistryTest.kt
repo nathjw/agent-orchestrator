@@ -238,6 +238,39 @@ class HostRegistryTest {
         assertEquals(0, redirected)
     }
 
+    @Test fun launchHintFollowsOnlyTheCommittedActivePairing() {
+        val first = run(pair)["active"] as String
+        val workspace = json.toJson(mapOf("v" to 1, "handle" to first, "entries" to listOf(
+            listOf("""["",null,null,null,null,"theme"]""", "light"),
+            listOf("""["",null,null,null,null,"compact"]""", false),
+        )))
+        run(Command("checkpoint", first, workspace = workspace))
+        val hints = mutableListOf<Appearance?>()
+        registry = HostRegistry(store) { hints.add(it) }
+        val saved = Appearance(light = true, compact = false)
+        assertEquals(saved, hints.single())
+        failWrite = true
+        run(Command("checkpoint", first, workspace = ""), "STORAGE")
+        failWrite = false
+        assertEquals(listOf(saved, null, saved), hints)
+
+        identity = "h_other"
+        val alias = address.replace("127.0.0.1", "localhost")
+        val second = run(Command("pair", label = "Other", address = alias, trusted = true))["active"] as String
+        assertEquals(Appearance(), hints.last())
+        run(Command("checkpoint", second, workspace = workspace))
+        assertEquals(Appearance(), hints.last())
+        identity = "h_fixture"
+        run(Command("select", first))
+        assertEquals(saved, hints.last())
+        run(Command("forget", first))
+        assertEquals(Appearance(), hints.last())
+        run(Command("commitCheckpoint", second, workspace = workspace.replace(first, second)))
+        assertEquals(saved, hints.last())
+        registry.revoke(registry.selected()!!)
+        assertEquals(Appearance(), hints.last())
+    }
+
     @Test fun anotherHostHasAnIndependentHandleAndSelection() {
         val first = run(pair)["active"] as String
         identity = "h_other"

@@ -373,7 +373,7 @@ export function useCommitView<T>(scope: Scope, name: string) {
 export function useAppearance() {
 	const [theme, setTheme] = useView<"dark" | "light">(device, "theme", "dark");
 	const [compact, setCompact] = useView(device, "compact", true);
-	return { theme, setTheme, compact, setCompact };
+	return { theme: theme === "light" ? "light" : "dark", setTheme, compact: compact !== false, setCompact };
 }
 
 export type LeaveGuard = (leave: () => void) => void;
@@ -437,29 +437,46 @@ function Recovery() {
 	</Sheet>;
 }
 
+function applyAppearance(theme: unknown, compact: unknown) {
+	const root = document.documentElement;
+	root.dataset.theme = theme === "light" ? "light" : "dark";
+	root.dataset.density = compact === false ? "normal" : "compact";
+}
+
+// A switch can leave the new pairing waiting for its draft channel. Use
+// only the appearance entries in the selected pairing's local snapshot.
+function openingAppearance(handle: string, initial?: string) {
+	let entries: Map<string, unknown> | undefined;
+	if (handle && initial) {
+		try {
+			const parsed = JSON.parse(initial);
+			if (parsed.v === 1 && parsed.handle === handle) entries = new Map(parsed.entries);
+		} catch { /* The draft channel owns workspace recovery. */ }
+	}
+	applyAppearance(entries?.get(key(device, "theme")), entries?.get(key(device, "compact")));
+}
+
 function AppearanceProvider({ children }: { children: ReactNode }) {
 	const { theme, compact } = useAppearance();
-	useLayoutEffect(() => {
-		const root = document.documentElement;
-		root.dataset.theme = theme;
-		root.dataset.density = compact ? "compact" : "normal";
-	}, [theme, compact]);
+	useLayoutEffect(() => applyAppearance(theme, compact), [theme, compact]);
 	return <>{children}<Recovery /></>;
 }
 
 interface Props {
 	handle: string; initial?: string; port: NativePort; children: ReactNode; guard?: RefObject<LeaveGuard | null>;
 	onOpenError?: () => void;
+	preserveAppearance?: boolean;
 }
 export function Workspace(props: Props) {
 	return <BoundWorkspace key={props.handle} {...props} />;
 }
 
-function BoundWorkspace({ handle, port, children, guard, initial, onOpenError }: Props) {
+function BoundWorkspace({ handle, port, children, guard, initial, onOpenError, preserveAppearance }: Props) {
 	const [store, set] = useState<ViewStore>();
 	const [failed, fail] = useState(false);
 	const [attempt, retry] = useState(0);
 	useLayoutEffect(() => {
+		if (!preserveAppearance) openingAppearance(handle, initial);
 		let active: ViewStore | undefined;
 		function ready(session: DraftSession) {
 			active = new ViewStore(handle, session, port);
@@ -479,7 +496,9 @@ function BoundWorkspace({ handle, port, children, guard, initial, onOpenError }:
 		<p role="alert">Couldn’t open phone drafts. Saved copies have been kept.</p>
 		<button onClick={() => { fail(false); retry(attempt + 1); }}>Retry</button>
 	</main>;
-	return <Context.Provider value={store}><AppearanceProvider>{children}</AppearanceProvider></Context.Provider>;
+	return <Context.Provider value={store}>
+		{preserveAppearance ? children : <AppearanceProvider>{children}</AppearanceProvider>}
+	</Context.Provider>;
 }
 
 interface Draft {

@@ -72,7 +72,7 @@ internal class RegistryWorker : AutoCloseable {
 }
 
 // Never key a cache or operation by a project ID or mutable origin alone.
-internal class HostRegistry(private val store: HostStore) {
+internal class HostRegistry(private val store: HostStore, private val publish: (Appearance?) -> Unit = {}) {
     @Volatile private var state = store.read()
 
     private val drafts = DraftChannel()
@@ -84,7 +84,15 @@ internal class HostRegistry(private val store: HostStore) {
         }
     }
 
-    fun selected() = state.let { snapshot -> snapshot.hosts.find { it.handle == snapshot.active } }
+    private fun RegistryState.selected() = hosts.find { it.handle == active }
+    fun selected() = state.selected()
+
+    private fun RegistryState.appearance(): Appearance {
+        val host = selected() ?: return Appearance()
+        return if (host.status == Status.REVOKED) Appearance() else Appearance.from(host.handle, host.workspace)
+    }
+
+    private var hint = state.appearance().also(publish)
 
     fun revoke(host: Host) = failed(host, Status.REVOKED)
 
@@ -97,10 +105,20 @@ internal class HostRegistry(private val store: HostStore) {
     }
 
     private fun persist(next: RegistryState, previous: RegistryState = state) {
+        val changed = previous.active != next.active || previous.selected()?.workspace !== next.selected()?.workspace
+        val appearance = if (changed) next.appearance() else hint
+        // A process stop between the two writes must leave either a matching
+        // hint or a cache miss. A miss is rebuilt from the encrypted registry.
+        if (appearance != hint) publish(null)
         try {
             store.write(next)
         } catch (_: Exception) {
+            if (appearance != hint) publish(hint)
             fail(Status.STORAGE)
+        }
+        if (appearance != hint) {
+            hint = appearance
+            publish(hint)
         }
         if (previous.active != next.active || next.hosts.none { it.handle == next.active && it.token.isNotEmpty() })
             drafts.reset()
