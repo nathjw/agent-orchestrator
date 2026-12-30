@@ -38,7 +38,13 @@ export function MarkdownReader({ ref, scope, name, content, close, details, stat
 	const [source, showSource] = useView(scope, "source", false);
 	const canExpand = !!(pane || inline);
 	const [expanded, expand] = useState(false);
-	const [menu, show] = useState<Menu>();
+	const [selectedMenu, show] = useState<Menu>();
+	// A fold can replace a pane with a modal while a menu is open. Child
+	// layout effects run first, so mount the menu after the reader's showModal.
+	const modal = expanded || !canExpand;
+	const [sheetReady, setSheetReady] = useState(modal);
+	useLayoutEffect(() => setSheetReady(modal), [modal]);
+	const menu = modal && !sheetReady ? undefined : selectedMenu;
 	const bar = useRef<HTMLDivElement>(null);
 	const toggle = useRef<HTMLButtonElement>(null);
 	const title = name.split("/").pop() || name;
@@ -63,7 +69,7 @@ export function MarkdownReader({ ref, scope, name, content, close, details, stat
 			{canExpand && <button ref={toggle} className="ghost" aria-label={expanded ? "Return to pane" : "Expand document"}
 				onClick={() => expand(!expanded)}>{expanded ? <Minimize2 /> : <WorkspaceIcon name="expand" />}</button>}
 			<button className="ghost" aria-label="File actions" aria-haspopup="dialog" aria-expanded={!!menu}
-				onClick={actions}><MoreHorizontalIcon /></button>
+				data-restore-focus={selectedMenu ? "" : undefined} onClick={actions}><MoreHorizontalIcon /></button>
 			<button className="ghost" aria-label={"Close " + title} onClick={close}><XIcon /></button>
 		</div>
 		<div className={"reader" + (returnAnchor ? " queue-reader" : "")}>

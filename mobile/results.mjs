@@ -160,6 +160,19 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await unfold();
 		await button(/coverage.md · v2/).first().tap();
 		await page.getByText(/Cedar Ridge,42 MB/).waitFor();
+		// A pinned delivery moves from the companion to a modal on fold.
+		// Open attributes alone cannot detect a hidden menu behind the reader.
+		await button("File actions").tap();
+		await page.setViewportSize({ width: 351, height: 758 });
+		await settle(page);
+		await capture("folded-markdown-actions");
+		await reach(button("Copy"), button("View source"), button(/^File details.*v2.*Pinned/));
+		await back();
+		assert.equal(await page.locator("dialog.files[open]").count(), 0);
+		await reach(button("File actions"), button("Close coverage.md"));
+		assert.ok(await button("File actions").evaluate(el => document.activeElement === el));
+		await page.getByText(/Still showing v2/).waitFor();
+		await unfold();
 		await button("Expand document").tap();
 		await button("File actions").tap();
 		await button(/^File details.*v2.*Pinned/).tap();
