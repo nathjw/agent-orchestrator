@@ -37,8 +37,8 @@ def has_text(node, value):
     return value.lower() in (node["text"] + node["content-desc"]).lower()
 
 
-def find(description, predicate, *, index=0, visible=(), **expected):
-    for _ in range(6):
+def find(description, predicate, *, index=0, visible=(), attempts=6, **expected):
+    for _ in range(attempts):
         xml = adb("exec-out", "uiautomator", "dump", "/dev/tty")
         if "</hierarchy>" not in xml:
             continue
@@ -52,7 +52,8 @@ def find(description, predicate, *, index=0, visible=(), **expected):
         if len(matches) > index and all(matches[index].get(k) == v for k, v in expected.items()):
             return matches[index]
     # Fixed accessibility markers only. Never print the tree or form values.
-    for marker in ("Pair a host", "Paired hosts", "Discard changes?", "Host settings", "Starting…",
+    for marker in ("Pair a host", "No host paired.", "Couldn’t start", "Try again", "com.android.systemui",
+                   "Paired hosts", "Discard changes?", "Host settings", "Starting…",
                    "Needs you · 0?", "Needs you · 0+", "Needs you · 0", "Needs you · 1", "Last known", "Workflow decision", "Activity ·",
                    "Lab 0", "Manage hosts", "Offline", "Verified", "Refresh Inbox", "Tasks", "Queue"):
         if marker in xml:
@@ -60,8 +61,8 @@ def find(description, predicate, *, index=0, visible=(), **expected):
     raise RuntimeError("Missing " + " with ".join((description, *visible)))
 
 
-def text(value, *, visible=()):
-    return find(value, lambda node: has_text(node, value), visible=visible)
+def text(value, *, visible=(), attempts=6):
+    return find(value, lambda node: has_text(node, value), visible=visible, attempts=attempts)
 
 
 def control(label, *, visible=()):
@@ -1167,8 +1168,9 @@ if upgrade:
     if package in adb("shell", "pm", "list", "packages", package):
         raise RuntimeError("Cold install requires an empty AVD")
     launch_candidate("old")
-    text("Pair a host")
-    text("No host paired.")
+    # am start -W can finish before the first WebView accessibility tree.
+    # Match smoke.sh's cold-start allowance and require both markers together.
+    text("Pair a host", visible=("No host paired.",), attempts=12)
     print("Cold release install rendered offline React pairing")
 if adaptive:
     adb("install", "-r", os.environ.get("AO_MEDIA_BASE_APK", "app/build/outputs/apk/fixture/app-fixture.apk") if media_only else "app/build/outputs/apk/fixture/app-fixture.apk")
