@@ -20,29 +20,43 @@ function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[]
 	const host = { handle, label: handle, address: "https://lab.invalid", status: "ONLINE" as const };
 	const data = { ...scope, synced: 1, projects: ["same", "other"].map(id => ({ id, name: id })) as Projects["projects"] };
 	const calls: string[] = [];
+	const feed = { snapshot: undefined as string | undefined, status: 200 };
 	const attention = { hasMore: false, status: 200, hold: false, release: () => {} };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const request = JSON.parse(raw);
 		const { op, args } = request;
-		if (op === "checkpoint") { saved = request.workspace; return; }
 		if (op === "cancel") return;
 		calls.push(op);
 		const body = op === "getInbox" ? args.view === "activity" ?
-			{ entries: activity.slice((args.page - 1) * 60, args.page * 60), hasMore: activity.length > args.page * 60 } :
+			{ activitySnapshot: feed.snapshot, entries: activity.slice((args.page - 1) * 60, args.page * 60), hasMore: activity.length > args.page * 60 } :
 			{ entries, hasMore: attention.hasMore } :
 			op === "getProjectWorkQueue" ? { queue: { projectId: "same", running: true, revision: 1 }, items: [], lanes: [], hasMore: false } :
 			op === "listSessions" ? { sessions } : { groups: [] };
-		const status = op === "getInbox" && args.view === "attention" ? attention.status : 200;
+		const status = op !== "getInbox" ? 200 : args.view === "attention" ? attention.status : feed.status;
 		const data = JSON.stringify({ ...request, status, body });
 		const send = () => port.onmessage?.(new MessageEvent("message", { data }));
 		if (op === "getInbox" && args.view === "attention" && attention.hold) attention.release = send;
 		else queueMicrotask(send);
 	} };
+	const writes = { hold: false, refused: false, release: () => {} };
+	const registry: NativePort = { onmessage: null, postMessage(raw) {
+		const { op, id, workspace } = JSON.parse(raw);
+		if (op === "checkpoint") saved = workspace;
+		if (op !== "commitCheckpoint") return;
+		const send = () => {
+			if (!writes.refused) saved = workspace;
+			registry.onmessage?.(new MessageEvent("message", {
+				data: JSON.stringify({ v: 1, id, result: { error: writes.refused ? "storage" : "" } }),
+			}));
+		};
+		if (writes.hold) writes.release = send;
+		else queueMicrotask(send);
+	} };
 	const client = new PairedClient(port, scope, vi.fn());
-	const view = (cold = true) => <Workspace handle={handle} initial={saved} port={port}>
+	const view = (cold = true) => <Workspace handle={handle} initial={saved} port={registry}>
 		<ProjectHome {...{ data, host, client, cold }} warning="" manage={vi.fn()} reconnect={vi.fn()} />
 	</Workspace>;
-	return { attention, calls, view, client, data, saved: () => saved };
+	return { attention, feed, writes, calls, view, client, data, saved: () => saved };
 }
 
 it("keeps colliding task and project IDs isolated by pairing and restores Activity on recreation", async () => {
@@ -318,7 +332,7 @@ it("keeps a failure seen as the item changes, while targeting its new revision a
 	menu(/^Inbox ·/);
 	fireEvent.click(await screen.findByRole("button", { name: /^Choose view/ }));
 	fireEvent.click(await screen.findByRole("button", { name: "Activity · 1 unread" }));
-	fireEvent.click(screen.getByText(notice.title));
+	await act(async () => fireEvent.click(screen.getByText(notice.title)));
 	app.unmount();
 	failure.revision++;
 	activity.push({ ...failure, ref: "new-notice", title: "Retry failed" });
@@ -327,7 +341,7 @@ it("keeps a failure seen as the item changes, while targeting its new revision a
 	fireEvent.click(button("Back"));
 	await waitFor(() => expect(document.querySelectorAll(".inbox-row")).toHaveLength(2));
 	expect(document.querySelectorAll(".unread")).toHaveLength(1);
-	expect(screen.getByText("Retry failed").closest("button")?.querySelector(".unread")).toBeTruthy();
+	expect(screen.getByText("Retry failed").closest(".inbox-row")?.querySelector(".unread")).toBeTruthy();
 	expect(destination(failure)).toMatchObject({ item: "item", revision: "2" });
 	one.client.close();
 	two.client.close();
@@ -345,12 +359,12 @@ it("keeps all three Activity pages seen through refresh", async () => {
 		await screen.findByText("Notice " + (total - 1));
 	}
 	const notices = screen.getAllByText(/^Notice /);
-	for (const n of notices.slice(0, 101)) fireEvent.click(n);
+	await act(async () => { for (const n of notices.slice(0, 101)) fireEvent.click(n); });
 	activity[0].title = "First refresh";
 	pull("Inbox");
 	await screen.findByText("First refresh");
 	expect(document.querySelectorAll(".unread")).toHaveLength(79);
-	for (const n of notices.slice(101)) fireEvent.click(n);
+	await act(async () => { for (const n of notices.slice(101)) fireEvent.click(n); });
 	activity[0].title = "Updated label";
 	pull("Inbox");
 	await screen.findByText("Updated label");
@@ -360,7 +374,8 @@ it("keeps all three Activity pages seen through refresh", async () => {
 	activity.pop();
 	activity.unshift({ ...notice, title: "Fresh failure" });
 	pull("Inbox");
-	fireEvent.click(await screen.findByText("Fresh failure"));
+	const fresh = await screen.findByText("Fresh failure");
+	await act(async () => fireEvent.click(fresh));
 	expect(button(/^Choose view/)).toHaveTextContent("Activity · 0 unread");
 	home.client.close();
 }, 20000);
@@ -391,7 +406,7 @@ it("makes old projects' read marks expendable while keeping the current window, 
 		app.rerender({ project });
 		const events = Array.from({ length: 180 }, () => ({ ...notice, project, ref: "ntf_" + crypto.randomUUID() }));
 		const marks = events.reduce<Record<string, string>>((seen, e) => markRead(seen, events, e), {});
-		act(() => app.result.current.marks[1](marks));
+		await act(async () => app.result.current.marks[1](() => marks, new AbortController().signal, () => true));
 		if (i === 8) active = marks;
 	}
 	expect(saved.length).toBeLessThan(workspaceLimit / 2);
@@ -520,7 +535,7 @@ it("keeps identical events, distinguishing owners, agents and exact PR numbers o
 	menu(/^Inbox/);
 	header(/^Choose view/);
 	fireEvent.click(await screen.findByRole("button", { name: "Activity · 8 unread" }));
-	const rows = Array.from(document.querySelectorAll(".inbox-row"));
+	const rows = Array.from(document.querySelectorAll(".inbox-open"));
 	expect(rows.map(row => row.querySelector("strong")?.textContent)).toEqual(activity.map(e => e.title));
 	expect(new Set(rows.map(row => row.getAttribute("data-anchor"))).size).toBe(activity.length);
 	for (const i of [0, 1, 2, 4, 5]) {
@@ -576,7 +591,7 @@ it("marks history only without navigation, persisting through refresh and recrea
 	fireEvent.click(await screen.findByRole("button", { name: "Activity · 1 unread" }));
 	const history = button(/History only.*Unread/);
 	expect(history).not.toHaveAttribute("data-destination");
-	fireEvent.click(history);
+	await act(async () => fireEvent.click(history));
 	expect(history).toHaveAccessibleName(/History only/);
 	expect(history.querySelector(".unread, svg:last-child")).toBeNull();
 	expect(button(/^Choose view/)).toHaveTextContent("Activity · 0 unread");
@@ -594,4 +609,193 @@ it("marks history only without navigation, persisting through refresh and recrea
 	expect(await screen.findByRole("button", { name: /History only.*Unread/ })).toBeVisible();
 	first.client.close();
 	next.client.close();
+});
+
+const point = (version: number) => "a".repeat(32) + ":" + version;
+const all = "Mark all as read";
+async function openFeed() {
+	menu(/^Inbox ·/);
+	await screen.findByText("Check design");
+	header(/^Choose view/);
+	fireEvent.click(await screen.findByRole("button", { name: /^Activity · \d/ }));
+}
+
+it("marks a single version in place and keeps later tied notices, sessions and checks unread during a bulk save", async () => {
+	const task = { ...gate, run: undefined, revision: undefined, evidence: undefined, updated: time };
+	const session: Entry = { ...task, title: "Inspect", kind: "idle", ref: "lead", activityVersion: 1 };
+	const ci: Entry = { ...task, title: "Test", kind: "ci_passing", ref: "pr", number: 1, activityVersion: 2 };
+	const history = { ...notice, activityVersion: 3 };
+	const events = [history, { ...history, title: "Second", ref: "second" }, session, ci];
+	const home = fixture("Home", [gate], "", events);
+	home.feed.snapshot = point(3);
+	render(home.view());
+	await openFeed();
+	const dot = button(/^Mark as read · Launch failed/);
+	expect(dot.previousElementSibling).toHaveAccessibleName(/History only.*Unread/);
+	await act(async () => fireEvent.click(dot));
+	expect(button(/^Choose view/)).toHaveTextContent("Activity · 1 unread");
+	expect(button(/^Mark as read · Second/)).toBeVisible();
+	expect(screen.getByText("Update marked as read.")).toHaveAttribute("aria-live", "polite");
+	history.activityVersion = 4;
+	home.feed.snapshot = point(4);
+	await act(async () => pull("Inbox"));
+	expect(button(/^Choose view/)).toHaveTextContent("Activity · 2 unread");
+	home.writes.hold = true;
+	await act(async () => fireEvent.click(button(all)));
+	expect(button(all)).toBeDisabled();
+	expect(document.querySelectorAll(".unread")).toHaveLength(2);
+	// Same wall time, including a notice sorting ahead of the snapshot.
+	session.activityVersion = 5;
+	ci.activityVersion = 6;
+	events.unshift({ ...history, title: "Arrival", ref: "a", activityVersion: 7 });
+	home.feed.snapshot = point(7);
+	await act(async () => pull("Inbox"));
+	expect(document.querySelectorAll(".unread")).toHaveLength(5);
+	await act(async () => home.writes.release());
+	expect(screen.getAllByRole("button", { name: /^Mark as read ·/ }).map(el => el.previousElementSibling?.querySelector("strong")?.textContent))
+		.toEqual(["Arrival", "Inspect", "Test"]);
+	expect(button(/^Choose view/)).toHaveTextContent("Activity · 3 unread");
+	header(/^Choose view/);
+	fireEvent.click(button("Needs you · 1"));
+	expect(button(/Workflow decision/)).toHaveAttribute("data-destination", JSON.stringify(destination(gate)));
+	expect(screen.queryByRole("button", { name: all })).toBeNull();
+	home.client.close();
+});
+
+it("persists one project boundary beyond 180 rows, across re-entry and restart without crossing pairings or General Chat", async () => {
+	const events = Array.from({ length: 201 }, (_, i) =>
+		({ ...notice, title: "Event " + i, ref: String(i), activityVersion: i }));
+	const home = fixture("Home", [gate], "", events);
+	home.feed.snapshot = point(200);
+	const app = render(home.view());
+	await openFeed();
+	const start = home.calls.length;
+	await act(async () => fireEvent.click(button(all)));
+	expect(home.calls.slice(start)).toEqual([]);
+	expect(home.saved()).toContain(point(200));
+	expect(home.saved()).not.toContain("notice:");
+	expect(button(/^Choose view/)).toHaveTextContent("Activity · 0 unread");
+	expect(screen.queryByRole("button", { name: all })).toBeNull();
+	for (const i of [119, 179, 200]) {
+		fireEvent.click(screen.getByText(/Load more activity/));
+		await screen.findByText("Event " + i);
+		expect(document.querySelector(".unread")).toBeNull();
+	}
+	menu("Tasks");
+	await openFeed();
+	expect(button(/^Choose view/)).toHaveTextContent("Activity · 0 unread");
+	app.unmount();
+	home.client.close();
+	const saved = home.saved();
+	const next = fixture("Home", [gate], saved, events);
+	next.feed.snapshot = point(200);
+	const restarted = render(next.view(false));
+	await screen.findByText("Event 0");
+	expect(button(/^Choose view/)).toHaveTextContent("Activity · 0 unread");
+	for (const id of ["", "other"]) {
+		for (const event of events) event.project = id;
+		if (id === "") menu("General Chat");
+		else {
+			menu("Projects & hosts");
+			fireEvent.click(button("other"));
+		}
+		menu(/^Inbox ·/);
+		await screen.findByText("All caught up");
+		header(/^Choose view/);
+		fireEvent.click(await screen.findByRole("button", { name: "Activity · 60+ unread" }));
+		expect(button(all)).toBeVisible();
+	}
+	restarted.unmount();
+	next.client.close();
+	for (const event of events) event.project = "same";
+	const office = fixture("Office", [gate], saved, events);
+	office.feed.snapshot = point(200);
+	render(office.view());
+	await openFeed();
+	expect(button(/^Choose view/)).toHaveTextContent("Activity · 60+ unread");
+	office.client.close();
+}, 20000);
+
+it("keeps marks unconfirmed through stale reads and refused checkpoints, then retries", async () => {
+	const home = fixture("Home", [gate], "", [{ ...notice, activityVersion: 1 }]);
+	home.feed.snapshot = point(1);
+	render(home.view());
+	await openFeed();
+	home.feed.status = 503;
+	await act(async () => pull("Inbox"));
+	fireEvent.click(button(all));
+	expect(screen.getByText(/Couldn’t verify Activity/)).toBeVisible();
+	expect(button(/^Mark as read/)).toBeVisible();
+	home.feed.status = 200;
+	await act(async () => pull("Inbox"));
+	home.writes.refused = true;
+	for (const label of [all, /^Mark as read/]) {
+		await act(async () => fireEvent.click(button(label)));
+		expect(screen.getByText(/Couldn’t save read status/)).toBeVisible();
+		expect(button(/^Choose view/)).toHaveTextContent("Activity · 1 unread");
+		expect(home.saved()).not.toContain("through");
+	}
+	home.writes.refused = false;
+	home.writes.hold = true;
+	await act(async () => fireEvent.click(button(all)));
+	await act(async () => {
+		home.client.loseContinuity();
+		home.writes.release();
+	});
+	expect(home.saved()).not.toContain("through");
+	expect(button(/^Mark as read/)).toBeVisible();
+	home.writes.hold = false;
+	await act(async () => pull("Inbox"));
+	await act(async () => fireEvent.click(button(all)));
+	expect(button(/^Choose view/)).toHaveTextContent("Activity · 0 unread");
+	home.client.close();
+});
+
+it("does not apply a previous database boundary or clear with an invalid Activity version", async () => {
+	const event = { ...notice, activityVersion: 12 };
+	const home = fixture("Home", [gate], "", [event]);
+	home.feed.snapshot = point(12);
+	render(home.view());
+	await openFeed();
+	await act(async () => fireEvent.click(button(all)));
+	expect(document.querySelector(".unread")).toBeNull();
+	event.activityVersion = 1;
+	home.feed.snapshot = "b".repeat(32) + ":1";
+	await act(async () => pull("Inbox"));
+	expect(button(/^Mark as read/)).toBeVisible();
+	event.activityVersion = 2;
+	await act(async () => pull("Inbox"));
+	fireEvent.click(button(all));
+	expect(screen.getByText(/Couldn’t verify Activity/)).toBeVisible();
+	expect(button(/^Mark as read/)).toBeVisible();
+	home.client.close();
+});
+
+it("distinguishes long owner IDs only while another owner needs a cue", async () => {
+	const long = "survey-very-long-name-shared";
+	const peer = "survey-other-long-name-shared";
+	const item = (id: string, ref: string): Entry => ({ ...notice, ref, task: id, agent: id, created: time, agentCreated: time });
+	const events = [item(long, "1"), item(long, "2")];
+	const home = fixture("Home", [gate], "", events);
+	render(home.view());
+	await openFeed();
+	const hidden = () => document.querySelectorAll(".inbox-event .row-id");
+	expect(hidden()).toHaveLength(2);
+	events.push(item(peer, "3"));
+	await act(async () => pull("Inbox"));
+	const visible = () => Array.from(document.querySelectorAll(".inbox-event small"), el => {
+		const copy = el.cloneNode(true) as HTMLElement;
+		copy.querySelector(".row-id")?.remove();
+		return copy.textContent;
+	});
+	const [first, second, third] = visible();
+	expect(first).toEqual(second);
+	expect(first).not.toEqual(third);
+	expect(first).not.toContain(long);
+	expect(third).not.toContain(peer);
+	events.pop();
+	await act(async () => pull("Inbox"));
+	expect(hidden()).toHaveLength(2);
+	expect(visible()[0]).not.toContain("…");
+	home.client.close();
 });

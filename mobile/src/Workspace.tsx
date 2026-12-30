@@ -53,6 +53,8 @@ function cacheKind(name: string) {
 	return undefined;
 }
 
+type ActivityMarks = Record<string, string>;
+
 // The native handle is bound to a verified identity for its entire lifetime.
 // Only view values belong here. Never store commands, consent or submissions.
 class ViewStore {
@@ -192,6 +194,40 @@ class ViewStore {
 		return encode([...saved]);
 	}
 
+	// Serialize taps against the last acknowledged marks. Concurrent navigation
+	// checkpoints must include the pending write, but readers see the old value
+	// until the registry accepts it. Never commit a trimmed or stale window.
+	private savingMarks = Promise.resolve();
+	private pendingMarks?: { name: string; previous?: ActivityMarks };
+	marks(name: string) {
+		return this.pendingMarks?.name === name ? this.pendingMarks.previous : this.get(name) as ActivityMarks | undefined;
+	}
+
+	saveMarks(name: string, update: (marks: ActivityMarks) => ActivityMarks, signal: AbortSignal, current: () => boolean) {
+		const save = this.savingMarks.then(async () => {
+			await this.drafts.durable();
+			const valid = () => !this.closed && !signal.aborted && this.activeMarks === name && current();
+			if (!valid()) throw new Error("Activity changed");
+			const previous = this.marks(name);
+			const next = update(previous ?? {});
+			this.pendingMarks = { name, previous };
+			this.write(name, next);
+			try {
+				await request(this.port, { op: "commitCheckpoint", handle: this.handle, workspace: this.snapshot() }, signal);
+				if (!valid() || this.get(name) !== next) throw new Error("Activity changed");
+			} catch (error) {
+				this.write(name, previous);
+				if (!this.closed) this.checkpoint();
+				throw error;
+			} finally {
+				this.pendingMarks = undefined;
+				this.notify();
+			}
+		});
+		this.savingMarks = save.catch(() => {});
+		return save;
+	}
+
 	// Include the new value in any concurrent view checkpoints while waiting
 	// for the registry to acknowledge the write. Revert on a failed save.
 	async commit(name: string, value: unknown, signal: AbortSignal) {
@@ -287,7 +323,9 @@ export function useActivityMarks(project: string) {
 	const scope = { project, form: "inbox" };
 	const id = key(scope, "seen");
 	useLayoutEffect(() => store.activateMarks(id), [store, id]);
-	return useView<Record<string, string>>(scope, "seen", {});
+	const marks = useSyncExternalStore(store.subscribe, () => store.marks(id));
+	return [marks ?? {}, (update: (marks: ActivityMarks) => ActivityMarks, signal: AbortSignal, current: () => boolean) =>
+		store.saveMarks(id, update, signal, current)] as const;
 }
 
 export function useTaskDraft(project: string, instances: string[]) {

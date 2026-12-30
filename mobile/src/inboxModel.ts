@@ -40,18 +40,51 @@ export const entryKey = (e: Entry) => e.status ? JSON.stringify([e.project, "not
 
 // The workspace already scopes marks to the host and project. Notification IDs
 // survive edits and deletion of the destination. Other activity uses the
-// owning session instance and source reference, with updated as its version.
+// owning session instance and source reference. Older hosts only supply updated.
 export const readKey = (e: Entry) => e.status ? "notice:" + e.ref :
 	JSON.stringify([e.kind, e.ref, e.agent, e.agentCreated]);
 
+// Snapshot and event versions come from the same read transaction. The
+// epoch prevents a recreated database from inheriting a prior boundary.
+function snapshotVersion(snapshot: string | undefined, epoch: string) {
+	if (typeof snapshot !== "string" || !/^[a-f0-9]{32}:(0|[1-9]\d*)$/.test(snapshot) ||
+		!snapshot.startsWith(epoch + ":")) return -1;
+	const version = Number(snapshot.slice(epoch.length + 1));
+	return Number.isSafeInteger(version) && version >= 0 ? version : -1;
+}
+
+export function activityReads(seen: Record<string, string>, since: number | string | undefined, snapshot?: string) {
+	const epoch = snapshot?.split(":")[0] ?? "";
+	const through = snapshotVersion(seen.through, epoch);
+	const joined = typeof since === "string" ? snapshotVersion(since, epoch) : -1;
+	const unread = (e: Entry) => {
+		const mark = seen[readKey(e)];
+		if (!e.updated || e.status && e.status !== "unread") return false;
+		if (!snapshot || e.activityVersion == null)
+			return mark !== e.updated && (!!e.status || typeof since === "string" ||
+				typeof since === "number" && Date.parse(e.updated) > since);
+		if (e.activityVersion <= through || mark === eventVersion(e, epoch)) return false;
+		// Keep pre-upgrade individual marks only for unmodified legacy facts.
+		if (e.activityVersion === 0 && mark === e.updated) return false;
+		if (e.status) return true;
+		if (typeof since === "number" && e.activityVersion === 0) return Date.parse(e.updated) > since;
+		return since !== undefined && e.activityVersion > joined;
+	};
+	return { unread, epoch, covered: !!snapshot && through >= snapshotVersion(snapshot, epoch) };
+}
+
+const eventVersion = (e: Entry, epoch: string) =>
+	epoch ? epoch + ":" + e.activityVersion + ":" + e.updated : e.updated!;
+
 const windowPages = 3;
 const maxMarks = windowPages * 60;
-export function markRead(seen: Record<string, string>, events: Entry[], entry: Entry) {
+export function markRead(seen: Record<string, string>, events: Entry[], entry: Entry, epoch = "") {
 	if (!entry.updated) return seen;
 	const key = readKey(entry);
 	const marks = new Map(Object.entries(seen));
 	marks.delete(key);
-	marks.set(key, entry.updated);
+	marks.delete("through");
+	marks.set(key, eventVersion(entry, epoch));
 	if (marks.size > maxMarks) {
 		const visible = new Set(events.map(readKey));
 		for (const id of marks.keys()) {
@@ -59,7 +92,7 @@ export function markRead(seen: Record<string, string>, events: Entry[], entry: E
 			if (marks.size <= maxMarks) break;
 		}
 	}
-	return Object.fromEntries([...marks].slice(-maxMarks));
+	return { ...(seen.through && { through: seen.through }), ...Object.fromEntries([...marks].slice(-maxMarks)) };
 }
 
 export function destination(e: Entry): Detail | undefined {
@@ -127,6 +160,8 @@ export function useInbox(client?: PairedClient, project?: string) {
 	const query = useLive(client, project ?? "", JSON.stringify(["inbox", project]), async (api, signal) => {
 		const rows = new Map<string, Entry>();
 		let more = true;
+		let snapshot: string | undefined;
+		let mixed = false;
 		let first = start(requested.current);
 		let page = first;
 		// Read the requested extent after each reply. A window change
@@ -141,6 +176,20 @@ export function useInbox(client?: PairedClient, project?: string) {
 				first = page = start(requested.current);
 				continue;
 			}
+			if (activity) {
+				const point = body.activitySnapshot;
+				const epoch = typeof point === "string" ? point.split(":")[0] : "";
+				const version = snapshotVersion(point, epoch);
+				const invalid = point === undefined ? body.entries.some(e => e.activityVersion != null) :
+					version < 0 || body.entries.some(e => e.activityVersion == null ||
+						!Number.isSafeInteger(e.activityVersion) || e.activityVersion < 0 || e.activityVersion > version);
+				if (invalid || page !== first && epoch !== (snapshot?.split(":")[0] ?? ""))
+					throw new HostError("getInbox", 0, undefined, undefined, "INCOMPATIBLE");
+				// Offset pages read during a change can miss rows. Count them
+				// conservatively but retain the newest verified project boundary.
+				mixed = page !== first && (mixed || point !== snapshot);
+				if (page === first || version > snapshotVersion(snapshot, epoch)) snapshot = point;
+			}
 			page++;
 			for (const entry of body.entries) {
 				if (!activity && historical(entry)) continue;
@@ -152,7 +201,7 @@ export function useInbox(client?: PairedClient, project?: string) {
 			}
 			more = body.hasMore;
 		}
-		return { rows: [...rows.values()], more: more && page <= 1000, pages: requested.current, first };
+		return { rows: [...rows.values()], snapshot, partial: mixed || more || first > 1, more: more && page <= 1000, pages: requested.current, first };
 	}, { hostWide: !activity });
 	const first = query.value?.first ?? 1;
 	const paging = query.loading && pages !== query.value?.pages;
