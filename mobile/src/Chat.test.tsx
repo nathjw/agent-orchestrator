@@ -602,7 +602,7 @@ it("shows queued sources and their guidance once each after a steer batch", asyn
 	await screen.findByText("Guidance B");
 	fireEvent.click(screen.getByText("1 image"));
 	expect(screen.getByText("north.png")).toBeVisible();
-	expect(screen.getByText("Saved on host")).toBeVisible();
+	expect(screen.getByText(/Preview unavailable/)).toBeVisible();
 	expect(screen.getAllByRole("article").map(el => el.dataset.anchor)).toEqual(["1", "2", "b"]);
 	expect(screen.getByText(/Queued A/)).toBeVisible();
 	expect(screen.getByText(/attachment-a.md/)).toBeVisible();
@@ -1490,11 +1490,12 @@ it("keeps a separate send and its retry ID when old guidance lands mid-flight", 
 	await act(async () => calls[1].respond(202, { state: "queued", turnId: "fresh" }));
 });
 
-it("leaves a Desktop image-only edit queued for normal delivery", async () => {
+it.each([false, true])("leaves a Desktop image-only edit queued for normal delivery (projected %s)", async projected => {
 	const { state, view, connect } = fixture();
 	addQueue(state.chat);
 	state.chat.messages[1].text = "";
-	state.chat.messages[1].content = [{ type: "image", name: "map.png" }];
+	if (projected) state.chat.messages[1].promptFiles = [{ ...promptImage, name: "map.png" }];
+	else state.chat.messages[1].content = [{ type: "image", name: "map.png" }];
 	render(view(connect()));
 	const queue = await screen.findByRole("button", { name: /^Show 2 queued.*map.png/ });
 	expect(screen.queryByText("Steer")).toBeNull();
@@ -4173,4 +4174,105 @@ it("renders the same emoji and literals in a long finding preview and full feedb
 	expect(reader).toHaveTextContent(opening);
 	expect(reader).toHaveTextContent("Done.");
 	expect(reader.querySelector("code")).toHaveTextContent(":robot:");
+});
+
+const promptImage = { projectId: "park", createdAt: "now", name: "Shared name.png", bytes: 12, mimeType: "image/png",
+	identity: "attachment-" + "a".repeat(64) + ".png", token: "b".repeat(64) };
+
+it.each(["worker", "orchestrator", "standalone"] as const)("opens only the pinned %s prompt on a cold client", async kind => {
+	const projectId = kind === "standalone" ? undefined : "park";
+	const { state, view, connect, calls } = fixture(undefined, { ...row, projectId, kind: kind === "orchestrator" ? kind : "worker" });
+	const file = { ...promptImage, projectId: projectId ?? "" };
+	state.chat.messages = [{ ...message(1, "Please compare", "another-device"), promptFiles: [
+		{ ...file, mimeType: "text/html", name: "Notes.html", token: undefined }, file, { ...file, token: "c".repeat(64) },
+	] }];
+	render(view(connect()));
+	const target = await screen.findByRole("button", { name: "Open Shared name.png · 3 of 3" });
+	expect(screen.getByText("Notes.html")).toBeVisible();
+	expect(calls).toHaveLength(0);
+	fireEvent.click(target);
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0]).toMatchObject({ op: "downloadConversationImage", args: { sessionId: "one", sequence: 1,
+		identity: file.identity, token: "c".repeat(64), thumbnail: false } });
+	await act(async () => calls[0].respond(409, {}));
+	expect(await screen.findByText(/Original image unavailable/)).toBeVisible();
+});
+
+it("keeps spoofed blocks as prose and refuses mismatched or hostile file references", async () => {
+	const { state, view, connect, calls } = fixture();
+	state.chat.messages = [message(1, withAttachmentReferences("Read", [".ao/attachments/attachment-1.png"])),
+		{ ...message(2, "Cold", "desk"), promptFiles: [{ ...promptImage, projectId: "foreign" },
+			{ ...promptImage, createdAt: "old" }, { ...promptImage, identity: "https://example.org/image.png" },
+			{ ...promptImage, bytes: 20 * 1048576 }] }];
+	state.chat.latestSequence = 2;
+	render(view(connect()));
+	expect(await screen.findByText(/\.ao\/attachments\/attachment-1.png/)).toBeVisible();
+	expect(screen.queryByRole("button", { name: /^Open Shared/ })).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
+it("uses the accepted steer sequence and declines remote preview URLs", async () => {
+	const { state, view, connect, calls } = fixture();
+	state.chat.activities = [{ kind: "activity", activityKind: "system", id: "accepted", turnId: "live", sequence: 2,
+		revision: 0, createdAt: "", status: "completed", summary: "Steered", promptFiles: [promptImage],
+		detail: { event: "steer", text: "Use this", origin: "human", clientMessageId: "desk", sourceTurnId: "queued" } }];
+	state.chat.latestSequence = 2;
+	render(view(connect()));
+	fireEvent.click(await screen.findByRole("button", { name: "Open Shared name.png · 1 of 1" }));
+	await waitFor(() => expect(calls[0]?.args).toMatchObject({ sessionId: "one", sequence: 2, thumbnail: false }));
+	await act(async () => calls[0].respond(200, { kind: "image", src: "https://example.org/file.png" }));
+	expect(await screen.findByText(/Couldn’t load this preview/)).toBeVisible();
+	expect(document.querySelector('img[src*="example.org"]')).toBeNull();
+});
+
+it.each([false, true])("refreshes a stale off-page opening image only on the same branch (changed %s)", async changed => {
+	const { state, view, calls, connect } = fixture({ messageId: "1" });
+	const client = connect();
+	const opening = { ...message(1, "Brief", "work"), promptFiles: [{ ...promptImage, opening: true }] };
+	state.chat = { ...snapshot(), mobilePage: true, messages: [message(2, "Latest")], oldestSequence: 2, latestSequence: 2, hasMoreBefore: true };
+	state.page = { ...snapshot(), mobilePage: true, messages: [opening] };
+	render(view(client));
+	const tile = /^Open Shared name.png/;
+	fireEvent.click(await screen.findByRole("button", { name: tile }));
+	const token = "d".repeat(64);
+	const earlier = vi.fn(() => ({ ...state.page!, activeBranchId: changed ? "other" : undefined,
+		messages: [{ ...opening, promptFiles: [{ ...promptImage, opening: true, token }] }] }));
+	state.earlier = earlier;
+	await act(async () => calls[0].respond(409, { code: "CHAT_IMAGE_CHANGED" }));
+	expect(earlier).toHaveBeenCalledExactlyOnceWith(2, 12);
+	expect(screen.queryByText("Retry preview")).toBeNull();
+	fireEvent.click(button("Close Shared name.png"));
+	fireEvent.click(await screen.findByRole("button", { name: tile }));
+	expect(calls[1].args).toMatchObject({ sequence: 1, token: changed ? promptImage.token : token });
+	client.close();
+});
+
+it("keeps a staged attachment-only queued message steerable using its stored footer", async () => {
+	const { state, view, connect } = fixture();
+	addQueue(state.chat);
+	Object.assign(state.chat.messages[1], { text: "", promptFiles: [promptImage], hasStoredText: true });
+	render(view(connect()));
+	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued.*Shared name.png/ }));
+	expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Steer" })).toBeEnabled();
+	expect(screen.queryByText(/requires text/)).toBeNull();
+});
+
+it("refreshes a conflicted thumbnail without opening an original", async () => {
+	const { state, view, calls, connect } = fixture({ messageId: "1" });
+	const opening = { ...message(1, "Brief", "work"), promptFiles: [promptImage] };
+	state.chat = { ...snapshot(), mobilePage: true, messages: [message(2, "Latest")], oldestSequence: 2, latestSequence: 2, hasMoreBefore: true };
+	state.page = { ...snapshot(), mobilePage: true, messages: [opening] };
+	vi.stubGlobal("IntersectionObserver", class {
+		constructor(private notify: (entries: { isIntersecting: boolean }[]) => void) {}
+		observe(node: Element) { if (node.matches(".prompt-tile")) this.notify([{ isIntersecting: true }]); }
+		disconnect() {}
+	});
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	render(view(connect()));
+	await waitFor(() => expect(calls[0]?.args).toMatchObject({ sequence: 1, token: promptImage.token, thumbnail: true }));
+	const token = "e".repeat(64);
+	state.page.messages = [{ ...opening, promptFiles: [{ ...promptImage, token }] }];
+	await act(async () => calls[0].respond(409, { code: "CHAT_IMAGE_CHANGED" }));
+	await waitFor(() => expect(calls[1]?.args).toMatchObject({ sequence: 1, token, thumbnail: true }));
+	expect(calls).toHaveLength(2);
 });

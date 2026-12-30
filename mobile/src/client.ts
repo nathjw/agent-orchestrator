@@ -44,6 +44,8 @@ type SessionQuery = NonNullable<operations["listSessions"]["parameters"]["query"
 export interface FileScope {
 	project: string; owner: string; instance: string; draft: string; version: string; kind: "chat" | "review" | "launch" | "queue" | "standalone";
 }
+export type PromptImage = Path<"downloadConversationImage"> & operations["downloadConversationImage"]["parameters"]["query"] &
+	Pick<Schema["ControllersPromptFileResponse"], "identity" | "name" | "mimeType" | "bytes">;
 export type QueueDownload = Path<"downloadWorkQueueAttachment"> & operations["downloadWorkQueueAttachment"]["parameters"]["query"] &
 	Pick<Schema["WorkQueueAttachment"], "name" | "bytes" | "mimeType">;
 export interface ImageSource { source: string; width: number; height: number }
@@ -101,7 +103,7 @@ interface FileWrites {
 	};
 	spawnStandalone: Upload & { scope: StandaloneScope; retained: []; body: StandaloneBody };
 	changeSessionConversationModelEffort: Path<"changeSessionConversationModelEffort"> & { body: Schema["ChangeConversationModelEffortRequest"] };
-	stageSessionAttachments: Upload & { body: Record<string, never> };
+	stageSessionAttachments: Upload & { body: Pick<Schema["StageSessionAttachmentsRequest"], "prompt" | "clientMessageId"> };
 	spawnSession: Upload & { body: LaunchBody };
 	sendSessionConversationMessage: Path<"sendSessionConversationMessage"> &
 		Required<Pick<Schema["SendConversationMessageRequest"], "text" | "clientMessageId">> & { excerpts?: [Excerpt] };
@@ -202,6 +204,7 @@ interface Reads {
 		saved?: true; verifyOnly?: true;
 	};
 	previewVersion: Path<"getSessionArtifactVersion"> & { path: string; fingerprint: string; size: number; page: number };
+	downloadConversationImage: PromptImage & { thumbnail: boolean };
 	downloadWorkQueueAttachment: QueueDownload & { page: number };
 	previewMember: { archive: string; entry: string; page: number };
 	imageRegion: ImageRegion & { source: string };
@@ -229,7 +232,7 @@ type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openP
 	K extends "previewMember" ? MemberPreview :
 	K extends "imageRegion" ? { src: string } :
 	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
-	K extends "previewVersion" | "previewLocal" | "downloadWorkQueueAttachment" ? Preview :
+	K extends "previewVersion" | "previewLocal" | "downloadConversationImage" | "downloadWorkQueueAttachment" ? Preview :
 	K extends "interruptReviewerConversationTurn" | "resolveReviewerConversationApproval" | "resolveReviewerConversationInput" |
 		"interruptSessionConversationTurn" | "resolveSessionConversationInput" | "resolveSessionConversationApproval" ? Record<string, never> :
 	K extends "promoteQueuedSessionConversationTurn" ? Output<K> :
@@ -408,7 +411,7 @@ export class PairedClient {
 			const payload = JSON.stringify({ ...envelope, op, args });
 			if (payload.length > 262144) return reject(new HostError(op, 413));
 			const jsonRead = !checked && !consume &&
-				!["openPullRequest", "openHtmlArtifact", "previewLocal", "previewVersion", "downloadWorkQueueAttachment", "previewMember", "imageRegion"].includes(op);
+				!["openPullRequest", "openHtmlArtifact", "previewLocal", "previewVersion", "downloadConversationImage", "downloadWorkQueueAttachment", "previewMember", "imageRegion"].includes(op);
 			const chunks: string[] = [];
 			let timer: ReturnType<typeof setTimeout>;
 			const finish = () => {
@@ -439,7 +442,7 @@ export class PairedClient {
 					this.lost(new HostError(op, 0, undefined, undefined, "OFFLINE"));
 				}, consume ? 40000 : jsonRead ? 90000 : op === "openHtmlArtifact" ? 18 * 60000 :
 					["stopAgents", "spawnOrchestrator", "resumeMember", "resumeOrchestrator", "resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(op) ? 690000 :
-					["sendReviewerConversationMessage", "previewVersion", "downloadWorkQueueAttachment", "stageSessionAttachments", "spawnStandalone", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
+					["sendReviewerConversationMessage", "previewVersion", "downloadConversationImage", "downloadWorkQueueAttachment", "stageSessionAttachments", "spawnStandalone", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
 			};
 			const malformed = () => {
 				finish();
@@ -475,7 +478,7 @@ export class PairedClient {
 				const requestId = typeof reply.requestId === "string" ? reply.requestId : undefined;
 				if (!consume && status >= 200 && status < 300 && reply.body && typeof reply.body === "object") {
 					// Keep native snapshots and one-use rasters tied to the reader after delivery.
-					if (["downloadWorkQueueAttachment", "previewLocal", "previewVersion", "previewMember", "imageRegion"].includes(op) &&
+					if (["downloadConversationImage", "downloadWorkQueueAttachment", "previewLocal", "previewVersion", "previewMember", "imageRegion"].includes(op) &&
 						("src" in reply.body || "archive" in reply.body))
 						signal?.addEventListener("abort", release, { once: true });
 					// Let the snapshot consumer see removals or access loss before
@@ -486,7 +489,7 @@ export class PairedClient {
 				}
 				const error = new HostError(op, status, reply.body as Schema["APIError"], requestId,
 					typeof reply.failure === "string" ? reply.failure : undefined);
-				if (error.unsupported && op !== "downloadWorkQueueAttachment") this.missing.add(op);
+				if (error.unsupported && op !== "downloadWorkQueueAttachment" && op !== "downloadConversationImage") this.missing.add(op);
 				reject(error);
 				finish();
 				if (status === 401 || status === 421 || ["IDENTITY", "STORAGE", "OFFLINE"].includes(error.failure ?? "")) this.lost(error);

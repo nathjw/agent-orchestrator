@@ -14,6 +14,22 @@ class OperationTest {
     private val move = """{"projectId":"lab","itemId":"item","body":{"revision":3,"laneId":"one"}}"""
     private val download = """{"sessionId":"task","version":2,"path":"results/a.txt"}"""
 
+    @Test fun conversationImageIsARevisionNotAPath() {
+        val token = "a".repeat(64)
+        val request = mapOf("sessionId" to "task", "sequence" to 5.0, "token" to token, "bytes" to 11.0,
+            "identity" to "attachment-$token.png", "mimeType" to "image/png", "name" to "map.png", "thumbnail" to true)
+        val op = Operation.from(url, "downloadConversationImage", request)
+        assertEquals("/api/v1/sessions/task/conversation/image", op.url.encodedPath)
+        assertEquals("sequence=5&token=$token", op.url.query)
+        assertTrue(op.preview!!.thumbnail)
+        assertEquals(16, overviewSample(4096, 3072, true))
+        for (bad in listOf("token" to "../map", "bytes" to 16777217.0, "name" to "https://host/p.png",
+            "identity" to "attachment-1.png", "path" to "file", "sessionId" to "../task", "mimeType" to "image/svg+xml",
+            "sequence" to 0.5, "thumbnail" to "true")) {
+            assertThrows(Exception::class.java) { Operation.from(url, "downloadConversationImage", request + bad) }
+        }
+    }
+
     @Test fun reviewerOperationsAreOwnerSpecificAndBounded() {
         val base = "/api/v1/reviews/panel-b/conversation"
         val owner = """{"reviewId":"panel-b"}"""
@@ -661,6 +677,7 @@ class OperationTest {
         assertEquals("8", read.url.queryParameter("limit"))
         assertEquals("true", read.url.queryParameter("mobilePage"))
         assertEquals("true", read.url.queryParameter("steerSummaries"))
+        assertEquals("true", read.url.queryParameter("promptFiles"))
         for (bad in listOf(page.replace("9", "0"), page.replace("9", "1.5"), page.replace("8", "25"),
             page.replace("limit", "url"))) {
             assertThrows(Exception::class.java) { operation("getSessionConversation", bad) }

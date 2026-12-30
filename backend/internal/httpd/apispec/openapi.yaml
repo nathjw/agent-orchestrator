@@ -10559,6 +10559,16 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Opt into verified prompt files on mobile pages. Replaces corresponding
+          attachment footers and inline image summaries.
+        in: query
+        name: promptFiles
+        schema:
+          description: Opt into verified prompt files on mobile pages. Replaces corresponding
+            attachment footers and inline image summaries.
+          type:
+          - "null"
+          - boolean
       - description: Return a byte-bounded timeline with revision-bound body references,
           steer summaries and a cursor for remaining entries. Supersedes outputLimit.
         in: query
@@ -11013,6 +11023,104 @@ paths:
         it
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/conversation/image:
+    get:
+      operationId: downloadConversationImage
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - in: query
+        name: sequence
+        required: true
+        schema:
+          format: int64
+          minimum: 1
+          type: integer
+      - description: Exact message and attachment revision from the mobile page.
+        in: query
+        name: token
+        required: true
+        schema:
+          description: Exact message and attachment revision from the mobile page.
+          maxLength: 64
+          minLength: 64
+          type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: OK
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                enum:
+                - no-store
+                type: string
+              style: simple
+            Content-Disposition:
+              required: true
+              schema:
+                enum:
+                - attachment
+                type: string
+              style: simple
+            Content-Length:
+              required: true
+              schema:
+                format: int64
+                maximum: 1.6777216e+07
+                minimum: 1
+                type: integer
+              style: simple
+            ETag:
+              description: Quoted lowercase hex SHA-256 of the raw response bytes.
+              required: true
+              schema:
+                description: Quoted lowercase hex SHA-256 of the raw response bytes.
+                type: string
+              style: simple
+            X-Content-Type-Options:
+              required: true
+              schema:
+                enum:
+                - nosniff
+                type: string
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a verified raster attachment from the current conversation revision
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/inputs/{requestId}/resolve:
     post:
       operationId: resolveSessionConversationInput
@@ -22306,6 +22414,34 @@ components:
       - providerTurnId
       - prefix
       type: object
+    ControllersPromptFileResponse:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        createdAt:
+          format: date-time
+          type: string
+        identity:
+          type: string
+        mimeType:
+          type: string
+        name:
+          type: string
+        opening:
+          type: boolean
+        projectId:
+          type: string
+        token:
+          type: string
+      required:
+      - name
+      - mimeType
+      - bytes
+      - identity
+      - projectId
+      - createdAt
+      type: object
     ControllersRecoverTaskOperationRequest:
       properties:
         operationId:
@@ -23147,6 +23283,10 @@ components:
           type: string
         presentation:
           $ref: '#/components/schemas/MessagePresentation'
+        promptFiles:
+          items:
+            $ref: '#/components/schemas/ControllersPromptFileResponse'
+          type: array
         providerItemId:
           type: string
         requestId:
@@ -23614,6 +23754,8 @@ components:
           type: boolean
         editAvailable:
           type: boolean
+        hasStoredText:
+          type: boolean
         id:
           type: string
         kind:
@@ -23631,6 +23773,10 @@ components:
           type: string
         presentation:
           $ref: '#/components/schemas/MessagePresentation'
+        promptFiles:
+          items:
+            $ref: '#/components/schemas/ControllersPromptFileResponse'
+          type: array
         revision:
           format: int64
           type: integer
@@ -31031,11 +31177,23 @@ components:
           items:
             $ref: '#/components/schemas/AttachmentInput'
           type: array
+        clientMessageId:
+          maxLength: 128
+          type: string
+        names:
+          items:
+            type: string
+          maxItems: 8
+          type: array
+        prompt:
+          type: string
       required:
       - attachments
       type: object
     StageSessionAttachmentsResponse:
       properties:
+        bound:
+          type: boolean
         paths:
           items:
             type: string

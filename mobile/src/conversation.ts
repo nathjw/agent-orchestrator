@@ -344,12 +344,13 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 			!next.messages.some(matches) && !next.activities.some(matches))
 			await prepend();
 		if (limited && next.hasMoreBefore && next.oldestSequence === limited.cursor) next.historyLimited = limited;
-		// Section conflicts can concern a completed command far behind the
+		// Section or image conflicts can concern an entry far behind the
 		// head. Recheck just that row, once, on the ordered conversation read.
 		const stale = changed.current;
 		if (stale && !signal.aborted) {
 			changed.current = undefined;
-			const match = (row: Message | Activity) => row.sequence === stale.sequence && row.bodyRef?.token === stale.token;
+			const match = (row: Message | Activity) => row.sequence === stale.sequence &&
+				(row.bodyRef?.token === stale.token || row.promptFiles?.some(file => file.token === stale.token));
 			if (same && stale.instance === scope.instance && stale.branch === identity(next) && stale.sequence < headStart &&
 				(next.messages.some(match) || next.activities.some(match))) {
 				let range: Conversation | undefined;

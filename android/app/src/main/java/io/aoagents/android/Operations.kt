@@ -727,6 +727,7 @@ internal class Operation private constructor(
                         .addQueryParameter("mobilePage", "true")
                         .addQueryParameter("limit", limit.toString()).addQueryParameter("outputLimit", "1024")
                         .addQueryParameter("steerSummaries", "true")
+                        .addQueryParameter("promptFiles", "true")
                     if ("beforeSequence" in args) url.addQueryParameter("beforeSequence", args.positive("beforeSequence").toString())
                     Operation(url.build())
                 }
@@ -896,9 +897,12 @@ internal class Operation private constructor(
                     }
                     require(total <= TOTAL_LIMIT && segment.matches(scope.owner))
                     if (name == "stageSessionAttachments") {
-                        require(scope.kind == "chat" && body.isEmpty() && selected.isNotEmpty())
+                        require(scope.kind == "chat" && selected.isNotEmpty())
+                        require(body.isEmpty() || body.keys == setOf("clientMessageId", "prompt") &&
+                            creationId.matches(body.text("clientMessageId")) && body.text("prompt").toByteArray().size <= 102400)
+                        val binding = if (body.isEmpty()) body else body + ("names" to selected.map { it.name })
                         return Operation(route("sessions/${scope.owner}/attachments"),
-                            upload = Upload(body, selected, retained, false))
+                            upload = Upload(binding, selected, retained, false))
                     }
                     if (name == "spawnStandalone") {
                         require(scope.kind == "standalone" && scope.instance == body.text("clientRequestId"))
@@ -969,6 +973,25 @@ internal class Operation private constructor(
                     }
                     val action = if (steer) "steer" else "messages"
                     Operation(route("sessions/${args.identifier("sessionId")}/conversation/$action"), json.toJson(body))
+                }
+                "downloadConversationImage" -> {
+                    fields("sessionId", "sequence", "token", "identity", "name", "mimeType", "bytes", "thumbnail")
+                    val token = args.text("token")
+                    val id = args.text("identity")
+                    require(token.matches(Regex("[a-f0-9]{64}")))
+                    require(id.matches(Regex("attachment-[a-f0-9]{64}([.][A-Za-z0-9_-]+)+")) && id.length <= 255)
+                    val name = args.text("name")
+                    val mime = args.text("mimeType")
+                    require(name.toByteArray().size in 1..255 && name !in setOf(".", "..") &&
+                        name.none { it.isISOControl() || it == '/' || it == '\\' })
+                    require(mime in setOf("image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp"))
+                    val size = args.positive("bytes")
+                    if (size > PREVIEW_LIMIT) fail(Status.LIMIT)
+                    val url = route("sessions/${args.identifier("sessionId")}/conversation/image").newBuilder()
+                        .addQueryParameter("sequence", args.positive("sequence").toString())
+                        .addQueryParameter("token", token).build()
+                    Operation(url, preview = Preview(name, 0, null, size.toInt(), QueueFile(id, mime),
+                        thumbnail = args["thumbnail"] as Boolean))
                 }
                 "downloadWorkQueueAttachment" -> {
                     fields("projectId", "itemId", "createdAt", "revision", "attachmentId", "name", "mimeType", "bytes", "page")

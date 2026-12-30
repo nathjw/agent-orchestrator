@@ -862,6 +862,10 @@ type SpawnSessionResponse struct {
 // StageSessionAttachmentsRequest attaches files to a session that is already
 // running, for a caller that will name the returned paths in its next message.
 type StageSessionAttachmentsRequest struct {
+	// Optional sender binding. The host completes the exact text using the generated paths.
+	ClientMessageID string   `json:"clientMessageId,omitempty" maxLength:"128"`
+	Prompt          string   `json:"prompt,omitempty"`
+	Names           []string `json:"names,omitempty" maxItems:"8"`
 	// Attachments each carry their bytes as standard base64 (no data: URL prefix).
 	// The same count, size, and blocked-type rules as spawn apply.
 	Attachments []AttachmentInput `json:"attachments"`
@@ -869,6 +873,7 @@ type StageSessionAttachmentsRequest struct {
 
 // StageSessionAttachmentsResponse is where the files were written.
 type StageSessionAttachmentsResponse struct {
+	Bound     bool             `json:"bound,omitempty"`
 	SessionID domain.SessionID `json:"sessionId"`
 	// Paths are worktree-relative and forward-slashed, in the order submitted. They
 	// are what the agent can actually open, so a client must send these verbatim
@@ -3720,6 +3725,9 @@ type ConversationDiffFileResponse struct {
 
 // ConversationMessageResponse is one readable block of text.
 type ConversationMessageResponse struct {
+	// HasStoredText distinguishes a hidden staged-file footer from a native image-only prompt for queued steering.
+	HasStoredText bool                 `json:"hasStoredText,omitempty"`
+	PromptFiles   []PromptFileResponse `json:"promptFiles,omitempty"`
 	// BodyRef identifies the full stored body when this row contains an excerpt.
 	BodyRef        *ConversationBodyRef `json:"bodyRef,omitempty"`
 	DesktopDetails bool                 `json:"desktopDetails,omitempty"`
@@ -3755,6 +3763,7 @@ type ConversationMessageResponse struct {
 
 // ConversationActivityResponse is one non-message timeline entry.
 type ConversationActivityResponse struct {
+	PromptFiles []PromptFileResponse `json:"promptFiles,omitempty"`
 	// BodyRef identifies the full stored body when this row contains an excerpt.
 	BodyRef        *ConversationBodyRef `json:"bodyRef,omitempty"`
 	DesktopDetails bool                 `json:"desktopDetails,omitempty"`

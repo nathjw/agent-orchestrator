@@ -1526,12 +1526,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPrompt, err)
 	}
-	if cfg.WorkflowRef != "" {
-		brief = appendAttachmentReferences(prompt, initialAttachmentRefs)
-		prompt = ""
-		initialAttachmentRefs = nil
-	}
-	promptBytes := len(prompt)
 	systemPromptBytes := len(systemPrompt)
 	systemPromptFile, err := m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
 	if err != nil {
@@ -1599,6 +1593,16 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.logger.Warn("persist artifact dir for prepared session", "session", id, "err", err)
 		}
 	}
+	if cfg.WorkflowRef != "" {
+		brief = appendAttachmentReferences(prompt, initialAttachmentRefs)
+		if mode == domain.SessionModeChat && cfg.WorkflowLaunch.RequestID == "" && len(initialAttachmentRefs) > 0 {
+			// Promotion replaces CreatedAt, which identifies the session in the upload receipt.
+			m.recordOpeningUploads(ctx, rec, "workflow", brief, cfg.Attachments)
+		}
+		prompt = ""
+		initialAttachmentRefs = nil
+	}
+	promptBytes := len(prompt)
 	// A speculative worktree may still be being created under this gate. Wait
 	// for it above without holding the gate, then serialize the remaining
 	// synchronous workspace lifecycle as before. Async Chat acquires it in its
@@ -5734,9 +5738,12 @@ func (m *Manager) SendWorkflowBrief(ctx context.Context, id domain.SessionID, br
 	if !ok {
 		return domain.ErrTaskChanged
 	}
-	sender, _, err := openings.WorkflowChatOpening(ctx, id)
+	sender, pending, err := openings.WorkflowChatOpening(ctx, id)
 	if err != nil {
 		return err
+	}
+	if pending {
+		m.bindWorkflowUploads(ctx, rec, key, brief)
 	}
 	metadata := m.initialMessageMetadata(ctx, ports.SpawnConfig{ParentSessionID: sender}, rec)
 	return m.SendSemanticWithOptions(ctx, id, brief, key, ports.MessageDeliveryOptions{WorkflowOpening: true, MessageMetadata: metadata, SenderSessionID: string(sender)})

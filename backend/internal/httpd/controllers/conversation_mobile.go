@@ -240,21 +240,28 @@ func (c *ConversationsController) section(w http.ResponseWriter, r *http.Request
 	}
 	page := conversationPageResponse(snapshot, true)
 	page.ReviewID = review
-	var ref *ConversationBodyRef
-	var text string
-	for _, m := range page.Messages {
-		if m.Sequence == seq {
-			text = page.projectMessage(&m)
-			ref = m.BodyRef
-			break
+	// The cursor already pins the exact body. Keep the legacy section
+	// query valid in both upgrade directions, including older hosts that
+	// reject any additional parameters.
+	body := func() (*ConversationBodyRef, string) {
+		for _, m := range page.Messages {
+			if m.Sequence == seq {
+				text := page.projectMessage(&m)
+				return m.BodyRef, text
+			}
 		}
+		for _, a := range page.Activities {
+			if a.Sequence == seq {
+				text := page.projectActivity(&a)
+				return a.BodyRef, text
+			}
+		}
+		return nil, ""
 	}
-	for _, a := range page.Activities {
-		if a.Sequence == seq {
-			text = page.projectActivity(&a)
-			ref = a.BodyRef
-			break
-		}
+	ref, text := body()
+	if review == "" && (ref == nil || ref.Token != q.Get("token")) {
+		c.promptFiles(r.Context(), snapshot, &page, "")
+		ref, text = body()
 	}
 	if ref == nil || ref.Token != q.Get("token") || offset >= len(text) || !utf8.RuneStart(text[offset]) {
 		envelope.WriteAPIError(w, r, 409, "conflict", "CHAT_SECTION_CHANGED", "Refresh the conversation and open this entry again.", nil)

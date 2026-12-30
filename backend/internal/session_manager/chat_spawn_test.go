@@ -2318,3 +2318,19 @@ func TestWorkflowInputsBeforeChatProvision(t *testing.T) {
 		t.Fatalf("interactive start: %v, assign %t", err, store.assign)
 	}
 }
+
+func TestChatAttachmentOpeningReceipt(t *testing.T) {
+	for _, queued := range []bool{false, true} {
+		m := &Manager{chat: &recordingLauncher{}, attachments: attachmentstore.New(t.TempDir())}
+		rec := domain.SessionRecord{ID: "new-chat", CreatedAt: time.Now()}
+		cfg := ports.SpawnConfig{Attachments: []ports.SpawnAttachment{{Ext: ".png", Data: []byte("\x89PNG\r\n\x1a\nx")}}}
+		text := appendAttachmentReferences("Check this", spawnAttachmentRefs(cfg.Attachments))
+		turn, err := m.initialChatPrompt(t.Context(), cfg, rec, text, queued)
+		require.NoError(t, err)
+		files := m.attachments.Prompt(t.Context(), rec, "turn:"+turn, text)
+		require.Len(t, files, 1)
+		require.Equal(t, "image/png", files[0].Saved.MimeType)
+		require.Empty(t, m.attachments.Prompt(t.Context(), rec, "turn:other", text))
+		require.Empty(t, m.attachments.Prompt(t.Context(), rec, "turn:"+turn, "edited "+text))
+	}
+}

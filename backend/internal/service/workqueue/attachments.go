@@ -138,7 +138,7 @@ type AttachmentSnapshot struct {
 	Fingerprint string
 }
 
-const maxAttachmentPreviewBytes = 16 << 20
+const maxAttachmentPreviewBytes = attachmentstore.MaxPreviewBytes
 
 var savedAttachmentID = regexp.MustCompile(`^attachment-[0-9a-f]{64}\.[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$`)
 

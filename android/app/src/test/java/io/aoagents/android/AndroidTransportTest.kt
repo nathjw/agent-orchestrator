@@ -29,12 +29,12 @@ class AndroidTransportTest {
         }
         try {
             val address = "http://127.0.0.1:${input.readLine().toInt()}"
-            val store = object : HostStore {
+            fun newRegistry() = HostRegistry(object : HostStore {
                 var state = RegistryState()
                 override fun read() = state
                 override fun write(state: RegistryState) { this.state = state }
-            }
-            val registry = HostRegistry(store)
+            })
+            val registry = newRegistry()
             val pairing = temp.root.resolve("pairing")
             registry.run(Command("pair", label = "Lab", address = address, trusted = true), Work(), pairing.readText())
             assertTrue(pairing.delete())
@@ -43,7 +43,15 @@ class AndroidTransportTest {
             val ui = LinkedBlockingQueue<() -> Unit>()
             val replies = mutableListOf<Map<*, *>>()
             val documents = Documents(temp.root)
-            val previews = Previews(documents) { _, _, _, _, _ -> error("Unexpected media") }
+            val png = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            val rendered = mutableListOf<Int>()
+            val previews = Previews(documents) { inputFile, raster, page, pdf, _ ->
+                assertFalse(pdf)
+                assertArrayEquals(png, ByteArray(png.size).also { inputFile.readFully(it) })
+                rendered.add(page)
+                raster.write(png)
+                RasterResult(1, 1, 1)
+            }
             val viewer = object : HtmlViewer {
                 var page: HtmlDocument? = null
                 lateinit var done: (String?) -> Unit
@@ -386,6 +394,11 @@ class AndroidTransportTest {
                 val staged = next("12")
                 assertEquals(201.0, staged["status"])
                 assertEquals(listOf(".ao/attachments/attachment-0123456789.txt"), (staged["body"] as Map<*, *>)["paths"])
+                val photo = documents.import(FileScope.parse(host.handle, scope), "field.png", "image/png",
+                    png.inputStream(), Work())
+                send("920", "stageSessionAttachments", upload + mapOf("ids" to listOf(photo.id),
+                    "body" to mapOf("clientMessageId" to "phone", "prompt" to "Check the north route")))
+                assertEquals(true, (next("920")["body"] as Map<*, *>)["bound"])
                 send("938", "listChatPermissionModes", mapOf("agents" to "codex"))
                 val catalog = next("938")["body"] as Map<*, *>
                 assertEquals(true, catalog["launchApprovalCheck"])
@@ -536,7 +549,7 @@ class AndroidTransportTest {
                 assertNotNull(next("614")["failure"])
                 assertEquals(updated, defaults("615"))
                 assertEquals(initialMutations + 3, mutations())
-                val message = thread + mapOf("text" to "Check the north route", "clientMessageId" to "phone")
+                val message = thread + mapOf("text" to "Check the north route\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-0123456789.png", "clientMessageId" to "phone")
                 send("20", "sendSessionConversationMessage", message)
                 assertEquals(202.0, next("20")["status"])
                 send("21", "sendSessionConversationMessage", message)
@@ -545,7 +558,54 @@ class AndroidTransportTest {
                 assertEquals("/lab/memories", (next("501")["body"] as Map<*, *>)["directory"])
                 send("22", "getSessionConversation", thread)
                 val chat = next("22")["body"] as Map<*, *>
-                assertEquals(1, (chat["messages"] as List<*>).size)
+                val sent = (chat["messages"] as List<*>).single() as Map<*, *>
+                assertEquals("Check the north route", sent["text"])
+                val imagePin = (sent["promptFiles"] as List<*>).single() as Map<*, *>
+                assertEquals("field.png", imagePin["name"])
+                val image = thread + mapOf("sequence" to sent["sequence"]!!, "name" to imagePin["name"]!!, "bytes" to imagePin["bytes"]!!,
+                    "mimeType" to imagePin["mimeType"]!!, "identity" to imagePin["identity"]!!, "token" to imagePin["token"]!!)
+                for ((id, small) in listOf("921" to true, "922" to false)) {
+                    send(id, "downloadConversationImage", image + ("thumbnail" to small))
+                    val result = next(id)["body"] as Map<*, *>
+                    assertEquals("image", result["kind"])
+                    assertTrue((result["src"] as String).startsWith("$ORIGIN/preview/"))
+                    send(id, "cancel")
+                }
+                assertEquals(listOf(THUMBNAIL_PAGE, 0), rendered)
+
+                // A separate pairing, document store, channel and generation must
+                // reconstruct the same image from the conversation alone.
+                documents.remove(photo.scope, photo.id)
+                command("second")
+                val secondRegistry = newRegistry()
+                val code = temp.root.resolve("second")
+                secondRegistry.run(Command("pair", label = "Lab", address = address, trusted = true), Work(), code.readText())
+                assertTrue(code.delete())
+                val device = secondRegistry.selected()!!
+                assertNotEquals(host.token, device.token)
+                val coldFiles = Documents(temp.newFolder())
+                val coldPreviews = Previews(coldFiles) { inputFile, outputFile, _, _, _ ->
+                    assertArrayEquals(png, ByteArray(png.size).also { inputFile.readFully(it) })
+                    outputFile.write(png)
+                    RasterResult(1, 1, 1)
+                }
+                DataChannel({ ui.add(it) }, secondRegistry::revoke, coldFiles, coldPreviews, viewer).use { cold ->
+                    cold.bind(device)
+                    fun read(id: String, op: String, args: Map<String, Any>): Map<*, *> {
+                        val msg = mapOf("v" to 1, "handle" to device.handle, "generation" to cold.generation,
+                            "id" to id, "op" to op, "args" to args)
+                        cold.receive(ORIGIN, true, json.toJson(msg)) { replies.add(json.fromJson(it) as Map<*, *>) }
+                        return next(id)["body"] as Map<*, *>
+                    }
+                    val history = read("923", "getSessionConversation", thread)
+                    val entry = (history["messages"] as List<*>).single() as Map<*, *>
+                    val pin = (entry["promptFiles"] as List<*>).single() as Map<*, *>
+                    assertEquals(imagePin, pin)
+                    val request = thread + mapOf("sequence" to entry["sequence"]!!, "name" to pin["name"]!!,
+                        "bytes" to pin["bytes"]!!, "mimeType" to pin["mimeType"]!!, "identity" to pin["identity"]!!,
+                        "token" to pin["token"]!!, "thumbnail" to false)
+                    assertEquals("image", read("924", "downloadConversationImage", request)["kind"])
+                }
                 assertEquals(listOf("steer"), chat["capabilities"])
                 val receipt = thread + mapOf("clientMessageId" to "guide", "text" to "", "recoverOnly" to true)
                 send("23", "steerSessionConversationTurn", receipt)

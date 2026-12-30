@@ -2,6 +2,7 @@ package httpd
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -97,6 +98,11 @@ func (p *launchProvider) SendTurn(_ context.Context, msg ports.ChatUserMessage) 
 }
 
 type launchChat struct{ *chat.Service }
+
+// Keep automatic branch naming separate from the opening turn recorded by the provider.
+func (launchChat) RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error) {
+	return `{"title":"Compare","slug":"compare"}`, nil
+}
 
 func (c launchChat) DrainChatQueue(ctx context.Context, id domain.SessionID) error {
 	return c.DrainQueued(ctx, id)
@@ -731,4 +737,62 @@ func TestAndroidProjectPolicy(t *testing.T) {
 	}
 	require.Equal(t, before.Config, get(h, "other").Config)
 	require.Equal(t, before.Config, get(second, "lab").Config)
+}
+
+func TestAndroidLaunchPromptImage(t *testing.T) {
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	data, err := base64.StdEncoding.DecodeString(png)
+	require.NoError(t, err)
+	newHost := func(t *testing.T) *launchHost {
+		h := newLaunchHost(t, "lab")
+		project := domain.ProjectRecord{ID: "lab", Path: t.TempDir(), RegisteredAt: time.Now(), Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessCodex}, AgentConfig: domain.AgentConfig{Permissions: "accept-edits"}}}
+		require.NoError(t, h.store.UpsertProject(t.Context(), project))
+		return h
+	}
+	checkOpening := func(t *testing.T, h *launchHost, id domain.SessionID) {
+		t.Helper()
+		h.deliverOpening(t, id)
+		route := "sessions/" + string(id) + "/conversation"
+		var snapshot controllers.ConversationSnapshotResponse
+		require.NoError(t, json.Unmarshal([]byte(h.check(t, route+"?mobilePage=true&promptFiles=true", "", 200)), &snapshot))
+		require.Len(t, snapshot.Messages, 1)
+		row := snapshot.Messages[0]
+		require.Equal(t, "Compare", row.Text)
+		require.Len(t, row.PromptFiles, 1)
+		require.True(t, row.PromptFiles[0].Opening)
+		require.Equal(t, string(data), h.check(t, fmt.Sprintf("%s/image?sequence=%d&token=%s", route, row.Sequence, row.PromptFiles[0].Token), "", 200))
+	}
+	t.Run("explicit branch", func(t *testing.T) {
+		h := newHost(t)
+		before, _, err := h.store.GetProject(t.Context(), "lab")
+		require.NoError(t, err)
+		body := fmt.Sprintf(`{"mode":"chat","projectId":"lab","clientRequestId":"first","harness":"codex","branch":"lab-task","taskType":"implementation","prompt":"Compare","useMemories":false,"expectedLaunchKey":%q,"expectedApprovalMode":"accept-edits","attachments":[{"mimeType":"image/png","data":%q}]}`, before.WorkerLaunchDefaults("codex").Key, png)
+		h.check(t, "sessions", body, 201)
+		var receipt controllers.TaskReceiptResponse
+		require.NoError(t, json.Unmarshal([]byte(h.check(t, "projects/lab/task-receipts/first", "", 200)), &receipt))
+		checkOpening(t, h, receipt.SessionID)
+	})
+	t.Run("prepared workspace", func(t *testing.T) {
+		h := newHost(t)
+		var reservation controllers.PrepareTaskResponse
+		require.NoError(t, json.Unmarshal([]byte(h.check(t, "projects/lab/tasks/prepare", "{}", 202)), &reservation))
+		require.NotEmpty(t, reservation.TaskPreparation)
+		prep, found, err := h.store.GetSession(t.Context(), domain.SessionID(reservation.TaskPreparation))
+		require.NoError(t, err)
+		require.True(t, found && prep.IsTaskPreparation)
+		body := fmt.Sprintf(`{"mode":"chat","projectId":"lab","clientRequestId":"first","agent":"codex","taskPreparation":%q,"taskType":"implementation","brief":"Compare","approvalMode":"accept-edits","attachments":[{"mimeType":"image/png","data":%q}]}`, reservation.TaskPreparation, png)
+		var response controllers.DelegateTaskResponse
+		require.NoError(t, json.Unmarshal([]byte(h.check(t, "orchestrators/delegate", body, 202)), &response))
+		id := response.WorkerID
+		require.Equal(t, prep.ID, id)
+		promoted, found, err := h.store.GetSession(t.Context(), id)
+		require.NoError(t, err)
+		require.True(t, found && !promoted.IsTaskPreparation)
+		require.True(t, promoted.CreatedAt.After(prep.CreatedAt))
+		require.Eventually(t, func() bool {
+			row, found, err := h.store.GetSession(t.Context(), id)
+			return err == nil && found && row.ProvisionState == domain.SessionProvisionReady
+		}, 5*time.Second, 10*time.Millisecond)
+		checkOpening(t, h, id)
+	})
 }

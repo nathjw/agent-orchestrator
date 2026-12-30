@@ -26,6 +26,7 @@ import { checkNavigation } from "./navigation.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { changesHost, checkChanges } from "./changes.mjs";
+import { checkImages, imageHost } from "./chat-images.mjs";
 import { chatHost, checkChat, checkQueued } from "./chat.mjs";
 import { finishHost, checkFinish } from "./finish.mjs";
 import { checkSettings, settingsHost } from "./task-settings.mjs";
@@ -94,7 +95,8 @@ try {
 	if (large) await page.addInitScript(largeHost);
 	const activity = mode === "--activity";
 	if (activity) await page.addInitScript(activityHost);
-	const chat = readable || activity || large || commands || times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
+	const images = mode === "--chat-images";
+	const chat = images || readable || activity || large || commands || times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
 	const settings = process.argv.includes("--task-settings");
 	const team = settings || process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
@@ -130,6 +132,7 @@ try {
 	if (navigation || run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost, screens);
 	const before = process.argv.includes("--baseline");
+	if (images) await page.addInitScript(imageHost, before);
 	if (budget) await page.emulateMedia({ reducedMotion: "reduce" });
 	const capture = async name => {
 		if (process.env.AO_CAPTURE) await page.screenshot({ path: process.env.AO_CAPTURE + "/" + name + ".png" });
@@ -352,6 +355,7 @@ try {
 			else if (op === "listTaskAgents") body = { agents: [] };
 			else if (op === "getTaskWorkflow") body = { task: { taskId: tasks[0].id } };
 			else if (op === "getSessionMemoryContext") body = { directory: "/lab/memories", workspacePath: "/lab" };
+			else if (window.imageReply && ["getSessionConversation", "downloadConversationImage"].includes(op)) body = window.imageReply(op, args);
 			else if (window.chatReply && (op.includes("Conversation") || op.endsWith("ProjectPermissions") || op === "stageSessionAttachments")) body = window.chatReply(op, args);
 			else if (op === "listSessionConversationConfigOptions") body = { options: [] };
 			else if (op === "getSessionConversation") body = { sessionId: args.sessionId, controller: "ready",
@@ -426,7 +430,10 @@ try {
 		await page.reload();
 		await checkProjects({ page, button, back, before, capture });
 	}
-	if (details) {
+	if (images) {
+		await checkImages({page,button,back,before,capture});
+		assert.deepEqual(errors, []);
+	} else if (details) {
 		await checkDetails({ page, button, before, capture, back, metrics });
 		assert.deepEqual(errors, []);
 	} else if (agents) {

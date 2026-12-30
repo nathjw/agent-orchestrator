@@ -165,6 +165,12 @@ func (a *androidChat) ModelEffort(_ context.Context, id domain.SessionID, change
 	return chat.ModelEffort{ConversationID: "thread", Model: a.model, Revision: revision, Models: []ports.ChatModel{{ID: "river"}}}, nil
 }
 
+func (a *androidChat) SnapshotPage(ctx context.Context, id domain.SessionID, before, after, limit int64) (chat.Snapshot, error) {
+	s, err := a.Snapshot(ctx, id)
+	s.Conversation.SessionID, s.Conversation.ProjectID = id, "lab"
+	return s, err
+}
+
 func (a *androidChat) Snapshot(_ context.Context, id domain.SessionID) (chat.Snapshot, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

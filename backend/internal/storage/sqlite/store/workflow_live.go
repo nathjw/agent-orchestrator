@@ -151,6 +151,16 @@ func bindWorkflow(ctx context.Context, q *gen.Queries, id domain.SessionID, ref 
 	return err
 }
 
+// DirectWorkflowBrief excludes coordination and queue launches, which have
+// their own durable delivery identities and file ownership.
+func (s *Store) DirectWorkflowBrief(ctx context.Context, id domain.SessionID) (string, error) {
+	owner, err := s.WorkflowOwner(ctx, id)
+	if err != nil || owner.Executor != "engine" || !owner.Provisioned || owner.RunID == "" || owner.Item != "" || owner.RequestID != "" {
+		return "", err
+	}
+	return owner.Brief, nil
+}
+
 // WorkflowChatOpening returns the pending first position for this epoch.
 // No reservation is created on restore, fork or an empty interactive start.
 func (s *Store) WorkflowChatOpening(ctx context.Context, id domain.SessionID) (domain.SessionID, bool, error) {

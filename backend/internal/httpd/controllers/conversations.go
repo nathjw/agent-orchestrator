@@ -97,6 +97,8 @@ type turnAutoResumeService interface {
 // a client cannot reach the Chat path for a session that was created in TUI mode
 // even by calling these URLs directly. UI visibility is not the boundary.
 type ConversationsController struct {
+	Sessions     SessionService
+	Queue        WorkQueueService
 	Svc          ConversationService
 	ReviewPasses ReviewPassGuard
 	// Renders serves agent HTML renders. Nil answers the render route 501.
@@ -135,6 +137,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/chat-view", c.setChatView)
 	r.Get("/sessions/{sessionId}/conversation", c.snapshot)
 	r.Get("/sessions/{sessionId}/conversation/section", c.section)
+	r.Get("/sessions/{sessionId}/conversation/image", c.image)
 	r.Get("/reviews/{reviewId}/conversation/section", c.section)
 	r.Post("/sessions/{sessionId}/conversation/messages", c.send)
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
@@ -1210,6 +1213,9 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 	response := conversationPageResponse(snapshot, query.Get("steerSummaries") == "true" || query.Get("mobilePage") == "true")
 	response.CompactionBranchGuard = true
 	if query.Get("mobilePage") == "true" {
+		if query.Get("promptFiles") == "true" {
+			c.promptFiles(r.Context(), snapshot, &response, "")
+		}
 		writeMobilePage(w, r, response)
 		return
 	}

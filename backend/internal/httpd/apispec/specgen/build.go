@@ -1264,6 +1264,7 @@ type conversationSnapshotQuery struct {
 }
 
 type sessionConversationSnapshotQuery struct {
+	PromptFiles    *bool  `query:"promptFiles,omitempty" description:"Opt into verified prompt files on mobile pages. Replaces corresponding attachment footers and inline image summaries."`
 	MobilePage     *bool  `query:"mobilePage,omitempty" description:"Return a byte-bounded timeline with revision-bound body references, steer summaries and a cursor for remaining entries. Supersedes outputLimit."`
 	SteerSummaries *bool  `query:"steerSummaries,omitempty" description:"Return guidance receipts and attachment summaries without embedded attachments or provider replay input."`
 	BeforeSequence *int64 `query:"beforeSequence,omitempty" minimum:"1" description:"Read items older than this conversation sequence. Omit for the newest page."`
@@ -1468,6 +1469,10 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/image", id: "downloadConversationImage", tag: "conversations",
+			summary: "Read a verified raster attachment from the current conversation revision", pathParams: []any{controllers.SessionIDParam{}, controllers.PromptImageQuery{}},
+			resps: []respUnit{{http.StatusOK, controllers.WorkQueueAttachmentDownload{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		}, {
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/section", id: "getSessionConversationSection", tag: "conversations",
 			summary: "Read one section of a stored timeline entry", pathParams: []any{controllers.SessionIDParam{}, conversationSectionQuery{}},
 			resps: []respUnit{{http.StatusOK, controllers.ConversationSectionResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},

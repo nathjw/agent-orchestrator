@@ -2,7 +2,10 @@ package controllers
 
 import (
 	"net/http"
+	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 )
@@ -44,12 +47,48 @@ func (c *SessionsController) stageAttachments(w http.ResponseWriter, r *http.Req
 	}
 
 	id := sessionID(r)
+	var owner domain.SessionRecord
+	if in.ClientMessageID != "" {
+		if len(in.ClientMessageID) > 128 || len(in.Prompt) > 102400 || len(in.Names) != len(attachments) || c.Attachments == nil {
+			envelope.WriteAPIError(w, r, 400, "validation", "INVALID_ATTACHMENT_BINDING", "Invalid attachment binding", nil)
+			return
+		}
+		var err error
+		owner, err = c.Svc.GetRecord(r.Context(), id)
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+	}
 	paths, err := c.Svc.StageAttachments(r.Context(), id, attachments)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
+	if in.ClientMessageID != "" {
+		if len(paths) != len(attachments) || owner.ID != id {
+			envelope.WriteAPIError(w, r, 409, "conflict", "ATTACHMENT_BINDING_CHANGED", "Attachment staging changed", nil)
+			return
+		}
+		files := make([]attachmentstore.PromptFile, len(paths))
+		for i, path := range paths {
+			a := attachments[i]
+			files[i] = attachmentstore.Uploaded(path, in.Names[i], strings.ToLower(strings.TrimSpace(in.Attachments[i].MimeType)), a.Ext, a.Data)
+		}
+		text := in.Prompt
+		if strings.TrimSpace(text) == "" {
+			text = ""
+		} else {
+			text += "\n\n"
+		}
+		text += promptFooter(files, false)
+		if err := c.Attachments.SavePrompt(r.Context(), owner, "send:"+in.ClientMessageID, text, files); err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+	}
 	envelope.WriteJSON(w, http.StatusCreated, StageSessionAttachmentsResponse{
+		Bound:     in.ClientMessageID != "",
 		SessionID: id,
 		Paths:     paths,
 	})
