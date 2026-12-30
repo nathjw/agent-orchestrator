@@ -84,6 +84,7 @@ class HtmlViewerTest {
         val activity = survey()
         val editor = checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10000))
         editor.text = "Review this screenshot"
+        val target = checkNotNull(device.wait(Until.findObject(By.text("Send message").enabled(true)), 10000)).visibleBounds
         val name = "Screenshot_2026-12-30-22-21-32-65_fc7dae0525afffca7c529b7395a95e62.jpg"
         val resolver = activity.contentResolver
         val uri = requireNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
@@ -106,9 +107,25 @@ class HtmlViewerTest {
                 }
                 bitmap.recycle()
             }
-            text("Attach files").click()
-            text(name)
-            checkNotNull(device.wait(Until.findObject(By.text("Send message").enabled(true)), 10000)).click()
+            checkNotNull(device.wait(Until.findObject(By.text("Attach files").enabled(true)), 10000)).click()
+            // WebView 124 can keep the pre-picker accessibility tree. Check the
+            // rendered controls, then tap the original Android Send target.
+            val result = LinkedBlockingQueue<String>()
+            check(device.wait(Condition<UiDevice, Boolean> {
+                test.runOnMainSync {
+                    requireNotNull(visibleBrowser(activity.window.decorView)).evaluateJavascript("""(() => {
+                        const file = document.querySelector('.reply button[aria-label="1 file · $name"]')
+                        const send = document.querySelector('.reply button[aria-label="Send message"]:enabled')
+                        return file?.textContent.includes("$name") && !!send && [file, send].every(button => {
+                            const r = button.getBoundingClientRect()
+                            return r.width >= 48 && r.height >= 48 &&
+                                button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+                        })
+                    })()""") { result.offer(it) }
+                }
+                result.poll(2, TimeUnit.SECONDS) == "true"
+            }, 10000))
+            check(device.click(target.centerX(), target.centerY()))
             text("Message accepted")
             check(editor.text.isNullOrEmpty())
         } finally {

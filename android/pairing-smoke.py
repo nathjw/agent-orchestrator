@@ -1216,7 +1216,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         tap(control("Restart agent"))
         if not restarted.wait(10):
             raise RuntimeError("Missing guarded restart")
-        text("Agent restarted.")
+        text("Agent restarted", visible=("Timing recorded",))
         key("BACK")
         print("WebView completed history, cancellation, reopen, guarded resume and restart passed")
         # The IME observes this setting asynchronously. Enable it before
