@@ -1,3 +1,4 @@
+import { ActionRow, FileIcon } from "./ActionRow";
 import { Connection } from "./Header";
 import { createPortal } from "react-dom";
 import { HtmlPreview } from "./HtmlPreview";
@@ -6,7 +7,7 @@ import { useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNod
 import { CopyPreview, LiteralText, MarkdownReader, PartialPreview } from "./MarkdownReader";
 import { ImageViewer } from "./ImageViewer";
 import { WorkspaceIcon } from "./WorkspaceIcon";
-import { CheckIcon, FileTextIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { CheckIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { artifactAtPath, isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { artifactLink, parseArtifactLink } from "../../packages/shared/artifacts/links";
 import type { components } from "../../frontend/src/api/schema";
@@ -52,20 +53,7 @@ export function artifactReference(handle: string, link: string, version?: number
 		sessionId: parsed.sessionId, path: parsed.path, version };
 }
 
-// Only structured artifact outputs may resolve a relative path against
-// the reporting session. Never promote a workspace path or a generic attachment.
-export function ReportChip({ handle, reference, project, sessionId, open, fallback }: {
-	handle: string; reference: string; project?: string; sessionId?: string; open: (target: Artifact) => void; fallback?: ReactNode;
-}) {
-	if (typeof reference !== "string") return fallback;
-	const href = reference.startsWith("ao://") ? reference :
-		sessionId && !reference.includes(":") ? artifactLink(project || "__standalone__", sessionId, reference) : "";
-	const target = artifactReference(handle, href);
-	if (!target || !isHtmlArtifact(target)) return fallback;
-	return <button className="secondary" data-destination={href} onClick={() => open(target)}>
-		<FileTextIcon />Preview HTML · {target.sessionId} · {target.path}
-	</button>;
-}
+export type ReportLink = { reference: string; project?: string; sessionId?: string };
 
 export function sizeLabel(bytes: number) {
 	return bytes < 1024 ? bytes + " B" : bytes < 1048576 ? (bytes / 1024).toFixed(1) + " KiB" :
@@ -88,17 +76,64 @@ function linkDestination(raw: string, opening: string | undefined) {
 	return raw.slice(0, end);
 }
 
-export function ArtifactLinks({ text, handle, open }: { text: string; handle: string; open: (target: Artifact) => void }) {
-	const links = new Map<string, Artifact>();
+type LinkProps = { text?: string; reports?: ReportLink[]; handle: string; open: (target: Artifact) => void };
+
+export function ArtifactLinks(props: LinkProps) {
+	return artifactRows(props).list;
+}
+
+// Team interleaves labeled outputs with other references. Collect all destinations
+// before rendering, keeping each output's position even when a link repeats.
+export function artifactRows({ text = "", reports, handle, open }: LinkProps, outputs: (ReportLink | undefined)[] = []) {
+	const links = new Map<string, { href: string; target: Artifact; name: string; label: string }>();
+	const names = new Map<string, { projects: Set<string>; owners: Set<string>; paths: Set<string> }>();
+	function add(href: string, source: "text" | "report" | "output" = "text") {
+		const target = artifactReference(handle, href);
+		if (!target || source !== "text" && !isHtmlArtifact(target)) return;
+		const { project, sessionId, path } = target;
+		const key = JSON.stringify([project, sessionId, path]);
+		if (source !== "output" && links.has(key)) return;
+		const full = sessionId + " · " + path;
+		const label = source !== "text" ? "Preview HTML · " + full : full + (isHtmlArtifact(target) ? " · Preview HTML" : "");
+		const name = path.slice(path.lastIndexOf("/") + 1);
+		const link = { href, target, name, label };
+		if (source !== "output") links.set(key, link);
+		const group = names.get(name) ?? { projects: new Set<string>(), owners: new Set<string>(), paths: new Set<string>() };
+		group.projects.add(project);
+		group.owners.add(sessionId);
+		group.paths.add(path);
+		names.set(name, group);
+		return link;
+	}
 	for (const match of text.matchAll(/ao:\/\/sessions\/[^\s<>"`]+/g)) {
-		const link = linkDestination(match[0], text[match.index - 1]);
-		const target = artifactReference(handle, link);
-		if (target) links.set(link, target);
+		add(linkDestination(match[0], text[match.index - 1]));
 		if (links.size >= 16) break;
 	}
-	return Array.from(links, ([link, target]) => <button className="secondary" key={link} data-destination={link} onClick={() => open(target)}>
-		<FileTextIcon />{target.sessionId} · {target.path}{isHtmlArtifact(target) && " · Preview HTML"}
-	</button>);
+	// Only structured artifact outputs may resolve a relative path against
+	// the reporting session. Never infer a file from a name in the message.
+	function addReport({ reference, project, sessionId }: ReportLink, source: "report" | "output") {
+		if (typeof reference !== "string") return;
+		if (reference.startsWith("ao://")) return add(reference, source);
+		if (!sessionId || reference.includes(":")) return;
+		return add(artifactLink(project || "__standalone__", sessionId, reference), source);
+	}
+	for (const report of reports ?? []) addReport(report, "report");
+	const grouped = Array.from(links.values());
+	const separate = outputs.map(output => output && addReport(output, "output"));
+	function row({ href, target, name, label }: typeof grouped[number]) {
+		const { projects, owners, paths } = names.get(name)!;
+		const project = projects.size > 1 ? target.project || "Standalone" : "";
+		const detail = [project, owners.size > 1 && target.sessionId, paths.size > 1 && target.path.slice(0, -name.length)]
+			.filter(Boolean).join(" · ");
+		return <ActionRow key={href} icon={<FileIcon path={target.path} />} data-destination={href}
+			aria-label={project ? label + " · " + project : label} onClick={() => open(target)}>
+			<bdi>{name}</bdi>{detail && <small>{detail}</small>}
+		</ActionRow>;
+	}
+	const list = grouped.length ? <div className="action-list" role="group" aria-label="Linked files">
+		{grouped.map(row)}
+	</div> : null;
+	return { list, outputs: separate.map(link => link && row(link)) };
 }
 
 export async function versions(api: PairedClient, target: Artifact, signal: AbortSignal) {

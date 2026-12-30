@@ -1,9 +1,10 @@
-import { ChevronRight, ListPlus, MessageSquareDiff, Quote } from "lucide-react";
+import { ChevronUp, FileSearch, ListPlus, MessageSquareDiff, Quote } from "lucide-react";
 import { HeaderOptions } from "./Header";
 import { useRefreshRead } from "./Pull";
 import { WorkflowSummary } from "./WorkflowSummary";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
+import { ActionRow, FileIcon } from "./ActionRow";
+import { MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
 import { confirmed } from "../../frontend/src/renderer/lib/workflow-activity";
 import { AcceptPlanning } from "./AcceptPlanning";
@@ -121,13 +122,12 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 	const refs = references(result);
 	const supporting = new Set(result.references.flatMap(ref => ref.supporting ?? []));
 	const label = result.presentationOnly ? "Presentation only" : checks ? "Current delivery" : "Previous delivery";
-	return <section className="delivery" aria-label={label}>
+	return <section className={checks ? "delivery" : "delivery historical"} aria-label={label}>
 		{(!checks || result.presentationOnly) && <small>{label} · Cycle {result.epoch}</small>}
 		<Outcome summary={result.summary} pin={scope.version} />
-		{!checks && <button className="secondary" aria-expanded={expanded} onClick={() => expand(!expanded)}>
-			{expanded ? "Hide" : "Inspect"} evidence</button>}
-		{expanded && !checks && <small>Delivered {new Date(result.deliveredAt).toLocaleString()}</small>}
-		<QueryState query={history} name="earlier evidence" />
+		{!checks && <button className="inline-action" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+			{expanded ? <ChevronUp aria-hidden /> : <FileSearch aria-hidden />}{expanded ? "Hide" : "Inspect"} evidence</button>}
+		{expanded && <QueryState query={history} name="earlier evidence" />}
 		{(checks || expanded) && refs.map((ref, i) => {
 			const check = values?.[i];
 			const item = ref.kind === "proposal" ? linkedProposal(ref, queue?.view) : undefined;
@@ -146,34 +146,33 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 			const returnTo = focus === pin ? trigger : undefined;
 			let row;
 			if (ref.kind === "artifact" && file && (ref.projectId ?? "") === scope.project) {
-				row = <button className="secondary result-file" {...destination} onClick={() => open(file)}>
-					<FileTextIcon /><span>{caption || ref.reference} · v{ref.version}
-						<small>{file.html && "Preview HTML · "}{supporting.has(ref) ? "Supporting evidence" : "Saved file"}
-							{caption && caption !== ref.reference && " · " + ref.reference}</small>
-					</span><ChevronRight />
-				</button>;
+				row = <ActionRow icon={<FileIcon path={ref.reference} />} {...destination} onClick={() => open(file)}>
+					{caption || ref.reference} · v{ref.version}
+					<small>{file.html && "Preview HTML · "}{supporting.has(ref) ? "Supporting evidence" : "Saved file"}
+						{caption && caption !== ref.reference && " · " + ref.reference}</small>
+				</ActionRow>;
 			} else if (proposal && ref.projectId === scope.project && item) {
-				row = <button className="secondary result-file" {...destination} aria-description="Review proposal in Queue"
+				row = <ActionRow icon={<ListPlus />} {...destination} aria-description="Review proposal in Queue"
 					ref={returnTo} onClick={() => {
 						remember(pin);
 						nav.open(itemRoute(item));
 					}}>
-					<ListPlus /><span>{itemTitle(item)}
-						<small>{item.draft ? "Draft · Separate approval required" :
-							describe(item, !!queue?.view?.queue.running).phase}</small></span><ChevronRight />
-				</button>;
+					{itemTitle(item)}
+					<small>{item.draft ? "Draft · Separate approval required" :
+						describe(item, !!queue?.view?.queue.running).phase}</small>
+				</ActionRow>;
 			} else if (ref.kind === "response" && owner && check) {
 				const response = check.response;
 				const note = caption && caption !== "Returned response" && caption !== response && caption !== result.summary && caption;
 				row = <div className="result-response">
-					<button className="ghost result-file" {...destination} aria-description="Open returned response in Chat"
+					<ActionRow icon={<MessageSquareIcon />} {...destination} aria-description="Open returned response in Chat"
 						ref={returnTo} onClick={() => {
 							remember(pin);
 							nav.open(taskRoute(lead, { tab: "Chat", messageId: ref.reference,
 								conversationId: ref.conversationId, turnId: ref.turnId }, owner.id === lead.id ? undefined : owner));
 						}}>
-						<MessageSquareIcon /><span>Returned response{source && " · " + source}</span><ChevronRight />
-					</button>
+						Returned response{source && " · " + source}
+					</ActionRow>
 					{note && <small>{note}</small>}
 					{response && response !== result.summary && <EvidenceText {...{ lead, client, pin }} kind="response" text={response}
 						description={source || "Returned response"} />}
@@ -182,22 +181,23 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 				row = <small>{caption || ref.kind} · {ref.reference}{ref.version && " · v" + ref.version}</small>;
 			}
 			return <Fragment key={pin}>
-				{start && <h3>{proposal ? "Proposal" : "Evidence"}</h3>}
+				{start && (checks || proposal || i > 0) && <h3>{proposal ? "Proposal" : "Evidence"}</h3>}
 				{ref.group && <small>{ref.group}</small>}
 				<div className="result-ref">
 					{row}
 					{owner && source && ref.kind !== "response" &&
-						<button className="ghost result-source" data-anchor={"source/" + pin} data-destination={pin} ref={returnTo}
+						<ActionRow icon={<MessageSquareIcon />} className="result-source" data-anchor={"source/" + pin} data-destination={pin} ref={returnTo}
 							onClick={() => {
 								remember(pin);
 								nav.open(taskRoute(lead, { tab: "Details" }, owner));
 							}}>
-							<MessageSquareIcon />Source agent · {source}<ChevronRight />
-						</button>}
+							Source agent · {source}
+						</ActionRow>}
 					{check?.error && !loadingProposal && <p role="alert">{check.error}</p>}
 				</div>
 			</Fragment>;
 		})}
+		{expanded && !checks && <small>Delivered {new Date(result.deliveredAt).toLocaleString()}</small>}
 		{feedback && lead.taskLifecycle === "open" && <Feedback lead={lead} nav={nav} client={client} delivery={result} multiple={multiple} />}
 	</section>;
 }

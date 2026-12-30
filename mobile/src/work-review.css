@@ -40,14 +40,8 @@
 .review-notice strong { display: block; margin-bottom: 3px; color: var(--foreground); }
 .review-notice svg { color: var(--blue); margin-top: 2px; }
 .execution-facts, .execution-details { font-size: .875rem; user-select: text; }
-.execution-facts, .execution-details > button { background: var(--card); border-radius: 14px; }
-.execution-details > button {
-	color: inherit; gap: 10px; text-align: start; padding: 10px 12px;
-}
-.execution-details > button[aria-expanded=true] { border-radius: 14px 14px 0 0; }
-.execution-details > button[aria-expanded=true] + div > :first-child {
-	border-top: 1px solid var(--border); border-radius: 0 0 14px 14px;
-}
+.execution-facts, .execution-details > button + div > :first-child { border-radius: 14px; }
+.execution-facts { background: var(--card); }
 .execution-details > button svg, .review-fact svg { width: 17px; height: 17px; stroke-width: 1.65; color: var(--blue); }
 .execution-details > button svg:last-child { margin-left: auto; color: var(--muted-foreground); }
 .execution-details > button[aria-expanded=true] svg:last-child { transform: rotate(180deg); }

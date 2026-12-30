@@ -25,7 +25,7 @@ function ProviderLink({ pr, client }: { pr: Parameters<typeof providerPage>[0]; 
 	const url = providerPage(pr);
 	if (!url) return <p>External link unavailable. Open #{pr.number} on Desktop.</p>;
 	return <>
-		<button className="secondary" disabled={!client} onClick={() => client?.openPullRequest(url).catch(() => fail(true))}>
+		<button className="inline-action" disabled={!client} onClick={() => client?.openPullRequest(url).catch(() => fail(true))}>
 			<ArrowUpRightIcon />Open #{pr.number} outside AO · {new URL(url).host}</button>
 		{failed && <p role="alert">Couldn’t open provider. Use Desktop.</p>}
 	</>;

@@ -1,3 +1,4 @@
+import { ActionRow } from "./ActionRow";
 import { diffLines } from "diff";
 import { useContext, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -110,9 +111,9 @@ export function Documents({ step, run, scope, pane, beside, dismiss }: {
 	</div>;
 	return <>
 		{pane ? !full && createPortal(reader, pane) : <div className="run-tools">
-			<button className="secondary compare-file" ref={opener} onClick={() => setMode("focused")}>
-				<FileTextIcon /><span>{title}{both && <small>{tab}{!!feedback?.length && " · Earlier feedback"}</small>}</span>
-			</button>
+			<ActionRow icon={<FileTextIcon />} className="compare-file" ref={opener} onClick={() => setMode("focused")}>
+				{title}{both && <small>{tab}{!!feedback?.length && " · Earlier feedback"}</small>}
+			</ActionRow>
 			{beside && <button className="ghost" onClick={beside}>Beside notes</button>}
 		</div>}
 		{full && <Sheet title="Pinned evidence" close={() => {
@@ -140,8 +141,8 @@ export function RecordDetails({ card, lead, agents, nav }: {
 			{s.agentSession && <p>{agent && title(agent)} · {s.agentSession} · {s.agentSettings}</p>}
 			{card.conversation && <p>{card.conversation} · {s.conversation?.reason}</p>}
 			{s.agentTurn && (agent && agent.mode === "chat" ?
-				<button className="secondary" onClick={() => nav.open(taskRoute(lead, { tab: "Chat", turnId: s.agentTurn },
-					agent === lead ? undefined : agent))}><BotIcon />Assigned turn · {s.agentTurn}</button> :
+				<ActionRow icon={<BotIcon />} onClick={() => nav.open(taskRoute(lead, { tab: "Chat", turnId: s.agentTurn },
+					agent === lead ? undefined : agent))}>Assigned turn · {s.agentTurn}</ActionRow> :
 				<p>Turn {s.agentTurn} · Conversation unavailable here. Inspect on Desktop.</p>)}
 			{s.kind === "agent" && !confirmed(s) && <p>{s.failed || s.receipt === "failed" ? "Submission failed" :
 				"No confirmed result. Finishing a turn alone does not submit the required output."}</p>}

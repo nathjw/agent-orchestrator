@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Brain, CircleUserRound, Clock, Gauge, Hash, ListChecks, ListOrdered, Rocket, Server, ShieldCheck,
+import { Bot, Brain, ChevronDown, ChevronUp, CircleUserRound, Clock, Gauge, Hash, ListChecks, ListOrdered, Rocket, Server, ShieldCheck,
 	UserCheck, Workflow, Users } from "lucide-react";
 import { operation } from "../../frontend/src/renderer/lib/workflow-run-labels";
 import { implementationRef } from "../../packages/product-ui/src/workflow-default";
@@ -38,10 +38,10 @@ function ReviewBrief({ prompt }: { prompt: string }) {
 		<div ref={ref} className={"review-brief" + (expanded ? "" : " bounded")}>
 			<span>Brief</span><bdi id={id} role="group" aria-label="Brief to send" tabIndex={0}>{prompt}</bdi>
 		</div>
-		{long && <button className="ghost" aria-expanded={expanded} aria-controls={id} onClick={() => {
+		{long && <button className="inline-action" aria-expanded={expanded} aria-controls={id} onClick={() => {
 			if (expanded) ref.current?.scrollIntoView({ block: "start" });
 			expand(!expanded);
-		}}>{expanded ? "Show less" : "Show full brief"}</button>}
+		}}>{expanded ? <ChevronUp /> : <ChevronDown />}{expanded ? "Show less" : "Show full brief"}</button>}
 	</div>;
 }
 

@@ -112,7 +112,12 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 				top = Math.max(top, r.top);
 				bottom = Math.min(bottom, r.bottom);
 			}
-			const edges = [left + 3, right - 3].every(x => [top + 3, bottom - 3].every(y => document.elementFromPoint(x, y) === el));
+			// Probe both straight edges beside each rounded corner. Fractional
+			// layout can put a 3px diagonal inset outside the textarea's arc.
+			const radius = parseFloat(getComputedStyle(el).borderTopLeftRadius);
+			const hit = (x, y) => document.elementFromPoint(x, y) === el;
+			const edges = [left + radius, right - radius].every(x => hit(x, top + 3) && hit(x, bottom - 3)) &&
+				[top + radius, bottom - radius].every(y => hit(left + 3, y) && hit(right - 3, y));
 			return { height: Math.round(bottom - top), edges };
 		});
 		console.log(width, height, "visible Brief", visible);

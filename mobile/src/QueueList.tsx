@@ -1,4 +1,5 @@
-import { Bell, Check, CircleAlert, CirclePlay, CircleStop, Clock, History, Kanban, Layers, ListPlus, Pencil } from "lucide-react";
+import { ActionRow } from "./ActionRow";
+import { Bell, Check, ChevronDown, FilePenLine, CircleAlert, CirclePlay, CircleStop, Clock, History, Kanban, Layers, ListPlus, Pencil } from "lucide-react";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronIcon, MoreHorizontalIcon, PlusIcon } from "../../packages/product-ui/src/icons";
 import { useCreations } from "./QueueEditor";
@@ -74,15 +75,15 @@ function PhoneCopies({ nav, listed, pin }: {
 	// Visible host rows already offer Continue phone edits. Keep a separate
 	// path for copies outside this view, including removed and paged items.
 	const missing = view && !query.error ? edits.filter(e => !listed(e.item)) : [];
-	const copies = <>
-		{creations.map(c => <button key={c.draft} className="secondary" disabled={!view}
+	const copies = <div className="action-list">
+		{creations.map(c => <ActionRow key={c.draft} icon={<FilePenLine />} disabled={!view}
 			onClick={() => nav.open({ kind: "brief", lane: c.lane, origin: c.draft })}>
 			Continue phone draft · {view?.lanes.find(l => l.id === c.lane)?.name || (c.draft === "orchestrator" ? "Orchestrator" : project)}
-		</button>)}
-		{missing.map(e => <button className="secondary" key={e.instance} disabled={!client}
+		</ActionRow>)}
+		{missing.map(e => <ActionRow icon={<FilePenLine />} key={e.instance} disabled={!client}
 			onClick={event => nav.select({ kind: "item", item: e.item, revision: e.revision, edit: true }, event.currentTarget)}>
-			Open phone copy · {e.item} · Revision {e.revision}</button>)}
-	</>;
+			Open phone copy · {e.item} · Revision {e.revision}</ActionRow>)}
+	</div>;
 	const copiesCount = creations.length + missing.length;
 	return copiesCount > 1 ? <details className="queue-copies" data-anchor-group="">
 		<summary data-anchor="phone-copies" onClick={event => pin(event.currentTarget)}>
@@ -140,9 +141,9 @@ export function QueueList({ nav }: { nav: Navigation }) {
 			{content}{selected && <Check className="selected-mark" />}
 		</button>;
 	}
-	function create(lane = "") {
+	function create(lane = "", source?: HTMLButtonElement) {
 		openOptions(undefined);
-		nav.open({ kind: "brief", lane });
+		nav.open({ kind: "brief", lane }, source);
 	}
 	const [search, find] = useView(scope, "search", "");
 	const [, clearLaneSearch] = useView({ project, form: "queue-Lanes" }, "search", "");
@@ -284,8 +285,8 @@ export function QueueList({ nav }: { nav: Navigation }) {
 		const count = limit(key);
 		return <>{items.slice(0, count).map((i, index) =>
 			<QueueRow key={JSON.stringify([i.id, i.createdAt])} ref={isTarget(i) ? target : undefined} item={i} nav={nav} order={tab === "Lanes" && !term ? index + 1 : undefined} />)}
-			{items.length > count && <button className="secondary" onClick={() => more({ ...pages, [key]: count / pageSize + 1 })}>
-				Show more · {items.length - count} remaining</button>}</>;
+			{items.length > count && <button className="inline-action" onClick={() => more({ ...pages, [key]: count / pageSize + 1 })}>
+				<ChevronDown />Show more · {items.length - count} remaining</button>}</>;
 	}
 	const partial = view?.hasMore;
 	function laneStatus(lane: Lane, count: number) {
@@ -343,7 +344,10 @@ export function QueueList({ nav }: { nav: Navigation }) {
 								{groups.map(({ lane, visible, active }) => <section className="queue-lane" key={lane.id} data-anchor-group="">
 									{laneHeader(lane, active.length)}
 									{visible.length ? rows(visible, lane.id) : term ? <p>No matches.</p> :
-										<button className="secondary" disabled={incompatible} onClick={() => create(lane.id)}>New draft</button>}
+										<button className="inline-action" disabled={incompatible} data-anchor={"draft-" + lane.id}
+											data-created={lane.createdAt} onClick={event => create(lane.id, event.currentTarget)}>
+											<PlusIcon />New draft
+										</button>}
 								</section>)}
 							</div>}
 							{!groups.length && (focus ? <button className="ghost" onClick={() => focusLane()}>Lane unavailable · Show all work</button> :

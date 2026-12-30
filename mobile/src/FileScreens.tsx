@@ -1,7 +1,8 @@
 import { createContext, useContext, useLayoutEffect, useRef } from "react";
 import { CompanionChat } from "./Chat";
 import { HeaderOptions } from "./Header";
-import { FileTextIcon } from "../../packages/product-ui/src/icons";
+import { MessageSquare } from "lucide-react";
+import { ActionRow, FileIcon } from "./ActionRow";
 import type { components } from "../../frontend/src/api/schema";
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import type { PairedClient, Session } from "./client";
@@ -25,12 +26,13 @@ export function WorkflowLinks({ refs = [], text }: { refs?: Reference[]; text?: 
 	if (!reader) return null;
 	const { handle, open } = reader;
 	if (text) return <ArtifactLinks text={text} handle={handle} open={open} />;
-	return refs.flatMap(ref => [ref, ...ref.supporting ?? []]).filter(ref => ref.kind === "artifact").map((ref, i) =>
-		ref.sessionId ? <button key={i} className="secondary" onClick={() => open({
+	const files = refs.flatMap(ref => [ref, ...ref.supporting ?? []]).filter(ref => ref.kind === "artifact");
+	return <div className="action-list">{files.map((ref, i) =>
+		ref.sessionId ? <ActionRow key={i} icon={<FileIcon path={ref.reference} />} onClick={() => open({
 			handle, sessionId: ref.sessionId!, project: ref.projectId ?? "", artifactId: ref.artifactId,
 			path: ref.reference, version: ref.version, fingerprint: ref.fingerprint,
-		})}><FileTextIcon />{ref.caption || ref.reference}{ref.version && " · v" + ref.version}{isHtmlArtifact({ path: ref.reference }) && " · Preview HTML"}</button> :
-			<p key={i}>File owner unavailable</p>);
+		})}>{ref.caption || ref.reference}{ref.version && " · v" + ref.version}{isHtmlArtifact({ path: ref.reference }) && " · Preview HTML"}</ActionRow> :
+			<p key={i}>File owner unavailable</p>)}</div>;
 }
 
 export function Results({ row, host, client, nav, refreshTask, stale, recovery, teamBlocked, agents, open, query }: Props & {
@@ -64,21 +66,23 @@ export function Results({ row, host, client, nav, refreshTask, stale, recovery, 
 }
 
 function TaskFiles({ row, host, open }: Props & { open: (file: Artifact) => void }) {
-	return <>
+	return <div className="action-list">
 		{row.artifactFiles?.map(file => {
 			const html = isHtmlArtifact(file);
 			const unregistered = html && file.registered !== true;
 			const hint = unregistered ? "Register this report on the host to preview it." : html ? "Preview HTML" : "Saved versions";
-			return <button key={file.path} data-anchor={file.path} className="secondary result-file" disabled={unregistered}
+			const size = sizeLabel(file.size);
+			return <ActionRow icon={<FileIcon path={file.path} />} key={file.path} data-anchor={file.path} disabled={unregistered}
+				aria-label={file.path + " · " + size + " · " + hint}
 				onClick={event => {
 					event.currentTarget.focus({ preventScroll: true });
 					open({ handle: host.handle, project: row.projectId ?? "", sessionId: row.id, artifactId: file.id,
 						instance: instance(row), path: file.path, fingerprint: file.sha256, html });
 				}}>
-				<FileTextIcon /><span>{file.path}<small>{sizeLabel(file.size)} · {hint}</small></span>
-			</button>;
+				<bdi>{file.path}</bdi><small>{size}{unregistered && " · " + hint}</small>
+			</ActionRow>;
 		})}
-	</>;
+	</div>;
 }
 
 // A delivered file normally sits beside its decision. Explicitly pairing it
@@ -106,10 +110,10 @@ export function ResultReader({ row, lead, host, client, nav, stale, file, select
 		const button = opener.current;
 		if (button instanceof HTMLElement) queueMicrotask(() => button.focus({ preventScroll: true }));
 	}, []);
-	const action = slot && row.mode === "chat" && <button className="secondary" onClick={() => {
+	const action = slot && row.mode === "chat" && <button className="inline-action" onClick={() => {
 		if (!slot.split) slot.reply(true);
 		show(true);
-	}}>{slot.split ? "Beside chat" : "Reply in Chat"}</button>;
+	}}><MessageSquare />{slot.split ? "Beside chat" : "Reply in Chat"}</button>;
 	return <>
 		<Evidence client={client} target={file} alongside={file.pinned && !paired} inline={paired}
 			action={visible ? undefined : action} select={next => {
@@ -139,8 +143,8 @@ export function WorkflowFiles({ row, run }: Pick<Props, "row"> & { run: componen
 	const selected = docs.find(doc => doc.id === key);
 	return <>
 		{run?.truncated && <p role="alert">Partial workflow evidence. Review the full run on Desktop.</p>}
-		{docs.map((doc, i) => <button className="secondary" key={i} onClick={() => inspect(doc.id)}>
-			<FileTextIcon />{doc.title} · {doc.version}</button>)}
+		<div className="action-list">{docs.map((doc, i) => <ActionRow icon={<FileIcon path={doc.title} />} key={i} onClick={() => inspect(doc.id)}>
+			{doc.title} · {doc.version}</ActionRow>)}</div>
 		<WorkflowLinks refs={run?.steps.flatMap(step => step.presented ?? [])} />
 		{key && (selected ? <MarkdownReader name={selected.title} scope={{ ...scope, version: key }}
 			close={() => inspect(undefined)} content={{ kind: "text", text: selected.content, truncated: false }}

@@ -1,4 +1,5 @@
-import { ChevronRight, Circle, CircleAlert, CircleCheck, FolderOpen, GitFork, LoaderCircle } from "lucide-react";
+import { ActionRow } from "./ActionRow";
+import { ChevronRight, ChevronUp, FilePenLine, Circle, CircleAlert, CircleCheck, FolderOpen, GitFork, LoaderCircle } from "lucide-react";
 import { WorkflowSummary } from "./WorkflowSummary";
 import { implementationRef, implementationLabel } from "../../packages/product-ui/src/workflow-default";
 import { Reference } from "./Reference";
@@ -62,8 +63,8 @@ function ResearchDraft({ run, lead, client, nav }: Props & { run: Run }) {
 		} catch { fail(true); } finally { active.current = null; wait(false); }
 	}
 	return <>
-		<button className="secondary" disabled={!client || loading} onClick={prepare}>
-			{existing ? "Continue Planning draft" : "Prepare new Planning draft"}</button>
+		<button className="inline-action" aria-busy={loading} disabled={!client || loading} onClick={prepare}>
+			<FilePenLine />{existing ? "Continue Planning draft" : "Prepare new Planning draft"}</button>
 		{error && <p role="alert">Original question unavailable. Check this run on Desktop.</p>}
 	</>;
 }
@@ -108,8 +109,8 @@ function History({ view, tab, scope, ...props }: Props & { view: RunView; tab: s
 	const entries = tab === "Activity" ? view.activity : view.steps.filter(c => c.step?.agentSession || c.step?.kind === "agent")
 		.map(card => ({ card, id: card.id, at: card.at, title: card.title, text: card.text, revision: card.step!.revision }));
 	return <>
-		{tab === "Agents" && <button className="secondary" onClick={() => props.nav.open(taskRoute(props.lead, { tab: "Team" }))}>
-			<BotIcon />Team and reports</button>}
+		{tab === "Agents" && <ActionRow icon={<BotIcon />} onClick={() => props.nav.open(taskRoute(props.lead, { tab: "Team" }))}>
+			Team and reports</ActionRow>}
 		{!entries.length && <p>{tab === "Agents" ? "No assignments recorded." : "No recorded activity."}</p>}
 		{entries.map(({ card, id, at, title, text, revision }) => <details key={id} data-anchor={id} className="run-node"
 			open={open.includes(id)} onToggle={e => {
@@ -187,8 +188,8 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 		} catch { fail(true); } finally { wait(false); busy.current = null; }
 	}
 	const loadHistory = <>
-		{cursor && <button className="secondary" disabled={loading || !client} onClick={earlier}>
-			{loading ? "Loading…" : history.gapBefore || history.refreshBefore ? "Load missing history" : "Load earlier history"}</button>}
+		{cursor && <button className="inline-action" aria-busy={loading} disabled={loading || !client} onClick={earlier}>
+			<ChevronUp />{loading ? "Loading…" : history.gapBefore || history.refreshBefore ? "Load missing history" : "Load earlier history"}</button>}
 		{error && <p role="alert">Earlier history unavailable. Try again on the original host.</p>}
 	</>;
 	const { headline } = current;

@@ -1,4 +1,5 @@
-import { ArrowRight, Play, Trash2 } from "lucide-react";
+import { ActionRow } from "./ActionRow";
+import { ArrowRight, FilePenLine, Play, Trash2 } from "lucide-react";
 import { effectiveWorkflow, implementationRef, workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
@@ -75,8 +76,8 @@ export function PublishedWorkflows({ project, client, nav }: Props) {
 			{workflows?.map(d => <PublishedEntry key={d.ref} project={project} nav={nav} definition={d}
 				disabled={!query.verified} />)}
 			{drafts.filter(ref => !workflows?.some(d => d.ref === ref)).map(ref =>
-				<button key={ref} data-anchor={ref} className="secondary" onClick={event =>
-					nav.open({ kind: "brief", origin: "published-" + ref }, event.currentTarget)}>Continue phone draft · {ref}</button>)}
+				<ActionRow key={ref} data-anchor={ref} icon={<FilePenLine />} onClick={event =>
+					nav.open({ kind: "brief", origin: "published-" + ref }, event.currentTarget)}>Continue phone draft · {ref}</ActionRow>)}
 		</section>
 	</ReadingPane>;
 }

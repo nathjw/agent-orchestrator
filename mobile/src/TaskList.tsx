@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { Archive, CircleAlert, CircleCheck, CirclePause, CirclePlay, CircleX, Clock, FileText,
+import { Archive, ChevronDown, ChevronUp, CircleAlert, CircleCheck, CirclePause, CirclePlay, CircleX, Clock, FileText,
 	GitMerge, GitPullRequest, LoaderCircle, MessageCircle, MessageCircleQuestionMark } from "lucide-react";
 import { CheckIcon, ChevronIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { toSessionStatus } from "../../packages/product-ui/src/session-models";
@@ -287,12 +287,12 @@ export function TaskList({ project, client, nav, attention }: Props) {
 			{needs && !total && unverified && <p role="status">Some {singular} statuses are unconfirmed.</p>}
 			{alerts.map(item => <QueueRow key={JSON.stringify([item.id, item.createdAt])} nav={nav} item={item} />)}
 			{needs && <QueryState query={attention} name="Inbox" />}
-			{needs && attention.previous && <button className="secondary"
+			{needs && attention.previous && <button className="inline-action" aria-busy={attention.paging}
 				data-destination={JSON.stringify(["requests", project, "previous", attention.value?.pages])}
-				disabled={!attention.verified || attention.paging} onClick={attention.previous}>Earlier requests</button>}
-			{needs && attention.value?.more && <button className="secondary"
+				disabled={!attention.verified || attention.paging} onClick={attention.previous}><ChevronUp />Earlier requests</button>}
+			{needs && attention.value?.more && <button className="inline-action" aria-busy={attention.paging}
 				data-destination={JSON.stringify(["requests", project, "more", attention.value?.pages])}
-				disabled={!attention.verified || attention.paging} onClick={attention.more}>Check more requests</button>}
+				disabled={!attention.verified || attention.paging} onClick={attention.more}><ChevronDown />Check more requests</button>}
 			{receipt && <p role="status">Receipt unconfirmed. Check the {singular} on this phone.</p>}
 			{inboxOnly && <p role="status">Check Inbox for other open requests{project && " in this project"}.</p>}
 			{caughtUp && <section className="tasks-clear" role="status">
@@ -351,10 +351,10 @@ export function TaskList({ project, client, nav, attention }: Props) {
 					</button>
 				</Fragment>;
 			})}
-			{more && <button className="secondary" data-destination={JSON.stringify(["more", listScope, query.value?.pages])}
+			{more && <button className="inline-action" data-destination={JSON.stringify(["more", listScope, query.value?.pages])}
 				disabled={!query.verified || paging} aria-busy={paging} onClick={() => {
 				setBatch(query.value!.pages); loadMore();
-			}}>Load more</button>}
+			}}><ChevronDown />Load more</button>}
 		</ReadingPane>
 	</>;
 }

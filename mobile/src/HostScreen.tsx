@@ -395,7 +395,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 					</button>
 				</div>)}
 				{!hosts.length && <p>Connect directly to the Linux host. Desktop can stay closed.</p>}
-				{hosts.length > 0 && <button className="secondary" data-opener="pair" disabled={!!busy} onClick={() => navigate("pair")}><PlusIcon />Pair another host</button>}
+				{hosts.length > 0 && <button className="inline-action" data-opener="pair" disabled={!!busy} onClick={() => navigate("pair")}><PlusIcon />Pair another host</button>}
 			</section>
 			<section className="detail" ref={detail}>
 				{pairing ? <UnpairedHostView model={{

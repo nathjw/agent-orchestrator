@@ -1,3 +1,4 @@
+import { actionLayout } from "./action-layout.mjs";
 import { drawer, reach, settle } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import { tapDuringRefresh } from "./refresh.mjs";
@@ -152,6 +153,36 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	const detail = page.getByRole("region", { name: "Task details" });
 	const evidence = button(/coverage.csv · v2/).first();
 	const proposal = button(/Tune map contrast.*Separate approval required/);
+	async function checkHistory() {
+		await page.evaluate(() => {
+			const lab = window.resultLab;
+			lab.empty = true;
+			delete lab.response;
+			window.aoWindow = { scale: 1, ime: false };
+			window.dispatchEvent(new Event("ao-window"));
+			Object.assign(lab.task, { lifecycle: "open", completionReason: "", revision: 13, epoch: 3, outputReady: false });
+			lab.task.planningResults[1].current = false;
+		});
+		await pull(page, "results");
+		await page.getByText("No current delivery").waitFor();
+		await page.getByText(/Gap · No rural data/).waitFor();
+		const history = page.getByRole("region", { name: "Previous delivery" });
+		const toggles = history.locator("button[aria-expanded]").filter({ hasText: /evidence/ });
+		await actionLayout({ page, capture, before }, "history", toggles, 2);
+		await toggles.first().press("Enter");
+		await evidence.waitFor();
+		await actionLayout({ page, capture, before }, "expanded", toggles, 2);
+		if (before) return;
+		assert.equal(await toggles.first().getAttribute("aria-expanded"), "true");
+		assert.equal(await toggles.last().getAttribute("aria-expanded"), "false");
+		await toggles.last().tap();
+		await history.last().getByRole("button", { name: /coverage.csv/ }).waitFor();
+		assert.equal(await toggles.first().getAttribute("aria-expanded"), "true");
+		await toggles.last().press("Enter");
+		assert.ok(await toggles.last().evaluate(el => el === document.activeElement && el.ariaExpanded === "false"));
+		assert.equal(await history.last().getByRole("button", { name: /coverage.csv/ }).count(), 0);
+		await evidence.waitFor();
+	}
 	await button(/River Atlas/).press("Enter");
 	if (!before) {
 		await drawer(button);
@@ -368,8 +399,8 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	}
 	await menuAction(accept);
 	await capture((before ? "before" : "after") + "-confirm-results");
-	if (before) return;
 	await back();
+	if (before) return checkHistory();
 	await detail.evaluate(el => { el.scrollTop = 0; });
 	await cover();
 	await capture("results-cover");
@@ -391,6 +422,11 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await menuAction(accept);
 	await page.getByRole("dialog", { name: "Accept this Planning result?" }).waitFor();
 	await reach(button("Cancel"), confirm);
+	assert.ok(await confirm.evaluate(el => {
+		const style = getComputedStyle(el);
+		return style.backgroundColor !== getComputedStyle(el.previousElementSibling).backgroundColor &&
+			style.backgroundColor !== "rgba(0, 0, 0, 0)" && Number(style.fontWeight) >= 600;
+	}));
 	await button("Cancel").tap();
 	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 0);
 	await menuAction(accept);
@@ -533,17 +569,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await button("More").click();
 	await button(/View queue item.*Working/).waitFor();
 	await back();
-	await page.evaluate(() => {
-		const lab = window.resultLab;
-		lab.empty = true;
-		Object.assign(lab.task, { lifecycle: "open", completionReason: "", revision: 13, epoch: 3, outputReady: false });
-		lab.task.planningResults[1].current = false;
-	});
-	await pull(page, "results");
-	await page.getByText("No current delivery").waitFor();
-	await page.getByText(/Gap · No rural data/).waitFor();
-	await button("Inspect evidence").first().click();
-	await evidence.waitFor();
+	await checkHistory();
 	await unavailable(accept);
 	await page.evaluate(() => {
 		const lab = window.resultLab;

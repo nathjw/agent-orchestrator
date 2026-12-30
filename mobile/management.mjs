@@ -1,3 +1,4 @@
+import { actionLayout } from "./action-layout.mjs";
 import { drawer } from "./screen-space.mjs";
 import { watchTombstones } from "./queue-controls.mjs";
 import { pull } from "./pull.mjs";
@@ -41,6 +42,37 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await revision("Draft");
 	};
 	await openQueue();
+	await button(/^Choose view/).tap();
+	await tap("Focus Design");
+	const create = button("New draft");
+	await actionLayout({ page, capture, before }, "empty-lane", create, 1);
+	if (!before) {
+		const heading = await button("Show all work").boundingBox();
+		const box = await create.boundingBox();
+		assert.ok(Math.abs(box.x - heading.x) < 1 && box.y >= heading.y + heading.height && box.width < heading.width);
+		await button("Design lane options").focus();
+		await page.keyboard.press("Tab");
+		assert.ok(await create.evaluate(el => el === document.activeElement));
+		await create.press("Enter");
+		await field("Title").waitFor();
+		await page.locator("dialog.editor").getByText(/^Design ·/).first().waitFor();
+		await back();
+		await create.waitFor();
+		assert.ok(await create.evaluate(el => el === document.activeElement));
+		assert.equal(await page.evaluate(() => window.editorLab.writes.length), 0);
+		await create.tap();
+		await field("Title").fill("Check map");
+		await page.getByRole("textbox", { name: "Brief", exact: true }).fill("Check the route.");
+		await tap("Save draft");
+		await revision("Draft", 1);
+		assert.deepEqual(await page.evaluate(() => window.editorLab.writes.map(w => w.body.laneId)), ["lane-2"]);
+		await back();
+		await button("Show all work").tap();
+		await button("Focus Research").waitFor();
+		await page.addInitScript(() => sessionStorage.clear());
+		await page.reload();
+		await openQueue();
+	} else await button("Show all work").tap();
 	await checkBrief({ page, button, row, detail, capture, before, back, settle });
 	if (before) {
 		await back();

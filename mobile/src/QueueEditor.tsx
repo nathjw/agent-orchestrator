@@ -1,3 +1,4 @@
+import { ActionRow, FileIcon } from "./ActionRow";
 import { CircleCheck } from "lucide-react";
 import { workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -114,8 +115,8 @@ function PhoneCopy({ address, scope, close, lane, deleted }: Pick<Props, "addres
 			{title && <label>Title<input readOnly value={title} /></label>}
 			<DraftField label="Brief" scope={scope} readOnly />
 			{files.map(file => local(file) ?
-				<button key={file.id} className="secondary" onClick={() => open({ ...address, file: file.id, name: file.name, bytes: file.bytes, mimeType: file.mimeType })}>
-					Preview {file.name} · {sizeLabel(file.bytes)}</button> :
+				<ActionRow key={file.id} icon={<FileIcon path={file.name} />} onClick={() => open({ ...address, file: file.id, name: file.name, bytes: file.bytes, mimeType: file.mimeType })}>
+					Preview {file.name} · {sizeLabel(file.bytes)}</ActionRow> :
 				<small key={file.path}>{file.name} · {sizeLabel(file.bytes)} · {deleted ? "Original host file unavailable" : "Host file · Check on Desktop"}</small>)}
 		</section>
 		{!deleted && <button className="secondary" onClick={refresh}>Retry settings</button>}

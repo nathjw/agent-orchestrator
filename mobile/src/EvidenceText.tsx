@@ -56,7 +56,7 @@ export function EvidenceText({ lead, client, pin, kind, text, description }: {
 	const toggle = expanded || more || clipped || focused;
 	return <div className="evidence-text" onCopy={copyMessage}>
 		{!expanded && content && <div ref={excerpt} className="excerpt">{content}</div>}
-		{toggle && <button className="ghost read-evidence" aria-expanded={expanded} aria-controls={expanded ? id : undefined}
+		{toggle && <button className="inline-action read-evidence" aria-expanded={expanded} aria-controls={expanded ? id : undefined}
 			aria-description={description} data-anchor={"read/" + pin} data-destination={pin}
 			onFocus={() => focus(true)} onBlur={() => focus(false)} onClick={() => expand(expanded ? undefined : true)}>
 			{expanded ? "Collapse " : "Read full "}{kind}<ChevronDown />
