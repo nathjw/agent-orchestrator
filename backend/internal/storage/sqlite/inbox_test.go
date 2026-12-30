@@ -261,7 +261,77 @@ func TestInboxSnapshotUpgrade(t *testing.T) {
 	require.Equal(t, 186, total)
 	require.ElementsMatch(t, []string{"a", "task", "link", "b180", "auto"}, changed)
 	require.Equal(t, last, snapshot("p"))
+	// Different failing checks, same observed time and aggregate state.
+	forkExec(t, db, "UPDATE pr SET ci_hash='other-check'")
+	checks, err := q.InboxActivity(t.Context(), gen.InboxActivityParams{Project: "p", PageLimit: 200, WindowSize: 200})
+	require.NoError(t, err)
+	var revised []string
+	for _, row := range checks {
+		if row.ActivityVersion > last.Version {
+			revised = append(revised, row.Reference)
+		}
+	}
+	require.Equal(t, []string{"link"}, revised)
+	last = snapshot("p")
 	forkExec(t, db, "DELETE FROM notifications WHERE id='a'")
 	forkExec(t, db, insert, "a", "p", "a")
 	require.Greater(t, snapshot("p").Version, last.Version)
+	for _, remove := range []string{
+		"DELETE FROM conversation_messages WHERE id='auto'",
+		"UPDATE pr SET ci_state='unknown'",
+		"UPDATE notifications SET dismissed_at=CURRENT_TIMESTAMP WHERE id='z'", // pre-upgrade
+	} {
+		before := snapshot("p")
+		forkExec(t, db, remove)
+		require.Greater(t, snapshot("p").Version, before.Version, remove)
+	}
+	project, general := snapshot("p"), snapshot("")
+	forkExec(t, db, "DELETE FROM change_log WHERE session_id='general'")
+	forkExec(t, db, "DELETE FROM sessions WHERE id='general'")
+	require.Greater(t, snapshot("").Version, general.Version)
+	require.Equal(t, project, snapshot("p"))
+}
+
+func TestInboxSnapshotPageRemoval(t *testing.T) {
+	for _, remove := range []string{
+		"UPDATE notifications SET dismissed_at=CURRENT_TIMESTAMP WHERE id='n001'",
+		"DELETE FROM notifications WHERE id='n001'",
+	} {
+		t.Run(remove, func(t *testing.T) {
+			db := openForkBaselineTestDB(t)
+			forkExec(t, db, "INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)")
+			require.NoError(t, migrate(db))
+			for i := range 61 {
+				id := fmt.Sprintf("n%03d", i)
+				status := "read"
+				if i == 60 {
+					status = "unread"
+				}
+				forkExec(t, db, `INSERT INTO notifications(id,project_id,type,source_key,title,created_at,status)
+ VALUES(?,'p','work_queue_failed',?,'Failed','2026-01-02',?)`, id, id, status)
+			}
+			q := gen.New(db)
+			page := func(offset int64) []gen.InboxActivityRow {
+				t.Helper()
+				rows, err := q.InboxActivity(t.Context(), gen.InboxActivityParams{Project: "p", PageLimit: 60, PageOffset: offset, WindowSize: offset + 60})
+				require.NoError(t, err)
+				return rows
+			}
+			first, err := q.InboxSnapshot(t.Context(), "p")
+			require.NoError(t, err)
+			require.Len(t, page(0), 60)
+			unread := page(60)
+			require.Len(t, unread, 1)
+			require.Equal(t, "unread", unread[0].Seen)
+			forkExec(t, db, remove)
+			require.Empty(t, page(60))
+			require.Equal(t, unread[0], page(0)[59])
+			second, err := q.InboxSnapshot(t.Context(), "p")
+			require.NoError(t, err)
+			require.Greater(t, second.Version, first.Version)
+			general, err := q.InboxSnapshot(t.Context(), "")
+			require.NoError(t, err)
+			require.Zero(t, general.Version)
+		})
+	}
 }

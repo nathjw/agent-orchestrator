@@ -149,7 +149,7 @@ JOIN projects j ON j.id=q.project_id WHERE j.archived_at IS NULL AND q.error<>''
 ORDER BY 1,2,6 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 
 -- name: InboxSnapshot :one
-SELECT epoch, CAST(COALESCE((SELECT max(version) FROM inbox_versions WHERE project=sqlc.arg(project)),0) AS INTEGER) AS version
+SELECT epoch, CAST(COALESCE((SELECT version FROM inbox_project_versions WHERE project=sqlc.arg(project)),0) AS INTEGER) AS version
 FROM inbox_clock;
 
 -- Activity combines durable notifications with recent session and CI updates.

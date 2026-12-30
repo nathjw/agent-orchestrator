@@ -520,6 +520,11 @@ type InboxEvent struct {
 	Project string
 }
 
+type InboxProjectVersion struct {
+	Project string
+	Version int64
+}
+
 type InboxVersion struct {
 	Source  string
 	Ref     string

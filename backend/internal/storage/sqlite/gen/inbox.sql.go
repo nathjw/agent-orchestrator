@@ -430,7 +430,7 @@ func (q *Queries) InboxReviewComments(ctx context.Context, url string) ([]InboxR
 }
 
 const inboxSnapshot = `-- name: InboxSnapshot :one
-SELECT epoch, CAST(COALESCE((SELECT max(version) FROM inbox_versions WHERE project=?1),0) AS INTEGER) AS version
+SELECT epoch, CAST(COALESCE((SELECT version FROM inbox_project_versions WHERE project=?1),0) AS INTEGER) AS version
 FROM inbox_clock
 `
 
