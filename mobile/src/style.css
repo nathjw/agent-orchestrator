@@ -525,6 +525,14 @@ select {
 .document h3, .document pre, .document ul, .document ol { margin-block: .5rem; }
 .document pre, .document .table-scroll { overflow-x: auto; border-radius: .5rem; background: var(--card); padding: .75rem; }
 .document pre { white-space: pre; font-size: .9em; }
+.document .inline-code {
+	font: .88em/1.25 var(--font-family-mono);
+	background: color-mix(in srgb, var(--muted-foreground) 17%, transparent);
+	border-radius: .25em;
+	padding: .0625em .25em;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
 .document table { border-collapse: collapse; overflow-wrap: normal; word-break: normal; }
 .document table code { white-space: nowrap; }
 .document td, .document th { border: 1px solid var(--border); padding: .4em; }

@@ -3483,8 +3483,8 @@ it.each(["failed", "cancelled"] as const)("never reports success for a %s automa
 
 it.each([true, false])("gives the pending request priority over live steps (approval %s)", async approval => {
 	const { state, connect, view } = pending(approval);
-	state.chat.activities.push({ ...startedCompact, sequence: 3 });
-	state.chat.latestSequence = 3;
+	state.chat.activities.push({ ...startedCompact, sequence: 3 }, goal(4), goal(5, true));
+	state.chat.latestSequence = 5;
 	render(view(connect()));
 	expect(await screen.findByText(approval ? "Permission needed" : "Answer needed")).toBeVisible();
 	expect(button(approval ? "Allow once" : "Choose answer")).toBeEnabled();
@@ -3876,4 +3876,109 @@ it("does not surface a request or read ahead in read-only Chat", async () => {
 	expect(document.querySelector(".chat-work")).toBeNull();
 	expect(button("Earlier messages")).toBeEnabled();
 	expect(read).not.toHaveBeenCalled();
+});
+
+it("keeps prompt, steer, clipboard and quote sources intact alongside rendered emoji", async () => {
+	const { state, view, connect, calls } = fixture();
+	const body = "🤖 **:robot:** passed! ``a  `b` :robot:``\n\n~~~\n:robot:\n~~~";
+	state.chat.messages = [message(1, "Check :robot: `:robot:`", "human"), message(3, body)];
+	state.chat.activities = [{ kind: "activity", id: "steer", sequence: 2, revision: 1, createdAt: "", status: "completed",
+		activityKind: "system", summary: "Steer", detail: { event: "steer", origin: "human", text: "And :white_check_mark:!" } }];
+	state.chat.latestSequence = 3;
+	render(view(connect()));
+	await screen.findByLabelText("Quote");
+	expect([...document.querySelectorAll(".human .message-text")].map(el => el.textContent)).toEqual(["Check 🤖 :robot:", "And ✅!"]);
+	const reply = document.querySelector<HTMLElement>('[data-anchor="3"] .message-text')!;
+	const selection = window.getSelection()!;
+	function copy(node: HTMLElement) {
+		const range = document.createRange();
+		range.selectNodeContents(node);
+		selection.removeAllRanges();
+		selection.addRange(range);
+		const setData = vi.fn();
+		fireEvent.copy(node, { clipboardData: { setData } });
+		return setData;
+	}
+	expect(copy(reply)).toHaveBeenCalledWith("text/plain", body);
+	expect(copy(reply.querySelector("p")!)).toHaveBeenCalledWith("text/plain", "🤖 :robot: passed! a  `b` :robot:");
+	expect(copy(reply.querySelector("strong span")!)).toHaveBeenCalledWith("text/plain", ":robot:");
+	fireEvent.click(button("Quote"));
+	selection.removeAllRanges();
+	text("Check");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toMatchObject({ excerpts: [{ text: ":robot:" }] });
+	expect(state.chat.messages[1].text).toBe(body);
+});
+
+function goal(sequence: number, clear = false): Conversation["activities"][number] {
+	return { kind: "activity", id: "goal-" + sequence, activityKind: "system", status: "completed", turnId: "live",
+		sequence, revision: 1, createdAt: "2026-12-29T08:00:00Z", summary: "Goal updated",
+		detail: { event: "goal.updated", goal: clear ? null : { objective: "Check progress" } } };
+}
+
+it("omits snapshots and clears before grouping without hiding decisions, real updates or completion", async () => {
+	const { state, view, connect } = fixture();
+	const thought = (n: number) => ({ ...goal(n), activityKind: "reasoning" as const, summary: "Thought", detail: {} });
+	state.chat = { ...snapshot(), latestSequence: 12, messages: [message(1, "Goal updated", "human"), message(12, "Finished")],
+		activities: [goal(2), goal(3), goal(4, true), thought(5), goal(6), thought(7),
+			{ ...goal(8), summary: "Task completed", detail: { event: "task.completed" } },
+			{ ...goal(9), summary: "Unknown event", detail: { event: "goal.updated.extra" } },
+			{ ...goal(10), activityKind: "error", status: "failed", summary: "Failed to save" },
+			{ ...goal(11), activityKind: "approval", status: "pending", requestId: "confirm", summary: "Allow changes?", detail: {} }] };
+	render(view(connect()));
+	await screen.findByText("Finished");
+	expect(screen.getAllByText("Goal updated")).toHaveLength(1);
+	expect(screen.getAllByText("Update · Completed")).toHaveLength(2);
+	for (const value of ["Task completed", "Failed to save", "Unknown event", "Allow changes?"]) expect(screen.getByText(value)).toBeVisible();
+	expect(button(/^2 steps/)).toHaveTextContent("Thought");
+	expect(document.querySelectorAll(".thread .byline")).toHaveLength(1);
+	expect(document.querySelector('[data-anchor="goal-4"]')).toBeNull();
+});
+
+it("pages past goal-only history using raw cursors and joins visible steps across the boundary", async () => {
+	const { state, view, connect } = fixture();
+	const thought = (n: number) => ({ ...goal(n), activityKind: "reasoning" as const, summary: "Thought", detail: {} });
+	const prompt = { ...message(7, "Next request", "next"), createdAt: "2026-12-30T08:00:00Z" };
+	state.chat = { ...snapshot(), oldestSequence: 5, latestSequence: 7, hasMoreBefore: true, messages: [prompt],
+		activities: [goal(5, true), thought(6)] };
+	const cursors: number[] = [];
+	state.earlier = before => {
+		cursors.push(before);
+		return before === 5 ? { ...snapshot(), oldestSequence: 3, latestSequence: 7, hasMoreBefore: true, messages: [], activities: [goal(3), goal(4)] } :
+			{ ...snapshot(), latestSequence: 7, messages: [{ ...message(1, "Original"), createdAt: "2026-12-28T08:00:00Z" }], activities: [thought(2)] };
+	};
+	render(view(connect()));
+	await screen.findByText("Next request");
+	for (let i = 0; i < 2; i++) await act(async () => fireEvent.click(button("Earlier messages")));
+	expect(cursors).toEqual([5, 3]);
+	expect(await screen.findByText("Original")).toBeVisible();
+	expect(button(/^2 steps/)).toHaveTextContent("Thought");
+	expect(document.querySelectorAll(".thread .day")).toHaveLength(1);
+	expect(document.querySelector(".thread .day")).toHaveAttribute("datetime", prompt.createdAt);
+	expect(screen.queryByText(/Goal updated|Update · Completed|No messages yet|unloaded/)).toBeNull();
+	expect(document.querySelector('[data-anchor="7"]')).toHaveTextContent("Next request");
+	expect(state.chat.activities[0].detail?.event).toBe("goal.updated");
+});
+
+it("keeps working through a goal-only page and shows the next prompt and streamed answer once", async () => {
+	const { state, view, connect } = fixture();
+	state.chat = { ...snapshot(), messages: [], activities: [goal(1), goal(2, true)], latestSequence: 2,
+		controller: "busy", turns: [running] };
+	const client = connect();
+	render(view(client));
+	await screen.findByText("Working…");
+	expect(screen.queryByText(/Completed|Goal updated|No messages yet/)).toBeNull();
+	state.chat = { ...state.chat, latestSequence: 5, activities: [...state.chat.activities, goal(5)],
+		messages: [message(3, "Continue", "user"), { ...message(4, "Ready :rob"), streaming: true, turnId: running.id }] };
+	act(() => client.invalidate());
+	await screen.findByText("Ready :rob");
+	state.chat.messages[1] = { ...state.chat.messages[1], text: "Ready :robot:", revision: 2 };
+	act(() => client.invalidate());
+	await waitFor(() => expect(document.querySelector('[data-anchor="4"]')).toHaveTextContent("Ready 🤖"));
+	expect(screen.getByText("Continue")).toBeVisible();
+	expect(document.querySelectorAll(".thread .byline")).toHaveLength(1);
+	expect(screen.queryByText(/Completed|Goal updated|No messages yet/)).toBeNull();
+	expect(document.querySelector(".thread .day")).toBeNull();
 });

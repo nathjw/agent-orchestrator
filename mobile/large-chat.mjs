@@ -3,11 +3,11 @@ import { settle } from "./screen-space.mjs";
 
 // Synthetic host only. Exercise the host conflict separately from the native limit.
 export function largeHost() {
-	const intro = "I checked both approaches to the northern creek crossing.";
+	const intro = ":robot: I checked both approaches to the northern creek crossing. Label `:robot:`.";
 	const section = "## Ridge track\n\nThe ridge is the shorter route. Follow the blue markers until the path turns east above the creek.";
 	const report = intro + "\n\n" + section + "\n\nThe steps are dry and the handrail is in place. Take care on the loose gravel just past the bend.\n\n" +
 		"## Lower ford\n\nThe lower path crosses open water after rain. Use the footbridge upstream until the water falls.\n\nThe return track meets the main trail just beyond the picnic area. Look for the new sign by the gate.\n\n";
-	const reply = [report, "## Field notes\n\n[Crossing map](https://example.invalid/map)\n\n", "~~~txt\n", ...Array(60).fill("Survey result 🧭\n".repeat(600)), "~~~"];
+	const reply = [report + ":white_check_", "mark: `:white_check_mark:`\n\n## Field notes\n\n[Crossing map](https://example.invalid/map)\n\n", "~~~txt\n", ...Array(60).fill("Survey result 🧭\n".repeat(600)), "~~~"];
 	const log = ["Ridge track passed\n", ...Array(90).fill("Lower ford closed\n".repeat(500))];
 	const size = text => new TextEncoder().encode(text).length;
 	const ref = (format, parts) => ({ format, token: (format === "output" ? "a" : "b").repeat(64),
@@ -156,6 +156,7 @@ export async function checkLarge({ page, button, before, capture, back }) {
 	await reader.waitFor();
 	assert.equal(await field.evaluate(el => el === document.activeElement), false);
 	await show("thread");
+	assert.match(await page.locator(".message-text").last().innerText(), /🤖 I checked.*Label :robot:/);
 	await field.fill("Keep this draft");
 	await field.evaluate(el => el.setSelectionRange(2, 5));
 	await reader.tap();
@@ -163,6 +164,9 @@ export async function checkLarge({ page, button, before, capture, back }) {
 	await show("reading");
 	await button("Load more").tap();
 	await button("Crossing map").waitFor();
+	const readerText = await page.locator(".full-reply").innerText();
+	assert.match(readerText, /🤖 I checked.*Label :robot:/);
+	assert.match(readerText, /✅ :white_check_mark:/);
 	await resize(740, 716, 1.4, { vertical: true, start: 360, end: 380 });
 	assert.ok((await page.getByRole("dialog").boundingBox()).width <= 360);
 	await capture("reader-hinge");

@@ -4,6 +4,7 @@ import { reviewerHost, checkReviewers, checkReviewerActions } from "./reviewers.
 import { drawer } from "./screen-space.mjs";
 import { checkHtmlRoutes, htmlHost } from "./html-routes.mjs";
 import { checkTimes, timeHost } from "./times.mjs";
+import { checkReadable } from "./readable-chat.mjs";
 import { largeHost, checkLarge } from "./large-chat.mjs";
 import { checkSteps, stepHost } from "./steps.mjs";
 import { checkGeneral, generalHost } from "./general-chat.mjs";
@@ -48,7 +49,7 @@ const times = process.argv.includes("--times");
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true,
 	...((times || commands || process.argv.includes("--activity")) && { locale: "en-AU" }),
-	...(["--reviewers", "--feedback", "--large-chat"].some(flag => process.argv.includes(flag)) &&
+	...(["--reviewers", "--feedback", "--large-chat", "--readable"].some(flag => process.argv.includes(flag)) &&
 		{ locale: "en-AU", timezoneId: "Australia/Brisbane" }) });
 try {
 	page.setDefaultTimeout(4500);
@@ -80,11 +81,12 @@ try {
 		await page.addInitScript(timeHost);
 	}
 	if (commands) await page.addInitScript(commandHost);
+	const readable = mode === "--readable";
 	const large = process.argv.includes("--large-chat");
 	if (large) await page.addInitScript(largeHost);
 	const activity = mode === "--activity";
 	if (activity) await page.addInitScript(activityHost);
-	const chat = activity || large || commands || times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
+	const chat = readable || activity || large || commands || times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
 	const settings = process.argv.includes("--task-settings");
 	const team = settings || process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
@@ -392,6 +394,9 @@ try {
 		assert.deepEqual(errors, []);
 	} else if (gestures) {
 		await checkGestures({ page, button, before, capture, back, metrics });
+		assert.deepEqual(errors, []);
+	} else if (readable) {
+		await checkReadable({ page, button, before, capture, back });
 		assert.deepEqual(errors, []);
 	} else if (large) {
 		await checkLarge({ page, button, before, capture, back });

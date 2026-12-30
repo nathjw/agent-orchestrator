@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { PlainPrompt } from "./Markdown";
 import { ReadBody } from "./ReplyReader";
 import { promptParts, PromptFiles, type Uploads } from "./PromptFiles";
 import type { Echo } from "./Attachments";
@@ -81,7 +82,7 @@ function QueuedTime({ clock, turn, message }: Entry & { clock: Clock }) {
 
 function Content({ message, uploads }: { message: Message; uploads: Uploads[] }) {
 	const { body, content } = promptParts(message.text, message.content, message.clientMessageId, uploads);
-	return <><PromptFiles content={content} />{body}<ReadBody item={message} author={queuedAuthor(message)} /></>;
+	return <><PromptFiles content={content} /><PlainPrompt text={body} /><ReadBody item={message} author={queuedAuthor(message)} /></>;
 }
 
 interface Props {
@@ -194,7 +195,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 		<div className="queued-replies">
 			<button className="ghost" aria-label={"Show " + count + " queued " + (count === 1 ? "message" : "messages") + " · " + preview + pendingLabel}
 				onClick={() => show(true)}>
-				<strong role="status">{label}</strong><span>{sending && <b>Pending · </b>}{preview}</span>
+				<strong role="status">{label}</strong><span>{sending && <b>Pending · </b>}{preview && (parts?.body || !entries.length) ? <PlainPrompt text={preview} /> : preview}</span>
 			</button>
 			{allowed(0) && <button key={entries[0].turn.id} className="ghost" disabled={blocked} onClick={() => choose(1)}>Steer</button>}
 		</div>
@@ -213,7 +214,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 						{i ? "Steer through message " + (i + 1) : "Steer"}</button>}
 				</section>)}
 			{!valid && pending.map(echo => <section key={echo.id} className="queued-entry"><strong>{echo.status}</strong>
-				{echo.quote && <blockquote>{echo.quote.text}</blockquote>}{echo.text}
+				{echo.quote && <blockquote>{echo.quote.text}</blockquote>}<PlainPrompt text={echo.text} />
 				{echo.files?.map((name, i) => <small key={i}>{name}</small>)}</section>)}
 			{valid && <><button disabled={blocked} onClick={() => promote(review.body)}>Steer {through} messages</button>
 				<button className="secondary" onClick={() => select(undefined)}>Back</button></>}
