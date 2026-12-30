@@ -26,8 +26,12 @@ internal data class ImageRegion(val left: Int, val top: Int, val right: Int, val
 
 internal data class RasterResult(val pages: Int, val width: Int = 0, val height: Int = 0)
 
-internal fun overviewSample(width: Int, height: Int): Int {
+// Non-PDF requests normally use page zero. This internal sentinel never comes from JS.
+internal const val THUMBNAIL_PAGE = -1
+
+internal fun overviewSample(width: Int, height: Int, thumbnail: Boolean = false): Int {
+    val bound = if (thumbnail) 320 else 1600
     var sample = 1
-    while (maxOf(width, height) / sample > 1600) sample *= 2
+    while (maxOf(width, height) / sample > bound) sample *= 2
     return sample
 }

@@ -240,6 +240,9 @@ func (c *ConversationsController) section(w http.ResponseWriter, r *http.Request
 	}
 	page := conversationPageResponse(snapshot, true)
 	page.ReviewID = review
+	if review == "" {
+		c.promptFiles(r.Context(), snapshot, &page, "")
+	}
 	var ref *ConversationBodyRef
 	var text string
 	for _, m := range page.Messages {

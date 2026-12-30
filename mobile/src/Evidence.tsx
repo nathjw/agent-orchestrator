@@ -12,7 +12,7 @@ import { CheckIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/
 import { artifactAtPath, isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { artifactLink, parseArtifactLink } from "../../packages/shared/artifacts/links";
 import type { components } from "../../frontend/src/api/schema";
-import { HostError, rasterUrl, type FileScope, type PairedClient, type Archive, type MemberPreview, type Preview, type QueueDownload } from "./client";
+import { HostError, rasterUrl, type FileScope, type PairedClient, type Archive, type MemberPreview, type Preview, type PromptImage, type QueueDownload } from "./client";
 import { instance, useLive } from "./discovery";
 import type { FileEntry, Saved } from "./files";
 import type { Item } from "./queue";
@@ -34,7 +34,8 @@ interface QueueSelection {
 	files?: FileEntry[];
 	refresh: () => void;
 }
-type Target = Artifact | LocalFile | QueueFile;
+export interface PromptTarget { handle: string; project: string; prompt: PromptImage }
+type Target = Artifact | LocalFile | QueueFile | PromptTarget;
 
 const changed = "The item or saved file changed. Return to the queue and select the file again.";
 
@@ -164,6 +165,8 @@ export async function versions(api: PairedClient, target: Artifact, signal: Abor
 function errorLabel(error: unknown, saved = false) {
 	if (error instanceof HostError) {
 		if ([401, 403].includes(error.status)) return "Access revoked or denied. Check the pairing.";
+		if (error.operation === "downloadConversationImage" && (error.status === 409 || error.status === 404 || error.failure === "STALE"))
+			return "Original image unavailable or changed. Refresh the conversation and select it again.";
 		if (saved) {
 			if (error.unsupported) return "This host doesn’t support saved attachment previews. Update AO on the host or check Desktop.";
 			if (error.status === 409 || error.failure === "STALE") return changed;
@@ -245,17 +248,23 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 }) {
 	const local = "file" in target;
 	const saved = "download" in target;
-	const name = local ? target.name : saved ? target.download.name : target.path;
-	const scope: Scope = saved ? { project: target.download.projectId, form: "files/queue",
+	const prompt = "prompt" in target;
+	const name = prompt ? target.prompt.name : local ? target.name : saved ? target.download.name : target.path;
+	const scope: Scope = prompt ? { project: target.project, form: "chat-image", instance: target.prompt.token } : saved ? { project: target.download.projectId, form: "files/queue",
 		instance: JSON.stringify([target.download.itemId, target.download.createdAt, target.download.attachmentId]),
 		version: String(target.download.revision) } : { project: local ? target.scope.project : target.project, form: "preview",
 		instance: local ? target.file : JSON.stringify([target.sessionId, target.instance, name]),
 		version: version && version.version + "/" + version.fileFingerprint };
 	const [outerPage, outerTurn] = useView(scope, "page", 1);
 	const key = JSON.stringify([target.handle, scope, outerPage, local && target.scope, version?.size,
-		!local && !saved && target.artifactId]);
-	const outer = useSnapshot(local || saved || version && !isHtmlArtifact(target) ? api : undefined, key, async (client, signal) => {
+		!local && !saved && !prompt && target.artifactId]);
+	const outer = useSnapshot(prompt || local || saved || version && !isHtmlArtifact(target) ? api : undefined, key, async (client, signal) => {
 		if (version && version.size > 16 * 1048576) throw new HostError("previewVersion", 413);
+		if (prompt) {
+			const result = await client.read("downloadConversationImage", { ...target.prompt, thumbnail: false }, signal);
+			if (result.body.kind !== "image") throw new HostError("downloadConversationImage", 409);
+			return result;
+		}
 		return saved ? client.read("downloadWorkQueueAttachment", { ...target.download, page: outerPage }, signal) :
 			local ? client.read("previewLocal", { scope: target.scope, file: target.file, page: outerPage }, signal) :
 			client.read("previewVersion", { path: name, sessionId: target.sessionId, version: version!.version,
@@ -277,7 +286,7 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 	const full = !!media && expanded === media.image;
 	const title = member?.name ?? (name.split("/").pop() || name);
 	const open = media && (() => expand(media.image));
-	const markdown = !archive && !media && (saved && target.download.mimeType === "text/markdown" ||
+	const markdown = !prompt && !archive && !media && (saved && target.download.mimeType === "text/markdown" ||
 		local && target.mimeType === "text/markdown" || /\.(md|markdown)$/i.test(name));
 	useLayoutEffect(() => {
 		if (!media) return;
@@ -339,13 +348,14 @@ function PreviewContents({ scope, content, tools, name, page = 1, turn, offline,
 // Keep the verified bytes above the sheet/companion boundary. Changing
 // presentation must neither download a new page nor substitute another pin.
 function FilePreview({ client, target, select, alongside, inline, action }: {
-	client?: PairedClient; target: Artifact | LocalFile; select: (target?: Artifact) => void;
+	client?: PairedClient; target: Artifact | LocalFile | PromptTarget; select: (target?: Artifact) => void;
 	alongside?: boolean; inline?: boolean; action?: ReactNode;
 }) {
 	const [tools, showTools] = useState(false);
 	const checking = useContext(Connection).phase === "checking";
 	const api = client?.scope.handle === target.handle && !client.signal.aborted ? client : undefined;
-	const file = "file" in target ? undefined : target;
+	const prompt = "prompt" in target && target.prompt;
+	const file = "path" in target ? target : undefined;
 	const connection = useRef(client?.scope);
 	if (client) connection.current = client.scope;
 	const report = file && (file.html || isHtmlArtifact(file));
@@ -409,7 +419,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	const [info, showInfo] = useState(false);
 	if (html && file) return <HtmlPreview api={api} file={file} record={record} error={history.error}
 		refresh={() => reload(n => n + 1)} select={select} />;
-	const name = "file" in target ? target.name : record?.path ?? target.path;
+	const name = "prompt" in target ? target.prompt.name : "file" in target ? target.name : record?.path ?? target.path;
 	const warnings = <>
 		{!api && !(checking && !modal) && <p role="status">Offline · Reconnect to the original host to check this file.</p>}
 		{history.error && <><p role="alert">{errorLabel(history.error)}</p><button disabled={!api} onClick={history.refresh}>Retry</button></>}
@@ -438,7 +448,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 		</MarkdownReader>;
 	}
 	const title = preview.image ? name.split("/").pop() || name : name;
-	const subtitle = preview.image && file?.version ? (file.pinned ? "Delivered version " : "Version ") + file.version : file ? (file.pinned ? "Delivered version" : "Saved") +
+	const subtitle = prompt ? "Chat attachment · " + sizeLabel(prompt.bytes) : preview.image && file?.version ? (file.pinned ? "Delivered version " : "Version ") + file.version : file ? (file.pinned ? "Delivered version" : "Saved") +
 		(file.version ? " · v" + file.version : "") + (pinned ? " · " + sizeLabel(pinned.size) : "") : "On this device";
 	if (preview.archive) return <ArchiveReader key={preview.archive.source.archive} nav={preview.archive}
 		markdownRef={markdownReader} {...{ pane, inline, close, tools, showDialogs, warnings }} toggle={showTools} expand={preview.expand} viewer={preview.viewer}
@@ -470,7 +480,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 			{file && <small>{file.project || "General Chat"} / {file.sessionId}</small>}
 		</Sheet>}
 		{tools && !preview.image && <>
-			{!file && <small>{name} · On this device</small>}
+			{!file && <small>{name} · {subtitle}</small>}
 			{action && <div onClick={() => showTools(false)}>{action}</div>}
 			{file && <small>{file.project || "General Chat"} / {file.sessionId} / {name}</small>}
 		</>}

@@ -30,7 +30,7 @@ internal fun dimensions(width: Int, height: Int): Pair<Int, Int> {
 // Both decodes use oriented source coordinates. Invert the EXIF transform
 // before decoding so even a mirrored panorama only allocates the requested crop.
 @Suppress("DEPRECATION")
-private fun image(fd: FileDescriptor, region: ImageRegion?, save: (Bitmap) -> Unit): RasterResult {
+private fun image(fd: FileDescriptor, region: ImageRegion?, thumbnail: Boolean, save: (Bitmap) -> Unit): RasterResult {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFileDescriptor(fd, null, options)
     val w = options.outWidth
@@ -56,7 +56,7 @@ private fun image(fd: FileDescriptor, region: ImageRegion?, save: (Bitmap) -> Un
     val result = RasterResult(1, bounds.width().toInt(), bounds.height().toInt())
     options.inJustDecodeBounds = false
     options.inPreferredColorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
-    options.inSampleSize = region?.sample ?: overviewSample(w, h)
+    options.inSampleSize = region?.sample ?: overviewSample(w, h, thumbnail)
     val bitmap = if (region == null) {
         requireNotNull(BitmapFactory.decodeFileDescriptor(fd, null, options))
     } else {
@@ -125,8 +125,8 @@ class RenderService : Service() {
                                     RasterResult(reader.pageCount)
                                 }
                             } else {
-                                require(page == 0)
-                                image(input.fileDescriptor, region, ::save)
+                                require(page == 0 || page == THUMBNAIL_PAGE && region == null)
+                                image(input.fileDescriptor, region, page == THUMBNAIL_PAGE, ::save)
                             }
                         }
                     }

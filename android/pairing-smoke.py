@@ -2,6 +2,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.client import HTTPConnection, RemoteDisconnected
 from tempfile import TemporaryDirectory
+import base64
 import hashlib
 import io
 import json
@@ -113,6 +114,9 @@ identity_changed = threading.Event()
 changed = threading.Event()
 ready = threading.Event()
 conversation_read = threading.Event()
+photo = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+photo_hash = hashlib.sha256(photo).hexdigest()
+photo_key = hashlib.sha256(f"{photo_hash}:Map.png:image/png".encode()).hexdigest()
 compacted = threading.Event()
 
 
@@ -318,6 +322,14 @@ class Listener(BaseHTTPRequestHandler):
             return self.reply(200, session=plan)
         if self.path == "/api/v1/sessions/lab-1/conversation/skills":
             return self.reply(200, skills=[])
+        if self.path == "/api/v1/sessions/lab-1/conversation/image?sequence=2&token=" + "a" * 64:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(photo)))
+            self.send_header("ETag", f'"{photo_hash}"')
+            self.end_headers()
+            self.wfile.write(photo)
+            return
         if self.path.startswith("/api/v1/sessions/lab-1/conversation/section?"):
             cursor = parse_qs(urlsplit(self.path).query)
             if cursor != {"sequence": ["1"], "token": ["e" * 64], "offset": ["0"]}:
@@ -329,12 +341,16 @@ class Listener(BaseHTTPRequestHandler):
             large = dict(kind="message", id="survey", sequence=1, revision=1, role="assistant",
                          text="Survey excerpt" if compact else "s" * 600000,
                          bodyRef=dict(token="e" * 64, format="markdown", bytes=600000, truncated=False, partial=False))
+            sent = dict(kind="message", id="photo", sequence=2, revision=0, role="user", origin="human", text="Verify this map",
+                        promptFiles=[dict(identity=f"attachment-{photo_key}.png", token="a" * 64, name="Map.png",
+                                          mimeType="image/png", bytes=len(photo), projectId="lab", createdAt=task["createdAt"])])
+            rows = [large, sent] if variant == "debug" else [large]
             return self.reply(200, sessionId=task["id"], conversationId="survey", mobilePage=compact, mode="chat", controller="ready",
-                              activeBranchId="survey:root", latestSequence=1, compactionBranchGuard=True, capabilities=["compaction"],
+                              activeBranchId="survey:root", latestSequence=1 if report else len(rows), compactionBranchGuard=True, capabilities=["compaction"],
                               usage=dict(contextUsed=8000 if compacted.is_set() else 32000, contextWindow=128000),
                               messages=[dict(kind="message", id="report", sequence=1, revision=1, role="assistant",
                                   text="[Saved survey](ao://sessions/lab/lab-1/artifacts/Crossings.html)" +
-                                       "".join(f"\n\n[{name}](ao://sessions/lab/lab-1/artifacts/{name})" for name in artifacts))] if report else [large],
+                                       "".join(f"\n\n[{name}](ao://sessions/lab/lab-1/artifacts/{name})" for name in artifacts))] if report else rows,
                               turns=[], activities=[], hasMoreBefore=False)
         if self.path in ("/api/v1/sessions/lab-1/task-agents", "/api/v1/sessions/lab-2/task-agents"):
             return self.reply(200, agents=[])
@@ -876,6 +892,14 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
             return editor
 
         closed_composer("on entry")
+        tap(control("Open Map.png · 1 of 1"))
+        tap(control("Expand image"))
+        control("Exit full screen")
+        key("BACK")
+        control("Expand image")
+        key("BACK")
+        control("Open Map.png · 1 of 1", visible=("Verify this map",))
+        print("WebView conversation image, expansion and two Android Back presses passed")
         tap(control("Read full reply"))
         control("Load more", visible=("First survey section",))
         key("BACK")

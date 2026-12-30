@@ -10,7 +10,7 @@ declare global {
 }
 
 export type Saved = components["schemas"]["WorkQueueAttachment"];
-export type Selected = Omit<Saved, "path"> & { id: string; staged?: string };
+export type Selected = Omit<Saved, "path"> & { id: string; staged?: string; bound?: string };
 export type FileEntry = Selected | Saved;
 export type Address = { handle: string; scope: FileScope };
 export const local = (file: FileEntry): file is Selected => "id" in file;
@@ -130,11 +130,12 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		return true;
 	}
 	const confirmed = { notice: "Message recorded" };
-	const fresh = selected.filter(f => !f.staged);
+	// A changed draft has a new idempotency key and needs a fresh receipt.
+	const fresh = selected.some(f => f.bound && f.bound !== requestId) ? selected : selected.filter(f => !f.staged);
 	if (fresh.length) {
 		const result = await chatWrite(api, scope, input.lead, signal, checked, "stageSessionAttachments", async guard => {
 			if (!await verify()) return;
-			return api.write("stageSessionAttachments", { scope, retained: [], ids: fresh.map(f => f.id), body: {} }, guard, signal);
+			return api.write("stageSessionAttachments", { scope, retained: [], ids: fresh.map(f => f.id), body: { clientMessageId: requestId, prompt } }, guard, signal);
 		});
 		if (!result) return confirmed;
 		const { body } = result;
@@ -142,7 +143,10 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 			!body.paths.every(p => typeof p === "string" && isStagedAttachmentPath(p)) || new Set(body.paths).size !== body.paths.length)
 			throw new HostError("stageSessionAttachments", 409);
 		let index = 0;
-		for (const file of fresh) file.staged = body.paths[index++];
+		for (const file of fresh) {
+			file.staged = body.paths[index++];
+			if (body.bound) file.bound = requestId;
+		}
 		staged(selected);
 	}
 	const text = withAttachmentReferences(prompt, selected.map(f => f.staged!));

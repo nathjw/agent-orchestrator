@@ -172,6 +172,13 @@ func (s *androidSessions) Spawn(ctx context.Context, cfg ports.SpawnConfig) (dom
 }
 
 func (s *androidSessions) StageAttachments(ctx context.Context, id domain.SessionID, files []ports.SpawnAttachment) ([]string, error) {
+	if id == "lab-1" && len(files) == 1 && files[0].Ext == ".png" {
+		const name = "attachment-0123456789.png"
+		if err := s.files.PutCanonical(ctx, id, name, files[0].Data); err != nil {
+			return nil, err
+		}
+		return []string{attachmentstore.WorkspaceDir + "/" + name}, nil
+	}
 	if id != "lab-1" || len(files) != 1 || string(files[0].Data) != "survey notes" || files[0].Ext != ".txt" {
 		return nil, apierr.Invalid("UNEXPECTED_FILE", "Unexpected fixture file", nil)
 	}
@@ -303,8 +310,9 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	services := launchServices(t, store, t.TempDir())
-	tasks := &androidSessions{launch: services.sessions, store: store, files: attachmentstore.New(t.TempDir())}
-	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
+	attachmentDir := t.TempDir()
+	tasks := &androidSessions{launch: services.sessions, store: store, files: attachmentstore.New(attachmentDir)}
+	router := NewRouterWithControl(config.Config{DataDir: attachmentDir}, discardLogger(), nil, APIDeps{
 		Reviews: &androidPasses{active: "run-b"}, Workflows: workflows, TaskAutoMerge: store, WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidReviewer{androidChat: &androidChat{store: store}}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
 	}, ControlDeps{})
@@ -376,11 +384,13 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 			live.publish(cdc.Event{Seq: projects.seq.Add(1), Type: cdc.EventSessionUpdated, ProjectID: "lab"})
 		case "revoked":
 			rows := devices.List()
-			if len(rows) != 1 {
-				t.Fatal("expected one device")
+			if len(rows) != 2 {
+				t.Fatal("expected two devices")
 			}
-			if ok, err := bridge.RevokeDevice(rows[0].ID); err != nil || !ok {
-				t.Fatal("revoke failed")
+			for _, device := range rows {
+				if ok, err := bridge.RevokeDevice(device.ID); err != nil || !ok {
+					t.Fatal("revoke failed")
+				}
 			}
 		case "closed":
 			deadline := time.Now().Add(2 * time.Second)

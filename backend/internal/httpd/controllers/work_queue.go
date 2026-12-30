@@ -185,6 +185,10 @@ func (c *WorkQueueController) attachment(w http.ResponseWriter, r *http.Request)
 		envelope.WriteErrorWithCode(w, r, err, "WORK_QUEUE_ATTACHMENT_FAILED", "Unable to read the saved attachment")
 		return
 	}
+	writeAttachment(w, r, file)
+}
+
+func writeAttachment(w http.ResponseWriter, r *http.Request, file workqueuesvc.AttachmentSnapshot) {
 	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream")
 	h.Set("Content-Disposition", "attachment")

@@ -216,11 +216,38 @@
 .thread .step-body pre { background: none; font-size: .8125rem; margin: 0; padding: .75rem; }
 .thread .step-body pre[aria-label="Command"]::before { content: "$ "; color: var(--green); user-select: none; }
 .step-group .step { margin-inline-start: .75rem; }
-.thread details.prompt-files { border: none; margin-bottom: .5rem; background: color-mix(in srgb, var(--sidebar) 22%, transparent); border-radius: .875rem; }
-.thread .prompt-files summary, .thread .pending > .attention { display: flex; align-items: center; gap: .625rem; }
-.thread .prompt-files summary { justify-content: center; padding-inline: .875rem; color: inherit; }
-.prompt-files svg, .thread .pending > .attention svg { width: 1.125rem; height: 1.125rem; }
-.prompt-files small { padding: .375rem .75rem; }
+
+.thread .human:has(.prompt-gallery) { width: min(100%, 29.375rem); max-width: 96%; padding-inline: .8125rem; }
+.human:has(.prompt-gallery) .message-text { display: block; }
+.human:has(.prompt-gallery) > .time-button { margin-top: -.125rem; }
+.message-content > .prompt-files:last-child { margin-bottom: 0; }
+.thread details.prompt-files, .thread details.prompt-file { border: none; }
+.prompt-files { min-width: 0; margin-block: .375rem .75rem; }
+.human .prompt-files:first-child { margin-top: -.625rem; }
+.prompt-files summary, .thread .pending > .attention { display: flex; align-items: center; gap: .5625rem; }
+.prompt-files summary, .thread .prompt-files summary {
+	min-height: 48px; padding: 0; color: inherit; font-size: .875rem; cursor: pointer; list-style: none;
+}
+.prompt-files svg, .thread .pending > .attention svg { width: 1rem; height: 1rem; flex: none; }
+.prompt-files summary svg { color: inherit; }
+.prompt-files summary svg:last-child { margin-inline-start: auto; color: var(--muted-foreground); }
+.prompt-files[open] > summary svg:last-child, .prompt-file[open] > summary svg:last-child { transform: rotate(90deg); }
+.prompt-set { max-height: min(36dvh, 17rem); overflow: auto; overflow-wrap: anywhere; }
+.prompt-set small { display: block; padding-block: .375rem; }
+.prompt-gallery { display: grid; max-width: 24.75rem; gap: .375rem; }
+.prompt-gallery + .prompt-file { margin-top: .75rem; }
+.prompt-gallery .prompt-tile {
+	position: relative; min-width: 0; width: 100%; max-width: 8rem; aspect-ratio: 1.05;
+	min-height: 48px; border-radius: .625rem; overflow: hidden; background: var(--card);
+	border: 1px solid var(--border); padding: 0; outline-offset: -3px;
+}
+.prompt-tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.prompt-tile bdi {
+	position: absolute; inset: auto 0 0; padding: 1.25rem .375rem .375rem; font-weight: 500; font-size: .75rem; line-height: 1.25;
+	text-align: start; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+	background: linear-gradient(transparent, #000c 66%); color: white;
+}
+
 .thread .pending { border-radius: 1rem; background: var(--card); }
 .pending > button { width: fit-content; border-radius: 2rem; font-size: .875rem; }
 .chat .reply:not(.writing) .reply-line { border-radius: 1.625rem; }

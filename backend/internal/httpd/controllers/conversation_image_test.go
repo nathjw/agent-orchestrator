@@ -1,0 +1,180 @@
+package controllers_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+	"github.com/stretchr/testify/require"
+)
+
+type imageQueueStore struct {
+	workqueue.Store
+	item domain.WorkQueueItem
+	work domain.CoordinationWork
+}
+
+func (s *imageQueueStore) GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error) {
+	return s.item, true, nil
+}
+func (s *imageQueueStore) GetCoordinationWork(context.Context, string) (domain.CoordinationWork, bool, error) {
+	return s.work, true, nil
+}
+
+// Reconstruct the router every time. Neither the sending client nor its host
+// process needs to be alive for a different paired reader.
+func TestMobilePromptImages(t *testing.T) {
+	dir := t.TempDir()
+	store := attachmentstore.New(dir)
+	sessions := newFakeSessionService()
+	owner := domain.SessionRecord{ID: "lead", ProjectID: "lab", CreatedAt: time.Now(), Kind: domain.KindWorker}
+	queue := &imageQueueStore{}
+	chat := &fakeConversationService{snapshot: chatsvc.Snapshot{SessionID: owner.ID, Mode: "chat", Conversation: domain.ConversationRecord{ID: "chat", SessionID: owner.ID, ProjectID: "lab", LatestSequence: 1, ActiveBranchID: "branch"}}}
+	request := func(path, body string, status int) string {
+		t.Helper()
+		sessions.sessions[owner.ID] = domain.Session{SessionRecord: owner}
+		router := httpd.NewRouterWithControl(config.Config{DataDir: dir}, slog.New(slog.DiscardHandler), nil, httpd.APIDeps{Sessions: sessions, Conversations: chat, WorkQueue: workqueue.New(workqueue.Deps{Store: queue})}, httpd.ControlDeps{})
+		w := httptest.NewRecorder()
+		method := "GET"
+		if body != "" {
+			method = "POST"
+		}
+		r := httptest.NewRequest(method, "/api/v1/sessions/"+string(owner.ID)+"/"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(w, r)
+		require.Equal(t, status, w.Code, w.Body.String())
+		if strings.Contains(path, "/image?") {
+			require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		}
+		return w.Body.String()
+	}
+	page := func() controllers.ConversationSnapshotResponse {
+		t.Helper()
+		var p controllers.ConversationSnapshotResponse
+		require.NoError(t, json.Unmarshal([]byte(request("conversation?mobilePage=true&steerSummaries=true", "", 200)), &p))
+		return p
+	}
+	image := func(token string) string { return "conversation/image?sequence=1&token=" + token }
+	const png = "\x89PNG\r\n\x1a\n"
+	const name = "attachment-ab12cd34ef.png"
+	sessions.stagedPaths = []string{".ao/attachments/" + name}
+	const text = "Go\n\nAttached files (read these files in the workspace):\n- .ao/attachments/" + name
+	msg := domain.ConversationMessage{ID: "user", Sequence: 1, Role: "user", Origin: "human", ClientMessageID: "send", Text: text}
+	chat.snapshot.Messages = []domain.ConversationMessage{msg}
+	require.Equal(t, text, page().Messages[0].Text)
+	require.Empty(t, page().Messages[0].PromptFiles)
+	stage := func(data string) string {
+		t.Helper()
+		require.NoError(t, store.PutCanonical(t.Context(), owner.ID, name, []byte(data)))
+		body := fmt.Sprintf(`{"names":["Map.png"],"clientMessageId":"send","prompt":"Go","attachments":[{"mimeType":"image/png","data":"%s"}]}`, base64.StdEncoding.EncodeToString([]byte(data)))
+		require.Contains(t, request("attachments", body, 201), `"bound":true`)
+		row := page().Messages[0]
+		require.Equal(t, "Go", row.Text)
+		require.Len(t, row.PromptFiles, 1)
+		require.Equal(t, "Map.png", row.PromptFiles[0].Name)
+		path := image(row.PromptFiles[0].Token)
+		require.Equal(t, data, request(path, "", 200))
+		return path
+	}
+	sent := stage(png + "A")
+	request(sent+"&path=/etc/passwd", "", 400)
+	for _, edit := range []func(*domain.ConversationMessage){
+		func(m *domain.ConversationMessage) { m.Text = "edited " + text },
+		func(m *domain.ConversationMessage) { m.Revision++ },
+		func(m *domain.ConversationMessage) { m.ClientMessageID = "other" },
+		func(m *domain.ConversationMessage) { m.Role = "assistant" },
+	} {
+		chat.snapshot.Messages[0] = msg
+		edit(&chat.snapshot.Messages[0])
+		require.Empty(t, page().Messages[0].PromptFiles)
+		request(sent, "", 409)
+	}
+	chat.snapshot.Messages = nil
+	detail, _ := json.Marshal(map[string]string{"event": "steer", "origin": "human", "text": text, "clientMessageId": "send"})
+	chat.snapshot.Activities = []domain.ConversationActivity{{Kind: domain.ActivityKindSystem, ID: "steered", Sequence: 1, Detail: detail}}
+	steer := page().Activities[0]
+	require.Len(t, steer.PromptFiles, 1)
+	require.Equal(t, "Go", steer.Detail["text"])
+	require.Equal(t, png+"A", request(image(steer.PromptFiles[0].Token), "", 200))
+	request(sent, "", 409)
+	chat.snapshot.Activities = nil
+	chat.snapshot.Messages = []domain.ConversationMessage{msg}
+	chat.snapshot.Conversation.ActiveBranchID = "changed"
+	request(sent, "", 409)
+	chat.snapshot.Conversation.ActiveBranchID = "branch"
+	// Inline delivery data is independently verifiable. A URI (including a
+	// valid-looking staged path) must never enter the attachment reader.
+	inline := msg
+	inline.Text = "Inline"
+	inline.DeliveryContentJSON = fmt.Sprintf(`[{"type":"image","mimeType":"image/png","data":"%s"},{"type":"image","mimeType":"image/png","uri":"https://example.invalid/image.png"},{"type":"file_reference","fileReference":{"path":"notes.md","comment":"keep"}}]`, base64.StdEncoding.EncodeToString([]byte(png+"C")))
+	chat.snapshot.Messages[0] = inline
+	native := page().Messages[0]
+	require.Len(t, native.PromptFiles, 1)
+	require.Len(t, native.Content, 2)
+	require.Equal(t, "keep", native.Content[1].FileReference.Comment)
+	require.Equal(t, png+"C", request(image(native.PromptFiles[0].Token), "", 200))
+	chat.snapshot.Messages[0] = msg
+	owner.ID = "other"
+	chat.snapshot.SessionID, chat.snapshot.Conversation.SessionID = owner.ID, owner.ID
+	owner.ProjectID, chat.snapshot.Conversation.ProjectID = "", ""
+	other := stage(png + "B")
+	require.NotEqual(t, sent, other)
+	request(sent, "", 409)
+	owner.CreatedAt = owner.CreatedAt.Add(time.Second)
+	request(other, "", 409)
+
+	owner.ProjectID, chat.snapshot.Conversation.ProjectID = "lab", "lab"
+	item := &queue.item
+	*item = domain.WorkQueueItem{ID: "item", CreatedAt: time.Now(), Revision: 4, LeadSessionID: owner.ID, ProjectID: "lab", OrchestratorID: "boss", State: "completed", Prompt: "Design"}
+	prompt := "Design\n\nSaved workflow\n\nAttached files (read these files in the workspace for context):"
+	for i, data := range []string{"<html>", png + "1", png + "2"} {
+		ext, mime := ".png", "image/png"
+		if i == 0 {
+			ext, mime = ".html", "text/html"
+		}
+		filename := fmt.Sprintf("attachment-%d%s", i+1, ext)
+		prompt += "\n- .ao/attachments/" + filename
+		item.Attachments = append(item.Attachments, attachmentstore.Uploaded(filename, "Map"+ext, mime, ext, []byte(data)).Saved)
+		if i != 1 {
+			require.NoError(t, store.PutCanonical(t.Context(), owner.ID, filename, []byte(data)))
+		}
+	}
+	key := domain.WorkQueueLeadRequestID(item.ID)
+	payload, _ := json.Marshal(coordination.Input{RequestID: key, Message: prompt, Spawn: &coordination.SpawnSpec{Prompt: prompt, ProjectID: "lab"}})
+	queue.work = domain.CoordinationWork{ID: key, CallerSessionID: "boss", Operation: "spawn", TargetSessionID: owner.ID, RequestHash: fmt.Sprintf("%x", sha256.Sum256(payload)), PayloadJSON: string(payload)}
+	owner.ClientRequestID, owner.ClientRequestHash = domain.CoordinationWorkDeliveryID(key), queue.work.RequestHash
+	msg.Text, msg.ClientMessageID, msg.Origin = prompt, owner.ClientRequestID, "automation"
+	msg.MessageMetadata = &domain.MessageMetadata{SourceKind: domain.MessageSourceQueue, WorkItemID: item.ID, RequestID: key, Intent: domain.MessageIntentTaskStartRequest}
+	chat.snapshot.Messages[0] = msg
+	row := page().Messages[0]
+	require.Equal(t, "Design\n\nSaved workflow", row.Text)
+	require.Len(t, row.PromptFiles, 3)
+	require.Empty(t, row.PromptFiles[0].Token)
+	request(image(row.PromptFiles[1].Token), "", 404)
+	third := image(row.PromptFiles[2].Token)
+	require.Equal(t, png+"2", request(third, "", 200))
+	item.Revision++
+	request(third, "", 409)
+	item.Attachments[2] = item.Attachments[1]
+	request(image(page().Messages[0].PromptFiles[2].Token), "", 409)
+	item.Draft = true
+	require.Equal(t, prompt, page().Messages[0].Text)
+	item.Draft = false
+	queue.work.TargetSessionID = "elsewhere"
+	require.Empty(t, page().Messages[0].PromptFiles)
+}

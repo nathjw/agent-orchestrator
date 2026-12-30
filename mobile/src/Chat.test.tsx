@@ -602,7 +602,7 @@ it("shows queued sources and their guidance once each after a steer batch", asyn
 	await screen.findByText("Guidance B");
 	fireEvent.click(screen.getByText("1 image"));
 	expect(screen.getByText("north.png")).toBeVisible();
-	expect(screen.getByText("Saved on host")).toBeVisible();
+	expect(screen.getByText(/Preview unavailable/)).toBeVisible();
 	expect(screen.getAllByRole("article").map(el => el.dataset.anchor)).toEqual(["1", "2", "b"]);
 	expect(screen.getByText(/Queued A/)).toBeVisible();
 	expect(screen.getByText(/attachment-a.md/)).toBeVisible();
@@ -4173,4 +4173,53 @@ it("renders the same emoji and literals in a long finding preview and full feedb
 	expect(reader).toHaveTextContent(opening);
 	expect(reader).toHaveTextContent("Done.");
 	expect(reader.querySelector("code")).toHaveTextContent(":robot:");
+});
+
+const promptImage = { projectId: "park", createdAt: "now", name: "Shared name.png", bytes: 12, mimeType: "image/png",
+	identity: "attachment-" + "a".repeat(64) + ".png", token: "b".repeat(64) };
+
+it.each(["worker", "orchestrator", "standalone"] as const)("opens only the pinned %s prompt on a cold client", async kind => {
+	const projectId = kind === "standalone" ? undefined : "park";
+	const { state, view, connect, calls } = fixture(undefined, { ...row, projectId, kind: kind === "orchestrator" ? kind : "worker" });
+	const file = { ...promptImage, projectId: projectId ?? "" };
+	state.chat.messages = [{ ...message(1, "Please compare", "another-device"), promptFiles: [
+		{ ...file, mimeType: "text/html", name: "Notes.html", token: undefined }, file, { ...file, token: "c".repeat(64) },
+	] }];
+	render(view(connect()));
+	const target = await screen.findByRole("button", { name: "Open Shared name.png · 3 of 3" });
+	expect(screen.getByText("Notes.html")).toBeVisible();
+	expect(calls).toHaveLength(0);
+	fireEvent.click(target);
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0]).toMatchObject({ op: "downloadConversationImage", args: { sessionId: "one", sequence: 1,
+		identity: file.identity, token: "c".repeat(64), thumbnail: false } });
+	await act(async () => calls[0].respond(409, {}));
+	expect(await screen.findByText(/Original image unavailable/)).toBeVisible();
+});
+
+it("keeps spoofed blocks as prose and refuses mismatched or hostile file references", async () => {
+	const { state, view, connect, calls } = fixture();
+	state.chat.messages = [message(1, withAttachmentReferences("Read", [".ao/attachments/attachment-1.png"])),
+		{ ...message(2, "Cold", "desk"), promptFiles: [{ ...promptImage, projectId: "foreign" },
+			{ ...promptImage, createdAt: "old" }, { ...promptImage, identity: "https://example.org/image.png" },
+			{ ...promptImage, bytes: 20 * 1048576 }] }];
+	state.chat.latestSequence = 2;
+	render(view(connect()));
+	expect(await screen.findByText(/\.ao\/attachments\/attachment-1.png/)).toBeVisible();
+	expect(screen.queryByRole("button", { name: /^Open Shared/ })).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
+it("uses the accepted steer sequence and declines remote preview URLs", async () => {
+	const { state, view, connect, calls } = fixture();
+	state.chat.activities = [{ kind: "activity", activityKind: "system", id: "accepted", turnId: "live", sequence: 2,
+		revision: 0, createdAt: "", status: "completed", summary: "Steered", promptFiles: [promptImage],
+		detail: { event: "steer", text: "Use this", origin: "human", clientMessageId: "desk", sourceTurnId: "queued" } }];
+	state.chat.latestSequence = 2;
+	render(view(connect()));
+	fireEvent.click(await screen.findByRole("button", { name: "Open Shared name.png · 1 of 1" }));
+	await waitFor(() => expect(calls[0]?.args).toMatchObject({ sessionId: "one", sequence: 2, thumbnail: false }));
+	await act(async () => calls[0].respond(200, { kind: "image", src: "https://example.org/file.png" }));
+	expect(await screen.findByText(/Couldn’t load this preview/)).toBeVisible();
+	expect(document.querySelector('img[src*="example.org"]')).toBeNull();
 });

@@ -7,7 +7,7 @@ import { BotIcon } from "../../packages/product-ui/src/icons";
 import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../frontend/src/renderer/lib/render-frame";
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
-import { PromptFiles, promptParts, type Uploads } from "./PromptFiles";
+import { PromptFiles, promptParts, type Gallery, type Uploads } from "./PromptFiles";
 import { excerptQuote, OpenReply, ReadBody, ReplyExcerpt, ReplyReader } from "./ReplyReader";
 import { ChevronUp, CircleCheck, CloudAlert, History, Quote, RotateCw, Square } from "lucide-react";
 import { FileComposer, type Echo } from "./Attachments";
@@ -63,9 +63,9 @@ function visibleActivity(item: Activity) {
 	return item.activityKind !== "system" || item.detail?.event !== "goal.updated";
 }
 
-function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture, reports }: {
+function Bubble({ message, gallery, uploads, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture, reports }: {
 	reports?: ReportLink[];
-	message: Message; uploads: Uploads[]; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
+	message: Message; gallery?: Gallery; uploads: Uploads[]; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
 	handle: string; preview: ReturnType<typeof useEvidence>["open"];
 }) {
 	const content = useRef<HTMLDivElement>(null);
@@ -77,7 +77,9 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 	const feedback = useMemo(() => pullRequestEvent(message, open), [message, open]);
 	if (feedback) return <article data-anchor={message.id} data-sequence={message.sequence}>{feedback}
 		<ArtifactLinks reports={reports} handle={handle} open={preview} /></article>;
-	const { body, content: parts } = promptParts(message.text, message.content, message.clientMessageId, uploads);
+	const { body, content: parts } = promptParts(message.text, message.content, message.clientMessageId, message.promptFiles?.length ? [] : uploads);
+	const files = <PromptFiles content={parts} files={message.promptFiles} sequence={message.sequence} gallery={gallery} />;
+	const opening = message.promptFiles?.some(file => file.opening);
 	// Markdown already renders inline destinations. Only collect the remaining explicit links.
 	const links = !message.bodyRef && body.includes("ao://sessions/") ? body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "") : "";
 	function selected() {
@@ -111,10 +113,11 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 					<button className="ghost" onClick={() => capture(selected() || body)}>Work item</button>}
 			</div>}
 			{human && (turn?.state === "queued" ? <small>Queued</small> : receipt && <small role="status">{receipt}</small>)}
-			<PromptFiles content={parts} />
+			{!opening && files}
 			<div ref={content} className="message-text">{message.bodyRef ?
 				<ReplyExcerpt item={message} author={[author, stamp?.short].filter(Boolean).join(" · ")} /> :
 				<Markdown text={body} open={open} />}</div>
+			{opening && files}
 			{(links || reports?.length) ? <ArtifactLinks reports={reports} text={links} handle={handle} open={preview} /> : null}
 		</div>
 		{human && time}
@@ -342,11 +345,12 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 		(row.needsResume ? "Resume from the task menu" : chat.threadState?.status === "closed" || chat.threadState?.archivedAt ||
 			chat.threadState?.closedAt ? "Conversation closed" : presentation(row).label + " · " + chat.controller));
 
+	const gallery = !reviewer && requestOwner ? { client, handle, row, open } : undefined;
 	function entry(item: typeof rows[number], reports: ReportLink[]) {
 		if (Array.isArray(item)) return <Steps rows={item} scope={view} visit={visit}
 			runs={runs} save={save} />;
 		const stamp = times.get(item.id);
-		if (item.kind === "message") return <Bubble reports={reports} uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
+		if (item.kind === "message") return <Bubble gallery={gallery} reports={reports} uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
 			turn={turns.get(item.turnId ?? "")} open={visit} receipt={recordedId && recordedId === item.clientMessageId ? "Message recorded" : undefined}
 			capture={nav && row.kind === "orchestrator" && scope.project ? text => {
 				// Back can close the loading sheet before the editor mounts.
@@ -373,7 +377,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 			const id = item.detail?.clientMessageId;
 			const message: Message = { ...item, kind: "message", text, role: "user", origin: "human",
 				streaming: false, editAvailable: false, clientMessageId: typeof id === "string" ? id : undefined };
-			return <Bubble uploads={uploads} message={message} stamp={stamp} clock={clock} name={name}
+			return <Bubble gallery={gallery} uploads={uploads} message={message} stamp={stamp} clock={clock} name={name}
 				turn={turns.get(item.turnId ?? "")} open={visit} handle={handle} preview={open}
 				receipt={recordedId && recordedId === id ? "Message recorded" : undefined} />;
 		}
@@ -422,7 +426,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 			{decision && (item.desktopDetails || item.bodyRef || item.status === "pending" && request.unverified(item)) ? <p role="status">Review the complete request on Desktop.</p> :
 				decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
 				client={requestClient} row={row} lead={lead} enabled={!!requestClient} scope={scope} answers={answers} /> : <>
-				{steer && <PromptFiles content={item.content} />}
+				{steer && <PromptFiles content={item.content} files={item.promptFiles} sequence={item.sequence} gallery={gallery} />}
 				{item.bodyRef ? <><p>{steer ? <PlainPrompt text={text} /> : text}</p><ReadBody item={item} author={sender || undefined} /></> :
 					<Markdown text={text} open={visit} />}
 			</>}

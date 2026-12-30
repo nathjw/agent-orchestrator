@@ -1468,6 +1468,10 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/image", id: "downloadConversationImage", tag: "conversations",
+			summary: "Read a verified raster attachment from the current conversation revision", pathParams: []any{controllers.SessionIDParam{}, controllers.PromptImageQuery{}},
+			resps: []respUnit{{http.StatusOK, controllers.WorkQueueAttachmentDownload{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		}, {
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/section", id: "getSessionConversationSection", tag: "conversations",
 			summary: "Read one section of a stored timeline entry", pathParams: []any{controllers.SessionIDParam{}, conversationSectionQuery{}},
 			resps: []respUnit{{http.StatusOK, controllers.ConversationSectionResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},

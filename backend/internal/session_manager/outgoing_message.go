@@ -3,8 +3,10 @@ package sessionmanager
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -140,8 +142,26 @@ func (m *Manager) initialChatPrompt(ctx context.Context, cfg ports.SpawnConfig, 
 	}); ok && metadata != nil {
 		return launcher.InitialChatPrompt(ctx, target.ID, text, metadata, queued)
 	}
+	var turn string
+	var err error
 	if queued {
-		return m.chat.QueueChatPrompt(ctx, target.ID, text)
+		turn, err = m.chat.QueueChatPrompt(ctx, target.ID, text)
+	} else {
+		turn, err = m.chat.StartChatTurn(ctx, target.ID, text)
 	}
-	return m.chat.StartChatTurn(ctx, target.ID, text)
+	// A human launch has no client message ID. Bind its canonical uploads to
+	// the accepted turn, never to an ordinal extracted from conversation text.
+	if err == nil && turn != "" && len(cfg.Attachments) > 0 && cfg.CoordinationRequestID == "" && m.attachments != nil {
+		refs := spawnAttachmentRefs(cfg.Attachments)
+		if strings.HasSuffix(text, appendAttachmentReferences("", refs)) {
+			files := make([]attachmentstore.PromptFile, len(refs))
+			for i, a := range cfg.Attachments {
+				files[i] = attachmentstore.Uploaded(refs[i], "", "", a.Ext, a.Data)
+			}
+			if saveErr := m.attachments.SavePrompt(ctx, target, "turn:"+turn, text, files); saveErr != nil {
+				m.logger.Warn("save opening attachment references", "err", saveErr)
+			}
+		}
+	}
+	return turn, err
 }

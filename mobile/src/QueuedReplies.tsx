@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEvidence } from "./Evidence";
 import { PlainPrompt } from "./Markdown";
 import { ReadBody } from "./ReplyReader";
-import { promptParts, PromptFiles, type Uploads } from "./PromptFiles";
+import { promptParts, PromptFiles, type Gallery, type Uploads } from "./PromptFiles";
 import type { Echo } from "./Attachments";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Promotion, type Session } from "./client";
 import { acceptsMessages, activeTurn, chatWrite, checkDestination, matchesPrompt, waitingTurns, type Message, type ThreadSnapshot, type Turn } from "./conversation";
@@ -80,9 +81,9 @@ function QueuedTime({ clock, turn, message }: Entry & { clock: Clock }) {
 	return queued ? <time className="chat-time" dateTime={message?.createdAt}>Queued {queued}</time> : null;
 }
 
-function Content({ message, uploads }: { message: Message; uploads: Uploads[] }) {
-	const { body, content } = promptParts(message.text, message.content, message.clientMessageId, uploads);
-	return <><PromptFiles content={content} /><PlainPrompt text={body} /><ReadBody item={message} author={queuedAuthor(message)} /></>;
+function Content({ message, uploads, gallery }: { message: Message; uploads: Uploads[]; gallery?: Gallery }) {
+	const { body, content } = promptParts(message.text, message.content, message.clientMessageId, message.promptFiles?.length ? [] : uploads);
+	return <><PromptFiles gallery={gallery} content={content} files={message.promptFiles} sequence={message.sequence} /><PlainPrompt text={body} /><ReadBody item={message} author={queuedAuthor(message)} /></>;
 }
 
 interface Props {
@@ -95,6 +96,8 @@ interface Props {
 
 export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, target, chat, entries, pending, enabled, eligible, report }: Props) {
 	const [open, show] = useState(false);
+	const evidence = useEvidence({ ...view, form: "queued-evidence" }, client);
+	const gallery = client && scope.kind === "chat" ? { client, handle: client.scope.handle, row, open: evidence.open } : undefined;
 	const [review, select] = useState<Review>();
 	const [attempt, save, current] = useView<Attempt | undefined>(view, "promotion", undefined);
 	const commit = useCommitView<Attempt>(view, "promotion");
@@ -136,7 +139,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 	// A single native image supplies no steer text. File references, excerpts
 	// and a reviewed multi-message batch are formatted by the host.
 	const first = entries[0] && matchesPrompt(entries[0].turn, entries[0].message) ? entries[0].message : undefined;
-	const needsText = first && !first.text.trim() && !first.content?.some(p => p.type === "excerpt" || p.fileReference);
+	const needsText = first && !first.text.trim() && !first.promptFiles?.length && !first.content?.some(p => p.type === "excerpt" || p.fileReference);
 	const blocked = !enabled || posting || !!attempt;
 	function allowed(i: number) {
 		const message = entries[i]?.message;
@@ -185,8 +188,8 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 		else select({ body, client, target });
 	}
 	if (!count || !pending.length && entries.every(e => e.message && !owned(e.message))) return null;
-	const parts = first && promptParts(first.text, first.content, first.clientMessageId, uploads);
-	const preview = (first ? parts?.body || parts?.content?.[0]?.name || "Attachment" :
+	const parts = first && promptParts(first.text, first.content, first.clientMessageId, first.promptFiles?.length ? [] : uploads);
+	const preview = (first ? parts?.body || first.promptFiles?.[0]?.name || parts?.content?.[0]?.name || "Attachment" :
 		entries.length ? "Waiting for message details…" : pending[0]?.text)?.slice(0, 200);
 	const label = count === 1 ? "Queued" : count + " queued";
 	const sending = pending.some(e => e.status === "Sending…");
@@ -208,7 +211,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 				<section key={turn.id} className="queued-entry">
 					<strong>{i + 1}. {queuedAuthor(message)}</strong>
 					<QueuedTime clock={clock} turn={turn} message={message} />
-					{message && matchesPrompt(turn, message) ? <Content uploads={uploads} message={message} /> : "Waiting for message details…"}
+					{message && matchesPrompt(turn, message) ? <Content gallery={gallery} uploads={uploads} message={message} /> : "Waiting for message details…"}
 					{!valid && !i && needsText && <small>Steering this attachment alone requires text. It stays queued.</small>}
 					{!valid && allowed(i) && <button className="secondary" disabled={blocked} onClick={() => choose(i + 1)}>
 						{i ? "Steer through message " + (i + 1) : "Steer"}</button>}
@@ -218,6 +221,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 				{echo.files?.map((name, i) => <small key={i}>{name}</small>)}</section>)}
 			{valid && <><button disabled={blocked} onClick={() => promote(review.body)}>Steer {through} messages</button>
 				<button className="secondary" onClick={() => select(undefined)}>Back</button></>}
+			{evidence.viewer}
 		</Sheet>}
 	</>;
 }

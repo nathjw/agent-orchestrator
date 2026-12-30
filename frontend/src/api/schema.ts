@@ -3520,6 +3520,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/conversation/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a verified raster attachment from the current conversation revision */
+        get: operations["downloadConversationImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/conversation/inputs/{requestId}/resolve": {
         parameters: {
             query?: never;
@@ -7253,6 +7270,18 @@ export interface components {
             prefix: components["schemas"]["ChatReviewedPrompt"][];
             providerTurnId: string;
         };
+        ControllersPromptFileResponse: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: date-time */
+            createdAt: string;
+            identity: string;
+            mimeType: string;
+            name: string;
+            opening?: boolean;
+            projectId: string;
+            token?: string;
+        };
         ControllersRecoverTaskOperationRequest: {
             operationId: string;
         };
@@ -7562,6 +7591,7 @@ export interface components {
             /** @enum {string} */
             kind: "activity";
             presentation?: components["schemas"]["MessagePresentation"];
+            promptFiles?: components["schemas"]["ControllersPromptFileResponse"][];
             providerItemId?: string;
             requestId?: string;
             /** Format: int64 */
@@ -7749,6 +7779,7 @@ export interface components {
             /** @enum {string} */
             origin: "human" | "automation" | "daemon" | "provider";
             presentation?: components["schemas"]["MessagePresentation"];
+            promptFiles?: components["schemas"]["ControllersPromptFileResponse"][];
             /** Format: int64 */
             revision: number;
             /** @enum {string} */
@@ -10627,8 +10658,12 @@ export interface components {
         };
         StageSessionAttachmentsRequest: {
             attachments: components["schemas"]["AttachmentInput"][];
+            clientMessageId?: string;
+            names?: string[];
+            prompt?: string;
         };
         StageSessionAttachmentsResponse: {
+            bound?: boolean;
             paths: string[];
             sessionId: string;
         };
@@ -26018,6 +26053,75 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    downloadConversationImage: {
+        parameters: {
+            query: {
+                sequence: number;
+                /** @description Exact message and attachment revision from the mobile page. */
+                token: string;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "Content-Disposition": "attachment";
+                    "Content-Length": number;
+                    /** @description Quoted lowercase hex SHA-256 of the raw response bytes. */
+                    ETag: string;
+                    "X-Content-Type-Options": "nosniff";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

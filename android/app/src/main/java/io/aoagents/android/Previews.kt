@@ -77,7 +77,7 @@ private fun needsStillWarning(mime: String, bytes: ByteArray): Boolean {
 }
 
 internal data class Preview(val name: String, val page: Int, val fingerprint: String?, val size: Int,
-    val queue: QueueFile? = null, val html: HtmlArtifact? = null)
+    val queue: QueueFile? = null, val html: HtmlArtifact? = null, val thumbnail: Boolean = false)
 
 internal data class QueueFile(val id: String, val mime: String) {
     // Mirror WorkQueueAttachment.VerifiedFingerprint. The strong ETag pins
@@ -157,7 +157,7 @@ internal class Previews(private val files: Documents,
         var retained = false
         try {
             verify(file, spec, source, work, headers)
-            val body = preview(file, spec.name, spec.page, work, spec.queue?.mime, downloaded = true)
+            val body = preview(file, spec.name, spec.page, work, spec.queue?.mime, downloaded = true, thumbnail = spec.thumbnail)
             retained = "detail" in body || "archive" in body
             return body
         } finally {
@@ -230,7 +230,7 @@ internal class Previews(private val files: Documents,
     }
 
     private fun preview(file: RandomAccessFile, name: String, page: Int, work: Work,
-        declared: String? = null, downloaded: Boolean = false, archive: ZipArchive? = null): Map<String, Any> {
+        declared: String? = null, downloaded: Boolean = false, archive: ZipArchive? = null, thumbnail: Boolean = false): Map<String, Any> {
         work.check()
         val length = file.length()
         if (length > PREVIEW_LIMIT) fail(Status.LIMIT)
@@ -264,7 +264,7 @@ internal class Previews(private val files: Documents,
                 setOf("png", "jpg", "jpeg", "gif", "webp", "pdf")) fail(Status.DENIED)
             return textPreview(bytes, length > bytes.size)
         }
-        return renderPng(file, work, page, mime, needsStillWarning(mime, bytes), downloaded, archive = archive)
+        return renderPng(file, work, page, mime, needsStillWarning(mime, bytes), downloaded, archive = archive, thumbnail = thumbnail)
     }
 
     fun region(args: Map<*, *>, work: Work): Map<String, Any> {
@@ -301,10 +301,10 @@ internal class Previews(private val files: Documents,
 
     private fun renderPng(file: RandomAccessFile, work: Work, page: Int = 0, mime: String? = null,
         warning: Boolean = false, downloaded: Boolean = false, source: Source? = null,
-        crop: ImageRegion? = null, archive: ZipArchive? = source?.archive): Map<String, Any> = synchronized(decoder) {
+        crop: ImageRegion? = null, archive: ZipArchive? = source?.archive, thumbnail: Boolean = false): Map<String, Any> = synchronized(decoder) {
         work.check()
         val pdf = mime == "application/pdf"
-        val canRefine = crop == null && !pdf && mime != "image/gif"
+        val canRefine = !thumbnail && crop == null && !pdf && mime != "image/gif"
         var output: RandomAccessFile? = null
         var retained: RandomAccessFile? = null
         var published = false
@@ -314,7 +314,7 @@ internal class Previews(private val files: Documents,
             // or the source retained for future region requests.
             val result = if (downloaded && !canRefine) {
                 file.seek(0)
-                raster(file, output, page, pdf, null)
+                raster(file, output, if (thumbnail) THUMBNAIL_PAGE else page, pdf, null)
             } else copy(file, work).use { input ->
                 work.check()
                 raster(input, output, page, pdf, crop)
