@@ -3575,7 +3575,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: List current human requirements or recent project activity
+      summary: List current human requirements or a versioned snapshot of project
+        activity
       tags:
       - sessions
   /api/v1/link-preview:
@@ -26070,6 +26071,10 @@ components:
       type: object
     InboxEntry:
       properties:
+        activityVersion:
+          type:
+          - "null"
+          - integer
         agent:
           type: string
         agentCreated:
@@ -26156,6 +26161,10 @@ components:
       type: object
     InboxResponse:
       properties:
+        activitySnapshot:
+          description: Database epoch and committed Activity revision for this project,
+            including unloaded pages.
+          type: string
         entries:
           items:
             $ref: '#/components/schemas/InboxEntry'

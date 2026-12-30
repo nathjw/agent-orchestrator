@@ -160,10 +160,10 @@ func (c *SessionsController) inbox(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_QUERY", "Invalid inbox view, project or page", nil)
 		return
 	}
-	entries, more, err := c.Workflows.Inbox(r.Context(), view == "activity", project, page)
+	entries, more, snapshot, err := c.Workflows.Inbox(r.Context(), view == "activity", project, page)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, InboxResponse{Entries: entries, HasMore: more})
+	envelope.WriteJSON(w, http.StatusOK, InboxResponse{Entries: entries, HasMore: more, ActivitySnapshot: snapshot})
 }

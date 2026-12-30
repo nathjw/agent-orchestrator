@@ -35,10 +35,10 @@ WITH recent AS (
  FROM notifications n WHERE n.project_id IS NULLIF(CAST(?1 AS TEXT),'') AND n.dismissed_at IS NULL
  ORDER BY n.created_at DESC,n.id LIMIT ?4
 ), activity AS (
- SELECT agent,ref,stamp,kind,url,label,seen FROM recent
- UNION ALL SELECT agent,ref,stamp,kind,url,label,seen FROM checks
- UNION ALL SELECT agent,ref,stamp,kind,url,label,seen FROM automation
- UNION ALL SELECT session_id,id,created_at,type,pr_url,title,status FROM notices
+ SELECT agent,ref,stamp,kind,url,label,seen,'session' AS source FROM recent
+ UNION ALL SELECT agent,ref,stamp,kind,url,label,seen,'ci' FROM checks
+ UNION ALL SELECT agent,ref,stamp,kind,url,label,seen,'automation' FROM automation
+ UNION ALL SELECT session_id,id,created_at,type,pr_url,title,status,'notice' FROM notices
 )
 SELECT CAST(x.kind AS TEXT) AS category,CAST(x.ref AS TEXT) AS reference,
  CAST(x.url AS TEXT) AS pr_url,CAST(COALESCE(p.number,0) AS INTEGER) AS number,
@@ -46,12 +46,13 @@ SELECT CAST(x.kind AS TEXT) AS category,CAST(x.ref AS TEXT) AS reference,
  CAST(x.seen AS TEXT) AS seen, x.stamp,
  CAST(COALESCE(root.id,'') AS TEXT) AS task,root.created_at AS created,CAST(COALESCE(s.id,'') AS TEXT) AS agent_id,
  s.created_at AS agent_created,CAST(COALESCE(s.session_mode,'') AS TEXT) AS session_mode,
- n.source_key
-FROM activity x LEFT JOIN sessions s ON s.id=x.agent AND s.project_id IS NULLIF(CAST(?1 AS TEXT),'')
+ n.source_key, CAST(COALESCE(v.version,0) AS INTEGER) AS activity_version
+FROM activity x LEFT JOIN inbox_versions v ON v.source=x.source AND v.ref=x.ref
+ LEFT JOIN sessions s ON s.id=x.agent AND s.project_id IS NULLIF(CAST(?1 AS TEXT),'')
  LEFT JOIN sessions root ON root.id=COALESCE(s.task_parent_id,s.id)
  LEFT JOIN pr p ON p.url=x.url AND p.session_id=s.id
  LEFT JOIN notifications n ON x.seen<>'' AND n.id=x.ref
-ORDER BY x.stamp DESC,x.ref,x.kind LIMIT ?3 OFFSET ?2
+ORDER BY x.stamp DESC,x.ref,x.kind,x.source LIMIT ?3 OFFSET ?2
 `
 
 type InboxActivityParams struct {
@@ -62,19 +63,20 @@ type InboxActivityParams struct {
 }
 
 type InboxActivityRow struct {
-	Category     string
-	Reference    string
-	PRURL        string
-	Number       int64
-	Title        string
-	Seen         string
-	Stamp        time.Time
-	Task         string
-	Created      sql.NullTime
-	AgentID      string
-	AgentCreated sql.NullTime
-	SessionMode  string
-	SourceKey    sql.NullString
+	Category        string
+	Reference       string
+	PRURL           string
+	Number          int64
+	Title           string
+	Seen            string
+	Stamp           time.Time
+	Task            string
+	Created         sql.NullTime
+	AgentID         string
+	AgentCreated    sql.NullTime
+	SessionMode     string
+	SourceKey       sql.NullString
+	ActivityVersion int64
 }
 
 // Activity combines durable notifications with recent session and CI updates.
@@ -107,6 +109,7 @@ func (q *Queries) InboxActivity(ctx context.Context, arg InboxActivityParams) ([
 			&i.AgentCreated,
 			&i.SessionMode,
 			&i.SourceKey,
+			&i.ActivityVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -424,4 +427,21 @@ func (q *Queries) InboxReviewComments(ctx context.Context, url string) ([]InboxR
 		return nil, err
 	}
 	return items, nil
+}
+
+const inboxSnapshot = `-- name: InboxSnapshot :one
+SELECT epoch, CAST(COALESCE((SELECT max(version) FROM inbox_versions WHERE project=?1),0) AS INTEGER) AS version
+FROM inbox_clock
+`
+
+type InboxSnapshotRow struct {
+	Epoch   string
+	Version int64
+}
+
+func (q *Queries) InboxSnapshot(ctx context.Context, project string) (InboxSnapshotRow, error) {
+	row := q.db.QueryRowContext(ctx, inboxSnapshot, project)
+	var i InboxSnapshotRow
+	err := row.Scan(&i.Epoch, &i.Version)
+	return i, err
 }

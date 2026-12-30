@@ -509,6 +509,24 @@ type HarnessCostSetting struct {
 	CountsTowardsLimit bool
 }
 
+type InboxClock struct {
+	Epoch   string
+	Version int64
+}
+
+type InboxEvent struct {
+	Source  string
+	Ref     string
+	Project string
+}
+
+type InboxVersion struct {
+	Source  string
+	Ref     string
+	Project string
+	Version int64
+}
+
 type ManagedHarnessRelease struct {
 	Harness   string
 	Release   string
