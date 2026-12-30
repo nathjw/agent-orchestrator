@@ -3,6 +3,7 @@ import { Profiler } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { NativePort } from "./bridge";
+import { busyWorkspace, nearLimit } from "./test/itemHistory";
 import { delayed, phone } from "./test/setup";
 import { digest } from "./Attachments";
 import { workspaceLimit } from "./hosts";
@@ -15,7 +16,7 @@ import { withAttachmentReferences } from "../../frontend/src/renderer/components
 import { promptParts } from "./PromptFiles";
 import { mergeHistory, retainHistory, type Message } from "./conversation";
 import type { Navigation } from "./Shell";
-import { Workspace } from "./Workspace";
+import { useView, Workspace } from "./Workspace";
 
 const row = { id: "one", projectId: "park", createdAt: "now", status: "idle", interactionState: "available", statusReadiness: "ready", mode: "chat",
 	activity: { state: "idle" }, harness: "codex", prs: [] } as unknown as Session;
@@ -84,7 +85,7 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			<Chat {...pin} {...options} nav={{} as Navigation} handle="test" client={client} row={recipient} lead={lead} stale={false} />
 		</Frame>
 	</Workspace>;
-	return { state, calls, view, connect };
+	return { state, calls, view, connect, storage };
 }
 
 it.each([
@@ -147,16 +148,114 @@ it("never releases a pending Send when local retry saves the quote and text", as
 	await act(async () => calls[0].respond(200, { duplicate: false, state: "accepted" }));
 });
 
-it("keeps Chat text independently when the request id cannot be committed", async () => {
+it("checkpoints one attached reply after item browsing and reconciles a lost acknowledgement by ID", async () => {
 	const { state, calls, view, connect } = fixture();
+	const file = { id: "map", name: "map.md", bytes: 128, mimeType: "text/markdown" };
+	const path = ".ao/attachments/attachment-map.md";
+	const prompt = "Check the crossing.";
+	const other = JSON.stringify(["park", "two", "two", "chat/reply", "1", "draft"]);
+	const untouched = JSON.stringify({ text: "Unrelated draft 🌊" });
+	phone.set("test", { [other]: untouched });
+	const documents: NativePort = { onmessage: null, postMessage(raw) {
+		const msg = JSON.parse(raw);
+		if (msg.op === "remove") return;
+		const data = JSON.stringify({ ...msg, result: msg.op === "pick" ? [file] : file });
+		queueMicrotask(() => documents.onmessage?.(new MessageEvent("message", { data })));
+	} };
+	window.aoDocuments = documents;
+	onTestFinished(() => { delete window.aoDocuments; });
+	// Leave less room for item state than the usual shared cache allows.
+	const recovery = JSON.stringify(["park", "earlier", null, "item", "1", "recovery"]);
+	const record = "x".repeat(115000);
+	state.saved = busyWorkspace("test", [[recovery, record]]);
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("First reply");
+	text(prompt);
+	fireEvent.click(button("Attach files"));
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	let committed = "";
+	state.checkpoint = () => { committed = state.saved; };
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls[0]?.op).toBe("stageSessionAttachments"));
+	await act(async () => calls[0].respond(200, { sessionId: row.id, paths: [path], bound: true }));
+	await waitFor(() => expect(calls[1]?.op).toBe("sendSessionConversationMessage"));
+	const { clientMessageId, text: sent } = calls[1].args;
+	expect(calls[0].args).toMatchObject({ body: { clientMessageId, prompt } });
+	expect(sent).toBe(withAttachmentReferences(prompt, [path]));
+	expect(committed.length).toBeLessThanOrEqual(workspaceLimit);
+	const entries = new Map<string, unknown>(JSON.parse(committed).entries);
+	expect(entries.get(recovery) === record).toBe(true);
+	const intent = JSON.stringify(["park", JSON.stringify(["one", "now"]), "one", "chat/reply", JSON.stringify(["main", null]), "intentId"]);
+	expect(entries.get(intent)).toMatchObject({ id: clientMessageId });
+	expect(JSON.stringify(phone.get("test"))).toContain(path);
+	expect(screen.queryByRole("alert")).toBeNull();
+	act(() => client.close());
+	app.unmount();
+	const restored = connect();
+	const next = render(view(restored));
+	expect(await screen.findByLabelText(/^Message Codex/)).toHaveValue(prompt);
+	expect(state.saved).toContain(clientMessageId);
+	expect(JSON.stringify(phone.get("test"))).toContain(path);
+	next.rerender(view());
+	state.chat.messages.push(message(2, sent, clientMessageId));
+	state.chat.latestSequence = 2;
+	next.rerender(view(restored));
+	await screen.findByText("Message recorded");
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("");
+	expect(screen.getAllByText(prompt)).toHaveLength(1);
+	expect(calls.map(call => call.op)).toEqual(["stageSessionAttachments", "sendSessionConversationMessage"]);
+	expect(phone.get("test")).toEqual({ [other]: untouched });
+});
+
+it.each(["restore", "switch"])("reclaims another project's marks before sending directly from Chat on %s", async mode => {
+	const { state, calls, view, connect, storage } = fixture();
+	const destination = JSON.stringify(["", null, null, null, null, "destination"]);
+	const marks = JSON.stringify(["lake", null, null, "inbox", null, "seen"]);
+	const seen = Object.fromEntries(Array.from({ length: 32 }, (_, i) => ["notice-" + i, "seen"]));
+	state.saved = nearLimit("test", [[destination, { id: mode === "restore" ? "park" : "lake" }], [marks, seen]]);
+	function Switch() {
+		const [, select] = useView({ project: "" }, "destination", { id: "lake" });
+		return <button onClick={() => select({ id: "park" })}>Open Park</button>;
+	}
+	const chat = view(connect());
+	if (mode === "switch") {
+		const app = render(<Workspace handle="test" port={storage} initial={state.saved}><Switch /></Workspace>);
+		fireEvent.click(button("Open Park"));
+		app.rerender(chat);
+	} else render(chat);
+	await screen.findByText("First reply");
+	text("Check the trail");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls[0]?.op).toBe("sendSessionConversationMessage"));
+	const saved = new Map(JSON.parse(state.saved).entries);
+	expect(saved.get(destination)).toEqual({ id: "park" });
+	expect(saved.has(marks)).toBe(false);
+	expect(state.saved.length).toBeLessThanOrEqual(workspaceLimit);
+	expect(state.saved).toContain(calls[0].args.clientMessageId);
+	await act(async () => calls[0].respond(200, { duplicate: false, state: "accepted" }));
+	expect(calls).toHaveLength(1);
+});
+
+it.each(["storage", "essential state"])("keeps Chat text when the request ID cannot be committed (%s)", async failure => {
+	const { state, calls, view, connect } = fixture();
+	const marks = JSON.stringify(["park", null, null, "inbox", null, "seen"]);
+	const destination = JSON.stringify(["", null, null, null, null, "destination"]);
+	const seen = Object.fromEntries(Array.from({ length: 32 }, (_, i) => ["notice-" + i, "seen"]));
+	// The ID would fit only by dropping the active read marks.
+	state.saved = failure === "storage" ? busyWorkspace("test") : nearLimit("test", [[destination, { id: "park" }], [marks, seen]]);
+	state.checkpoint = vi.fn();
 	const client = connect();
 	const app = render(view(client));
 	await screen.findByLabelText(/^Message Codex · one/);
 	text("Still on the phone");
 	await waitFor(() => expect(button("Send message")).toBeEnabled());
-	state.full = true;
+	state.full = failure === "storage";
 	fireEvent.click(button("Send message"));
 	await screen.findByText(/Couldn’t save the request ID/);
+	expect(state.checkpoint).toHaveBeenCalledTimes(failure === "storage" ? 1 : 0);
+	if (failure === "essential state") expect(new Map(JSON.parse(state.saved).entries).get(marks)).toEqual(seen);
 	expect(calls).toHaveLength(0);
 	expect(state.saved).not.toContain("Still on the phone");
 	app.unmount();

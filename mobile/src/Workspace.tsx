@@ -7,6 +7,7 @@ import { connectDrafts, type DraftSession } from "./draftBridge";
 import { DraftStore, draftField } from "./draftStore";
 import { Confirmation, Sheet } from "./Surface";
 import { workspaceLimit } from "./hosts";
+import type { Detail, Route } from "./Shell";
 
 export interface Scope {
 	project: string;
@@ -20,12 +21,30 @@ function key(scope: Scope, name: string) {
 	return JSON.stringify([scope.project, scope.instance, scope.agent, scope.form, scope.version, name]);
 }
 
+const device = { project: "" };
+const destinationKey = key(device, "destination");
+
+export function itemScope(project: string, target: Extract<Detail, { kind: "item" }>): Scope {
+	return { project, form: "item", instance: target.item, version: target.createdAt || target.revision };
+}
+
+// Keep the section and its position longest when only part of a view fits.
+const itemFields = ["technical", "execution", "section", "anchor"];
+
+function promote<T>(entries: Map<string, T>, name: string) {
+	const value = entries.get(name);
+	if (value === undefined) return;
+	entries.delete(name);
+	entries.set(name, value);
+}
+
 // Read marks, reading positions and disclosure choices share a host-wide budget.
 // Drafts, decisions and other navigation state stay outside this cache.
 function cacheKind(name: string) {
 	if (!name.startsWith("[")) return;
 	const [, , , form, version, field] = JSON.parse(name);
 	if (form === "inbox" && field === "seen") return "marks";
+	if (form === "item" && itemFields.includes(field)) return field === "anchor" ? "position" : "disclosure";
 	if (form === "Details" && field === "anchor") return "position";
 	if (form === "Details" && field === "technical") return "disclosure";
 	if (form === "evidence-text" || form === "questions" && field === "answerOpen") return "disclosure";
@@ -62,7 +81,11 @@ class ViewStore {
 		const parsed = JSON.parse(session.workspace);
 		if (parsed.v !== 1 || parsed.handle !== handle) return;
 		const legacy = new Map<string, unknown>();
-		for (const [name, value] of new Map<string, unknown>(parsed.entries)) {
+		const entries = new Map<string, unknown>(parsed.entries);
+		// Set the protected window and restore the selected item last before
+		// applying the cache budget to a legacy checkpoint.
+		this.activateDestination(entries);
+		for (const [name, value] of entries) {
 			if (name === key({ project: "" }, "appearance")) continue;
 			if (draftField(name)) legacy.set(name, value);
 			else this.write(name, value);
@@ -82,24 +105,47 @@ class ViewStore {
 
 	get = (name: string) => this.drafts.values.get(name) ?? this.values.get(name);
 
-	// Reopening an older project can change which window to retain even
-	// when all its activity has already been read.
+	// A project can open directly in Chat without ever mounting Inbox.
+	private activateDestination(entries: Map<string, unknown>) {
+		const destination = entries.get(destinationKey) as { id: string } | undefined;
+		this.activeMarks = destination && key({ project: destination.id, form: "inbox" }, "seen");
+		if (destination) this.activateRoute(destination.id, entries);
+	}
+
 	activateMarks(name: string) {
-		this.activeMarks = name;
+		if (!this.values.has(destinationKey)) this.activeMarks = name;
+	}
+
+	private activateRoute(project: string, entries: Map<string, unknown>) {
+		const history = entries.get(key({ project }, "history")) as Route[] | undefined;
+		const detail = Array.isArray(history) && history.at(-1)?.detail;
+		if (detail && detail.kind === "item") this.activateItem(itemScope(project, detail), entries);
+	}
+
+	// Back can revisit an item without changing any values. Keep eviction
+	// and the next checkpoint in the same order without scheduling a save.
+	activateItem(scope: Scope, entries = this.values) {
+		for (const field of itemFields) {
+			const name = key(scope, field);
+			promote(this.recent, name);
+			promote(entries, name);
+		}
 	}
 
 	private write(name: string, value: unknown) {
 		this.values.delete(name);
 		if (value !== undefined) this.values.set(name, value);
-		const kind = cacheKind(name);
-		if (!kind) return;
-		if (kind === "marks") this.activeMarks = name;
+		if (!cacheKind(name)) return;
 		this.recentSize -= this.recent.get(name) ?? 0;
 		this.recent.delete(name);
 		if (value === undefined) return;
 		const size = JSON.stringify([name, value]).length + 1;
 		this.recent.set(name, size);
 		this.recentSize += size;
+		this.trim();
+	}
+
+	private trim() {
 		// Keep one active window in addition to the shared cache. Long PR
 		// references in that window must not crowd out every diff position.
 		const activeSize = this.activeMarks ? this.recent.get(this.activeMarks) ?? 0 : 0;
@@ -133,8 +179,8 @@ class ViewStore {
 		const encode = (entries: [string, unknown][]) => JSON.stringify({ v: 1, handle: this.handle, entries });
 		const full = encode([...this.values]);
 		if (full.length <= workspaceLimit || !this.recent.size) return full;
-		// Reclaim cache space for receipts without disturbing
-		// the live reader. Omit the active window only as a last resort.
+		// Reclaim cache space for receipts without disturbing the live reader
+		// or dropping the active project's read marks.
 		let length = full.length;
 		const saved = new Map(this.values);
 		for (const [id, size] of this.recent) {
@@ -143,7 +189,6 @@ class ViewStore {
 			length -= size;
 			if (length <= workspaceLimit) break;
 		}
-		if (length > workspaceLimit && this.activeMarks) saved.delete(this.activeMarks);
 		return encode([...saved]);
 	}
 
@@ -164,10 +209,6 @@ class ViewStore {
 
 	set = (name: string, value: unknown, save = true) => {
 		if (this.closed || Object.is(value, this.get(name))) return;
-		if (this.quotedReply && name.endsWith('"history"]')) {
-			if (this.quotedReply.entered) this.quotedReply = undefined;
-			else this.quotedReply.entered = true;
-		}
 		const field = draftField(name);
 		if (field) {
 			this.drafts.set(name, value);
@@ -180,7 +221,18 @@ class ViewStore {
 					this.set(JSON.stringify(parts), undefined);
 				}
 			}
-		} else this.write(name, value);
+		} else {
+			this.write(name, value);
+			// Shell saves navigation synchronously, before the new pane mounts.
+			if (name === destinationKey) {
+				this.activateDestination(this.values);
+				this.trim();
+			} else if (name.endsWith('"history"]')) {
+				this.activateRoute(JSON.parse(name)[0], this.values);
+				if (this.quotedReply?.entered) this.quotedReply = undefined;
+				else if (this.quotedReply) this.quotedReply.entered = true;
+			}
+		}
 		this.notify();
 		if (field || !save || !this.handle) return;
 		// Preserve the durable request id until the matching text deletion
@@ -279,8 +331,6 @@ export function useCommitView<T>(scope: Scope, name: string) {
 	const store = useStore();
 	return (value: T, signal: AbortSignal) => store.commit(key(scope, name), value, signal);
 }
-
-const device = { project: "" };
 
 export function useAppearance() {
 	const [theme, setTheme] = useView<"dark" | "light">(device, "theme", "dark");
@@ -589,6 +639,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 	}
 	useImperativeHandle(jumpRef, () => jump);
 	useLayoutEffect(() => {
+		if (scope.form === "item") store.activateItem(scope);
 		const pane = ref.current!;
 		let cached: HTMLElement[] | undefined;
 		let groups: HTMLElement[][] | undefined;
