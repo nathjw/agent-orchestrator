@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -1036,6 +1037,10 @@ func TestSessionsAPI_ListPagesTheArchiveAndSizesIt(t *testing.T) {
 	if status != http.StatusOK || !svc.lastListFilter.TaskOrder {
 		t.Fatalf("task ordering: %d %s", status, body)
 	}
+	_, status, _ = doRequest(t, srv, "GET", "/api/v1/sessions?active=false&kind=worker&limit=40&compact=true&standaloneChat=true", "")
+	if status != http.StatusOK || !svc.lastListFilter.StandaloneChat || !svc.lastListFilter.Compact {
+		t.Fatalf("standalone chat: %d %+v", status, svc.lastListFilter)
+	}
 	svc.listPage = nil
 	body, status, _ = doRequest(t, srv, "GET", "/api/v1/sessions", "")
 	if status != http.StatusOK {
@@ -1046,9 +1051,45 @@ func TestSessionsAPI_ListPagesTheArchiveAndSizesIt(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_ListCompactKeepsDetailsOnDemand(t *testing.T) {
+	svc := newFakeSessionService()
+	row := svc.sessions["ao-1"]
+	row.OutputType = domain.SessionOutputArtifact
+	row.ProvisionError = "detail"
+	for i := range 1380 {
+		name := fmt.Sprintf("survey-section-%04d.html", i)
+		row.ArtifactFiles = append(row.ArtifactFiles, domain.SessionArtifactFile{ID: fmt.Sprintf("file-%04d", i),
+			Path: "reports/" + name, Name: name, Kind: domain.SessionArtifactHTML, Size: 1024, SHA256: strings.Repeat("a", 64), Registered: true})
+	}
+	svc.sessions[row.ID] = row
+	srv := newSessionTestServer(t, svc)
+	read := func(suffix string) []byte {
+		t.Helper()
+		body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions"+suffix, "")
+		if status != http.StatusOK {
+			t.Fatalf("GET %s = %d", suffix, status)
+		}
+		return body
+	}
+	const query = "?project=ao&kind=worker&active=true&sort=tasks&limit=40"
+	full, compact, detail := read(query), read(query+"&compact=true"), read("/ao-1")
+	t.Logf("1380 files, list %d bytes, compact %d bytes, detail %d bytes", len(full), len(compact), len(detail))
+	if len(full) <= 524288 || len(compact) >= 4096 || bytes.Contains(compact, []byte("artifactFiles")) ||
+		bytes.Contains(compact, []byte("provisionError")) || !bytes.Contains(compact, []byte(`"outputType":"artifact"`)) {
+		t.Fatalf("unexpected compact list: %d bytes", len(compact))
+	}
+	for _, body := range [][]byte{full, detail} {
+		if bytes.Count(body, []byte(`"rawUrl"`)) != 1380 || !bytes.Contains(body, []byte("provisionError")) {
+			t.Fatal("full session lost details")
+		}
+	}
+}
+
 func TestSessionsAPI_ListRejectsBadPagingQuery(t *testing.T) {
 	srv := newSessionTestServer(t, newFakeSessionService())
-	for _, query := range []string{"kind=reviewer", "limit=0", "limit=201", "limit=ten", "cursor=abc", "sort=tasks", "sort=other", "active=false&project=ao&kind=worker&limit=40&sort=tasks"} {
+	for _, query := range []string{"kind=reviewer", "limit=0", "limit=201", "limit=ten", "cursor=abc", "sort=tasks", "sort=other",
+		"active=false&project=ao&kind=worker&limit=40&sort=tasks", "compact=yes", "compact=true&compact=false",
+		"standaloneChat=true&project=ao", "standaloneChat=true&kind=orchestrator", "standaloneChat=maybe"} {
 		body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions?"+query, "")
 		if status != http.StatusBadRequest || !strings.Contains(string(body), "INVALID_QUERY") {
 			t.Fatalf("GET sessions?%s = %d %s, want 400 INVALID_QUERY", query, status, body)

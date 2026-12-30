@@ -3202,7 +3202,7 @@ func sessionOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/sessions", id: "listSessions", tag: "sessions",
-			summary:    "List sessions with optional project task ordering, display facts, task-agent activity and fork ancestry",
+			summary:    "List sessions with optional compact rows, standalone Chat scope and project task ordering",
 			pathParams: []any{controllers.ListSessionsQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListSessionsResponse{}},

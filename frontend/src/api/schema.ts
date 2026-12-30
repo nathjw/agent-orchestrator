@@ -3063,7 +3063,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List sessions with optional project task ordering, display facts, task-agent activity and fork ancestry */
+        /** List sessions with optional compact rows, standalone Chat scope and project task ordering */
         get: operations["listSessions"];
         put?: never;
         /** Spawn a session with optional memories (task agents default on when configured) */
@@ -24100,6 +24100,10 @@ export interface operations {
     listSessions: {
         parameters: {
             query?: {
+                /** @description Skip artifact discovery, provisioning details and branch state. Read the session by ID for details. */
+                compact?: boolean;
+                /** @description Limit workers to projectless Chat sessions before counting and paging. Cannot be combined with a project or orchestrator filter. */
+                standaloneChat?: boolean;
                 /** @description Use tasks for active project worker pages to prioritize live work, then waiting, other open, held and completed tasks. */
                 sort?: "tasks";
                 /** @description Project id filter. */

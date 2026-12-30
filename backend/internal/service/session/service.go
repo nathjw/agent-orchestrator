@@ -71,6 +71,8 @@ type Store interface {
 // ListFilter captures API-facing session list query filters.
 type ListFilter struct {
 	ProjectID        domain.ProjectID
+	StandaloneChat   bool
+	Compact          bool
 	Active           *bool
 	OrchestratorOnly bool
 	Fresh            bool
@@ -1401,7 +1403,7 @@ func (s *Service) Cleanup(ctx context.Context, project domain.ProjectID) (Cleanu
 // by the workspace adapter's per-repo teardown lock. Dirty worktrees are
 // preserved by Kill and Cleanup; callers only see hard teardown failures.
 func (s *Service) TeardownProject(ctx context.Context, project domain.ProjectID) error {
-	recs, err := s.listRecords(ctx, project)
+	recs, err := s.listRecords(ctx, ListFilter{ProjectID: project})
 	if err != nil {
 		return err
 	}
@@ -1470,7 +1472,7 @@ func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, er
 		}
 		after = &key
 	}
-	recs, err := s.listRecords(ctx, filter.ProjectID)
+	recs, err := s.listRecords(ctx, filter)
 	if err != nil {
 		return ListPage{}, err
 	}
@@ -1489,7 +1491,7 @@ func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, er
 	if filter.Limit > 0 {
 		matched, page.NextCursor = pageSessionRecords(matched, after, filter.Limit, ranks)
 	}
-	page.Sessions, err = s.sessionsFromRecords(ctx, matched, recoveryRevision)
+	page.Sessions, err = s.sessionsFromRecords(ctx, matched, recoveryRevision, filter.Compact)
 	if err != nil {
 		return ListPage{}, err
 	}
@@ -1523,7 +1525,7 @@ func (s *Service) activeTaskAgents(records []domain.SessionRecord) map[domain.Se
 
 // sessionsFromRecords builds the read model for already-selected rows, batching
 // every per-session fact read so the cost does not grow with the row count.
-func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.SessionRecord, recoveryRevision uint64) ([]domain.Session, error) {
+func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.SessionRecord, recoveryRevision uint64, compact bool) ([]domain.Session, error) {
 	ids := make([]domain.SessionID, 0, len(filtered))
 	var archived, inheriting []domain.SessionID
 	for _, rec := range filtered {
@@ -1551,9 +1553,12 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	if err != nil {
 		return nil, fmt.Errorf("list interrupted sessions: %w", err)
 	}
-	artifactsBySession, err := s.store.ListSessionArtifactsForSessions(ctx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("list session artifacts: %w", err)
+	var artifactsBySession map[domain.SessionID][]domain.SessionArtifactRecord
+	if !compact {
+		artifactsBySession, err = s.store.ListSessionArtifactsForSessions(ctx, ids)
+		if err != nil {
+			return nil, fmt.Errorf("list session artifacts: %w", err)
+		}
 	}
 	var cleanupBySession map[domain.SessionID]domain.SessionCleanupRecord
 	if len(archived) > 0 {
@@ -1572,9 +1577,17 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 			rec.WorkQueueInheritedReviewer = reviewer
 		}
 		facts, found := cleanupBySession[rec.ID]
-		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
-		if err != nil {
-			return nil, err
+		cleanup := currentWorkspaceCleanup(rec, facts, found)
+		var sess domain.Session
+		if compact {
+			// Use the persisted output type, as for task ordering. An inventory
+			// we didn't read must never trigger reconciliation as an empty one.
+			sess = s.presentSession(rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], cleanup)
+		} else {
+			sess, err = s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], cleanup)
+			if err != nil {
+				return nil, err
+			}
 		}
 		sess.ForkSourceSessionID = forkSources[rec.ID]
 		sess.TerminalTitle = presentedTerminalTitle(rec, titles[rec.ID])
@@ -1595,8 +1608,10 @@ func (s *Service) statusRecoveryRevision() uint64 {
 	return 0
 }
 
-func (s *Service) listRecords(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error) {
-	if project == "" {
+func (s *Service) listRecords(ctx context.Context, filter ListFilter) ([]domain.SessionRecord, error) {
+	project := filter.ProjectID
+	// ListSessions with an empty project selects only rows with a NULL project.
+	if project == "" && !filter.StandaloneChat {
 		recs, err := s.store.ListAllSessions(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("list all sessions: %w", err)
@@ -1612,6 +1627,9 @@ func (s *Service) listRecords(ctx context.Context, project domain.ProjectID) ([]
 
 func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
 	if rec.IsTaskPreparation || rec.TaskParentID != "" {
+		return false
+	}
+	if filter.StandaloneChat && (rec.ProjectID != "" || rec.Mode != domain.SessionModeChat || rec.Kind != domain.KindWorker) {
 		return false
 	}
 	if filter.Active != nil && rec.IsTerminated == *filter.Active {
@@ -1722,6 +1740,12 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 			}
 		}
 	}
+	sess := s.presentSession(rec, prs, runs, interrupted, cleanup)
+	sess.ArtifactFiles = artifactFiles
+	return sess, nil
+}
+
+func (s *Service) presentSession(rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, cleanup domain.SessionCleanupRecord) domain.Session {
 	runs = canonicalizeCurrentHeadReviewRuns(prs, runs)
 	prs = deduplicatePRFacts(prs)
 	// Both derivations read the clock once, from the same instant: they share
@@ -1748,9 +1772,8 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		KanbanColumn:     presentation.Column,
 		DisplayStatus:    presentation.DisplayStatus,
 		TerminalHandleID: rec.Metadata.RuntimeHandleID,
-		ArtifactFiles:    artifactFiles,
 		PRs:              prs,
-	}, nil
+	}
 }
 
 // toAPIError maps the session engine's sentinel errors to their REST API
