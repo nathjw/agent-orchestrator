@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type PointerEvent } from "react";
 import { Minimize2, MoreHorizontal } from "lucide-react";
-import type { ImageSource, PairedClient } from "./client";
-import { imageDetail } from "./imageDetail";
+import type { PairedClient } from "./client";
+import { imageDetail, type DetailSource } from "./imageDetail";
 import { Sheet } from "./Surface";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 
@@ -15,7 +15,7 @@ const bound = (value: number, limit: number) => Math.min(limit, Math.max(-limit,
 // to the reader never reuses the single-use overview ticket.
 export function ImageViewer({ image, name, close, api, detail, actions, position }: {
 	image: HTMLImageElement; name: string; close: () => void;
-	api?: PairedClient; detail?: ImageSource; actions?: () => void; position?: ImagePosition;
+	api?: PairedClient; detail?: DetailSource; actions?: () => void; position?: ImagePosition;
 }) {
 	const refinement = useRef<ReturnType<typeof imageDetail> | undefined>(undefined);
 	const fitted = useRef(0);
@@ -107,7 +107,7 @@ export function ImageViewer({ image, name, close, api, detail, actions, position
 			view.current = fit;
 			image.removeAttribute("style");
 		};
-	}, [image, detail, position]);
+	}, [image, detail?.width, detail?.height, position]);
 	useLayoutEffect(() => {
 		if (!detail || !api) return;
 		refinement.current = imageDetail(area.current!, image, detail, api);

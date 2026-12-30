@@ -165,6 +165,7 @@ class HtmlViewerTest {
                 "pdf" -> "application/pdf"
                 "gif" -> "image/gif"
                 "png" -> "image/png"
+                "webp" -> "image/webp"
                 else -> "application/octet-stream"
             })
             checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text(name)), 10000))
@@ -251,14 +252,31 @@ class HtmlViewerTest {
         choose("Brief.bin")
         confirm()
         text("Saved Brief.bin")
+        text("Open Map.webp").click()
+        text("render the preview")
+        choose("Map.webp")
+        confirm()
+        text("Saved Map.webp")
+        device.pressBack()
         text("Open Map.png").click()
         text("Expand image").click()
+        val web = requireNotNull(visibleBrowser(activity.window.decorView))
+        test.runOnMainSync { web.evaluateJavascript("document.querySelector('.media-zoom').click()", null) }
         text("File actions").click()
         choose("Map.png")
         device.waitForIdle()
         check(device.takeScreenshot(File(activity.cacheDir, "map-picker.png")))
         confirm()
         text("Saved Map.png")
+        // The new foreground client must supply real detail at the same zoom.
+        check(device.wait(Condition<UiDevice, Boolean> {
+            val result = LinkedBlockingQueue<String>()
+            test.runOnMainSync {
+                web.evaluateJavascript("""document.querySelector('.image-stage img')?.style.transform.includes('scale(2)') &&
+                    document.querySelector('.image-detail img')?.naturalWidth > 0""") { result.offer(it) }
+            }
+            result.poll(2, TimeUnit.SECONDS) == "true"
+        }, 30000))
         text("Exit full screen").click()
         text("Expand image")
         device.pressBack()
@@ -271,7 +289,7 @@ class HtmlViewerTest {
         survey()
         text("Choose view · Survey creek crossings").click()
         text("Changes").click()
-        for ((version, name) in listOf("working file" to "Trail.txt", "base version" to "Map.png")) {
+        for ((version, name) in listOf("working file" to "Trail.txt", "base version" to "Base.png")) {
             text("Download · Trail.txt").click()
             text("Download $version").click()
             checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text(name)), 15000))

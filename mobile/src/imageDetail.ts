@@ -1,12 +1,15 @@
 import { rasterUrl, type ImageRegion, type ImageSource, type PairedClient } from "./client";
 
+export type DetailSource = Pick<ImageSource, "width" | "height"> & {
+	source: string | ((signal: AbortSignal) => Promise<string>);
+};
 type View = { x: number; y: number; scale: number };
 type Frame = { region: ImageRegion; layer: HTMLDivElement };
 const pixels = (r: ImageRegion) => Math.ceil((r.right - r.left) / r.sample) * Math.ceil((r.bottom - r.top) / r.sample);
 
 // Source coordinates are independent of the rounded dimensions of the overview.
 // Two sequential strips can serve a dense inner display without a full-size decode.
-export function visibleRegion(source: ImageSource, previewSide: number, w: number, h: number, view: View, dpr: number) {
+export function visibleRegion(source: DetailSource, previewSide: number, w: number, h: number, view: View, dpr: number) {
 	const { width, height } = source;
 	const ratio = Math.min(w / width, h / height) * view.scale;
 	const side = Math.max(width, height);
@@ -34,7 +37,11 @@ export function strips(region: ImageRegion) {
 	return [{ ...region, right: mid }, { ...region, left: mid }];
 }
 
-export function imageDetail(stage: HTMLElement, image: HTMLImageElement, source: ImageSource, api: PairedClient) {
+export function imageDetail(stage: HTMLElement, image: HTMLImageElement, source: DetailSource, api: PairedClient) {
+	// Share a renewed native snapshot across gestures. Cancelling one crop
+	// must not release the source needed by the next one.
+	const owner = new AbortController();
+	let renewed: Promise<string> | undefined;
 	let frame: Frame | undefined;
 	let timer: number | undefined;
 	let pending: AbortController | undefined;
@@ -69,8 +76,11 @@ export function imageDetail(stage: HTMLElement, image: HTMLImageElement, source:
 		const discard = () => release(layer);
 		signal.addEventListener("abort", discard, { once: true });
 		try {
+			const token = typeof source.source === "string" ? source.source :
+				await (renewed ??= source.source(owner.signal).catch(error => { renewed = undefined; throw error; }));
+			if (signal.aborted || api.signal.aborted) return;
 			for (const part of strips(region)) {
-				const { body } = await api.read("imageRegion", { source: source.source, ...part }, signal);
+				const { body } = await api.read("imageRegion", { source: token, ...part }, signal);
 				if (signal.aborted || api.signal.aborted || !rasterUrl(body.src)) return;
 				const tile = new Image();
 				tile.alt = "";
@@ -113,5 +123,5 @@ export function imageDetail(stage: HTMLElement, image: HTMLImageElement, source:
 		timer = window.setTimeout(() => void load(next, view), 140);
 	}
 	api.signal.addEventListener("abort", clear);
-	return { update, clear, close() { api.signal.removeEventListener("abort", clear); clear(); } };
+	return { update, clear, close() { owner.abort(); api.signal.removeEventListener("abort", clear); clear(); } };
 }

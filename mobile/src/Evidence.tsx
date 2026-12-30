@@ -4,7 +4,7 @@ import { Connection } from "./Header";
 import { createPortal } from "react-dom";
 import { HtmlPreview } from "./HtmlPreview";
 import { Companion } from "./Shell";
-import { createContext, useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useEffect, useState, type ReactNode } from "react";
 import { fileSource, TextWindows } from "./textWindows";
 import { Download, canDownload, Saving, sizeLabel, type DownloadSource } from "./Download";
 import { CopyPreview, FileMenu, UnavailablePreview, useFileMenu, ZoomControls, type FileOptions } from "./FileMenu";
@@ -187,13 +187,14 @@ function errorLabel(error: unknown, saved = false) {
 type LoadedPreview = ReadingText |
 	(Exclude<MemberPreview, { kind: "text" }> & { image: HTMLImageElement });
 
-type SnapshotOptions = { bytes?: number; saved?: boolean; archive?: boolean; memberPage?: number; onConflict?: () => void };
+type SnapshotOptions = { bytes?: number; retainImage?: boolean; saved?: boolean; archive?: boolean; memberPage?: number; onConflict?: () => void };
 
 function previewError(error: unknown, { saved, archive, memberPage }: SnapshotOptions) {
 	const host = error instanceof HostError ? error : undefined;
 	const failure = host?.failure;
 	if (failure === "PREVIEW_UNAVAILABLE" && host?.status !== 413)
 		return "Preview unavailable. Recheck the file on the original host.";
+	if (failure === "RENDER_FAILED") return "This device couldn’t render the preview.";
 	if (failure === "FILE_STORAGE") return "Free space on this device and retry the preview.";
 	if (memberPage !== undefined) {
 		if (memberPage > 1 && failure !== "STALE") return "Preview unavailable for page " + memberPage + ".";
@@ -219,9 +220,14 @@ function useSnapshot(api: PairedClient | undefined, key: string,
 		pdf.current?.owner.abort();
 		pdf.current = undefined;
 	}, [api, key]);
-	const [data, set] = useState<{ generation: string; key: string; page: number; value?: LoadedPreview | Archive; error?: string; permanent?: boolean; unavailable?: boolean }>();
+	const [data, set] = useState<{ generation: string; key: string; page: number; value?: LoadedPreview | Archive; error?: string; permanent?: boolean; fallback?: boolean; unavailable?: boolean }>();
 	const [attempt, retry] = useState(0);
+	// DocumentsUI retires the foreground client. A decoded prompt raster
+	// belongs to the exact handle and token in key. Keep that same DOM image
+	// on return, without reusing its one-shot URL or resetting the full view.
+	const retained = options.retainImage && data?.key === key && data.value?.kind === "image";
 	useEffect(() => {
+		if (retained) return;
 		if (!api) {
 			// A released archive cannot be reused across a reconnect.
 			set(previous => options.memberPage !== undefined || previous?.value?.kind === "archive" ? undefined : previous);
@@ -259,11 +265,13 @@ function useSnapshot(api: PairedClient | undefined, key: string,
 			// save still verifies the source independently before writing.
 			const unavailable = error instanceof HostError && (error.status === 0 || error.status === 413) &&
 				error.failure === "PREVIEW_UNAVAILABLE";
-			set({ generation, key, page, error: previewError(error, options), permanent, unavailable });
+			const fallback = options.retainImage && error instanceof HostError &&
+				(error.failure === "RENDER_FAILED" || error.status >= 500 && error.status < 600);
+			set({ generation, key, page, error: previewError(error, options), permanent, unavailable, fallback });
 		});
 		return () => { if (controller !== pdf.current?.owner) controller.abort(); };
 	}, [api, key, page, attempt]);
-	const loaded = data?.key === key && data.page === page && (!api || api.scope.generation === data.generation) ? data : undefined;
+	const loaded = data?.key === key && data.page === page && (retained || !api || api.scope.generation === data.generation) ? data : undefined;
 	return { loaded, retry: () => retry(attempt + 1), expired: () => set(current => current === loaded ?
 		{ generation: loaded!.generation, key, page, error: "Preview expired." } : current) };
 }
@@ -294,7 +302,7 @@ function usePreview({ api, target, version, onConflict, actions, archiveActions 
 			local ? client.read("previewLocal", { scope: target.scope, file: target.file, page: outerPage }, signal) :
 			client.read("previewVersion", { path: name, sessionId: target.sessionId, version: version!.version,
 				fingerprint: version!.fileFingerprint, size: version!.size, page: outerPage }, signal);
-	}, { onConflict, saved, bytes: saved ? target.download.bytes : local ? target.bytes : version?.size, archive: /\.zip$/i.test(name) }, outerPage);
+	}, { onConflict, saved, retainImage: prompt, bytes: saved ? target.download.bytes : local ? target.bytes : version?.size, archive: /\.zip$/i.test(name) }, outerPage);
 	const source = outer.loaded?.value;
 	const archive = useArchive(api && source?.kind === "archive" ? source : undefined, scope, name, key);
 	const member = archive?.member;
@@ -310,6 +318,19 @@ function usePreview({ api, target, version, onConflict, actions, archiveActions 
 	const content = loaded?.value?.kind !== "archive" ? loaded?.value : undefined;
 	const media = content && content.kind !== "text" ? content : undefined;
 	const full = !!media && expanded?.key === viewKey;
+	// The decoded overview survives DocumentsUI, but a region source belongs
+	// to one foreground client. Reopen only this pin if finer pixels are needed.
+	const detail = useMemo(() => {
+		const previous = media?.detail;
+		if (!previous || !prompt || !api || loaded?.generation === api.scope.generation) return previous;
+		const { width, height } = previous;
+		return { width, height, source: async (signal: AbortSignal) => {
+			const { body } = await api.read("downloadConversationImage", { ...target.prompt, thumbnail: false }, signal);
+			if (body.kind !== "image" || !body.detail || body.detail.width !== width || body.detail.height !== height ||
+				!rasterUrl(body.src)) throw new Error("Image detail unavailable");
+			return body.detail.source;
+		} };
+	}, [api, key, loaded, media]);
 	const title = member?.name ?? (name.split("/").pop() || name);
 	const open = media && (() => expand({ key: viewKey, position: {} }));
 	const markdown = !prompt && !archive && !media && (saved && target.download.mimeType === "text/markdown" ||
@@ -339,14 +360,14 @@ function usePreview({ api, target, version, onConflict, actions, archiveActions 
 		</> :
 		markdown || member?.kind === "markdown" ? null : <PreviewContents key={member?.id} scope={archive?.scope ?? scope}
 			{...{ content, open, full }} tools={archive?.reading} name={member?.name ?? name} page={page} turn={turn} offline={!api} />;
-	return { scope, archive, markdown, verified: !!source || !!outer.loaded?.unavailable,
+	return { scope, archive, markdown, verified: !!source || !!outer.loaded?.unavailable, fallback: outer.loaded?.fallback,
 		renderBody: (download?: DownloadSource) => outer.loaded?.unavailable && download ?
 			<UnavailablePreview download={download}>{page > 1 && recovery}</UnavailablePreview> : body,
 		collapse: () => expand(undefined), text: content?.kind === "text" ? content : undefined, image: media?.kind === "image",
 		expand: open && (media.kind === "image" || !archive) && <button className="ghost"
 			aria-label={media.kind === "image" ? "Expand image" : "Expand PDF"} data-image onClick={open}><WorkspaceIcon name="expand" /></button>,
 		viewer: full && <ImageViewer image={media.image} name={title} close={() => expand(undefined)}
-			api={api} detail={media.detail} actions={mediaActions} position={expanded.position} /> };
+			api={api} detail={detail} actions={mediaActions} position={expanded.position} /> };
 }
 
 function PreviewContents({ scope, content, tools, name, page = 1, turn, offline, open, full }: {
@@ -473,15 +494,16 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 			path: record.path, version: row.version, fingerprint: row.fileFingerprint, size: row.size };
 		return canDownload(source) ? source : undefined;
 	}
-	const attachment = prompt && api && preview.verified && { kind: "prompt" as const, handle: target.handle, ...prompt };
+	const attachment = prompt && api && (preview.verified || preview.fallback) && { kind: "prompt" as const, handle: target.handle, ...prompt };
 	const download = attachment && canDownload(attachment) ? attachment : pinned && original(pinned);
+	const stale = prompt ? () => refreshEntry?.(prompt.sequence, prompt.token) : undefined;
 	const body = preview.renderBody(download);
 	const versionLabel = (row: Version) => "v" + row.version + (rows[0] === row ? " · Latest" : "");
 	const status = file?.pinned ? (pinned ? versionLabel(pinned) : "v" + file.version) + " · Delivered · Pinned" :
 		pinned ? versionLabel(pinned) : file?.version ? "v" + file.version + " · Unavailable" : undefined;
 	const bytes = prompt ? prompt.bytes : "file" in target ? target.bytes : pinned?.size;
 	const options: FileOptions = {
-		download, status, action,
+		download: preview.fallback ? undefined : download, stale, status, action,
 		versions: file && !file.pinned ? rows.map(row => ({
 			version: row.version, latest: rows[0] === row, size: sizeLabel(row.size), selected: pinned === row,
 			choose: api ? () => choose(row) : undefined, download: original(row),
@@ -518,6 +540,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	const content = <div className="reader">
 		{warnings}
 		{ready && (!client || api) && body}
+		{preview.fallback && download && <Download source={download} display="row" stale={stale} />}
 		{!preview.viewer && actions}
 	</div>;
 	const reader = <div className="beside-reader">

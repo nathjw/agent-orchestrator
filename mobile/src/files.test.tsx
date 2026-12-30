@@ -1,4 +1,4 @@
-import { Download, DownloadProvider, type DownloadSource } from "./Download";
+import { canDownload, Download, DownloadProvider, type DownloadSource } from "./Download";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -1218,4 +1218,19 @@ it("never sends an original pin to a different host", () => {
 	fireEvent.click(screen.getByRole("button", { name: /^Download/ }));
 	expect(screen.getByText("Check the host connection.")).toBeVisible();
 	expect(sent).toHaveLength(0);
+});
+
+it("saves a large queue file with the exact empty MIME field and no preview", () => {
+	const { sent } = downloads();
+	const { client, calls } = paired(() => { throw new Error("Unexpected preview or write"); });
+	const file = { ...spec, name: "large.txt", mimeType: "", bytes: 16 * 1048576 + 1 };
+	render(<Workspace handle={handle} port={checkpoint}>
+		<DownloadProvider client={client}><QueuePreview client={client} files={[file]} selected={file} /></DownloadProvider>
+	</Workspace>);
+	fireEvent.click(screen.getByRole("button", { name: "Download large.txt" }));
+	expect(sent[0].source).toMatchObject({ kind: "queue", mimeType: "", name: file.name, bytes: file.bytes });
+	for (const mimeType of [undefined, null, 0]) {
+		expect(canDownload({ ...sent[0].source, mimeType } as unknown as DownloadSource)).toBe(false);
+	}
+	expect(calls).toHaveLength(0);
 });

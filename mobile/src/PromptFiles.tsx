@@ -103,6 +103,7 @@ export function promptAttachments(content: Message["content"], files: Message["p
 export function PromptFiles({ content, files = [], gallery, sequence = 0, pending }: {
 	content: Message["content"]; files?: Message["promptFiles"]; gallery?: Gallery; sequence?: number; pending?: boolean;
 }) {
+	const refreshEntry = useContext(PromptRefresh);
 	const attachments = promptAttachments(content, files);
 	const count = attachments.length;
 	const images = attachments.every(({ file, projected }) => (!projected && file.type === "image") || file.mimeType?.startsWith("image/"));
@@ -137,7 +138,8 @@ export function PromptFiles({ content, files = [], gallery, sequence = 0, pendin
 			</small>);
 		} else rows.push(<details key={i} className="prompt-file">
 			<summary><FileIcon path={file.name} />{number}<bdi>{file.name}</bdi><span className="sr-only"> · {position}</span><ChevronRight /></summary>
-			{request && gallery ? <Download source={{ kind: "prompt", handle: gallery.handle, ...request }} size={sizeLabel(file.bytes)} /> :
+			{request && gallery ? <Download source={{ kind: "prompt", handle: gallery.handle, ...request }} display="row"
+				stale={() => refreshEntry?.(sequence, request.token)} /> :
 				<small>{file.mimeType} · {sizeLabel(file.bytes)} · Preview unavailable. Check Desktop.</small>}
 		</details>);
 	}

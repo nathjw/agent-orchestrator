@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import zipfile
+import zlib
 from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree
 
@@ -118,9 +119,14 @@ changed = threading.Event()
 ready = threading.Event()
 conversation_read = threading.Event()
 photo = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+change_photo = photo
 if downloads:
     from media_fixture import chart
     photo = chart(17 * 1024 * 1024)
+    # A lossless 6000 x 6000 WebP exceeds the isolated decoder's 32 MP limit.
+    webp = zlib.decompress(base64.b64decode(
+        "eJwL8nRzm8DKwBDu6hQQFmDh0wxk6+dfv83KLiD4l3/aBIWD/5/3Ck78xbTA4///YJf/whoC9f8DXZb8+/1+/38I8f3+fyTe7/f1//9+vz9KjBKjxCgxSpBBmDAyAABSybkc"))
+    webp_key = hashlib.sha256(f"{hashlib.sha256(webp).hexdigest()}:Map.webp:image/webp".encode()).hexdigest()
 document = b"Original field notes\n\x00"
 document_hash = hashlib.sha256(document).hexdigest()
 document_key = hashlib.sha256(f"{document_hash}:Brief.bin:application/octet-stream".encode()).hexdigest()
@@ -138,7 +144,7 @@ report_versions = {}
 report_hashes = {}
 report_reads = []
 report_phase = None
-change_files = {"Trail.txt": "Café 🏔\r\n".encode() + b"x" * 8000, "Map.png": photo}
+change_files = {"Trail.txt": "Café 🏔\r\n".encode() + b"x" * 8000, "Base.png": change_photo}
 artifacts = {}
 artifact_reads = []
 leak = threading.Event()
@@ -276,7 +282,7 @@ class Listener(BaseHTTPRequestHandler):
         if report_phase == "HtmlViewerTest#changeDownloads":
             task["taskType"] = "implementation"
             prefix = "/api/v1/sessions/lab-1/"
-            file = dict(path="src/Trail.txt", previousPath="Map.png", status="renamed", additions=1,
+            file = dict(path="src/Trail.txt", previousPath="Base.png", status="renamed", additions=1,
                         deletions=1, size=len(change_files["Trail.txt"]), binary=False, deleted=False)
             if self.path == prefix + "pr":
                 return self.reply(200, sessionId="lab-1", prs=[], linkedPrs=[])
@@ -290,7 +296,7 @@ class Listener(BaseHTTPRequestHandler):
                 query = parse_qs(urlsplit(self.path).query)
                 side = query["side"][0]
                 before = side == "before"
-                name = "Map.png" if before else "Trail.txt"
+                name = "Base.png" if before else "Trail.txt"
                 data = change_files[name]
                 digest = hashlib.sha256(str(len(data)).encode() + b":" + data).hexdigest()
                 expected = dict(side=[side], path=[file["path"]], expectedEntryFingerprint=["f" * 64],
@@ -445,9 +451,12 @@ class Listener(BaseHTTPRequestHandler):
             return self.reply(200, session=plan)
         if self.path == "/api/v1/sessions/lab-1/conversation/skills":
             return self.reply(200, skills=[])
-        if self.path in ("/api/v1/sessions/lab-1/conversation/image?sequence=2&token=" + "a" * 64,
-                         "/api/v1/sessions/lab-1/conversation/attachment?sequence=2&token=" + "b" * 64):
-            content = photo if "/image?" in self.path else document
+        originals = {"/api/v1/sessions/lab-1/conversation/image?sequence=2&token=" + "a" * 64: photo}
+        if downloads:
+            originals["/api/v1/sessions/lab-1/conversation/attachment?sequence=2&token=" + "b" * 64] = document
+            originals["/api/v1/sessions/lab-1/conversation/image?sequence=2&token=" + "c" * 64] = webp
+        if self.path in originals:
+            content = originals[self.path]
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(len(content)))
@@ -475,6 +484,8 @@ class Listener(BaseHTTPRequestHandler):
                         promptFiles=[dict(identity=f"attachment-{photo_key}.png", token="a" * 64, name="Map.png",
                                           mimeType="image/png", bytes=len(photo), projectId="lab", createdAt=task["createdAt"])])
             if downloads:
+                sent["promptFiles"].append(dict(identity=f"attachment-{webp_key}.webp", token="c" * 64, name="Map.webp",
+                    mimeType="image/webp", bytes=len(webp), projectId="lab", createdAt=task["createdAt"]))
                 sent["promptFiles"].append(dict(identity=f"attachment-{document_key}.bin", token="b" * 64, name="Brief.bin",
                     mimeType="application/octet-stream", bytes=len(document), projectId="lab", createdAt=task["createdAt"]))
                 return self.reply(200, sessionId=task["id"], conversationId="survey", mobilePage=True, mode="chat",
@@ -1034,13 +1045,14 @@ def check_adaptive(port):
             raise RuntimeError("Partial output survived")
         metadata = adb("shell", "content", "query", "--uri", "content://media/external/file",
                        "--projection", "_display_name:mime_type:_size")
-        for name, original in {**artifacts, "Map.png": photo, "Brief.bin": document}.items():
+        for name, original in {**artifacts, "Map.png": photo, "Map.webp": webp, "Brief.bin": document}.items():
             if name == "Notes.txt":
                 name = "Field.txt"
             saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + name], timeout=30)
             if saved != original:
                 raise RuntimeError("Downloaded bytes differ")
-            mime = {".png": "image/png", ".txt": "text/plain", ".gif": "image/gif", ".pdf": "application/pdf", ".md": "text/markdown"}.get(
+            mime = {".png": "image/png", ".webp": "image/webp",
+                     ".txt": "text/plain", ".gif": "image/gif", ".pdf": "application/pdf", ".md": "text/markdown"}.get(
                 Path(name).suffix, "application/octet-stream")
             if f"_display_name={name}, mime_type={mime}, _size={len(saved)}" not in metadata:
                 raise RuntimeError("Unexpected provider metadata for " + name)
