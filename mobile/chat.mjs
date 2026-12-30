@@ -53,7 +53,7 @@ export function chatHost(screens) {
 		const first = { ...messages[1], id: "long", sequence: steps.at(-1).sequence + 1,
 			senderDisplayName: "Survey team · " + "Northern region ".repeat(6),
 			text: "A full report follows.\n\n" + "The northern footbridge is marked and open. ".repeat(120) +
-				"\n\n| Check | Revision | Status | Required |\n|---|---|---|---|\n| Android | 9f8b45fa12345678 | Superseded | Indirectly |" };
+				"\n\n| Check | Revision | Status | Required |\n|---|---|---|---|\n| Android | `9f8b45fa123456789f8b45fa123456789f8b45fa` | Superseded | Indirectly |" };
 		messages.push(...steps, first, { ...messages[1], id: "last", sequence: first.sequence + 1, text: "All checks accounted for." });
 		window.burstEvents();
 	};

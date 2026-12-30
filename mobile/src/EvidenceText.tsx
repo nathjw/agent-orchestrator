@@ -3,6 +3,7 @@ import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "
 import type { PairedClient, Session } from "./client";
 import { instance } from "./discovery";
 import { artifactReference, useEvidence } from "./Evidence";
+import { copyMessage } from "./ChatText";
 import { Markdown, markdownPreview } from "./Markdown";
 import { PortalSheets, Sheet } from "./Surface";
 import { useView, type Scope } from "./Workspace";
@@ -53,7 +54,7 @@ export function EvidenceText({ lead, client, pin, kind, text, description }: {
 	if (!text.trim()) return null;
 	// A fold can make an excerpt fit. Keep the active control until focus leaves it.
 	const toggle = expanded || more || clipped || focused;
-	return <div className="evidence-text">
+	return <div className="evidence-text" onCopy={copyMessage}>
 		{!expanded && content && <div ref={excerpt} className="excerpt">{content}</div>}
 		{toggle && <button className="ghost read-evidence" aria-expanded={expanded} aria-controls={expanded ? id : undefined}
 			aria-description={description} data-anchor={"read/" + pin} data-destination={pin}

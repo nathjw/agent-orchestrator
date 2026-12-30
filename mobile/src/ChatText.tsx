@@ -50,7 +50,7 @@ export function sourceSelection(range: Range, displayed: string) {
 	return result + displayed.slice(start);
 }
 
-export function copyMessage(event: ClipboardEvent, source?: string) {
+export function copyMessage(event: ClipboardEvent) {
 	const selection = window.getSelection();
 	if (event.defaultPrevented || !selection?.rangeCount || selection.isCollapsed) return;
 	const range = selection.getRangeAt(0);
@@ -59,8 +59,9 @@ export function copyMessage(event: ClipboardEvent, source?: string) {
 	// Selecting just the literal should never copy Markdown delimiters.
 	if ((parent instanceof Element ? parent : parent.parentElement)?.closest("code")) return;
 	const displayed = selection.toString();
-	const text = source !== undefined && range.toString() === event.currentTarget.textContent
-		? source : sourceSelection(range, displayed);
+	// Even a selection spanning the whole message excludes hidden Markdown
+	// such as link destinations and reference definitions.
+	const text = sourceSelection(range, displayed);
 	if (text === displayed) return;
 	event.preventDefault();
 	event.clipboardData.setData("text/plain", text);

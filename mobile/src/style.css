@@ -535,6 +535,7 @@ select {
 }
 .document table { border-collapse: collapse; overflow-wrap: normal; word-break: normal; }
 .document table code { white-space: nowrap; }
+.document table .inline-code { white-space: pre; overflow-wrap: normal; }
 .document td, .document th { border: 1px solid var(--border); padding: .4em; }
 .document blockquote { margin: .35rem 0; padding-left: .75rem; border-left: 3px solid var(--blue); color: var(--muted-foreground); }
 .document .document-link { display: inline; padding: 0; font: inherit; text-align: left; text-decoration: underline; max-width: 100%; }

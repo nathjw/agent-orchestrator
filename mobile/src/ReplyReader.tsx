@@ -167,7 +167,7 @@ export function ReplyReader({ client, scope, target, close, visit, refreshEntry,
 		<article ref={article} className={literal ? "full-reply document pr-original" : "full-reply document"}>
 			{!literal && <div className="byline">{reply ? <BotIcon /> : <Terminal />}{author || (reply ? "Message" : "Command output")}</div>}
 			{page.start > 0 && <button className="ghost" disabled={!!request || !client} onClick={() => load({ offset: 0 })}>Read from start</button>}
-			{reply ? <div onCopy={event => copyMessage(event, page.text)}><Markdown text={page.text} open={visit} /></div> : <pre tabIndex={0}>{ref.format === "output" ? stripAnsi(page.text) : page.text}</pre>}
+			{reply ? <div onCopy={copyMessage}><Markdown text={page.text} open={visit} /></div> : <pre tabIndex={0}>{ref.format === "output" ? stripAnsi(page.text) : page.text}</pre>}
 			{page.next === ref.bytes ? <small role="status">{ref.truncated ? "The host truncated this entry. No more was stored." :
 				ref.partial ? "End of stored output. The host may have received only part of it." : literal ? "End of feedback" : reply ? "End of reply" : "End of output"}</small> :
 				!client ? <small role="status">Reconnect to continue reading.</small> :

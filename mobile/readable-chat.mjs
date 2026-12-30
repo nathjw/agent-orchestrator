@@ -89,11 +89,12 @@ export async function checkReadable({ page, button, before, capture, back }) {
 				assert.match(await pane.innerText(), /🤖 All six checks passed. ✅/);
 				assert.equal(await pane.locator("p code").innerText(), ":robot:");
 				assert.ok((await pane.locator("pre").innerText()).includes('":white_check_mark:"'));
-				assert.equal(await pane.locator(".message-text").last().evaluate(el => {
+				const clipboard = await pane.locator(".message-text").last().evaluate(el => {
 					const range = document.createRange();
 					range.selectNodeContents(el);
 					getSelection().removeAllRanges();
 					getSelection().addRange(range);
+					const expected = getSelection().toString().replace("🤖", ":robot:").replace("✅", ":white_check_mark:");
 					let copied;
 					window.addEventListener("copy", event => {
 						copied = event.clipboardData.getData("text/plain");
@@ -101,20 +102,27 @@ export async function checkReadable({ page, button, before, capture, back }) {
 					}, { once: true });
 					document.execCommand("copy");
 					getSelection().removeAllRanges();
-					return copied;
-				}), text);
+					return { copied, expected };
+				});
+				assert.equal(clipboard.copied, clipboard.expected);
 			}
 		}
 		await back();
 	}
 	if (before) return;
 	const hash = "0123456789abcdef".repeat(16);
-	await page.evaluate(conversation, { scene: "long", text: "Stored `" + hash + "`.\n\n~~~\n" + hash + "\n~~~" });
+	await page.evaluate(conversation, { scene: "long", text: "Stored `" + hash + "`.\n\n~~~\n" + hash + "\n~~~\n\n| Revision |\n|---|\n| `" + hash + "` |" });
 	await button(/Survey creek/).tap();
 	await pane.locator("pre").waitFor();
 	await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
 	for (const size of sizes) {
 		await resize(...size, 1.4);
+		const table = await pane.locator(".table-scroll").evaluate(el => {
+			const code = el.querySelector("td code");
+			el.scrollLeft = 100;
+			return { lines: code.getClientRects().length, scrolled: el.scrollLeft > 0 };
+		});
+		assert.deepEqual(table, { lines: 1, scrolled: true });
 		const metrics = await measure(pane, hash);
 		assert.ok(metrics.body > 20);
 		assert.ok(await pane.locator("pre").evaluate(el => {

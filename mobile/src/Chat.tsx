@@ -107,7 +107,7 @@ function Bubble({ message, inline, uploads, turn, stamp, clock, name, receipt, q
 			</div>}
 			{human && (turn?.state === "queued" ? <small>Queued</small> : receipt && <small role="status">{receipt}</small>)}
 			<PromptFiles content={parts} />
-			<div ref={content} className="message-text" onCopy={event => copyMessage(event, message.bodyRef ? undefined : body)}>{message.bodyRef ?
+			<div ref={content} className="message-text">{message.bodyRef ?
 				<ReplyExcerpt item={message} author={[author, stamp?.short].filter(Boolean).join(" · ")} /> :
 				<Markdown text={body} open={open} />}</div>
 			{!message.bodyRef && body.includes("ao://sessions/") && <ArtifactLinks text={body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")}
@@ -421,7 +421,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 		{!completedLead && <ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{!completedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{reason && <small>Read-only · {reason}</small>}
-		<FeedbackSource.Provider value={{ client, scope, refreshEntry }}><div className="thread document" onCopy={event => copyMessage(event)}>
+		<FeedbackSource.Provider value={{ client, scope, refreshEntry }}><div className="thread document" onCopy={copyMessage}>
 			<ReadingPane jumpRef={jump} scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={request.pin ?? messageId}>
 				{request.boundary ? <div className="earlier">
 					<button className="ghost" onPointerDown={event => event.preventDefault()} onClick={request.reveal}>

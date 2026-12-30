@@ -161,7 +161,7 @@ export const PlainPrompt = memo(function PlainPrompt({ text }: { text: string })
 		return [...parts, source.slice(start)];
 	}
 	try {
-		return <span onCopy={event => copyMessage(event, text)}>{plain(text, marked.lexer(text))}</span>;
+		return <span onCopy={copyMessage}>{plain(text, marked.lexer(text))}</span>;
 	} catch { return text; }
 });
 
@@ -172,11 +172,12 @@ export function markdownPreview(text: string) {
 	// Bound even a single enormous paragraph. The final two-line fit is
 	// measured in the reader, including the actual type scale and width.
 	let remaining = 384;
-	let nodesLeft = nodeLimit;
+	const { charge } = nodeBudget();
 	function inline(tokens: Token[]): ReactNode {
 		const nodes: ReactNode[] = [];
 		for (const raw of tokens) {
-			if (remaining <= 0 || --nodesLeft < 0) { more = true; break; }
+			if (remaining <= 0) { more = true; break; }
+			charge(1);
 			const token = raw as MarkedToken;
 			const children = () => "tokens" in token && token.tokens && inline(token.tokens);
 			const i = nodes.length;
@@ -188,15 +189,19 @@ export function markdownPreview(text: string) {
 				case "table": nodes.push(inline(token.header[0].tokens)); break;
 				case "br": more = true; nodes.push(" "); break;
 				case "html": more = true; break;
-				default:
+				default: {
 					if (token.type === "link" || token.type === "image") more = true;
-					if ("tokens" in token && token.tokens) nodes.push(children());
+					const literal = token.type === "link" && (token.text === token.href || !token.raw.startsWith("["));
+					if (!literal && "tokens" in token && token.tokens) nodes.push(children());
 					else if ("text" in token) {
 						const value = token.text.slice(0, remaining);
-						nodes.push(token.type === "codespan" ? <code className="inline-code" key={i}>{value}</code> : value);
+						if (token.type === "codespan") nodes.push(<code className="inline-code" key={i}>{value}</code>);
+						else if (token.type === "text" && !token.escaped) nodes.push(prose(value, charge));
+						else nodes.push(value);
 						remaining -= token.text.length;
 						if (remaining < 0) more = true;
 					}
+				}
 			}
 		}
 		return nodes;

@@ -3899,7 +3899,8 @@ it("keeps prompt, steer, clipboard and quote sources intact alongside rendered e
 		fireEvent.copy(node, { clipboardData: { setData } });
 		return setData;
 	}
-	expect(copy(reply)).toHaveBeenCalledWith("text/plain", body);
+	// Preserve the selection’s own block separators (jsdom inserts none).
+	expect(copy(reply)).toHaveBeenCalledWith("text/plain", selection.toString().replace("🤖 🤖", "🤖 :robot:"));
 	expect(copy(reply.querySelector("p")!)).toHaveBeenCalledWith("text/plain", "🤖 :robot: passed! a  `b` :robot:");
 	expect(copy(reply.querySelector("strong span")!)).toHaveBeenCalledWith("text/plain", ":robot:");
 	fireEvent.click(button("Quote"));
@@ -3981,4 +3982,42 @@ it("keeps working through a goal-only page and shows the next prompt and streame
 	expect(document.querySelectorAll(".thread .byline")).toHaveLength(1);
 	expect(screen.queryByText(/Completed|Goal updated|No messages yet/)).toBeNull();
 	expect(document.querySelector(".thread .day")).toBeNull();
+});
+
+it("copies only the visible word when a hidden link definition follows it", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.messages = [message(1, "Ready\n\n[internal]: https://example.org/private")];
+	render(view(connect()));
+	const word = await screen.findByText("Ready");
+	const range = document.createRange();
+	range.selectNodeContents(word);
+	const selection = window.getSelection()!;
+	selection.removeAllRanges();
+	selection.addRange(range);
+	const setData = vi.fn();
+	expect(selection.toString()).toBe("Ready");
+	expect(fireEvent.copy(word, { clipboardData: { setData } })).toBe(true);
+	expect(setData).not.toHaveBeenCalled();
+	selection.removeAllRanges();
+});
+
+it("renders the same emoji and literals in a long finding preview and full feedback", async () => {
+	const { state, view, connect } = fixture();
+	const url = "https://example.org/?q=(:robot:)";
+	const body = ":white_check_mark: **:robot:** `:robot:` \\:robot: " + url + " " + "Checked. ".repeat(60) + "Done.";
+	state.chat.messages = [automation(1, envelope({ pr: prURL, comments: [{ author: "casey", body }], reviews: [] }))];
+	render(view(connect()));
+	const more = await screen.findByRole("button", { name: "View full feedback" });
+	const preview = document.querySelector(".pr-findings p")!;
+	const opening = "✅ 🤖 :robot: :robot: " + url;
+	expect(preview.textContent).toMatch(/^✅/);
+	expect(preview).toHaveTextContent(opening);
+	expect(preview.querySelector("code")).toHaveTextContent(":robot:");
+	expect(preview.querySelector("button")).toBeNull();
+	expect(preview).not.toHaveTextContent("Done.");
+	fireEvent.click(more);
+	const reader = screen.getByRole("dialog");
+	expect(reader).toHaveTextContent(opening);
+	expect(reader).toHaveTextContent("Done.");
+	expect(reader.querySelector("code")).toHaveTextContent(":robot:");
 });
