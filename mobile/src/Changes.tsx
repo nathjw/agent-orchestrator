@@ -1,12 +1,13 @@
 import { FileCode2, Files, CircleAlert, Users, Layers, Expand } from "lucide-react";
 import { Pull, useRefreshRead } from "./Pull";
 import { HeaderOptions } from "./Header";
-import { useContext, useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { ArrowUpRightIcon, ChevronIcon, GitBranchIcon, GitPullRequestIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import { CompanionChat } from "./Chat";
 import { HostError, type PairedClient, type Session } from "./client";
 import { instance, presentation, useLive } from "./discovery";
-import { manifest, providerPage, prStatus, readFile, same, short, type FileDetail, type FileSummary, type Manifest, type PR, type Revision, type Source } from "./changeModel";
+import { changeDownloads, manifest, providerPage, prStatus, readFile, same, short, type FileDetail, type FileSummary, type Manifest, type PR, type Revision, type Source } from "./changeModel";
+import { DownloadDialog } from "./Download";
 import { Diff, Pages } from "./Diff";
 import { Checks, Reviews } from "./ReviewDetails";
 import { Companion, type Detail, type Navigation } from "./Shell";
@@ -57,10 +58,16 @@ function FileList({ list, scope, current, choose }: {
 	</>;
 }
 
-function FileView({ lead, source, client, nav, scope, revision, path, epoch, notice, refresh, full, close }: Context & {
-	revision: Revision; path: string; full: boolean; close: () => void; notice: string; refresh: () => void;
+function FileView({ handle, entry, lead, source, client, nav, scope, revision, path, epoch, notice, refresh, full, close }: Context & {
+	entry?: FileSummary; revision: Revision; path: string; full: boolean; close: () => void; notice: string; refresh: () => void;
 }) {
 	const [recent, pin] = useView(scope, "fingerprint", "");
+	// A recreated view may only have a newer PR manifest. Keep the old
+	// selected row alongside its patch pin until a different version is loaded.
+	const [savedEntry, rememberEntry] = useView<FileSummary | undefined>(scope, "selected-entry", undefined);
+	useLayoutEffect(() => {
+		if (source.url && entry && entry.fileFingerprint !== savedEntry?.fileFingerprint) rememberEntry(entry);
+	}, [entry]);
 	// A long patch can outlive its cached positions. Keep the selected
 	// mutable file pinned even when its earliest pages have been evicted.
 	const [active, protect] = useView<{ version: string; fingerprint: string } | undefined>(
@@ -81,14 +88,17 @@ function FileView({ lead, source, client, nav, scope, revision, path, epoch, not
 		if (!source.url && scope.version && (active?.version !== scope.version || active.fingerprint !== file.fileFingerprint))
 			protect({ version: scope.version, fingerprint: file.fileFingerprint });
 	}, [file, workspaceMoved]);
-	const content = <div className="diff-reader">
+	const target = useContext(DownloadDialog);
+	const dialog = useCallback((el: HTMLElement | null) => target?.(el?.closest("dialog") ?? null), [target]);
+	const content = <div className="diff-reader" ref={full ? dialog : undefined}>
 		{full && notice && <small className="partial">{notice}</small>}
 		<QueryState query={query} name="this patch" />
 		{query.error && <button className="secondary" disabled={!client} onClick={query.refresh}>Retry patch</button>}
 		{changed && !workspaceMoved && <p role="status">File changed. {held ? "Showing the saved comparison." : "Earlier content unavailable."}
 			<button className="ghost" onClick={() => { pin(undefined); protect(undefined); refresh(); }}>Refresh file</button></p>}
 		{workspaceMoved && !held && <p role="status">Load the latest workspace to inspect this file.</p>}
-		{file && <Diff {...{ file, lead, source, revision, nav, client }}
+		{file && <Diff {...{ file, lead, source, revision, nav, client, refresh }}
+			downloads={changed || workspaceMoved ? [] : changeDownloads(handle, lead, source, revision, entry ?? savedEntry, file)}
 			scope={{ ...scope, version: JSON.stringify([scope.version, file.fileFingerprint]) }} />}
 	</div>;
 	const subtitle = (source.url ? "PR #" + source.number : "Workspace") + " · " + short(revision.head || file?.fileFingerprint);
@@ -202,7 +212,7 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 			{list?.truncated && !hasPatch && <small className="partial">File list truncated by host</small>}
 			{list && !list.files.length && <p>No changes in this comparison.</p>}
 			{hasPatch && pin &&
-				<FileView full={sheet === "full"} close={() => show("")} {...props} key={version + path} revision={pin} path={path} scope={{ ...scope, version: JSON.stringify([version, path]) }}
+				<FileView entry={list?.stale ? undefined : file} full={sheet === "full"} close={() => show("")} {...props} key={version + path} revision={pin} path={path} scope={{ ...scope, version: JSON.stringify([version, path]) }}
 					notice={notice} refresh={refresh} />}
 		</> : <ReadingPane label={tab} scope={{ ...scope, version, form: tab }}>
 			<section className={tab === "Reviews" ? "review-details reviews" : "review-details"}>

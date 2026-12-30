@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Download as DownloadIcon } from "lucide-react";
+import { Downloads } from "./Download";
+import { Sheet } from "./Surface";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquareIcon } from "../../packages/product-ui/src/icons";
-import { diffPage, lineText, quoteDiff, type FileDetail, type Revision, type Selection, type Source } from "./changeModel";
+import { type ChangeSource, short, diffPage, lineText, quoteDiff, type FileDetail, type Revision, type Selection, type Source } from "./changeModel";
 import type { PairedClient, Session } from "./client";
 import { acceptsMessages, canReply, checkDestination, identity } from "./conversation";
 import { instance, taskRoute } from "./discovery";
@@ -37,9 +40,39 @@ function selection(node: HTMLElement | null): Selection | undefined {
 		end: last.firstChild === range.endContainer ? range.endOffset : last.textContent!.length };
 }
 
-export function Diff({ file, source, revision, scope, client, lead, nav }: {
+function description(side: ChangeSource) {
+	return side.side === "before" ? "Download base version" : "prNumber" in side ? "Download PR version" : "Download working file";
+}
+
+function DownloadChange({ downloads, refresh }: { downloads: ChangeSource[]; refresh: () => void }) {
+	const start = useContext(Downloads);
+	const [choices, choose] = useState<ChangeSource[]>([]);
+	const first = downloads[0];
+	if (!first) return null;
+	const title = first.path.split("/").at(-1)!;
+	const label = downloads.length > 1 ? "Download" : description(first);
+	return <>
+		<button className="ghost download-change" disabled={!start} aria-label={label + " · " + title}
+			aria-haspopup={downloads.length > 1 ? "dialog" : undefined} onPointerDown={e => e.preventDefault()}
+			onClick={() => downloads.length > 1 ? choose(downloads) : start?.(first, refresh)}>
+			<DownloadIcon aria-hidden />{label}</button>
+		{choices.length > 0 && <Sheet small title={title} subtitle={"prNumber" in first ? "PR #" + first.prNumber : "Workspace"}
+			close={() => choose([])}>
+			{choices.map(item => <button className="ghost change-version" key={item.side} disabled={!start}
+				onClick={() => { choose([]); start?.(item, refresh); }}>
+				<DownloadIcon aria-hidden /><span>{description(item)}
+					<small>{item.side === "after" ? "After changes" + ("prNumber" in item ? " · " + short(item.expectedTipSha) : "") :
+						"Before changes · " + short(item.expectedBaseSha)}
+						{item.originalPath !== item.path && <> · <bdi>{item.originalPath.split("/").at(-1)}</bdi></>}</small>
+				</span>
+			</button>)}
+		</Sheet>}
+	</>;
+}
+
+export function Diff({ file, source, revision, scope, client, lead, nav, downloads, refresh }: {
 	file: FileDetail; source: Source; revision: Revision; scope: Scope; client?: PairedClient; lead: Session;
-	nav: Navigation;
+	nav: Navigation; downloads: ChangeSource[]; refresh: () => void;
 }) {
 	const [page, select] = useView(scope, "diff-page", 0);
 	const { rows, pages, clipped } = useMemo(() => diffPage(file.diff, page), [file.diff, page]);
@@ -78,11 +111,14 @@ export function Diff({ file, source, revision, scope, client, lead, nav }: {
 		} catch { report("Can’t verify the lead conversation. Refresh before drafting."); }
 		finally { active.current = null; wait(false); }
 	}
-	const actions = canReply(lead) ? <div className="change-tools">
+	const download = downloads.length > 0 && <DownloadChange key={file.fileFingerprint} downloads={downloads} refresh={refresh} />;
+	const actions = <div className="change-tools diff-actions">
 		{picked && <button className="ghost" onClick={() => { window.getSelection()?.removeAllRanges(); remember(undefined); }}>Clear selection</button>}
-		<button className="ghost quote-diff" disabled={busy || !client} onPointerDown={e => e.preventDefault()} onClick={quote}>
-			<MessageSquareIcon />{picked ? "Quote selection in Chat" : pages > 1 ? "Quote page in Chat" : "Quote diff in Chat"}</button>
-	</div> : <small>Lead Chat unavailable. Use Desktop for feedback.</small>;
+		{canReply(lead) ? <button className="ghost quote-diff" disabled={busy || !client} onPointerDown={e => e.preventDefault()} onClick={quote}>
+			<MessageSquareIcon />{picked ? "Quote selection in Chat" : pages > 1 ? "Quote page in Chat" : "Quote diff in Chat"}</button> :
+			<small>Lead Chat unavailable. Use Desktop for feedback.</small>}
+		{download}
+	</div>;
 	const binary = file.binary || /^(?:Binary files .* differ|GIT binary patch)/m.test(file.diff);
 	return <>
 		{file.diffTruncated && <p className="partial">Diff truncated by host. Inspect the rest on Desktop.</p>}
@@ -106,5 +142,6 @@ export function Diff({ file, source, revision, scope, client, lead, nav }: {
 				{error && <p role="alert">{error}</p>}
 				{picked && actions}
 			</>}
+		{(binary || !rows.length) && download && <div className="change-tools diff-actions">{download}</div>}
 	</>;
 }

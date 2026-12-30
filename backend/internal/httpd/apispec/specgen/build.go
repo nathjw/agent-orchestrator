@@ -3555,7 +3555,7 @@ func sessionOperations() []operation {
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/workspace/file/revision", id: "getSessionWorkspaceFileRevision", tag: "sessions",
-			summary:    "Read one text-capable side of a workspace comparison",
+			summary:    "Read one comparison side, optionally including a pinned changed file’s original bytes",
 			pathParams: []any{controllers.SessionIDParam{}, controllers.WorkspaceFileRevisionQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.WorkspaceFileRevisionResponse{}},

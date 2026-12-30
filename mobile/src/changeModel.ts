@@ -1,7 +1,8 @@
-import type { components } from "../../frontend/src/api/schema";
+import type { components, operations } from "../../frontend/src/api/schema";
 import { unifiedRows, type DiffRow } from "../../packages/shared/files/diff-parser";
-import { HostError, type PairedClient } from "./client";
+import { HostError, type PairedClient, type Session } from "./client";
 
+const commit = /^[a-f0-9]{40}([a-f0-9]{24})?$/;
 type Schema = components["schemas"];
 export type PR = Schema["SessionPRSummary"];
 export type Review = Schema["ReviewRun"];
@@ -23,9 +24,8 @@ export async function manifest(api: PairedClient, signal: AbortSignal, sessionId
 	if (source.url) {
 		const { body } = await api.read("getSessionWorkspaceCommitSelection",
 			{ sessionId, prNumber: source.number, sourceUrl: source.url }, signal);
-		const sha = /^[a-f0-9]{40}([a-f0-9]{24})?$/;
-		if (body.sessionId !== sessionId || !body.combinable || !body.baseSha || !sha.test(body.tipSha) ||
-			!sha.test(body.baseSha) || !Array.isArray(body.files) || !body.summary) throw invalid;
+		if (body.sessionId !== sessionId || !body.combinable || !body.baseSha || !commit.test(body.tipSha) ||
+			!commit.test(body.baseSha) || !Array.isArray(body.files) || !body.summary) throw invalid;
 		return { ...body, head: body.tipSha, base: body.baseSha };
 	}
 	const { body } = await api.read("getSessionWorkspaceManifest", { sessionId }, signal);
@@ -144,4 +144,47 @@ export function quoteDiff(rows: DiffRow[], range: Selection, file: FileDetail, s
 	const context = source.url ? "PR #" + source.number + " · " + source.url + " · " + revision.base + "…" + revision.head :
 		"Workspace · " + file.fileFingerprint + (revision.head ? " · HEAD " + revision.head : "");
 	return context + "\n" + (file.previousPath ? file.previousPath + " → " : "") + file.path + " · " + where + "\n" + text + "\n\n";
+}
+
+type ChangeQuery = NonNullable<operations["getSessionWorkspaceFileRevision"]["parameters"]["query"]>;
+export type ChangeSource = Readonly<{
+	kind: "change"; handle: string; projectId: string; sessionId: string; createdAt: string;
+	originalPath: string;
+} & Required<Pick<ChangeQuery, "path" | "side" | "expectedEntryFingerprint" | "expectedFileFingerprint">> &
+	(Required<Pick<ChangeQuery, "prNumber" | "sourceUrl" | "expectedTipSha" | "expectedBaseSha">> |
+	{ workspaceVersion: string; expectedBaseSha?: string })>;
+
+const digest = /^[a-f0-9]{64}$/;
+function validPath(path: string) {
+	return !!path && path.length <= 4096 && path.trim() === path && !/[\\:\x00-\x1f\x7f]/.test(path) &&
+		path.split("/").every(part => part && part !== "." && part !== "..");
+}
+
+// The selected detail and its manifest row have different fingerprints.
+// Keep the lookup path even when the suggested name comes from the old side.
+export function changeDownloads(handle: string, lead: Pick<Session, "id" | "projectId" | "createdAt">,
+	source: Source, pin: Revision, entry: FileSummary | undefined, file: FileDetail): ChangeSource[] {
+	const projectId = lead.projectId === undefined ? "" : lead.projectId;
+	// Status is relative to the base, but Git may also report a rename in the index.
+	const renamed = file.status === "renamed" || (!source.url && file.status === "added" && !!file.previousPath);
+	if (!handle || typeof projectId !== "string" || !lead.createdAt || !entry || entry.path !== file.path || !validPath(file.path) ||
+		file.sessionId !== lead.id || entry.status !== file.status || !["modified", "added", "deleted", "renamed"].includes(file.status) ||
+		entry.previousPath !== file.previousPath || (renamed ? !validPath(file.previousPath ?? "") : !!file.previousPath) ||
+		!digest.test(entry.fileFingerprint) || !digest.test(file.fileFingerprint) || !!file.historical !== !!source.url ||
+		(pin.base && file.compareBaseSha !== pin.base) || file.deleted !== (file.status === "deleted")) return [];
+	const common = { kind: "change" as const, handle, projectId, sessionId: lead.id, createdAt: lead.createdAt,
+		path: file.path, expectedEntryFingerprint: entry.fileFingerprint, expectedFileFingerprint: file.fileFingerprint };
+	const result: ChangeSource[] = [];
+	// A multi-repository manifest may have no single base across its files.
+	const base = file.compareBaseSha || "";
+	if (source.url ? !Number.isSafeInteger(source.number) || source.number < 1 || !commit.test(pin.head) || !commit.test(pin.base) ||
+		pin.workspace !== undefined : source.number !== 0 || !digest.test(pin.workspace ?? "") || !!base && !commit.test(base)) return [];
+	for (const side of ["after", "before"] as const) {
+		if (side === "after" ? file.deleted : file.status === "added" || !commit.test(base)) continue;
+		const originalPath = side === "before" && file.previousPath || file.path;
+		result.push(source.url ? { ...common, side, originalPath, sourceUrl: source.url, prNumber: source.number,
+			expectedTipSha: pin.head, expectedBaseSha: pin.base } : { ...common, side, originalPath,
+			workspaceVersion: pin.workspace!, ...(side === "before" && { expectedBaseSha: base }) });
+	}
+	return result;
 }

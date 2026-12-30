@@ -98,7 +98,9 @@ internal class DocumentSave(private val context: Context, private val selected: 
         val source = try {
             require(msg.keys == setOf("v", "id", "handle", "generation", "op", "source") &&
                 msg["op"] == "save" && !raw.contains(host.token))
-            ArtifactDownload(host, work, msg["source"] as Map<*, *>)
+            val fields = msg["source"] as Map<*, *>
+            if (fields["kind"] == "change") ChangeDownload(host, work, fields)
+            else ArtifactDownload(host, work, fields)
         } catch (_: Exception) { return reply("STALE") }
         start(Job(host, work, source, id, ::reply))
     }

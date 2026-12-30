@@ -84,6 +84,8 @@ type WorkspaceDiffs struct {
 
 // WorkspaceFileRevision is one text-capable side of a comparison.
 type WorkspaceFileRevision struct {
+	OriginalPath     string
+	FileFingerprint  string
 	SessionID        domain.SessionID
 	Path             string
 	Side             WorkspaceFileBlobSide
@@ -196,7 +198,15 @@ func finalizeWorkspaceManifest(manifest WorkspaceManifest) WorkspaceManifest {
 func finalizeWorkspaceFileDetail(detail WorkspaceFileDetail) WorkspaceFileDetail {
 	detail.Editable = workspaceFileEditable(detail.Size, detail.Binary, detail.Deleted) && !detail.ContentTruncated
 	detail.FileFingerprint = hashWorkspaceReviewValue(detail.Path, detail.PreviousPath, string(detail.Status), detail.Content, detail.Diff, strconv.FormatInt(detail.Size, 10), strconv.FormatBool(detail.Binary), strconv.FormatBool(detail.Deleted))
-	// Binary bytes are omitted from the detail, so track same-size file rewrites by mtime.
+	// A fallback repository can advance without changing the displayed patch.
+	if detail.CompareMode == WorkspaceCompareHeadFallback && detail.CompareBaseSHA != "" {
+		detail.FileFingerprint = hashWorkspaceReviewValue(detail.FileFingerprint, detail.CompareBaseSHA)
+	}
+	// Include omitted bytes in mutable pins, even for same-size edits past the preview.
+	if !detail.Historical && (detail.Binary || detail.ContentTruncated) && detail.original != nil {
+		detail.FileFingerprint = hashWorkspaceReviewValue(detail.FileFingerprint, string(detail.original))
+	}
+	// Also track binary rewrites above the bounded revision limit.
 	if detail.Binary && !detail.fileModTime.IsZero() {
 		detail.FileFingerprint = hashWorkspaceReviewValue(detail.FileFingerprint, strconv.FormatInt(detail.fileModTime.UnixNano(), 10))
 	}

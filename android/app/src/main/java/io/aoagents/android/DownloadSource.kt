@@ -24,8 +24,27 @@ internal sealed interface DownloadSource {
     fun stage(file: RandomAccessFile, progress: (Long) -> Unit)
 }
 
-internal class ArtifactDownload private constructor(private val host: Host, private val work: Work,
-    build: (okhttp3.HttpUrl) -> Operation) : DownloadSource {
+internal abstract class HostDownload(private val host: Host, private val work: Work) : DownloadSource {
+    protected val url = destination(host.address, true)
+
+    protected fun request(op: Operation, file: RandomAccessFile? = null, progress: (Long) -> Unit = {}): Map<*, *> {
+        work.check()
+        val response = Daemon(url, work).use { daemon ->
+            daemon.execute(host, op, original = file) { progress(it.getValue("received") as Long) }
+        }
+        val body = response["body"] as? Map<*, *>
+        return when (response["status"]) {
+            200 -> body ?: fail(Status.STALE)
+            401 -> fail(if (body?.get("code") == "DEVICE_REVOKED") Status.REVOKED else Status.DENIED)
+            403 -> fail(Status.DENIED)
+            400, 404, 409, 410 -> fail(Status.STALE)
+            else -> fail(Status.OFFLINE)
+        }
+    }
+}
+
+internal class ArtifactDownload private constructor(host: Host, work: Work,
+    build: (okhttp3.HttpUrl) -> Operation) : HostDownload(host, work) {
     constructor(host: Host, work: Work, fields: Map<*, *>) : this(host, work, { url ->
         require("page" !in fields && "thumbnail" !in fields)
         when (fields["kind"]) {
@@ -39,24 +58,8 @@ internal class ArtifactDownload private constructor(private val host: Host, priv
             pin.version, pin.size, pin.fingerprint, saved = true))
     })
 
-    private val url = destination(host.address, true)
     private val operation = build(url)
     override val size = operation.original?.size ?: requireNotNull(operation.preview).size.toLong()
-
-    private fun request(op: Operation, file: RandomAccessFile? = null, progress: (Long) -> Unit = {}): Map<*, *> {
-        work.check()
-        val response = Daemon(url, work).use { daemon ->
-            daemon.execute(host, op, original = file) { progress(it.getValue("received") as Long) }
-        }
-        val body = response["body"] as? Map<*, *>
-        return when (response["status"]) {
-            200 -> body ?: fail(Status.STALE)
-            401 -> fail(if (body?.get("code") == "DEVICE_REVOKED") Status.REVOKED else Status.DENIED)
-            403 -> fail(Status.DENIED)
-            404, 409, 410 -> fail(Status.STALE)
-            else -> fail(Status.OFFLINE)
-        }
-    }
 
     override fun verify(): String {
         // Attachment routes bind the exact metadata and bytes together.

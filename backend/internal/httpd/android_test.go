@@ -475,3 +475,16 @@ func (*androidSessions) GetWorkspaceSnapshotFile(_ context.Context, id domain.Se
 	return session.WorkspaceFileDetail{SessionID: id, Historical: true, Status: "added", Path: input.Path,
 		CompareBaseSHA: input.View.ExpectedBaseSHA, FileFingerprint: "demo", Diff: strings.Repeat("+abc\n", 110000)}, nil
 }
+
+func (s *androidSessions) GetWorkspaceSelectionFileRevision(ctx context.Context, id domain.SessionID, input session.WorkspaceSelectionRevisionInput) (session.WorkspaceFileRevision, error) {
+	const original = "Café 🏔\r\n"
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d:%s", len(original), original))))
+	if _, err := s.GetWorkspaceSnapshotFile(ctx, id, input); err != nil || !input.Snapshot || input.Side != session.WorkspaceBlobAfter ||
+		input.ExpectedEntryFingerprint != strings.Repeat("c", 64) || input.ExpectedFileFingerprint != strings.Repeat("d", 64) ||
+		input.ExpectedRevision != "" && input.ExpectedRevision != digest {
+		return session.WorkspaceFileRevision{}, apierr.Conflict("WORKSPACE_REVISION_STALE", "Reload", nil)
+	}
+	return session.WorkspaceFileRevision{SessionID: id, Path: input.Path, Side: input.Side, OriginalPath: input.Path,
+		FileFingerprint: input.ExpectedFileFingerprint, WorkspaceVersion: strings.Repeat("f", 64), Exists: true,
+		Size: int64(len(original)), Content: original, Encoding: "utf-8", Revision: digest}, nil
+}

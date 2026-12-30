@@ -775,3 +775,49 @@ func TestScopedReadsKeepToTheirScopeWhenBaseHeadIndexAndWorktreeDiffer(t *testin
 		}
 	})
 }
+
+func TestWorkspaceFallbackUncommittedSave(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	svc := workspaceReviewService(t, repo)
+	writeWorkspaceFile(t, repo, "README.md", "staged\n")
+	runGit(t, repo, "add", "README.md")
+	writeWorkspaceFile(t, repo, "README.md", "working\n")
+	file, err := svc.GetWorkspaceFile(t.Context(), "ao-1", "README.md", WorkspaceFileSectionUncommitted)
+	if err != nil || file.CompareMode != WorkspaceCompareHeadFallback || !strings.Contains(file.Diff, "-hello\n+working") {
+		t.Fatalf("uncommitted detail = %+v, %v", file, err)
+	}
+	saved, err := svc.UpdateWorkspaceFile(t.Context(), "ao-1", UpdateWorkspaceFileInput{
+		Path: file.Path, Content: "saved\n", ExpectedFileFingerprint: file.FileFingerprint,
+	})
+	if err != nil || saved.Content != "saved\n" {
+		t.Fatalf("save from Uncommitted = %+v, %v", saved, err)
+	}
+	if got := runGit(t, repo, "show", ":README.md"); got != "staged\n" {
+		t.Fatalf("index changed to %q", got)
+	}
+}
+
+func TestWorkspaceFallbackLinkedCombinedRevision(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	linked := filepath.Join(t.TempDir(), "linked")
+	runGit(t, repo, "worktree", "add", "-b", "agent-review", linked)
+	writeWorkspaceFile(t, linked, "README.md", "working\n")
+	svc := workspaceReviewService(t, repo)
+	path := filepath.Join(linked, "README.md")
+	file, err := svc.GetWorkspaceFile(t.Context(), "ao-1", path, "")
+	if err != nil || file.CompareMode != WorkspaceCompareHeadFallback || file.CompareBaseSHA != gitHead(t, linked) {
+		t.Fatalf("linked detail = %+v, %v", file, err)
+	}
+	read := func(side WorkspaceFileBlobSide) (WorkspaceFileRevision, error) {
+		return svc.GetWorkspaceFileRevision(t.Context(), "ao-1", path, WorkspaceDiffCombined, side, file.WorkspaceVersion, "")
+	}
+	for side, want := range map[WorkspaceFileBlobSide]string{WorkspaceBlobBefore: "hello\n", WorkspaceBlobAfter: "working\n"} {
+		got, err := read(side)
+		if err != nil || got.Content != want || got.WorkspaceVersion != file.WorkspaceVersion {
+			t.Fatalf("combined %s = %+v, %v", side, got, err)
+		}
+	}
+	runGit(t, linked, "commit", "--allow-empty", "-m", "move HEAD")
+	_, err = read(WorkspaceBlobBefore)
+	assertAPIErrorCode(t, err, "WORKSPACE_SNAPSHOT_STALE")
+}
