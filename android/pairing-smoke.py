@@ -955,8 +955,8 @@ def check_adaptive(port):
         report = b"<p>Survey</p>"
         report_versions = {1: report}
         online.set()
-    phases = ("HtmlViewerTest#promptDownloads", "HtmlViewerTest#saveOriginals",
-              "HtmlViewerTest#changeDownloads", "HtmlViewerTest#reportDownloads") if downloads else (
+    phases = ("HtmlViewerTest#changeDownloads", "HtmlViewerTest#promptDownloads",
+              "HtmlViewerTest#saveOriginals", "HtmlViewerTest#reportDownloads") if downloads else (
                   "LauncherIconTest#keyCrew", "LaunchSurfaceTest#lateLightHintRecoloursVisibleError",
                   "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
                   "AdaptiveTest#isolatedFilePreviews", "AdaptiveTest#imageGestures", "WorkdayTest#cover", "WorkdayTest#expanded",

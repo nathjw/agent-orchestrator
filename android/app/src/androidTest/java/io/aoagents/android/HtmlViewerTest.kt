@@ -262,6 +262,14 @@ class HtmlViewerTest {
         test.removeMonitor(monitor)
     }
 
+    private fun waitForWeb(web: WebView, condition: String) {
+        check(device.wait(Condition<UiDevice, Boolean> {
+            val result = LinkedBlockingQueue<String>()
+            test.runOnMainSync { web.evaluateJavascript(condition) { result.offer(it) } }
+            result.poll(2, TimeUnit.SECONDS) == "true"
+        }, 30000))
+    }
+
     private fun savePromptFiles(activity: android.app.Activity, choose: (String) -> Unit, confirm: () -> Unit) {
         text("Brief.bin").click()
         choose("Brief.bin")
@@ -276,19 +284,12 @@ class HtmlViewerTest {
         text("Open Map.png").click()
         text("Expand image").click()
         val web = requireNotNull(visibleBrowser(activity.window.decorView))
-        fun waitForImage(condition: String) {
-            check(device.wait(Condition<UiDevice, Boolean> {
-                val result = LinkedBlockingQueue<String>()
-                test.runOnMainSync { web.evaluateJavascript(condition) { result.offer(it) } }
-                result.poll(2, TimeUnit.SECONDS) == "true"
-            }, 30000))
-        }
         // Expand can be tapped before the overview has finished decoding.
-        waitForImage("document.querySelector('.image-stage img')?.naturalWidth > 0")
+        waitForWeb(web, "document.querySelector('.image-stage img')?.naturalWidth > 0")
         test.runOnMainSync { web.evaluateJavascript("document.querySelector('.media-zoom').click()", null) }
         val zoomed = """document.querySelector('.image-stage img')?.style.transform.includes('scale(2)') &&
             document.querySelector('.image-detail img')?.naturalWidth > 0"""
-        waitForImage(zoomed)
+        waitForWeb(web, zoomed)
         text("File actions").click()
         choose("Map.png")
         device.waitForIdle()
@@ -296,7 +297,7 @@ class HtmlViewerTest {
         confirm()
         text("Saved Map.png")
         // The new foreground client must supply real detail at the same zoom.
-        waitForImage(zoomed)
+        waitForWeb(web, zoomed)
         text("Exit full screen").click()
         text("Expand image")
         device.pressBack()
@@ -304,17 +305,24 @@ class HtmlViewerTest {
     }
 
     @Test fun changeDownloads() {
-        survey()
+        val activity = survey()
+        val web = requireNotNull(visibleBrowser(activity.window.decorView))
         text("Choose view · Survey creek crossings").click()
         text("Changes").click()
         for ((version, name) in listOf("working file" to "Trail.txt", "base version" to "Base.png")) {
-            text("Download · Trail.txt").click()
-            text("Download $version").click()
+            // Check the rendered controls in the same WebView across picker returns.
+            val download = """document.querySelector('button[aria-label="Download · Trail.txt"]:enabled')"""
+            val choice = """Array.from(document.querySelectorAll('.change-version:enabled'))
+                .find(button => button.innerText.startsWith('Download $version'))"""
+            for (target in listOf(download, choice)) {
+                waitForWeb(web, "($target)?.offsetHeight >= 48")
+                test.runOnMainSync { web.evaluateJavascript("($target).click()", null) }
+            }
             checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text(name)), 15000))
             device.waitForIdle()
             checkNotNull(device.wait(Until.findObject(By.text(java.util.regex.Pattern.compile("(?i)save"))), 10000)).click()
-            text("Saved $name")
-            text("Quote diff in Chat")
+            waitForWeb(web, """document.querySelector('.download-notice.saved .download-label')?.textContent === 'Saved $name'""")
+            waitForWeb(web, """document.querySelector('.diff-reader')?.innerText.includes('Quote diff in Chat')""")
             device.waitForIdle()
         }
     }
