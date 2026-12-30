@@ -1252,9 +1252,12 @@ type reviewInterruptQuery struct {
 }
 
 type conversationSectionQuery struct {
-	Sequence int64  `query:"sequence" required:"true" minimum:"1" description:"Sequence carrying this body reference."`
-	Token    string `query:"token" required:"true" description:"Opaque body reference from a mobile page."`
-	Offset   int64  `query:"offset" required:"true" minimum:"0" description:"UTF-8 byte offset, initially zero."`
+	Sequence       int64  `query:"sequence" required:"true" minimum:"0" description:"Sequence carrying this reference, or zero for snapshot metadata."`
+	PageLimit      *int64 `query:"pageLimit,omitempty" minimum:"1" maximum:"500" description:"Original limit, required only for snapshot metadata."`
+	BeforeSequence *int64 `query:"beforeSequence,omitempty" minimum:"1"`
+	AfterSequence  *int64 `query:"afterSequence,omitempty" minimum:"1"`
+	Token          string `query:"token" required:"true" description:"Opaque body reference from a mobile page."`
+	Offset         int64  `query:"offset" required:"true" minimum:"0" description:"UTF-8 byte offset, initially zero."`
 }
 
 type conversationSnapshotQuery struct {

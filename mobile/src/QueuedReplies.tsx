@@ -44,7 +44,7 @@ export function queuedReplies(chat: ThreadSnapshot) {
 // selectable source. Older daemons ignore the body, so require references.
 function reviewFor(chat: Conversation, count: number): Promotion | undefined {
 	const active = activeTurn(chat);
-	if (!active?.providerTurnId || !chat.capabilities?.includes("steer") || !acceptsMessages(chat)) return;
+	if (chat.turnsDeferred || !active?.providerTurnId || !chat.capabilities?.includes("steer") || !acceptsMessages(chat)) return;
 	const prefix: Promotion["prefix"] = [];
 	for (const turn of waitingTurns(chat).slice(0, count)) {
 		const ref = turn.queuedPrompt;
@@ -83,7 +83,8 @@ function QueuedTime({ clock, turn, message }: Entry & { clock: Clock }) {
 
 function Content({ message, uploads, gallery }: { message: Message; uploads: Uploads[]; gallery?: Gallery }) {
 	const { body, content } = promptParts(message.text, message.content, message.clientMessageId, message.promptFiles?.length ? [] : uploads);
-	return <><PromptFiles gallery={gallery} content={content} files={message.promptFiles} sequence={message.sequence} /><PlainPrompt text={body} /><ReadBody item={message} author={queuedAuthor(message)} /></>;
+	return <><PromptFiles gallery={gallery} content={content} files={message.promptFiles} sequence={message.sequence} /><PlainPrompt text={body} /><ReadBody item={message} author={queuedAuthor(message)} />
+		<ReadBody item={message} author="Message details" metadata="Message details" /></>;
 }
 
 interface Props {
@@ -134,7 +135,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 	}, [attempt, posting, chat]);
 
 	const unavailable = scope.kind === "review" ? "Reviewer messages queue for the next turn. Steering is unavailable." : !client || client.signal.aborted ? "Offline · Reconnect to steer." :
-		!chat.capabilities?.includes("steer") ? "This agent can’t take guidance." :
+		chat.turnsDeferred ? "Queue details incomplete. Check Conversation details." : !chat.capabilities?.includes("steer") ? "This agent can’t take guidance." :
 		!activeTurn(chat)?.providerTurnId ? "No confirmed running turn." : !eligible ? "Steer unavailable. Check the task status." : "";
 	// A single native image supplies no steer text. File references, excerpts
 	// and a reviewed multi-message batch are formatted by the host.
@@ -191,12 +192,12 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 	const parts = first && promptParts(first.text, first.content, first.clientMessageId, first.promptFiles?.length ? [] : uploads);
 	const preview = (first ? parts?.body || promptAttachments(parts?.content, first.promptFiles)[0]?.file.name || "Attachment" :
 		entries.length ? "Waiting for message details…" : pending[0]?.text)?.slice(0, 200);
-	const label = count === 1 ? "Queued" : count + " queued";
+	const label = chat.turnsDeferred || count === 1 ? "Queued" : count + " queued";
 	const sending = pending.some(e => e.status === "Sending…");
 	const pendingLabel = sending ? " · Pending confirmation" : "";
 	return <>
 		<div className="queued-replies">
-			<button className="ghost" aria-label={"Show " + count + " queued " + (count === 1 ? "message" : "messages") + " · " + preview + pendingLabel}
+			<button className="ghost" aria-label={(chat.turnsDeferred ? "Show queued messages" : "Show " + count + " queued " + (count === 1 ? "message" : "messages")) + " · " + preview + pendingLabel}
 				onClick={() => show(true)}>
 				<strong role="status">{label}</strong><span>{sending && <b>Pending · </b>}{preview && (parts?.body || !entries.length) ? <PlainPrompt text={preview} /> : preview}</span>
 			</button>

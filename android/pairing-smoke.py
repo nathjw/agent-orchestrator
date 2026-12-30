@@ -355,6 +355,8 @@ class Listener(BaseHTTPRequestHandler):
             return
         if self.path.startswith("/api/v1/sessions/lab-1/conversation/section?"):
             cursor = parse_qs(urlsplit(self.path).query)
+            if cursor == {"sequence": ["0"], "pageLimit": ["12"], "token": ["f" * 64], "offset": ["0"]}:
+                return self.reply(200, token="f" * 64, offset=0, text="Survey settings", next=15)
             if cursor != {"sequence": ["1"], "token": ["e" * 64], "offset": ["0"]}:
                 return self.reply(409)
             return self.reply(200, token="e" * 64, offset=0, text="First survey section", next=20)
@@ -369,6 +371,8 @@ class Listener(BaseHTTPRequestHandler):
                                           mimeType="image/png", bytes=len(photo), projectId="lab", createdAt=task["createdAt"])])
             rows = [large, sent] if variant == "debug" and "promptFiles=true" in self.path else [large]
             return self.reply(200, sessionId=task["id"], conversationId="survey", mobilePage=compact, mode="chat", controller="ready",
+                              **(dict(metadataRef=dict(pageLimit=12, token="f" * 64, format="metadata", bytes=300000,
+                                                      truncated=False, partial=False)) if compact and variant == "debug" else {}),
                               activeBranchId="survey:root", latestSequence=1 if report else len(rows), compactionBranchGuard=True, capabilities=["compaction"],
                               usage=dict(contextUsed=8000 if compacted.is_set() else 32000, contextWindow=128000),
                               messages=[dict(kind="message", id="report", sequence=1, revision=1, role="assistant",
@@ -935,7 +939,12 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         control("Load more", visible=("First survey section",))
         key("BACK")
         control("Read full reply")
-        print("WebView large reply, section and Android Back passed")
+        tap(control("More"))
+        tap(control("Conversation details"))
+        control("Load more", visible=("Survey settings",))
+        key("BACK")
+        control("Read full reply")
+        print("WebView large reply, snapshot details and Android Back passed")
         if control("Send message")["enabled"] != "false":
             raise RuntimeError("Empty message can be sent")
         initial = closed_composer("after reader Back")

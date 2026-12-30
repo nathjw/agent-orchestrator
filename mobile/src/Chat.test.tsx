@@ -4606,3 +4606,88 @@ it("reconciles an ordered phone selection and keeps its tokens through history p
 	await waitFor(() => expect(calls[2]?.args).toMatchObject({ sequence: 3, token: secondImage.token, thumbnail: false }));
 	client.close();
 });
+
+const metadataRef = { ...bodyRef, token: "c".repeat(64), format: "metadata" as const };
+const pageRef = { ...metadataRef, pageLimit: 12 };
+
+it("opens an oversized live request separately, cancels on Back and queues once with the same draft", async () => {
+	const { state, view, calls, connect } = pending(true);
+	const client = connect();
+	Object.assign(state.chat, { activeBranchId: "branch", mobilePage: true, metadataRef: pageRef, desktopDetails: true });
+	Object.assign(state.chat.activities[0], { metadataRef, detail: undefined, desktopDetails: true });
+	render(view(client));
+	await screen.findByText("Read full request");
+	text("Save my route");
+	expect(screen.queryByText("Allow once")).toBeNull();
+	expect(calls).toHaveLength(0);
+	fireEvent.click(button("Read full request"));
+	expect(calls[0]).toMatchObject({ op: "getSessionConversationSection", args: { sessionId: row.id, sequence: 2, offset: 0, token: metadataRef.token } });
+	fireEvent.click(button("Return to conversation"));
+	await act(async () => calls[0].respond(200, { token: metadataRef.token, text: "Retired", offset: 0, next: 7 }));
+	expect(screen.queryByText("Retired")).toBeNull();
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Save my route");
+	let release!: () => void;
+	state.holdPage = done => { release = done; };
+	fireEvent.click(button("Queue message"));
+	await waitFor(() => expect(release).toBeDefined());
+	expect(screen.queryByRole("button", { name: "Queue message" })).toBeNull();
+	act(() => window.dispatchEvent(new Event("ao-window")));
+	state.holdPage = undefined;
+	await act(async () => release());
+	expect(calls[1]).toMatchObject({ op: "sendSessionConversationMessage", args: { text: "Save my route", clientMessageId: expect.any(String) } });
+	await act(async () => calls[1].respond(202, { duplicate: false, turnId: "queued", state: "queued" }));
+	expect(calls).toHaveLength(2);
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("");
+	client.close();
+});
+
+it("reads only requested metadata, preserves order on a concurrent edit and refuses a revoked continuation", async () => {
+	const { state, view, calls, connect } = fixture();
+	const client = connect();
+	state.chat = { ...snapshot(), mobilePage: true, activeBranchId: "main", metadataRef: pageRef,
+		messages: [largeMessage(2)], oldestSequence: 2, latestSequence: 2, hasMoreBefore: true };
+	state.page = { ...state.chat, oldestSequence: 1, hasMoreBefore: false, metadataRef: { ...pageRef, beforeSequence: 2 },
+		messages: [{ ...message(1, "Original", "sent"), metadataRef, desktopDetails: true, content: [
+			{ type: "excerpt", text: "Pinned quote", sourceMessageId: "source", sourceRevision: 2 },
+			{ type: "file", name: "Brief.md" }], promptFiles: [{ ...promptImage, ordinal: 2 }] }] };
+	render(view(client));
+	await screen.findByText("First survey");
+	text("Still here");
+	let release!: () => void;
+	state.holdPage = done => { release = done; };
+	fireEvent.click(button("Earlier messages"));
+	state.holdPage = undefined;
+	state.chat.messages = [{ ...largeMessage(2), revision: 2, text: "Updated" }];
+	act(() => client.invalidate(progress));
+	await screen.findByText("Updated");
+	await act(async () => release());
+	expect(screen.getAllByText("Updated")).toHaveLength(1);
+	expect(screen.getByText("Pinned quote")).toBeVisible();
+	expect(document.querySelector(".prompt-set")).toHaveTextContent(/Brief.md.*#2/);
+	expect(calls).toHaveLength(0);
+	fireEvent.click(button("Message details"));
+	expect(calls[0].args).toEqual({ sessionId: row.id, sequence: 1, offset: 0, token: metadataRef.token });
+	await act(async () => calls[0].respond(403, {}));
+	expect(screen.getByRole("alert")).toHaveTextContent("unavailable");
+	expect(screen.queryByText("Load more")).toBeNull();
+	fireEvent.click(button("Return to conversation"));
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Still here");
+	client.close();
+});
+
+it("keeps incomplete authority read-only and never treats a partial stream as the final reply", async () => {
+	const { state, view, calls, connect } = fixture();
+	const client = connect();
+	state.chat = { ...snapshot(), mobilePage: true, metadataRef: pageRef, liveStateIncomplete: true,
+		messages: [{ ...largeMessage(1), streaming: true, bodyRef: { ...bodyRef, bytes: 4, partial: true } }] };
+	render(view(client));
+	fireEvent.click(await screen.findByText("Read full reply"));
+	await act(async () => calls[0].respond(200, { token: bodyRef.token, text: "🌊", offset: 0, next: 4 }));
+	expect(screen.getByText(/reply may be incomplete/)).toBeVisible();
+	expect(screen.queryByText("End of reply")).toBeNull();
+	fireEvent.click(button("Return to conversation"));
+	expect(screen.queryByText("Quote excerpt")).toBeNull();
+	expect(screen.queryByLabelText(/^Message Codex/)).toBeNull();
+	expect(calls).toHaveLength(1);
+	client.close();
+});

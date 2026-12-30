@@ -342,7 +342,7 @@ func (c *ConversationsController) reviewSnapshot(w http.ResponseWriter, r *http.
 	response.ReviewID = chi.URLParam(r, "reviewId")
 	response.ReviewBranchGuard = c.ReviewPasses != nil
 	if r.URL.Query().Get("mobilePage") == "true" {
-		writeMobilePage(w, r, response)
+		writeMobilePage(w, r, response, mobileRange{before: before, limit: limit})
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, response)
@@ -1216,7 +1216,7 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 		if query.Get("promptFiles") == "true" {
 			c.promptFiles(r.Context(), snapshot, &response, "")
 		}
-		writeMobilePage(w, r, response)
+		writeMobilePage(w, r, response, mobileRange{before: before, after: after, limit: limit})
 		return
 	}
 	if outputLimit > 0 {

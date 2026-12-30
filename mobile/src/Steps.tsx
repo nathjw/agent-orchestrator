@@ -306,7 +306,7 @@ function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
 		typeof d?.exitCode === "number" && d.exitCode !== 0;
 	const status = failed ? "Failed" : states[row.status];
 	const lines = action ? actionDetailLines(row).filter(line => line !== status && line !== "Completed") : [];
-	const details = !!summary || !!command || !!fields.length || !!row.bodyRef || !!row.desktopDetails ||
+	const details = !!summary || !!command || !!fields.length || !!row.bodyRef || !!row.metadataRef || !!row.desktopDetails ||
 		!!lines.length || !!action?.href || !!error || d?.exitCode === 0;
 	const heading = <>
 		<Icon /><strong>{short}</strong>
@@ -336,7 +336,8 @@ function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
 			{action && <div>{lines.map((line, i) => <p key={i}>{line}</p>)}
 				{action.href && <button className="ghost" onClick={() => visit(action.href!)}>{action.linkLabel}</button>}</div>}
 			{!action && error && <p role="alert">{error}</p>}
-			{row.desktopDetails && <small>Additional step details are available on Desktop.</small>}
+			<ReadBody item={row} author="Step details" metadata="Step details" step />
+			{row.desktopDetails && !row.metadataRef && <small>Additional step details are available on Desktop.</small>}
 			{d?.exitCode === 0 && <small>Exit 0</small>}
 		</div>}
 	</div>;

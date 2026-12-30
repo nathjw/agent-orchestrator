@@ -30,9 +30,29 @@ export function largeHost() {
 		crossing(4, 3, "I’ll compare the two tracks and check the river report."),
 		crossing(8, 4, "**Take the northern footbridge.** The ford is still underwater.\n\nFollow the blue markers along the ridge. Turn east at the last sign and rejoin the creek path after the bridge."),
 	];
+	const comparison = "Yes. I’ve kept the full comparison available below, including the earlier results and screenshots.";
+	const reportParts = [comparison + "\n\n", ...Array(6).fill("Survey result 🧭\n".repeat(600)), "Final survey result"];
+	const settings = ["Survey settings", ...Array(18).fill("Model ".repeat(2300)), "Last setting"];
+	const details = { ...ref("metadata", settings), token: "c".repeat(64), pageLimit: 12 };
+	window.detailReads = [];
 	window.largeReply = (op, args, respond) => {
+		if (window.pageFailure === "projected" && op === "getSessionConversation") {
+			window.largeReads.push(args.limit);
+			return respond({ status: 200, body: {
+				sessionId: args.sessionId, mobilePage: true, conversationId: "survey", activeBranchId: "main",
+				mode: "chat", controller: "ready", turns: [], activities: [], metadataRef: details, desktopDetails: true,
+				oldestSequence: 1, latestSequence: 4, hasMoreBefore: false, messages: [
+					msg(1, 37, "Can I keep using the chat while the full report loads?", true),
+					{ ...msg(2, 38, comparison), bodyRef: ref("markdown", reportParts) },
+					msg(3, 40, "Please include the queue history too.", true),
+					msg(4, 41, "I’ll compare the active and completed lanes and include both sets of results."),
+				],
+			} }), true;
+		}
 		if (op === "getSessionConversationSection") {
-			const parts = args.token === output.token ? log : reply;
+			window.detailReads.push(args);
+			const parts = args.token === output.token ? log : args.token === details.token ? settings :
+				window.pageFailure === "projected" ? reportParts : reply;
 			let offset = 0;
 			for (const text of parts) {
 				if (args.offset === offset) {
@@ -97,12 +117,70 @@ export async function checkLarge({ page, button, before, capture, back }) {
 	const task = button(/Creek survey/);
 	const field = page.locator(".reply textarea").first();
 	const retry = button("Retry conversation");
-	const limits = before ? [12] : [12, 4, 1];
+	const limits = [12, 4, 1];
+	await page.evaluate(base => { window.pageFailure = base ? "latest" : "projected"; }, before);
+	await task.tap();
+	const link = button("Read full reply");
+	await (before ? retry : link).waitFor();
+	assert.deepEqual(await page.evaluate(() => window.largeReads), before ? limits : [12]);
+	assert.deepEqual(await page.evaluate(() => window.detailReads), []);
+	for (const mode of ["dark", "light", "enlarged"]) {
+		if (mode === "light") {
+			await button("Menu").tap();
+			await button("Settings").tap();
+			await page.getByLabel("Light").check();
+			await back();
+		}
+		for (const size of sizes) {
+			await resize(...size, mode === "enlarged" ? 1.4 : 1);
+			assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+			assert.ok((await (before ? retry : link).boundingBox()).height >= 48);
+			if (!before) {
+				assert.ok(await field.isEditable());
+				assert.ok((await button("Send message").boundingBox()).height >= 48);
+			}
+			await capture((before ? "before" : "after") + "-" + mode + "-" + size[0]);
+		}
+	}
+	if (before) return;
+	await resize(...sizes[0]);
+	await button("Menu").tap();
+	await button("Settings").tap();
+	await page.getByLabel("Dark").check();
+	await back();
+	await field.fill("Keep reading");
+	await link.tap();
+	await button("Load more").waitFor();
+	await capture("report");
+	for (let i = 0; i < 12 && !await page.getByText("End of reply").count(); i++) {
+		await button("Load more").tap();
+		await settle(page);
+	}
+	await page.getByText("End of reply").waitFor();
+	assert.match(await page.locator(".full-reply").innerText(), /Final survey result/);
+	await back();
+	await button("More").tap();
+	await button("Conversation details").tap();
+	await button("Load more").waitFor();
+	assert.deepEqual(await page.evaluate(() => {
+		const { sequence, pageLimit, offset } = window.detailReads.at(-1);
+		return [sequence, pageLimit, offset];
+	}), [0, 12, 0]);
+	await back();
+	assert.equal(await field.inputValue(), "Keep reading");
+	await field.fill("");
+	await back();
+	await page.evaluate(() => { window.pageFailure = "legacy"; window.largeReads = []; });
+	await task.tap();
+	await retry.waitFor();
+	assert.deepEqual(await page.evaluate(() => window.largeReads), limits);
+	await back();
+	await page.evaluate(() => { window.pageFailure = "latest"; window.largeReads = []; });
 	await task.tap();
 	await retry.waitFor();
 	assert.equal(await field.count(), 0);
 	assert.deepEqual(await page.evaluate(() => window.largeReads), limits);
-	await show((before ? "before-" : "") + "latest");
+	await show("latest");
 	await page.evaluate(() => { window.pageFailure = "history"; });
 	await retry.tap();
 	await field.fill("Add this to the map.");
@@ -110,21 +188,12 @@ export async function checkLarge({ page, button, before, capture, back }) {
 	await field.evaluate(el => el.setSelectionRange(4, 8));
 	await button("Earlier messages").tap();
 	const earlier = button("Retry earlier messages");
-	await (before ? retry : earlier).waitFor();
+	await earlier.waitFor();
 	assert.deepEqual(await page.evaluate(() => window.historyReads), limits.map(n => [3, n]));
-	assert.equal(await button("Send message").isEnabled(), !before);
-	if (!before) assert.deepEqual(await field.evaluate(el => [el.selectionStart, el.selectionEnd, el === document.activeElement]), [4, 8, true]);
+	assert.equal(await button("Send message").isEnabled(), true);
+	assert.deepEqual(await field.evaluate(el => [el.selectionStart, el.selectionEnd, el === document.activeElement]), [4, 8, true]);
 	await field.blur();
-	await show((before ? "before-" : "") + "history");
-	if (before) {
-		await back();
-		await page.evaluate(() => { window.pageFailure = "legacy"; window.largeReads = []; });
-		await task.tap();
-		await retry.waitFor();
-		assert.deepEqual(await page.evaluate(() => window.largeReads), [12, 4, 1]);
-		await show("before");
-		return;
-	}
+	await show("history");
 	assert.equal(await retry.count(), 0);
 	assert.ok((await earlier.boundingBox()).height >= 48);
 	await button("Attach files").tap();
@@ -180,10 +249,8 @@ export async function checkLarge({ page, button, before, capture, back }) {
 	await page.evaluate(() => { window.showLog = true; window.burstEvents(); });
 	await button(/1 step.*tests/i).tap();
 	const output = button("Read full output");
-	if (!before) {
-		assert.equal(await output.count(), 0);
-		await button(/^Ran tests/).tap();
-	}
+	assert.equal(await output.count(), 0);
+	await button(/^Ran tests/).tap();
 	await output.waitFor();
 	await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.playState === "running" && a.effect.getTiming().iterations === 1).map(a => a.finished)));
 	assert.equal(await page.getByLabel("Command", { exact: true }).textContent(), "npm test");

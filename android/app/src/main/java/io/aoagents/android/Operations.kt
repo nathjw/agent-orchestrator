@@ -654,12 +654,23 @@ internal class Operation private constructor(
                 "getSessionConversationSection", "getReviewerConversationSection" -> {
                     val review = name == "getReviewerConversationSection"
                     val owner = if (review) "reviewId" else "sessionId"
-                    fields(owner, "sequence", "token", "offset")
+                    val metadata = "pageLimit" in args
+                    val sequence = args.integer("sequence", 0.0)
+                    require(metadata == (sequence == 0L))
                     val token = args.text("token")
                     require(Regex("[a-f0-9]{64}").matches(token))
                     val routeOwner = if (review) "reviews" else "sessions"
-                    Operation(route("$routeOwner/${args.identifier(owner)}/conversation/section").newBuilder()
-                        .addQueryParameter("sequence", args.positive("sequence").toString())
+                    val url = route("$routeOwner/${args.identifier(owner)}/conversation/section").newBuilder()
+                    if (metadata) {
+                        require(args.keys.all { it in setOf(owner, "sequence", "token", "offset", "pageLimit", "beforeSequence", "afterSequence") })
+                        val limit = args.positive("pageLimit")
+                        require(limit <= 24 && !(review && "afterSequence" in args))
+                        url.addQueryParameter("pageLimit", limit.toString())
+                        for (key in listOf("beforeSequence", "afterSequence")) {
+                            if (key in args) url.addQueryParameter(key, args.positive(key).toString())
+                        }
+                    } else fields(owner, "sequence", "token", "offset")
+                    Operation(url.addQueryParameter("sequence", sequence.toString())
                         .addQueryParameter("token", token)
                         .addQueryParameter("offset", args.integer("offset", 0.0).toString()).build())
                 }

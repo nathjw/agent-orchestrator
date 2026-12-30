@@ -240,3 +240,166 @@ func TestMobileSteerProjection(t *testing.T) {
 		})
 	}
 }
+
+// Each case exceeds the original 192 KiB budget even at limit=1,
+// independently of the message body and desktop-only diagnostics.
+func TestMobileOversizedStateAndRow(t *testing.T) {
+	huge := strings.Repeat("🌊<&", 36000) + "last"
+	for _, tc := range []string{"envelope", "row", "decision", "queue"} {
+		t.Run(tc, func(t *testing.T) {
+			snapshot := chatsvc.Snapshot{
+				SessionID: "task", Mode: "chat", Controller: "busy",
+				Conversation: domain.ConversationRecord{ID: "chat", ActiveBranchID: "branch", LatestSequence: 3,
+					ThreadState: &domain.ConversationThreadState{Status: "active", WaitingOn: []string{"waiting_on_user_input"}}},
+				Turns: []domain.ConversationTurn{{ID: "live", State: "running", ProviderTurnID: "provider"}},
+				Messages: []domain.ConversationMessage{{ID: "old", Sequence: 1, Role: "user", Text: "Question"},
+					{ID: "report", Sequence: 2, Revision: 7, Role: "assistant", Text: "Report", TurnID: "live"}},
+				Activities: []domain.ConversationActivity{{ID: "question", Kind: "user_input", Status: "pending", RequestID: "request", Sequence: 3,
+					Revision: 2, TurnID: "live", Detail: []byte(`{"message":"Which route?","interactionToken":"private"}`)}},
+			}
+			switch tc {
+			case "envelope":
+				snapshot.Conversation.Settings.Model = huge
+			case "row":
+				snapshot.Activities = nil
+				snapshot.Conversation.LatestSequence = 2
+				m := &snapshot.Messages[1]
+				m.SenderProjectID = huge
+				m.Text = huge
+				m.Streaming = true
+			case "decision":
+				snapshot.Activities[0].RequestID = huge
+				snapshot.Activities[0].Detail, _ = json.Marshal(map[string]string{"message": huge, "interactionToken": "private"})
+			case "queue":
+				for i := range 2500 {
+					snapshot.Turns = append(snapshot.Turns, domain.ConversationTurn{ID: fmt.Sprint("queued-", i), State: "queued"})
+				}
+			}
+			for _, route := range []string{"/api/v1/sessions/task/conversation", "/api/v1/reviews/panel/conversation"} {
+				fake := &fakeConversationService{snapshot: snapshot, reviewSnapshot: snapshot}
+				srv := conversationTestServer(t, fake)
+				get := func(path string, out any) {
+					t.Helper()
+					raw, status, _ := doRequest(t, srv, "GET", route+path, "")
+					if status != 200 || len(raw) > 192<<10 || strings.Contains(string(raw), "private") || json.Unmarshal(raw, out) != nil {
+						t.Fatalf("%s: status=%d bytes=%d", route, status, len(raw))
+					}
+				}
+				var page controllers.ConversationSnapshotResponse
+				get("?mobilePage=true&limit=1", &page)
+				if page.ConversationID != "chat" || page.ActiveBranchID != "branch" || page.Controller != "busy" || page.LiveStateIncomplete ||
+					len(page.Turns) == 0 || page.Turns[0].ProviderTurnID != "provider" || len(page.ThreadState.WaitingOn) != 1 ||
+					(route == "/api/v1/reviews/panel/conversation") != (page.ReviewID == "panel") {
+					t.Fatal("lost live state")
+				}
+				ref, seq, query := page.MetadataRef, 0, "&pageLimit=1"
+				if tc == "row" {
+					m := page.Messages[len(page.Messages)-1]
+					if m.ID != "report" || m.Sequence != 2 || m.Revision != 7 || m.BodyRef == nil || !m.BodyRef.Partial || !strings.HasPrefix(huge, m.Text) {
+						t.Fatal("lost latest row or partial reply")
+					}
+					ref, seq, query = m.MetadataRef, 2, ""
+				} else {
+					if len(page.Activities) != 1 || page.Activities[0].Status != "pending" {
+						t.Fatal("lost pending question")
+					}
+					a := page.Activities[0]
+					if tc == "decision" {
+						if len(a.Detail) > 0 || !a.DesktopDetails {
+							t.Fatal("partial question actionable")
+						}
+						ref, seq, query = a.MetadataRef, 3, ""
+					} else if a.RequestID != "request" || a.Detail["message"] != "Which route?" {
+						t.Fatal("ordinary question changed")
+					}
+				}
+				if ref == nil || ref.Format != "metadata" || ref.Bytes <= 192<<10 || (tc == "queue") != page.TurnsDeferred {
+					t.Fatal("missing bounded continuation")
+				}
+				path := fmt.Sprintf("/section?sequence=%d&token=%s%s", seq, ref.Token, query)
+				if seq == 0 {
+					for suffix, want := range map[string]int{"&beforeSequence=4": 409, "&pageLimit=1": 400, "&extra=1": 400} {
+						_, got, _ := doRequest(t, srv, "GET", route+path+"&offset=0"+suffix, "")
+						if got != want {
+							t.Fatalf("metadata cursor %s: %d", suffix, got)
+						}
+					}
+				}
+				var all strings.Builder
+				for all.Len() < ref.Bytes {
+					var part controllers.ConversationSectionResponse
+					get(fmt.Sprintf("%s&offset=%d", path, all.Len()), &part)
+					if part.Offset != all.Len() || part.Token != ref.Token || len(part.Text) == 0 || len(part.Text) > 16<<10 || !utf8.ValidString(part.Text) {
+						t.Fatal("invalid section")
+					}
+					all.WriteString(part.Text)
+					if part.Next != all.Len() {
+						t.Fatal("wrong cursor")
+					}
+				}
+				want := huge
+				if tc == "queue" {
+					want = "queued-2499"
+				}
+				if all.Len() != ref.Bytes || !json.Valid([]byte(all.String())) || !strings.Contains(all.String(), want) || strings.Contains(all.String(), "private") {
+					t.Fatal("lossy metadata")
+				}
+				fake.snapshot.Conversation.ActiveBranchID = "changed"
+				fake.reviewSnapshot.Conversation.ActiveBranchID = "changed"
+				_, status, _ := doRequest(t, srv, "GET", route+path+"&offset=0", "")
+				if status != 409 {
+					t.Fatal("accepted changed branch")
+				}
+			}
+		})
+	}
+}
+
+func TestMobileConversationStructuredHistory(t *testing.T) {
+	quote := strings.Repeat("🧭", 55000) + "end of quote"
+	content, _ := json.Marshal([]map[string]string{{"type": "excerpt", "text": quote}, {"type": "file", "name": "first.txt"}, {"type": "file", "name": "last.txt"}})
+	s := chatsvc.Snapshot{SessionID: "task", Mode: "chat", Controller: "ready",
+		Conversation: domain.ConversationRecord{ID: "chat", ActiveBranchID: "branch", LatestSequence: 14},
+		Messages:     []domain.ConversationMessage{{ID: "prompt", Role: "user", Origin: "human", Sequence: 1, Revision: 3, ClientMessageID: "sent", Text: "Compare", DeliveryContentJSON: string(content)}},
+		Activities:   []domain.ConversationActivity{{ID: "step", Kind: "command", Sequence: 2, ProviderItemID: quote, Status: "completed", CommandOutput: "final output"}}}
+	for i := 3; i <= 14; i++ {
+		s.Messages = append(s.Messages, domain.ConversationMessage{ID: fmt.Sprint(i), Sequence: int64(i), Role: "assistant", Text: strings.Repeat("x", 31000)})
+	}
+	fake := &fakeConversationService{snapshot: s}
+	srv := conversationTestServer(t, fake)
+	const base = "/api/v1/sessions/task/conversation"
+	before := int64(15)
+	var ref *controllers.ConversationBodyRef
+	for before > 1 {
+		raw, status, _ := doRequest(t, srv, "GET", fmt.Sprintf("%s?mobilePage=true&beforeSequence=%d&limit=12", base, before), "")
+		var p controllers.ConversationSnapshotResponse
+		if status != 200 || len(raw) > 192<<10 || json.Unmarshal(raw, &p) != nil || p.OldestSequence <= 0 || p.OldestSequence >= before ||
+			int64(len(p.Messages)+len(p.Activities)) != before-p.OldestSequence || p.HasMoreBefore != (p.OldestSequence > 1) {
+			t.Fatal("gap or stalled cursor")
+		}
+		for _, a := range p.Activities {
+			if a.Sequence != 2 || a.MetadataRef == nil || a.BodyRef == nil {
+				t.Fatal("missing oversized step")
+			}
+		}
+		if p.OldestSequence == 1 {
+			m := p.Messages[0]
+			if m.ID != "prompt" || m.Revision != 3 || m.ClientMessageID != "sent" || len(m.Content) != 3 || m.Content[0].Type != "excerpt" ||
+				m.Content[1].Name != "first.txt" || m.Content[2].Name != "last.txt" || m.MetadataRef == nil {
+				t.Fatal("lost prompt context")
+			}
+			ref = m.MetadataRef
+		}
+		before = p.OldestSequence
+	}
+	path := fmt.Sprintf("%s/section?sequence=1&token=%s&offset=%d", base, ref.Token, ref.Bytes-1)
+	raw, status, _ := doRequest(t, srv, "GET", path, "")
+	var last controllers.ConversationSectionResponse
+	if status != 200 || json.Unmarshal(raw, &last) != nil || last.Text != "}" || last.Next != ref.Bytes {
+		t.Fatal("last byte unreachable")
+	}
+	fake.snapshot.Messages[0].Revision++
+	if _, status, _ := doRequest(t, srv, "GET", path, ""); status != 409 {
+		t.Fatal("accepted stale metadata")
+	}
+}

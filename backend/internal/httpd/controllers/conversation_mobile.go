@@ -1,8 +1,10 @@
 package controllers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
 	"maps"
@@ -25,11 +27,15 @@ const mobileRowBytes = 32 << 10
 const sectionBytes = 16 << 10
 
 type ConversationBodyRef struct {
-	Token     string `json:"token"`
-	Format    string `json:"format" enum:"markdown,output,details"`
-	Bytes     int    `json:"bytes"`
-	Truncated bool   `json:"truncated"`
-	Partial   bool   `json:"partial"`
+	// Only snapshot metadata pins a page range. Row references use their own sequence.
+	PageLimit      int64  `json:"pageLimit,omitempty"`
+	BeforeSequence int64  `json:"beforeSequence,omitempty"`
+	AfterSequence  int64  `json:"afterSequence,omitempty"`
+	Token          string `json:"token"`
+	Format         string `json:"format" enum:"markdown,output,details,metadata"`
+	Bytes          int    `json:"bytes"`
+	Truncated      bool   `json:"truncated"`
+	Partial        bool   `json:"partial"`
 }
 
 type ConversationSectionResponse struct {
@@ -39,12 +45,22 @@ type ConversationSectionResponse struct {
 	Next   int    `json:"next"`
 }
 
+type byteCount int
+
+func (n *byteCount) Write(b []byte) (int, error) {
+	*n += byteCount(len(b))
+	if *n > mobilePageBytes {
+		return 0, io.ErrShortWrite
+	}
+	return len(b), nil
+}
+
 func wireSize(value any) int {
-	b, err := json.Marshal(value)
-	if err != nil {
+	var n byteCount
+	if jsonv2.MarshalWrite(&n, value, json.DefaultOptionsV1()) != nil {
 		return mobilePageBytes + 1
 	}
-	return len(b)
+	return int(n)
 }
 
 func prefix(text string, n int) string {
@@ -63,26 +79,38 @@ func prefix(text string, n int) string {
 func (p *ConversationSnapshotResponse) bodyRef(id string, sequence, revision int64, format, text string) *ConversationBodyRef {
 	hash := sha256.New()
 	_ = json.NewEncoder(hash).Encode([]any{p.SessionID, p.ReviewID, p.ConversationID, p.ActiveBranchID, id, sequence, revision, format})
-	_, _ = io.WriteString(hash, text)
-	return &ConversationBodyRef{Token: fmt.Sprintf("%x", hash.Sum(nil)), Bytes: len(text), Format: format}
+	size := len(text)
+	for len(text) > 0 {
+		n := min(sectionBytes, len(text))
+		_, _ = io.WriteString(hash, text[:n])
+		text = text[n:]
+	}
+	return &ConversationBodyRef{Token: fmt.Sprintf("%x", hash.Sum(nil)), Bytes: size, Format: format}
 }
 
 // Keep every non-excerpt slot for image positions and the total count.
 // If the labels alone exceed the remaining attachment budget, defer the
-// whole set to Desktop so a partial list cannot renumber surviving images.
+// whole set to the metadata reader instead of renumbering surviving images.
 func compactPromptContent(content []ConversationContentSummaryResponse, files []PromptFileResponse) ([]ConversationContentSummaryResponse, []PromptFileResponse) {
-	if len(files) == 0 {
+	left := mobileRowBytes - wireSize(files) - 2
+	if left < 0 {
 		return nil, nil
 	}
-	left := mobileRowBytes - wireSize(files) - 2
 	var slots []ConversationContentSummaryResponse
 	for _, part := range content {
-		if part.Type == "excerpt" {
-			continue
-		}
 		slot := ConversationContentSummaryResponse{Type: part.Type, Name: part.Name}
+		if part.Type == "excerpt" {
+			slot = ConversationContentSummaryResponse{Type: "excerpt", Text: prefix(part.Text, 512), Comment: prefix(part.Comment, 256),
+				SourceConversationID: part.SourceConversationID, SourceMessageID: part.SourceMessageID, SourceRevision: part.SourceRevision}
+			if len(slot.Text) < len(part.Text) {
+				slot.Text += "…"
+			}
+			if len(slot.Comment) < len(part.Comment) {
+				slot.Comment += "…"
+			}
+		}
 		size := wireSize(slot)
-		if slot.Name == "" || size > 512 {
+		if part.Type != "excerpt" && (slot.Name == "" || size > 512) {
 			slot = ConversationContentSummaryResponse{Type: "file", Name: "Attachment"}
 			size = wireSize(slot)
 		}
@@ -95,10 +123,12 @@ func compactPromptContent(content []ConversationContentSummaryResponse, files []
 	return slots, files
 }
 
-func (p *ConversationSnapshotResponse) projectMessage(m *ConversationMessageResponse) string {
+func (p *ConversationSnapshotResponse) projectMessage(ctx context.Context, m *ConversationMessageResponse, offset int) (string, string) {
+	original := *m
 	text := m.Text
 	if len(text) > mobileRowBytes || wireSize(text) > mobileRowBytes {
 		m.BodyRef = p.bodyRef(m.ID, m.Sequence, m.Revision, "markdown", text)
+		m.BodyRef.Partial = m.Streaming
 		m.Text = prefix(text, 320)
 		m.EditAvailable = false
 	}
@@ -112,19 +142,61 @@ func (p *ConversationSnapshotResponse) projectMessage(m *ConversationMessageResp
 		m.Content, m.PromptFiles = compactPromptContent(m.Content, m.PromptFiles)
 		m.EditAvailable = false
 	}
-	return text
+	if !m.DesktopDetails {
+		return text, ""
+	}
+	if wireSize(m) > mobileRowBytes+4096 && m.BodyRef == nil && len(text) > 320 {
+		m.BodyRef = p.bodyRef(m.ID, m.Sequence, m.Revision, "markdown", text)
+		m.BodyRef.Partial = m.Streaming
+		m.Text = prefix(text, 320)
+	}
+	// The body has its own reader. Keep the quote, ordered attachment
+	// descriptors, producer metadata and original identifiers together.
+	if m.BodyRef != nil {
+		original.Text = ""
+	}
+	original.BodyRef = m.BodyRef
+	var part string
+	m.MetadataRef, part = p.metadata(ctx, original, offset)
+	m.ID = boundedIdentity(m.ID)
+	m.TurnID = boundedIdentity(m.TurnID)
+	if wireSize(m.ClientMessageID) > 2048 {
+		m.ClientMessageID = ""
+	}
+	if wireSize(m.SenderSessionID) > 2048 {
+		m.SenderSessionID = ""
+	}
+	if wireSize(m.SenderProjectID) > 2048 {
+		m.SenderProjectID = ""
+	}
+	return text, part
 }
 
-func (p *ConversationSnapshotResponse) projectActivity(a *ConversationActivityResponse) string {
+func (p *ConversationSnapshotResponse) projectActivity(ctx context.Context, a *ConversationActivityResponse, offset int) (string, string) {
+	original := *a
+	metadata := func() string {
+		var part string
+		a.MetadataRef, part = p.metadata(ctx, original, offset)
+		a.ID = boundedIdentity(a.ID)
+		a.TurnID = boundedIdentity(a.TurnID)
+		if wireSize(a.ProviderItemID) > 2048 {
+			a.ProviderItemID = ""
+		}
+		if wireSize(a.RequestID) > 2048 {
+			a.RequestID = ""
+		}
+		return part
+	}
 	decision := a.ActivityKind == "approval" || a.ActivityKind == "user_input"
 	if decision {
 		if wireSize(a) > mobileRowBytes {
 			// Never supply half a decision to a renderer that can approve it.
 			a.DesktopDetails = true
-			a.Summary = "Review this request on Desktop"
+			a.Summary = prefix(a.Summary, 320)
 			a.Detail, a.Content, a.Presentation = nil, nil, nil
+			return "", metadata()
 		}
-		return ""
+		return "", ""
 	}
 	full := a.Detail
 	output, _ := full["output"].(string)
@@ -148,11 +220,11 @@ func (p *ConversationSnapshotResponse) projectActivity(a *ConversationActivityRe
 	if wireSize(a) > mobileRowBytes {
 		// Keep typed receipts, command and status where possible. Never expose
 		// an abbreviated structured object as a complete action.
-		data, _ := json.Marshal(struct {
+		pin := []any{p.SessionID, p.ReviewID, p.ConversationID, p.ActiveBranchID, a.ID, a.Sequence, a.Revision, "details"}
+		a.BodyRef, body = structuredSection(ctx, pin, struct {
 			Summary string         `json:"summary"`
 			Detail  map[string]any `json:"detail"`
-		}{a.Summary, full})
-		format, body = "details", string(data)
+		}{a.Summary, full}, offset, "details")
 		a.Summary = prefix(a.Summary, 320)
 		a.Detail = map[string]any{}
 		for _, key := range []string{"event", "origin", "clientMessageId", "sourceTurnId", "senderSessionId", "senderProjectId", "senderDisplayName", "command", "exitCode", "success"} {
@@ -166,58 +238,46 @@ func (p *ConversationSnapshotResponse) projectActivity(a *ConversationActivityRe
 			a.DesktopDetails = true
 		}
 	}
-	if body != "" {
+	if body != "" && a.BodyRef == nil {
 		a.BodyRef = p.bodyRef(a.ID, a.Sequence, a.Revision, format, body)
+	}
+	if a.BodyRef != nil {
 		a.BodyRef.Truncated = full["outputTruncated"] == true || full["textTruncated"] == true
 		a.BodyRef.Partial = full["outputMayBePartial"] == true
 	}
-	return body
+	if a.DesktopDetails && (original.Presentation != nil || len(original.Content) > 0 || len(original.PromptFiles) > 0 || wireSize(a) > mobileRowBytes) {
+		return body, metadata()
+	}
+	return body, ""
 }
 
-func writeMobilePage(w http.ResponseWriter, r *http.Request, p ConversationSnapshotResponse) {
+func writeMobilePage(w http.ResponseWriter, r *http.Request, p ConversationSnapshotResponse, cursor mobileRange) {
 	p.MobilePage = true
-	// Omit desktop-only diagnostics if the repeated envelope is large.
+	owner := p
 	messages, activities := p.Messages, p.Activities
 	p.Messages, p.Activities = []ConversationMessageResponse{}, []ConversationActivityResponse{}
-	if wireSize(p) > mobilePageBytes/3 {
-		// Numerous smaller diffs can also exceed the budget together.
-		for i := range p.Turns {
-			t := &p.Turns[i]
-			t.Diff, t.Plan, t.UsageLimit = nil, nil, nil
-			if len(t.ErrorMessage) > 512 {
-				t.ErrorMessage = prefix(t.ErrorMessage, 512) + "…"
-			}
-		}
-		p.DesktopDetails = true
-		p.Goal, p.MCPServers, p.Account, p.ModelReroute = nil, nil, nil, nil
-		p.RateLimits, p.BranchPoints, p.BranchMaterialization = nil, nil, nil
-		p.Title = ""
-		if wireSize(p) > mobilePageBytes/2 {
-			if p.ThreadState != nil {
-				p.ThreadState.WaitingOn = nil
-			}
-			if p.Usage != nil && len(p.Usage.Currency) > 64 {
-				p.Usage.Currency = ""
-			}
-			for i := range p.Turns {
-				p.Turns[i].Artifacts = nil
-			}
-		}
+	size := wireSize(p)
+	if size > mobilePageBytes/3 {
+		p.projectState(r, cursor)
+		size = wireSize(p)
 	}
 	// Walk both ordered arrays backwards. Stop at the first row that
 	// doesn't fit, even if a smaller older row would fit in its place.
-	left := mobilePageBytes - wireSize(p) - 128
+	left := mobilePageBytes - size - 128
 	i, j := len(messages), len(activities)
 	for i+j > 0 {
+		if r.Context().Err() != nil {
+			return
+		}
 		message := j == 0 || i > 0 && messages[i-1].Sequence > activities[j-1].Sequence
 		var n int
 		if message {
 			m := &messages[i-1]
-			p.projectMessage(m)
+			owner.projectMessage(r.Context(), m, -1)
 			n = wireSize(m)
 		} else {
 			a := &activities[j-1]
-			p.projectActivity(a)
+			owner.projectActivity(r.Context(), a, -1)
 			n = wireSize(a)
 		}
 		if n+1 > left {
@@ -234,8 +294,12 @@ func writeMobilePage(w http.ResponseWriter, r *http.Request, p ConversationSnaps
 	}
 	p.Messages, p.Activities = messages[i:], activities[j:]
 	p.HasMoreBefore = p.HasMoreBefore || i+j > 0
-	if (i+j > 0 && len(p.Messages)+len(p.Activities) == 0) || wireSize(p) > mobilePageBytes {
-		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_PAGE_METADATA_LIMIT", "Open this conversation on Desktop to inspect its live state.", nil)
+	if r.Context().Err() != nil {
+		return
+	}
+	// Never advertise a non-advancing cursor for an invalid DTO.
+	if size > mobilePageBytes/2 || i+j > 0 && len(p.Messages)+len(p.Activities) == 0 {
+		envelope.WriteAPIError(w, r, 500, "internal", "CONVERSATION_READ_FAILED", "Invalid conversation snapshot.", nil)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, p)
@@ -245,21 +309,42 @@ func (c *ConversationsController) section(w http.ResponseWriter, r *http.Request
 	q := r.URL.Query()
 	seq, err := strconv.ParseInt(q.Get("sequence"), 10, 54)
 	offset, parseErr := strconv.Atoi(q.Get("offset"))
-	if err != nil || seq < 1 || parseErr != nil || offset < 0 || len(q.Get("token")) != 64 ||
-		len(q) != 3 || len(q["sequence"]) != 1 || len(q["offset"]) != 1 || len(q["token"]) != 1 {
+	review := chi.URLParam(r, "reviewId")
+	before, after, limit := seq+1, int64(0), int64(1)
+	valid := seq > 0 && len(q) == 3
+	if seq == 0 {
+		var e1, e2, e3 error
+		before, e1 = optionalPositiveInt64(q.Get("beforeSequence"))
+		after, e2 = optionalPositiveInt64(q.Get("afterSequence"))
+		limit, e3 = optionalPositiveInt64(q.Get("pageLimit"))
+		valid = e1 == nil && e2 == nil && e3 == nil && limit >= 1 && limit <= 500 && (review == "" || after == 0)
+		extra := 0
+		if before != 0 {
+			extra++
+		}
+		if after != 0 {
+			extra++
+		}
+		valid = valid && len(q) == 4+extra
+	}
+	for _, values := range q {
+		if len(values) != 1 {
+			valid = false
+		}
+	}
+	if !valid || err != nil || parseErr != nil || offset < 0 || len(q.Get("token")) != 64 {
 		envelope.WriteAPIError(w, r, 400, "validation", "CHAT_SECTION_INVALID", "Invalid section cursor.", nil)
 		return
 	}
 	var snapshot chatsvc.Snapshot
-	review := chi.URLParam(r, "reviewId")
 	if review != "" {
 		svc, ok := c.reviewService(w, r)
 		if !ok {
 			return
 		}
-		snapshot, err = svc.SnapshotPageForReview(r.Context(), review, seq+1, 1)
+		snapshot, err = svc.SnapshotPageForReview(r.Context(), review, before, limit)
 	} else if svc, ok := c.Svc.(pagedConversationService); ok {
-		snapshot, err = svc.SnapshotPage(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), seq+1, 0, 1)
+		snapshot, err = svc.SnapshotPage(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), before, after, limit)
 	} else {
 		envelope.WriteAPIError(w, r, 501, "unsupported", "CHAT_SECTION_UNSUPPORTED", "Section reads unavailable.", nil)
 		return
@@ -270,38 +355,58 @@ func (c *ConversationsController) section(w http.ResponseWriter, r *http.Request
 	}
 	page := conversationPageResponse(snapshot, true)
 	page.ReviewID = review
-	// The cursor already pins the exact body. Keep the legacy section
-	// query valid in both upgrade directions, including older hosts that
-	// reject any additional parameters.
+	page.MobilePage = true
+	token := q.Get("token")
+	// Rebuild from this authorized snapshot. A metadata reader must never
+	// splice in the current body, another branch or a different review.
 	body := func() (*ConversationBodyRef, string) {
+		if seq == 0 {
+			page.ReviewBranchGuard = review != "" && c.ReviewPasses != nil
+			page.CompactionBranchGuard = review == ""
+			page.Messages, page.Activities = []ConversationMessageResponse{}, []ConversationActivityResponse{}
+			return page.stateSection(r.Context(), mobileRange{before, after, limit}, offset)
+		}
 		for _, m := range page.Messages {
 			if m.Sequence == seq {
-				text := page.projectMessage(&m)
-				return m.BodyRef, text
+				text, part := page.projectMessage(r.Context(), &m, offset)
+				return sectionPart(token, offset, m.MetadataRef, part, m.BodyRef, text)
 			}
 		}
 		for _, a := range page.Activities {
 			if a.Sequence == seq {
-				text := page.projectActivity(&a)
-				return a.BodyRef, text
+				text, part := page.projectActivity(r.Context(), &a, offset)
+				return sectionPart(token, offset, a.MetadataRef, part, a.BodyRef, text)
 			}
 		}
 		return nil, ""
 	}
-	ref, text := body()
-	if review == "" && (ref == nil || ref.Token != q.Get("token")) {
+	ref, part := body()
+	if seq > 0 && review == "" && (ref == nil || ref.Token != token) {
 		c.promptFiles(r.Context(), snapshot, &page, "")
-		ref, text = body()
+		ref, part = body()
 	}
-	if ref == nil || ref.Token != q.Get("token") || offset >= len(text) || !utf8.RuneStart(text[offset]) {
+	if ref == nil || ref.Token != token || len(part) == 0 {
 		envelope.WriteAPIError(w, r, 409, "conflict", "CHAT_SECTION_CHANGED", "Refresh the conversation and open this entry again.", nil)
 		return
 	}
-	part := prefix(text[offset:], sectionBytes)
+	envelope.WriteJSON(w, 200, ConversationSectionResponse{ref.Token, offset, part, offset + len(part)})
+}
+
+func sectionPart(token string, offset int, metadata *ConversationBodyRef, part string, ref *ConversationBodyRef, text string) (*ConversationBodyRef, string) {
+	if metadata != nil && token == metadata.Token {
+		return metadata, part
+	}
+	if ref != nil && ref.Format == "details" {
+		return ref, text
+	}
+	if ref == nil || offset >= len(text) || !utf8.RuneStart(text[offset]) {
+		return nil, ""
+	}
+	part = prefix(text[offset:], sectionBytes)
 	if len(part) < len(text)-offset {
 		if split := strings.LastIndex(part, "\n\n"); split > sectionBytes/2 {
 			part = part[:split+2]
 		}
 	}
-	envelope.WriteJSON(w, 200, ConversationSectionResponse{ref.Token, offset, part, offset + len(part)})
+	return ref, part
 }

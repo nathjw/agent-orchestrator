@@ -60,6 +60,7 @@ export async function chatFacts(api: PairedClient, signal: AbortSignal, members:
 	const chats = await Promise.all(members.filter((r, i) => r.mode === "chat" && (!i || !r.isTerminated && !r.taskAgentArchived))
 		.map(r => readPage(api, r.id, signal)));
 	for (const chat of chats) {
+		if (chat.liveStateIncomplete || chat.turnsDeferred) return { block: "Check the full conversation state on Desktop." };
 		if (chat.activities.some(a => ["user_input", "approval"].includes(a.activityKind) && a.status === "pending"))
 			return { block: "Resolve the pending question or approval in Chat or Team." };
 		if (stopping) continue;
