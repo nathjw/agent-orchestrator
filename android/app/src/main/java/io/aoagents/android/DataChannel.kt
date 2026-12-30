@@ -72,6 +72,15 @@ internal class DataChannel(
     fun receive(origin: String, main: Boolean, raw: String, reply: (String) -> Unit) {
         if (origin != ORIGIN || !main || raw.length > 262144) return
         val msg = try { json.fromJson(raw) as? Map<*, *> } catch (_: Exception) { null } ?: return
+        // Local disposal only. The trusted frame can outlive the host
+        // connection, and the reader ID addresses just its parked page.
+        if (msg["op"] == "releaseHtml") {
+            if (msg["v"] != 1.0 || msg.keys != setOf("v", "op", "args")) return
+            val args = msg["args"] as? Map<*, *> ?: return
+            val reader = args["reader"] as? String ?: return
+            if (args.size == 1 && Regex("[a-f0-9-]{36}").matches(reader)) viewer?.release(reader)
+            return
+        }
         val id = (msg["id"] as? String)?.takeIf { Regex("[1-9][0-9]{0,15}").matches(it) } ?: return
         val host = bound ?: return
         if (msg["v"] != 1.0 || msg["handle"] != host.handle || msg["generation"] != generation) return
@@ -80,12 +89,6 @@ internal class DataChannel(
         if (msg.keys != envelope.keys + setOf("op", "args")) return reject()
         val name = msg["op"] as? String ?: return reject()
         val args = msg["args"] as? Map<*, *> ?: return reject()
-        if (name == "releaseHtml") {
-            val reader = args["reader"] as? String ?: return reject()
-            if (args.size != 1) return reject()
-            viewer?.release(reader)
-            return
-        }
         if (name == "ack") {
             val receipt = receipts[id] ?: return
             if (args.size == 1 && args["index"] == receipt.index.toDouble()) receipts.remove(id)?.ack?.countDown()

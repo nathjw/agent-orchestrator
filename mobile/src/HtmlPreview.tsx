@@ -67,12 +67,13 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 	// Only this mounted reader can request its parked WebView. The ID is
 	// ephemeral. The exact verified pin survives Activity replacement.
 	const reader = useRef<string | undefined>(undefined);
-	// The foreground connection can change while the same reader is parked.
-	// Release on version switch or final unmount, never on a request cleanup.
-	const connection = useRef(api);
-	connection.current = api;
+	// Dismissal can happen offline, after the foreground client has
+	// retired. Only the local shell owns the parked reader.
 	function release() {
-		if (reader.current) connection.current?.releaseHtml(reader.current);
+		if (!reader.current) return;
+		try {
+			window.aoData?.postMessage(JSON.stringify({ v: 1, op: "releaseHtml", args: { reader: reader.current } }));
+		} catch { /* detached */ }
 		reader.current = undefined;
 	}
 	useLayoutEffect(() => release, []);

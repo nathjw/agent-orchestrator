@@ -23,6 +23,30 @@ class HtmlArtifactTest {
         "version" to 2.0, "fingerprint" to "a".repeat(64), "light" to false)
     private fun operation(fields: Map<String, Any>) = Operation.from(url, "openHtmlArtifact", fields)
 
+    @Test fun onlyTrustedFrameCanReleaseAnOfflineReader() {
+        val released = mutableListOf<String>()
+        val viewer = object : HtmlViewer {
+            override fun release(reader: String) { released.add(reader) }
+            override fun show(document: HtmlDocument, done: (String?) -> Unit) = error("unexpected open")
+            override fun close() {}
+        }
+        DataChannel({ error("unexpected request") }, { error("unexpected revocation") }, viewer = viewer).use { channel ->
+            val reader = java.util.UUID.randomUUID().toString()
+            val message = mapOf("v" to 1, "op" to "releaseHtml", "args" to mapOf("reader" to reader))
+            fun send(origin: String = ORIGIN, main: Boolean = true, raw: String = json.toJson(message)) {
+                channel.receive(origin, main, raw) { error("unexpected reply") }
+            }
+            send(origin = "https://report.invalid")
+            send(main = false)
+            send(raw = json.toJson(message + ("id" to "1")))
+            send(raw = json.toJson(message + ("args" to mapOf("reader" to "bad"))))
+            send(raw = json.toJson(message + ("op" to "openHtmlArtifact")))
+            assertTrue(released.isEmpty())
+            send()
+            assertEquals(listOf(reader), released)
+        }
+    }
+
     @Test fun acceptsOnlyExactPinnedReports() {
         val op = operation(args)
         assertEquals("/api/v1/sessions/r-1/preview/files/guide%20%231.html", op.url.encodedPath)

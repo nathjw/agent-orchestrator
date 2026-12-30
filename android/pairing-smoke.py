@@ -131,7 +131,7 @@ report = b""
 report_versions = {}
 report_hashes = {}
 report_reads = []
-delay_version = False
+report_phase = None
 artifacts = {}
 artifact_reads = []
 leak = threading.Event()
@@ -323,7 +323,13 @@ class Listener(BaseHTTPRequestHandler):
             for version, data in report_versions.items():
                 if self.path != f"/api/v1/sessions/lab-1/preview/files/Crossings.html?source=artifact&raw=true&artifactVersion={version}":
                     continue
-                if version == 1 and delay_version:
+                if report_phase == "HtmlViewerTest#restoredChooserOwnership" and version == 1:
+                    # Keep the original transfer in flight across the replacement shell's first request.
+                    threading.Event().wait(20)
+                if report_phase == "HtmlViewerTest#dismissOfflineReport":
+                    # Fail the next health probe when DocumentsUI returns.
+                    online.clear()
+                if version == 1 and report_phase == "HtmlViewerTest#cancelVersionSwitch":
                     # Hold verification until Cancel closes the request.
                     self.connection.settimeout(10)
                     self.connection.recv(1)
@@ -422,6 +428,8 @@ class Listener(BaseHTTPRequestHandler):
             return self.reply(404)
         health_checks += 1
         check_health.wait(15)
+        if report_phase == "HtmlViewerTest#dismissOfflineReport" and not online.is_set():
+            return self.reply(503)
         if not online.is_set():
             # Keep adaptive setup independent of automatic network retries.
             return self.reply(403 if adaptive else 503)
@@ -793,7 +801,7 @@ def check_media():
 
 
 def check_adaptive(port):
-    global report, report_versions, report_hashes, delay_version
+    global report, report_versions, report_hashes, report_phase
     # Keep pairing codes and server credentials out of instrumentation.
     adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
     if downloads:
@@ -810,10 +818,13 @@ def check_adaptive(port):
                   "HtmlViewerTest#attachedReply")
     if html_only:
         phases = ("HtmlViewerTest#reportAppearance", "HtmlViewerTest#restoreDelayedReport",
-                  "HtmlViewerTest#cancelVersionSwitch", "HtmlViewerTest#splitEscape", "HtmlViewerTest#recreateDuringSave")
+                  "HtmlViewerTest#cancelVersionSwitch", "HtmlViewerTest#splitEscape", "HtmlViewerTest#dismissOfflineReport",
+                  "HtmlViewerTest#recreateDuringSave", "HtmlViewerTest#restoredChooserOwnership")
         artifacts["Survey.zip"] = b"PK"
     for phase in phases:
-        delay_version = phase == "HtmlViewerTest#cancelVersionSwitch"
+        report_phase = phase
+        save_name = {"HtmlViewerTest#recreateDuringSave": "Recreated.html",
+                     "HtmlViewerTest#restoredChooserOwnership": "Row.html"}.get(phase)
         if phase == "HtmlViewerTest#reportDownloads":
             report = interactive_report(port).ljust(16 * 1024 * 1024 + 1)
             report_versions = {2: report, 1: interactive_report(port).replace(b"North bridge open", b"Earlier survey")}
@@ -838,7 +849,7 @@ def check_adaptive(port):
             report = interactive_report(port)
             saved_report = report.replace(b"North bridge open", b"Bridge checks underway").replace(
                 b"'Crossings ' + samples.length + ' count '", b"'Saved count '")
-            if phase == "HtmlViewerTest#recreateDuringSave":
+            if save_name:
                 saved_report = saved_report.ljust(4 * 1024 * 1024)
             if phase == "HtmlViewerTest#restoreDelayedReport":
                 # The loading page scrolls a little, but not to the saved
@@ -873,11 +884,11 @@ def check_adaptive(port):
             if not image.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise RuntimeError("Missing synthetic report capture")
             (Path(os.environ["AO_CAPTURE"]) / "report.png").write_bytes(image)
-        if phase == "HtmlViewerTest#recreateDuringSave":
-            saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/Recreated.html"], timeout=30)
+        if save_name:
+            saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + save_name], timeout=30)
             if saved != report_versions[1]:
                 raise RuntimeError("Recreated save changed HTML bytes")
-            print("Verified recreated v1", len(saved), "bytes", hashlib.sha256(saved).hexdigest())
+            print("Verified", save_name, "v1", len(saved), "bytes", hashlib.sha256(saved).hexdigest())
         print(phase, "passed")
     if html_only:
         if registrations != 1 or leak.is_set() or artifact_reads:

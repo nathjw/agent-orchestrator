@@ -40,7 +40,10 @@ internal class DocumentSave(private val context: Context, private val selected: 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val resolver = context.contentResolver
-    private class Job(val host: Host, val work: Work, val source: DownloadSource, val send: (String, String, Int) -> Unit) {
+    // Request IDs belong to one shell. A native or reattached save has
+    // no bridge owner, even when a new shell reuses the same number.
+    private class Job(val host: Host, val work: Work, val source: DownloadSource,
+        val bridgeId: String? = null, val send: (String, String, Int) -> Unit) {
         val signal = CancellationSignal()
         @Volatile var descriptor: ParcelFileDescriptor? = null
         var destination = false
@@ -81,23 +84,23 @@ internal class DocumentSave(private val context: Context, private val selected: 
                 "name" to name, "progress" to progress)))
         }
         if (msg["op"] == "cancel") {
-            if (pending?.work?.id == id && pending?.host?.handle == handle) cancel()
+            if (pending?.bridgeId == id && pending?.host?.handle == handle) cancel()
             return
         }
         if (pending != null) {
-            if (pending?.work?.id != id || pending?.host?.handle != handle) reply("BUSY")
+            if (pending?.bridgeId != id || pending?.host?.handle != handle) reply("BUSY")
             return
         }
         val host = selected()
         if (host == null || host.handle != handle || host.status != Status.ONLINE || host.token.isEmpty() ||
             generation.isEmpty() || msg["generation"] != generation) return reply("OFFLINE")
-        val work = Work(id)
+        val work = Work()
         val source = try {
             require(msg.keys == setOf("v", "id", "handle", "generation", "op", "source") &&
                 msg["op"] == "save" && !raw.contains(host.token))
             ArtifactDownload(host, work, msg["source"] as Map<*, *>)
         } catch (_: Exception) { return reply("STALE") }
-        start(Job(host, work, source, ::reply))
+        start(Job(host, work, source, id, ::reply))
     }
 
     fun report(document: HtmlDocument, reply: (String, String) -> Unit) {
@@ -105,7 +108,7 @@ internal class DocumentSave(private val context: Context, private val selected: 
         val host = document.host
         val current = selected()
         if (!host.matchesPairing(current) || current?.status != Status.ONLINE) return reply("OFFLINE", "")
-        val work = Work("report")
+        val work = Work()
         val source = ArtifactDownload(host, work, document.artifact)
         start(Job(host, work, source) { status, name, _ -> if (status != "SAVING") reply(status, name) })
     }

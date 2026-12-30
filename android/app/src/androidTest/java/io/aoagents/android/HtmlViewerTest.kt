@@ -459,22 +459,76 @@ class HtmlViewerTest {
         }
     }
 
-    @Test fun recreateDuringSave() {
+    @Test fun dismissOfflineReport() {
+        val activity = survey()
+        text("Saved survey").click()
+        text("Isolated chart ready")
+        val original = requireNotNull(visibleBrowser(activity.window.decorView))
+        icon("Download Crossings.html · v2").click()
+        check(device.wait(Until.hasObject(By.clazz("android.widget.EditText").text("Crossings.html")), 15000))
+        device.pressBack()
+        text("Reconnect to the original host")
+        test.runOnMainSync { check(original.parent != null && !original.isShown) }
+        device.pressBack()
+        check(device.wait(Until.gone(By.textContains("Reconnect to the original host")), 5000))
+        test.runOnMainSync { check(original.parent == null) }
+    }
+
+    @Test fun recreateDuringSave() = recreateSave("Recreated.html", fromRow = false)
+
+    @Test fun restoredChooserOwnership() = recreateSave("Row.html", fromRow = true)
+
+    private fun recreateSave(name: String, fromRow: Boolean) {
         val activity = survey()
         text("Saved survey").click()
         icon("Version history · Current · v2").click()
-        text("Version 1 · Saved").click()
-        text("Bridge checks underway")
-        icon("Download Crossings.html · v1").click()
+        if (fromRow) text("Download Crossings.html · v1").click()
+        else {
+            text("Version 1 · Saved").click()
+            text("Bridge checks underway")
+            icon("Download Crossings.html · v1").click()
+        }
         val picker = By.clazz("android.widget.EditText").text("Crossings (v1).html")
         check(device.wait(Until.hasObject(picker), 15000))
+        val monitor = test.addMonitor(MainActivity::class.java.name, null, false)
         test.runOnMainSync { activity.recreate() }
         check(device.wait(Condition<UiDevice, Boolean> { activity.isDestroyed }, 10000))
-        checkNotNull(device.findObject(picker)).text = "Recreated.html"
+        checkNotNull(device.findObject(picker)).text = name
         checkNotNull(device.findObject(By.text(java.util.regex.Pattern.compile("(?i)save")))).click()
+        val replacement = checkNotNull(test.waitForMonitorWithTimeout(monitor, 10000))
+        // The replacement can be created behind DocumentsUI before resume.
+        check(device.wait(Condition<UiDevice, Boolean> { replacement.hasWindowFocus() }, 10000))
+        enterWorkspace(replacement)
+        if (fromRow) {
+            icon("Version history · Current · v2").click()
+            text("Download Crossings.html · v2")
+            val shell = requireNotNull(visibleBrowser(replacement.window.decorView))
+            // The new shell numbers its first download 1 again. Observe its
+            // native reply and replay a late Cancel while v1 is transferring.
+            test.runOnMainSync {
+                shell.evaluateJavascript("""
+                    document.querySelector('[aria-label="Download Crossings.html · v2"]').click();
+                    const respond = aoDownloads.onmessage;
+                    aoDownloads.onmessage = event => {
+                        const {id, handle, status} = JSON.parse(event.data);
+                        window.busy = id === '1' && status === 'BUSY';
+                        aoDownloads.postMessage(JSON.stringify({v:1, id, handle, op:'cancel'}));
+                        respond(event);
+                    };
+                """.trimIndent(), null)
+            }
+            val result = LinkedBlockingQueue<String>()
+            check(device.wait(Condition<UiDevice, Boolean> {
+                test.runOnMainSync { shell.evaluateJavascript("window.busy") { result.offer(it) } }
+                result.poll(2, TimeUnit.SECONDS) == "true"
+            }, 5000))
+            device.pressBack()
+        }
+        icon("Back").click()
+        text("Saved survey")
         check(device.wait(Condition<UiDevice, Boolean> {
-            device.executeShellCommand("stat -c %s /sdcard/Download/Recreated.html").trim() == "4194304"
-        }, 15000))
+            device.executeShellCommand("stat -c %s /sdcard/Download/$name").trim() == "4194304"
+        }, 30000))
     }
 
     @Test fun reportAppearance() = with(Display()) {

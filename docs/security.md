@@ -259,7 +259,8 @@ page scripts. Providers without multiple profiles or document-start scripts
 cannot open a report. The native header stays outside page control.
 The version and Save pickers can temporarily hide and pause one page.
 Resuming it requires the mounted reader ID, original pairing, matching pin and
-fresh owner and version checks. The 15-minute expiry continues while hidden.
+fresh owner and version checks. The trusted main frame can discard its matching
+parked reader locally even while offline. The 15-minute expiry continues while hidden.
 Back, cancellation, ordinary backgrounding and renderer failure dispose of
 the displayed page. Resizing preserves it. A replacement Activity can restore
 scroll only after verifying the same report version.
