@@ -370,6 +370,9 @@ it("marks only Project orchestrator current after resolving it from Queue", asyn
 	await respond("listSessions", { sessions: [lead] });
 	await respond("getSession", { session: lead });
 	expect(button(/^Choose view · Project orchestrator · Chat/)).toBeVisible();
+	header("More");
+	expect(screen.queryByRole("button", { name: /Rename/ })).toBeNull();
+	back();
 	header("Menu");
 	const drawer = within(screen.getByRole("dialog", { name: "Menu" }));
 	expect(drawer.getAllByRole("button", { current: "page" })).toHaveLength(1);
@@ -683,6 +686,9 @@ it("resolves an agent and a source message from another screen, and refuses a di
 	await respond("getSessionConversation", { sessionId: "child", mode: "chat", conversationId: "child-chat", controller: "ready",
 		turns: [], activities: [], messages: [{ kind: "message", id: "msg-5", text: "Findings", role: "assistant" }] });
 	expect(screen.getByRole("heading", { name: "Researcher" })).toBeVisible();
+	header("More");
+	expect(screen.queryByRole("button", { name: /Rename/ })).toBeNull();
+	back();
 	expect(screen.getByText("Findings").closest("article")).toHaveAttribute("data-anchor", "msg-5");
 	back();
 	fireEvent.click(button("item"));
@@ -1630,6 +1636,153 @@ async function openChat() {
 	await respond("listTaskAgents", { agents: [] });
 	return api;
 }
+
+const renameField = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+function typeName(value: string) {
+	fireEvent.change(renameField(), { target: { value } });
+}
+
+it("validates rename by trimmed code points, selects the title and cancels without writing", async () => {
+	const { calls } = await openChat();
+	header("More");
+	expect(screen.queryByRole("button", { name: "Task settings" })).toBeNull();
+	fireEvent.click(button("Rename task"));
+	expect(renameField()).toHaveFocus();
+	expect(renameField().selectionEnd).toBe("Site plan".length);
+	for (const value of ["Site plan", "   ", " Site plan  ", "🌊".repeat(101)]) {
+		typeName(value);
+		expect(button("Save")).toBeDisabled();
+		fireEvent.keyDown(renameField(), { key: "Enter" });
+	}
+	expect(screen.getByText("101 / 100")).toBeVisible();
+	expect(screen.getByText(/Shorten the name/)).toBeVisible();
+	expect(renameField().value).toBe("🌊".repeat(101));
+	typeName("  " + "🌊".repeat(100) + " ");
+	expect(button("Save")).toBeEnabled();
+	expect(screen.getByText("100 / 100")).toBeVisible();
+	fireEvent.click(button("Cancel"));
+	more("Rename task");
+	expect(renameField()).toHaveValue("Site plan");
+	typeName("Another name");
+	back();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(calls.filter(c => c.op === "renameSession")).toHaveLength(0);
+});
+
+it("refreshes both titles by instance when rename creates a duplicate", async () => {
+	const { client, respond, calls } = await openChat();
+	vi.useFakeTimers();
+	more("Rename task");
+	typeName("Second plan");
+	fireEvent.click(button("Save"));
+	await respond("getSession", { session: task });
+	await respond("renameSession", { ok: true, sessionId: task.id, displayName: "Second plan" });
+	const renamed = { ...task, displayName: "Second plan" };
+	await respond("getSession", { session: renamed });
+	await respond("listTaskAgents", { agents: [] });
+	expect(button(/Choose view · Second plan/)).toBeVisible();
+	await act(async () => vi.advanceTimersByTimeAsync(600));
+	await respond("listSessions", { sessions: [renamed, second] });
+	back();
+	expect(button(/Second plan.*same-1/)).toBeVisible();
+	fireEvent.click(button(/Second plan.*same-2/));
+	expect(calls.filter(c => c.op === "getSession").at(-1)?.args).toEqual({ sessionId: second.id });
+	client.close();
+});
+
+it.each(["task", "chat"])("renames a completed %s from a message deep link without resuming it", async kind => {
+	const { host, port, client, respond, calls } = paired();
+	client.reconciled(0);
+	const lead = { ...(kind === "task" ? task : chat), taskLifecycle: "completed" as const, displayName: undefined };
+	const project = lead.projectId ?? "";
+	const link = taskRoute(lead, { messageId: "pin" });
+	render(<Workspace handle={host.handle} port={port}>
+		<Shell host={host} project={{ id: project, label: project || "General Chat" }} screens={{ Inbox: {
+			list: nav => <button onClick={() => nav.open(link)}>Open link</button>,
+			detail: (target, nav) => <Destination project={project} target={target} nav={nav} host={host} client={client} manage={vi.fn()} />,
+		} }} />
+	</Workspace>);
+	fireEvent.click(button("Open link"));
+	await respond("getSession", { session: lead });
+	await respond("listTaskAgents", { agents: [] });
+	await respond("getSessionConversation", { sessionId: lead.id, mode: "chat", conversationId: "one", controller: "ready",
+		turns: [], activities: [], messages: [{ kind: "message", id: "pin", role: "assistant", text: "Still here" }] });
+	more("Rename " + kind);
+	expect(renameField()).toHaveValue("");
+	typeName("  New title  ");
+	const save = button("Save");
+	fireEvent.keyDown(renameField(), { key: "Enter" });
+	expect(save).toBeDisabled();
+	fireEvent.click(save);
+	await respond("getSession", { session: lead });
+	expect(calls.filter(c => c.op === "renameSession").map(c => c.args)).toEqual([
+		{ sessionId: lead.id, body: { displayName: "New title" } },
+	]);
+	await respond("renameSession", { ok: true, sessionId: lead.id, displayName: "New title" });
+	await respond("getSession", { session: { ...lead, displayName: "New title" } });
+	await respond("listTaskAgents", { agents: [] });
+	expect(button(/Choose view · New title.*Read-only/)).toBeVisible();
+	expect(screen.getByText("Still here")).toBeVisible();
+	expect(screen.queryByLabelText(/^Message /)).toBeNull();
+	expect(calls.some(c => /resume|Command|spawn|sendSession/i.test(c.op))).toBe(false);
+});
+
+it.each(["host", "generation", "instance", "project", "child"])("blocks a stale rename after a change of %s", async change => {
+	const { client, respond, calls } = await openChat();
+	more("Rename task");
+	typeName("My edit");
+	fireEvent.click(button("Save"));
+	if (change === "host") act(() => client.close());
+	if (change === "generation") act(() => client.loseContinuity());
+	const session = change === "child" ? { ...task, taskParentId: "other" } :
+		change === "project" ? { ...task, projectId: "other" } : change === "instance" ? { ...task, createdAt: "later" } : task;
+	await respond("getSession", { session });
+	expect(renameField()).toHaveValue("My edit");
+	expect(calls.some(c => c.op === "renameSession")).toBe(false);
+});
+
+it("requires another Save for a competing rename and keeps the edit on an old host", async () => {
+	const { respond, calls } = await openChat();
+	more("Rename task");
+	typeName("Phone");
+	fireEvent.click(button("Save"));
+	const session = { ...task, displayName: "Desktop" };
+	await respond("getSession", { session });
+	expect(screen.getByText("Desktop")).toBeVisible();
+	expect(calls.some(c => c.op === "renameSession")).toBe(false);
+	await respond("getSession", { session });
+	await respond("listTaskAgents", { agents: [] });
+	fireEvent.click(button("Save"));
+	await respond("getSession", { session });
+	await respond("renameSession", {}, 405);
+	expect(renameField()).toHaveValue("Phone");
+	expect(button("Save")).toBeDisabled();
+	expect(screen.getByText(/Update AO on the host to rename/)).toBeVisible();
+});
+
+it.each(["committed", "lost", "wrong target"])("rechecks an uncertain rename (%s) without replaying it", async scenario => {
+	const { respond, calls } = await openChat();
+	more("Rename task");
+	typeName("Phone");
+	fireEvent.click(button("Save"));
+	await respond("getSession", { session: task });
+	if (scenario === "wrong target") await respond("renameSession", { sessionId: "other", displayName: "Phone", ok: true });
+	else await respond("renameSession", {}, 504);
+	expect(calls.at(-1)?.op).toBe("getSession");
+	if (scenario === "committed") {
+		await respond("getSession", { session: { ...task, displayName: "Phone" } });
+		expect(screen.queryByRole("dialog")).toBeNull();
+	} else {
+		await respond("getSession", {}, 503);
+		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+		fireEvent.click(button("Check name"));
+		await respond("getSession", { session: task });
+		expect(button("Save")).toBeEnabled();
+		expect(renameField()).toHaveValue("Phone");
+		expect(screen.getByText(/Save unconfirmed/)).toBeVisible();
+	}
+	expect(calls.filter(c => c.op === "renameSession")).toHaveLength(1);
+});
 
 it.each(["completed", "on_hold", "archived"])("keeps unsent text and removable files when Chat becomes %s", async taskLifecycle => {
 	const { respond, calls, client } = await openChat();

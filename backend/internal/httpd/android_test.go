@@ -213,6 +213,10 @@ func (*androidProjects) Get(context.Context, domain.ProjectID) (project.GetResul
 	return project.GetResult{Project: &project.Project{Config: &domain.ProjectConfig{MemoryDirectory: "/lab/memories"}}}, nil
 }
 
+func (s *androidSessions) Rename(ctx context.Context, id domain.SessionID, name string) error {
+	return s.launch.Rename(ctx, id, name)
+}
+
 func (s *androidSessions) SetAutoReview(ctx context.Context, id domain.SessionID, enabled bool) (domain.Session, error) {
 	if _, err := s.store.SetSessionAutoReview(ctx, id, enabled, time.Now()); err != nil {
 		return domain.Session{}, err

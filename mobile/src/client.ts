@@ -140,6 +140,7 @@ interface TaskWrites {
 	setProjectPermissions: ProjectPolicyChange;
 	forgetProjectPermissions: ProjectPolicyChange;
 	switchToImplementation: Path<"switchToImplementation"> & Pick<Schema["ControllersSwitchToImplementationRequest"], "expectedRevision">;
+	renameSession: Path<"renameSession"> & { body: Schema["RenameSessionRequest"] };
 	setSessionAutoReview: Path<"setSessionAutoReview"> & Schema["ControllersSetSessionAutoReviewRequest"];
 	setTaskAutoMerge: Path<"setTaskAutoMerge"> & Schema["SetTaskAutoMergeRequest"];
 	decideWorkflowGate: Path<"decideWorkflowGate"> & GateInput;
@@ -267,7 +268,7 @@ export class HostError extends Error {
 			// Decoding can fail after a write committed. Only an explicit
 			// missing route should disable further guarded edits.
 			this.failure === "INCOMPATIBLE" &&
-			!["compactSessionConversation", "listChatPermissionModes", "updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation",
+			!["compactSessionConversation", "listChatPermissionModes", "renameSession", "updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation",
 					"stopAgents", "spawnOrchestrator", "resumeMember", "resumeOrchestrator", "resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(this.operation);
 	}
 }

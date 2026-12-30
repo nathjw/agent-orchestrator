@@ -1118,3 +1118,21 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 	.sheet.small:has(.daemon-update) .bar h2 { font-size: 1.1875rem; }
 	.sheet.small:has(.daemon-update) .actions button, .daemon-warning { font-size: .9375rem; }
 }
+
+.sheet.small:has(.rename-session) { align-items: end; padding: 0; }
+.sheet.small > .sheet-content:has(.rename-session) {
+	width: min(100%, 27rem); border-radius: 1.375rem 1.375rem 0 0;
+	background: var(--card); padding: 1rem 1.0625rem 1.0625rem; gap: 1rem; overflow: auto;
+}
+.sheet-content:has(.rename-session) > :is(.sheet-body, .bar, .actions) {
+	padding: 0; min-height: auto; flex: none; border: none; overflow: visible;
+}
+.sheet-content:has(.rename-session) h2 { display: flex; align-items: center; gap: .625rem; font-size: 1.0625rem; }
+.sheet-content:has(.rename-session) h2 svg { color: var(--blue); }
+.sheet-content:has(.rename-session) svg { width: 1.25rem; height: 1.25rem; }
+.sheet-content:has(.rename-session) .actions { gap: .625rem; }
+.sheet-content:has(.rename-session) .actions button { border-radius: 1.125rem; flex: 1 1 0; padding-inline: .375rem; gap: .5rem; font-weight: 500; }
+.sheet-content:has(.rename-session) .actions .ghost { color: inherit; flex: 0 0 5.5rem; }
+.rename-session { display: grid; grid-template-columns: 1fr auto; align-items: baseline; row-gap: .75rem; }
+.rename-session input { grid-column: 1 / -1; margin: 0; padding-inline: .75rem; font-size: 1rem; background: var(--background); }
+.rename-session input:focus { border-color: var(--blue); outline: none; }

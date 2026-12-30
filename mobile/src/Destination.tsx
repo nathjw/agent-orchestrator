@@ -3,7 +3,7 @@ import { AgentActions } from "./AgentActions";
 import { capitalise, Disclosure, ExecutionFacts, Fact, join } from "./WorkFacts";
 import logo from "../../frontend/assets/ao-logo.svg";
 import { Activity, Bot, ChevronRight, Clock, Copy, GitBranch, GitPullRequest, Hash, ListChecks,
-	MessageSquare, Moon, Settings2, Sun, Users, Workflow } from "lucide-react";
+	MessageSquare, Moon, Pencil, Settings2, Sun, Users, Workflow } from "lucide-react";
 import { useLocalClock } from "./ChatTime";
 import { SettingSwitch } from "./SettingSwitch";
 import { restriction } from "./conversation";
@@ -28,6 +28,7 @@ import { Team } from "./Team";
 import { hasTaskSettings, TaskSettings } from "./TaskSettings";
 import { returning } from "./finishReview";
 import type { Receipt } from "./lifecycle";
+import { RenameSession } from "./RenameSession";
 import { TaskControls } from "./TaskControls";
 import { Changes } from "./Changes";
 import { NewChat } from "./NewChat";
@@ -303,6 +304,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 	const relevant = reviewsApply(reviewLead);
 	const reviews = useReviews(relevant && (viewsOpen || reviewerRoute || target.tab === "Team") ? client : undefined, reviewLead);
 	const reviewer = target.reviewer && reviews.value?.members.get(target.reviewer);
+	const [renaming, rename] = useState(false);
 	const [settings, showSettings] = useState<{ owner: string; reply?: HTMLTextAreaElement }>();
 	const owner = JSON.stringify([host.handle, project, key]);
 	const [policyOwner, markOwner] = useState(false);
@@ -388,6 +390,8 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 		const go = keepSource ? nav.open : nav.replace;
 		go(taskRoute(lead, { tab }, row?.taskParentId && !leadView ? row : undefined));
 	}
+	const renameLabel = !reviewerRoute && !target.orchestrator && lead.kind === "worker" && row === lead &&
+		(project || row.mode === "chat") && (project ? "Rename task" : "Rename chat");
 	const configure = !reviewerRoute && hasTaskSettings({ lead, row }) ? () => showSettings({ owner, reply }) : undefined;
 	const details = fullView && target.tab === "Details";
 	const controls = !reviewerRoute && lead.kind === "worker" && !row.taskParentId && <TaskControls key={target.instance}
@@ -404,6 +408,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 					<Users />Return to lead<small>{title(lead)}</small></button>}
 			</Views>
 			<HeaderOptions more section="settings">
+				{renameLabel && <button className="ghost" onClick={() => rename(true)}><Pencil />{renameLabel}</button>}
 				{configure && <button className="ghost" onClick={configure}><Settings2 />Task settings</button>}
 				{!reviewerRoute && change.action}
 			</HeaderOptions>
@@ -417,6 +422,8 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 		</HeaderOptions>}
 		{/* Header commands stay available when a cover preview hides the task pane. */}
 		{sheetPortal(<>
+			{renameLabel && renaming && <RenameSession label={renameLabel} lead={lead} client={client}
+				verified={query.verified} refresh={query.refresh} close={() => rename(false)} />}
 			{change.sheet}
 			{configure && <TaskSettings key={owner} open={change.switched || settings?.owner === owner}
 				switched={change.switched ? change.receipt ? "Switched to Implementation" : "This task is now Implementation" : undefined}
