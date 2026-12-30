@@ -10,7 +10,7 @@ import { cadence, type Clock } from "./ChatTime";
 import { Sheet } from "./Surface";
 import { useCommitView, useView, type Scope } from "./Workspace";
 
-type Entry = { turn: Turn; message?: Message };
+type Entry = { turn: Pick<Turn, "id" | "queuedPrompt">; message?: Message };
 type Attempt = { source: string; active: string; provider: string; activity?: string };
 type Review = { client: PairedClient; target: string; body: Promotion };
 const changed = "The queue or running turn changed. Choose again.";
@@ -35,7 +35,16 @@ export function queuedReplies(chat: ThreadSnapshot) {
 		if (turn && m.role === "user" && (!turn.queuedPrompt || m.id === turn.queuedPrompt.messageId))
 			byTurn.set(turn.id, m);
 	}
-	const entries = turns.map(turn => ({ turn, message: byTurn.get(turn.id) }));
+	const entries: Entry[] = turns.filter(t => !chat.turnsDeferred || byTurn.has(t.id))
+		.map(turn => ({ turn, message: byTurn.get(turn.id) }));
+	// A deferred prefix cannot establish positions for the other prompts.
+	// Show their verified membership without inventing a steerable turn.
+	if (chat.turnsDeferred) {
+		for (const message of chat.messages) {
+			if (message.queued && message.role === "user" && message.turnId && !waiting.has(message.turnId))
+				entries.push({ turn: { id: message.turnId }, message });
+		}
+	}
 	const hidden = new Set(entries.flatMap(({ message }) => message && owned(message) ? [message.id] : []));
 	return { entries, hidden };
 }
@@ -124,7 +133,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 		const guidance = chat.activities.find(a => a.detail?.event === "steer" && a.detail.sourceTurnId === attempt.source);
 		const landed = guidance && guidance.turnId === attempt.active && destination?.providerTurnId === attempt.provider &&
 			(!attempt.activity || guidance.id === attempt.activity);
-		const gone = !entries.some(e => e.turn.id === attempt.source);
+		const gone = !chat.turnsDeferred && !entries.some(e => e.turn.id === attempt.source);
 		if (gone && (landed || attempt.activity && !guidance)) {
 			save(undefined);
 			report("");
@@ -210,7 +219,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 				attempt.activity ? "Guidance accepted. Refreshing…" : uncertain : "Queue details unverified. Refresh or update the host before steering.")}</p>}
 			{entries.slice(0, valid ? through : entries.length).map(({ turn, message }, i) =>
 				<section key={turn.id} className="queued-entry">
-					<strong>{i + 1}. {queuedAuthor(message)}</strong>
+					<strong>{!chat.turnsDeferred && (i + 1) + ". "}{queuedAuthor(message)}</strong>
 					<QueuedTime clock={clock} turn={turn} message={message} />
 					{message && matchesPrompt(turn, message) ? <Content gallery={gallery} uploads={uploads} message={message} /> : "Waiting for message details…"}
 					{!valid && !i && needsText && <small>Steering this attachment alone requires text. It stays queued.</small>}

@@ -358,6 +358,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 	}, [rows, chat.turns]);
 	const ended = chat.turns.at(-1);
 	const details = chat.metadataRef;
+	const historyDetails = chat.historyDetails?.filter(({ ref }) => validBodyRef(ref) && ref.format === "metadata");
 	const name = reviewer?.name || agent(row);
 	const closedLead = !reviewer && row.kind === "worker" && !row.taskParentId && (row.taskLifecycle === "completed" || row.taskLifecycle === "archived");
 	const canInterrupt = turn && !chat.turnsDeferred && !closed && (!reviewer || turn.providerTurnId && chat.capabilities?.includes("interrupt"));
@@ -465,6 +466,13 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 					<History />Conversation details
 				</button>
 			</HeaderOptions>}
+		{!!historyDetails?.length && <HeaderOptions more section="links">
+			{historyDetails.map(({ start, end, ref }) => {
+				const label = "Earlier conversation details · " + start + (end > start + 1 ? "–" + (end - 1) : "");
+				return <button key={ref.token} className="ghost" aria-haspopup="dialog"
+					onClick={() => read({ sequence: 0, ref, author: label })}><History />{label}</button>;
+			})}
+		</HeaderOptions>}
 		{(!reviewer || chat.reviewId === reviewer.reviewId) && <ChatContext usage={chat.usage} />}
 		{!closedLead && <ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{!closedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}

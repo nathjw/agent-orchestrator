@@ -18,7 +18,8 @@ class ConversationSizeTest {
             val metadata = args + mapOf("sequence" to 0.0, "pageLimit" to 12.0, "beforeSequence" to 20.0)
             assertEquals("20", op(metadata).url.queryParameter("beforeSequence"))
             assertEquals("12", op(metadata).url.queryParameter("pageLimit"))
-            for (bad in listOf("pageLimit" to 25.0, "beforeSequence" to 0.0, "sequence" to 1.0, "other" to 1.0)) {
+            assertEquals("1", op(metadata + ("sequence" to 1.0)).url.queryParameter("sequence"))
+            for (bad in listOf("pageLimit" to 25.0, "beforeSequence" to 0.0, "sequence" to 20.0, "other" to 1.0)) {
                 assertThrows(Exception::class.java) { op(metadata + bad) }
             }
             if (name == "Reviewer") assertThrows(Exception::class.java) { op(metadata + ("afterSequence" to 1.0)) }

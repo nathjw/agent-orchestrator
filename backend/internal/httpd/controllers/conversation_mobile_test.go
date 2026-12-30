@@ -15,7 +15,10 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
 
-func (f *fakeConversationService) SnapshotPage(_ context.Context, _ domain.SessionID, before, _, _ int64) (chatsvc.Snapshot, error) {
+func (f *fakeConversationService) SnapshotPage(_ context.Context, _ domain.SessionID, before, after, limit int64) (chatsvc.Snapshot, error) {
+	if f.page != nil {
+		return f.page(before, after, limit), nil
+	}
 	p := f.snapshot
 	for before > 0 && len(p.Messages) > 0 && p.Messages[len(p.Messages)-1].Sequence >= before {
 		p.Messages = p.Messages[:len(p.Messages)-1]
@@ -401,5 +404,120 @@ func TestMobileConversationStructuredHistory(t *testing.T) {
 	fake.snapshot.Messages[0].Revision++
 	if _, status, _ := doRequest(t, srv, "GET", path, ""); status != 409 {
 		t.Fatal("accepted stale metadata")
+	}
+}
+
+func TestMobileDeferredQueueMembership(t *testing.T) {
+	s := chatsvc.Snapshot{SessionID: "task", Mode: "chat", Controller: "busy", Conversation: domain.ConversationRecord{ID: "chat", LatestSequence: 1000}}
+	for i := int64(1); i <= 1000; i++ {
+		id := fmt.Sprint(i)
+		s.Turns = append(s.Turns, domain.ConversationTurn{ID: id, State: "queued", QueuedPrompt: &domain.QueuedPromptReference{MessageID: id, Sequence: i, Revision: 1}})
+	}
+	s.Messages = []domain.ConversationMessage{{ID: "1000", TurnID: "1000", Sequence: 1000, Revision: 1, Role: "user", Origin: "human", Text: "From phone", ClientMessageID: "local"}}
+	srv := conversationTestServer(t, &fakeConversationService{snapshot: s})
+	raw, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/task/conversation?mobilePage=true&limit=1", "")
+	var page controllers.ConversationSnapshotResponse
+	if status != 200 || len(raw) > 192<<10 || json.Unmarshal(raw, &page) != nil || !page.TurnsDeferred || len(page.Messages) != 1 || len(page.Turns) == 0 || page.Turns[len(page.Turns)-1].ID == "1000" {
+		t.Fatal("expected newest message outside the retained queue prefix")
+	}
+	if !page.Messages[0].Queued {
+		t.Fatal("newest prompt lost queue membership")
+	}
+}
+
+func TestMobileProjectedTurnArtifacts(t *testing.T) {
+	s := chatsvc.Snapshot{SessionID: "task", Mode: "chat", Controller: "ready", Conversation: domain.ConversationRecord{ID: "chat", LatestSequence: 1, ProviderTitle: strings.Repeat("t", 200<<10)},
+		Turns:    []domain.ConversationTurn{{ID: "done", State: "completed", Artifacts: &domain.ConversationTurnArtifacts{Files: []domain.ConversationTurnArtifact{{Path: "report.html", Status: "added"}}}}},
+		Messages: []domain.ConversationMessage{{ID: "m", TurnID: "done", Sequence: 1, Role: "assistant", Text: "Results"}}}
+	srv := conversationTestServer(t, &fakeConversationService{snapshot: s})
+	raw, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/task/conversation?mobilePage=true&limit=1", "")
+	var page controllers.ConversationSnapshotResponse
+	if status != 200 || len(raw) > 192<<10 || json.Unmarshal(raw, &page) != nil || page.MetadataRef == nil || len(page.Turns) != 1 || page.Turns[0].Artifacts == nil || len(page.Turns[0].Artifacts.Files) != 1 || page.Turns[0].Artifacts.Files[0].Path != "report.html" {
+		t.Fatal("large title removed a small report link")
+	}
+}
+
+func TestMobileReportCapMetadata(t *testing.T) {
+	// Model SQLite's shared 64-report projection. In isolation the second
+	// message has 40 reports. The original history page attaches only 24.
+	fake := &fakeConversationService{page: func(before, after, limit int64) chatsvc.Snapshot {
+		s := chatsvc.Snapshot{SessionID: "task", Mode: "chat", Controller: "ready", Conversation: domain.ConversationRecord{ID: "chat", LatestSequence: 3}}
+		left := 64
+		for seq := max(1, before-limit); seq < before; seq++ {
+			p := &domain.MessagePresentation{Metadata: &domain.MessageMetadata{}}
+			for n := 0; n < 40; n++ {
+				if left == 0 {
+					p.ReportsTruncated = true
+					break
+				}
+				p.Reports = append(p.Reports, domain.MessagePresentationReport{ID: fmt.Sprintf("%d-%d", seq, n), Text: strings.Repeat("x", 2048)})
+				left--
+			}
+			s.Messages = append(s.Messages, domain.ConversationMessage{ID: fmt.Sprint(seq), Sequence: seq, Role: "user", Origin: "automation", Text: "Reports", Presentation: p})
+		}
+		return s
+	}}
+	srv := conversationTestServer(t, fake)
+	const path = "/api/v1/sessions/task/conversation"
+	raw, status, _ := doRequest(t, srv, "GET", path+"?mobilePage=true&beforeSequence=3&limit=2", "")
+	var page controllers.ConversationSnapshotResponse
+	if status != 200 || json.Unmarshal(raw, &page) != nil || len(page.Messages) != 2 || page.Messages[1].MetadataRef == nil {
+		t.Fatal("missing report metadata")
+	}
+	ref := page.Messages[1].MetadataRef
+	if ref.PageLimit != 2 || ref.BeforeSequence != 3 {
+		t.Fatal("missing original report range")
+	}
+	query := "/section?sequence=2&token=" + ref.Token
+	if _, status, _ := doRequest(t, srv, "GET", path+query+"&offset=0", ""); status != 409 {
+		t.Fatal("accepted a mismatched single-row projection")
+	}
+	query += fmt.Sprintf("&pageLimit=%d&beforeSequence=%d", ref.PageLimit, ref.BeforeSequence)
+	var all strings.Builder
+	for all.Len() < ref.Bytes {
+		raw, status, _ = doRequest(t, srv, "GET", path+query+fmt.Sprintf("&offset=%d", all.Len()), "")
+		var part controllers.ConversationSectionResponse
+		if status != 200 || json.Unmarshal(raw, &part) != nil || part.Text == "" {
+			t.Fatalf("unchanged report metadata returned %d", status)
+		}
+		all.WriteString(part.Text)
+	}
+	var m controllers.ConversationMessageResponse
+	if json.Unmarshal([]byte(all.String()), &m) != nil || m.Presentation == nil || len(m.Presentation.Reports) != 24 || !m.Presentation.ReportsTruncated {
+		t.Fatal("wrong report projection")
+	}
+}
+
+func TestMobileEarlierTurnMetadata(t *testing.T) {
+	fake := &fakeConversationService{page: func(before, after, limit int64) chatsvc.Snapshot {
+		s := chatsvc.Snapshot{SessionID: "task", Mode: "chat", Controller: "ready", Conversation: domain.ConversationRecord{ID: "chat", LatestSequence: 2}}
+		if before == 2 {
+			s.Turns = []domain.ConversationTurn{{ID: "done", State: "completed", Plan: &domain.ConversationPlan{Explanation: "Original plan" + strings.Repeat("x", 200<<10)}}}
+			s.Messages = []domain.ConversationMessage{{ID: "old", Sequence: 1, Role: "assistant", TurnID: "done", Text: "Results"}}
+		} else {
+			s.Messages = []domain.ConversationMessage{{ID: "new", Sequence: 2, Role: "assistant", Text: "Latest"}}
+		}
+		return s
+	}}
+	srv := conversationTestServer(t, fake)
+	const path = "/api/v1/sessions/task/conversation"
+	read := func(query string) controllers.ConversationSnapshotResponse {
+		t.Helper()
+		raw, status, _ := doRequest(t, srv, "GET", path+"?mobilePage=true&limit=1"+query, "")
+		var page controllers.ConversationSnapshotResponse
+		if status != 200 || json.Unmarshal(raw, &page) != nil || len(raw) > 192<<10 {
+			t.Fatal("invalid page")
+		}
+		return page
+	}
+	head := read("")
+	older := read("&beforeSequence=2")
+	ref := older.MetadataRef
+	if head.MetadataRef != nil || ref == nil || ref.PageLimit != 1 || ref.BeforeSequence != 2 {
+		t.Fatal("missing earlier range")
+	}
+	raw, status, _ := doRequest(t, srv, "GET", path+"/section?sequence=0&offset=0&beforeSequence=2&pageLimit=1&token="+ref.Token, "")
+	if status != 200 || !strings.Contains(string(raw), "Original plan") {
+		t.Fatal("earlier plan inaccessible")
 	}
 }

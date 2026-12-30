@@ -7791,6 +7791,7 @@ export interface components {
             origin: "human" | "automation" | "daemon" | "provider";
             presentation?: components["schemas"]["MessagePresentation"];
             promptFiles?: components["schemas"]["ControllersPromptFileResponse"][];
+            queued?: boolean;
             /** Format: int64 */
             revision: number;
             /** @enum {string} */
@@ -23611,7 +23612,7 @@ export interface operations {
             query: {
                 /** @description Sequence carrying this reference, or zero for snapshot metadata. */
                 sequence: number;
-                /** @description Original limit, required only for snapshot metadata. */
+                /** @description Original limit when supplied by the metadata reference. */
                 pageLimit?: null | number;
                 beforeSequence?: null | number;
                 afterSequence?: null | number;
@@ -26694,7 +26695,7 @@ export interface operations {
             query: {
                 /** @description Sequence carrying this reference, or zero for snapshot metadata. */
                 sequence: number;
-                /** @description Original limit, required only for snapshot metadata. */
+                /** @description Original limit when supplied by the metadata reference. */
                 pageLimit?: null | number;
                 beforeSequence?: null | number;
                 afterSequence?: null | number;

@@ -3725,6 +3725,8 @@ type ConversationDiffFileResponse struct {
 
 // ConversationMessageResponse is one readable block of text.
 type ConversationMessageResponse struct {
+	// Queued preserves prompt membership when the live queue is only a prefix.
+	Queued bool `json:"queued,omitempty"`
 	// MetadataRef reads the complete display metadata separately from the timeline body.
 	MetadataRef *ConversationBodyRef `json:"metadataRef,omitempty"`
 	// HasStoredText distinguishes a hidden staged-file footer from a native image-only prompt for queued steering.

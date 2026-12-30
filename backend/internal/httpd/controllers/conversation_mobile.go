@@ -27,7 +27,7 @@ const mobileRowBytes = 32 << 10
 const sectionBytes = 16 << 10
 
 type ConversationBodyRef struct {
-	// Only snapshot metadata pins a page range. Row references use their own sequence.
+	// Snapshot metadata and page-budgeted report presentations pin the original range.
 	PageLimit      int64  `json:"pageLimit,omitempty"`
 	BeforeSequence int64  `json:"beforeSequence,omitempty"`
 	AfterSequence  int64  `json:"afterSequence,omitempty"`
@@ -123,7 +123,7 @@ func compactPromptContent(content []ConversationContentSummaryResponse, files []
 	return slots, files
 }
 
-func (p *ConversationSnapshotResponse) projectMessage(ctx context.Context, m *ConversationMessageResponse, offset int) (string, string) {
+func (p *ConversationSnapshotResponse) projectMessage(ctx context.Context, m *ConversationMessageResponse, cursor mobileRange, offset int) (string, string) {
 	original := *m
 	text := m.Text
 	if len(text) > mobileRowBytes || wireSize(text) > mobileRowBytes {
@@ -157,7 +157,12 @@ func (p *ConversationSnapshotResponse) projectMessage(ctx context.Context, m *Co
 	}
 	original.BodyRef = m.BodyRef
 	var part string
-	m.MetadataRef, part = p.metadata(ctx, original, offset)
+	// Presentations share a page-wide report cap. A single-row replay
+	// could attach different reports even at the same message revision.
+	if original.Presentation == nil {
+		cursor = mobileRange{}
+	}
+	m.MetadataRef, part = p.metadata(ctx, original, cursor, offset)
 	m.ID = boundedIdentity(m.ID)
 	m.TurnID = boundedIdentity(m.TurnID)
 	if wireSize(m.ClientMessageID) > 2048 {
@@ -172,11 +177,14 @@ func (p *ConversationSnapshotResponse) projectMessage(ctx context.Context, m *Co
 	return text, part
 }
 
-func (p *ConversationSnapshotResponse) projectActivity(ctx context.Context, a *ConversationActivityResponse, offset int) (string, string) {
+func (p *ConversationSnapshotResponse) projectActivity(ctx context.Context, a *ConversationActivityResponse, cursor mobileRange, offset int) (string, string) {
 	original := *a
 	metadata := func() string {
 		var part string
-		a.MetadataRef, part = p.metadata(ctx, original, offset)
+		if original.Presentation == nil {
+			cursor = mobileRange{}
+		}
+		a.MetadataRef, part = p.metadata(ctx, original, cursor, offset)
 		a.ID = boundedIdentity(a.ID)
 		a.TurnID = boundedIdentity(a.TurnID)
 		if wireSize(a.ProviderItemID) > 2048 {
@@ -251,6 +259,29 @@ func (p *ConversationSnapshotResponse) projectActivity(ctx context.Context, a *C
 	return body, ""
 }
 
+// Index only prompts on this page, never the full deferred queue.
+func queuedRows(messages []ConversationMessageResponse, turns []ConversationTurnResponse) map[int64]bool {
+	prompts := make(map[string]*ConversationMessageResponse)
+	for i := range messages {
+		m := &messages[i]
+		if m.Role == "user" && m.TurnID != "" {
+			prompts[m.TurnID] = m
+		}
+	}
+	queued := make(map[int64]bool)
+	for _, t := range turns {
+		if t.State != "queued" || t.RolledBack {
+			continue
+		}
+		m := prompts[t.ID]
+		ref := t.QueuedPrompt
+		if m != nil && (ref == nil || ref.MessageID == m.ID && ref.Revision == m.Revision && ref.Sequence == m.Sequence) {
+			queued[m.Sequence] = true
+		}
+	}
+	return queued
+}
+
 func writeMobilePage(w http.ResponseWriter, r *http.Request, p ConversationSnapshotResponse, cursor mobileRange) {
 	p.MobilePage = true
 	owner := p
@@ -260,6 +291,10 @@ func writeMobilePage(w http.ResponseWriter, r *http.Request, p ConversationSnaps
 	if size > mobilePageBytes/3 {
 		p.projectState(r, cursor)
 		size = wireSize(p)
+	}
+	var queued map[int64]bool
+	if p.TurnsDeferred {
+		queued = queuedRows(messages, owner.Turns)
 	}
 	// Walk both ordered arrays backwards. Stop at the first row that
 	// doesn't fit, even if a smaller older row would fit in its place.
@@ -273,11 +308,12 @@ func writeMobilePage(w http.ResponseWriter, r *http.Request, p ConversationSnaps
 		var n int
 		if message {
 			m := &messages[i-1]
-			owner.projectMessage(r.Context(), m, -1)
+			owner.projectMessage(r.Context(), m, cursor, -1)
+			m.Queued = queued[m.Sequence]
 			n = wireSize(m)
 		} else {
 			a := &activities[j-1]
-			owner.projectActivity(r.Context(), a, -1)
+			owner.projectActivity(r.Context(), a, cursor, -1)
 			n = wireSize(a)
 		}
 		if n+1 > left {
@@ -312,12 +348,13 @@ func (c *ConversationsController) section(w http.ResponseWriter, r *http.Request
 	review := chi.URLParam(r, "reviewId")
 	before, after, limit := seq+1, int64(0), int64(1)
 	valid := seq > 0 && len(q) == 3
-	if seq == 0 {
+	var cursor mobileRange
+	if seq == 0 || q.Has("pageLimit") {
 		var e1, e2, e3 error
 		before, e1 = optionalPositiveInt64(q.Get("beforeSequence"))
 		after, e2 = optionalPositiveInt64(q.Get("afterSequence"))
 		limit, e3 = optionalPositiveInt64(q.Get("pageLimit"))
-		valid = e1 == nil && e2 == nil && e3 == nil && limit >= 1 && limit <= 500 && (review == "" || after == 0)
+		valid = seq >= 0 && e1 == nil && e2 == nil && e3 == nil && limit >= 1 && limit <= 500 && (review == "" || after == 0)
 		extra := 0
 		if before != 0 {
 			extra++
@@ -325,7 +362,8 @@ func (c *ConversationsController) section(w http.ResponseWriter, r *http.Request
 		if after != 0 {
 			extra++
 		}
-		valid = valid && len(q) == 4+extra
+		valid = valid && len(q) == 4+extra && (seq == 0 || (before == 0 || seq < before) && seq > after)
+		cursor = mobileRange{before, after, limit}
 	}
 	for _, values := range q {
 		if len(values) != 1 {
@@ -364,17 +402,17 @@ func (c *ConversationsController) section(w http.ResponseWriter, r *http.Request
 			page.ReviewBranchGuard = review != "" && c.ReviewPasses != nil
 			page.CompactionBranchGuard = review == ""
 			page.Messages, page.Activities = []ConversationMessageResponse{}, []ConversationActivityResponse{}
-			return page.stateSection(r.Context(), mobileRange{before, after, limit}, offset)
+			return page.metadata(r.Context(), &page, cursor, offset)
 		}
 		for _, m := range page.Messages {
 			if m.Sequence == seq {
-				text, part := page.projectMessage(r.Context(), &m, offset)
+				text, part := page.projectMessage(r.Context(), &m, cursor, offset)
 				return sectionPart(token, offset, m.MetadataRef, part, m.BodyRef, text)
 			}
 		}
 		for _, a := range page.Activities {
 			if a.Sequence == seq {
-				text, part := page.projectActivity(r.Context(), &a, offset)
+				text, part := page.projectActivity(r.Context(), &a, cursor, offset)
 				return sectionPart(token, offset, a.MetadataRef, part, a.BodyRef, text)
 			}
 		}

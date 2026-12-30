@@ -21,7 +21,7 @@ export function validBodyRef(ref: Target["ref"]) {
 }
 
 export async function readSection(api: PairedClient, scope: ChatScope, { sequence, ref }: Target, offset: number, signal: AbortSignal) {
-	const args = { sequence, offset, token: ref.token, ...(sequence === 0 && {
+	const args = { sequence, offset, token: ref.token, ...(ref.pageLimit !== undefined && {
 		pageLimit: ref.pageLimit, beforeSequence: ref.beforeSequence, afterSequence: ref.afterSequence,
 	}) };
 	const { body } = scope.reviewer ?

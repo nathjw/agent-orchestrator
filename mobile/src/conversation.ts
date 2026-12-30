@@ -72,7 +72,7 @@ export async function readPage(api: PairedClient, sessionId: string, signal: Abo
 
 // New snapshots own the overlapping range, including removals. Turns may
 // span pages. Never let a preceding page replace a live turn with stale data.
-export function mergeHistory(older: Conversation, newer: Conversation): Conversation {
+export function mergeHistory(older: ThreadSnapshot, newer: ThreadSnapshot): ThreadSnapshot {
 	if (!newer.hasMoreBefore || older.reviewId !== newer.reviewId || identity(older) !== identity(newer) || older.sessionId !== newer.sessionId ||
 		(older.oldestSequence ?? Infinity) >= newer.oldestSequence!) return newer;
 	function combine<T extends Message | Activity>(left: T[], right: T[]) {
@@ -81,8 +81,8 @@ export function mergeHistory(older: Conversation, newer: Conversation): Conversa
 		for (const item of right) items.set(item.id, item);
 		return [...items.values()];
 	}
-	// The host includes every live turn in each page. A queued/running
-	// entry absent from the head has finished or been removed on Desktop.
+	// Only the head can provide current live turns. A deferred queue also
+	// carries membership on individual prompts, never promotion authority.
 	const past = older.turns.filter(t => t.state !== "running" && t.state !== "queued");
 	// requestedAt is truncated to seconds on the wire. Only the daemon
 	// knows the sub-second order and its row-id tie breaker.
@@ -90,12 +90,20 @@ export function mergeHistory(older: Conversation, newer: Conversation): Conversa
 	const turns = [...past.filter(t => !current.has(t.id)), ...newer.turns];
 	const deliveries = new Map([...(older.batchedDeliveries ?? []), ...(newer.batchedDeliveries ?? [])]
 		.map(d => [d.turnId, d]));
-	return { ...newer, batchedDeliveries: [...deliveries.values()], messages: combine(older.messages, newer.messages), activities: combine(older.activities, newer.activities),
+	// Keep the original request cursor even if a later read replaces part
+	// of its range. The live page has no stable beforeSequence to replay.
+	const ranges = [...(older.historyDetails ?? [])];
+	if (older.metadataRef?.beforeSequence) {
+		ranges.push({ start: older.headStart ?? older.oldestSequence!, end: older.metadataRef.beforeSequence, ref: older.metadataRef });
+	}
+	const historyDetails = ranges.filter(r => r.start < newer.oldestSequence!)
+		.map(r => ({ ...r, end: Math.min(r.end, newer.oldestSequence!) })).concat(newer.historyDetails ?? []);
+	return { ...newer, historyDetails, batchedDeliveries: [...deliveries.values()], messages: combine(older.messages, newer.messages), activities: combine(older.activities, newer.activities),
 		turns, hasMoreBefore: older.hasMoreBefore, oldestSequence: older.oldestSequence };
 }
 
 export const waitingTurns = (chat: Conversation) => chat.turns.filter(t => t.state === "queued" && !t.rolledBack);
-export function matchesPrompt(turn: Turn, message?: Message) {
+export function matchesPrompt(turn: Pick<Turn, "id" | "queuedPrompt">, message?: Message) {
 	const ref = turn.queuedPrompt;
 	return message?.role === "user" && message.turnId === turn.id && (!ref ||
 		message.id === ref.messageId && message.revision === ref.revision && message.sequence === ref.sequence);
@@ -106,6 +114,7 @@ export function matchesPrompt(turn: Turn, message?: Message) {
 // Re-read departures inside retained history too: a cancellation disappears,
 // a batch member stays in sequence and a promoted source becomes an activity.
 export type ThreadSnapshot = Conversation & {
+	historyDetails?: { start: number; end: number; ref: NonNullable<Conversation["metadataRef"]> }[];
 	offPage?: Message[]; pendingDepartures?: number[];
 	gaps?: number[]; historyLimited?: { cursor: number; signal: AbortSignal };
 	headStart?: number; headRead?: number; settledTurn?: string;
@@ -154,6 +163,16 @@ export function retainHistory(chat: ThreadSnapshot, keepStart: boolean, anchor?:
 		for (let i = 0; i < rows.length && selected.size < 600 && budget > 2 * 1024 * 1024; i++) take(rows[i]);
 	}
 	for (let i = rows.length - 1; i >= 0 && selected.size < 1200 && budget > 0; i--) take(rows[i]);
+	// At most one reference per retained page. Evict its cursor together
+	// with the last visible row, including after a queue cancellation.
+	if (chat.historyDetails?.length) {
+		let index = 0;
+		const historyDetails = chat.historyDetails.filter(range => {
+			while (index < rows.length && (rows[index].sequence < range.start || !selected.has(rows[index]))) index++;
+			return index < rows.length && rows[index].sequence < range.end;
+		});
+		if (historyDetails.length !== chat.historyDetails.length) chat = { ...chat, historyDetails };
+	}
 	if (selected.size === rows.length) return chat;
 	const gaps: number[] = [];
 	let previous = -1, first = -1;
@@ -177,12 +196,13 @@ function prependHistory(older: Conversation, current: ThreadSnapshot): ThreadSna
 	if (merged === current) return current;
 	merged.historyLimited = undefined;
 	const queued = new Set(waitingTurns(older).map(t => t.id));
-	if (!queued.size) return merged;
+	if (!queued.size && !older.turnsDeferred) return merged;
 	const live = new Map(waitingTurns(current).map(t => [t.id, t]));
 	const departures = new Set(current.pendingDepartures);
 	merged.messages = merged.messages.flatMap(message => {
 		if (message.sequence >= current.oldestSequence! || message.role !== "user" ||
-			!message.turnId || !queued.has(message.turnId)) return [message];
+			!message.turnId || !queued.has(message.turnId) && !message.queued) return [message];
+		if (current.turnsDeferred && message.queued) return [message];
 		const turn = live.get(message.turnId);
 		if (turn && matchesPrompt(turn, message)) return [message];
 		const cached = turn && current.offPage?.find(m => matchesPrompt(turn, m));
@@ -197,36 +217,39 @@ function prependHistory(older: Conversation, current: ThreadSnapshot): ThreadSna
 
 async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | undefined,
 	page: (before: number) => Promise<Conversation | undefined>, headStart: number) {
-	// A deferred queue is not evidence of cancellation. Do not block
-	// opening the timeline on a series of speculative prompt lookups.
-	if (next.turnsDeferred) return;
 	const queued = waitingTurns(next);
 	const prior = previous ? waitingTurns(previous) : [];
 	const floor = next.oldestSequence ?? 0;
 	// A burst can consume the entire read budget before we verify a departure.
 	// Keep its sequence until a fresh page covers it or it leaves the retained range.
 	const departures = new Set(previous?.pendingDepartures?.filter(n => n >= floor && n < headStart));
-	if (!queued.length && !prior.length && !departures.size) return;
+	if (!queued.length && !prior.length && !departures.size && !previous?.turnsDeferred) return;
 	const live = new Set(queued.map(t => t.id));
 	const messages = new Map(next.messages.map(m => [m.id, m]));
 	const cached = new Map(previous?.offPage?.map(m => [m.id, m]));
+	const unresolved = new Set(departures);
 	const needed = new Set(departures);
 	for (const turn of queued) {
 		const ref = turn.queuedPrompt;
 		if (!ref || matchesPrompt(turn, messages.get(ref.messageId))) continue;
 		const old = cached.get(ref.messageId);
 		if (old && matchesPrompt(turn, old)) messages.set(old.id, old);
-		else needed.add(ref.sequence);
+		// Avoid speculative reads for an entire deferred prefix. Retained
+		// prompts and unresolved departures still need reconciliation.
+		else if (!next.turnsDeferred || ref.sequence >= floor) needed.add(ref.sequence);
 	}
-	for (const turn of prior) {
-		const ref = turn.queuedPrompt;
-		if (ref && ref.sequence < headStart && !live.has(turn.id) && messages.has(ref.messageId)) {
-			messages.delete(ref.messageId);
-			departures.add(ref.sequence);
-			needed.add(ref.sequence);
-		}
+	const priorIDs = new Set(prior.map(t => t.id));
+	for (const m of previous?.messages ?? []) {
+		if (m.role !== "user" || !m.turnId || m.sequence >= headStart || m.sequence < floor ||
+			!m.queued && !priorIDs.has(m.turnId) || live.has(m.turnId) || !messages.has(m.id)) continue;
+		// A missing turn in a prefix proves neither cancellation nor delivery.
+		// Hide the old text until a fresh page covers its sequence.
+		messages.delete(m.id);
+		departures.add(m.sequence);
+		needed.add(m.sequence);
 	}
-	for (const seq of [...needed].sort((a, b) => b - a)) {
+	// Give previously unverified departures the first reads in this poll.
+	for (const seq of [...needed].sort((a, b) => Number(unresolved.has(b)) - Number(unresolved.has(a)) || b - a)) {
 		if (!needed.has(seq)) continue;
 		const range = await page(seq + 1);
 		if (!range) continue;
@@ -360,6 +383,12 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 		const stale = changed.current;
 		if (stale && !signal.aborted) {
 			changed.current = undefined;
+			const history = stale.sequence === 0 && next.historyDetails?.find(r => r.ref.token === stale.token);
+			if (history && stale.instance === scope.instance && stale.branch === identity(next)) {
+				const range = await optionalPage(history.ref.beforeSequence!);
+				if (range) next.historyDetails = next.historyDetails?.flatMap(r => r !== history ? [r] :
+					range.metadataRef ? [{ ...r, ref: range.metadataRef }] : []);
+			}
 			const match = (row: Message | Activity) => row.sequence === stale.sequence &&
 				(row.bodyRef?.token === stale.token || row.metadataRef?.token === stale.token || row.promptFiles?.some(file => file.token === stale.token));
 			if (same && stale.instance === scope.instance && stale.branch === identity(next) && stale.sequence < headStart &&

@@ -35,8 +35,13 @@ func (w *metadataWindow) Write(b []byte) (int, error) {
 
 // The display DTO is the authority for both the token and the reader. Never
 // encode raw storage rows (which can include provider inputs and credentials).
-func (p *ConversationSnapshotResponse) metadata(ctx context.Context, value any, offset int) (*ConversationBodyRef, string) {
-	return structuredSection(ctx, []any{"metadata", p.SessionID, p.ReviewID, p.ConversationID, p.ActiveBranchID}, value, offset, "metadata")
+func (p *ConversationSnapshotResponse) metadata(ctx context.Context, value any, cursor mobileRange, offset int) (*ConversationBodyRef, string) {
+	pin := []any{"metadata", p.SessionID, p.ReviewID, p.ConversationID, p.ActiveBranchID, cursor.before, cursor.after, cursor.limit}
+	ref, part := structuredSection(ctx, pin, value, offset, "metadata")
+	if ref != nil {
+		ref.PageLimit, ref.BeforeSequence, ref.AfterSequence = cursor.limit, cursor.before, cursor.after
+	}
+	return ref, part
 }
 
 func structuredSection(ctx context.Context, pin []any, value any, offset int, format string) (*ConversationBodyRef, string) {
@@ -65,19 +70,10 @@ type mobileRange struct {
 	before, after, limit int64
 }
 
-func (p *ConversationSnapshotResponse) stateSection(ctx context.Context, cursor mobileRange, offset int) (*ConversationBodyRef, string) {
-	pin := []any{"state", p.SessionID, p.ReviewID, p.ConversationID, p.ActiveBranchID, cursor.before, cursor.after, cursor.limit}
-	ref, part := structuredSection(ctx, pin, p, offset, "metadata")
-	if ref != nil {
-		ref.PageLimit, ref.BeforeSequence, ref.AfterSequence = cursor.limit, cursor.before, cursor.after
-	}
-	return ref, part
-}
-
 // Keep enough space for the newest row even when the queue alone exceeds
 // the entire page. A reference never replaces controller or lifecycle state.
 func (p *ConversationSnapshotResponse) projectState(r *http.Request, cursor mobileRange) {
-	p.MetadataRef, _ = p.stateSection(r.Context(), cursor, -1)
+	p.MetadataRef, _ = p.metadata(r.Context(), p, cursor, -1)
 	p.DesktopDetails = true
 	p.Goal, p.MCPServers, p.Account, p.ModelReroute = nil, nil, nil, nil
 	p.RateLimits, p.BranchPoints, p.BranchMaterialization = nil, nil, nil
@@ -140,9 +136,9 @@ func (p *ConversationSnapshotResponse) projectTurns() {
 	turns := p.Turns
 	p.Turns = []ConversationTurnResponse{}
 	left := mobilePageBytes / 4
-	keep := make(map[int]bool)
+	keep := make(map[int]ConversationTurnResponse)
 	take := func(i int) bool {
-		t := &turns[i]
+		t := turns[i]
 		t.Diff, t.Plan, t.UsageLimit, t.Artifacts = nil, nil, nil, nil
 		if len(t.ErrorMessage) > 512 {
 			t.ErrorMessage = prefix(t.ErrorMessage, 512) + "…"
@@ -160,7 +156,7 @@ func (p *ConversationSnapshotResponse) projectTurns() {
 		if size > left {
 			return false
 		}
-		keep[i] = true
+		keep[i] = t
 		left -= size
 		return true
 	}
@@ -180,13 +176,25 @@ func (p *ConversationSnapshotResponse) projectTurns() {
 			break
 		}
 	}
-	for i, t := range turns {
-		if keep[i] {
-			p.Turns = append(p.Turns, t)
-		}
-	}
 	if p.TurnsDeferred {
 		p.CompactionBranchGuard = false
+	}
+	// Budget complete artifact lists only after live state and the retained
+	// turns. A large diff or title must not evict a small preview link.
+	available := mobilePageBytes/2 - wireSize(p) - (mobilePageBytes/4 - left)
+	for i := range turns {
+		t, ok := keep[i]
+		if !ok {
+			continue
+		}
+		if files := turns[i].Artifacts; files != nil {
+			size := len(`,"artifacts":`) + wireSize(files)
+			if size <= available {
+				t.Artifacts = files
+				available -= size
+			}
+		}
+		p.Turns = append(p.Turns, t)
 	}
 }
 

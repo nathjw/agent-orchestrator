@@ -656,7 +656,7 @@ internal class Operation private constructor(
                     val owner = if (review) "reviewId" else "sessionId"
                     val metadata = "pageLimit" in args
                     val sequence = args.integer("sequence", 0.0)
-                    require(metadata == (sequence == 0L))
+                    require(metadata || sequence > 0L)
                     val token = args.text("token")
                     require(Regex("[a-f0-9]{64}").matches(token))
                     val routeOwner = if (review) "reviews" else "sessions"
@@ -667,7 +667,11 @@ internal class Operation private constructor(
                         require(limit <= 24 && !(review && "afterSequence" in args))
                         url.addQueryParameter("pageLimit", limit.toString())
                         for (key in listOf("beforeSequence", "afterSequence")) {
-                            if (key in args) url.addQueryParameter(key, args.positive(key).toString())
+                            if (key in args) {
+                                val bound = args.positive(key)
+                                require(sequence == 0L || if (key == "beforeSequence") sequence < bound else sequence > bound)
+                                url.addQueryParameter(key, bound.toString())
+                            }
                         }
                     } else fields(owner, "sequence", "token", "offset")
                     Operation(url.addQueryParameter("sequence", sequence.toString())

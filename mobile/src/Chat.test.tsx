@@ -4691,3 +4691,94 @@ it("keeps incomplete authority read-only and never treats a partial stream as th
 	expect(calls).toHaveLength(1);
 	client.close();
 });
+
+it("keeps a phone prompt beyond the deferred queue prefix in Queued messages", async () => {
+	const { state, view, connect, calls } = fixture();
+	addQueue(state.chat);
+	state.chat.turnsDeferred = true;
+	state.chat.turns.pop();
+	state.chat.messages[2] = { ...state.chat.messages[2], text: "From phone", queued: true };
+	const client = connect();
+	render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: /^Show queued messages/ }));
+	expect(document.querySelector(".thread")).not.toHaveTextContent("From phone");
+	expect(screen.getByRole("dialog")).toHaveTextContent("From phone");
+	expect(screen.queryByRole("button", { name: /^Steer/ })).toBeNull();
+	expect(calls).toHaveLength(0);
+	client.close();
+});
+
+it("hides a cancelled earlier prompt across deferred queue polls until the range is verified", async () => {
+	const { state, view, connect } = fixture();
+	addQueue(state.chat);
+	state.chat.turnsDeferred = true;
+	state.chat.mobilePage = true;
+	state.chat.messages[1].text = "Cancelled on Desktop";
+	state.page = { ...state.chat, messages: state.chat.messages.slice(0, 2) };
+	state.chat = { ...state.chat, hasMoreBefore: true, oldestSequence: 3, messages: state.chat.messages.slice(2) };
+	const client = connect();
+	render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: "Earlier messages" }));
+	await screen.findByText("First reply");
+	fireEvent.click(button(/^Show queued messages/));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Cancelled on Desktop");
+	fireEvent.click(button("Close Queued messages"));
+	state.chat.turns.splice(1, 1);
+	state.chat.messages[0].text = "Next in queue";
+	const reads: number[] = [];
+	state.earlier = before => { reads.push(before); return "LIMIT"; };
+	act(() => client.invalidate());
+	await screen.findByRole("button", { name: /Show queued messages.*Next in queue/ }, { timeout: 2000 });
+	expect(screen.queryByText("Cancelled on Desktop")).toBeNull();
+	expect(reads).toContain(3);
+	state.earlier = before => { reads.push(before); return { ...state.chat, messages: [message(1, "First reply")], oldestSequence: 1, hasMoreBefore: false }; };
+	reads.length = 0;
+	act(() => client.invalidate());
+	await waitFor(() => expect(reads).toContain(3), { timeout: 2000 });
+	expect(screen.queryByText("Cancelled on Desktop")).toBeNull();
+	expect(screen.getByText("First reply")).toBeVisible();
+	client.close();
+});
+
+it("opens an earlier oversized turn from a small live head after refresh", async () => {
+	const { state, view, calls, connect } = fixture();
+	const client = connect();
+	state.chat = { ...snapshot(), mobilePage: true, hasMoreBefore: true, oldestSequence: 2, latestSequence: 2, messages: [message(2, "Latest")] };
+	const path = "report.html";
+	const fingerprint = "a".repeat(64);
+	state.session = { ...row, artifactFiles: [{ id: "report", path, registered: true, size: 12, sha256: fingerprint }] } as Session;
+	state.page = { ...snapshot(), mobilePage: true, metadataRef: { ...pageRef, beforeSequence: 2, bytes: 9 },
+		turns: [{ id: "done", state: "completed", requestedAt: "", artifacts: { files: [{ path: "report.html", status: "added" }] } }],
+		messages: [{ ...message(1, "Results"), turnId: "done" }] };
+	render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: "Earlier messages" }));
+	await screen.findByText("Results");
+	state.chat.messages[0].text = "Updated";
+	act(() => client.invalidate());
+	await screen.findByText("Updated", {}, { timeout: 2000 });
+	expect(button(/Preview HTML.*report.html/)).toBeEnabled();
+	fireEvent.click(button("More"));
+	fireEvent.click(button(/^Earlier conversation details/));
+	expect(calls[0].args).toEqual({ sessionId: row.id, sequence: 0, beforeSequence: 2, pageLimit: 12, offset: 0, token: pageRef.token });
+	await act(async () => calls[0].respond(200, { token: pageRef.token, offset: 0, text: "full plan", next: 9 }));
+	expect(screen.getByText("full plan")).toBeVisible();
+	fireEvent.click(button("Return to conversation"));
+	fireEvent.click(button(/Preview HTML.*report.html/));
+	await waitFor(() => expect(calls[1]?.op).toBe("listSessionArtifactVersions"));
+	const versions = [{ version: 1, fileFingerprint: fingerprint, size: 12 }];
+	await act(async () => calls[1].respond(200, { path, versions }));
+	if (calls[2]?.op === "listSessionArtifactVersions") await act(async () => calls[2].respond(200, { path, versions }));
+	expect(calls.at(-1)).toMatchObject({ op: "openHtmlArtifact", args: { sessionId: row.id, artifactId: "report", path, fingerprint } });
+	client.close();
+});
+
+it("passes the original range to read page-dependent report metadata", async () => {
+	const { state, view, calls, connect } = fixture();
+	const client = connect();
+	state.chat.mobilePage = true;
+	state.chat.messages[0].metadataRef = pageRef;
+	render(view(client));
+	fireEvent.click(await screen.findByText("Message details"));
+	expect(calls[0].args).toMatchObject({ sessionId: row.id, sequence: 1, pageLimit: 12, offset: 0, token: pageRef.token });
+	client.close();
+});

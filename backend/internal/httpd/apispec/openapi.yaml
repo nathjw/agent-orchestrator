@@ -8778,11 +8778,11 @@ paths:
           format: int64
           minimum: 0
           type: integer
-      - description: Original limit, required only for snapshot metadata.
+      - description: Original limit when supplied by the metadata reference.
         in: query
         name: pageLimit
         schema:
-          description: Original limit, required only for snapshot metadata.
+          description: Original limit when supplied by the metadata reference.
           maximum: 500
           minimum: 1
           type:
@@ -11575,11 +11575,11 @@ paths:
           format: int64
           minimum: 0
           type: integer
-      - description: Original limit, required only for snapshot metadata.
+      - description: Original limit when supplied by the metadata reference.
         in: query
         name: pageLimit
         schema:
-          description: Original limit, required only for snapshot metadata.
+          description: Original limit when supplied by the metadata reference.
           maximum: 500
           minimum: 1
           type:
@@ -23844,6 +23844,8 @@ components:
           items:
             $ref: '#/components/schemas/ControllersPromptFileResponse'
           type: array
+        queued:
+          type: boolean
         revision:
           format: int64
           type: integer

@@ -38,6 +38,7 @@ func conversationTestServer(t *testing.T, service *fakeConversationService) *htt
 // JSON a client actually parses is what is checked.
 
 type fakeConversationService struct {
+	page              func(before, after, limit int64) chatsvc.Snapshot
 	switchRequest     domain.ProviderSwitchRequest
 	switchErr         error
 	history           []domain.HandoffTurn
