@@ -1,18 +1,27 @@
-import { drawer } from "./screen-space.mjs";
-import { coordinateTap, observeControl } from "./refresh.mjs";
+import { checkLayout } from "./task-rows.mjs";
+import { drawer, settle } from "./screen-space.mjs";
+import { coordinateTap, dispatchTouch, observeControl } from "./refresh.mjs";
 import assert from "node:assert/strict";
 
 // Synthetic secondary. Retain a committed request across recreation, independently
 // of the phone's encrypted draft fixture. Only the exact ID can recover it.
 export function generalHost() {
 	const rows = JSON.parse(sessionStorage.generalRows ?? "[]");
+	window.finishChat = id => {
+		rows.find(r => r.session.id === id).session.taskLifecycle = "completed";
+		window.ordered("", id);
+	};
 	window.openings = [];
 	window.lifecycleWrites = [];
 	window.confirmations = [];
 	window.generalReply = (op, args, reply) => {
 		const ok = body => { reply({ status: 200, body }); return true; };
-		if (op === "listSessions" && args.project === "" && !sessionStorage.delayTasks)
-			return ok({ sessions: rows.map(r => r.session) });
+		if (op === "listSessions" && args.project === "" && !sessionStorage.delayTasks) {
+			const start = Number(args.cursor), end = start + args.limit;
+			return ok({ sessions: rows.slice(start, end).map(r => r.session), nextCursor: end < rows.length ? String(end) : "" });
+		}
+		if (op === "getInbox" && sessionStorage.generalInbox)
+			return ok({ entries: JSON.parse(sessionStorage.generalInbox), hasMore: false });
 		if (op === "ensureAgentReadiness" && window.refuseReady) return ok({ agents: [] });
 		if (op === "listAgentAccounts") return ok({ accounts: [{ id: "test-1", provider: "codex", signedIn: true }] });
 		if (op === "getStandaloneLaunch") {
@@ -126,6 +135,8 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 			box.y + box.height <= page.viewportSize().height, JSON.stringify(box));
 	};
 	await page.emulateMedia({ reducedMotion: "reduce" });
+	await checkChatList({ page, button, before, capture, back, resize, target });
+	await page.evaluate(() => sessionStorage.clear());
 	await checkLifecycle({ page, button, before, capture, back, resize, target });
 	await page.evaluate(() => sessionStorage.clear());
 	await page.evaluate(() => { sessionStorage.noProjects = "1"; });
@@ -240,8 +251,8 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 	await button("General Chat").tap();
 	assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
 	await button("Search").tap();
-	await page.getByLabel("Search tasks").fill("nothing");
-	await page.getByText("No matching tasks.").waitFor();
+	await page.getByLabel("Search chats").fill("nothing");
+	await page.getByText("No matching chats.").waitFor();
 	assert.equal(await page.locator(".empty-chats").count(), 0);
 	await button("Clear search").tap();
 	await back();
@@ -286,6 +297,150 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 	await back();
 	await button("General Chat").waitFor();
 	await checkRecovery({ page, button, before, capture, back, resize, target });
+}
+
+async function checkChatList({ page, button, before, capture, back, resize, target }) {
+	const created = "2026-11-01T08:00:00Z";
+	const unread = "2099-01-01T00:00:00Z";
+	const chat = (id, displayName, patch = {}) => ({ texts: [displayName], session: {
+		id, displayName, kind: "worker", mode: "chat", harness: "codex", taskType: "implementation", prs: [],
+		createdAt: created, updatedAt: created, taskLifecycle: "open", interactionState: "available",
+		statusReadiness: "ready", status: "idle", ...patch,
+	} });
+	const hi = chat("hi", "Hi", { updatedAt: unread });
+	const done = { taskLifecycle: "completed", status: "needs_input" };
+	const examples = [hi, chat("maps", "Compare trail maps", done),
+		chat("notes", "Summarise the field notes", { taskLifecycle: "on_hold" }),
+		chat("table", "Check the table headings", { status: "working" }),
+		chat("plan", "Plan the release", done),
+		chat("title", "Choose a new title", { status: "needs_input", updatedAt: unread })];
+	const rows = page.locator(".master .task-row");
+	const headings = page.locator(".task-bucket");
+	async function open(items, entries = []) {
+		await page.evaluate(({ items, entries }) => {
+			sessionStorage.clear();
+			sessionStorage.noProjects = "1";
+			sessionStorage.generalRows = JSON.stringify(items);
+			sessionStorage.generalInbox = JSON.stringify(entries);
+		}, { items, entries });
+		await page.reload();
+		await button(/^General Chat/).tap();
+		await rows.first().waitFor();
+	}
+	async function record(state) {
+		for (const [width, height] of [[351, 758], [692, 716]]) {
+			await resize(width, height);
+			await capture("ux71-" + (before ? "before-" : "after-") + state + "-" + width);
+			if (before) continue;
+			const first = await checkLayout(rows, true, width === 351 ? 15 : 21);
+			assert.equal(first.height, 50);
+			const top = state === "completed" ? 114 : 108;
+			assert.equal(first.y, width === 351 ? top : top + 2);
+			await target(rows.last());
+			assert.doesNotMatch((await rows.allTextContents()).join(" "), /Implementation|PR #|Queue/);
+		}
+	}
+	await open([hi]);
+	await record("one");
+	if (!before) {
+		assert.deepEqual(await headings.allTextContents(), ["Active 1"]);
+		await button(/^Hi.*Idle.*Unread/).tap();
+		await page.locator('[data-anchor="sent-0"]').waitFor();
+		await button("More").tap();
+		await button("Show list").tap();
+		await rows.first().waitFor();
+		await checkLayout(rows, false, 10);
+		assert.equal(await rows.first().getAttribute("aria-pressed"), "true");
+		assert.equal(await rows.locator(".unread").count(), 0);
+		await capture("ux71-split");
+		await resize(351, 758);
+		assert.ok(!await rows.first().isVisible());
+		await back();
+		assert.ok(await rows.first().evaluate(el => el === document.activeElement));
+	}
+	await open(examples);
+	await record("groups");
+	if (!before) {
+		assert.deepEqual(await headings.allTextContents(), ["Active 3", "On hold 1", "Completed 2"]);
+		assert.deepEqual(await rows.locator("strong").allTextContents(), [5, 3, 0, 2, 1, 4].map(i => examples[i].session.displayName));
+		assert.equal(await rows.locator(".unread").count(), 2);
+		await button("New chat").focus();
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Tab");
+		assert.ok(await rows.first().evaluate(el => el === document.activeElement));
+	}
+	await button(/^Choose view/).tap();
+	await button("Completed").tap();
+	await record("completed");
+	if (before) return;
+	assert.equal(await headings.count(), 0);
+	assert.equal(await rows.count(), 2);
+	await button("Clear filters").tap();
+	await resize(351, 758);
+	const table = rows.filter({ hasText: "Check the table headings" });
+	await observeControl(table);
+	const position = await table.boundingBox();
+	await page.evaluate(() => { window.holdNext("listSessions"); window.finishChat("table"); });
+	await page.waitForFunction(() => window.held.has("listSessions"));
+	await dispatchTouch(page, async () => {
+		await page.evaluate(() => window.held.get("listSessions")());
+		await settle(page);
+		assert.deepEqual(await table.boundingBox(), position);
+	});
+	assert.equal(await page.evaluate(() => window.tapTrace.clicks), 1);
+	await page.locator('[data-anchor="sent-0"]').getByText("Check the table headings").waitFor();
+	await back();
+	assert.deepEqual(await headings.allTextContents(), ["Active 2", "On hold 1", "Completed 3"]);
+	assert.ok(await table.evaluate(el => el === document.activeElement));
+
+	const long = "Compare trail maps and list the changes to the walking routes near the old river crossing";
+	const entries = [{ project: "", task: "ask", agent: "ask", created, agentCreated: created,
+		kind: "approval", title: "Permit", ref: "tool", chat: true }];
+	await open([...examples, chat("ask", "Permit"), chat("old", "Cancelled", { queueRequestResolved: true, status: "needs_input" }),
+		...Array.from({ length: 32 }, (_, i) => chat("route-" + i, "Route " + i)),
+		chat("a", long), chat("b", long), chat("end", "Expedition", done)], entries);
+	assert.deepEqual(await headings.allTextContents(), ["Active 37+", "On hold 1+", "Completed 2+"]);
+	await button("Load more").tap();
+	await button(/^Expedition/).waitFor();
+	assert.deepEqual(await headings.allTextContents(), ["Active 39", "On hold 1", "Completed 3"]);
+	for (const id of ["a", "b"]) await button(new RegExp("^Compare trail maps and.*Idle.*" + id)).waitFor();
+	await button(/^Choose view/).tap();
+	await button("Needs you").tap();
+	assert.equal(await rows.count(), 2);
+	await button(/^Permit.*Review tool request/).waitFor();
+	await button("Clear filters").tap();
+	await button("Search").tap();
+	await page.getByLabel("Search chats").fill("Route");
+	await back();
+	await button(/^Choose view/).tap();
+	await button("Active").tap();
+	const anchor = button(/^Route 12 /);
+	await settle(page);
+	await anchor.evaluate(el => {
+		const pane = el.closest(".reading");
+		pane.scrollTop += el.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+	});
+	await settle(page);
+	const top = (await anchor.boundingBox()).y;
+	await button(/^Route 14 /).tap();
+	await page.locator('[data-anchor="sent-0"]').waitFor();
+	await resize(692, 716);
+	await back();
+	await anchor.waitFor();
+	await settle(page);
+	await resize(351, 758);
+	assert.equal(await button("Clear filters").innerText(), "Active · Route");
+	assert.equal(Math.round((await anchor.boundingBox()).y), Math.round(top));
+	await drawer(button);
+	await button("Settings").tap();
+	await page.getByLabel("Light").check();
+	await page.getByRole("switch", { name: "Compact spacing" }).tap();
+	await back();
+	await resize(351, 758, 1.6);
+	await checkLayout(rows, false, 15);
+	await capture("ux71-light-large");
+	assert.ok(!await page.evaluate(() => window.calls.some(op => ["getProjectWorkQueue", "listTaskGroups"].includes(op))));
+	await resize(351, 758);
 }
 
 // Restore a pending Claude opening after the model has withdrawn Auto.
@@ -394,14 +549,21 @@ async function checkLifecycle({ page, button, before, capture, back, resize, tar
 	await button("Complete chat").tap();
 	await page.getByText("Chat marked complete").waitFor();
 	await reply.waitFor({ state: "hidden" });
+	await back();
+	await page.getByRole("heading", { name: "Completed 1" }).waitFor();
+	await button(/^Choose view/).tap();
+	await button("Completed").tap();
+	await button(/^Hi.*Completed/).tap();
 	await more();
 	await button("Resume chat").waitFor();
 	await button("Archive chat").tap();
 	await button("Archive chat").tap();
 	await page.getByText("Chat archived").waitFor();
+	await page.getByText("No matching chats.").waitFor();
+	assert.equal(await button("Clear filters").innerText(), "Completed");
 	await button(/^Choose view/).tap();
 	await button("Archived").tap();
-	await button(/^Hi/).tap();
+	await button(/^Hi.*Archived/).tap();
 	await more();
 	await button("Resume chat").tap();
 	await button("Restore and resume").tap();

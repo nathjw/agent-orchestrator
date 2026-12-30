@@ -26,7 +26,7 @@ export function taskRowsHost() {
 	};
 }
 
-async function checkLayout(rows, wide, gutter) {
+export async function checkLayout(rows, wide, gutter) {
 	const report = await rows.evaluateAll(nodes => nodes.map(row => {
 		const box = el => el.getBoundingClientRect();
 		const title = row.querySelector("strong"), status = row.querySelector("small");

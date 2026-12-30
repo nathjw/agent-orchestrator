@@ -327,6 +327,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		route.page === "Queue" && detail?.kind === "item" && !before.at(-1)?.detail ? "Back to lanes" : "Back";
 	const tool = detail?.kind === "settings" ? detail.page :
 		detail?.kind === "task" && detail.orchestrator ? "orchestrator" : undefined;
+	const pageName = (page: Destination) => page === "Tasks" && !project.id ? "General Chat" : page;
 	const drawer = <>
 		<button className="ghost switch" disabled={!switchContext} onClick={() => switchContext && leave(switchContext, true)}
 			aria-current={chooser ? "page" : undefined}
@@ -337,7 +338,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		</button>
 		<nav aria-label="Main">{available.map(page => {
 			const Icon = icons[page];
-			const name = page === "Tasks" && !project.id ? "General Chat" : page;
+			const name = pageName(page);
 			return <button key={page} className="ghost" aria-label={page === "Inbox" ? "Inbox · " + announcement : name}
 				aria-current={!chooser && !tool && route.page === page ? "page" : undefined}
 				onClick={() => leave(() => {
@@ -383,7 +384,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 					}
 				}}
 				onBlurCapture={event => { if (size.split && event.relatedTarget && content.current?.contains(event.relatedTarget)) setReply(false); }}>
-				<div className="pane master" hidden={!showList} tabIndex={-1} role="region" aria-label={route.page}>
+				<div className="pane master" hidden={!showList} tabIndex={-1} role="region" aria-label={pageName(route.page)}>
 					<HeaderScope active={!detail && !chooser}>{screen.list(navigation)}</HeaderScope>
 				</div>
 				<div ref={setPane} className="pane companion" hidden={!showSide} role="region" aria-label="Alongside"

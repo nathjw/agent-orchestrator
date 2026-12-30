@@ -34,7 +34,7 @@ export async function checkScan({ page, button, capture, before }, name) {
 					const title = row.querySelector("strong");
 					if (title.scrollHeight <= title.clientHeight + 1) return false;
 					// Long project titles may clamp after two complete lines.
-					return !row.matches(".project-task") || title.title !== title.textContent ||
+					return !row.matches(".session-row") || title.title !== title.textContent ||
 						Math.abs(title.clientHeight - 2 * parseFloat(getComputedStyle(title).lineHeight)) > 1;
 				}),
 			};

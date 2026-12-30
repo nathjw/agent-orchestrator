@@ -460,8 +460,8 @@ select {
 	container-type: inline-size;
 	padding: 0 clamp(15px, 4vw, 19px) var(--pad);
 }
-.master > .reading > div:has(> .task-row.project-task) { padding-inline: var(--list-gutter); }
-.dual:not(.vertical) .master > .reading > div:has(> .project-task) { padding-inline: 10px; }
+.master > .reading > div:has(> .task-row.session-row) { padding-inline: var(--list-gutter); }
+.dual:not(.vertical) .master > .reading > div:has(> .session-row) { padding-inline: 10px; }
 .task-bucket {
 	display: flex;
 	align-items: center;
@@ -472,7 +472,7 @@ select {
 	font-weight: 600;
 }
 .task-bucket span { font-size: .8125rem; font-weight: 400; color: var(--muted-foreground); }
-.master :is(.chat-row, .inbox-row) {
+.master .inbox-row {
 	border-radius: 0;
 	min-height: max(48px, 3.875rem);
 	padding: .625rem 0;
@@ -480,16 +480,25 @@ select {
 }
 .task-copy { display: block; flex: 1; }
 .task-copy + .unread { width: .4375rem; height: .4375rem; align-self: start; margin-top: .375rem; }
-[data-density="compact"] .master :is(.chat-row, .inbox-row) { min-height: 48px; padding-block: .375rem; }
-.task-row.project-task { padding-block: calc(.8 * var(--pad)); }
-.task-row.project-task[aria-pressed="true"] { border-radius: 10px; }
-.project-task svg:first-child { height: 1.125rem; }
-.project-task svg.merged { color: var(--color-status-merged); }
-.project-task .review { color: var(--amber); }
-.project-task[aria-pressed="true"] svg.idle { color: var(--blue); }
-.project-task .unread { align-self: center; margin-top: 0; }
+[data-density="compact"] .master .inbox-row { min-height: 48px; padding-block: .375rem; }
+.task-row.session-row { padding-block: calc(.8 * var(--pad)); }
+.task-row.session-row[aria-pressed="true"] { border-radius: 10px; }
+.session-row svg:first-child { height: 1.125rem; }
+.session-row svg.merged { color: var(--color-status-merged); }
+.session-row .review { color: var(--amber); }
+.session-row[aria-pressed="true"] svg.idle { color: var(--blue); }
+.session-row .unread { align-self: center; margin-top: 0; }
 .task-copy strong { font-weight: 500; line-height: 1.25rem; }
-.project-task strong { font-weight: 600; }
+.session-row strong { font-weight: 600; }
+/* General Chat has no project metadata beside its state. */
+.panes:not(.dual) .master:has(.chat-row) {
+	--list-gutter: clamp(15px, 4vw, 21px);
+	padding-top: clamp(12px, 2.1vw, 14px);
+}
+.chat-row strong { font-weight: 500; }
+.chat-row svg.idle { color: var(--blue); }
+.chat-row svg.completed { color: var(--green); }
+.chat-row .task-copy .task-status { color: inherit; }
 .task-copy .task-status { font-weight: 400; }
 .task-copy small { line-height: 1.125rem; }
 .consequence { display: block; }
@@ -503,17 +512,29 @@ select {
 	}
 	.task-copy small { margin: 0; text-align: end; }
 	.task-copy + .unread { align-self: center; margin-top: 0; }
-	.task-row.project-task { min-height: max(49px, 3rem); padding-inline: .8125rem; gap: .625rem; }
-	.project-task strong { font-size: .96875rem; line-height: 1.3125rem; }
-	.project-task .task-copy { grid-template-columns: minmax(0, 1fr) fit-content(35%); column-gap: .625rem; }
+	.task-row.session-row { min-height: max(49px, 3rem); padding-inline: .8125rem; gap: .625rem; }
+	.session-row strong { font-size: .96875rem; line-height: 1.3125rem; }
+	.session-row .task-copy { grid-template-columns: minmax(0, 1fr) fit-content(35%); column-gap: .625rem; }
+}
+/* Short chat cues fit beside the title even on the cover. Stack them
+   like Tasks in split view or when the text scale leaves too little room. */
+@container (min-width: 20rem) {
+	.panes:not(.dual) .chat-row { min-height: max(50px, 3rem); }
+	.panes:not(.dual) .chat-row .task-copy {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) fit-content(35%);
+		align-items: center;
+		column-gap: .625rem;
+	}
+	.panes:not(.dual) .chat-row small { margin: 0; text-align: end; }
 }
 @container (max-width: 20rem) {
-	.task-row.project-task { padding-block: calc(.7 * var(--pad)); }
-	.project-task strong { line-height: 1.2rem; }
+	.task-row.session-row { padding-block: calc(.7 * var(--pad)); }
+	.session-row strong { line-height: 1.2rem; }
 	.task-bucket { min-height: 40px; font-size: .9375rem; }
 }
 @container (max-width: 18rem) {
-	:is(.chat-row, .inbox-row) strong { display: block; overflow: visible; }
+	.inbox-row strong { display: block; overflow: visible; }
 }
 .inbox-other { color: var(--blue); width: 100%; }
 .inbox-empty { padding: 2rem var(--pad); text-align: center; }
