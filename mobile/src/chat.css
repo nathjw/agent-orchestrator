@@ -136,7 +136,7 @@
 .team-member .task-row small:last-child { color: var(--blue); }
 .team-member summary { min-height: 48px; padding-block: .75rem; color: var(--blue); }
 .missing-target { overflow: auto; padding: var(--pad); }
-.primary:has(> .beside-reader) > .reading { display: none; }
+.primary:has(> .beside-reader, > .archive-reader) > .reading { display: none; }
 
 .queued-replies {
 	display: flex; flex: none; align-items: center; margin: 0 6px;

@@ -441,7 +441,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	const subtitle = preview.image && file?.version ? (file.pinned ? "Delivered version " : "Version ") + file.version : file ? (file.pinned ? "Delivered version" : "Saved") +
 		(file.version ? " · v" + file.version : "") + (pinned ? " · " + sizeLabel(pinned.size) : "") : "On this device";
 	if (preview.archive) return <ArchiveReader key={preview.archive.source.archive} nav={preview.archive}
-		markdownRef={markdownReader} {...{ pane, inline, close, tools, warnings }} toggle={showTools} expand={preview.expand} viewer={preview.viewer}
+		markdownRef={markdownReader} {...{ pane, inline, close, tools, showDialogs, warnings }} toggle={showTools} expand={preview.expand} viewer={preview.viewer}
 		text={preview.text} details={<>
 			<small>{subtitle}</small>
 			{file && <small>{file.project || "General Chat"} / {file.sessionId}</small>}

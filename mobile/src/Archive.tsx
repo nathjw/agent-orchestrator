@@ -113,9 +113,9 @@ function ArchiveList({ nav }: { nav: Navigation }) {
 	</ReadingPane>;
 }
 
-export function ArchiveReader({ nav, pane, inline, markdownRef, close, tools, toggle, details, warnings, expand, children, viewer, text, returnAnchor }: {
+export function ArchiveReader({ nav, pane, inline, markdownRef, close, tools, showDialogs = true, toggle, details, warnings, expand, children, viewer, text, returnAnchor }: {
 	nav: Navigation; pane?: HTMLElement | null; inline?: boolean; markdownRef?: RefObject<HTMLDivElement | null>; close: () => void;
-	tools: boolean; toggle: (value: boolean) => void; details: ReactNode; warnings?: ReactNode; expand?: ReactNode;
+	tools: boolean; showDialogs?: boolean; toggle: (value: boolean) => void; details: ReactNode; warnings?: ReactNode; expand?: ReactNode;
 	children: ReactNode; viewer?: ReactNode; text?: Extract<MemberPreview, { kind: "text" }>; returnAnchor?: string;
 }) {
 	const { back, title, member, path, archiveName, scope } = nav;
@@ -125,7 +125,7 @@ export function ArchiveReader({ nav, pane, inline, markdownRef, close, tools, to
 	const previous = back && <button className="ghost" aria-label={"Back to " + (path.at(-2) ?? archiveName)}
 		onClick={back}><ArrowLeft /></button>;
 	useLayoutEffect(() => {
-		if (!nav.focus) queueMicrotask(() => frame.current?.querySelector("h2")?.focus({ preventScroll: true }));
+		if (!nav.focus && !tools) queueMicrotask(() => frame.current?.querySelector("h2")?.focus({ preventScroll: true }));
 	}, [member, nav.folder, pane]);
 	const info = <><bdi>{[archiveName, ...path].join(" / ")}</bdi>{details}</>;
 	const reader = <div ref={frame} className="archive-reader">
@@ -137,7 +137,8 @@ export function ArchiveReader({ nav, pane, inline, markdownRef, close, tools, to
 				{previous}
 				<h2 tabIndex={-1} title={title}><bdi>{title}</bdi></h2>
 				{expand}
-				<button className="ghost" aria-label="File actions" aria-haspopup="dialog" aria-expanded={tools}
+				<button className="ghost" aria-label="File actions" aria-haspopup="dialog" aria-expanded={tools && showDialogs}
+					data-restore-focus={tools ? "" : undefined}
 					onClick={() => toggle(true)}><MoreHorizontalIcon /></button>
 				<button className="ghost" aria-label={"Close " + archiveName} onClick={close}><XIcon /></button>
 			</div>
@@ -145,7 +146,7 @@ export function ArchiveReader({ nav, pane, inline, markdownRef, close, tools, to
 				{warnings}
 				{member ? children : <ArchiveList key={nav.folder ?? ""} nav={nav} />}
 			</div>
-			{tools && <Sheet panel="files" title="File actions" anchorBar={bar} close={() => toggle(false)}>
+			{tools && showDialogs && <Sheet panel="files" title="File actions" anchorBar={bar} close={() => toggle(false)}>
 				<div className="panel-list" onClick={e => { if ((e.target as Element).closest("button")) toggle(false); }}>
 					{member?.kind === "text" && <button className="ghost" onClick={nav.toggleReading}>
 						{nav.reading ? "Hide reading controls" : "Reading controls"}</button>}

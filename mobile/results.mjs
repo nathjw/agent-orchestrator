@@ -1,4 +1,5 @@
 import { actionLayout } from "./action-layout.mjs";
+import { archiveHost } from "./archive.mjs";
 import { drawer, reach, settle } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import { tapDuringRefresh } from "./refresh.mjs";
@@ -249,6 +250,41 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await page.getByRole("dialog", { name: "File information" }).waitFor();
 		await back();
 		await button("Close coverage.png").tap();
+		// A pinned archive can replace Results beside Chat, or move from
+		// the companion pane into a modal with its File actions still open.
+		await page.evaluate(archiveHost);
+		await page.evaluate(() => {
+			window.resultLab.task.planningResults[1].references[0].supporting[0].reference = "comparisons.zip";
+		});
+		await pull(page, "results");
+		await page.setViewportSize({ width: 692, height: 716 });
+		const zip = button(/comparisons\.zip · v2/).first();
+		await zip.tap();
+		await button("File actions").tap();
+		await button("Beside chat").tap();
+		await settle(page);
+		await composer.waitFor();
+		await capture("zip-results-paired");
+		assert.equal(await detail.isVisible(), false);
+		await button(/^Screens folder/).tap();
+		assert.equal(await detail.isVisible(), false);
+		await button("Back to comparisons.zip").tap();
+		assert.equal(await detail.isVisible(), false);
+		await button("Close comparisons.zip").tap();
+		await detail.waitFor();
+		await zip.tap();
+		await button("File actions").tap();
+		await page.setViewportSize({ width: 351, height: 758 });
+		await settle(page);
+		await capture("zip-folded-actions");
+		await reach(button("Reply in Chat"), button("Done"));
+		await back();
+		await reach(button("File actions"), button("Close comparisons.zip"));
+		assert.ok(await button("File actions").evaluate(el => document.activeElement === el));
+		await button("Close comparisons.zip").tap();
+		await detail.waitFor();
+		assert.deepEqual(await page.evaluate(() => window.archiveCalls.map(p => [p.path, p.version])),
+			[["comparisons.zip", 2], ["comparisons.zip", 2]]);
 		await cover();
 		await page.reload();
 		await evidence.waitFor();
