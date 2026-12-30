@@ -67,6 +67,34 @@ func (p *ConversationSnapshotResponse) bodyRef(id string, sequence, revision int
 	return &ConversationBodyRef{Token: fmt.Sprintf("%x", hash.Sum(nil)), Bytes: len(text), Format: format}
 }
 
+// Keep every non-excerpt slot for image positions and the total count.
+// If the labels alone exceed the remaining attachment budget, defer the
+// whole set to Desktop so a partial list cannot renumber surviving images.
+func compactPromptContent(content []ConversationContentSummaryResponse, files []PromptFileResponse) ([]ConversationContentSummaryResponse, []PromptFileResponse) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	left := mobileRowBytes - wireSize(files) - 2
+	var slots []ConversationContentSummaryResponse
+	for _, part := range content {
+		if part.Type == "excerpt" {
+			continue
+		}
+		slot := ConversationContentSummaryResponse{Type: part.Type, Name: part.Name}
+		size := wireSize(slot)
+		if slot.Name == "" || size > 512 {
+			slot = ConversationContentSummaryResponse{Type: "file", Name: "Attachment"}
+			size = wireSize(slot)
+		}
+		left -= size + 1
+		if left < 0 {
+			return nil, nil
+		}
+		slots = append(slots, slot)
+	}
+	return slots, files
+}
+
 func (p *ConversationSnapshotResponse) projectMessage(m *ConversationMessageResponse) string {
 	text := m.Text
 	if len(text) > mobileRowBytes || wireSize(text) > mobileRowBytes {
@@ -80,7 +108,8 @@ func (p *ConversationSnapshotResponse) projectMessage(m *ConversationMessageResp
 	}
 	if wireSize(m) > mobileRowBytes+4096 {
 		m.DesktopDetails = true
-		m.Presentation, m.MessageMetadata, m.Content = nil, nil, nil
+		m.Presentation, m.MessageMetadata = nil, nil
+		m.Content, m.PromptFiles = compactPromptContent(m.Content, m.PromptFiles)
 		m.EditAvailable = false
 	}
 	return text
@@ -132,7 +161,8 @@ func (p *ConversationSnapshotResponse) projectActivity(a *ConversationActivityRe
 			}
 		}
 		if wireSize(a) > mobileRowBytes {
-			a.Content, a.Presentation = nil, nil
+			a.Content, a.PromptFiles = compactPromptContent(a.Content, a.PromptFiles)
+			a.Presentation = nil
 			a.DesktopDetails = true
 		}
 	}

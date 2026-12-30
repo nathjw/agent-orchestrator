@@ -4340,13 +4340,21 @@ it("keeps a failed thumbnail and retries the tapped original after out-of-order 
 	await waitFor(() => expect(calls[3]?.args).toEqual(calls[2].args));
 });
 
-it("uses the first structured file in the queue summary and opens the extracted image by token", async () => {
+it.each([
+	{ desktopDetails: false, content: references, count: 3 },
+	{ desktopDetails: true, content: [{ type: "file_reference", name: "Brief.md" }], count: 2 },
+])("keeps the first queued file and image token with compacted details $desktopDetails", async ({ desktopDetails, content, count }) => {
 	const { state, view, connect, calls } = fixture();
 	addQueue(state.chat);
-	Object.assign(state.chat.messages[1], { text: "", content: references, promptFiles: [{ ...promptImage, ordinal: 2 }] });
+	Object.assign(state.chat.messages[1], { text: "", desktopDetails, content, promptFiles: [{ ...promptImage, ordinal: 2 }] });
 	render(view(connect()));
 	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued.*Brief.md/ }));
-	fireEvent.click(button("Open Shared name.png · 2 of 3"));
+	const first = document.querySelector(".queued-entry .prompt-set > :first-child")!;
+	expect(first).toHaveTextContent("1 of " + count);
+	expect(first).toHaveTextContent("#1 Brief.md");
+	expect(first.querySelector("button")).toBeNull();
+	if (desktopDetails) expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
+	fireEvent.click(button("Open Shared name.png · 2 of " + count));
 	await waitFor(() => expect(calls[0]?.args).toMatchObject({ token: promptImage.token, sequence: 2, thumbnail: false }));
 });
 
