@@ -1,11 +1,11 @@
-import { busyWorkspace } from "./test/itemHistory";
+import { busyWorkspace, nearLimit } from "./test/itemHistory";
 import { restoreRoutes, Shell } from "./Shell";
 import { choose, header, menu } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Fixture, lab } from "./test/Fixture";
-import { DraftField, ReadingPane, useView, Workspace, type Scope } from "./Workspace";
+import { DraftField, itemScope, ReadingPane, useView, Workspace, type Scope } from "./Workspace";
 import { measure } from "./window";
 import type { NativePort } from "./bridge";
 import { workspaceLimit } from "./hosts";
@@ -246,6 +246,38 @@ it("bounds old and new item views by serialized cost and keeps the open revision
 		<Item scope={{ project, form: "item", instance: item, version: "599" }} />
 	</Workspace>);
 	expect(button("title")).toHaveAttribute("aria-pressed", "false");
+});
+
+it("saves the reopened item's anchor in the selection checkpoint before the pane mounts", () => {
+	resize(351, 758);
+	vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
+	const { port, sent, saved } = device();
+	const project = { id: "park", label: "Park" };
+	const createdAt = "2026-11-02T10:30:00Z";
+	const target = { kind: "item", item: "trail", revision: "3", createdAt } as const;
+	const anchor = (id: string) => JSON.stringify([project.id, id, null, "item", createdAt, "anchor"]);
+	const initial = nearLimit(lab.handle, [
+		[JSON.stringify(["", null, null, null, null, "destination"]), { id: project.id }],
+		[JSON.stringify([project.id, null, null, null, null, "history"]), [{ page: "Queue" }]],
+		[JSON.stringify([project.id, null, null, null, null, "editing"]), false],
+		[anchor(target.item), { item: "settings", top: 425, offset: -14 }],
+		...["lake", "river", "bridge"].map((id): [string, unknown] => [anchor(id), { item: "brief", top: 72, offset: 0 }]),
+	]);
+	const view = () => <Workspace port={port} handle={lab.handle} initial={saved() ?? initial}>
+		<Shell host={lab} project={project} screens={{ Queue: {
+			list: nav => <button data-anchor={target.item} data-created={createdAt}
+				onClick={e => nav.select(target, e.currentTarget)}>Reopen trail</button>,
+			detail: detail => detail.kind === "item" && <ReadingPane label="Work item" scope={itemScope(project.id, detail)}>Trail</ReadingPane>,
+		} }} />
+	</Workspace>;
+	const app = render(view());
+	fireEvent.click(button("Reopen trail"));
+	expect(sent).toHaveLength(1);
+	expect(saved()!.length).toBeLessThanOrEqual(workspaceLimit);
+	app.unmount();
+	render(view());
+	expect(screen.getByRole("region", { name: "Work item" }).scrollTop).toBe(425);
+	expect(new Map(JSON.parse(saved()!).entries).has(anchor("lake"))).toBe(false);
 });
 
 it("bounds Details checkpoints when focusing Technical details across many agents without scrolling", () => {

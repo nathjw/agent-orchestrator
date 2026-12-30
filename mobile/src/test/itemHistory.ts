@@ -1,5 +1,12 @@
 import { workspaceLimit } from "../hosts";
 
+// Leave room for the existing entries but force the next route or receipt to reclaim space.
+export function nearLimit(handle: string, entries: [string, unknown][]) {
+	const recovery = JSON.stringify(["park", "one", null, "item", "1", "recovery"]);
+	const encode = (data: string) => JSON.stringify({ v: 1, handle, entries: [...entries, [recovery, data]] });
+	return encode("x".repeat(workspaceLimit - encode("").length - 8));
+}
+
 // V1 saved each disclosure and reading position independently, in write order.
 export function busyWorkspace(handle: string, saved: [string, unknown][] = []) {
 	const entries = [...saved];

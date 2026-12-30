@@ -3,7 +3,7 @@ import { Profiler } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { NativePort } from "./bridge";
-import { busyWorkspace } from "./test/itemHistory";
+import { busyWorkspace, nearLimit } from "./test/itemHistory";
 import { delayed, phone } from "./test/setup";
 import { digest } from "./Attachments";
 import { workspaceLimit } from "./hosts";
@@ -16,7 +16,7 @@ import { withAttachmentReferences } from "../../frontend/src/renderer/components
 import { promptParts } from "./PromptFiles";
 import { mergeHistory, retainHistory, type Message } from "./conversation";
 import type { Navigation } from "./Shell";
-import { Workspace } from "./Workspace";
+import { useView, Workspace } from "./Workspace";
 
 const row = { id: "one", projectId: "park", createdAt: "now", status: "idle", interactionState: "available", statusReadiness: "ready", mode: "chat",
 	activity: { state: "idle" }, harness: "codex", prs: [] } as unknown as Session;
@@ -85,7 +85,7 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			<Chat {...pin} {...options} nav={{} as Navigation} handle="test" client={client} row={recipient} lead={lead} stale={false} />
 		</Frame>
 	</Workspace>;
-	return { state, calls, view, connect };
+	return { state, calls, view, connect, storage };
 }
 
 it.each([
@@ -208,14 +208,43 @@ it("checkpoints one attached reply after item browsing and reconciles a lost ack
 	expect(phone.get("test")).toEqual({ [other]: untouched });
 });
 
+it.each(["restore", "switch"])("reclaims another project's marks before sending directly from Chat on %s", async mode => {
+	const { state, calls, view, connect, storage } = fixture();
+	const destination = JSON.stringify(["", null, null, null, null, "destination"]);
+	const marks = JSON.stringify(["lake", null, null, "inbox", null, "seen"]);
+	const seen = Object.fromEntries(Array.from({ length: 32 }, (_, i) => ["notice-" + i, "seen"]));
+	state.saved = nearLimit("test", [[destination, { id: mode === "restore" ? "park" : "lake" }], [marks, seen]]);
+	function Switch() {
+		const [, select] = useView({ project: "" }, "destination", { id: "lake" });
+		return <button onClick={() => select({ id: "park" })}>Open Park</button>;
+	}
+	const chat = view(connect());
+	if (mode === "switch") {
+		const app = render(<Workspace handle="test" port={storage} initial={state.saved}><Switch /></Workspace>);
+		fireEvent.click(button("Open Park"));
+		app.rerender(chat);
+	} else render(chat);
+	await screen.findByText("First reply");
+	text("Check the trail");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls[0]?.op).toBe("sendSessionConversationMessage"));
+	const saved = new Map(JSON.parse(state.saved).entries);
+	expect(saved.get(destination)).toEqual({ id: "park" });
+	expect(saved.has(marks)).toBe(false);
+	expect(state.saved.length).toBeLessThanOrEqual(workspaceLimit);
+	expect(state.saved).toContain(calls[0].args.clientMessageId);
+	await act(async () => calls[0].respond(200, { duplicate: false, state: "accepted" }));
+	expect(calls).toHaveLength(1);
+});
+
 it.each(["storage", "essential state"])("keeps Chat text when the request ID cannot be committed (%s)", async failure => {
 	const { state, calls, view, connect } = fixture();
 	const marks = JSON.stringify(["park", null, null, "inbox", null, "seen"]);
-	const recovery = JSON.stringify(["park", "one", null, "item", "1", "recovery"]);
+	const destination = JSON.stringify(["", null, null, null, null, "destination"]);
 	const seen = Object.fromEntries(Array.from({ length: 32 }, (_, i) => ["notice-" + i, "seen"]));
 	// The ID would fit only by dropping the active read marks.
-	const encode = (data: string) => JSON.stringify({ v: 1, handle: "test", entries: [[marks, seen], [recovery, data]] });
-	state.saved = failure === "storage" ? busyWorkspace("test") : encode("x".repeat(workspaceLimit - encode("").length - 8));
+	state.saved = failure === "storage" ? busyWorkspace("test") : nearLimit("test", [[destination, { id: "park" }], [marks, seen]]);
 	state.checkpoint = vi.fn();
 	const client = connect();
 	const app = render(view(client));
