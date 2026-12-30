@@ -2393,6 +2393,27 @@ func (q *Queries) ResolveConversationApproval(ctx context.Context, arg ResolveCo
 	return err
 }
 
+const saveRetiredOrchestratorHistory = `-- name: SaveRetiredOrchestratorHistory :exec
+INSERT INTO retired_orchestrator_history (session_id, conversation_id, branch_id, after_sequence, latest_sequence)
+SELECT s.id, c.id, c.active_branch_id, ?1, c.latest_sequence
+FROM conversations c JOIN sessions s ON c.current_session_id = s.id AND s.project_id = c.project_id
+WHERE c.id = ?2 AND c.scope = 'project'
+  AND s.kind = 'orchestrator' AND s.is_terminated = 1
+ON CONFLICT(session_id) DO UPDATE SET
+    conversation_id = excluded.conversation_id, branch_id = excluded.branch_id,
+    after_sequence = excluded.after_sequence, latest_sequence = excluded.latest_sequence
+`
+
+type SaveRetiredOrchestratorHistoryParams struct {
+	AfterSequence  int64
+	ConversationID string
+}
+
+func (q *Queries) SaveRetiredOrchestratorHistory(ctx context.Context, arg SaveRetiredOrchestratorHistoryParams) error {
+	_, err := q.db.ExecContext(ctx, saveRetiredOrchestratorHistory, arg.AfterSequence, arg.ConversationID)
+	return err
+}
+
 const selectAutoResumeConversationTurns = `-- name: SelectAutoResumeConversationTurns :many
 SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json FROM conversation_turns
 WHERE usage_limit_auto_resume = 1
@@ -2588,9 +2609,9 @@ func (q *Queries) SelectConversationActivities(ctx context.Context, conversation
 
 const selectConversationActivitiesPage = `-- name: SelectConversationActivitiesPage :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
-    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    SELECT COALESCE(NULLIF(CAST(?2 AS TEXT), ''), conversations.active_branch_id), CAST(NULL AS INTEGER)
     FROM conversations
-    WHERE conversations.id = ?2
+    WHERE conversations.id = ?3
     UNION ALL
     SELECT branch.parent_branch_id,
            CASE
@@ -2606,20 +2627,20 @@ SELECT conversation_activities.id, conversation_activities.sequence,
        length(CAST(conversation_activities.summary AS BLOB)) + length(CAST(conversation_activities.detail_json AS BLOB)) + length(CAST(conversation_activities.command_output AS BLOB)) + length(CAST(conversation_activities.streamed_text AS BLOB)) AS row_bytes
 FROM conversation_activities
 JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
-WHERE conversation_activities.conversation_id = ?2
-  AND conversation_activities.sequence < ?3
+WHERE conversation_activities.conversation_id = ?3
+  AND conversation_activities.sequence < ?4
   AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
   -- An AO action outlives its turn: rolling back does not undo a spawn or a kill.
   AND (conversation_activities.turn_id IS NULL OR conversation_activities.kind = 'ao_action' OR conversation_activities.turn_id NOT IN (
       SELECT discarded.id FROM conversation_turns AS discarded
-      WHERE discarded.conversation_id = ?2
+      WHERE discarded.conversation_id = ?3
         AND (
           discarded.rolled_back_at IS NOT NULL
           OR discarded.state = 'cancelled'
         )
   ))
 ORDER BY conversation_activities.sequence DESC
-LIMIT ?4
+LIMIT ?5
 ), page_budget(id, sequence, total_bytes, row_position) AS (
     SELECT id, sequence,
            SUM(row_bytes) OVER (ORDER BY sequence DESC ROWS UNBOUNDED PRECEDING) AS total_bytes,
@@ -2634,6 +2655,7 @@ ORDER BY budget.sequence DESC
 
 type SelectConversationActivitiesPageParams struct {
 	PageBytes      int64
+	HistoryBranch  string
 	ConversationID string
 	BeforeSequence int64
 	PageLimit      int64
@@ -2644,6 +2666,7 @@ type SelectConversationActivitiesPageParams struct {
 func (q *Queries) SelectConversationActivitiesPage(ctx context.Context, arg SelectConversationActivitiesPageParams) ([]ConversationActivity, error) {
 	rows, err := q.db.QueryContext(ctx, selectConversationActivitiesPage,
 		arg.PageBytes,
+		arg.HistoryBranch,
 		arg.ConversationID,
 		arg.BeforeSequence,
 		arg.PageLimit,
@@ -3706,9 +3729,9 @@ func (q *Queries) SelectConversationMessages(ctx context.Context, conversationID
 
 const selectConversationMessagesPage = `-- name: SelectConversationMessagesPage :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
-    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    SELECT COALESCE(NULLIF(CAST(?2 AS TEXT), ''), conversations.active_branch_id), CAST(NULL AS INTEGER)
     FROM conversations
-    WHERE conversations.id = ?2
+    WHERE conversations.id = ?3
     UNION ALL
     SELECT branch.parent_branch_id,
            CASE
@@ -3724,12 +3747,12 @@ SELECT conversation_messages.id, conversation_messages.sequence,
        length(CAST(conversation_messages.text AS BLOB)) + length(CAST(conversation_messages.delivery_content_json AS BLOB)) + length(CAST(conversation_messages.message_metadata_json AS BLOB)) AS row_bytes
 FROM conversation_messages
 JOIN active_path AS path ON path.branch_id = conversation_messages.branch_id
-WHERE conversation_messages.conversation_id = ?2
-  AND conversation_messages.sequence < ?3
+WHERE conversation_messages.conversation_id = ?3
+  AND conversation_messages.sequence < ?4
   AND (path.max_sequence IS NULL OR conversation_messages.sequence <= path.max_sequence)
   AND (conversation_messages.turn_id IS NULL OR conversation_messages.turn_id NOT IN (
       SELECT discarded.id FROM conversation_turns AS discarded
-      WHERE discarded.conversation_id = ?2
+      WHERE discarded.conversation_id = ?3
         AND (
           discarded.rolled_back_at IS NOT NULL
           OR (discarded.promoted_to_turn_id IS NOT NULL AND discarded.batched_input = 0)
@@ -3737,7 +3760,7 @@ WHERE conversation_messages.conversation_id = ?2
         )
   ))
 ORDER BY conversation_messages.sequence DESC
-LIMIT ?4
+LIMIT ?5
 ), page_budget(id, sequence, total_bytes, row_position) AS (
     SELECT id, sequence,
            SUM(row_bytes) OVER (ORDER BY sequence DESC ROWS UNBOUNDED PRECEDING) AS total_bytes,
@@ -3752,6 +3775,7 @@ ORDER BY budget.sequence DESC
 
 type SelectConversationMessagesPageParams struct {
 	PageBytes      int64
+	HistoryBranch  string
 	ConversationID string
 	BeforeSequence int64
 	PageLimit      int64
@@ -3762,6 +3786,7 @@ type SelectConversationMessagesPageParams struct {
 func (q *Queries) SelectConversationMessagesPage(ctx context.Context, arg SelectConversationMessagesPageParams) ([]ConversationMessage, error) {
 	rows, err := q.db.QueryContext(ctx, selectConversationMessagesPage,
 		arg.PageBytes,
+		arg.HistoryBranch,
 		arg.ConversationID,
 		arg.BeforeSequence,
 		arg.PageLimit,
@@ -4290,7 +4315,7 @@ func (q *Queries) SelectConversationTurns(ctx context.Context, conversationID st
 
 const selectConversationTurnsPage = `-- name: SelectConversationTurnsPage :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
-    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    SELECT COALESCE(NULLIF(CAST(?4 AS TEXT), ''), conversations.active_branch_id), CAST(NULL AS INTEGER)
     FROM conversations
     WHERE conversations.id = ?1
     UNION ALL
@@ -4342,12 +4367,18 @@ type SelectConversationTurnsPageParams struct {
 	ConversationID string
 	OldestSequence int64
 	BeforeSequence int64
+	HistoryBranch  string
 }
 
 // Turns represented by one bounded timeline page. Active turns are included
 // even before their first item arrives, so the live-turn controls never vanish.
 func (q *Queries) SelectConversationTurnsPage(ctx context.Context, arg SelectConversationTurnsPageParams) ([]ConversationTurn, error) {
-	rows, err := q.db.QueryContext(ctx, selectConversationTurnsPage, arg.ConversationID, arg.OldestSequence, arg.BeforeSequence)
+	rows, err := q.db.QueryContext(ctx, selectConversationTurnsPage,
+		arg.ConversationID,
+		arg.OldestSequence,
+		arg.BeforeSequence,
+		arg.HistoryBranch,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -5064,6 +5095,27 @@ func (q *Queries) SelectReservedConversationTurnForPromotion(ctx context.Context
 		&i.Origin,
 		&i.AuthoredByUser,
 		&i.DeliveryContentJson,
+	)
+	return i, err
+}
+
+const selectRetiredOrchestratorHistory = `-- name: SelectRetiredOrchestratorHistory :one
+SELECT h.session_id, h.conversation_id, h.branch_id, h.after_sequence, h.latest_sequence FROM retired_orchestrator_history h
+JOIN sessions s ON s.id = h.session_id
+JOIN conversations c ON c.id = h.conversation_id AND c.project_id = s.project_id
+WHERE h.session_id = ? AND s.kind = 'orchestrator' AND s.is_terminated = 1
+  AND c.scope = 'project' AND c.current_session_id <> s.id
+`
+
+func (q *Queries) SelectRetiredOrchestratorHistory(ctx context.Context, sessionID string) (RetiredOrchestratorHistory, error) {
+	row := q.db.QueryRowContext(ctx, selectRetiredOrchestratorHistory, sessionID)
+	var i RetiredOrchestratorHistory
+	err := row.Scan(
+		&i.SessionID,
+		&i.ConversationID,
+		&i.BranchID,
+		&i.AfterSequence,
+		&i.LatestSequence,
 	)
 	return i, err
 }

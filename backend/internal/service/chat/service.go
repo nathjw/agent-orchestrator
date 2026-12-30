@@ -2488,6 +2488,25 @@ func (s *Service) sessionSnapshot(ctx context.Context, id domain.SessionID, page
 
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if errors.Is(err, domain.ErrNoConversation) {
+		if history, ok := s.store.(interface {
+			RetiredOrchestratorHistory(context.Context, domain.SessionID, domain.ProjectID, int64, int64, int64) (ConversationRows, error)
+		}); ok && record.IsTerminated && record.Kind == domain.KindOrchestrator && record.ProjectID != "" {
+			var bounds snapshotPage
+			if page != nil {
+				bounds = *page
+			}
+			rows, readErr := history.RetiredOrchestratorHistory(ctx, id, record.ProjectID, bounds.before, bounds.after, bounds.limit)
+			if readErr == nil {
+				snapshot := snapshotFromRows(rows, nil)
+				snapshot.SessionID, snapshot.Harness, snapshot.Mode = id, record.Harness, domain.SessionModeChat
+				snapshot.Controller = ports.ChatControllerStopped
+				snapshot.AfterSequence = rows.AfterSequence
+				return snapshot, nil
+			}
+			if !errors.Is(readErr, domain.ErrNoConversation) {
+				return Snapshot{}, readErr
+			}
+		}
 		// A chat session has no conversation until its controller first starts.
 		// That is an empty conversation, not a failure — returning an error here
 		// would make a brand-new session look broken.

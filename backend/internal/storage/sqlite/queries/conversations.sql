@@ -1007,7 +1007,7 @@ LIMIT 1;
 -- even before their first item arrives, so the live-turn controls never vanish.
 -- name: SelectConversationTurnsPage :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
-    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    SELECT COALESCE(NULLIF(CAST(sqlc.arg(history_branch) AS TEXT), ''), conversations.active_branch_id), CAST(NULL AS INTEGER)
     FROM conversations
     WHERE conversations.id = sqlc.arg(conversation_id)
     UNION ALL
@@ -1472,7 +1472,7 @@ ORDER BY conversation_messages.sequence;
 -- oversized row remains readable so every page cursor can advance.
 -- name: SelectConversationMessagesPage :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
-    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    SELECT COALESCE(NULLIF(CAST(sqlc.arg(history_branch) AS TEXT), ''), conversations.active_branch_id), CAST(NULL AS INTEGER)
     FROM conversations
     WHERE conversations.id = sqlc.arg(conversation_id)
     UNION ALL
@@ -1812,7 +1812,7 @@ ORDER BY conversation_activities.sequence;
 -- oversized row remains readable so every page cursor can advance.
 -- name: SelectConversationActivitiesPage :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
-    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    SELECT COALESCE(NULLIF(CAST(sqlc.arg(history_branch) AS TEXT), ''), conversations.active_branch_id), CAST(NULL AS INTEGER)
     FROM conversations
     WHERE conversations.id = sqlc.arg(conversation_id)
     UNION ALL
@@ -2344,3 +2344,20 @@ VALUES (?, ?) ON CONFLICT (conversation_id, harness) DO NOTHING;
 -- name: ClearConversationPermissionPending :exec
 DELETE FROM conversation_pending_permissions
 WHERE conversation_id = ? AND harness = ?;
+
+-- name: SaveRetiredOrchestratorHistory :exec
+INSERT INTO retired_orchestrator_history (session_id, conversation_id, branch_id, after_sequence, latest_sequence)
+SELECT s.id, c.id, c.active_branch_id, sqlc.arg(after_sequence), c.latest_sequence
+FROM conversations c JOIN sessions s ON c.current_session_id = s.id AND s.project_id = c.project_id
+WHERE c.id = sqlc.arg(conversation_id) AND c.scope = 'project'
+  AND s.kind = 'orchestrator' AND s.is_terminated = 1
+ON CONFLICT(session_id) DO UPDATE SET
+    conversation_id = excluded.conversation_id, branch_id = excluded.branch_id,
+    after_sequence = excluded.after_sequence, latest_sequence = excluded.latest_sequence;
+
+-- name: SelectRetiredOrchestratorHistory :one
+SELECT h.* FROM retired_orchestrator_history h
+JOIN sessions s ON s.id = h.session_id
+JOIN conversations c ON c.id = h.conversation_id AND c.project_id = s.project_id
+WHERE h.session_id = ? AND s.kind = 'orchestrator' AND s.is_terminated = 1
+  AND c.scope = 'project' AND c.current_session_id <> s.id;

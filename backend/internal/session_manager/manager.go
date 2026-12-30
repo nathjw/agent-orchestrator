@@ -3330,6 +3330,17 @@ func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID)
 	if !ok || rec.IsTerminated {
 		return nil
 	}
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		var release func()
+		rec, release, err = m.fenceChatStop(ctx, rec)
+		if err != nil {
+			return err
+		}
+		defer release()
+		if err := m.stopOwnedChat(ctx, id); err != nil {
+			return fmt.Errorf("retire replacement %s: stop Chat: %w", id, err)
+		}
+	}
 	if rec.Metadata.WorkspacePath == "" || rec.Metadata.Branch == "" {
 		if err := m.store.DeleteSessionWorktrees(ctx, rec.ID); err != nil {
 			return fmt.Errorf("retire replacement %s: clear restore markers: %w", id, err)
@@ -3631,6 +3642,14 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, allowExite
 	if rec.IsTerminated {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrTerminated)
 	}
+	if ExpectedAgentRevision(ctx) != "" && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		var release func()
+		rec, release, err = m.fenceChatStop(ctx, rec)
+		if err != nil {
+			return domain.SessionRecord{}, err
+		}
+		defer release()
+	}
 	if err := checkAgentRevision(ctx, rec); err != nil {
 		return domain.SessionRecord{}, err
 	}
@@ -3708,6 +3727,45 @@ func (m *Manager) releaseTerminalRuntime(ctx context.Context, rec domain.Session
 	return nil
 }
 
+// Branch activation takes the Chat gate independently of the manager lease.
+// Wait for it, then pin intake and replacement through shutdown and re-read
+// the durable owner before touching any provider, side chat or workspace.
+func (m *Manager) fenceChatStop(ctx context.Context, observed domain.SessionRecord) (domain.SessionRecord, func(), error) {
+	fencer, ok := m.chat.(interface {
+		FenceTaskStop(context.Context, domain.SessionID) (func(), error)
+	})
+	if !ok {
+		return domain.SessionRecord{}, nil, ErrIncompleteHandle
+	}
+	release, err := fencer.FenceTaskStop(ctx, observed.ID)
+	if err != nil {
+		return domain.SessionRecord{}, nil, err
+	}
+	current, err := m.getRecord(ctx, observed.ID)
+	if err == nil && (current.IsTerminated || current.Mode != observed.Mode ||
+		current.Metadata.ControllerGeneration != observed.Metadata.ControllerGeneration) {
+		err = domain.ErrTaskChanged
+	}
+	if err == nil {
+		err = checkAgentRevision(ctx, current)
+	}
+	if err != nil {
+		release()
+		return domain.SessionRecord{}, nil, err
+	}
+	return current, release, nil
+}
+
+func (m *Manager) stopOwnedChat(ctx context.Context, id domain.SessionID) error {
+	stopper, ok := m.chat.(interface {
+		StopTaskChat(context.Context, domain.SessionID) error
+	})
+	if !ok {
+		return ErrIncompleteHandle
+	}
+	return stopper.StopTaskChat(ctx, id)
+}
+
 // stopAgentController is the single controller-stop primitive used by the
 // public exit-agent operation and coordinated Codex account switching. It
 // never terminates the AO session or releases its worktree.
@@ -3716,15 +3774,8 @@ func (m *Manager) stopAgentController(ctx context.Context, rec domain.SessionRec
 		if m.chat == nil {
 			return ErrIncompleteHandle
 		}
-		// A cost stop requires proof for side and retained provider hosts too.
-		if rec.TaskCostLimitReached {
-			stopper, ok := m.chat.(interface {
-				StopTaskChat(context.Context, domain.SessionID) error
-			})
-			if !ok {
-				return errors.New("confirmed task Chat stop is unavailable")
-			}
-			return stopper.StopTaskChat(ctx, rec.ID)
+		if rec.TaskCostLimitReached || ExpectedAgentRevision(ctx) != "" {
+			return m.stopOwnedChat(ctx, rec.ID)
 		}
 		return m.chat.StopChat(ctx, rec.ID)
 	}
