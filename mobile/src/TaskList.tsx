@@ -131,19 +131,26 @@ export function TaskList({ project, client, nav, attention }: Props) {
 	const [read, mark] = useView<Record<string, number>>({ project: "" }, "seen", {});
 	const readKey = (row: Session) => JSON.stringify([project, row.id, row.createdAt]);
 	useEffect(() => { if (!baseline) setBaseline(Date.now()); }, [baseline]);
-	// Keep a reprioritization out from under a finger. A disappearing row
-	// still unmounts immediately so ReadingPane can reject the obsolete tap.
-	const [press, setPress] = useState<{ id: number; rows: Session[] }>();
+	// Inbox can reprioritize chats independently of the session snapshot.
+	// Hold the displayed order, but keep request destinations live so
+	// ReadingPane can reject a removed or retargeted button.
+	const [press, setPress] = useState<{ id: number; rows: Session[]; order?: Map<string, number> }>();
 	useEffect(() => {
 		if (!press) return;
-		const release = (event: PointerEvent) => {
-			if (event.pointerId === press.id) setPress(undefined);
-		};
+		let frame = 0;
 		const cancel = () => setPress(undefined);
+		const release = (event: PointerEvent) => {
+			if (event.pointerId !== press.id) return;
+			// Chromium still has to dispatch mouseup and click after pointerup.
+			// Moving the button during capture can swallow the click entirely.
+			if (press.order && event.type === "pointerup") frame = requestAnimationFrame(cancel);
+			else cancel();
+		};
 		window.addEventListener("pointerup", release, true);
 		window.addEventListener("pointercancel", release, true);
 		window.addEventListener("blur", cancel);
 		return () => {
+			cancelAnimationFrame(frame);
 			window.removeEventListener("pointerup", release, true);
 			window.removeEventListener("pointercancel", release, true);
 			window.removeEventListener("blur", cancel);
@@ -173,7 +180,11 @@ export function TaskList({ project, client, nav, attention }: Props) {
 	const unknown = !query.verified || needs && (attention.stale || needsQueue && !queue?.confirmed);
 	const total = visible.length + alerts.length;
 	const grouped = !active;
-	if (!project && !history) visible.sort((a, b) => chatRank(a) - chatRank(b));
+	if (!project && !history) {
+		const order = rows === press?.rows ? press.order : undefined;
+		visible.sort((a, b) => order ? (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size) :
+			chatRank(a) - chatRank(b));
+	}
 	const totals = query.value?.counts ?? { active: 0, onHold: 0, completed: 0 };
 	if (!query.value?.counts) for (const { row } of visible) totals[section(row)]++;
 	const stopping = needsQueue && queue?.state && (queue.state.shutdown ||
@@ -315,7 +326,10 @@ export function TaskList({ project, client, nav, attention }: Props) {
 					{start && <h2 className="task-bucket">{headings[bucket]} <span>{totals[bucket]}{!query.value?.counts && more && "+"}</span></h2>}
 					<button className={"task-row session-row" + (project ? "" : " chat-row")} data-anchor={id} data-destination={entry && entryKey(entry)}
 						onPointerDown={event => {
-							if ((grouped || !project) && event.isPrimary) setPress({ id: event.pointerId, rows });
+							if ((grouped || !project) && event.isPrimary) setPress({
+								id: event.pointerId, rows,
+								order: project || history ? undefined : new Map(visible.map(({ id }, index) => [id, index])),
+							});
 						}}
 						onClick={event => open(row, entry, event.currentTarget)}
 						aria-pressed={selected?.kind === "task" && selected.instance === id}>

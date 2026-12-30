@@ -396,6 +396,36 @@ async function checkChatList({ page, button, before, capture, back, resize, targ
 	const long = "Compare trail maps and list the changes to the walking routes near the old river crossing";
 	const entries = [{ project: "", task: "ask", agent: "ask", created, agentCreated: created,
 		kind: "approval", title: "Permit", ref: "tool", chat: true }];
+	// Inbox can change the displayed priority without changing any session.
+	await open([hi, chat("ask", "Permit")]);
+	async function pressDuringInbox(row, requests, updated) {
+		await page.evaluate(entries => {
+			window.holdNext("getInbox");
+			sessionStorage.generalInbox = JSON.stringify(entries);
+			window.unrelated();
+		}, requests);
+		await page.waitForFunction(() => window.held.has("getInbox"));
+		await observeControl(row);
+		const original = await row.boundingBox();
+		await page.mouse.move(original.x + original.width / 2, original.y + original.height / 2);
+		await page.mouse.down();
+		await page.evaluate(() => window.held.get("getInbox")());
+		await updated.waitFor();
+		await settle(page);
+		assert.equal((await row.boundingBox()).y, original.y);
+		await page.mouse.up();
+	}
+	await pressDuringInbox(button(/^Hi.*Idle/), entries, button(/^Permit.*Review tool request/));
+	assert.equal(await page.evaluate(() => window.tapTrace.clicks), 1);
+	await page.locator('[data-anchor="sent-0"]').getByText("Hi", { exact: true }).waitFor();
+	await back();
+	assert.deepEqual(await rows.locator("strong").allTextContents(), ["Permit", "Hi"]);
+	const reads = () => page.evaluate(() => window.calls.filter(op => op === "getSession").length);
+	const prior = await reads();
+	await pressDuringInbox(rows.filter({ hasText: "Permit" }), [], button(/^Permit.*Idle/));
+	await page.getByText(/That destination changed/).waitFor();
+	assert.equal(await reads(), prior);
+
 	await open([...examples, chat("ask", "Permit"), chat("old", "Cancelled", { queueRequestResolved: true, status: "needs_input" }),
 		...Array.from({ length: 32 }, (_, i) => chat("route-" + i, "Route " + i)),
 		chat("a", long), chat("b", long), chat("end", "Expedition", done)], entries);
