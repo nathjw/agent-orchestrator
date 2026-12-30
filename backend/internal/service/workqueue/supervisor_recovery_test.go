@@ -7,6 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
@@ -147,4 +149,89 @@ func TestHibernatedQueueSupervisorRemainsEligible(t *testing.T) {
 	require.ErrorIs(t, rt.NotifyAttention(ctx, item, p), errRecoveryPending)
 	require.NoError(t, coordinator.Process(ctx, attentionReceipt(t, st).ID))
 	require.Equal(t, 1, delivery.calls)
+}
+
+func TestTerminalSupervisorResumeProtocolGrace(t *testing.T) {
+	for _, scenario := range []string{"acknowledged", "timeout", "later idle", "uncertain write"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			s, st, rt, _, _, item := attentionDeliveryFixture(t)
+			now := time.Now().UTC().Add(-time.Minute)
+			orch, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: item.ProjectID, Kind: domain.KindOrchestrator,
+				Mode: domain.SessionModeTUI, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{RuntimeLaunchID: "original"},
+				Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now})
+			require.NoError(t, err)
+			item.OrchestratorID = orch.ID
+			require.NoError(t, st.UpdateWorkQueueItem(ctx, item))
+			item = read(t, s, item.ID)
+			sink := &queueMessageSink{}
+			c := coordination.New(coordination.Deps{Store: st, Messenger: sink, HoldWork: s.HoldWork,
+				NativeSupported: func(domain.AgentHarness) bool { return true }, Now: func() time.Time { return now }})
+			rt.Coordination = c
+			signal := func(event, key string) {
+				t.Helper()
+				rec, found, err := st.GetSession(ctx, orch.ID)
+				require.NoError(t, err)
+				require.True(t, found)
+				rec.UpdatedAt = now
+				applied, err := st.UpdateSessionFromActivitySignalAndRecordCoordination(ctx, rec, rec.Revision, "", ports.ActivitySignal{
+					Event: event, LaunchID: rec.Metadata.RuntimeLaunchID, CoordinationID: key, ProviderTurnID: "turn", Timestamp: now, CoordinationProtocol: 1})
+				require.NoError(t, err)
+				require.True(t, applied)
+			}
+			signal("session-start", "")
+			id := reserveAttention(t, rt, item, 1)
+			if scenario == "uncertain write" {
+				begun, err := st.BeginCoordinationDispatch(ctx, id, domain.SessionModeTUI, "original", now)
+				require.NoError(t, err)
+				require.True(t, begun)
+			}
+			setSupervisorActivity(t, st, orch.ID, domain.ActivityExited)
+			now = now.Add(45 * time.Second)
+			require.NoError(t, c.Process(ctx, id))
+			require.Zero(t, sink.calls)
+			require.NoError(t, lifecycle.New(st, nil).MarkSpawned(ctx, orch.ID, domain.SessionMetadata{RuntimeLaunchID: "resumed"}))
+			resumed, found, err := st.GetSession(ctx, orch.ID)
+			require.NoError(t, err)
+			require.True(t, found)
+			launch := resumed.Activity.LastActivityAt
+			require.Greater(t, launch.Sub(attentionWork(t, st, id).CreatedAt), 30*time.Second)
+			now = launch.Add(time.Second)
+			require.NoError(t, c.Process(ctx, id))
+			require.Zero(t, sink.calls)
+			if scenario == "uncertain write" {
+				require.Equal(t, "delivery_unknown", attentionWork(t, st, id).Outcome)
+				signal("session-start", "")
+				require.NoError(t, c.Process(ctx, id))
+				require.Zero(t, sink.calls)
+				return
+			}
+			require.Equal(t, "pending", attentionWork(t, st, id).Phase)
+			now = launch.Add(29 * time.Second)
+			require.NoError(t, c.Process(ctx, id))
+			require.Equal(t, "pending", attentionWork(t, st, id).Phase)
+			require.Zero(t, sink.calls)
+			if scenario == "timeout" || scenario == "later idle" {
+				require.NoError(t, st.TouchCoordinationWork(ctx, id, now))
+				resumed.UpdatedAt = now
+				if scenario == "later idle" {
+					resumed.FirstSignalAt = launch.Add(5 * time.Second)
+					resumed.Activity.LastActivityAt = now
+				}
+				require.NoError(t, st.UpdateSession(ctx, resumed))
+				now = launch.Add(30 * time.Second)
+				require.NoError(t, c.Process(ctx, id))
+				require.Equal(t, "failed", attentionWork(t, st, id).Outcome)
+				require.Zero(t, sink.calls)
+				return
+			}
+			signal("session-start", "")
+			require.NoError(t, c.Process(ctx, id))
+			require.Equal(t, "resumed", attentionWork(t, st, id).TargetLaunchID)
+			signal("user-prompt-submit", domain.CoordinationWorkDeliveryID(id))
+			require.NoError(t, c.Process(ctx, id))
+			require.Equal(t, "running", attentionWork(t, st, id).Phase)
+			require.Equal(t, 1, sink.calls)
+		})
+	}
 }

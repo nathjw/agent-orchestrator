@@ -525,6 +525,8 @@ func (s *Service) executionBlocked(ctx context.Context, rec domain.SessionRecord
 	return !found || parent.IsTerminated || parent.ExecutionBlocked(), err
 }
 
+const nativeHooksRequired = "WORK_TERMINAL_HOOKS_REQUIRED"
+
 func (s *Service) requireNativeProtocol(ctx context.Context, rec domain.SessionRecord) error {
 	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI {
 		return nil
@@ -537,7 +539,7 @@ func (s *Service) requireNativeProtocol(ctx context.Context, rec domain.SessionR
 		return err
 	}
 	if !ready {
-		return apierr.Conflict("WORK_TERMINAL_HOOKS_REQUIRED", "This Terminal has not acknowledged the completion protocol; explicitly relaunch it to load current hooks, or use --notify none", nil)
+		return apierr.Conflict(nativeHooksRequired, "This Terminal has not acknowledged the completion protocol; explicitly relaunch it to load current hooks, or use --notify none", nil)
 	}
 	return nil
 }
@@ -958,7 +960,7 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 			return nil
 		}
 		if err := s.requireNativeProtocol(ctx, target); err != nil {
-			if (w.Operation == "spawn" && s.d.Now().Sub(target.CreatedAt) < 30*time.Second) || (w.WakeState == "unavailable" && s.d.Now().Sub(w.CreatedAt) < 30*time.Second) {
+			if waitForNativeProtocol(w, target, s.d.Now(), err) {
 				return nil
 			}
 			return s.finish(ctx, w, "failed", "", err.Error())
@@ -997,6 +999,26 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 	// The native hook committed running/completed state in the same transaction
 	// as semantic acceptance. Never overwrite a fast native completion here.
 	return nil
+}
+
+func waitForNativeProtocol(w domain.CoordinationWork, target domain.SessionRecord, now time.Time, err error) bool {
+	const grace = 30 * time.Second
+	if (w.Operation == "spawn" && now.Sub(target.CreatedAt) < grace) ||
+		(w.WakeState == "unavailable" && now.Sub(w.CreatedAt) < grace) {
+		return true
+	}
+	var failure *apierr.Error
+	if !errors.As(err, &failure) || failure.Code != nativeHooksRequired {
+		return false
+	}
+	// MarkSpawned seeds the idle timestamp and clears FirstSignalAt on each
+	// launch. Only this initial idle state can extend a never-sent alert's
+	// wait. Later activity and receipt updates must not restart the timer.
+	_, notice := domain.WorkQueueAttentionItem(w)
+	return notice && w.Phase == "pending" && w.DispatchStartedAt == nil && w.TargetLaunchID == "" &&
+		target.Kind == domain.KindOrchestrator && target.Metadata.RuntimeLaunchID != "" &&
+		target.Activity.State == domain.ActivityIdle && target.FirstSignalAt.IsZero() &&
+		now.Sub(target.Activity.LastActivityAt) < grace
 }
 
 func (s *Service) blockedDispatch(ctx context.Context, w domain.CoordinationWork, rec domain.SessionRecord, message string) error {
