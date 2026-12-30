@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 func TestSupervisorReplacedDuringQueueFollowup(t *testing.T) {
@@ -63,4 +64,87 @@ func TestSupervisorReplacedDuringQueueFollowup(t *testing.T) {
 	saved, err := coordinator.Get(ctx, work.ID)
 	require.NoError(t, err)
 	require.Equal(t, receipt, saved)
+}
+
+func setSupervisorActivity(t *testing.T, st *sqlite.Store, id domain.SessionID, state domain.ActivityState) {
+	t.Helper()
+	rec, found, err := st.GetSession(t.Context(), id)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.False(t, rec.IsTerminated)
+	rec.Activity.State = state
+	require.NoError(t, st.UpdateSession(t.Context(), rec))
+}
+
+func TestStoppedQueueSupervisorResumesSameConflict(t *testing.T) {
+	for _, phase := range []string{"before reservation", "pending", "dispatching"} {
+		t.Run(phase, func(t *testing.T) {
+			ctx := t.Context()
+			_, st, rt, coordinator, delivery, item := attentionDeliveryFixtureWithMode(t, domain.SessionModeChat)
+			setConflict(rt)
+			p, err := rt.Progress(ctx, item)
+			require.NoError(t, err)
+			require.Equal(t, "needs_attention", p.State)
+			id := attentionID(item.ID, p.Boundary)
+			if phase != "before reservation" {
+				require.ErrorIs(t, rt.NotifyAttention(ctx, item, p), errRecoveryPending)
+				if phase == "dispatching" {
+					begun, err := st.BeginCoordinationDispatch(ctx, id, domain.SessionModeChat, "", time.Now())
+					require.NoError(t, err)
+					require.True(t, begun)
+				}
+			}
+			setSupervisorActivity(t, st, item.OrchestratorID, domain.ActivityExited)
+			switch phase {
+			case "before reservation":
+				createSupervisor(t, st, item.ProjectID) // A stop must not transfer ownership.
+			case "pending":
+				begun, err := st.BeginCoordinationDispatch(ctx, id, domain.SessionModeChat, "", time.Now())
+				require.NoError(t, err)
+				require.False(t, begun)
+			case "dispatching":
+				admitted, err := st.AdmitQueueAttentionRecovery(ctx, id, item.OrchestratorID)
+				require.NoError(t, err)
+				require.False(t, admitted)
+			}
+			if phase != "before reservation" {
+				require.NoError(t, coordinator.Process(ctx, id))
+				require.Equal(t, phase, attentionWork(t, st, id).Phase)
+			}
+			stopped, err := rt.Progress(ctx, item)
+			require.NoError(t, err)
+			require.Equal(t, "unknown", stopped.State)
+			require.Zero(t, delivery.calls)
+			setSupervisorActivity(t, st, item.OrchestratorID, domain.ActivityIdle)
+			resumed, err := rt.Progress(ctx, item)
+			require.NoError(t, err)
+			require.Equal(t, p, resumed)
+			require.ErrorIs(t, rt.NotifyAttention(ctx, item, resumed), errRecoveryPending)
+			require.Equal(t, id, attentionReceipt(t, st).ID)
+			require.NoError(t, coordinator.Process(ctx, id))
+			require.NoError(t, coordinator.Process(ctx, id))
+			require.Equal(t, 1, delivery.calls)
+			require.Equal(t, "running", attentionWork(t, st, id).Phase)
+		})
+	}
+}
+
+func TestHibernatedQueueSupervisorRemainsEligible(t *testing.T) {
+	ctx := t.Context()
+	_, st, rt, coordinator, delivery, item := attentionDeliveryFixtureWithMode(t, domain.SessionModeChat)
+	setConflict(rt)
+	setSupervisorActivity(t, st, item.OrchestratorID, domain.ActivityExited)
+	rec, found, err := st.GetSession(ctx, item.OrchestratorID)
+	require.NoError(t, err)
+	require.True(t, found)
+	now := time.Now()
+	ok, err := st.SetSessionHibernated(ctx, rec.ID, rec.Revision, &now)
+	require.NoError(t, err)
+	require.True(t, ok)
+	p, err := rt.Progress(ctx, item)
+	require.NoError(t, err)
+	require.Equal(t, "needs_attention", p.State)
+	require.ErrorIs(t, rt.NotifyAttention(ctx, item, p), errRecoveryPending)
+	require.NoError(t, coordinator.Process(ctx, attentionReceipt(t, st).ID))
+	require.Equal(t, 1, delivery.calls)
 }

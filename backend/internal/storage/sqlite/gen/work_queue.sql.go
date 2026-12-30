@@ -1918,7 +1918,7 @@ func (q *Queries) WorkQueueItemIsRetired(ctx context.Context, id string) (bool, 
 }
 
 const workQueueSupervisor = `-- name: WorkQueueSupervisor :one
-SELECT s.id FROM work_queue_items i
+SELECT s.id, s.activity_state, s.hibernated_at FROM work_queue_items i
 JOIN sessions s ON s.project_id = i.project_id
 WHERE i.id = ? AND i.orchestrator_id <> ''
  AND s.kind = 'orchestrator' AND s.is_terminated = FALSE
@@ -1926,11 +1926,17 @@ ORDER BY (s.id = i.orchestrator_id) DESC, s.created_at DESC, s.updated_at DESC, 
 LIMIT 1
 `
 
-// Preserve the launch owner while live. A clean replacement retires it
-// before creating the next project orchestrator.
-func (q *Queries) WorkQueueSupervisor(ctx context.Context, id string) (domain.SessionID, error) {
+type WorkQueueSupervisorRow struct {
+	ID            domain.SessionID
+	ActivityState domain.ActivityState
+	HibernatedAt  sql.NullTime
+}
+
+// A stop suspends delivery without transferring ownership. Select the
+// supervisor before checking whether its controller can receive input.
+func (q *Queries) WorkQueueSupervisor(ctx context.Context, id string) (WorkQueueSupervisorRow, error) {
 	row := q.db.QueryRowContext(ctx, workQueueSupervisor, id)
-	var id_2 domain.SessionID
-	err := row.Scan(&id_2)
-	return id_2, err
+	var i WorkQueueSupervisorRow
+	err := row.Scan(&i.ID, &i.ActivityState, &i.HibernatedAt)
+	return i, err
 }

@@ -49,9 +49,9 @@ INSERT INTO work_queue_items(task_group_id,id,project_id,lane_id,position,title,
 SELECT * FROM work_queue_items WHERE id=?;
 
 -- name: WorkQueueSupervisor :one
--- Preserve the launch owner while live. A clean replacement retires it
--- before creating the next project orchestrator.
-SELECT s.id FROM work_queue_items i
+-- A stop suspends delivery without transferring ownership. Select the
+-- supervisor before checking whether its controller can receive input.
+SELECT s.id, s.activity_state, s.hibernated_at FROM work_queue_items i
 JOIN sessions s ON s.project_id = i.project_id
 WHERE i.id = ? AND i.orchestrator_id <> ''
  AND s.kind = 'orchestrator' AND s.is_terminated = FALSE

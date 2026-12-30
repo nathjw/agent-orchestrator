@@ -778,7 +778,7 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 		return err
 	}
 	if !found || blocked {
-		return s.finish(ctx, w, "cancelled", "", "Caller stopped or became read-only before dispatch")
+		return s.blockedDispatch(ctx, w, caller, "Caller stopped or became read-only before dispatch")
 	}
 	if s.d.InputGate != nil && (w.CallerSessionID != w.TargetSessionID || w.WakeState != "unavailable") {
 		release, admitted := s.d.InputGate.AcquireSessionInput(caller.ID)
@@ -926,7 +926,7 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 		return err
 	}
 	if !found || blocked {
-		return s.finish(ctx, w, "cancelled", "", "Target stopped or became read-only before accepting the request")
+		return s.blockedDispatch(ctx, w, target, "Target stopped or became read-only before accepting the request")
 	}
 	if target.ProvisionState.IsProvisioning() {
 		return nil
@@ -997,6 +997,16 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 	// The native hook committed running/completed state in the same transaction
 	// as semantic acceptance. Never overwrite a fast native completion here.
 	return nil
+}
+
+func (s *Service) blockedDispatch(ctx context.Context, w domain.CoordinationWork, rec domain.SessionRecord, message string) error {
+	// A supervisor can stop between reservation and either dispatch check.
+	// Keep the same notice for resume and observe any prior Chat acceptance.
+	if _, notice := domain.WorkQueueAttentionItem(w); notice && rec.Kind == domain.KindOrchestrator &&
+		!rec.IsTerminated && rec.Activity.State == domain.ActivityExited && rec.HibernatedAt == nil {
+		return s.d.Store.ReconcileWorkQueueAttention(ctx, w.ID, s.d.Now().UTC())
+	}
+	return s.finish(ctx, w, "cancelled", "", message)
 }
 
 func (s *Service) dispatchError(ctx context.Context, w domain.CoordinationWork, mode domain.SessionMode, err error) error {
