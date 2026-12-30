@@ -385,6 +385,7 @@ export class PairedClient {
 		};
 	}
 	get laneUpdatesUnavailable() { return this.missing.has("updateWorkQueueLane"); }
+	get stopAgentsUnavailable() { return this.missing.has("stopAgents"); }
 	get updateDecisionsUnavailable() { return this.missing.has("requestDaemonUpdate"); }
 	get writable() { return this.ready && !this.signal.aborted; }
 
