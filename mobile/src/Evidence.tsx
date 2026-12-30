@@ -4,7 +4,7 @@ import { Connection } from "./Header";
 import { createPortal } from "react-dom";
 import { HtmlPreview } from "./HtmlPreview";
 import { Companion } from "./Shell";
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useEffect, useState, type ReactNode, type RefObject } from "react";
 import { fileSource, TextWindows } from "./textWindows";
 import { Download, canDownload, Saving, sizeLabel, type DownloadSource } from "./Download";
 import { CopyPreview, FileMenu, UnavailablePreview, useFileMenu, ZoomControls, type FileOptions } from "./FileMenu";
@@ -276,8 +276,9 @@ function useSnapshot(api: PairedClient | undefined, key: string,
 		{ generation: loaded!.generation, key, page, error: "Preview expired." } : current) };
 }
 
-function usePreview({ api, target, version, onConflict, actions, archiveActions }: {
-	api?: PairedClient; target: Target; version?: Version; actions: () => void; archiveActions: () => void; onConflict?: () => void;
+function usePreview({ api, target, version, onConflict, actions, archiveActions, menuAnchor }: {
+	api?: PairedClient; target: Target; version?: Version; actions: () => void; archiveActions: () => void;
+	menuAnchor?: RefObject<HTMLButtonElement | null>; onConflict?: () => void;
 }) {
 	const local = "file" in target;
 	const saved = "download" in target;
@@ -367,7 +368,7 @@ function usePreview({ api, target, version, onConflict, actions, archiveActions 
 		expand: open && (media.kind === "image" || !archive) && <button className="ghost"
 			aria-label={media.kind === "image" ? "Expand image" : "Expand PDF"} data-image onClick={open}><WorkspaceIcon name="expand" /></button>,
 		viewer: full && <ImageViewer image={media.image} name={title} close={() => expand(undefined)}
-			api={api} detail={detail} actions={mediaActions} position={expanded.position} /> };
+			api={api} menuAnchor={menuAnchor} detail={detail} actions={mediaActions} position={expanded.position} /> };
 }
 
 function PreviewContents({ scope, content, tools, name, page = 1, turn, offline, open, full }: {
@@ -407,6 +408,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	const checking = useContext(Connection).phase === "checking";
 	const api = client?.scope.handle === target.handle && !client.signal.aborted ? client : undefined;
 	const prompt = "prompt" in target && target.prompt;
+	const imageAnchor = useRef<HTMLButtonElement>(null);
 	const refreshEntry = useContext(PromptRefresh);
 	const file = "path" in target ? target : undefined;
 	const connection = useRef(client?.scope);
@@ -433,6 +435,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	}, [record, pinned, file?.version, file?.fingerprint, file?.instance]);
 	const ready = !file || !!(pinned && file.fingerprint && file.version && file.instance);
 	const preview = usePreview({ api: ready && !html ? api : undefined,
+		menuAnchor: prompt ? imageAnchor : undefined,
 		onConflict: prompt && refreshEntry ? () => refreshEntry(prompt.sequence, prompt.token) : undefined,
 		target: file && record ? { ...file, path: record.path } : target, version: pinned, actions: menu.open, archiveActions: () => showTools(true) });
 	const slot = useContext(Companion);
@@ -536,7 +539,8 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 			{action}
 		</>}>{body}</ArchiveReader>;
 	const controls = <>{preview.expand}{menu.button}</>;
-	const actions = showDialogs && <FileMenu controls={menu} scope={preview.scope} content={preview.text} image={preview.image} onAction={preview.collapse} {...options} />;
+	const actions = showDialogs && <FileMenu controls={menu} scope={preview.scope} content={preview.text} image={preview.image}
+		imageAnchor={prompt && preview.viewer ? imageAnchor : undefined} onAction={preview.collapse} {...options} />;
 	const content = <div className="reader">
 		{warnings}
 		{ready && (!client || api) && body}

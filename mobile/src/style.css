@@ -1210,12 +1210,12 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 .rename-session { display: grid; grid-template-columns: 1fr auto; align-items: baseline; row-gap: .75rem; }
 .rename-session input { grid-column: 1 / -1; margin: 0; padding-inline: .75rem; font-size: 1rem; background: var(--background); }
 
-:is(.prompt-file, .file-overflow) .ghost.download-row {
+:is(.prompt-file, .reader) > .ghost.download-row {
 	width: 100%; color: var(--blue); justify-content: start; gap: .625rem; padding: .5rem .625rem;
 	font-weight: 600; font-size: .875rem; text-align: start; outline-offset: -3px;
 }
-:is(.prompt-file, .file-overflow) .download-row small { margin-inline-start: auto; font-weight: 400; font-size: .8125rem; }
-:is(.prompt-file, .file-overflow) .download-row svg { width: 1.0625rem; height: 1.0625rem; }
+:is(.prompt-file, .reader) > .download-row small { margin-inline-start: auto; font-weight: 400; font-size: .8125rem; }
+:is(.prompt-file, .reader) > .download-row svg { width: 1.0625rem; height: 1.0625rem; }
 
 .file-chip .file-overflow { display: none; }
 .attachment-stack { container-type: inline-size; }

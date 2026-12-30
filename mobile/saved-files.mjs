@@ -88,7 +88,9 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 		await download.tap();
 		assert.deepEqual(await page.evaluate(() => window.downloadSource), { kind: "queue", projectId: "lab-0", itemId: "contrast",
 			createdAt: "2026-01-01T00:00:00Z", revision: 3, attachmentId: pin, name: filename, mimeType: "text/markdown", bytes: 70042 });
-		await page.evaluate(() => window.downloadReply("CANCELLED"));
+		const cancel = button("Cancel download of " + filename);
+		assert.ok((await visible(cancel)).every(n => n >= 48));
+		await cancel.tap();
 	};
 	const inspect = async count => {
 		const { downloads, writes, actions, laneWrites, calls } = await page.evaluate(() => {

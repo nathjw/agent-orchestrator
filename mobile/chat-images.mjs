@@ -265,6 +265,7 @@ export async function checkImages({ page, button, back, capture, before }) {
 					if (!base) await page.locator(".media.image").getByRole("button", { name: "File actions" }).tap();
 					await shot("full");
 					if (!base) {
+						await page.locator("dialog.files.anchored").waitFor();
 						await download("Screen.png", 1);
 						await button("Exit full screen").waitFor();
 						assert.equal(await transform(), initial);
