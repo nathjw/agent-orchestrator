@@ -313,7 +313,10 @@ device, Desktop or existing daemon is needed for this check.
 
 For JSON read regressions run `SessionTransferTest`, `ConversationSizeTest`
 and `OperationTest` with the same Gradle task. They cover gzip, slow and
-chunked HTTP, expansion during JSON encoding, cancellation and rebinding.
+chunked HTTP, expansion during JSON encoding, compressed errors including
+revocation, cancellation and rebinding. The mobile `projects.test.tsx`
+fixtures check that a malformed snapshot keeps the last good data and
+waits for **Reconnect** instead of starting another download.
 The debug pairing journey uses a synthetic older host with 1,380 artifact
 entries. It opens both Tasks and General Chat, including the chat behind a
 project page. The transport uses [bounded bridge messages](security.md#foreground-android-data)
@@ -337,7 +340,9 @@ throughout a transfer.
    An absent change means invalidate the whole scope. Replace subscriptions
    with the client. The shared foreground feed opens at the current cursor,
    coalesces changes, refreshes on gaps and checks for quiet changes every
-   90 seconds. No delivery is promised while backgrounded.
+   90 seconds. A periodic check during a running live query waits a full
+   interval after that read settles. Explicit refreshes and live changes
+   still take priority. No delivery is promised while backgrounded.
 4. Gate submission on `useHosts().writable` and current feature eligibility.
    Keep one `WriteAttempt` per reviewed intent and call `submit(client)`
    only from a user action. Generate a creation ID once with

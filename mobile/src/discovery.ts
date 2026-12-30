@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { toSessionActivity, toSessionStatus } from "../../packages/product-ui/src/session-models";
 import { getAgentActivityView, getSessionStatusView } from "../../packages/product-ui/src/session-presentation";
-import { conversationPageLimit, HostError, type PairedClient, type Session, type TaskCounts } from "./client";
+import { conversationPageLimit, HostError, idleRefreshMs, type PairedClient, type Session, type TaskCounts } from "./client";
 import type { Detail } from "./Shell";
 
 const offline = () => () => {};
@@ -120,6 +120,8 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 		const signal = controller.signal;
 		let running: Promise<void> | undefined;
 		let pending = false;
+		let missedPoll = false;
+		let deferredPoll: ReturnType<typeof setTimeout> | undefined;
 		let limited = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		// Keep reading anchors and history for the same pairing. Reuse of a
@@ -171,6 +173,9 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 		async function update(fromHead = false) {
 			if (!client || signal.aborted || client.signal.aborted) return;
 			pending = false;
+			missedPoll = false;
+			clearTimeout(deferredPoll);
+			deferredPoll = undefined;
 			limited = false;
 			set(old => ({ ...(old.project === project && old.key === key && old.handle === handle && old), handle, project, key, loading: true, error: undefined }));
 			try {
@@ -195,7 +200,8 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 			} finally {
 				running = undefined;
 				prefixes.length = 0;
-				if (pending && !signal.aborted) schedule();
+				if (pending && active()) schedule();
+				else if (missedPoll && active()) deferredPoll = setTimeout(schedule, idleRefreshMs);
 			}
 		}
 		function schedule() {
@@ -211,7 +217,13 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 			timer = undefined;
 			return running = update(fromHead);
 		};
-		const unsubscribe = watch && client.subscribe(change => {
+		const unsubscribe = watch && client.subscribe((change, reason) => {
+			// A legacy chat scan can span several quiet ticks. Give it a full
+			// interval after it settles. Live changes still queue a follow-up.
+			if (reason === "periodic") {
+				if (running) missedPoll = true;
+				if (running || deferredPoll) return;
+			}
 			if (hostWide || !change?.projectId || change.projectId === project && (!projectEventsOnly || !change.sessionId)) schedule();
 		});
 		running = update();
@@ -220,6 +232,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 			controller.abort();
 			readingPage?.controller.abort();
 			clearTimeout(timer);
+			clearTimeout(deferredPoll);
 			if (unsubscribe) unsubscribe();
 		};
 	}, [client, continuity, project, key, attempt, projectEventsOnly, epoch, watch, hostWide]);

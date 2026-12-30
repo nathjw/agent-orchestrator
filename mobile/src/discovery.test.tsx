@@ -5,6 +5,8 @@ import { delayed, full, phone } from "./test/setup";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PairedClient, type Session } from "./client";
+import { foreground } from "./foreground";
+import type { NativePort } from "./bridge";
 import type { Summary } from "./queue";
 import { useInbox } from "./inboxModel";
 import { ProjectHome } from "./ProjectHome";
@@ -462,6 +464,57 @@ it.each(["Tasks", "General Chat"])("opens every row of oversized legacy %s pages
 	expect(button(/^Archived survey/)).toBeVisible();
 	expect(cursors().at(-1)).toBe("");
 	client.close();
+});
+
+it("waits a full interval after a slow legacy General Chat scan but still follows live changes", async () => {
+	vi.useFakeTimers();
+	const reads: { id: string; args: { cursor: string } }[] = [];
+	const scope = { handle: "Lab", generation: "1" };
+	let stream: string;
+	function send(id: string, reply: object) {
+		port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ v: 1, ...scope, id, ...reply }) }));
+	}
+	const port: NativePort = { onmessage: null, postMessage(raw) {
+		const request = JSON.parse(raw);
+		if (request.op === "events") stream = request.id;
+		if (request.op === "listSessions") reads.push(request);
+		if (request.op === "listProjects") queueMicrotask(() => send(request.id, { status: 200, body: { projects: [project] } }));
+	} };
+	const lost = vi.fn();
+	const client = foreground(port, scope, vi.fn(), lost);
+	send(stream!, { event: { type: "cursor", seq: "0" } });
+	await vi.advanceTimersByTimeAsync(500);
+	const hook = renderHook(() => useLive(client, "", "current", (api, signal) => sessions(api, signal, "", false, 1)));
+	async function advance(ms: number) {
+		send(stream, { event: { type: "heartbeat" } });
+		await act(() => vi.advanceTimersByTimeAsync(ms));
+	}
+	async function page(rows: Session[], nextCursor = "") {
+		await act(async () => send(reads.at(-1)!.id, { status: 200, body: { sessions: rows, nextCursor } }));
+	}
+	// Four distinct project-only pages take 100s, crossing the 90s foreground tick.
+	for (const cursor of ["a", "b", "c", ""]) {
+		await advance(25000);
+		await page([task], cursor);
+	}
+	expect(hook.result.current.value?.rows).toEqual([]);
+	for (let i = 0; i < 3; i++) await advance(30000);
+	expect(reads.map(read => read.args.cursor)).toEqual(["", "a", "b", "c"]);
+	await advance(600);
+	expect(reads).toHaveLength(5);
+	expect(reads[4].args.cursor).toBe("");
+	await page([task], "deep");
+	expect(reads.at(-1)?.args.cursor).toBe("deep");
+	send(stream!, { event: { type: "session_updated", projectId: "", sessionId: chat.id, seq: "1" } });
+	await page([chat]);
+	expect(hook.result.current.value?.rows).toEqual([chat]);
+	await advance(600);
+	expect(reads).toHaveLength(7);
+	expect(reads.at(-1)?.args.cursor).toBe("");
+	expect(lost).not.toHaveBeenCalled();
+	hook.unmount();
+	client.close();
+	expect(vi.getTimerCount()).toBe(0);
 });
 
 it("rejects a looping legacy chat cursor without publishing a partial count or retrying", async () => {

@@ -36,6 +36,8 @@ export type Group = Schema["TaskGroup"];
 export type Projects = Output<"listProjects">;
 export type Scope = Readonly<{ handle: string; generation: string }>;
 export type Change = { type: string; seq: string; projectId: string; sessionId: string };
+type Listener = (change?: Change, reason?: "periodic") => void;
+export const idleRefreshMs = 90000;
 type Attachment = Required<Pick<Schema["WorkQueueAttachmentInput"], "name" | "mimeType" | "data">>;
 type Draft = Required<Pick<Input<"createWorkQueueItem">, "laneId" | "title" | "prompt" | "clientRequestId">> &
 	{ draft: true; attachments?: [Attachment] };
@@ -285,7 +287,7 @@ export class PairedClient {
 	};
 	private readonly controller = new AbortController();
 	readonly signal = this.controller.signal;
-	private readonly listeners = new Set<(change?: Change) => void>();
+	private readonly listeners = new Set<Listener>();
 	private readonly missing = new Set<string>();
 	private ready = false;
 	private readonly readiness = new Set<() => void>();
@@ -315,15 +317,18 @@ export class PairedClient {
 	}
 
 	key(...parts: string[]) { return [this.scope.handle, this.scope.generation, ...parts] as const; }
-	subscribe(listener: (change?: Change) => void) {
+	subscribe(listener: Listener) {
 		this.listeners.add(listener);
 		return () => { this.listeners.delete(listener); };
 	}
 	// Cache dirtiness never revokes trust. Only a snapshot started after
 	// the last gap can establish (or restore) continuity.
-	invalidate(change?: Change) {
+	invalidate(change?: Change | "periodic") {
 		this.revision++;
-		for (const listener of this.listeners) listener(change);
+		for (const listener of this.listeners) {
+			if (change === "periodic") listener(undefined, change);
+			else listener(change);
+		}
 	}
 	get cacheVersion() { return this.revision; }
 	get continuity() { return this.epoch; }

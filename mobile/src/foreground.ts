@@ -1,4 +1,4 @@
-import { HostError, PairedClient, type Projects, type Scope } from "./client";
+import { HostError, idleRefreshMs, PairedClient, type Projects, type Scope } from "./client";
 import type { NativePort } from "./bridge";
 
 export interface SnapshotData extends Projects, Scope { synced: number }
@@ -56,7 +56,7 @@ export function foreground(port: NativePort, scope: Scope, update: (data: Snapsh
 			cursor = seq;
 			client.invalidate();
 			// Project metadata changes need not have a CDC event.
-			idle = setInterval(() => client.invalidate(), 90000);
+			idle = setInterval(() => client.invalidate("periodic"), idleRefreshMs);
 			return;
 		}
 		if (cursor === undefined || !("projectId" in frame)) throw new Error("Missing cursor");
