@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type workspaceClaimStore struct {
@@ -21,6 +22,7 @@ func (s *workspaceClaimStore) ListWorkspaceRepos(_ context.Context, projectID st
 }
 
 func TestClaimPRWorkspaceRepositories(t *testing.T) {
+	transferred := ports.GitHubRepository{ID: 42, FullName: "new/web"}
 	for _, root := range []string{"", "https://github.com/acme/parent.git"} {
 		for _, tc := range []struct {
 			name, ref, wantRepo string
@@ -28,8 +30,11 @@ func TestClaimPRWorkspaceRepositories(t *testing.T) {
 		}{
 			{"first child", "https://github.com/acme/api/pull/7", "acme/api", nil},
 			{"second child", "https://github.com/acme/web/pull/7", "acme/web", nil},
+			{"transferred child", "https://github.com/new/web/pull/7", "new/web", nil},
 			{"nested GitLab child", "https://gitlab.example.com:8443/group/sub/api/-/merge_requests/7", "group/sub/api", nil},
-			{"unregistered repo", "https://github.com/other/api/pull/7", "", ErrProjectMismatch},
+			{"same name different ID", "https://github.com/other/web/pull/7", "", ErrProjectMismatch},
+			{"unknown repo", "https://github.com/other/api/pull/7", "", ErrProjectMismatch},
+			{"other GitHub host", "https://example.ghe.io/new/web/pull/7", "", ErrProjectMismatch},
 			{"different host", "https://gitlab.other.com:8443/group/sub/api/-/merge_requests/7", "", ErrProjectMismatch},
 			{"different port", "https://gitlab.example.com/group/sub/api/-/merge_requests/7", "", ErrProjectMismatch},
 			{"different namespace", "https://gitlab.example.com:8443/other/sub/api/-/merge_requests/7", "", ErrProjectMismatch},
@@ -47,6 +52,13 @@ func TestClaimPRWorkspaceRepositories(t *testing.T) {
 				st.sessions["ws-1"] = domain.SessionRecord{ID: "ws-1", ProjectID: "ws", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: "/ws", Branch: "ao/ws-1-2"}}
 				scm, claimer := &claimTargetSCM{}, &fakePRClaimer{}
 				svc := NewWithDeps(Deps{Store: st, SCM: scm, PRClaimer: claimer})
+				resolver := &fakeGitHubRepos{repos: map[string]ports.GitHubRepository{
+					"acme/api":  {ID: 1, FullName: "acme/api"},
+					"acme/web":  transferred,
+					"new/web":   transferred,
+					"other/web": {ID: 99, FullName: "other/web"},
+				}}
+				svc.SetGitHubRepositoryResolver(resolver)
 				_, err := svc.ClaimPR(context.Background(), "ws-1", tc.ref, ClaimPROptions{})
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("ClaimPR error = %v, want %v", err, tc.wantErr)
@@ -57,6 +69,9 @@ func TestClaimPRWorkspaceRepositories(t *testing.T) {
 					}
 					return
 				}
+				if tc.wantRepo != transferred.FullName && len(resolver.lookups) != 0 {
+					t.Fatalf("exact workspace match triggered lookups: %v", resolver.lookups)
+				}
 				if st.listedProject != "ws" || len(scm.refs) != 1 || scm.refs[0].Repo.Repo != tc.wantRepo {
 					t.Fatalf("project = %q, fetched refs = %+v", st.listedProject, scm.refs)
 				}
@@ -65,6 +80,25 @@ func TestClaimPRWorkspaceRepositories(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestReviewTargetFollowsWorkspaceChildTransfer(t *testing.T) {
+	st := &workspaceClaimStore{fakeStore: newFakeStore(), repos: []domain.WorkspaceRepoRecord{
+		{RepoOriginURL: "git@github.com:old/api.git"},
+	}}
+	st.projects["ws"] = domain.ProjectRecord{ID: "ws", Kind: domain.ProjectKindWorkspace}
+	scm := fakeSCM{obs: ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{
+		Number: 7, URL: "https://github.com/new/api/pull/7", HeadSHA: "head",
+	}}}
+	svc := NewWithDeps(Deps{Store: st, SCM: scm})
+	svc.SetGitHubRepositoryResolver(&fakeGitHubRepos{repos: map[string]ports.GitHubRepository{
+		"old/api": {ID: 42, FullName: "new/api"},
+		"new/api": {ID: 42, FullName: "new/api"},
+	}})
+	pr, err := svc.resolveReviewPR(t.Context(), st.projects["ws"], "https://github.com/old/api/pull/7", true)
+	if err != nil || pr.Repo != "new/api" || pr.URL != scm.obs.PR.URL {
+		t.Fatalf("review repo = %q, URL = %q, err = %v", pr.Repo, pr.URL, err)
 	}
 }
 
@@ -79,6 +113,7 @@ func TestClaimPRWorkspaceBoundaries(t *testing.T) {
 		{name: "root URL", kind: domain.ProjectKindWorkspace, origin: "https://github.com/acme/parent", ref: "https://github.com/acme/parent/pull/7"},
 		{name: "root number", kind: domain.ProjectKindWorkspace, origin: "https://github.com/acme/parent", ref: "#7"},
 		{name: "canonical root", kind: domain.ProjectKindWorkspace, origin: "https://github.com/fork/parent", canonical: "https://github.com/acme/parent", ref: "7"},
+		{name: "transferred root despite child lookup failure", kind: domain.ProjectKindWorkspace, origin: "https://github.com/old/parent", ref: "https://github.com/acme/parent/pull/7", lookupErr: lookupErr, wantLookup: true},
 		{name: "rootless number is not guessed", kind: domain.ProjectKindWorkspace, ref: "7", wantErr: ErrInvalidPRRef},
 		{name: "invalid root does not mask child", kind: domain.ProjectKindWorkspace, origin: "/local/root", ref: "https://github.com/acme/api/pull/7", wantLookup: true},
 		{name: "lookup failure", kind: domain.ProjectKindWorkspace, ref: "https://github.com/acme/api/pull/7", lookupErr: lookupErr, wantErr: lookupErr, wantLookup: true},
@@ -93,6 +128,10 @@ func TestClaimPRWorkspaceBoundaries(t *testing.T) {
 			st.sessions["ws-1"] = domain.SessionRecord{ID: "ws-1", ProjectID: "ws", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: "/ws"}}
 			scm, claimer := &claimTargetSCM{}, &fakePRClaimer{}
 			svc := NewWithDeps(Deps{Store: st, SCM: scm, PRClaimer: claimer})
+			svc.SetGitHubRepositoryResolver(&fakeGitHubRepos{repos: map[string]ports.GitHubRepository{
+				"old/parent":  {ID: 42, FullName: "acme/parent"},
+				"acme/parent": {ID: 42, FullName: "acme/parent"},
+			}})
 			_, err := svc.ClaimPR(context.Background(), "ws-1", tc.ref, ClaimPROptions{})
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("error = %v, want %v", err, tc.wantErr)

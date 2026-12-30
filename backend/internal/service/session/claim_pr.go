@@ -187,38 +187,38 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 }
 
 func (s *Service) requireProjectPRRepository(ctx context.Context, project domain.ProjectRecord, prURL string) error {
-	originErr := requireSameRepo(prURL, project.RepoOriginURL)
-	if originErr == nil || (project.Config.CanonicalRepoURL != "" && requireSameRepo(prURL, project.Config.CanonicalRepoURL) == nil) {
+	mismatch := requireSameRepo(prURL, project.RepoOriginURL)
+	if mismatch == nil || (project.Config.CanonicalRepoURL != "" && requireSameRepo(prURL, project.Config.CanonicalRepoURL) == nil) {
 		return nil
 	}
-	if s.sameRenamedGitHubRepo(ctx, prURL, project.RepoOriginURL) {
-		return nil
-	}
-	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
-		return originErr
-	}
-	repos, err := s.store.ListWorkspaceRepos(ctx, project.ID)
-	if err != nil {
-		return fmt.Errorf("list workspace repositories for project %s: %w", project.ID, err)
-	}
-	for _, repo := range repos {
-		// A workspace root and local-only children may have no SCM identity.
-		// Only registered, parseable origins authorize a child repository;
-		// arbitrary checkout remotes never grant claim permission.
-		if requireSameRepo(prURL, repo.RepoOriginURL) == nil {
-			return nil
+
+	// Check every exact match before looking up transfers. Only registered
+	// origins are candidates, never arbitrary remotes in the task checkout.
+	origins := []string{project.RepoOriginURL}
+	if project.Kind.WithDefault() == domain.ProjectKindWorkspace {
+		mismatch = ErrProjectMismatch // A workspace root may have no SCM identity.
+		repos, err := s.store.ListWorkspaceRepos(ctx, project.ID)
+		if err != nil {
+			// A transferred root can still be verified independently.
+			mismatch = fmt.Errorf("list workspace repositories for project %s: %w", project.ID, err)
+			repos = nil
+		}
+		for _, repo := range repos {
+			if requireSameRepo(prURL, repo.RepoOriginURL) == nil {
+				return nil
+			}
+			origins = append(origins, repo.RepoOriginURL)
 		}
 	}
-	return ErrProjectMismatch
+	if s.sameRenamedGitHubRepo(ctx, prURL, origins) {
+		return nil
+	}
+	return mismatch
 }
 
-// sameRenamedGitHubRepo reports whether GitHub resolves the github.com origin
-// and the PR's repository to the same repository id, as it does after the
-// origin's owner or name was renamed or transferred. The PR is on the very
-// repository the origin's git remote already reaches through GitHub's
-// redirect, so this grants no trust beyond the origin itself. Any lookup
-// failure, other host, or different id keeps the mismatch.
-func (s *Service) sameRenamedGitHubRepo(ctx context.Context, prURL, origin string) bool {
+// sameRenamedGitHubRepo accepts a rename or transfer only when GitHub resolves
+// a registered github.com origin and the PR repository to the same positive ID.
+func (s *Service) sameRenamedGitHubRepo(ctx context.Context, prURL string, origins []string) bool {
 	if s.githubRepos == nil {
 		return false
 	}
@@ -226,19 +226,31 @@ func (s *Service) sameRenamedGitHubRepo(ctx context.Context, prURL, origin strin
 	if err != nil || !strings.EqualFold(prHost, "github.com") {
 		return false
 	}
-	originID, err := domain.ParseRepositoryIdentity(strings.TrimSpace(origin))
-	if err != nil || originID.Host != "github.com" {
-		return false
+	var prID int64
+	for _, origin := range origins {
+		if ctx.Err() != nil {
+			return false
+		}
+		id, err := domain.ParseRepositoryIdentity(strings.TrimSpace(origin))
+		if err != nil || id.Host != "github.com" {
+			continue
+		}
+		registered, err := s.githubRepos.ResolveGitHubRepository(ctx, id.Namespace, id.Name)
+		if err != nil || registered.ID <= 0 {
+			continue
+		}
+		if prID == 0 {
+			target, err := s.githubRepos.ResolveGitHubRepository(ctx, prOwner, prRepo)
+			if err != nil || target.ID <= 0 {
+				return false
+			}
+			prID = target.ID
+		}
+		if registered.ID == prID {
+			return true
+		}
 	}
-	fromOrigin, err := s.githubRepos.ResolveGitHubRepository(ctx, originID.Namespace, originID.Name)
-	if err != nil || fromOrigin.ID == 0 {
-		return false
-	}
-	fromPR, err := s.githubRepos.ResolveGitHubRepository(ctx, prOwner, prRepo)
-	if err != nil {
-		return false
-	}
-	return fromPR.ID == fromOrigin.ID
+	return false
 }
 
 func (s *Service) fetchClaimObservation(ctx context.Context, ref ports.SCMPRRef) (ports.SCMObservation, error) {
