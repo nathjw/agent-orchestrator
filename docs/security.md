@@ -156,10 +156,17 @@ workspace manifests, PR range selections and single-file comparisons use
 
 For larger responses Kotlin continues on the verified connection and checks
 the decompressed bytes and decoded JSON strings for reflected credentials.
-Ordinary large results are parsed incrementally. Operations that require
-native policy, ownership or revocation checks still decode the object before
-delivery. If encoding alone exceeds the bridge target, Kotlin splits that
-reply too. The trusted frame acknowledges each numbered chunk of up to
+Ordinary large results are parsed incrementally. Native policy and ownership
+checks still decode successful objects before delivery. For JSON read errors
+over 512 KiB, Kotlin walks the envelope and discards diagnostics incrementally.
+It retains the HTTP status and only the `error`, `code`, `message` and
+`requestId` strings that fit in 8 KiB each on the wire. Missing or oversized
+request IDs fall back to the request's own ID. A 401 with `DEVICE_REVOKED`
+still revokes the pairing before delivery, without waiting for WebView
+acknowledgement of an error body.
+
+If encoding alone exceeds the bridge target, Kotlin splits that reply too.
+The trusted frame acknowledges each numbered chunk of up to
 32,768 UTF-16 units before the next one is sent. It accepts the result only
 after the final count matches and the complete message parses. The WebView
 holds the chunks and assembles one JSON result in memory. Cancellation and

@@ -208,11 +208,12 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             if (large && !operation.jsonRead) fail(Status.LIMIT)
             val reader = JsonReader.of(checked)
             val body = try {
-                // Native policy checks, HTML ownership and revocation must see
-                // their parsed result before delivery, regardless of size.
+                // Native policy checks and HTML ownership need the full result.
+                // Revocation only needs the code in the error envelope.
                 if (large && transfer != null && response.isSuccessful && operation.launchAgent == null && approval == null)
                     return transfer.stream(reader, host.token, status, requestId)
-                val value = json.fromJson(reader) as? Map<*, *>
+                val value = if (large && !response.isSuccessful) readErrorEnvelope(reader)
+                    else json.fromJson(reader) as? Map<*, *>
                 if (reader.peek() == JsonReader.Token.END_DOCUMENT) value else null
             } catch (_: JsonDataException) {
                 null

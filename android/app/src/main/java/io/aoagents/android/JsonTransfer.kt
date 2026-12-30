@@ -1,11 +1,13 @@
 package io.aoagents.android
 
+import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.JsonReader
 import com.squareup.moshi.JsonWriter
 import okio.Buffer
 import okio.BufferedSource
 import okio.ByteString.Companion.encodeUtf8
 import okio.ForwardingSource
+import okio.blackholeSink
 import okio.buffer
 import java.util.concurrent.TimeUnit
 
@@ -31,6 +33,51 @@ internal fun checkedSource(source: BufferedSource, token: String, work: Work, pr
             return n
         }
     }.buffer()
+}
+
+private val errorFields = setOf("error", "code", "message", "requestId")
+private const val ERROR_FIELD_BYTES = 8192L
+
+// Validate the envelope before trusting a revocation. Only keep the four
+// strings the phone uses, even if a large diagnostic precedes the code.
+internal fun readErrorEnvelope(input: JsonReader): Map<String, String> {
+    val result = mutableMapOf<String, String>()
+    val seen = mutableSetOf<String>()
+    input.beginObject()
+    while (input.hasNext()) {
+        val name = input.nextName()
+        if (name in errorFields && !seen.add(name)) throw JsonDataException("Duplicate error field")
+        readErrorValue(input, name in errorFields)?.let { result[name] = it }
+    }
+    input.endObject()
+    return result
+}
+
+// Walk containers with Moshi so malformed details cannot authorize revocation.
+// Stream individual strings to bound memory even for one huge diagnostic.
+private fun readErrorValue(input: JsonReader, retain: Boolean = false): String? {
+    when (input.peek()) {
+        JsonReader.Token.BEGIN_OBJECT -> {
+            input.beginObject()
+            while (input.hasNext()) {
+                input.skipName()
+                readErrorValue(input)
+            }
+            input.endObject()
+        }
+        JsonReader.Token.BEGIN_ARRAY -> {
+            input.beginArray()
+            while (input.hasNext()) readErrorValue(input)
+            input.endArray()
+        }
+        JsonReader.Token.STRING -> input.nextSource().use { value ->
+            if (value.request(ERROR_FIELD_BYTES + 1)) value.readAll(blackholeSink())
+            else if (retain) return JsonReader.of(value).nextString()
+            else JsonReader.of(value).skipValue()
+        }
+        else -> input.skipValue()
+    }
+    return null
 }
 
 // Only the terminal frame publishes a result. Earlier frames carry pieces of

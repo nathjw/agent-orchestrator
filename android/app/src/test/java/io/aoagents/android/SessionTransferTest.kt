@@ -148,6 +148,56 @@ class SessionTransferTest {
         assertEquals(6, server.requestCount)
     }
 
+    @Test fun compressedErrorsKeepOnlyTheEnvelopeAndRevokeBeforeDelivery() {
+        for ((status, code) in listOf(403 to "DENIED", 500 to "UNAVAILABLE", 401 to "DEVICE_REVOKED")) {
+            val id = status.toString()
+            val message = if (status == 500) "x".repeat(600000) else "Check access"
+            val error = """{"details":{"files":$inventory},"error":"blocked","message":"$message","code":"$code","requestId":"trace-$id"}"""
+            val compressed = Buffer()
+            GzipSink(compressed).buffer().use { it.writeUtf8(error) }
+            println("error $status: decoded=${error.length} gzip=${compressed.size}")
+            assertTrue(error.length > 524288 && compressed.size < 524288)
+            request(id, MockResponse().setResponseCode(status).setHeader("Content-Encoding", "gzip").setBody(compressed))
+            // The very first reply must be the error, without chunking details or waiting for an ack.
+            val reply = next(id)
+            assertEquals(status.toDouble(), reply["status"])
+            assertEquals("trace-$id", reply["requestId"])
+            val body = reply["body"] as Map<*, *>
+            assertEquals(code, body["code"])
+            assertEquals("blocked", body["error"])
+            assertEquals("trace-$id", body["requestId"])
+            assertFalse("details" in body)
+            if (status == 500) assertFalse("message" in body) else assertEquals(message, body["message"])
+            if (status == 401) {
+                assertSame(host, revoked)
+                assertEquals("", channel.generation)
+            } else {
+                assertNull(revoked)
+                assertNotEquals("", channel.generation)
+            }
+        }
+        assertEquals(9, server.requestCount)
+    }
+
+    @Test fun malformedLargeErrorsCannotRevokeOrReflectCredentials() {
+        val start = """{"details":{"files":$inventory"""
+        request("1", MockResponse().setResponseCode(401).setBody(start + ""","bad":},"code":"DEVICE_REVOKED"}"""))
+        assertNoRevocation("1")
+        request("2", MockResponse().setResponseCode(401).setBody(start + """},"code":"DENIED","code":"DEVICE_REVOKED"}"""))
+        assertNoRevocation("2")
+        val escaped = "\\u0061" + host.token.drop(1)
+        request("3", MockResponse().setResponseCode(403).setBody(start + """},"message":"$escaped"}"""))
+        assertEquals("IDENTITY", next("3")["failure"])
+    }
+
+    private fun assertNoRevocation(id: String) {
+        val reply = next(id)
+        assertEquals(401.0, reply["status"])
+        assertTrue((reply["body"] as Map<*, *>).isEmpty())
+        assertNull(revoked)
+        assertNotEquals("", channel.generation)
+    }
+
     @Test fun rejectsReflectedSecretsAndBadJsonWithoutMaskingAccessErrors() {
         val prefix = """{"sessions":[{"artifactFiles":$inventory}],"extra":"""
         val escaped = "\\u0061" + host.token.drop(1)
