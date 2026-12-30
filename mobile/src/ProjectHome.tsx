@@ -1,24 +1,28 @@
-import { Check, Folders, Settings, Workflow } from "lucide-react";
+import { Startup } from "./Startup";
+import { CloudOff, Check, Folders, Settings, Workflow } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Inbox, type InboxSource } from "./Inbox";
 import { inboxCount, useInbox } from "./inboxModel";
 import { QueueList } from "./QueueList";
 import { QueueProvider } from "./useQueue";
 import { BotIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
-import { Frame, ScreenHeader } from "./Header";
+import { Connection, Frame, ScreenHeader } from "./Header";
 import { Shell, type Navigation, type Detail, type Route } from "./Shell";
 import { useBack } from "./Surface";
-import { ReadingPane, useLeaveGuard, useView } from "./Workspace";
+import { ReadingPane, useClearView, useLeaveGuard, useView } from "./Workspace";
 import { sessions, taskRoute, useLive } from "./discovery";
 import { QueryState, TaskList } from "./TaskList";
 import { Projects, projectNames, useProjectSearch } from "./Projects";
 import { Destination } from "./Destination";
 import type { PairedClient } from "./client";
 import type { SnapshotData } from "./foreground";
+import { useLocalClock } from "./ChatTime";
 import type { Host } from "./hosts";
 
 interface Props {
 	cold?: boolean;
+	checking?: boolean;
+	offline?: boolean;
 	started?: () => void;
 	host: Host;
 	data: SnapshotData;
@@ -58,12 +62,26 @@ function Orchestrator({ project, client, nav }: { project: string; client?: Pair
 	return <ReadingPane scope={{ project, form: "orchestrator" }} label="Project orchestrator" refresh={lead.refreshIfIdle}>
 		<ScreenHeader title="Project orchestrator" />
 		<QueryState query={lead} name="the project orchestrator" />
-		{!client && <p>Reconnect to check the project orchestrator.</p>}
 		{lead.value && !row && <p>No active project orchestrator. Start one on Desktop.</p>}
 	</ReadingPane>;
 }
 
-export function ProjectHome({ host, data, client, manage, reconnect, warning, cold, started }: Props) {
+function Offline({ synced, warning, reconnect, checking }: Pick<Props, "warning" | "reconnect" | "checking"> & { synced: number }) {
+	const { date, clock, full } = useLocalClock();
+	const day = date.format(synced);
+	return <div className="offline">
+		<CloudOff aria-hidden />
+		<div role="status">
+			<strong>{warning || "Offline · Drafts only"}</strong>
+			<small>Last synced <time dateTime={new Date(synced).toISOString()} aria-label={full.format(synced)}>
+				{day !== date.format(Date.now()) && day + " "}{clock.format(synced)}
+			</time></small>
+		</div>
+		<button className="ghost" disabled={checking} onClick={reconnect}>Reconnect</button>
+	</div>;
+}
+
+export function ProjectHome({ host, data, client, manage, reconnect, warning, cold, started, checking, offline }: Props) {
 	// Undefined is the chooser. The daemon uses the empty project for standalone sessions.
 	const [destination, save] = useView<{ id: string; from?: string; inboxSource?: InboxSource } | undefined>({ project: "" }, "destination", undefined);
 	const [, generalHistory] = useView<Route[]>({ project: "" }, "history", []);
@@ -100,7 +118,10 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 	const search = useProjectSearch();
 	const label = id === "" ? "General Chat" : current && name(current);
 	const live = client?.scope.generation === data.generation && client.scope.handle === host.handle ? client : undefined;
-	const displayHost = !live && host.status === "ONLINE" ? { ...host, status: "STALE" as const } : host;
+	const phase = offline || host.status === "OFFLINE" || warning ? "offline" : checking ? "checking" : !live ? "stale" : undefined;
+	const displayHost: Host = phase && host.status === "ONLINE" ?
+		{ ...host, status: phase === "offline" ? "OFFLINE" : "STALE" } : host;
+	const [editor, setEditor] = useState(false);
 	const [launch, launching] = useState(!!cold);
 	const inbox = useInbox(live);
 	const entries = inbox.value?.rows ?? [];
@@ -111,23 +132,26 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 		const match = active.find(p => p.id === key);
 		return { id: key, count: inboxCount(inbox, count), label: match ? name(match) : key || "General Chat" };
 	});
-	const first = (label && own[0] || undefined) ?? entries.find(e => !e.project || active.some(p => p.id === e.project));
-	const initial = first?.project ?? (label ? id : active[0]?.id) ?? "";
+	// Only the paired workspace and the host's ordered catalog decide a cold
+	// launch. Attention can arrive before or after the first page of tasks.
+	const previous = id === "" ? destination?.from : id;
+	const initial = active.find(p => p.id === previous)?.id ?? active[0]?.id ?? "";
 	const [, history] = useView<Route[]>({ project: initial }, "history", []);
-	const [, activity] = useView({ project: initial, form: "inbox" }, "activity", false);
+	const clear = useClearView();
 	useLayoutEffect(() => {
-		if (!launch || live && !inbox.value && !inbox.error) return;
-		history([{ page: first || inbox.value?.more ? "Inbox" : "Tasks" }]);
-		if (first || inbox.value?.more) activity(false);
+		if (!launch) return;
+		history([{ page: "Tasks" }]);
+		clear({ project: initial, form: "Tasks" }, "searching");
+		clear({ project: initial, form: "tasks" }, "filters");
 		closeProjects();
 		save({ id: initial });
 		launching(false);
 		started?.();
-	}, [launch, live, inbox.value, inbox.error]);
+	}, [launch]);
 	const landing = id === undefined || !label;
 	useBack(() => { if (!search.open) return false; search.show(false); return true; }, landing);
 	const refresh = () => live ? Promise.all([live.refreshProjects?.(), inbox.refreshIfIdle()]) : reconnect();
-	if (launch) return <Frame host={host}><main className="startup"><p role="status">Checking Inbox…</p></main></Frame>;
+	if (launch) return <Startup stage="Opening tasks…" />;
 	function closeProjects() {
 		search.show(false);
 		show(false);
@@ -151,21 +175,20 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 			closeProjects();
 			if (next !== id) save({ id: next });
 		}} />;
-	const banner = (!live || warning) && <div className="offline" role="status">
-		<span>{warning} Last known data · {new Date(data.synced).toLocaleString()}</span>
-		<button className="ghost" onClick={reconnect}>Reconnect</button>
-	</div>;
-	if (landing) return <Frame hideMore host={displayHost} project="Projects & hosts" searching={search.open} search={search.show}>
-		<div className="workspace">{banner}{projects}</div>
-	</Frame>;
+	const banner = phase === "offline" && <Offline synced={data.synced} warning={warning} checking={checking} reconnect={reconnect} />;
+	if (landing) return <Connection value={{ phase }}>
+		<Frame hideMore host={displayHost} project="Projects & hosts" searching={search.open} search={search.show}>
+			<div className="workspace">{banner}{projects}</div>
+		</Frame>
+	</Connection>;
 	const detail = (target: Detail, nav: Navigation) =>
 		target.kind === "settings" && target.page === "orchestrator" ? <Orchestrator project={id} nav={nav} client={live} /> :
 		<Destination key={target.kind} project={id} projectLabel={label} host={displayHost} client={live}
 			target={target} nav={nav} manage={() => manage("settings")} inbox={inbox} />;
 	const switchProject = () => show(true);
-	return <QueueProvider key={id} project={id} client={live} observe={inbox.observeQueue}>
+	return <Connection value={{ phase, editor, setEditor, banner }}><QueueProvider key={id} project={id} client={live} observe={inbox.observeQueue}>
 		<Shell host={displayHost} attentionCount={inbox.value ? own.length : undefined} otherCount={entries.length - own.length}
-			incomplete={inbox.stale} partial={inbox.value?.more} project={{ id, label }} banner={banner} switchContext={switchProject}
+			incomplete={inbox.stale} partial={inbox.value?.more} project={{ id, label }} banner={!editor && banner} switchContext={switchProject}
 			chooser={switching ? { content: projects, close: closeProjects, search: search.show, searching: search.open } : undefined}
 			onExit={() => {
 				if (destination?.inboxSource) returning.current = { project: id, source: destination.inboxSource };
@@ -180,5 +203,5 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 				Tasks: { list: nav => <TaskList attention={inbox} nav={nav} project={id} client={live} />, detail },
 				Queue: id ? { list: nav => <QueueList nav={nav} />, detail } : undefined,
 			}} />
-	</QueueProvider>;
+	</QueueProvider></Connection>;
 }

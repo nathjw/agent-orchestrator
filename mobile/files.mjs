@@ -206,7 +206,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	assert.equal(await anchor(), line);
 	assert.deepEqual(await reads(), original);
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
-	await page.getByText(/Last known data/).waitFor();
+	await page.getByText(before ? /Last known data/ : /Reconnecting · Drafts only/).waitFor();
 	for (let i = 0; i < 3; i++) {
 		await cover();
 		await button("Back to evidence").waitFor();
@@ -251,7 +251,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await reply.waitFor();
 	await page.getByRole("region", { name: "File contents" }).focus();
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
-	await page.getByText(/Last known data/).waitFor();
+	await page.getByText(before ? /Last known data/ : /Reconnecting · Drafts only/).waitFor();
 	for (const resize of [cover, unfold, cover]) {
 		await resize();
 		await metrics(false);

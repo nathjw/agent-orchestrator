@@ -1,6 +1,6 @@
 import { ArrowRight, Play, Trash2 } from "lucide-react";
 import { effectiveWorkflow, implementationRef, workflowLabel } from "../../packages/product-ui/src/workflow-default";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { BriefEditor } from "./BriefEditor";
 import { AttachmentList, AttachmentRows, digest, dispose } from "./Attachments";
@@ -8,7 +8,7 @@ import { StaleWrite, type PairedClient, type Session } from "./client";
 import { taskRoute, types, useLive, useWriteState } from "./discovery";
 import { useEvidence } from "./Evidence";
 import { local, validateSelection, type Address, type FileEntry } from "./files";
-import { ScreenHeader, connection } from "./Header";
+import { Connection, ScreenHeader, connection } from "./Header";
 import type { Host } from "./hosts";
 import type { Navigation } from "./Shell";
 import { Confirmation, Sheet } from "./Surface";
@@ -128,6 +128,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	// On recreation the editor must enter the top layer before its file preview.
 	const [editorOpen, setEditorOpen] = useState(false);
 	useLayoutEffect(() => setEditorOpen(true), []);
+	const { phase } = useContext(Connection);
 	const state = useWriteState(client);
 	const writable = state === "ready";
 	// JSON storage drops unset switches. Keep their order stable when restored
@@ -388,7 +389,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 		: types[settings.taskType] + " · " + workflowLabel(settings);
 	const notices = <>
 		{origin?.startsWith("research-") && <small>Unsent research draft. Select supporting files again if needed.</small>}
-		{!writable && <p role="status">{client ? "Checking connection…" : "Reconnect to review and start."}</p>}
+		{!phase && !writable && <p role="status">{client ? "Checking connection…" : "Reconnect to review and start."}</p>}
 		{attempt && !sending && <>
 			<p role="status">{missing ? missingMessage :
 				lookup.error ? problem(lookup.error) : "Checking the original launch…"}</p>
@@ -404,7 +405,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 		{error && !reviewing && <p role="alert">{error}</p>}
 	</>;
 	return <BriefEditor refresh={() => Promise.all([config.refreshIfIdle(), modes.refreshIfIdle()])} title="New task" label="Task editor" close={nav.back} disabled={sending} notices={notices}
-		subtitle={client ? "" : connection(host)} taskType={types[settings.taskType]}
+		subtitle={phase || client ? "" : connection(host)} taskType={types[settings.taskType]}
 		heading={<WorkTitle mode="direct" scope={scope} title={title} rename={rename} />}
 		brief={<DraftField scope={scope} label="Brief" placeholder="What should the agent do?" />}
 		attachments={<AttachmentList stack files={files} address={address} disabled={sending} checking={access === "checking"}

@@ -207,11 +207,12 @@ export async function checkMenus({ page, button, before, capture, back }) {
 	}
 	assert.equal(await button("More").count(), 0);
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
-	await page.getByText(/Last known data/).waitFor();
+	await page.getByText(before ? /Last known data/ : /Reconnecting · Drafts only/).waitFor();
 	assert.equal(await button("More").count(), 0);
-	await button("Reconnect").waitFor();
+	if (before) await button("Reconnect").waitFor();
+	else assert.equal(await button("Reconnect").count(), 0);
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-network")));
-	await page.getByText(/Last known data/).waitFor({ state: "hidden" });
+	await page.getByText(before ? /Last known data/ : /Reconnecting · Drafts only/).waitFor({ state: "hidden" });
 	await button("New task").tap();
 	const create = page.getByRole("dialog", { name: "New task", exact: true });
 	await create.getByRole("heading", { name: "New task" }).waitFor();

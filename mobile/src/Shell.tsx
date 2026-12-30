@@ -321,6 +321,10 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		attentionCount + suffix + " open in " + project.label + (incomplete ? ", count unconfirmed" : "");
 	const announcement = otherCount && attentionCount === 0 && !incomplete && !partial ? otherCount + " open in other projects" :
 		count + (otherCount ? ", " + otherCount + suffix + " in other projects" : "");
+	// A reconnect temporarily makes the badge unconfirmed. Repeating the
+	// same count after the new feed settles would interrupt the reader twice.
+	const [spoken, speak] = useState("");
+	useLayoutEffect(() => { if (!incomplete) speak(announcement); }, [announcement, incomplete]);
 	const badge = incomplete || attentionCount === undefined ? "?" : partial ? Math.min(99, attentionCount) + "+" : attentionCount || (otherCount ? "•" : "");
 	const shortBadge = typeof badge === "number" && badge > 99 ? "99+" : badge;
 	const backLabel = backToEvidence || showSide && !dual ? "Back to evidence" : editor ? "Close" :
@@ -371,7 +375,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 				<div className="queue-notice" role="status"><CircleCheck aria-hidden />{receipt.message}</div>
 			</div>}
 			{notice && <div className="task-notice" role="status" style={size.safe}><span>{notice}</span></div>}
-			<span className="inbox-announce" aria-live="polite" aria-atomic="true">{announcement}</span>
+			<span className="inbox-announce" aria-live="polite" aria-atomic="true">{spoken}</span>
 			{/* Keep the split grid aligned with the physical hinge. */}
 			{!dual && banner}
 			{chooser?.content}

@@ -41,7 +41,7 @@ export const PortalSheets = createContext<{ present?: () => () => void } | undef
 interface SheetProps {
 	icon?: ReactNode;
 	title: string;
-	subtitle?: string;
+	subtitle?: ReactNode;
 	returnAnchor?: string;
 	returnFocus?: HTMLElement;
 	tools?: ReactNode;

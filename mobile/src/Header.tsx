@@ -1,4 +1,4 @@
-import { Archive, Bell, Check, CirclePause, FileDiff, FileText, FolderOpen, Inbox, Info, ListChecks, ListOrdered, MessageCircle, Users, Workflow, type LucideIcon } from "lucide-react";
+import { LoaderCircle, Archive, Bell, Check, CirclePause, FileDiff, FileText, FolderOpen, Inbox, Info, ListChecks, ListOrdered, MessageCircle, Users, Workflow, type LucideIcon } from "lucide-react";
 import { Children, createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
@@ -30,6 +30,18 @@ interface Slots {
 	width: number;
 	searching: boolean;
 	search: (value: boolean) => void;
+}
+
+export const Connection = createContext<{
+	phase?: "checking" | "offline" | "stale";
+	editor?: boolean;
+	setEditor?: (open: boolean) => void;
+	banner?: ReactNode;
+}>({});
+export const reconnecting = "Reconnecting · Drafts only";
+
+export function ConnectionSpinner() {
+	return <LoaderCircle className="connection-spinner" aria-hidden />;
 }
 
 const SlotsContext = createContext<Slots | null>(null);
@@ -133,22 +145,32 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 	children?: ReactNode;
 }) {
 	const slots = useContext(SlotsContext);
+	const { phase, editor } = useContext(Connection);
 	if (!slots) return null;
 	const { project, host, width, choose } = slots;
-	const subtitle = [host.status !== "ONLINE" && connection(host), state, !compact && project !== title && project, !compact && host.label].filter(Boolean);
+	const checking = !editor && phase === "checking";
+	const status = checking ? reconnecting : phase === "stale" ? "Last known data · Drafts only" :
+		!phase && host.status !== "ONLINE" ? connection(host) : undefined;
+	const spinner = checking && <ConnectionSpinner />;
+	const subtitle = [status, state, !compact && project !== title && project, !compact && host.label].filter(Boolean);
 	const overflow = !action?.icon && width < (search ? 310 : 320);
-	const caption = <span><strong role="heading" aria-level={1}>{title}</strong>
-		{(host.status !== "ONLINE" || notice) && <small>{host.status !== "ONLINE" ? connection(host) : notice}</small>}</span>;
+	const heading = <strong role="heading" aria-level={1}>{title}</strong>;
+	const inline = checking && children && !indicator;
+	const caption = <span>{inline ? <span className="connection-title">{heading}<ChevronIcon direction="down" /></span> : heading}
+		{(notice || status) && <small>{spinner}{notice || status}</small>}</span>;
 	return <>
 		{createPortal(search && slots.searching ?
-			<SearchField {...search} close={() => slots.search(false)} /> : <>
+			<>
+				{status && <span role="status" className="search-connection">{spinner || <Info aria-hidden />}<span className="sr-only">{status}</span></span>}
+				<SearchField {...search} close={() => slots.search(false)} />
+			</> : <>
 				{children ? <button className="context" aria-label={["Choose view", title, ...subtitle].join(" · ")}
 					aria-haspopup="dialog" aria-expanded={!!slots.views} onClick={event => {
 						event.currentTarget.focus({ preventScroll: true });
 						choose("Views");
 					}}>{indicator ? <span className="indicated-title">
 						<span>{caption}<ChevronIcon direction="down" /></span>{indicator}
-					</span> : <>{caption}<ChevronIcon direction="down" /></>}
+					</span> : <>{caption}{!inline && <ChevronIcon direction="down" />}</>}
 				</button> : <div className="context">{caption}</div>}
 				{search && <button className="ghost" aria-label="Search" onClick={() => slots.search(true)}>
 					<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none">

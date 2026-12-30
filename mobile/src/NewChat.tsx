@@ -1,11 +1,11 @@
 import { Pull } from "./Pull";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { composerView, dispose, FileComposer } from "./Attachments";
 import { HostError, type PairedClient, type Session, type StandaloneScope } from "./client";
 import { taskRoute, useLive, useWriteState } from "./discovery";
 import { local, validateSelection, type FileEntry } from "./files";
-import { ScreenHeader } from "./Header";
+import { Connection, ScreenHeader } from "./Header";
 import type { Host } from "./hosts";
 import { LaunchApproval } from "./LaunchApproval";
 import { launchPolicy, readLaunchModes, useLaunchModes } from "./launchPolicy";
@@ -65,6 +65,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 	const editor = useRef<HTMLTextAreaElement>(null);
 	useLayoutEffect(() => { editor.current?.focus({ preventScroll: true }); }, []);
 	useLayoutEffect(() => () => active.current?.abort(), [client]);
+	const { phase } = useContext(Connection);
 	const state = useWriteState(client);
 	const catalogue = useLive(client, "", "chat-agents", chatAgents, { watch: false });
 	const agents = catalogue.value ?? [];
@@ -214,7 +215,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 		}
 	}
 	function message() {
-		if (state === "offline") return "Offline. Reconnect to check this chat before sending.";
+		if (state === "offline") return phase === "checking" ? error : "Offline. Reconnect to check this chat before sending.";
 		if (sending) return "Starting chat…";
 		if (!attempt) return error || issue;
 		if (lookup.error) return explain(lookup.error);

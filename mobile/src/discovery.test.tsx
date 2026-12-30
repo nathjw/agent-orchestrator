@@ -326,7 +326,7 @@ it("distinguishes empty, stale, removed and access-denied data and follows a ren
 	app.rerender(view(undefined, false));
 	expect(screen.getByText(/Last known data/)).toBeVisible();
 	expect(screen.queryByRole("button", { name: "More" })).toBeNull();
-	expect(screen.getByText("Offline · Reconnect to update these tasks.")).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
 	app.rerender(view());
 	await respond("listSessions", {}, 403);
 	expect(screen.getByRole("alert")).toHaveTextContent("Access denied");

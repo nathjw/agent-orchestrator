@@ -1,3 +1,4 @@
+import { Startup } from "./Startup";
 import { Pull } from "./Pull";
 import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { ChatArrow } from "./ChatArrow";
@@ -383,10 +384,11 @@ function BoundWorkspace({ handle, port, children, guard, initial, onOpenError }:
 			active?.close();
 		};
 	}, [handle, port, attempt]);
-	if (!store) return <main className="startup">{failed ? <>
+	if (!store && !failed) return <Startup stage="Opening phone drafts…" />;
+	if (!store) return <main className="startup">
 		<p role="alert">Couldn’t open phone drafts. Saved copies have been kept.</p>
 		<button onClick={() => { fail(false); retry(attempt + 1); }}>Retry</button>
-	</> : <p role="status">Opening phone drafts…</p>}</main>;
+	</main>;
 	return <Context.Provider value={store}><AppearanceProvider>{children}</AppearanceProvider></Context.Provider>;
 }
 

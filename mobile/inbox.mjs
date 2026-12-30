@@ -76,13 +76,29 @@ export function inboxHost() {
 export async function checkInbox({ page, button, before, capture, back, cover, unfold }) {
 	const needs = n => page.locator("header").getByText("Needs you · " + n, { exact: true });
 	const calls = () => page.evaluate(() => window.inbox.calls);
+	const openInbox = async () => {
+		await button(/^Choose view · Tasks/).waitFor();
+		await button("Menu").tap();
+		await button(/^Inbox · 6 open/).tap();
+	};
+	if (!before) {
+		await page.locator('header [aria-description^="Inbox · 6 open"]').waitFor();
+		await page.locator(".master .task-row").first().waitFor();
+		for (const [width, height] of [[351, 758], [692, 716]]) {
+			await page.setViewportSize({ width, height });
+			await capture("launch-requests-" + width);
+		}
+		await cover();
+		await openInbox();
+	}
 	await needs(6).waitFor();
 	await checkScan({ page, button, before, capture }, "inbox");
 	if (before) return;
 	await button(/^Choose view/).click();
 	await button("Activity · 4 unread").waitFor();
 	await back();
-	assert.deepEqual(await calls(), ["listProjects", "getInbox", "getInbox"]);
+	const startup = await calls();
+	assert.deepEqual(startup.sort(), ["getInbox", "getInbox", "listProjects", "listSessions", "listTaskGroups"]);
 	await capture("inbox-cover");
 	const channel = page.locator(".inbox-announce");
 	assert.equal(await channel.getAttribute("aria-live"), "polite");
@@ -93,7 +109,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	assert.equal(await page.evaluate(() => window.grow()), 10000);
 	await page.evaluate(() => { window.duplicate(); window.duplicate(); });
 	await page.waitForFunction(() => window.inbox.calls.filter(op => op === "getInbox").length === 4);
-	assert.deepEqual((await calls()).slice(3).sort(), ["getInbox", "getInbox", "listProjects"]);
+	assert.deepEqual((await calls()).slice(startup.length).sort(), ["getInbox", "getInbox", "listProjects"]);
 	assert.deepEqual(await page.evaluate(() => window.speech), []);
 	await button(/^Choose view/).click();
 	await button("Activity · 4 unread").press("Enter");
@@ -139,7 +155,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	});
 	assert.deepEqual(await notes.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 2, 6]);
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
-	await page.getByText(/Last known data/).waitFor();
+	await page.getByText(before ? /Last known data/ : /Reconnecting · Drafts only/).waitFor();
 	await page.evaluate(() => {
 		window.inbox.accepted = true;
 		window.runLab.run = window.runLab.inspections["draft-three"];
@@ -248,7 +264,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 		const box = el.getBoundingClientRect();
 		return el === document.activeElement && box.top >= 52 && box.bottom <= innerHeight;
 	}));
-	assert.equal((await calls()).includes("listSessions"), false);
+	assert.equal((await calls()).filter(op => op === "listSessions").length, 1);
 
 	await page.evaluate(() => window.inbox.held = true);
 	await requests.evaluate(el => el.scrollTop = 0);
@@ -266,6 +282,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await page.evaluate(() => sessionStorage.removeItem("view"));
 	await page.setViewportSize({ width: 351, height: 758 });
 	await page.reload();
+	await openInbox();
 	await button(/Answer question/).tap();
 	await page.getByText("Which crossing should I mark?").waitFor();
 	await page.evaluate(() => sessionStorage.resolvedQuestion = "yes");

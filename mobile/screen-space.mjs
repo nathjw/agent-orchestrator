@@ -172,7 +172,7 @@ export async function reach(...targets) {
 // An intentional overlay in history only. Keep measure() strict at the live edge.
 export async function checkJump(page, pane, button, before = false, capture) {
 	await settle(page);
-	const jump = button(before ? /Latest/ : "Jump to latest");
+	const jump = button(before ? /Latest/i : "Jump to latest");
 	const reading = await pane.boundingBox();
 	const gap = () => pane.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
 	const workHeight = () => pane.evaluate(el => el.closest(".chat")?.querySelector(":scope > .chat-work")?.offsetHeight ?? 0);

@@ -228,7 +228,7 @@ Keep this directory out of the application APKs.
 
 | Layer | Checks | Boundary |
 | --- | --- | --- |
-| Native API 35 | Fresh pairing, Keystore restart, wrong signer refusal, upgrade with the same credential, project filter and spacing, document URI, real IME, rotation, Activity recreation, Back, font scale, selection and pane bounds | Pixel AVD, simulated size and hinge changes |
+| Native API 35 | Fresh pairing, Keystore restart, wrong signer refusal, upgrade with the same credential and spacing, cold task filter reset, document URI, real IME, rotation, Activity recreation, Back, font scale, selection and pane bounds | Pixel AVD, simulated size and hinge changes |
 | Production WebView with authenticated Linux secondary | Pair over adb reverse, background while a separately registered client decides, resume to zero requests, start and stop the queue at two widths, verify state and exactly three writes | Scratch SQLite and Go HTTP router with local providers, second client uses the API |
 | Offline Android WebView and Chromium | Switch projects, launch a published task, attach a file, recover a lost send receipt, answer, compare versions and decide, quote a pinned diff, move and approve a draft, pause a lane, stop, switch hosts with repeated IDs | Test-only ports and synthetic sessions, same journey and command assertions at both widths |
 | Focused Chromium and Go tests | Lane and item CRUD, dependencies across lanes, approval and Planning release, stale revisions, competing answers, unsupported hosts, reconnect, reading anchors, reduced motion and keyboard focus | Browser interactions and service transitions are checked separately |
@@ -497,8 +497,13 @@ isolated data at both widths.
 
 #### Android Inbox
 
-On a cold start, the selected host opens **Needs you** for an active project
-with requests, or **Tasks** when clear. A warm return keeps the current view.
+A cold start opens **Tasks** with all filters cleared in the last active project
+on the selected host, or the first active project when that project is gone.
+General Chat keeps a return project when opened from a project. Inbox counts
+load independently. Choose **Menu → Inbox** to see **Needs you**.
+A warm return keeps the current view. While the host reconnects the header
+shows **Reconnecting · Drafts only**. If the connection fails, the last sync
+time and **Reconnect** appear together above the cached content.
 The Inbox shows the project count separately from links to other projects on
 that host. Tap the Inbox title for other projects and **Activity**. The
 current project’s requests appear before links to other projects. **Activity**

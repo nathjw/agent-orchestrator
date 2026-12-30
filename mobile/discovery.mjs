@@ -391,6 +391,20 @@ try {
 	const cover = () => page.setViewportSize({ width: 390, height: 810 });
 	const unfold = () => page.setViewportSize({ width: 920, height: 780 });
 	const back = async () => assert.equal(await page.evaluate(() => window.aoBack()), true);
+	if (mode === "--screens") await page.addInitScript(() => {
+		if (sessionStorage.view) return;
+		addEventListener("DOMContentLoaded", () => {
+			window.holdNext("listProjects");
+			window.holdNext("getInbox");
+			window.launchFrames = [];
+			requestAnimationFrame(function sample() {
+				if (!window.launchFrames) return;
+				window.launchFrames.push([document.querySelector("header")?.innerText ?? "",
+					document.activeElement.matches("input,textarea"), !!document.querySelector(".hosts,.catalog,.inbox-row")]);
+				requestAnimationFrame(sample);
+			});
+		});
+	});
 	await installDrafts(page);
 	await page.goto(origin + "/index.html");
 	if (!screens && !inbox) await page.getByText("River Atlas", { exact: true }).waitFor();
@@ -644,7 +658,7 @@ try {
 		await page.getByText("Technical details").click();
 		await page.getByText("Interface").waitFor();
 		await page.evaluate(() => window.disconnect());
-		await page.getByText(/Last known data/).waitFor();
+		await page.getByText("Offline · Drafts only", { exact: true }).waitFor();
 		const detail = await page.getByRole("region", { name: "Detail", exact: true }).boundingBox();
 		const master = await page.getByRole("region", { name: "Tasks", exact: true }).boundingBox();
 		assert.ok(detail.y + detail.height <= 370);

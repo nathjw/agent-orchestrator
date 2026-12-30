@@ -121,7 +121,7 @@ bash android/emulator-smoke.sh upgrade
 
 The cold WebView pairs once with the loopback fixture. Android must reject
 the foreign signer, then accept an in-place upgrade and reuse the credential,
-project filter and explicitly selected regular spacing. The Android PR jobs
+unsent brief and explicitly selected regular spacing. Cold launch clears task filters. The Android PR jobs
 retain only synthetic journey reports and images.
 The Python suite also builds the production package ID with a short-lived test
 key and verifies the complete signed directory, then discards it.

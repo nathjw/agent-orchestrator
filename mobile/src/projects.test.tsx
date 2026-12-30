@@ -10,16 +10,16 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-function setup() {
+function setup(coldLaunch = false, editor?: string, view?: string) {
 	vi.useFakeTimers();
 	const host = { handle: "a".repeat(36), label: "Lab", status: "ONLINE" as const, address: "https://lab.invalid" };
 	const initial = { active: host.handle, hosts: [host], workspace: "" };
-	const control: { id: string; op: string }[] = [];
+	const control: { id: string; op: string; view?: string }[] = [];
 	const operations: { id: string; op: string }[] = [];
 	const port: NativePort = { onmessage: null, postMessage: data => control.push(JSON.parse(data)) };
 	const api: NativePort = { onmessage: null, postMessage: data => operations.push(JSON.parse(data)) };
 	window.aoData = api;
-	const app = render(<HostScreen initial={initial} port={port} />);
+	const app = render(<HostScreen initial={{ ...initial, editor }} port={port} coldLaunch={coldLaunch} view={view} />);
 	const probes = () => control.filter(c => c.op === "reconnect" || c.op === "hosts");
 	async function respond(receiver: NativePort, value: object) {
 		await act(async () => {
@@ -38,6 +38,80 @@ function setup() {
 	}
 	return { host, initial, port, api, app, probes, respond, connected, operations, control };
 }
+
+it("keeps deliberate host management on recreation until Back returns to the workspace", async () => {
+	const original = setup();
+	await original.connected("First");
+	header("Manage hosts");
+	const view = original.control.findLast(c => c.op === "remember")?.view;
+	expect(view).toBeTruthy();
+	original.app.unmount();
+	const restored = setup(false, undefined, view);
+	await restored.connected("First");
+	expect(screen.getByLabelText("Settings for Lab")).toBeVisible();
+	act(() => { window.aoBack?.(); });
+	expect(screen.getByText("First")).toBeVisible();
+	expect(restored.control.findLast(c => c.op === "remember")?.view).toBe("");
+});
+
+it("keeps a saved host edit on cold launch without opening the keyboard", async () => {
+	const editor = JSON.stringify({ page: "a".repeat(36), label: "Unsent", address: "lab.invalid", field: "label" });
+	const { connected, operations } = setup(true, editor);
+	const field = screen.getByLabelText("Host name");
+	expect(field).not.toHaveFocus();
+	await connected("First");
+	expect(field).toHaveValue("Unsent");
+	expect(screen.queryByLabelText("Task list")).toBeNull();
+	expect(operations.map(op => op.op)).not.toContain("listSessions");
+});
+
+it("opens without a picker, retains the project through probes and retries, then drops it on identity failure", async () => {
+	const { host, initial, port, api, probes, respond, operations, connected } = setup(true);
+	expect(screen.getByRole("status")).toHaveTextContent("Checking host");
+	expect(screen.queryByRole("banner")).toBeNull();
+	await connected("First");
+	const list = screen.getByLabelText("Task list");
+	expect(list).toBeVisible();
+	const retry = () => screen.queryByRole("button", { name: "Reconnect" });
+	fireEvent(window, new Event("ao-background"));
+	expect(screen.getByRole("banner")).toHaveTextContent("Reconnecting · Drafts only");
+	expect(retry()).toBeNull();
+	fireEvent(window, new Event("ao-network"));
+	expect(retry()).toBeNull();
+	const probe = async (status: string) => respond(port, { id: probes().at(-1)!.id, generation: "b".repeat(36),
+		result: { ...initial, hosts: [{ ...host, status }], error: status === "ONLINE" ? "" : status } });
+	await probe("OFFLINE");
+	const row = screen.getByText("Offline · Drafts only");
+	expect(row).toBeVisible();
+	expect(document.querySelector("time")).toHaveAttribute("aria-label", expect.stringMatching(/GMT/));
+	fireEvent.click(retry()!);
+	fireEvent.click(retry()!);
+	expect(probes()).toHaveLength(3);
+	await probe("ONLINE");
+	expect(retry()).toBeDisabled();
+	expect(row).toBeVisible();
+	await respond(api, { ...operations.at(-1), event: { type: "cursor", seq: "2" } });
+	await act(() => vi.advanceTimersByTimeAsync(500));
+	expect(retry()).toBeDisabled();
+	await respond(api, { ...operations.at(-1), status: 200, body: { projects: [{ name: "Changed", id: "same" }] } });
+	expect(row).not.toBeInTheDocument();
+	expect(retry()).toBeNull();
+	expect(list).toBeVisible();
+	fireEvent(window, new Event("ao-network"));
+	await probe("IDENTITY");
+	expect(list).not.toBeInTheDocument();
+	expect(screen.getByText(/Host identity couldn’t be verified/)).toBeVisible();
+});
+
+it("recovers from a first feed that never sends a cursor", async () => {
+	const { initial, port, probes, respond } = setup(true);
+	await respond(port, { id: probes()[0].id, generation: "b".repeat(36), result: { ...initial, error: "" } });
+	expect(screen.getByRole("status")).toHaveTextContent("Loading projects");
+	expect(screen.queryByRole("banner")).toBeNull();
+	await act(() => vi.advanceTimersByTimeAsync(40000));
+	expect(screen.getByText("Live updates unavailable.")).toBeVisible();
+	expect(screen.getByRole("button", { name: "Reconnect" })).toBeEnabled();
+});
 
 it.each([{ failure: "IDENTITY" }, { status: 421, body: {} }])("keeps live identity failure %j in host settings", async failure => {
 	const { host, api, respond, connected, operations } = setup();
@@ -84,7 +158,7 @@ it("displays live projects, protects offline edits and rechecks on network chang
 	expect(screen.getByRole("button", { name: "Search" })).toHaveFocus();
 	expect(screen.getByText("First")).toBeVisible();
 	await act(() => vi.advanceTimersByTimeAsync(40000));
-	expect(screen.getByText(/Last known data/)).toBeVisible();
+	expect(screen.getByText(/Offline · Drafts only/)).toBeVisible();
 	expect(api.onmessage).toBeNull();
 	expect(probes()).toHaveLength(1);
 	await act(() => vi.advanceTimersByTimeAsync(5000));

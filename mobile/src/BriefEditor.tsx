@@ -1,6 +1,7 @@
+import { Connection, ConnectionSpinner, reconnecting } from "./Header";
 import { Bot, Expand, Layers, ListChecks, SlidersHorizontal, UserRoundCheck, Workflow } from "lucide-react";
 import { Pull } from "./Pull";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
 import { Sheet } from "./Surface";
 import { useWindow } from "./window";
@@ -43,6 +44,13 @@ interface Props {
 export function BriefEditor({ refresh, title, subtitle, label, close, heading, brief, attachments, sections, settingsSummary, taskType, issue,
 	notices, actions, more, disabled, edited, children }: Props) {
 	const size = useWindow();
+	// The editor is modal. Give its header and body ownership of connection
+	// feedback so the only Reconnect action stays reachable while writing.
+	const { phase, banner, setEditor } = useContext(Connection);
+	useLayoutEffect(() => {
+		setEditor?.(true);
+		return () => setEditor?.(false);
+	}, [setEditor]);
 	const [focused, focus] = useState(false);
 	const [menu, show] = useState(false);
 	const [settings, configure] = useState<SettingSection["name"] | "">();
@@ -115,7 +123,8 @@ export function BriefEditor({ refresh, title, subtitle, label, close, heading, b
 			{group.map(section => summaryRow(sheet, section))}
 		</div>);
 	};
-	return <Sheet panel="editor" title={focused ? "Brief" : title} subtitle={subtitle} guardEdits={!focused}
+	return <Sheet panel="editor" title={focused ? "Brief" : title}
+		subtitle={phase === "checking" ? <><ConnectionSpinner />{reconnecting}</> : subtitle} guardEdits={!focused}
 		close={focused ? toggle : close} done={focused} actions={!focused && !taskType && actions} tools={!focused && <>
 			{!taskType && <button className="ghost" aria-label="Expand brief" onClick={toggle}>
 				<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
@@ -124,6 +133,7 @@ export function BriefEditor({ refresh, title, subtitle, label, close, heading, b
 			</button>}
 			<button className="ghost" aria-label="More" onClick={() => show(true)}><MoreHorizontalIcon /></button>
 		</>}>
+		{banner}
 		<div ref={pane} role="region" aria-label={label} className={"brief-editor" + (focused ? " focused" : compact ? " compact" : "")}>
 			<fieldset disabled={disabled} onChangeCapture={edited}>
 				<div className="brief-title" hidden={focused}>{heading}</div>

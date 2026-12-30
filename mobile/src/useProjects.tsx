@@ -10,7 +10,9 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	const [generation, bind] = useState<string>();
 	const [client, setClient] = useState<PairedClient>();
 	const current = useRef<PairedClient | undefined>(undefined);
-	const [data, setData] = useState<SnapshotData>();
+	// A successful host probe alone cannot retire a loss. Keep it with the
+	// cached snapshot until the replacement feed actually reconciles.
+	const [cached, cache] = useState<{ data: SnapshotData; signal: AbortSignal; loss?: HostError | "OFFLINE" }>();
 	const [failure, setFailure] = useState<HostError>();
 	const retries = useRef(0);
 	const handle = host?.handle;
@@ -31,7 +33,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	useEffect(() => {
 		retries.current = 0;
 		setFailure(undefined);
-		setData(undefined);
+		cache(undefined);
 	}, [handle, status === "REVOKED"]);
 
 	useEffect(() => {
@@ -45,14 +47,15 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 		}
 		if (status !== "ONLINE" || !generation) return;
 		const connection = foreground(window.aoData, { handle, generation }, snapshot => {
-			setData(snapshot);
+			cache({ data: snapshot, signal: connection.signal });
 			retries.current = 0;
 		}, error => {
 			pause();
 			setFailure(error);
-			if (error.status === 401 || error.status === 403 || error.status === 421 || error.failure === "IDENTITY") setData(undefined);
+			if (error.status === 401 || error.status === 403 || error.status === 421 || error.failure === "IDENTITY") cache(undefined);
+			else cache(old => old && { ...old, loss: error });
 			if (error.body?.code === "DEVICE_REVOKED" || error.failure === "STORAGE") {
-				setData(undefined);
+				cache(undefined);
 				callbacks.current.revoked(error.failure === "STORAGE");
 			}
 		});
@@ -78,26 +81,33 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 		};
 	}, []);
 
+	const snapshot = cached?.data.handle === handle && (status === "ONLINE" || status === "OFFLINE") ? cached : undefined;
+	const checking = background || !!busy || status === "ONLINE" && !!generation &&
+		(!writable || active?.signal !== snapshot?.signal);
 	return {
-		pause, client: active, writable, failure: connectionFailure(failure),
-		data: data?.handle === handle && (status === "ONLINE" || status === "OFFLINE") ? data : undefined,
-		bind(value?: string) {
+		pause, client: snapshot && snapshot.signal !== active?.signal ? undefined : active,
+		writable, checking, failure: connectionFailure(failure),
+		data: snapshot?.data, offline: status === "OFFLINE" || !!snapshot?.loss,
+		warning: snapshot?.loss instanceof HostError ? connectionFailure(snapshot.loss)?.warning : undefined,
+		bind(value?: string, next?: Host) {
+			if (next?.handle !== handle || next?.status !== "ONLINE" && next?.status !== "OFFLINE") cache(undefined);
+			else if (next.status === "OFFLINE") cache(old => old && { ...old, loss: old.loss ?? "OFFLINE" });
 			setFailure(undefined);
 			if (!document.hidden) bind(value);
 		},
 	};
 }
 
-function connectionFailure(failure?: HostError): { status: Host["status"]; reason: string } | undefined {
+function connectionFailure(failure?: HostError): { status: Host["status"]; reason: string; warning?: string } | undefined {
 	if (!failure) return;
 	if (failure.failure === "IDENTITY" || failure.status === 421) {
 		return { status: "IDENTITY", reason: "Host identity changed. Verify the address." };
 	}
-	const reason = failure.unsupported ? `This host doesn’t support ${failure.operation}. Update AO on the host.` :
+	const warning = failure.unsupported ? `This host doesn’t support ${failure.operation}. Update AO on the host.` :
 		failure.failure === "LIMIT" ? "The host response is too large for this phone." :
 		failure.status === 401 || failure.status === 403 ? "Access denied. Check this phone’s pairing." :
-		"Live updates unavailable.";
-	return { status: "OFFLINE", reason };
+		undefined;
+	return { status: "OFFLINE", warning, reason: warning ?? "Live updates unavailable." };
 }
 
 export function ProjectStatus({ feed }: { feed: ReturnType<typeof useProjects> }) {

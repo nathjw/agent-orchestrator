@@ -279,7 +279,7 @@ export async function checkGestures({ page, button, before, capture, back, metri
 		await back();
 		assert.equal(await count(page, "previewVersion"), 2);
 		await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
-		await page.getByText(/Last known data/).waitFor();
+		await page.getByText(before ? /Last known data/ : /Reconnecting · Drafts only/).waitFor();
 		await button("Expand image").tap();
 		assert.ok(await image.evaluate(el => el.src.endsWith("2222") && el.naturalWidth > 0));
 		await back();
