@@ -154,9 +154,10 @@ async function inspect(api: PairedClient, lead: Session, ref: Reference, queue: 
 		const history = await versions(api, target, signal);
 		const version = history.versions.find(v => v.version === ref.version && v.fileFingerprint === ref.fingerprint);
 		if (!version || !belongs(history.session, lead) || history.html && !history.registered) return { error: "Original file or saved version unavailable." };
-		if (!history.html && !history.registered && version.size > 50 * 1048576) return { error: "File too large. Review on Desktop." };
+		const error = !history.html && version.size > 50 * 1048576 ? "File too large. Review on Desktop." : undefined;
+		if (error && !history.registered) return { error };
 		return { file: { ...target, html: history.html, instance: history.owner, path: history.path, version: version.version,
-			fingerprint: version.fileFingerprint, size: version.size }, owner: history.session };
+			fingerprint: version.fileFingerprint, size: version.size }, owner: history.session, error };
 	}
 	if (ref.kind === "response" && ref.turnId && ref.conversationId) {
 		const { body: { session } } = await api.read("getSession", { sessionId }, signal);

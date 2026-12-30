@@ -97,10 +97,15 @@ export function resultsHost(direct) {
 				lanes: [{ projectId, id: "research", name: "Research", paused: false, maxConcurrency: 1 }],
 				items: direct ? [proposal] : [origin, proposal, next] }; break;
 			case "getWorkQueueItem": body = { item: { ...proposal, settings: defaults } }; break;
+			case "listSessionArtifactVersions":
+				if (args.path !== "large.csv") return false;
+				body = { path: args.path, versions: [3, 2].map(version => ({ version,
+					size: version === 2 ? 60000000 : 40, fileFingerprint: String(version).repeat(64) })) };
+				break;
 			case "previewVersion":
 				lab.previews.push(args);
-				if (args.path === "coverage.png") {
-					body = { kind: "image", pages: 1, frameOnly: false,
+				if (args.path === "coverage.png" || args.path === "coverage.pdf") {
+					body = { kind: args.path.endsWith(".pdf") ? "pdf" : "image", pages: 1, frameOnly: false,
 						src: "https://appassets.androidplatform.net/preview/" + "2".repeat(36) };
 					break;
 				}
@@ -284,7 +289,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await pull(page, "results");
 		const png = await page.screenshot();
 		await page.route("https://appassets.androidplatform.net/preview/**", route =>
-			route.fulfill({ contentType: "image/png", body: png }), { times: 1 });
+			route.fulfill({ contentType: "image/png", body: png }), { times: 2 });
 		await button(/coverage.png · v2/).first().tap();
 		await page.locator(".beside-reader img.page-image").evaluate(img => img.decode());
 		await button("Expand image").tap();
@@ -300,8 +305,50 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await information.tap();
 		await page.getByRole("dialog", { name: "File information" }).waitFor();
 		await back();
-		await button("Exit full screen").tap();
+		await button("File actions").tap();
+		await button("Reply in Chat").tap();
+		await settle(page);
+		assert.equal(await page.locator("dialog.media[open]").count(), 0);
+		await composer.fill("Check the image.");
+		await composer.fill("");
+		await button("Back to evidence").tap();
 		await button("Close coverage.png").tap();
+
+		await page.evaluate(() => {
+			window.resultLab.task.planningResults[1].references[0].supporting[0].reference = "coverage.pdf";
+		});
+		await pull(page, "results");
+		await unfold();
+		await button(/coverage.pdf · v2/).first().tap();
+		await button("Expand PDF").tap();
+		const pdfMenu = page.getByRole("dialog", { name: "coverage.pdf" }).getByLabel("File actions");
+		await pdfMenu.tap();
+		await button("Download").tap();
+		await page.evaluate(() => window.downloadReply("CANCELLED"));
+		await pdfMenu.tap();
+		await button(/^File details/).tap();
+		await button("Beside chat").tap();
+		await settle(page);
+		assert.equal(await page.locator("dialog.media[open]").count(), 0);
+		await composer.fill("Check the PDF.");
+		await composer.fill("");
+		await button("Close coverage.pdf").tap();
+		await cover();
+		// The delivery can be saved but cannot be verified for acceptance here.
+		await page.evaluate(() => {
+			window.resultLab.task.planningResults[1].references[0].supporting[0].reference = "large.csv";
+		});
+		await pull(page, "results");
+		await page.getByText("File too large. Review on Desktop.").first().waitFor();
+		await button("More").tap();
+		assert.ok(await accept.isDisabled());
+		await back();
+		await button(/large.csv · v2/).first().tap();
+		await button("Download").tap();
+		assert.equal(await page.evaluate(() => window.downloadSource.size), 60000000);
+		await page.evaluate(() => window.downloadReply("CANCELLED"));
+		await button("Close large.csv").tap();
+
 		// A pinned archive can replace Results beside Chat, or move from
 		// the companion pane into a modal with its File actions still open.
 		await page.evaluate(archiveHost);

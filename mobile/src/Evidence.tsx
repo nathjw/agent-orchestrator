@@ -296,7 +296,7 @@ function usePreview({ api, target, version, onConflict, actions, archiveActions 
 				fingerprint: version!.fileFingerprint, size: version!.size, page: outerPage }, signal);
 	}, { onConflict, saved, bytes: saved ? target.download.bytes : local ? target.bytes : version?.size, archive: /\.zip$/i.test(name) }, outerPage);
 	const source = outer.loaded?.value;
-	const archive = useArchive(api && source?.kind === "archive" ? source : undefined, scope, name);
+	const archive = useArchive(api && source?.kind === "archive" ? source : undefined, scope, name, key);
 	const member = archive?.member;
 	const [innerPage, innerTurn] = useView(archive?.scope ?? scope, "page", 1);
 	const inner = useSnapshot(member ? api : undefined, JSON.stringify([archive?.source.archive, member?.id]),
@@ -328,16 +328,21 @@ function usePreview({ api, target, version, onConflict, actions, archiveActions 
 		expand(undefined);
 		archiveActions();
 	} : undefined;
+	const recovery = loaded?.error && <>
+		{page > 1 && <button disabled={!api} onClick={() => turn(1)}>Return to page 1</button>}
+		{!loaded.permanent && <button disabled={!api} onClick={retry}>Retry preview</button>}
+	</>;
 	const body = !loaded ? api && <p role="status">Loading preview…</p> :
 		!content ? loaded.error && <>
 			<p role="alert">{loaded.error}</p>
-			{page > 1 && <button disabled={!api} onClick={() => turn(1)}>Return to page 1</button>}
-			{!loaded.permanent && <button disabled={!api} onClick={retry}>Retry preview</button>}
+			{recovery}
 		</> :
 		markdown || member?.kind === "markdown" ? null : <PreviewContents key={member?.id} scope={archive?.scope ?? scope}
 			{...{ content, open, full }} tools={archive?.reading} name={member?.name ?? name} page={page} turn={turn} offline={!api} />;
-	return { body, scope, archive, markdown, verified: !!source || !!outer.loaded?.unavailable,
-		unavailable: outer.loaded?.unavailable, text: content?.kind === "text" ? content : undefined, image: media?.kind === "image",
+	return { scope, archive, markdown, verified: !!source || !!outer.loaded?.unavailable,
+		renderBody: (download?: DownloadSource) => outer.loaded?.unavailable && download ?
+			<UnavailablePreview download={download}>{page > 1 && recovery}</UnavailablePreview> : body,
+		collapse: () => expand(undefined), text: content?.kind === "text" ? content : undefined, image: media?.kind === "image",
 		expand: open && (media.kind === "image" || !archive) && <button className="ghost"
 			aria-label={media.kind === "image" ? "Expand image" : "Expand PDF"} data-image onClick={open}><WorkspaceIcon name="expand" /></button>,
 		viewer: full && <ImageViewer image={media.image} name={title} close={() => expand(undefined)}
@@ -470,7 +475,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	}
 	const attachment = prompt && api && preview.verified && { kind: "prompt" as const, handle: target.handle, ...prompt };
 	const download = attachment && canDownload(attachment) ? attachment : pinned && original(pinned);
-	const body = preview.unavailable && download ? <UnavailablePreview download={download} /> : preview.body;
+	const body = preview.renderBody(download);
 	const versionLabel = (row: Version) => "v" + row.version + (rows[0] === row ? " · Latest" : "");
 	const status = file?.pinned ? (pinned ? versionLabel(pinned) : "v" + file.version) + " · Delivered · Pinned" :
 		pinned ? versionLabel(pinned) : file?.version ? "v" + file.version + " · Unavailable" : undefined;
@@ -507,9 +512,9 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 				{row === pinned ? <CheckIcon /> : <WorkspaceIcon name="history" />}Version {row.version}{!i && <small>Latest</small>}
 			</button>)}
 			{action}
-		</>}>{preview.body}</ArchiveReader>;
+		</>}>{body}</ArchiveReader>;
 	const controls = <>{preview.expand}{menu.button}</>;
-	const actions = showDialogs && <FileMenu controls={menu} scope={preview.scope} content={preview.text} image={preview.image} {...options} />;
+	const actions = showDialogs && <FileMenu controls={menu} scope={preview.scope} content={preview.text} image={preview.image} onAction={preview.collapse} {...options} />;
 	const content = <div className="reader">
 		{warnings}
 		{ready && (!client || api) && body}
@@ -570,7 +575,7 @@ function QueueReader({ client, target, queue, select }: {
 		null;
 	const source = { kind: "queue" as const, handle: target.handle, ...d };
 	const download = ready && preview.verified && canDownload(source) ? source : undefined;
-	const body = warning ?? (preview.unavailable && download ? <UnavailablePreview download={download} /> : preview.body);
+	const body = warning ?? preview.renderBody(download);
 	const details = <><bdi>{d.name}</bdi><small>Item revision {d.revision} · {sizeLabel(d.bytes)}</small>
 		<small>Saved on host · {d.mimeType || "Unknown type"}</small>
 		<bdi>{d.projectId} / {d.itemId} / {d.attachmentId}</bdi></>;
@@ -579,7 +584,7 @@ function QueueReader({ client, target, queue, select }: {
 		returnAnchor={d.attachmentId} close={() => select(undefined)} details={<>
 			<small>Item revision {d.revision} · {sizeLabel(d.bytes)}</small>
 			<small>Saved on host · {d.mimeType || "Unknown type"}</small>
-		</>}>{preview.body}</ArchiveReader>;
+		</>}>{body}</ArchiveReader>;
 	if (preview.markdown) return <MarkdownReader name={d.name} scope={preview.scope} close={() => select(undefined)}
 		returnAnchor={d.attachmentId} content={ready ? preview.text : undefined}
 		details={details} download={download}>

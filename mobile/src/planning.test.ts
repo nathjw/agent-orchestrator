@@ -272,6 +272,9 @@ it("keeps a registered delivery beyond preview limits downloadable without enabl
 	const signal = new AbortController().signal;
 	const checks = await inspectResults(api, lead, [{ ...result, references: [file] }], undefined, signal);
 	expect(checks[0].file).toMatchObject({ sessionId: owner.id, version: 2, size: 60000000, pinned: true });
+	expect(checks[0].owner).toEqual(owner);
+	expect(checks[0].error).toMatch(/too large/i);
 	expect(await verifyFiles(api, checks, signal)).toMatch(/too large/i);
+	expect(await verifyFiles(api, [{ ...checks[0], error: undefined }], signal)).toMatch(/too large/i);
 	expect(read.mock.calls.map(([op]) => op)).toEqual(["getSession", "listSessionArtifactVersions"]);
 });

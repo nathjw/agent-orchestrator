@@ -18,9 +18,28 @@ const unavailable: Partial<Record<ArchiveEntry["kind"], string>> = {
 };
 
 type Position = { source: Archive; trail: ArchiveEntry[]; focus?: string; reading?: boolean };
-export function useArchive(source: Archive | undefined, scope: Scope, name: string) {
+export function useArchive(source: Archive | undefined, scope: Scope, name: string, key: string) {
 	const [position, move] = useState<Position>();
-	useLayoutEffect(() => move(undefined), [source]);
+	// Only folder names survive the picker. Entry IDs belong to one listing,
+	// even when the host returns the exact same pinned archive.
+	const folder = useRef<{ key: string; path: string[] }>(undefined);
+	useLayoutEffect(() => {
+		if (!source) return move(undefined);
+		const trail: ArchiveEntry[] = [];
+		if (folder.current?.key === key) {
+			for (const part of folder.current.path) {
+				const next = source.entries.find(entry => entry.kind === "folder" &&
+					(entry.parent ?? undefined) === trail.at(-1)?.id && entry.name === part);
+				if (!next) break;
+				trail.push(next);
+			}
+		}
+		move({ source, trail });
+	}, [source, key]);
+	useLayoutEffect(() => {
+		if (source && position?.source === source)
+			folder.current = { key, path: position.trail.filter(entry => entry.kind === "folder").map(entry => entry.name) };
+	}, [position, source, key]);
 	if (!source) return;
 	const { trail, focus, reading } = position?.source === source ? position : { trail: [] };
 	const last = trail.at(-1);

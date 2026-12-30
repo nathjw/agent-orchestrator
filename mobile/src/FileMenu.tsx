@@ -39,12 +39,13 @@ export function ZoomControls({ scope, children }: { scope: Scope; children?: Rea
 	</div>;
 }
 
-export function UnavailablePreview({ download }: { download: DownloadSource }) {
+export function UnavailablePreview({ download, children }: { download: DownloadSource; children?: ReactNode }) {
 	return <div className="no-preview">
 		<File aria-hidden />
 		<strong>Preview unavailable</strong>
 		<small>You can still save the original file.</small>
 		<Download source={download} display="fallback" />
+		{children}
 	</div>;
 }
 

@@ -334,7 +334,7 @@ it("groups explicit links and reports by destination, qualifying only duplicate 
 });
 
 const link = "ao://sessions/lab/archived/artifacts/docs/a%20%23%252F.md";
-function View({ client, target }: { client: PairedClient; target: Artifact }) {
+function View({ client, target }: { client?: PairedClient; target: Artifact }) {
 	const { open, viewer } = useEvidence({ project: "lab" }, client);
 	return <><button onClick={() => open(target)}>Read</button>{viewer}</>;
 }
@@ -1117,4 +1117,69 @@ it("rechecks the same saved attachment after the chooser rotates the connection"
 	await screen.findByText("Survey");
 	expect(two.calls).toHaveLength(1);
 	expect(two.calls[0].args).toMatchObject({ attachmentId: spec.path, revision: 3, itemId: "plan" });
+});
+
+function readerSession(name: string, generation: string, preview: (op: string, args: Record<string, unknown>) => object) {
+	return paired((op, args) => {
+		if (op === "getSession") return { body: { session: { id: "archived", projectId: "lab", createdAt: "one",
+			artifactFiles: [{ path: name, registered: true, id: "file", sha256: "2".repeat(64) }] } } };
+		if (op === "listSessionArtifactVersions") return { body: { path: name, versions: [2, 1].map(version =>
+			({ version, size: spec.bytes, fileFingerprint: String(version).repeat(64) })) } };
+		return preview(op, args);
+	}, handle, generation);
+}
+
+it.each(["artifact", "queue"])("retains PDF recovery and original download after a page 2 memory limit in %s", async kind => {
+	const pdf = { ...spec, name: "maps.pdf", mimeType: "application/pdf", path: spec.path.replace(".md", ".pdf") };
+	const { sent, reply } = downloads();
+	const { client, calls } = readerSession(pdf.name, "one", (_, args) => args.page === 2 ?
+		{ status: 0, failure: "PREVIEW_UNAVAILABLE" } : { body: { kind: "pdf", pages: 2, document: "verified-pdf",
+			src: "https://appassets.androidplatform.net/preview/" + "a".repeat(36) } });
+	render(<Workspace handle={handle} port={checkpoint}><DownloadProvider client={client}>
+		{kind === "queue" ? <QueuePreview client={client} files={[pdf]} selected={pdf} /> :
+			<View client={client} target={{ handle, project: "lab", sessionId: "archived", path: pdf.name }} />}
+	</DownloadProvider></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	fireEvent.click(await screen.findByText("Next"));
+	fireEvent.click(await screen.findByText("Download"));
+	expect(sent[0].source).toMatchObject(kind === "queue" ? { kind, revision: 3 } : { kind, version: 2 });
+	reply(sent[0].id, "CANCELLED");
+	fireEvent.click(screen.getByText("Retry preview"));
+	fireEvent.click(await screen.findByText("Return to page 1"));
+	await screen.findByText("Page 1 of 2");
+	expect(calls.filter(c => c.op === "pdfPage").map(c => c.args)).toEqual(
+		[2, 2, 1].map(page => ({ document: "verified-pdf", page })));
+});
+
+it.each(["artifact", "queue"])("restores a nested %s ZIP folder against fresh entries after picker cancellation", async kind => {
+	const zip = { ...spec, name: "sample.zip", mimeType: "application/zip", path: spec.path.replace(".md", ".zip") };
+	const { sent, reply } = downloads();
+	const connect = (id: string) => readerSession(zip.name, id, op => op === "previewMember" ?
+		{ body: { kind: "text", text: "Fresh member", truncated: false } } :
+		{ body: { kind: "archive", archive: id, entries: [
+			{ kind: "folder", name: "Inner", id: id + "-other", bytes: 0 },
+			{ kind: "folder", name: "Outer", id: id + "-a", bytes: 0 },
+			{ kind: "folder", name: "Inner", id: id + "-b", parent: id + "-a", bytes: 0 },
+			{ kind: "text", name: "file.txt", id: id + "-c", parent: id + "-b", bytes: 12 },
+		] } });
+	const one = connect("one"), two = connect("two");
+	const view = (client?: PairedClient) => <Workspace handle={handle} port={checkpoint}><DownloadProvider client={client}>
+		{kind === "queue" ? <QueuePreview client={client} files={[zip]} selected={zip} /> :
+			<View client={client} target={{ handle, project: "lab", sessionId: "archived", path: zip.name }} />}
+	</DownloadProvider></Workspace>;
+	const app = render(view(one.client));
+	fireEvent.click(screen.getByText("Read"));
+	fireEvent.click(await screen.findByText("Outer"));
+	fireEvent.click(screen.getByText("Inner"));
+	fireEvent.click(screen.getByLabelText("File actions"));
+	fireEvent.click(screen.getByText("Download"));
+	app.rerender(view());
+	reply(sent[0].id, "CANCELLED");
+	app.rerender(view(two.client));
+	fireEvent.click(await screen.findByText("file.txt"));
+	await screen.findByText("Fresh member");
+	expect(two.calls.at(-1)?.args).toEqual({ archive: "two", entry: "two-c", page: 1 });
+	fireEvent.click(screen.getByLabelText("Back to Inner"));
+	fireEvent.click(screen.getByLabelText("Back to Outer"));
+	expect(screen.getByLabelText("Back to sample.zip")).toBeVisible();
 });
