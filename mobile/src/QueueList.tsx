@@ -1,5 +1,5 @@
-import { Bell, CircleAlert, CirclePlay, CircleStop, Clock, History, Kanban, Layers, ListPlus, Pencil } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { Bell, Check, CircleAlert, CirclePlay, CircleStop, Clock, History, Kanban, Layers, ListPlus, Pencil } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronIcon, MoreHorizontalIcon, PlusIcon } from "../../packages/product-ui/src/icons";
 import { useCreations } from "./QueueEditor";
 import { useQueueEdits } from "./FileScreens";
@@ -131,6 +131,13 @@ export function QueueList({ nav }: { nav: Navigation }) {
 	function choose(next: string, lane?: Lane) {
 		focusLane(lane);
 		select(next);
+	}
+	function viewButton(next: string, content: ReactNode, lane?: Lane) {
+		const selected = lane ? lane === focused : tab === next && !focus;
+		return <button key={lane?.id} className="ghost" aria-label={lane && "Focus " + lane.name}
+			aria-pressed={selected} onClick={() => choose(next, lane)}>
+			{content}{selected && <Check className="selected-mark" />}
+		</button>;
 	}
 	function create(lane = "") {
 		openOptions(undefined);
@@ -304,14 +311,13 @@ export function QueueList({ nav }: { nav: Navigation }) {
 				value: search, change: filter }}
 			action={view ? { label: "Work item", icon: <PlusIcon />, disabled: incompatible, run: () => create(focused?.id) } : undefined}>
 			<HeaderOptions><div role="group" className="described-views" aria-label="Queue view">
-				<button className="ghost" aria-pressed={browsing && !focus} onClick={() => choose("Lanes")}><Kanban />All work</button>
-				<button className="ghost" aria-pressed={tab === "Needs you"} onClick={() => choose("Needs you")}>
-					<Bell />Needs you{state && " (" + state.alerts.length + (partial ? " listed" : "") + ")"}</button>
-				<button className="ghost" aria-pressed={tab === "History"} onClick={() => choose("History")}><History />History</button>
+				{viewButton("Lanes", <><Kanban />All work</>)}
+				{viewButton("Needs you", <><Bell />Needs you{state && " (" + state.alerts.length + (partial ? " listed" : "") + ")"}</>)}
+				{viewButton("History", <><History />History</>)}
 				{state && <strong>Focus a lane</strong>}
-				{state?.lanes.map(({ lane, items }) => <button key={lane.id} className="ghost" aria-label={"Focus " + lane.name} aria-pressed={lane === focused}
-					onClick={() => choose("Lanes", lane)}>{lane.name}
-					<small>{items.length}{partial ? " listed" : items.length === 1 ? " item" : " items"}{lane.paused && " · Paused"}</small></button>)}
+				{state?.lanes.map(({ lane, items }) => viewButton("Lanes", <>{lane.name}
+					<small>{items.length}{partial ? " listed" : items.length === 1 ? " item" : " items"}{lane.paused && " · Paused"}</small>
+				</>, lane))}
 			</div></HeaderOptions>
 			<HeaderOptions more>
 				<button className="ghost" disabled={!ready || full} onClick={() => edit()}><ListPlus />Add lane</button>
