@@ -1398,13 +1398,18 @@ func workspaceFileDetail(ctx context.Context, id domain.SessionID, root, prefix,
 	if untracked {
 		detail.Additions = textLineCount(detail.Content)
 	}
-	// A workspace can span repositories with different HEADs. Pin the
-	// combined patch to this file's repository, even without a named base.
+	// Pin every fallback detail to its own repository's HEAD. Save and
+	// revision checks may reopen the same file through a different section.
 	base := compare.gitBase()
-	if section == "" && compare.Mode == WorkspaceCompareHeadFallback && status != WorkspaceFileUnmodified {
+	if compare.Mode == WorkspaceCompareHeadFallback && status != WorkspaceFileUnmodified {
 		if head, ok := gitRevision(ctx, root, "HEAD"); ok {
 			base = head
 			detail.CompareBaseSHA = head
+			// Uncommitted and combined both compare HEAD to the worktree
+			// here. Use the pinned SHA instead of resolving HEAD again.
+			if section == WorkspaceFileSectionUncommitted {
+				section = ""
+			}
 		}
 	}
 	diff, truncated, err := workspaceFileDiff(ctx, root, base, rel, status, section, previousPath, detail.Content, detail.Binary, untracked)
