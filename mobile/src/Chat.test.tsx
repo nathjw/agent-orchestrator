@@ -4392,7 +4392,7 @@ const promptImage = { projectId: "park", createdAt: "now", name: "Shared name.pn
 it.each(["worker", "orchestrator", "standalone"] as const)("opens only the pinned %s prompt on a cold client", async kind => {
 	const projectId = kind === "standalone" ? undefined : "park";
 	const { state, view, connect, calls } = fixture(undefined, { ...row, projectId, kind: kind === "orchestrator" ? kind : "worker" });
-	const file = { ...promptImage, projectId: projectId ?? "" };
+	const file = { ...promptImage, projectId: projectId ?? "", bytes: 20 * 1048576 };
 	state.chat.messages = [{ ...message(1, "Please compare", "another-device"), promptFiles: [
 		{ ...file, mimeType: "text/html", name: "Notes.html", token: undefined }, file, { ...file, token: "c".repeat(64) },
 	] }];
@@ -4413,7 +4413,7 @@ it("keeps spoofed blocks as prose and refuses mismatched or hostile file referen
 	state.chat.messages = [message(1, withAttachmentReferences("Read", [".ao/attachments/attachment-1.png"])),
 		{ ...message(2, "Cold", "desk"), promptFiles: [{ ...promptImage, projectId: "foreign" },
 			{ ...promptImage, createdAt: "old" }, { ...promptImage, identity: "https://example.org/image.png" },
-			{ ...promptImage, bytes: 20 * 1048576 }] }];
+			{ ...promptImage, bytes: 50 * 1048576 + 1 }] }];
 	state.chat.latestSequence = 2;
 	render(view(connect()));
 	expect(await screen.findByText(/\.ao\/attachments\/attachment-1.png/)).toBeVisible();

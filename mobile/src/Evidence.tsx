@@ -192,6 +192,7 @@ type SnapshotOptions = { saved?: boolean; archive?: boolean; memberPage?: number
 function previewError(error: unknown, { saved, archive, memberPage }: SnapshotOptions) {
 	const host = error instanceof HostError ? error : undefined;
 	const failure = host?.failure;
+	if (failure === "FILE_STORAGE") return "Free space on this device and retry the preview.";
 	if (memberPage !== undefined) {
 		if (memberPage > 1 && failure !== "STALE") return "Preview unavailable for page " + memberPage + ".";
 		switch (failure) {
@@ -208,8 +209,15 @@ function previewError(error: unknown, { saved, archive, memberPage }: SnapshotOp
 
 function useSnapshot(api: PairedClient | undefined, key: string,
 	read: (client: PairedClient, signal: AbortSignal) => Promise<{ body: Preview }>,
-	options: SnapshotOptions) {
-	const [data, set] = useState<{ generation: string; key: string; value?: LoadedPreview | Archive; error?: string; permanent?: boolean }>();
+	options: SnapshotOptions, page: number) {
+	// The first raster owns the document capability. Keep its request alive
+	// while cancelling each subsequent page independently.
+	const pdf = useRef<{ token: string; owner: AbortController } | undefined>(undefined);
+	useEffect(() => () => {
+		pdf.current?.owner.abort();
+		pdf.current = undefined;
+	}, [api, key]);
+	const [data, set] = useState<{ generation: string; key: string; page: number; value?: LoadedPreview | Archive; error?: string; permanent?: boolean }>();
 	const [attempt, retry] = useState(0);
 	useEffect(() => {
 		if (!api) {
@@ -221,29 +229,33 @@ function useSnapshot(api: PairedClient | undefined, key: string,
 		const { signal } = controller;
 		const generation = api.scope.generation;
 		set(undefined);
-		read(api, signal).then(({ body }) => {
+		const token = pdf.current?.token;
+		const request = token ? api.read("pdfPage", { document: token, page }, signal) : read(api, signal);
+		request.then(({ body }) => {
 			if (signal.aborted || api.signal.aborted) return;
-			if (body.kind === "text" || body.kind === "archive") set({ generation, key, value: body });
-			else if (rasterUrl(body.src)) set({ generation, key, value: { ...body, image: new Image() } });
+			if (token && body.kind !== "pdf") throw new Error("Invalid PDF page");
+			if (body.kind === "pdf" && body.document && !token) pdf.current = { token: body.document, owner: controller };
+			if (body.kind === "text" || body.kind === "archive") set({ generation, key, page, value: body });
+			else if (rasterUrl(body.src)) set({ generation, key, page, value: { ...body, image: new Image() } });
 			else throw new Error("Invalid preview");
 		}).catch(error => {
 			if (signal.aborted || api.signal.aborted) return;
 			if (options.onConflict && error instanceof HostError && error.status === 409) {
 				options.onConflict();
 				if (error.operation === "downloadConversationImage")
-					set({ generation, key, error: previewError(error, options), permanent: true });
+					set({ generation, key, page, error: previewError(error, options), permanent: true });
 				return;
 			}
-			const permanent = options.memberPage !== undefined || error instanceof HostError && (error.failure === "MALFORMED" ||
+			const permanent = error instanceof HostError && (error.failure === "MALFORMED" ||
 				options.archive && (["DENIED", "LIMIT", "STALE"].includes(error.failure ?? "") ||
 					[401, 403, 404, 410, 413].includes(error.status)));
-			set({ generation, key, error: previewError(error, options), permanent });
+			set({ generation, key, page, error: previewError(error, options), permanent });
 		});
-		return () => controller.abort();
-	}, [api, key, attempt]);
-	const loaded = data?.key === key && (!api || api.scope.generation === data.generation) ? data : undefined;
-	return { loaded, retry: () => retry(attempt + 1), expired: () => set(current => current === loaded ?
-		{ generation: loaded!.generation, key, error: "Preview expired." } : current) };
+		return () => { if (controller !== pdf.current?.owner) controller.abort(); };
+	}, [api, key, page, attempt]);
+	const loaded = data?.key === key && data.page === page && (!api || api.scope.generation === data.generation) ? data : undefined;
+	return { loaded, paging: !!pdf.current, retry: () => retry(attempt + 1), expired: () => set(current => current === loaded ?
+		{ generation: loaded!.generation, key, page, error: "Preview expired." } : current) };
 }
 
 function usePreview({ api, target, version, tools, onConflict, actions }: {
@@ -259,10 +271,10 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 		instance: local ? target.file : JSON.stringify([target.sessionId, target.instance, name]),
 		version: version && version.version + "/" + version.fileFingerprint };
 	const [outerPage, outerTurn] = useView(scope, "page", 1);
-	const key = JSON.stringify([target.handle, scope, outerPage, local && target.scope, version?.size,
+	const key = JSON.stringify([target.handle, scope, local && target.scope, prompt && target.prompt, saved && target.download, version?.size,
 		!local && !saved && !prompt && target.artifactId]);
 	const outer = useSnapshot(prompt || local || saved || version && !isHtmlArtifact(target) ? api : undefined, key, async (client, signal) => {
-		if (version && version.size > 16 * 1048576) throw new HostError("previewVersion", 413);
+		if (version && version.size > 50 * 1048576) throw new HostError("previewVersion", 413);
 		if (prompt) {
 			const result = await client.read("downloadConversationImage", { ...target.prompt, thumbnail: false }, signal);
 			if (result.body.kind !== "image") throw new HostError("downloadConversationImage", 409);
@@ -272,14 +284,14 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 			local ? client.read("previewLocal", { scope: target.scope, file: target.file, page: outerPage }, signal) :
 			client.read("previewVersion", { path: name, sessionId: target.sessionId, version: version!.version,
 				fingerprint: version!.fileFingerprint, size: version!.size, page: outerPage }, signal);
-	}, { onConflict, saved, archive: /\.zip$/i.test(name) });
+	}, { onConflict, saved, archive: /\.zip$/i.test(name) }, outerPage);
 	const source = outer.loaded?.value;
 	const archive = useArchive(api && source?.kind === "archive" ? source : undefined, scope, name);
 	const member = archive?.member;
 	const [innerPage, innerTurn] = useView(archive?.scope ?? scope, "page", 1);
-	const inner = useSnapshot(member ? api : undefined, JSON.stringify([archive?.source.archive, member?.id, innerPage]),
+	const inner = useSnapshot(member ? api : undefined, JSON.stringify([archive?.source.archive, member?.id]),
 		(client, signal) => client.read("previewMember", { archive: archive!.source.archive, entry: member!.id, page: innerPage }, signal),
-		{ memberPage: innerPage });
+		{ memberPage: innerPage }, innerPage);
 	const { loaded, expired, retry } = member ? inner : outer;
 	const page = member ? innerPage : outerPage;
 	const turn = member ? innerTurn : outerTurn;
@@ -304,13 +316,13 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 	const body = !loaded ? api && <p role="status">Loading preview…</p> :
 		!content ? loaded.error && <>
 			<p role="alert">{loaded.error}</p>
-			{member?.kind === "pdf" && page > 1 && <button disabled={!api} onClick={() => turn(1)}>Return to page 1</button>}
+			{page > 1 && <button disabled={!api} onClick={() => turn(1)}>Return to page 1</button>}
 			{!loaded.permanent && <button disabled={!api} onClick={retry}>Retry preview</button>}
 		</> :
 		markdown || member?.kind === "markdown" ? null : <PreviewContents key={member?.id} scope={archive?.scope ?? scope}
 			{...{ content, open, full }} tools={archive ? archive.reading : tools} name={member?.name ?? name} page={page} turn={turn} offline={!api} />;
-	return { body, scope, archive, markdown, text: content?.kind === "text" ? content : undefined, image: media?.kind === "image",
-		expand: open && <button className="ghost" aria-label="Expand image" data-image={media.kind === "image" || undefined} onClick={open}><WorkspaceIcon name="expand" /></button>,
+	return { body, scope, archive, markdown, text: content?.kind === "text" ? content : undefined, image: media?.kind === "image", pdf: media?.kind === "pdf" || outer.paging,
+		expand: open && media.kind === "image" && <button className="ghost" aria-label="Expand image" data-image onClick={open}><WorkspaceIcon name="expand" /></button>,
 		viewer: full && <ImageViewer image={media.image} name={title} close={() => expand(undefined)}
 			api={api} detail={media.detail} actions={media.kind === "image" ? actions : undefined} /> };
 }
@@ -322,9 +334,9 @@ function PreviewContents({ scope, content, tools, name, page = 1, turn, offline,
 	const [zoom, scale] = useView(scope, "zoom", 100);
 	const [copy, copying] = useState(false);
 	return <>
-		{content.kind === "pdf" && turn && <div className="reader-tools">
+		{content.kind === "pdf" && turn && <div className="reader-tools pdf-tools">
 			<button className="ghost" disabled={offline || page <= 1} onClick={() => turn(page - 1)}>Previous</button>
-			<span>Page {page} of {content.pages}</span>
+			<span aria-live="polite">Page {page} of {content.pages}</span>
 			<button className="ghost" disabled={offline || page >= content.pages} onClick={() => turn(page + 1)}>Next</button>
 		</div>}
 		{content.kind === "text" && <div className="reader-tools" hidden={!tools}>
@@ -388,7 +400,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 		target: file && record ? { ...file, path: record.path } : target, version: pinned, tools, actions: () => showTools(true) });
 	const slot = useContext(Companion);
 	// Don't mount a new top-layer sheet over the full-screen viewer on fold.
-	const companion = !html && alongside && (slot?.split || slot?.reveal || (preview.image || preview.markdown || preview.archive) && file && !file.pinned);
+	const companion = !html && alongside && (slot?.split || slot?.reveal || (preview.image || preview.pdf || preview.markdown || preview.archive) && file && !file.pinned);
 	const previousPane = useRef<HTMLDivElement | null>(null);
 	const markdownReader = useRef<HTMLDivElement>(null);
 	const pane = preview.viewer ? previousPane.current : companion ? slot?.pane : null;
@@ -456,7 +468,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	const subtitle = prompt ? "Chat attachment · " + sizeLabel(prompt.bytes) : preview.image && file?.version ? (file.pinned ? "Delivered version " : "Version ") + file.version : file ? (file.pinned ? "Delivered version" : "Saved") +
 		(file.version ? " · v" + file.version : "") + (pinned ? " · " + sizeLabel(pinned.size) : "") : "On this device";
 	if (preview.archive) return <ArchiveReader key={preview.archive.source.archive} nav={preview.archive}
-		markdownRef={markdownReader} {...{ pane, inline, close, tools, showDialogs, warnings }} toggle={showTools} expand={preview.expand} viewer={preview.viewer}
+		markdownRef={markdownReader} {...{ pane, inline, close, tools, showDialogs, warnings, subtitle }} toggle={showTools} expand={preview.expand} viewer={preview.viewer}
 		text={preview.text} details={<>
 			<small>{subtitle}</small>
 			{file && <small>{file.project || "General Chat"} / {file.sessionId}</small>}
@@ -525,7 +537,7 @@ function QueueReader({ client, target, queue, select }: {
 	const d = target.download;
 	const offline = !client || client.scope.handle !== target.handle || client.signal.aborted;
 	const stale = target.invalid || !matches(target, queue);
-	const large = d.bytes > 16 * 1048576;
+	const large = d.bytes > 50 * 1048576 || d.bytes > 16 * 1048576 && /^text\//i.test(d.mimeType);
 	const ready = !offline && !stale && !large && target.generation === client.scope.generation;
 	const preview = usePreview({ api: mounted && ready ? client : undefined, target, tools, actions: () => showTools(true), onConflict: () => {
 		// An integrity conflict may leave the descriptor unchanged. Keep
@@ -536,7 +548,7 @@ function QueueReader({ client, target, queue, select }: {
 	if (!mounted) return null;
 	const warning = offline ? <p role="status">Offline. Reconnect to the original host to check this file.</p> :
 		stale ? <p role="alert">{changed}</p> :
-		large ? <p role="alert">Too large for the 16 MiB preview limit. Inspect the saved file on Desktop.</p> :
+		large ? <p role="alert">Too large for this reader (16 MiB for text, 50 MiB for media). Inspect the saved file on Desktop.</p> :
 		!ready ? <><p role="status">Connection changed. Check this saved revision again.</p>
 			<button onClick={() => select({ ...target, generation: client.scope.generation })}>Recheck preview</button></> :
 		null;

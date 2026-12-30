@@ -479,9 +479,9 @@ it("keeps oversized saved files out of the transport", () => {
 });
 
 it("pages only through the selected queue PDF and refuses external raster URLs", async () => {
-	const pdf = { ...spec, name: "maps.pdf", mimeType: "application/pdf", path: spec.path.replace(".md", ".pdf") };
+	const pdf = { ...spec, name: "maps.pdf", bytes: 52428799, mimeType: "application/pdf", path: spec.path.replace(".md", ".pdf") };
 	const src = "https://appassets.androidplatform.net/preview/" + "a".repeat(36);
-	const { client, calls } = paired((_, args) => ({ body: { kind: "pdf", pages: 2,
+	const { client, calls } = paired((_, args) => ({ body: { kind: "pdf", pages: 2, document: "verified-pdf",
 		src: args.page === 1 ? src : "https://example.invalid/maps.pdf" } }));
 	render(<Workspace handle={handle} port={checkpoint}><QueuePreview client={client} files={[pdf]} selected={pdf} /></Workspace>);
 	fireEvent.click(screen.getByText("Read"));
@@ -489,8 +489,8 @@ it("pages only through the selected queue PDF and refuses external raster URLs",
 	fireEvent.click(screen.getByText("Next"));
 	await screen.findByRole("alert");
 	expect(screen.queryByRole("img")).toBeNull();
-	expect(calls.map(c => c.op)).toEqual(["downloadWorkQueueAttachment", "downloadWorkQueueAttachment"]);
-	expect(calls[1].args).toEqual({ ...calls[0].args, page: 2 });
+	expect(calls.map(c => c.op)).toEqual(["downloadWorkQueueAttachment", "pdfPage"]);
+	expect(calls[1].args).toEqual({ document: "verified-pdf", page: 2 });
 });
 
 it("keeps a delivered report pinned across reader modes without loading a replacement", async () => {
@@ -799,7 +799,7 @@ it("returns to the first PDF page after a denied ZIP member page without downloa
 	const { client, calls } = paired((op, args) => op === "downloadWorkQueueAttachment" ? { body: {
 		kind: "archive", archive: "verified", entries: [{ id: "map", name: "Map.pdf", kind: "pdf", bytes: 800 }],
 	} } : args.page === 2 ? { status: 0, failure: "DENIED" } : { body: {
-		kind: "pdf", pages: 2, src: "https://appassets.androidplatform.net/preview/" + crypto.randomUUID(),
+		kind: "pdf", document: "member", pages: 2, src: "https://appassets.androidplatform.net/preview/" + crypto.randomUUID(),
 	} });
 	render(<Workspace handle={handle} port={checkpoint}><QueuePreview client={client} files={[bundle]} selected={bundle} /></Workspace>);
 	fireEvent.click(screen.getByText("Read"));
@@ -812,8 +812,8 @@ it("returns to the first PDF page after a denied ZIP member page without downloa
 	fireEvent.click(screen.getByRole("button", { name: "Back to bundle.zip" }));
 	fireEvent.click(screen.getByText("Map.pdf"));
 	await screen.findByRole("img", { name: "Map.pdf · Page 1" });
-	expect(calls.map(c => c.op)).toEqual(["downloadWorkQueueAttachment", ...Array(4).fill("previewMember")]);
-	expect(calls.slice(1).map(c => c.args)).toEqual([1, 2, 1, 1].map(page => ({ archive: "verified", entry: "map", page })));
+	expect(calls.map(c => c.op)).toEqual(["downloadWorkQueueAttachment", "previewMember", "pdfPage", "pdfPage", "previewMember"]);
+	expect(calls.slice(2, 4).map(c => c.args)).toEqual([2, 1].map(page => ({ document: "member", page })));
 });
 
 it.each(["host", "version"])("cancels a pending ZIP member and releases the old snapshot after changing %s", async change => {

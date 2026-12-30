@@ -207,9 +207,13 @@ before opening the output and before cleaning up an unopened placeholder.
 A changed placeholder is left alone. Only fresh empty documents with provider
 deletion support qualify for cleanup.
 
-Saved previews verify the exact version, size and SHA-256. The media and
-text readers limit downloads to 16 MiB. Registered HTML uses the host’s
-exact version length instead. UTF-8 text is limited to 96 KiB with explicit
+Saved previews verify the exact version, size and SHA-256. Supported images, PDFs
+and ZIPs use the 50 MiB file limit. Large prompt images download only on
+explicit selection. Automatic thumbnails and text retain the 16 MiB limit.
+Android streams to an unlinked file and passes only a read-only source
+descriptor to the decoder. A random identifier bound to this reader selects
+subsequent PDF pages or image regions until cancellation or disconnection.
+Registered HTML uses the host’s exact version length. UTF-8 text is limited to 96 KiB with explicit
 truncation. React renders a text-only Markdown subset. Raster and PDF decoders run in an isolated
 service with no app permissions. Only a bounded rasterized PNG is served once
 to an image element from a random same-origin path.
@@ -218,8 +222,10 @@ ZIP previews keep the verified archive in an unlinked descriptor. Android
 indexes at most 2,048 records and 3,072 nodes including implicit folders.
 It checks local headers, directory boundaries, names, file modes and data
 descriptors before listing. Paths are limited to 16 levels and 1,024 UTF-8
-bytes. The aggregate uncompressed limit is 128 MiB. Each selected member
-must fit 16 MiB and a 200-fold expansion limit. Indexing and decompression
+bytes. The aggregate uncompressed limit for selectable
+members is 128 MiB. Each selected member must fit the corresponding reader
+limit and a 200-fold expansion limit. Entries that cannot be selected
+do not consume the expansion budget. Indexing and decompression
 each have a five-second budget. Stored and deflated data must match the
 declared lengths and CRC before reaching the existing readers.
 

@@ -946,6 +946,16 @@ download and member read. The adaptive AVD reads a ZIP from a Chat link,
 opens a nested PNG and Markdown, checks the HTML restriction and uses Android
 Back. The fixture expects one download for the whole archive.
 
+Run `node mobile/discovery.mjs --chat-images` for ordered prompt files,
+lazy thumbnails and explicit large opens. Build `assembleFixture` and
+`assembleFixtureAndroidTest`, then run `bash android/emulator-smoke.sh media`
+for the paired reader on a disposable API 35 emulator. Set `AO_CAPTURE` to
+an existing absolute directory for synthetic viewer captures, shell process
+PSS samples and download counts. Set `AO_MEDIA_BASE_APK` to the absolute path
+of a pre-change fixture APK for matching size-error captures. The sample
+files contain a 36 MP PNG, a 38-page PDF and a mixed ZIP one byte below
+50 MiB. The test opens a second PDF just below 16 MiB.
+
 Run `node mobile/discovery.mjs --html` for task-file focus return, cancellation,
 unsupported viewers and expiry on cover and inner displays. Use
 `--html-routes` for Chat links, turn files, delivery history, Team outputs,
@@ -1020,7 +1030,8 @@ Draft, pending, admitted and historical items use the same read as long as
 the current item still references the file and the queue store retains it.
 
 A 200 response contains one complete `application/octet-stream` body of
-1 to 16,777,216 bytes (16 MiB). The daemon verifies the saved identity and
+1 to 16,777,216 bytes (16 MiB), or up to 52,428,800 bytes (50 MiB) for
+supported images, PDFs and ZIPs. The daemon verifies the saved identity and
 rechecks membership and revision before sending the snapshot. It sets
 `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`,
 `Cache-Control: no-store` and a sandboxed content security policy.

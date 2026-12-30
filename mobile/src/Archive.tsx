@@ -86,7 +86,7 @@ function ArchiveList({ nav }: { nav: Navigation }) {
 	}
 	return <ReadingPane scope={{ ...scope, version: scope.version + "/" + index }} label="Archive contents" ordered>
 		<small className="archive-location" dir={folder ? "rtl" : undefined}>{folder ? <bdi>{[archiveName, ...path].join(" / ")}</bdi> :
-			count(rows.length)}</small>
+			count(rows.length, rows.every(row => row.kind !== "folder"))}</small>
 		<div ref={list} className="action-list">
 			{visible.map(entry => {
 				const { kind, id, name, bytes } = entry;
@@ -113,8 +113,8 @@ function ArchiveList({ nav }: { nav: Navigation }) {
 	</ReadingPane>;
 }
 
-export function ArchiveReader({ nav, pane, inline, markdownRef, close, tools, showDialogs = true, toggle, details, warnings, expand, children, viewer, text, returnAnchor }: {
-	nav: Navigation; pane?: HTMLElement | null; inline?: boolean; markdownRef?: RefObject<HTMLDivElement | null>; close: () => void;
+export function ArchiveReader({ nav, pane, inline, markdownRef, subtitle, close, tools, showDialogs = true, toggle, details, warnings, expand, children, viewer, text, returnAnchor }: {
+	nav: Navigation; subtitle?: string; pane?: HTMLElement | null; inline?: boolean; markdownRef?: RefObject<HTMLDivElement | null>; close: () => void;
 	tools: boolean; showDialogs?: boolean; toggle: (value: boolean) => void; details: ReactNode; warnings?: ReactNode; expand?: ReactNode;
 	children: ReactNode; viewer?: ReactNode; text?: Extract<MemberPreview, { kind: "text" }>; returnAnchor?: string;
 }) {
@@ -135,7 +135,7 @@ export function ArchiveReader({ nav, pane, inline, markdownRef, close, tools, sh
 		</MarkdownReader> : <div className="beside-reader">
 			<div ref={bar} className="bar file-heading">
 				{previous}
-				<h2 tabIndex={-1} title={title}><bdi>{title}</bdi></h2>
+				<h2 tabIndex={-1} title={title}><bdi>{title}</bdi>{!back && subtitle && <small>{subtitle}</small>}</h2>
 				{expand}
 				<button className="ghost" aria-label="File actions" aria-haspopup="dialog" aria-expanded={tools && showDialogs}
 					data-restore-focus={tools ? "" : undefined}

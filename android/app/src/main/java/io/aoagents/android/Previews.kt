@@ -106,7 +106,7 @@ internal class Previews(private val files: Documents,
     private val raster: (RandomAccessFile, RandomAccessFile, Int, Boolean, ImageRegion?) -> RasterResult) {
     // A random capability owns exactly one verified snapshot. It lives until
     // the originating preview is released, independent of the one-use PNGs.
-    private class Source(val owner: String, val file: RandomAccessFile, val size: RasterResult, val archive: ZipArchive?)
+    private class Source(val owner: String, val file: RandomAccessFile, val size: RasterResult, val archive: ZipArchive?, val pdf: Boolean)
     private class Output(val owner: String, val source: Source?, val file: RandomAccessFile,
         val archive: ZipArchive?, var taken: Boolean = false)
     private val archives = mutableMapOf<String, ZipArchive>()
@@ -150,15 +150,15 @@ internal class Previews(private val files: Documents,
                 "Content-Security-Policy" to "default-src 'none'; sandbox"), stream)
     }
 
-    fun download(spec: Preview, source: BufferedSource, work: Work, headers: Headers): Map<String, Any> {
-        if (spec.size !in 0..PREVIEW_LIMIT) fail(Status.LIMIT)
-        val file = scratch(files.dir)
+    fun download(spec: Preview, source: BufferedSource, work: Work, headers: Headers,
+        progress: ((Long) -> Unit)? = null): Map<String, Any> {
+        if (spec.size !in 0..FILE_LIMIT || spec.thumbnail && spec.size > PREVIEW_LIMIT) fail(Status.LIMIT)
+        val expected = spec.queue?.fingerprint(headers, spec.name, spec.size) ?: requireNotNull(spec.fingerprint)
+        val file = snapshot(files.dir) { verifyDownload(it, source, work, spec.size.toLong(), expected, progress) }
         var retained = false
         try {
-            val expected = spec.queue?.fingerprint(headers, spec.name, spec.size) ?: requireNotNull(spec.fingerprint)
-            verifyDownload(file, source, work, spec.size.toLong(), expected)
             val body = preview(file, spec.name, spec.page, work, spec.queue?.mime, downloaded = true, thumbnail = spec.thumbnail)
-            retained = "detail" in body || "archive" in body
+            retained = "document" in body || "detail" in body || "archive" in body
             return body
         } finally {
             if (!retained) file.close()
@@ -192,12 +192,12 @@ internal class Previews(private val files: Documents,
         val archive = synchronized(this) { archives[args["archive"] as? String] } ?: fail(Status.STALE)
         val entry = args["entry"] as? String ?: fail(Status.DENIED)
         work.check()
-        val file = scratch(files.dir)
+        lateinit var name: String
+        val file = snapshot(files.dir) { name = archive.read(entry, it, work) }
         var retained = false
         try {
-            val name = archive.read(entry, file, work)
             val body = preview(file, name, page.toInt() - 1, work, downloaded = true, archive = archive)
-            retained = "detail" in body
+            retained = "document" in body || "detail" in body
             synchronized(this) {
                 work.check()
                 if (archives[archive.id] !== archive) fail(Status.STALE)
@@ -212,7 +212,7 @@ internal class Previews(private val files: Documents,
         declared: String? = null, downloaded: Boolean = false, archive: ZipArchive? = null, thumbnail: Boolean = false): Map<String, Any> {
         work.check()
         val length = file.length()
-        if (length > PREVIEW_LIMIT) fail(Status.LIMIT)
+        if (length > FILE_LIMIT) fail(Status.LIMIT)
         fun prefix(count: Int): ByteArray {
             val buffer = ByteBuffer.allocate(minOf(length, count.toLong()).toInt())
             while (buffer.hasRemaining()) {
@@ -239,6 +239,7 @@ internal class Previews(private val files: Documents,
         val mime = mediaType(bytes)
         if (archive != null) checkMemberType(name, mime, bytes)
         if (mime == null) {
+            if (length > PREVIEW_LIMIT) fail(Status.LIMIT)
             if (page != 0 || name.substringAfterLast('.').lowercase() in
                 setOf("png", "jpg", "jpeg", "gif", "webp", "pdf")) fail(Status.DENIED)
             return textPreview(bytes, length > bytes.size)
@@ -248,17 +249,25 @@ internal class Previews(private val files: Documents,
 
     fun region(args: Map<*, *>, work: Work): Map<String, Any> {
         val source = synchronized(this) { sources[args["source"] as? String] } ?: fail(Status.STALE)
+        if (source.pdf) fail(Status.DENIED)
         val crop = try {
             ImageRegion.parse(args).also { it.check(source.size.width, source.size.height) }
         } catch (_: Exception) { fail(Status.DENIED) }
         return renderPng(source.file, work, source = source, crop = crop)
     }
 
-    private fun copy(file: RandomAccessFile, work: Work): RandomAccessFile {
-        val copy = scratch(files.dir)
-        try {
+    fun page(args: Map<*, *>, work: Work): Map<String, Any> {
+        if (args.keys != setOf("document", "page")) fail(Status.DENIED)
+        val source = synchronized(this) { sources[args["document"] as? String] } ?: fail(Status.STALE)
+        val page = args["page"] as? Double ?: fail(Status.DENIED)
+        if (!source.pdf || page !in 1.0..source.size.pages.toDouble() || page % 1 != 0.0) fail(Status.DENIED)
+        return renderPng(source.file, work, page.toInt() - 1, "application/pdf", source = source)
+    }
+
+    private fun copy(file: RandomAccessFile, work: Work): RandomAccessFile =
+        snapshot(files.dir) { copy ->
             val length = file.length()
-            require(length <= PREVIEW_LIMIT)
+            require(length <= FILE_LIMIT)
             val buffer = ByteBuffer.allocate(32768)
             var offset = 0L
             while (offset < length) {
@@ -267,16 +276,10 @@ internal class Previews(private val files: Documents,
                 buffer.limit(minOf(buffer.capacity().toLong(), length - offset).toInt())
                 val n = file.channel.read(buffer, offset)
                 if (n <= 0) fail(Status.STALE)
-                copy.write(buffer.array(), 0, n)
+                fileAccess { copy.write(buffer.array(), 0, n) }
                 offset += n
             }
-            copy.seek(0)
-            return copy
-        } catch (e: Throwable) {
-            copy.close()
-            throw e
         }
-    }
 
     private fun renderPng(file: RandomAccessFile, work: Work, page: Int = 0, mime: String? = null,
         warning: Boolean = false, downloaded: Boolean = false, source: Source? = null,
@@ -285,26 +288,22 @@ internal class Previews(private val files: Documents,
         val pdf = mime == "application/pdf"
         val canRefine = !thumbnail && crop == null && !pdf && mime != "image/gif"
         var output: RandomAccessFile? = null
-        var retained: RandomAccessFile? = null
+        var local: RandomAccessFile? = null
+        var retained = false
         var published = false
         try {
-            output = scratch(files.dir)
-            // Binder duplicates write access. Never give the decoder an upload
-            // or the source retained for future region requests.
-            val result = if (downloaded && !canRefine) {
-                file.seek(0)
-                raster(file, output, if (thumbnail) THUMBNAIL_PAGE else page, pdf, null)
-            } else copy(file, work).use { input ->
-                work.check()
-                raster(input, output, page, pdf, crop)
-            }
+            output = fileAccess { scratch(files.dir) }
+            // Only picker files need a separate lifetime from their upload.
+            if (!downloaded && source == null) local = copy(file, work)
+            val input = local ?: file
             work.check()
-            require(result.pages > page && output.length() in 1L..RASTER_BYTES)
+            input.seek(0)
+            val result = raster(input, output, if (thumbnail) THUMBNAIL_PAGE else page, pdf, crop)
+            work.check()
+            require(result.pages in (page + 1)..2000 && output.length() in 1L..RASTER_BYTES)
             if (!pdf) dimensions(result.width, result.height)
             if (source != null) require(result == source.size)
-            if (canRefine && overviewSample(result.width, result.height) > 1) {
-                retained = if (downloaded) file else copy(file, work)
-            }
+            retained = source == null && (pdf && result.pages > 1 || canRefine && overviewSample(result.width, result.height) > 1)
             synchronized(this) {
                 work.check()
                 if (archive != null && archives[archive.id] !== archive) fail(Status.STALE)
@@ -317,24 +316,25 @@ internal class Previews(private val files: Documents,
                     body["pages"] = result.pages
                     body["frameOnly"] = warning
                 }
-                retained?.let {
+                if (retained) {
                     require(sources.size < 4)
                     val token = UUID.randomUUID().toString()
-                    sources[token] = Source(work.id, it, result, archive)
-                    body["detail"] = mapOf("source" to token, "width" to result.width, "height" to result.height)
+                    sources[token] = Source(work.id, input, result, archive, pdf)
+                    if (pdf) body["document"] = token
+                    else body["detail"] = mapOf("source" to token, "width" to result.width, "height" to result.height)
                 }
                 outputs[ticket] = Output(work.id, source, output, archive)
                 published = true
                 body
             }
+        } catch (e: Failure) {
+            throw e
         } catch (e: Exception) {
             work.check()
             fail(Status.DENIED)
         } finally {
-            if (!published) {
-                output?.close()
-                retained?.close()
-            }
+            if (!published) output?.close()
+            if (!published || !retained) local?.close()
         }
     }
 }

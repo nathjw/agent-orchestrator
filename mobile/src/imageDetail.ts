@@ -19,7 +19,7 @@ export function visibleRegion(source: ImageSource, previewSide: number, w: numbe
 		sample: 1,
 	};
 	while (region.sample * 2 * ratio * dpr <= 1 || pixels(region) > 4_800_000) region.sample *= 2;
-	if (side / region.sample <= previewSide || region.sample > 16) return;
+	if (side / region.sample <= previewSide || region.sample > 64) return;
 	return region;
 }
 

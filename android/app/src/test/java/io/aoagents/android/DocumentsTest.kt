@@ -202,7 +202,7 @@ class DocumentsTest {
             assertThrows(Failure::class.java) { checkedMime(name, type, body.toByteArray()) }
         }
         assertEquals("application/pdf", checkedMime("file.pdf", null, "%PDF-1.4".toByteArray()))
-        assertThrows(IllegalArgumentException::class.java) { dimensions(10000, 10000) }
+        assertThrows(IllegalArgumentException::class.java) { dimensions(10001, 10000) }
         assertThrows(IllegalArgumentException::class.java) { dimensions(Int.MAX_VALUE, Int.MAX_VALUE) }
         assertEquals(800 to 1600, dimensions(2000, 4000))
         assertThrows(Failure::class.java) { textPreview(byteArrayOf(0), false) }
@@ -241,7 +241,7 @@ class DocumentsTest {
             val previews = Previews(files) { input, output, _, _, _ ->
                 descriptor = input
                 input.seek(0)
-                input.write("%PDF-1.4 modified".toByteArray())
+                assertThrows(java.io.IOException::class.java) { input.write("%PDF-1.4 modified".toByteArray()) }
                 output.write(1)
                 RasterResult(1)
             }
