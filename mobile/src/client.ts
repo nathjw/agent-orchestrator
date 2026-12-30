@@ -29,6 +29,8 @@ export type Conversation = Schema["ConversationSnapshotResponse"];
 export type Excerpt = Pick<Schema["ConversationExcerptReferenceRequest"], "conversationId" | "messageId" | "revision" | "text">;
 export type AutoMerge = Output<"getTaskAutoMerge">;
 export type TaskCounts = Schema["SessionTaskCounts"];
+export type StopSelection = { scope: "agent" | "task"; sessionId: string } | { scope: "project"; projectId: string };
+export type StoppedAgent = Schema["StoppedAgent"];
 export type Session = Schema["ControllersSessionView"];
 export type Group = Schema["TaskGroup"];
 export type Projects = Output<"listProjects">;
@@ -133,7 +135,11 @@ interface TaskWrites {
 		({ command: "hold" | "release_hold" | "archive" | "stop_and_archive" | "restore" | "reopen"; reason?: never } | { command: "complete"; reason: "accepted" });
 	archiveCompletedSession: Path<"archiveCompletedSession"> & Schema["ControllersArchiveCompletedSessionRequest"];
 	killSession: Path<"killSession">;
-	resumeAgent: Path<"resumeAgent"> & Required<NonNullable<operations["resumeAgent"]["parameters"]["query"]>>;
+	resumeAgent: Path<"resumeAgent"> & { expectedOpenRevision: number; expectedAgentRevision?: string };
+	resumeMember: Path<"resumeAgent"> & { expectedAgentRevision: string };
+	resumeOrchestrator: Path<"resumeAgent"> & { expectedAgentRevision: string };
+	stopAgents: StopSelection & { expectedAgentRevision: string };
+	spawnOrchestrator: { projectId: string; clean: true; expectedAgentRevision: string };
 }
 type PullRequest = Required<Pick<Schema["WorkspaceCommitSelectionRequest"], "prNumber" | "sourceUrl">>;
 interface Reads {
@@ -205,6 +211,7 @@ export interface Writes {
 type Args = Reads & Writes & FileWrites & TaskWrites & QueueWrites & { events: Record<string, never>; openPullRequest: { url: string } };
 type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openPullRequest" ? Record<string, never> :
 	K extends "setProjectPermissions" | "forgetProjectPermissions" ? Record<string, never> :
+	K extends "resumeMember" | "resumeOrchestrator" ? Output<"resumeAgent"> :
 	K extends "spawnStandalone" ? Output<"spawnSession"> :
 	K extends "openHtmlArtifact" ? { closed: true } | { versions: true } | { verified: true } :
 	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
@@ -232,7 +239,7 @@ export class HostError extends Error {
 			// missing route should disable further guarded edits.
 			this.failure === "INCOMPATIBLE" &&
 			!["compactSessionConversation", "listChatPermissionModes", "updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation",
-					"resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(this.operation);
+					"stopAgents", "spawnOrchestrator", "resumeMember", "resumeOrchestrator", "resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(this.operation);
 	}
 }
 
@@ -410,7 +417,7 @@ export class PairedClient {
 					cancel();
 					this.lost(new HostError(op, 0, undefined, undefined, "OFFLINE"));
 				}, consume ? 40000 : op === "openHtmlArtifact" ? 18 * 60000 :
-					["resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(op) ? 690000 :
+					["stopAgents", "spawnOrchestrator", "resumeMember", "resumeOrchestrator", "resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(op) ? 690000 :
 					["sendReviewerConversationMessage", "previewVersion", "downloadWorkQueueAttachment", "stageSessionAttachments", "spawnStandalone", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
 			};
 			const receive = (reply: Record<string, unknown>) => {

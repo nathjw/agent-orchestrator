@@ -78,7 +78,7 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 	const ending = useTaskFinish({ client, lead, context: finish, data, review,
 		ready: readiness === "ready" && state.verified && !stale && !pending && !uncertain,
 		refresh: state.afterAttempt });
-	const label = action === "resume" && !project ? "Resume chat" : action ? labels[action] : "";
+	const label = action ? labels[action] : "";
 	const enabled = eligible && !pending && !uncertain && !ending.busy;
 	const check = useTaskReview(client, project, eligible ? data.key : undefined);
 	useEffect(() => {
@@ -140,7 +140,7 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 	const group = data?.group;
 	return <>
 		<HeaderOptions more>
-			{action && <button className="ghost" disabled={!enabled} onClick={() => client && ask({ key: data.key, client })}>
+			{action && !(action === "resume" && (lead.agentRevision || data.lead.agentRevision)) && <button className="ghost" disabled={!enabled} onClick={() => client && ask({ key: data.key, client })}>
 				{action === "hold" ? <Pause /> : <Play />}{label}</button>}
 			{ending.actions}
 			{!details && state.error && <button className="ghost" onClick={state.refreshIfIdle}>Retry task state

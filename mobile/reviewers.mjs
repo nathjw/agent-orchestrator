@@ -404,6 +404,9 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 		await page.locator(".review-finding").filter({ has: old }).getByRole("button", { name: "Read full review" }).click();
 		await old.click();
 		await page.getByText(/Read-only · Superseded review/).waitFor();
+		await button("More").click();
+		assert.equal(await button(/Restart agent|Resume agent|Stop all agents|Reset orchestrator/).count(), 0);
+		await back();
 		assert.equal(await editor.count(), 0);
 		await back();
 		await page.locator(".review-finding").filter({ has: old }).getByRole("button", { name: "Collapse review" }).waitFor();

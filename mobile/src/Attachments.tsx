@@ -553,7 +553,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		{readOnly ? <button className="ghost" onClick={() => review(true)}>
 			{attempt || savedGuidance ? "Unconfirmed delivery" : "Unsent draft"} · View phone copy
 		</button> : <>
-			<HeaderOptions more>
+			<HeaderOptions more section="reply">
 				{controls?.interrupt}
 				<button className="ghost" onClick={() => {
 					resume.current = !!menu.reply && menu.reply === (controls?.editor ?? opening?.editor)?.current;

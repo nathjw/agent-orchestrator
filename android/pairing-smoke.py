@@ -142,6 +142,8 @@ window.onload = async () => {
 # The closed worker only exists on the disposable debug pairing fixture.
 closed = dict(taskId="lab-3", epoch=1, lifecycle="completed", revision=4, completionReason="accepted")
 started = threading.Event()
+restarted = threading.Event()
+agent_revision = "a" * 64
 
 
 class Listener(BaseHTTPRequestHandler):
@@ -196,6 +198,7 @@ class Listener(BaseHTTPRequestHandler):
                     displayName="Survey creek crossings", taskGroupId="park")
         if variant == "debug":
             returning = dict(task, id="lab-3", taskGroupId="", taskType="implementation", displayName="Check walking times",
+                             agentRevision="b" * 64 if restarted.is_set() else agent_revision,
                              taskLifecycle=closed["lifecycle"], status="idle" if started.is_set() else "exited",
                              activity=dict(state="idle" if started.is_set() else "exited"),
                              interactionState="blocked" if closed["lifecycle"] == "completed" else "available")
@@ -283,10 +286,24 @@ class Listener(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global registrations
-        if self.path.startswith("/api/v1/sessions/lab-3/"):
+        stop = "/api/v1/sessions/stop-agents?expectedAgentRevision=" + agent_revision
+        if self.path.startswith("/api/v1/sessions/lab-3/") or self.path == stop:
             if (self.headers.get("Authorization") != "Bearer " + token or
                     self.headers.get("X-AO-Expected-Host-ID") != "isolated"):
                 return self.reply(403)
+            if self.path == stop and started.is_set() and closed["revision"] == 5:
+                if json.loads(self.rfile.read(int(self.headers["Content-Length"]))) != dict(scope="agent", sessionId="lab-3"):
+                    return self.reply(409)
+                started.clear()
+                closed.update(revision=6)
+                return self.reply(200, agents=[dict(sessionId="lab-3", state="stopped")])
+            if (self.path.endswith("/resume-agent?expectedOpenRevision=6&expectedAgentRevision=" + agent_revision)
+                    and closed["revision"] == 6 and not started.is_set() and self.headers.get("Content-Length") == "0"):
+                started.set()
+                restarted.set()
+                return self.reply(200, ok=True, sessionId="lab-3", session=dict(id="lab-3", projectId="lab", kind="worker",
+                                  mode="chat", createdAt="2026-01-01T00:00:00Z", updatedAt="2026-01-02T00:00:00Z",
+                                  prs=[], agentRevision="b" * 64))
             if self.path.endswith("/workflow") and closed["lifecycle"] == "completed":
                 data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if not data.pop("requestId", None) or data != dict(command="reopen", expectedRevision=4):
@@ -750,8 +767,20 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         if not started.wait(10):
             raise RuntimeError("Missing guarded resume")
         find("resumed chat", lambda n: n["class"] == "android.widget.EditText", enabled="true")
+        tap(control("More"))
+        tap(control("Restart agent"))
+        text("Current work may be interrupted")
         key("BACK")
-        print("WebView completed history, cancellation, reopen and guarded resume passed")
+        if closed["revision"] != 5:
+            raise RuntimeError("Back dispatched a stop")
+        tap(control("More"))
+        tap(control("Restart agent"))
+        tap(control("Restart agent"))
+        if not restarted.wait(10):
+            raise RuntimeError("Missing guarded restart")
+        text("Agent restarted.")
+        key("BACK")
+        print("WebView completed history, cancellation, reopen, guarded resume and restart passed")
         # The IME observes this setting asynchronously. Enable it before
         # entering Chat so the first composer tap cannot race the change.
         adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")

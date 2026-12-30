@@ -288,6 +288,10 @@ internal class Operation private constructor(
                 }
                 return builder.build()
             }
+            fun reviewedAgent(url: HttpUrl): HttpUrl {
+                require(revisionKey.matches(args.text("expectedAgentRevision")))
+                return guarded(url, listOf("expectedAgentRevision"))
+            }
             fun reviewerWrite(action: String, vararg payload: String): HttpUrl {
                 val keys = mutableListOf("expectedRunId", "expectedConversationId", "expectedActiveBranchId")
                 if (action == "interrupt") keys.addAll(listOf("expectedTurnId", "expectedProviderTurnId"))
@@ -514,12 +518,39 @@ internal class Operation private constructor(
                     fields("sessionId")
                     Operation(route("sessions/${args.identifier("sessionId")}/kill"), "", taskLifecycle = true)
                 }
+                "stopAgents" -> {
+                    val scope = args.text("scope")
+                    val key = when (scope) {
+                        "task", "agent" -> "sessionId"
+                        "project" -> "projectId"
+                        else -> fail(Status.CANCELLED)
+                    }
+                    fields("scope", key, "expectedAgentRevision")
+                    val id = args.identifier(key)
+                    require(id != "__standalone__")
+                    val body = mapOf("scope" to scope, key to id)
+                    Operation(reviewedAgent(route("sessions/stop-agents")), json.toJson(body), taskLifecycle = true)
+                }
+                "spawnOrchestrator" -> {
+                    fields("projectId", "clean", "expectedAgentRevision")
+                    val project = args.identifier("projectId")
+                    require(project != "__standalone__" && args["clean"] == true)
+                    val body = mapOf("projectId" to project, "clean" to true)
+                    Operation(reviewedAgent(route("orchestrators")), json.toJson(body), taskLifecycle = true)
+                }
+                "resumeMember", "resumeOrchestrator" -> {
+                    fields("sessionId", "expectedAgentRevision")
+                    val url = reviewedAgent(route("sessions/${args.identifier("sessionId")}/resume-agent"))
+                    Operation(url, "", taskLifecycle = true)
+                }
                 "resumeAgent" -> {
-                    fields("sessionId", "expectedOpenRevision")
+                    val reviewed = "expectedAgentRevision" in args
+                    if (reviewed) fields("sessionId", "expectedOpenRevision", "expectedAgentRevision")
+                    else fields("sessionId", "expectedOpenRevision")
                     val revision = if (args["expectedOpenRevision"] == 0.0) 0L else args.positive("expectedOpenRevision")
                     val url = route("sessions/${args.identifier("sessionId")}/resume-agent").newBuilder()
                         .addQueryParameter("expectedOpenRevision", revision.toString()).build()
-                    Operation(url, "", taskLifecycle = true)
+                    Operation(if (reviewed) reviewedAgent(url) else url, "", taskLifecycle = true)
                 }
                 "applyTaskCommand" -> {
                     val revision = if (args.text("command") == "complete") {

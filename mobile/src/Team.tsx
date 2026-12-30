@@ -1,3 +1,4 @@
+import { AgentActions } from "./AgentActions";
 import { ArtifactLinks, ReportChip, useEvidence } from "./Evidence";
 import { BotIcon, ChevronIcon } from "../../packages/product-ui/src/icons";
 import type { Assignment, PairedClient, Report, Session } from "./client";
@@ -11,7 +12,7 @@ import { isWorkflowPass, type Reviewer, type useReviews } from "./reviewers";
 import { useView } from "./Workspace";
 import { QueryState } from "./TaskList";
 
-interface Props { handle: string; lead: Session; client?: PairedClient; nav: Navigation }
+interface Props { stale?: boolean; handle: string; lead: Session; client?: PairedClient; nav: Navigation }
 
 function PendingRequests({ client, row, open }: { client?: PairedClient; row: Session; open: (id: string, conversation: string) => void }) {
 	const pending = useLive(client, row.projectId ?? "", instance(row), (api, signal) => readPage(api, row.id, signal));
@@ -24,7 +25,7 @@ function PendingRequests({ client, row, open }: { client?: PairedClient; row: Se
 	</>;
 }
 
-function Member({ handle, preview, lead, row, client, nav, work, reports }: Props & { preview: ReturnType<typeof useEvidence>["open"]; row: Session; work: Assignment[]; reports: Report[] }) {
+function Member({ stale, handle, preview, lead, row, client, nav, work, reports }: Props & { preview: ReturnType<typeof useEvidence>["open"]; row: Session; work: Assignment[]; reports: Report[] }) {
 	const chip = { handle, project: row.projectId, sessionId: row.id, open: preview };
 	const chat = row.mode === "chat";
 	const blocked = restriction(row) || restriction(lead);
@@ -36,12 +37,15 @@ function Member({ handle, preview, lead, row, client, nav, work, reports }: Prop
 	const merged = row.prs.length === 1 && row.prs[0].state === "merged" && row.prs[0];
 	const status = merged && (state.label === "Idle" || state.label === "Completed") && !row.taskParentId ? "Merged #" + merged.number : state.label;
 	return <section className="team-member" data-anchor={instance(row)}>
-		<button className="ghost member-row" onClick={() => open()}
+		<div className="team-actions"><button className="ghost member-row" onClick={() => open()}
 			aria-label={[name, agent(row), row.id, status, chat ? "Open conversation" : "Open details"].join(" · ")}>
 			<span className="review-icon lead-icon"><BotIcon /></span>
 			<span className="member-copy"><strong>{agent(row)}</strong><small>{name}</small></span>
 			<small className={state.tone}>{status}</small><ChevronIcon direction="right" />
 		</button>
+			{row !== lead && row.agentRevision && <AgentActions project={lead.projectId ?? ""} lead={lead} row={row} client={client}
+				stale={!!stale} nav={nav} member={() => open()} />}
+		</div>
 		{blocked && blocked !== state.label && <p>{blocked}</p>}
 		{chat && !archived(row) && presentation(row).needs &&
 			<PendingRequests client={client} row={row} open={(id, conversation) => open(undefined, id, conversation)} />}

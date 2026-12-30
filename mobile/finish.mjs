@@ -207,7 +207,7 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 		await record("completed");
 		return;
 	}
-	assert.deepEqual(await dialog.locator(".menu-actions button").allTextContents(),
+	assert.deepEqual(await dialog.locator(".menu-actions button, .menu-reply button").allTextContents(),
 		["Put on hold", "Mark complete", "Archive task", "Expand reply"]);
 	await button("Archive task").tap();
 	await heading("Stop and archive task?").waitFor();
