@@ -254,7 +254,7 @@ function useSnapshot(api: PairedClient | undefined, key: string,
 		return () => { if (controller !== pdf.current?.owner) controller.abort(); };
 	}, [api, key, page, attempt]);
 	const loaded = data?.key === key && data.page === page && (!api || api.scope.generation === data.generation) ? data : undefined;
-	return { loaded, paging: !!pdf.current, retry: () => retry(attempt + 1), expired: () => set(current => current === loaded ?
+	return { loaded, retry: () => retry(attempt + 1), expired: () => set(current => current === loaded ?
 		{ generation: loaded!.generation, key, page, error: "Preview expired." } : current) };
 }
 
@@ -321,7 +321,7 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 		</> :
 		markdown || member?.kind === "markdown" ? null : <PreviewContents key={member?.id} scope={archive?.scope ?? scope}
 			{...{ content, open, full }} tools={archive ? archive.reading : tools} name={member?.name ?? name} page={page} turn={turn} offline={!api} />;
-	return { body, scope, archive, markdown, text: content?.kind === "text" ? content : undefined, image: media?.kind === "image", pdf: media?.kind === "pdf" || outer.paging,
+	return { body, scope, archive, markdown, text: content?.kind === "text" ? content : undefined, image: media?.kind === "image",
 		expand: open && media.kind === "image" && <button className="ghost" aria-label="Expand image" data-image onClick={open}><WorkspaceIcon name="expand" /></button>,
 		viewer: full && <ImageViewer image={media.image} name={title} close={() => expand(undefined)}
 			api={api} detail={media.detail} actions={media.kind === "image" ? actions : undefined} /> };
@@ -400,7 +400,11 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 		target: file && record ? { ...file, path: record.path } : target, version: pinned, tools, actions: () => showTools(true) });
 	const slot = useContext(Companion);
 	// Don't mount a new top-layer sheet over the full-screen viewer on fold.
-	const companion = !html && alongside && (slot?.split || slot?.reveal || (preview.image || preview.pdf || preview.markdown || preview.archive) && file && !file.pinned);
+	// Keep a large file in the cover sheet it opened in. Moving it to
+	// the companion on load would add a second header and interrupt focus.
+	const large = !!pinned && pinned.size > 16 * 1048576;
+	const companion = !html && alongside && (slot?.split || slot?.reveal ||
+		!large && (preview.image || preview.markdown || preview.archive) && file && !file.pinned);
 	const previousPane = useRef<HTMLDivElement | null>(null);
 	const markdownReader = useRef<HTMLDivElement>(null);
 	const pane = preview.viewer ? previousPane.current : companion ? slot?.pane : null;
@@ -411,7 +415,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	useLayoutEffect(() => {
 		if (!slot || !pane && !inline) return;
 		const previous = document.activeElement;
-		slot.show(() => () => latest.current(), !inline && preview.image && !preview.archive);
+		slot.show(() => () => latest.current(), !inline && !large && preview.image && !preview.archive);
 		if (!pane) return () => slot.show(undefined);
 		// The cover hides Chat until the pane is removed. Transfer focus
 		// after Shell has made the destination visible in either direction.
@@ -426,7 +430,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 			if (preview.markdown || preview.archive) queueMicrotask(() => previous.focus({ preventScroll: true }));
 			else previous.focus({ preventScroll: true });
 		};
-	}, [pane, inline, preview.image && !preview.archive, preview.markdown, !!preview.archive]);
+	}, [pane, inline, large, preview.image && !preview.archive, preview.markdown, !!preview.archive]);
 	// A fold can replace the retained image pane with a modal on the same
 	// commit that opens File actions. Let the reader enter the top layer first.
 	const modal = !pane && !inline;
@@ -516,13 +520,13 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 		{ready && (!client || api) && preview.body}
 	</div>;
 	const reader = <div className="beside-reader">
-		<div className="bar file-heading"><h2><bdi>{title}</bdi><small>{subtitle}</small></h2>{controls}
+		<div className="bar file-heading"><h2><bdi>{title}</bdi>{!(large && preview.image) && <small>{subtitle}</small>}</h2>{controls}
 			<button className="ghost" aria-label={"Close " + name} onClick={close}><XIcon /></button></div>
 		{content}
 	</div>;
 	return <>
 		{pane ? createPortal(reader, pane) : inline ? reader :
-			<Sheet title={title} subtitle={subtitle} close={close} tools={controls}>{content}</Sheet>}
+			<Sheet title={title} subtitle={large && preview.image ? <span className="sr-only">{subtitle}</span> : subtitle} close={close} tools={controls}>{content}</Sheet>}
 		{ready && (!client || api) && preview.viewer}
 	</>;
 }

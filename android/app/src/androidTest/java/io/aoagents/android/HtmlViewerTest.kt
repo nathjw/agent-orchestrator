@@ -277,11 +277,11 @@ class HtmlViewerTest {
                 test.runOnMainSync { ready = shell.width == 2 * width && shell.height == 2 * height }
                 return ready
             }
-            repeat(3) {
+            repeat(6) {
                 if (matches()) return
-                val insets = activity.window.decorView.height - shell.height
+                val insets = device.displayHeight - shell.height
                 device.executeShellCommand("wm size ${2 * width}x${2 * height + insets}")
-                if (device.wait(Condition<UiDevice, Boolean> { matches() }, 2500)) {
+                if (device.wait(Condition<UiDevice, Boolean> { matches() }, 1700)) {
                     device.waitForIdle()
                     if (matches()) return
                 }
@@ -289,7 +289,6 @@ class HtmlViewerTest {
             check(matches())
         }
         fun capture(name: String) {
-            File(activity.cacheDir, "viewer-memory.txt").appendText("$name ${android.os.Debug.getPss()} KiB PSS\n")
             if (name.endsWith("wide")) resize(692, 716) else resize(351, 758)
             // Accessibility can see the marker a frame before WebView paints it.
             val painted = java.util.concurrent.CountDownLatch(1)
@@ -303,6 +302,7 @@ class HtmlViewerTest {
             }
             check(painted.await(5, TimeUnit.SECONDS))
             device.waitForIdle()
+            File(activity.cacheDir, "viewer-memory.txt").appendText("$name ${android.os.Debug.getPss()} KiB PSS\n")
             val location = IntArray(2)
             test.runOnMainSync { shell.getLocationOnScreen(location) }
             val screen = test.uiAutomation.takeScreenshot()
@@ -373,7 +373,7 @@ class HtmlViewerTest {
             check(device.wait(Condition<UiDevice, Boolean> { js(expression) }, 15000)) { expression }
         }
         fun click(label: String) {
-            val button = "Array.from(document.querySelectorAll('button')).find(b => b.innerText.includes('$label'))"
+            val button = "Array.from(document.querySelectorAll('button')).find(b => b.offsetWidth && b.innerText.includes('$label'))"
             await(button)
             js("$button.click()")
         }
@@ -384,7 +384,7 @@ class HtmlViewerTest {
                 baseline && name != "below.pdf" -> text("Too large to preview")
                 name.endsWith("zip") -> await(list)
                 name.endsWith("pdf") -> await("$image?.naturalHeight === 1600")
-                else -> await("$image?.naturalWidth === 500")
+                else -> await("$image?.naturalWidth === 500 && $image.complete && $image.clientHeight > 400")
             }
         }
         fun compare(theme: String) {
@@ -404,13 +404,27 @@ class HtmlViewerTest {
                 }
                 val label = theme + "-" + name.substringAfterLast('.')
                 capture("$label-cover")
+                resize(692, 716)
+                if (!baseline && theme == "dark") {
+                    // The Android window can settle before React moves the
+                    // WebView reader out of its cover sheet and into the pane.
+                    await("document.querySelector('.beside-reader .reader')?.clientWidth < 351")
+                    ready(name)
+                }
                 capture("$label-wide")
                 ready(name)
                 if (!baseline && theme == "dark") {
-                    resize(351, 758)
-                    ready(name)
-                    resize(692, 716)
-                    ready(name)
+                    if (name.endsWith("pdf")) {
+                        resize(351, 758)
+                        ready(name)
+                        resize(692, 716)
+                        ready(name)
+                        text("Page 4 of 38")
+                        click("Previous")
+                        await("$image?.naturalHeight === 1600 && document.body.innerText.includes('Page 3 of 38')")
+                        click("Next")
+                        await("$image?.naturalHeight === 1600 && document.body.innerText.includes('Page 4 of 38')")
+                    }
                     if (name.endsWith("png")) {
                         js("document.querySelector('[aria-label=\"Expand image\"]').click()")
                         await("document.querySelector('.image-stage img')?.naturalWidth")
