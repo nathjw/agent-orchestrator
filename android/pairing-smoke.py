@@ -143,7 +143,9 @@ window.onload = async () => {
 closed = dict(taskId="lab-3", epoch=1, lifecycle="completed", revision=4, completionReason="accepted")
 started = threading.Event()
 restarted = threading.Event()
+completed_revision = "c" * 64
 agent_revision = "a" * 64
+current_revision = completed_revision
 
 
 class Listener(BaseHTTPRequestHandler):
@@ -198,7 +200,7 @@ class Listener(BaseHTTPRequestHandler):
                     displayName="Survey creek crossings", taskGroupId="park")
         if variant == "debug":
             returning = dict(task, id="lab-3", taskGroupId="", taskType="implementation", displayName="Check walking times",
-                             agentRevision="b" * 64 if restarted.is_set() else agent_revision,
+                             agentRevision=current_revision,
                              taskLifecycle=closed["lifecycle"], status="idle" if started.is_set() else "exited",
                              activity=dict(state="idle" if started.is_set() else "exited"),
                              interactionState="blocked" if closed["lifecycle"] == "completed" else "available")
@@ -285,7 +287,7 @@ class Listener(BaseHTTPRequestHandler):
         self.reply(200, status="ok", service="agent-orchestrator-daemon", pid=1)
 
     def do_POST(self):
-        global registrations
+        global registrations, current_revision
         stop = "/api/v1/sessions/stop-agents?expectedAgentRevision=" + agent_revision
         if self.path.startswith("/api/v1/sessions/lab-3/") or self.path == stop:
             if (self.headers.get("Authorization") != "Bearer " + token or
@@ -299,19 +301,22 @@ class Listener(BaseHTTPRequestHandler):
                 return self.reply(200, agents=[dict(sessionId="lab-3", state="stopped")])
             if (self.path.endswith("/resume-agent?expectedOpenRevision=6&expectedAgentRevision=" + agent_revision)
                     and closed["revision"] == 6 and not started.is_set() and self.headers.get("Content-Length") == "0"):
+                current_revision = "b" * 64
                 started.set()
                 restarted.set()
                 return self.reply(200, ok=True, sessionId="lab-3", session=dict(id="lab-3", projectId="lab", kind="worker",
                                   mode="chat", createdAt="2026-01-01T00:00:00Z", updatedAt="2026-01-02T00:00:00Z",
-                                  prs=[], agentRevision="b" * 64))
+                                  prs=[], agentRevision=current_revision))
             if self.path.endswith("/workflow") and closed["lifecycle"] == "completed":
                 data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if not data.pop("requestId", None) or data != dict(command="reopen", expectedRevision=4):
                     return self.reply(409)
                 closed.update(lifecycle="open", revision=5, epoch=2)
                 return self.reply(200, task=closed)
-            if (self.path.endswith("/resume-agent?expectedOpenRevision=5") and closed["epoch"] == 2
+            if (self.path == "/api/v1/sessions/lab-3/resume-agent?expectedOpenRevision=5&expectedAgentRevision=" + completed_revision
+                    and closed["epoch"] == 2 and closed["revision"] == 5
                     and self.headers.get("Content-Length") == "0" and not started.is_set()):
+                current_revision = agent_revision
                 started.set()
                 return self.reply(200, ok=True, sessionId="lab-3")
             return self.reply(409)
