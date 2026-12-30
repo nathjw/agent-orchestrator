@@ -242,8 +242,9 @@
 	min-height: 48px; border-radius: .625rem; overflow: hidden; background: var(--card); color: var(--foreground);
 	border: 1px solid var(--border); padding: 0; outline-offset: -3px;
 }
-/* Enlarging text should leave space for the file rows around a gallery. */
-.prompt-set.mixed .prompt-gallery { max-width: min(24.75rem, 396px); }
+/* WebView 124 can clip the first thumbnail and its number after a resize.
+   Composite the gallery together and leave room for rows at large text sizes. */
+.prompt-set.mixed .prompt-gallery { transform: translateZ(0); max-width: min(24.75rem, 396px); }
 .prompt-set.mixed .prompt-tile { max-width: min(8rem, 128px); }
 .prompt-tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .prompt-tile bdi {
