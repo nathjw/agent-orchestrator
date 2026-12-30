@@ -683,7 +683,7 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 }
 .projects > h3 { margin: .75rem 0 .375rem; }
 .summary > h3:first-child, .preferences > h3:first-child { margin-top: 0; }
-.projects .row-panel, .preferences .task-row, .theme-options, .summary dl.facts, .sequence {
+.projects .row-panel, .preferences .task-row, .theme-options, .sequence {
 	border-radius: .9375rem; background: var(--card); padding-inline: .875rem;
 }
 .projects .row-panel .task-row { border-bottom: 1px solid var(--border); border-radius: 0; }
@@ -706,15 +706,26 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 	margin-top: 1rem; background: var(--card); border-radius: .75rem;
 }
 .setting-lock svg { color: var(--blue); }
-.summary:has(.facts) { gap: .5rem; }
-.summary dl.facts { padding-block: 0; gap: 0; }
-.facts :is(dt, dd) { padding-block: .8125rem; border-bottom: 1px solid var(--border); }
-.facts dd { text-align: end; }
-.facts :is(dt, dd):nth-last-child(-n+2) { border-bottom: none; }
-.technical summary { display: flex; gap: .75rem; align-items: center; min-height: 48px; }
-.technical summary svg { width: 1.25rem; color: var(--muted-foreground); }
-.technical summary::after { content: "›"; margin-inline-start: auto; }
-.technical[open] summary::after { transform: rotate(90deg); }
+.reading > div:has(> .session-facts) { padding: 10px; }
+.session-facts { container-type: inline-size; gap: 6px; }
+.summary.session-facts > h3 { margin: 8px 2px 0; }
+.summary.session-facts > h3:first-child { margin-top: 0; }
+.session-facts .review-fact { flex-wrap: wrap; row-gap: 4px; }
+.session-facts .review-fact dd { flex-basis: auto; white-space: pre-wrap; }
+.session-facts .task-status { font-weight: inherit; }
+.session-facts .ci-passing { color: var(--green); }
+.session-facts .ci-failing, .session-facts > .attention { color: var(--amber); }
+.session-facts progress { width: 100%; accent-color: var(--blue); }
+.session-facts .execution-details { margin-top: 6px; }
+.session-references { background: var(--sidebar); }
+.session-references dl.review-facts { background: transparent; }
+.session-references button {
+	gap: 10px; text-align: start; background: transparent; color: var(--blue);
+	border-top: 1px solid var(--border); border-radius: 0; padding: 10px 12px;
+}
+.session-references button svg { width: 17px; height: 17px; stroke-width: 1.65; }
+.session-references button svg:last-child { margin-left: auto; color: var(--muted-foreground); }
+.session-references button small { display: block; font-size: .8125rem; font-weight: 400; }
 .reading > div:has(> .summary > .delivery) { padding-inline: clamp(15px, 4vw, 20px); max-width: 50rem; margin-inline: auto; }
 .summary .delivery { background: none; border: none; padding: 0; gap: 0; }
 .delivery .outcome { color: inherit; white-space: pre-wrap; font-size: 1rem; line-height: 1.54; }
@@ -749,7 +760,6 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 .preferences .task-row, .preferences .theme-options { border: 1px solid var(--border); }
 .preferences .setting-switch { font-size: .9375rem; }
 .preferences code { font: inherit; overflow-wrap: anywhere; }
-.facts .working::before { content: "●"; margin-right: .5rem; font-size: .75rem; }
 .sequence { padding-block: .5rem; }
 
 .evidence-text { user-select: text; }

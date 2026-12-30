@@ -640,7 +640,9 @@ it("opens the orchestrator from the drawer and returns through a standalone conv
 	await respond("getSession", { session: lead });
 	expect(button(/^Choose view · Project orchestrator · Chat/)).toBeVisible();
 	choose("Details");
-	if (!document.querySelector("details.technical[open]")) fireEvent.click(screen.getByText("Technical details"));
+	expect(screen.getByRole("heading", { name: "Orchestrator" })).toBeVisible();
+	expect(screen.queryByText("Task spend")).toBeNull();
+	fireEvent.click(button("Technical details"));
 	expect(screen.getByText("Interface")).toBeVisible();
 	header(/^Choose view/);
 	expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
@@ -655,7 +657,7 @@ it("opens the orchestrator from the drawer and returns through a standalone conv
 	await respond("getSession", { session: general });
 	await respond("listTaskAgents", { agents: [] });
 	choose("Details");
-	if (!document.querySelector("details.technical[open]")) fireEvent.click(screen.getByText("Technical details"));
+	fireEvent.click(button("Technical details"));
 	expect(screen.getByText("Interface")).toBeVisible();
 	back();
 	back();
@@ -755,6 +757,55 @@ it.each([
 	expect(supportsTarget(taskRoute(task, pin), task)).toBe(false);
 });
 
+it("separates PR states and task and group limits, keeping stop instructions outside technical details", async () => {
+	const { respond, view, calls, client } = paired();
+	const lead = { ...task, taskLifecycle: "open", taskGroupId: "parks-group-123456789", workflowRef: "survey@3",
+		branch: "feature/" + "crossing".repeat(20), model: "atlas", prs: [
+			{ number: 21, state: "merged", review: "approved", ci: "passing" },
+			{ number: 22, state: "open", review: "changes_requested", ci: "failing" },
+			{ number: 23, state: "draft", review: "review_required", ci: "pending" },
+		] };
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	await respond("listSessions", { sessions: [lead] });
+	fireEvent.click(button(/Site plan/));
+	await respond("getSession", { session: lead });
+	await respond("listTaskAgents", { agents: [] });
+	choose("Details");
+	await respond("getSession", { session: lead });
+	await respond("getTaskWorkflow", { task: { taskId: lead.id, lifecycle: "open", epoch: 1, revision: 2 } });
+	await respond("getTaskCostLimit", { taskId: lead.id, revision: 2, reportedCostUsd: 0, maxCostUsd: 0,
+		reached: false, stopPending: true, groupReached: true });
+	await respond("listTaskGroups", { groups: [{ id: lead.taskGroupId, projectId: project.id, name: "Parks" }] });
+	await respond("listTaskGroupCosts", { projectId: project.id, groups: [{ groupId: lead.taskGroupId, reached: true,
+		reportedCostUsd: 10.123, maxCostUsd: 10, reportingTaskCount: 2, taskCount: 3, pendingStops: 2, resumeRequired: true }] });
+	const pane = screen.getByRole("region", { name: "Task details" });
+	const facts = within(pane);
+	expect(facts.getAllByRole("term").map(term => term.textContent)).toEqual(["Status", "Agent", "Workflow", "Branch",
+		"Pull request", "Pull request", "Pull request", "Updated", "Task spend", "Cost limit", "Group spend", "Cost limit"]);
+	expect(facts.getByText(lead.branch)).toBeVisible();
+	expect(facts.getByText("#21 · Merged")).toHaveClass("merged");
+	expect(facts.getByText("Passing")).toHaveClass("ci-passing");
+	expect(pane).toHaveTextContent("#21 · Merged · Approved · Passing");
+	expect(pane).toHaveTextContent("#22 · Open · Changes requested · Failing");
+	expect(pane).toHaveTextContent("#23 · Draft · Review required · Pending");
+	expect(facts.getAllByText("$0.00 USD")).toHaveLength(2);
+	expect(facts.getByText("Group · Parks")).toBeVisible();
+	expect(facts.getByText("$10.123 USD")).toBeVisible();
+	expect(facts.getByRole("progressbar", { name: "Parks budget used" })).toHaveValue(10);
+	fireEvent.click(button("Technical details"));
+	expect(facts.getByText(lead.taskGroupId)).toBeVisible();
+	fireEvent.click(button("Technical details"));
+	expect(facts.getByText(lead.taskGroupId)).not.toBeVisible();
+	expect(facts.getByText(/2 of 3 tasks reporting · 2 stops pending · Group release required on Desktop/)).toBeVisible();
+	expect(facts.getByText(/Group budget stop · Review limits on Desktop/)).toBeVisible();
+	expect(facts.getByText(/Wait for the host to confirm/)).toBeVisible();
+	header("More");
+	expect(screen.queryByText("Put on hold")).toBeNull();
+	expect(calls.some(c => c.op === "applyTaskCommand")).toBe(false);
+	client.close();
+});
+
 async function openAgent() {
 	const { respond, view } = paired();
 	render(view());
@@ -764,6 +815,9 @@ async function openAgent() {
 	await respond("getSession", { session: task });
 	await respond("listTaskAgents", { agents: [child] });
 	choose("Details");
+	expect(button("Technical details")).toHaveAttribute("aria-expanded", "false");
+	expect(screen.queryByRole("button", { name: /Research agent/ })).toBeNull();
+	fireEvent.click(button("Technical details"));
 	fireEvent.click(button(/Research agent/));
 	await respond("getSession", { session: task });
 	await respond("listTaskAgents", { agents: [child] });
@@ -1736,6 +1790,8 @@ it("rechecks the task revision, prevents offline holds and keeps incompatible ho
 	const app = render(view(true));
 	await read(1, true);
 	expect(screen.getByText(/Task budget stop/)).toBeVisible();
+	expect(screen.getByText("Not reported")).toBeVisible();
+	expect(screen.getByText("Unlimited")).toBeVisible();
 	expect(screen.queryByText("Put on hold")).toBeNull();
 	pull("details");
 	await read(1);
@@ -1821,8 +1877,8 @@ it("restores a legacy More detail on its own host with explicit panes and appear
 		render(view());
 		await respond("getSession", { session: task });
 		await respond("listTaskAgents", { agents: [] });
-		if (!document.querySelector("details.technical[open]")) fireEvent.click(screen.getByText("Technical details"));
-	expect(screen.getByText("Interface")).toBeVisible();
+		fireEvent.click(button("Technical details"));
+		expect(screen.getByText("Interface")).toBeVisible();
 		expect(screen.getByRole("region", { name: "Task list" })).toBeVisible();
 		expect(document.documentElement.dataset).toMatchObject({ theme: "light", density: "compact" });
 		more("Hide list");
@@ -1854,7 +1910,7 @@ it("keeps a bookmarked task behind the project chooser and returns focus to Menu
 	back();
 	expect(button(/Atlas · same/)).toHaveAttribute("aria-pressed", "true");
 	back();
-	if (!document.querySelector("details.technical[open]")) fireEvent.click(screen.getByText("Technical details"));
+	fireEvent.click(button("Technical details"));
 	expect(screen.getByText("Interface")).toBeVisible();
 	expect(button("Menu")).toHaveFocus();
 	menu("Settings");
@@ -1862,7 +1918,7 @@ it("keeps a bookmarked task behind the project chooser and returns focus to Menu
 	await home.respond("getSession", { session: task });
 	await home.respond("listTaskAgents", { agents: [] });
 	expect(button("Menu")).toHaveFocus();
-	if (!document.querySelector("details.technical[open]")) fireEvent.click(screen.getByText("Technical details"));
+	expect(button("Technical details")).toHaveAttribute("aria-expanded", "true");
 	expect(screen.getByText("Interface")).toBeVisible();
 });
 

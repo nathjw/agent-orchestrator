@@ -1,8 +1,9 @@
 import { AgentActions } from "./AgentActions";
-import { Fragment } from "react";
+import { capitalise, Disclosure, ExecutionFacts, Fact, join } from "./WorkFacts";
 import logo from "../../frontend/assets/ao-logo.svg";
-import { CodeXml, Copy, ListChecks, Moon, Settings2, Sun, Users } from "lucide-react";
-import { localClock } from "./ChatTime";
+import { Activity, Bot, ChevronRight, Clock, Copy, GitBranch, GitPullRequest, Hash, ListChecks,
+	MessageSquare, Moon, Settings2, Sun, Users, Workflow } from "lucide-react";
+import { useLocalClock } from "./ChatTime";
 import { SettingSwitch } from "./SettingSwitch";
 import { restriction } from "./conversation";
 import { Reference } from "./Reference";
@@ -41,7 +42,7 @@ import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { HeaderOptions, ScreenHeader, Views, connection, useChatMenu } from "./Header";
 import { TaskFeedback, type Detail, type Navigation, type TaskTab } from "./Shell";
 import { QueryState, TaskStatus } from "./TaskList";
-import { ReadingPane, useAppearance, useView } from "./Workspace";
+import { ReadingPane, useAppearance, useView, type Scope } from "./Workspace";
 
 interface Context { host: Host; project: string; projectLabel?: string; client?: PairedClient }
 
@@ -175,27 +176,59 @@ async function readTask(api: PairedClient, signal: AbortSignal, project: string,
 }
 
 function TaskFacts({ row }: { row: Session }) {
-	const time = localClock(undefined, undefined, window.aoWindow?.hour24);
+	const time = useLocalClock();
 	const updated = new Date(row.updatedAt);
 	return <>
 		<h3 data-anchor="title">{row.taskParentId ? "Task agent" : !row.projectId ? "General Chat" :
 			row.kind === "orchestrator" ? "Orchestrator" : "Task"}</h3>
-		<dl className="facts">
-			<dt>Status</dt><dd><TaskStatus row={row} /></dd>
-			<dt>Agent</dt><dd>{agent(row)}{row.model && " · " + row.model}</dd>
-			{row.workflowRef && <><dt>Workflow</dt><dd>{row.workflowRef}</dd></>}
-			{row.branch && <><dt>Branch</dt><dd>{row.branch}</dd></>}
-			{row.prs.map(pr => <Fragment key={pr.url || pr.number}><dt>Pull request</dt><dd className={pr.state === "merged" ? "merged" : undefined}>
-				#{pr.number} · {pr.state}{pr.review && pr.review !== "none" && " · " + pr.review}{pr.ci && " · " + pr.ci}
-			</dd></Fragment>)}
-			{Number.isFinite(updated.valueOf()) && <><dt>Updated</dt><dd>
-				{updated.toDateString() !== new Date().toDateString() && time.date.format(updated) + " "}
-				{time.clock.format(updated)}</dd></>}
-		</dl>
+		<ExecutionFacts>
+			<Fact anchor="status" name="Status" icon={Activity}><TaskStatus row={row} /></Fact>
+			<Fact anchor="agent" name="Agent" icon={Bot}>{join(agent(row), row.model)}</Fact>
+			{row.workflowRef && <Fact anchor="workflow" name="Workflow" icon={Workflow}>{row.workflowRef}</Fact>}
+			{row.branch && <Fact anchor="branch" name="Branch" icon={GitBranch}>{row.branch}</Fact>}
+			{row.prs.map(pr => <Fact key={pr.url || pr.number} anchor={"pr-" + (pr.url || pr.number)} name="Pull request" icon={GitPullRequest}>
+				<span className={pr.state === "merged" ? "merged" : undefined}>#{pr.number} · {capitalise(pr.state || "unknown")}</span>
+				{pr.review && pr.review !== "none" && " · " + capitalise(pr.review.replaceAll("_", " "))}
+				{pr.ci && <> · <span className={"ci-" + pr.ci}>{capitalise(pr.ci)}</span></>}
+			</Fact>)}
+			{Number.isFinite(updated.valueOf()) && <Fact anchor="updated" name="Updated" icon={Clock}>
+				<time dateTime={row.updatedAt}>{updated.toDateString() !== new Date().toDateString() && time.date.format(updated) + " "}
+					{time.clock.format(updated)}</time>
+			</Fact>}
+		</ExecutionFacts>
 		{row.taskAgentStopPending && <p>Agent stop pending</p>}
 		{row.taskAgentLocked && <p>Agent locked</p>}
 		{row.taskCostLimitReached && <p>Cost limit reached</p>}
 	</>;
+}
+
+function TechnicalFacts({ scope, row, lead, agents, nav }: {
+	scope: Scope; row: Session; lead: Session; agents: Session[]; nav: Navigation;
+}) {
+	const [technical, showTechnical] = useView(scope, "technical", false);
+	return <Disclosure technical anchor="technical" open={technical} toggle={() => showTechnical(!technical)}>
+		<div className="session-references">
+			<dl className="review-facts">
+				<Fact anchor="interface" name="Interface" icon={MessageSquare}>{row.mode === "chat" ? "Chat" : "Terminal"}</Fact>
+				<Fact anchor="session" name="Session" icon={Hash}>{row.id}</Fact>
+				{row.taskType && <Fact anchor="task-type" name="Task type" icon={ListChecks}>{types[row.taskType]}</Fact>}
+				{row.taskGroupId && <Fact anchor="group-id" name="Group ID" icon={Hash}>{row.taskGroupId}</Fact>}
+			</dl>
+			{lead.workflowRef && <button data-anchor="workflow-run" data-destination={lead.workflowRef}
+				aria-label={"Workflow run · " + lead.workflowRef}
+				onClick={event => nav.open(taskRoute(lead, { tab: "Run" }), event.currentTarget)}>
+				<Workflow aria-hidden /><span>Workflow run{lead.workflowRef !== row.workflowRef && " · " + lead.workflowRef}</span>
+				<ChevronRight aria-hidden />
+			</button>}
+			{!row.taskParentId && agents.map(child =>
+				<button key={instance(child)} data-anchor={instance(child)} data-destination={instance(child)}
+					onClick={event => nav.open(taskRoute(row, {}, child), event.currentTarget)}>
+					<Bot aria-hidden /><span>{title(child)}
+						<small>{join(title(child) !== child.id && child.id, agent(child))} · <TaskStatus row={child} /></small>
+					</span><ChevronRight aria-hidden />
+				</button>)}
+		</div>
+	</Disclosure>;
 }
 
 // A proposal's author isn't its owner. A queue summary names the lead but
@@ -416,7 +449,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 				messageId={target.messageId} turnId={target.turnId} requestKind={target.request?.kind} withdrawn={withdrawn} />
 		</PortalSheets.Provider> : <ReadingPane scope={scope} label="Task details" refreshLabel={results ? "results" : "details"}
 		refresh={() => Promise.all([query.refreshIfIdle(), results && history.refreshIfIdle(), queue?.query.refreshIfIdle()])}>
-			<section className={target.tab === "Team" ? "summary team-list" : "summary"}>
+			<section className={target.tab === "Team" ? "summary team-list" : details ? "summary session-facts" : "summary"}>
 				<QueryState query={query} name="task details" />
 				{details && <>
 					<TaskFacts row={row} />
@@ -425,22 +458,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 						nav.open(taskRoute(lead, { tab: "Chat" }, row.taskParentId ? row : undefined))}>Review request in Chat</button>}
 					{controls}
 					{unavailable && <p>Task agents unavailable.</p>}
-					<h3>Reference</h3>
-					<details className="technical"><summary><CodeXml />Technical details</summary>
-						<dl>
-							<dt>Interface</dt><dd>{row.mode === "chat" ? "Chat" : "Terminal"}</dd>
-							<dt>Session</dt><dd>{row.id}</dd>
-							{row.taskType && <><dt>Task type</dt><dd>{types[row.taskType]}</dd></>}
-							{row.taskGroupId && <><dt>Group ID</dt><dd>{row.taskGroupId}</dd></>}
-						</dl>
-						{lead.workflowRef && <button className="ghost" onClick={() => nav.open(taskRoute(lead, { tab: "Run" }))}>
-							Workflow run · {lead.workflowRef}</button>}
-						{!row.taskParentId && agents.map(child =>
-							<button className="task-row" key={instance(child)} data-anchor={instance(child)}
-								onClick={() => nav.open(taskRoute(row, {}, child))}>
-								{title(child)} · {agent(child)} · <TaskStatus row={child} />
-							</button>)}
-					</details>
+					<TechnicalFacts scope={scope} row={row} lead={lead} agents={agents} nav={nav} />
 				</>}
 				{!fullView ? <Reference {...context} target={target} reason="Open this reference on Desktop to see the requested view." /> :
 					target.tab === "Team" ? <>{unavailable && <p role="alert">Some task agents are unavailable.</p>}
