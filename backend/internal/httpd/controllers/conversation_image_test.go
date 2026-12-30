@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,11 +27,15 @@ import (
 
 type imageQueueStore struct {
 	workqueue.Store
-	item domain.WorkQueueItem
-	work domain.CoordinationWork
+	onRead func()
+	item   domain.WorkQueueItem
+	work   domain.CoordinationWork
 }
 
 func (s *imageQueueStore) GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error) {
+	if s.onRead != nil {
+		s.onRead()
+	}
 	return s.item, true, nil
 }
 func (s *imageQueueStore) GetCoordinationWork(context.Context, string) (domain.CoordinationWork, bool, error) {
@@ -305,6 +311,23 @@ func TestMobilePromptImages(t *testing.T) {
 	request(image(row.PromptFiles[1].Token), "", 404)
 	third := image(row.PromptFiles[2].Token)
 	require.True(t, large == request(third, "", 200))
+	// The second ownership lookup runs after OpenPreview verifies the bytes.
+	f, err := os.OpenFile(filepath.Join(dir, "attachments", string(owner.ID), "attachment-3.png"), os.O_WRONLY, 0)
+	require.NoError(t, err)
+	reads := 0
+	var changeErr error
+	queue.onRead = func() {
+		reads++
+		if reads == 2 {
+			_, changeErr = f.WriteAt([]byte("!"), 0)
+		}
+	}
+	require.Contains(t, request(third, "", 409), "CHAT_IMAGE_CHANGED")
+	queue.onRead = nil
+	require.NoError(t, changeErr)
+	_, err = f.WriteAt([]byte(png), 0)
+	require.NoError(t, f.Close())
+	require.NoError(t, err)
 	item.Revision++
 	request(third, "", 409)
 	item.Attachments[2] = item.Attachments[1]

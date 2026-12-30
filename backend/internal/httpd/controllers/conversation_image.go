@@ -245,8 +245,8 @@ func (c *ConversationsController) image(w http.ResponseWriter, r *http.Request) 
 		changed()
 		return
 	}
-	data := src.inline
-	if data == nil {
+	var file workqueuesvc.AttachmentSnapshot
+	if data := src.inline; data == nil {
 		stream, err := c.Renders.ReadPrompt(ctx, id, src.file)
 		if errors.Is(err, fs.ErrInvalid) {
 			changed()
@@ -261,15 +261,22 @@ func (c *ConversationsController) image(w http.ResponseWriter, r *http.Request) 
 			changed()
 			return
 		}
-		writeAttachment(w, r, workqueuesvc.AttachmentSnapshot{Stream: stream, Fingerprint: stream.Fingerprint})
-		return
+		file = workqueuesvc.AttachmentSnapshot{Stream: stream, Fingerprint: stream.Fingerprint}
+	} else {
+		fingerprint, ok := src.file.Saved.VerifiedFingerprint(data)
+		if !ok || http.DetectContentType(data) != rasterType(src.file.Saved.MimeType) || ctx.Err() != nil || lookup() == nil {
+			changed()
+			return
+		}
+		file = workqueuesvc.AttachmentSnapshot{Content: data, Fingerprint: fingerprint}
 	}
-	fingerprint, ok := src.file.Saved.VerifiedFingerprint(data)
-	if !ok || http.DetectContentType(data) != rasterType(src.file.Saved.MimeType) || ctx.Err() != nil || lookup() == nil {
-		changed()
-		return
+	if err := writeAttachment(w, r, file); err != nil {
+		if errors.Is(err, fs.ErrInvalid) {
+			changed()
+			return
+		}
+		envelope.WriteErrorWithCode(w, r, err, "CHAT_IMAGE_FAILED", "Unable to read the original image")
 	}
-	writeAttachment(w, r, workqueuesvc.AttachmentSnapshot{Content: data, Fingerprint: fingerprint})
 }
 
 // Keep the service's backing slices intact, including any cached neighbours.

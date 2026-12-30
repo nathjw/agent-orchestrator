@@ -2,6 +2,8 @@ package controllers
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -184,33 +186,60 @@ func (c *WorkQueueController) attachment(w http.ResponseWriter, r *http.Request)
 	if r.Context().Err() == context.Canceled {
 		return
 	}
+	if err == nil {
+		err = writeAttachment(w, r, file)
+		if errors.Is(err, fs.ErrInvalid) {
+			envelope.WriteAPIError(w, r, 409, "conflict", "WORK_QUEUE_ATTACHMENT_CHANGED", "Saved attachment no longer matches the reviewed file", nil)
+			return
+		}
+	}
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "WORK_QUEUE_ATTACHMENT_FAILED", "Unable to read the saved attachment")
-		return
 	}
-	writeAttachment(w, r, file)
 }
 
-func writeAttachment(w http.ResponseWriter, r *http.Request, file workqueuesvc.AttachmentSnapshot) {
-	h := w.Header()
-	h.Set("Content-Type", "application/octet-stream")
-	h.Set("Content-Disposition", "attachment")
-	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("ETag", strconv.Quote(file.Fingerprint))
-	if file.Stream != nil {
-		h.Set("Content-Length", strconv.FormatInt(file.Stream.Size, 10))
-		_ = file.Stream.Write(r.Context(), w)
-		return
+// Commit download headers only once the first block has passed its second
+// integrity check. Until then the caller can still return a JSON error.
+type attachmentWriter struct {
+	w           http.ResponseWriter
+	fingerprint string
+	size        int64
+	started     bool
+}
+
+func (a *attachmentWriter) Write(block []byte) (int, error) {
+	if !a.started {
+		h := a.w.Header()
+		h.Set("Content-Type", "application/octet-stream")
+		h.Set("Content-Disposition", "attachment")
+		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("ETag", strconv.Quote(a.fingerprint))
+		h.Set("Content-Length", strconv.FormatInt(a.size, 10))
+		a.started = true
 	}
-	h.Set("Content-Length", strconv.Itoa(len(file.Content)))
+	return a.w.Write(block)
+}
+
+func writeAttachment(w http.ResponseWriter, r *http.Request, file workqueuesvc.AttachmentSnapshot) error {
+	out := &attachmentWriter{w: w, fingerprint: file.Fingerprint, size: int64(len(file.Content))}
+	if file.Stream != nil {
+		out.size = file.Stream.Size
+		err := file.Stream.Write(r.Context(), out)
+		if err != nil && out.started {
+			// A JSON error would corrupt the partially written attachment.
+			panic(http.ErrAbortHandler)
+		}
+		return err
+	}
 	for len(file.Content) > 0 && r.Context().Err() == nil {
 		n := min(len(file.Content), 64*1024)
-		if _, err := w.Write(file.Content[:n]); err != nil {
-			return
+		if _, err := out.Write(file.Content[:n]); err != nil {
+			panic(http.ErrAbortHandler)
 		}
 		file.Content = file.Content[n:]
 	}
+	return nil
 }
 
 func (c *WorkQueueController) lane(w http.ResponseWriter, r *http.Request) {
