@@ -8,11 +8,12 @@ import type { NativePort } from "./bridge";
 afterEach(() => {
 	delete window.aoData;
 	vi.useRealTimers();
+	vi.restoreAllMocks();
 });
 
-function setup(coldLaunch = false, editor?: string, view?: string) {
+function setup(coldLaunch = false, editor?: string, view?: string, status: "ONLINE" | "OFFLINE" = "ONLINE") {
 	vi.useFakeTimers();
-	const host = { handle: "a".repeat(36), label: "Lab", status: "ONLINE" as const, address: "https://lab.invalid" };
+	const host = { handle: "a".repeat(36), label: "Lab", status, address: "https://lab.invalid" };
 	const initial = { active: host.handle, hosts: [host], workspace: "" };
 	const control: { id: string; op: string; view?: string }[] = [];
 	const operations: { id: string; op: string }[] = [];
@@ -101,6 +102,48 @@ it("opens without a picker, retains the project through probes and retries, then
 	await probe("IDENTITY");
 	expect(list).not.toBeInTheDocument();
 	expect(screen.getByText(/Host identity couldn’t be verified/)).toBeVisible();
+});
+
+it("exposes recovery after a hidden mount resumes with the same offline status", async () => {
+	const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+	const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+	const { port, initial, probes, respond } = setup(false, undefined, undefined, "OFFLINE");
+	expect(probes()).toHaveLength(0);
+	visibility.mockReturnValue("visible");
+	hidden.mockReturnValue(false);
+	fireEvent(document, new Event("visibilitychange"));
+	expect(probes()).toHaveLength(1);
+	expect(screen.getByRole("status")).toHaveTextContent("Checking host");
+	await respond(port, { id: probes()[0].id, result: { ...initial, error: "OFFLINE" } });
+	expect(screen.getByRole("button", { name: "Reconnect" })).toBeEnabled();
+	expect(screen.getByLabelText("Settings for Lab")).toBeEnabled();
+	expect(screen.getByText("Pair another host")).toBeEnabled();
+	expect(probes()).toHaveLength(1);
+});
+
+it("returns to the cached offline workspace after cancelling another pairing", async () => {
+	const { host, initial, connected, port, api, respond, probes, control, operations } = setup();
+	await connected("First");
+	fireEvent(window, new Event("ao-network"));
+	await respond(port, { id: probes().at(-1)!.id, result: { ...initial, hosts: [{ ...host, status: "OFFLINE" }], error: "OFFLINE" } });
+	expect(screen.getByText("Offline · Drafts only")).toBeVisible();
+	const reads = operations.length;
+	header("Manage hosts");
+	fireEvent.click(screen.getByText("Pair another host"));
+	fireEvent.change(screen.getByLabelText("Host name"), { target: { value: "Other" } });
+	fireEvent.change(screen.getByLabelText("Address"), { target: { value: "https://other.invalid" } });
+	fireEvent.click(screen.getByText("Continue to pairing code"));
+	await respond(port, { id: control.findLast(c => c.op === "pair")!.id, result: { error: "CANCELLED" } });
+	act(() => { window.aoBack?.(); });
+	fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+	header("Return to workspace");
+	expect(screen.getByText("First")).toBeVisible();
+	expect(screen.getByText("Offline · Drafts only")).toBeVisible();
+	fireEvent.click(screen.getByText("First"));
+	header("New task");
+	expect(screen.getByLabelText("Review & start")).toBeDisabled();
+	expect(api.onmessage).toBeNull();
+	expect(operations).toHaveLength(reads);
 });
 
 it("recovers from a first feed that never sends a cursor", async () => {

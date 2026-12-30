@@ -134,9 +134,12 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		setNotice("");
 	}
 
-	const feed = useProjects(selected, busy, () => {
+	function refreshActive() {
+		needsRefresh.current = false;
 		if (active && selected?.status !== "REVOKED") void run({ op: "reconnect", handle: active }, "refresh");
-	}, storageFailed => void run({ op: "hosts" }, storageFailed ? "revocationStorageFailure" : "refresh"));
+	}
+	const feed = useProjects(selected, busy, refreshActive,
+		storageFailed => void run({ op: "hosts" }, storageFailed ? "revocationStorageFailure" : "refresh"));
 
 	async function run(command: Command, refresh?: "refresh" | "revocationStorageFailure") {
 		if (guard.current && (command.op === "select" || command.op === "pair" || command.op === "forget" || command.op === "save")) {
@@ -164,6 +167,8 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 			const result = await request(port, command, controller.signal);
 			if (controller.signal.aborted) return;
 			const next = result.snapshot;
+			// Dismissing the native code dialog never submits a pairing or changes the active host.
+			if (command.op === "pair" && result.error === "CANCELLED" && !next) return;
 			feed.bind(result.generation, next?.hosts.find(h => h.handle === next.active));
 			if (next) {
 				if (next.active !== active || command.op === "select" && !result.error) {
@@ -221,10 +226,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	}, [initial, scopes]);
 
 	useEffect(() => {
-		if (needsRefresh.current && document.visibilityState === "visible") {
-			needsRefresh.current = false;
-			if (active && selected?.status !== "REVOKED") void run({ op: "reconnect", handle: active }, "refresh");
-		}
+		if (needsRefresh.current && document.visibilityState === "visible") refreshActive();
 	}, [active, selected?.status, showing]);
 
 	// Cover only initial discovery. Once the picker is needed for recovery,

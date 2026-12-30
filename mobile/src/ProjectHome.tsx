@@ -84,6 +84,7 @@ function Offline({ synced, warning, reconnect, checking }: Pick<Props, "warning"
 export function ProjectHome({ host, data, client, manage, reconnect, warning, cold, started, checking, offline }: Props) {
 	// Undefined is the chooser. The daemon uses the empty project for standalone sessions.
 	const [destination, save] = useView<{ id: string; from?: string; inboxSource?: InboxSource } | undefined>({ project: "" }, "destination", undefined);
+	const [lastProject, rememberProject] = useView({ project: "" }, "last-project", "");
 	const [, generalHistory] = useView<Route[]>({ project: "" }, "history", []);
 	const [, generalSearch] = useView({ project: "", form: "Tasks" }, "searching", false);
 	const [switching, show] = useView({ project: "" }, "switch-project", false);
@@ -134,7 +135,11 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 	});
 	// Only the paired workspace and the host's ordered catalog decide a cold
 	// launch. Attention can arrive before or after the first page of tasks.
-	const previous = id === "" ? destination?.from : id;
+	// Back to the chooser clears the route, but keeps this pairing's last project.
+	useLayoutEffect(() => {
+		if (current) rememberProject(current.id);
+	}, [current?.id]);
+	const previous = id === "" ? destination?.from : id ?? lastProject;
 	const initial = active.find(p => p.id === previous)?.id ?? active[0]?.id ?? "";
 	const [, history] = useView<Route[]>({ project: initial }, "history", []);
 	const clear = useClearView();

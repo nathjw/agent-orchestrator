@@ -135,6 +135,28 @@ it.each([
 	home.client.close();
 });
 
+it.each([false, true])("remembers the last project after Back to the chooser unless removed (%s)", async removed => {
+	const home = fixture("Home", []);
+	const app = render(home.view());
+	await screen.findByText(/No tasks/);
+	menu("Projects & hosts");
+	fireEvent.click(button("other"));
+	expect(button("Choose view · Tasks")).toBeVisible();
+	act(() => { expect(window.aoBack?.()).toBe(true); });
+	expect(screen.getByText("Projects & hosts")).toBeVisible();
+	app.unmount();
+	home.client.close();
+
+	const restarted = fixture("Home", [gate], home.saved());
+	if (removed) restarted.data.projects.pop();
+	render(restarted.view());
+	await screen.findByText(/No tasks/);
+	expect(button("Choose view · Tasks")).toBeVisible();
+	header("Menu");
+	expect(button(/^Switch project or host/)).toHaveTextContent(removed ? "same" : "other");
+	restarted.client.close();
+});
+
 it("falls back to General Chat with no active projects and an unavailable Inbox", async () => {
 	const home = fixture("Home", [gate]);
 	home.data.projects = [];
