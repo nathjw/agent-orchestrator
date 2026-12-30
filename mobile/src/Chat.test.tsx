@@ -4375,3 +4375,123 @@ it("refreshes a conflicted thumbnail without opening an original", async () => {
 	await waitFor(() => expect(calls[1]?.args).toMatchObject({ sequence: 1, token, thumbnail: true }));
 	expect(calls).toHaveLength(2);
 });
+
+const brief = { ...promptImage, name: "Brief.md", mimeType: "text/markdown", token: undefined };
+const notes = { ...brief, name: "Notes.txt", mimeType: "text/plain" };
+const secondImage = { ...promptImage, token: "c".repeat(64), identity: "attachment-" + "d".repeat(64) + ".png" };
+const references = [brief, notes].map(({ name }) => ({ type: "file_reference", name, fileReference: { path: name, comment: "Keep " + name } }));
+
+it.each([
+	{ kind: "alternating", files: [brief, promptImage, notes, secondImage], order: "BINI", groups: [1, 1] },
+	{ kind: "adjacent", files: [brief, promptImage, secondImage, notes], order: "BIIN", groups: [2] },
+	{ kind: "no token", files: [brief, promptImage, { ...promptImage, token: undefined }, secondImage], order: "BIXI", groups: [1, 1] },
+	{ kind: "inline", files: [{ ...promptImage, ordinal: 2 }, { ...secondImage, ordinal: 4 }], content: references, order: "BINI", groups: [1, 1] },
+	{ kind: "old split payload", files: [promptImage, secondImage], content: references, order: "IIBN", groups: [2] },
+	{ kind: "old content only", files: [], content: [references[0], { type: "image", name: promptImage.name }, references[1]], order: "BXN", groups: [] },
+])("keeps $kind in reading order with independent preview identities", async ({ files, content, order, groups }) => {
+	const { state, view, connect, calls } = fixture();
+	state.chat.messages = [{ ...message(1, "Check both", "desk"), promptFiles: files,
+		content: [{ type: "excerpt", text: "Quoted first" }, ...content ?? [], { type: "excerpt", text: "Quoted last" }] }];
+	render(view(connect()));
+	await screen.findByText("Quoted last");
+	expect(Array.from(document.querySelectorAll("blockquote"), node => node.textContent)).toEqual(["Quoted first", "Quoted last"]);
+	const set = document.querySelector(".prompt-set")!;
+	if (!files.length) fireEvent.click(set.previousElementSibling!);
+	expect(Array.from(set.querySelectorAll(".prompt-gallery"), node => node.childElementCount)).toEqual(groups);
+	const items = set.querySelectorAll<HTMLElement>(".prompt-file summary, .prompt-tile, :scope > small");
+	expect(items).toHaveLength(order.length);
+	for (const [i, code] of [...order].entries()) {
+		const name = code === "B" ? brief.name : code === "N" ? notes.name : promptImage.name;
+		const position = i + 1 + " of " + order.length;
+		expect(items[i]).toHaveTextContent("#" + (i + 1));
+		expect(items[i]).toHaveTextContent(name);
+		if (code === "I") expect(items[i]).toHaveAccessibleName("Open " + name + " · " + position);
+		else expect(items[i]).toHaveTextContent(position);
+		if (content && "BN".includes(code)) expect(items[i]).toHaveTextContent("Keep " + name);
+	}
+	expect(calls).toHaveLength(0);
+	if (groups.length) {
+		fireEvent.click(items[order.lastIndexOf("I")]);
+		await waitFor(() => expect(calls[0]?.args).toMatchObject({ token: secondImage.token, identity: secondImage.identity, sequence: 1, thumbnail: false }));
+	}
+});
+
+it("keeps a failed thumbnail and retries the tapped original after out-of-order completion", async () => {
+	const { state, view, connect, calls } = fixture();
+	state.chat.messages = [{ ...message(1, "Compare", "sent"), promptFiles: [brief, promptImage, secondImage, notes] }];
+	vi.stubGlobal("IntersectionObserver", class {
+		constructor(private notify: (entries: { isIntersecting: boolean }[]) => void) {}
+		observe(node: Element) { if (node.matches(".prompt-tile")) this.notify([{ isIntersecting: true }]); }
+		disconnect() {}
+	});
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	render(view(connect()));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls[1].args).toMatchObject({ token: secondImage.token, thumbnail: true });
+	const src = "https://appassets.androidplatform.net/preview/" + "a".repeat(36);
+	await act(async () => calls[1].respond(200, { kind: "image", src }));
+	await act(async () => calls[0].respond(500, {}));
+	expect(button(/3 of 4/).querySelector("img")).toHaveAttribute("src", src);
+	fireEvent.click(button(/2 of 4 · Thumbnail unavailable/));
+	await waitFor(() => expect(calls[2]?.args).toMatchObject({ token: promptImage.token, thumbnail: false }));
+	await act(async () => calls[2].respond(500, {}));
+	fireEvent.click(await screen.findByRole("button", { name: "Retry preview" }));
+	await waitFor(() => expect(calls[3]?.args).toEqual(calls[2].args));
+});
+
+it.each([
+	{ desktopDetails: false, content: references, count: 3 },
+	{ desktopDetails: true, content: [{ type: "file_reference", name: "Brief.md" }], count: 2 },
+])("keeps the first queued file and image token with compacted details $desktopDetails", async ({ desktopDetails, content, count }) => {
+	const { state, view, connect, calls } = fixture();
+	addQueue(state.chat);
+	Object.assign(state.chat.messages[1], { text: "", desktopDetails, content, promptFiles: [{ ...promptImage, ordinal: 2 }] });
+	render(view(connect()));
+	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued.*Brief.md/ }));
+	const first = document.querySelector(".queued-entry .prompt-set > :first-child")!;
+	expect(first).toHaveTextContent("1 of " + count);
+	expect(first).toHaveTextContent("#1 Brief.md");
+	expect(first.querySelector("button")).toBeNull();
+	if (desktopDetails) expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
+	fireEvent.click(button("Open Shared name.png · 2 of " + count));
+	await waitFor(() => expect(calls[0]?.args).toMatchObject({ token: promptImage.token, sequence: 2, thumbnail: false }));
+});
+
+it("reconciles an ordered phone selection and keeps its tokens through history prepend", async () => {
+	const { state, view, connect, calls } = fixture();
+	const files = [brief, promptImage, notes, secondImage];
+	const batch = files.map(({ name, mimeType, bytes }, i) => ({ id: String(i), name, mimeType, bytes }));
+	const port: NativePort = { onmessage: null, postMessage(raw) {
+		const msg = JSON.parse(raw);
+		const result = msg.op === "pick" ? batch : batch[Number(msg.file)];
+		queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...msg, result }) })));
+	} };
+	window.aoDocuments = port;
+	onTestFinished(() => { delete window.aoDocuments; });
+	const client = connect();
+	state.chat = { ...snapshot(), messages: [message(2, "Current reply")], oldestSequence: 2, latestSequence: 2, hasMoreBefore: true };
+	render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: "Attach files" }));
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls[0]?.op).toBe("stageSessionAttachments"));
+	expect(Array.from(document.querySelectorAll(".prompt-set bdi"), n => n.textContent)).toEqual(files.map(f => f.name));
+	expect(document.querySelector(".prompt-tile")).toBeNull();
+	const paths = files.map((_, i) => ".ao/attachments/attachment-" + i + ".png");
+	await act(async () => calls[0].respond(201, { sessionId: row.id, paths, bound: true }));
+	await waitFor(() => expect(calls[1]?.op).toBe("sendSessionConversationMessage"));
+	expect(calls[1].args.text).toBe(withAttachmentReferences("", paths));
+	state.chat.messages.push({ ...message(3, "", calls[1].args.clientMessageId), promptFiles: files, hasStoredText: true });
+	state.chat.latestSequence = 3;
+	await act(async () => calls[1].respond(202, { state: "accepted", turnId: "sent" }));
+	act(() => client.invalidate());
+	const target = await screen.findByRole("button", { name: /Open Shared name.png · 4 of 4/ });
+	expect(document.querySelectorAll(".prompt-set")).toHaveLength(1);
+	state.page = { ...snapshot(), messages: [{ ...message(1, "Older", "earlier"), promptFiles: [promptImage] }] };
+	fireEvent.click(button("Earlier messages"));
+	await screen.findByText("Older");
+	expect(button(/Open Shared name.png · 4 of 4/)).toBe(target);
+	fireEvent.click(target);
+	await waitFor(() => expect(calls[2]?.args).toMatchObject({ sequence: 3, token: secondImage.token, thumbnail: false }));
+	client.close();
+});

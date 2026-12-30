@@ -232,15 +232,20 @@
 .prompt-files summary svg { color: inherit; }
 .prompt-files summary svg:last-child { margin-inline-start: auto; color: var(--muted-foreground); }
 .prompt-files[open] > summary svg:last-child, .prompt-file[open] > summary svg:last-child { transform: rotate(90deg); }
+.prompt-ordinal { flex: none; font-size: .8125rem; color: var(--muted-foreground); }
 .prompt-set { max-height: min(36dvh, 17rem); overflow: auto; overflow-wrap: anywhere; }
 .prompt-set small { display: block; padding-block: .375rem; }
 .prompt-gallery { display: grid; max-width: 24.75rem; gap: .375rem; }
 .prompt-gallery + .prompt-file { margin-top: .75rem; }
 .prompt-gallery .prompt-tile {
 	position: relative; min-width: 0; width: 100%; max-width: 8rem; aspect-ratio: 1.05;
-	min-height: 48px; border-radius: .625rem; overflow: hidden; background: var(--card);
+	min-height: 48px; border-radius: .625rem; overflow: hidden; background: var(--card); color: var(--foreground);
 	border: 1px solid var(--border); padding: 0; outline-offset: -3px;
 }
+/* WebView 124 can clip the first thumbnail and its number after a resize.
+   Composite the gallery together and leave room for rows at large text sizes. */
+.prompt-set.mixed .prompt-gallery { transform: translateZ(0); max-width: min(24.75rem, 396px); }
+.prompt-set.mixed .prompt-tile { max-width: min(8rem, 128px); }
 .prompt-tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .prompt-tile bdi {
 	position: absolute; inset: auto 0 0; padding: 1.25rem .375rem .375rem; font-weight: 500; font-size: .75rem; line-height: 1.25;

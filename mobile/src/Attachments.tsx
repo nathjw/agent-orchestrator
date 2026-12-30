@@ -174,7 +174,7 @@ export function AttachmentList({ files, address, preview, saved, change, disable
 	</section>;
 }
 
-export interface Echo { id: string; activityId?: string; turnId?: string; text: string; queued?: boolean; files?: string[]; quote?: Excerpt; status: string }
+export interface Echo { id: string; activityId?: string; turnId?: string; text: string; queued?: boolean; files?: { type: string; name: string; mimeType: string }[]; quote?: Excerpt; status: string }
 interface ChatControls {
 	reviewer?: Reviewer;
 	snapshot: Conversation;
@@ -442,7 +442,8 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 				return;
 			}
 			const requestId = retry ? attempt.id : crypto.randomUUID();
-			const echo = { id: requestId, text: prompt || "Attached files", quote, files: files.map(f => f.name), queued: !!busy };
+			const echo = { id: requestId, text: prompt || "Attached files", quote, queued: !!busy,
+				files: files.map(({ name, mimeType }) => ({ type: "file", name, mimeType })) };
 			const remember = async () => {
 				const staged = currentFiles().filter(local).flatMap(({ name, staged, mimeType }) =>
 					staged ? [{ name, path: staged, mimeType }] : []);

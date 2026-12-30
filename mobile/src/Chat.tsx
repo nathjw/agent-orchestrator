@@ -483,6 +483,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 				</>}
 				{unconfirmed.map(echo => !echo.queued && <article key={echo.id} className="human" data-anchor={echo.id}>
 					<small role="status">You · {echo.status}</small>{echo.quote && <blockquote>{echo.quote.text}</blockquote>}<PlainPrompt text={echo.text} />
+					<PromptFiles pending content={echo.files} />
 				</article>)}
 			</ReadingPane>
 		</div></FeedbackSource.Provider>

@@ -34,6 +34,7 @@ type PromptFileResponse struct {
 	ProjectID domain.ProjectID `json:"projectId"`
 	CreatedAt time.Time        `json:"createdAt"`
 	Opening   bool             `json:"opening,omitempty"`
+	Ordinal   int              `json:"ordinal,omitempty" minimum:"1" description:"One-based attachment position of an extracted inline image, including staged files and excluding excerpts."`
 }
 
 func promptFooter(files []attachmentstore.PromptFile, opening bool) string {
@@ -156,12 +157,21 @@ func (c *ConversationsController) promptFiles(ctx context.Context, s chatsvc.Sna
 			var blocks []ports.ChatContent
 			if json.Unmarshal([]byte(msg.DeliveryContentJSON), &blocks) == nil {
 				var keep []ConversationContentSummaryResponse
+				// Count visible attachments only. Text and internal replay blocks
+				// have no summary, and quotes are displayed outside the disclosure.
+				ordinal := len(out)
 				for i, b := range blocks {
 					if src, ok := inlineImage(b, i); ok {
 						add(src, i)
+						ordinal++
+						out[len(out)-1].Ordinal = ordinal
 						continue
 					}
-					keep = append(keep, contentSummaries([]ports.ChatContent{b})...)
+					summaries := contentSummaries([]ports.ChatContent{b})
+					keep = append(keep, summaries...)
+					if b.Type != "excerpt" {
+						ordinal += len(summaries)
+					}
 				}
 				*content = keep
 			}

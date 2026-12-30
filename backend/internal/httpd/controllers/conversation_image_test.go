@@ -171,6 +171,99 @@ func TestMobilePromptImages(t *testing.T) {
 	require.Len(t, native.Content, 2)
 	require.Equal(t, "keep", native.Content[1].FileReference.Comment)
 	require.Equal(t, png+"C", request(image(native.PromptFiles[0].Token), "", 200))
+	for _, tc := range []struct {
+		name, layout string
+		ordinals     []int
+		staged       bool
+	}{
+		{"alternating", "DIDI", []int{2, 4}, false},
+		{"adjacent", "DIID", []int{2, 3}, false},
+		{"broken between images", "DIBI", []int{2, 4}, false},
+		{"staged then inline", "DI", []int{3}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			blocks := []map[string]string{{"type": "text", "text": "Context"}, {"type": "excerpt", "text": "Quote"}}
+			var bodies []string
+			for i, part := range tc.layout {
+				block := map[string]string{"type": "file", "name": "Notes.txt"}
+				if part != 'D' {
+					data := "broken"
+					if part == 'I' {
+						data = fmt.Sprintf("%s%d", png, i)
+						bodies = append(bodies, data)
+					}
+					block = map[string]string{"type": "image", "name": "Map.png", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString([]byte(data))}
+				}
+				blocks = append(blocks, block)
+			}
+			raw, err := json.Marshal(blocks)
+			require.NoError(t, err)
+			m := msg
+			if !tc.staged {
+				m.Text = ""
+			}
+			m.DeliveryContentJSON = string(raw)
+			chat.snapshot.Messages[0] = m
+			old := read("").Messages[0]
+			require.Empty(t, old.PromptFiles)
+			require.Len(t, old.Content, len(tc.layout)+1)
+			row := page().Messages[0]
+			require.Len(t, row.Content, len(old.Content)-len(bodies))
+			require.Equal(t, "Quote", row.Content[0].Text)
+			files := row.PromptFiles
+			if tc.staged {
+				require.NotEmpty(t, files)
+				require.Zero(t, files[0].Ordinal)
+				files = files[1:]
+			}
+			require.Len(t, files, len(tc.ordinals))
+			for i, file := range files {
+				require.Equal(t, tc.ordinals[i], file.Ordinal)
+				require.Equal(t, "Map.png", file.Name)
+				require.Equal(t, bodies[i], request(image(file.Token), "", 200))
+			}
+		})
+	}
+	t.Run("oversized reference before inline image", func(t *testing.T) {
+		selection := strings.Repeat("x", 20<<10)
+		content := fmt.Sprintf(`[{"type":"excerpt","text":"Quote"},{"type":"file_reference","fileReference":{"path":"Brief.md","markdown":{"text":%q,"rawText":%q}}},{"type":"image","name":"Map.png","mimeType":"image/png","data":%q}]`,
+			selection, selection, base64.StdEncoding.EncodeToString([]byte(png+"D")))
+		edited := inline
+		edited.Revision, edited.TurnID, edited.DeliveryContentJSON = 1, "queued", content
+		chat.snapshot.Messages[0] = edited
+		detail := fmt.Sprintf(`{"event":"steer","origin":"human","sourceTurnId":"queued","content":%s}`, content)
+		chat.snapshot.Activities = []domain.ConversationActivity{{Kind: domain.ActivityKindSystem, ID: "accepted", Sequence: 2, Detail: json.RawMessage(detail)}}
+		t.Cleanup(func() { chat.snapshot.Activities = nil })
+
+		p := page()
+		row, steer := p.Messages[0], p.Activities[0]
+		require.True(t, row.DesktopDetails)
+		require.False(t, row.EditAvailable)
+		require.Empty(t, row.Text)
+		require.Len(t, row.PromptFiles, 1)
+		require.Equal(t, 2, row.PromptFiles[0].Ordinal)
+		want := []controllers.ConversationContentSummaryResponse{{Type: "file_reference", Name: "Brief.md"}}
+		require.Equal(t, want, row.Content)
+		require.True(t, steer.DesktopDetails)
+		require.Equal(t, want, steer.Content)
+		require.Len(t, steer.PromptFiles, 1)
+		require.Equal(t, 2, steer.PromptFiles[0].Ordinal)
+		require.Equal(t, png+"D", request(image(row.PromptFiles[0].Token), "", 200))
+		require.Equal(t, png+"D", request(second(image(steer.PromptFiles[0].Token)), "", 200))
+
+		// A large trailing resource must still count, but never duplicate its
+		// contents or leave an image by itself if the labels exceed the budget.
+		resource := fmt.Sprintf(`,{"type":"resource","name":%q,"uri":"file:///notes"}`, selection)
+		chat.snapshot.Messages[0].DeliveryContentJSON = strings.TrimSuffix(content, "]") + resource + "]"
+		row = page().Messages[0]
+		require.Equal(t, append(want, controllers.ConversationContentSummaryResponse{Type: "file", Name: "Attachment"}), row.Content)
+		require.Equal(t, 2, row.PromptFiles[0].Ordinal)
+		chat.snapshot.Messages[0].DeliveryContentJSON = strings.TrimSuffix(content, "]") + strings.Repeat(`,{"type":"resource","name":"notes","uri":"file:///notes"}`, 1200) + "]"
+		row = page().Messages[0]
+		require.True(t, row.DesktopDetails)
+		require.Empty(t, row.Content)
+		require.Empty(t, row.PromptFiles)
+	})
 	chat.snapshot.Messages[0] = msg
 	owner.ID = "other"
 	chat.snapshot.SessionID, chat.snapshot.Conversation.SessionID = owner.ID, owner.ID

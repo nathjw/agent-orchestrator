@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useEvidence } from "./Evidence";
 import { PlainPrompt } from "./Markdown";
 import { ReadBody } from "./ReplyReader";
-import { promptParts, PromptFiles, type Gallery, type Uploads } from "./PromptFiles";
+import { promptAttachments, promptParts, PromptFiles, type Gallery, type Uploads } from "./PromptFiles";
 import type { Echo } from "./Attachments";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Promotion, type Session } from "./client";
 import { acceptsMessages, activeTurn, chatWrite, checkDestination, matchesPrompt, waitingTurns, type Message, type ThreadSnapshot, type Turn } from "./conversation";
@@ -189,7 +189,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 	}
 	if (!count || !pending.length && entries.every(e => e.message && !owned(e.message))) return null;
 	const parts = first && promptParts(first.text, first.content, first.clientMessageId, first.promptFiles?.length ? [] : uploads);
-	const preview = (first ? parts?.body || first.promptFiles?.[0]?.name || parts?.content?.[0]?.name || "Attachment" :
+	const preview = (first ? parts?.body || promptAttachments(parts?.content, first.promptFiles)[0]?.file.name || "Attachment" :
 		entries.length ? "Waiting for message details…" : pending[0]?.text)?.slice(0, 200);
 	const label = count === 1 ? "Queued" : count + " queued";
 	const sending = pending.some(e => e.status === "Sending…");
@@ -218,7 +218,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 				</section>)}
 			{!valid && pending.map(echo => <section key={echo.id} className="queued-entry"><strong>{echo.status}</strong>
 				{echo.quote && <blockquote>{echo.quote.text}</blockquote>}<PlainPrompt text={echo.text} />
-				{echo.files?.map((name, i) => <small key={i}>{name}</small>)}</section>)}
+				<PromptFiles pending content={echo.files} /></section>)}
 			{valid && <><button disabled={blocked} onClick={() => promote(review.body)}>Steer {through} messages</button>
 				<button className="secondary" onClick={() => select(undefined)}>Back</button></>}
 			{evidence.viewer}
