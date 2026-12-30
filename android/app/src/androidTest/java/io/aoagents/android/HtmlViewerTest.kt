@@ -26,6 +26,11 @@ class HtmlViewerTest {
     private val device = UiDevice.getInstance(test)
     private fun text(value: String) = checkNotNull(device.wait(Until.findObject(By.textContains(value)), 10000))
 
+    private fun icon(label: String) = checkNotNull(device.wait(Until.findObject(By.desc(label)), 10000)).also {
+        val minimum = (48 * test.targetContext.resources.displayMetrics.density).toInt()
+        check(it.visibleBounds.width() >= minimum && it.visibleBounds.height() >= minimum && it.isFocusable)
+    }
+
     private fun visibleBrowser(view: View): WebView? {
         if (!view.isShown) return null
         if (view is WebView) return view
@@ -189,6 +194,54 @@ class HtmlViewerTest {
         checkNotNull(device.wait(Until.findObject(draft.text("Draft")), 10000))
     }
 
+    @Test fun reportDownloads() {
+        val activity = survey()
+        text("Saved survey").click()
+        text("Isolated chart ready")
+        text("Change chart").click()
+        text("Crossings 400000 count 1")
+        val original = checkNotNull(visibleBrowser(activity.window.decorView))
+        test.runOnMainSync { original.scrollTo(0, 180) }
+        fun unchanged() {
+            text("Crossings 400000 count 1")
+            test.runOnMainSync {
+                check(original === visibleBrowser(activity.window.decorView))
+                check(original.scrollY == 180)
+            }
+        }
+        fun picker(title: String) = checkNotNull(device.wait(
+            Until.findObject(By.clazz("android.widget.EditText").text(title)), 15000))
+        fun save() {
+            checkNotNull(device.wait(Until.findObject(By.text(java.util.regex.Pattern.compile("(?i)save"))), 10000)).click()
+        }
+        val current = "Download Crossings.html · v2"
+        icon(current).click()
+        picker("Crossings.html")
+        device.pressBack()
+        unchanged()
+        icon(current).click()
+        picker("Crossings.html")
+        save()
+        unchanged()
+        // The host publishes v3 during the transfer of v2.
+        check(device.wait(Condition<UiDevice, Boolean> {
+            device.executeShellCommand("stat -c %s /sdcard/Download/Crossings.html").trim() == "16777217"
+        }, 30000))
+        checkNotNull(device.findObject(By.descContains("Version history"))).click()
+        text("Version 3 · Current")
+        text("Version 2 · Saved")
+        text("Download Crossings.html · v1").click()
+        picker("Crossings (v1).html").text = "Earlier.html"
+        save()
+        text("Saved Earlier.html")
+        text("Version 2 · Saved")
+        device.pressBack()
+        unchanged()
+        icon("Version history · Saved · v2")
+        device.pressKeyCode(android.view.KeyEvent.KEYCODE_ESCAPE)
+        text("Saved survey")
+    }
+
     @Test fun interactiveReport() {
         val context = test.targetContext
         val activity = survey()
@@ -200,8 +253,8 @@ class HtmlViewerTest {
         device.pressDPadLeft()
         text("Saved survey").click()
         text("North bridge open")
-        text("Current · v2").click()
-        text("Saved · v1").click()
+        icon("Version history · Current · v2").click()
+        text("Version 1 · Saved").click()
         text("Bridge checks underway")
         text("Isolated chart ready")
         text("Change chart").click()
@@ -245,7 +298,7 @@ class HtmlViewerTest {
             }
         }
         open()
-        val back = text("Back")
+        val back = icon("Back")
         val density = context.resources.displayMetrics.density
         check(back.visibleBounds.height() >= 48 * density && back.visibleBounds.width() >= 48 * density)
         text("Change chart").click()
@@ -271,7 +324,7 @@ class HtmlViewerTest {
                 device.displayWidth / 2, device.displayHeight / 4, 12)
         }
         text("Last crossing")
-        text("Back").click()
+        icon("Back").click()
         text("Preview HTML")
         test.runOnMainSync { check(browser().isFocusableInTouchMode && browser().hasFocus()) }
         // Tap into the real trusted editor and send hardware keys through
@@ -292,7 +345,16 @@ class HtmlViewerTest {
         text("Choose view · Survey creek crossings").click()
         checkNotNull(device.wait(Until.findObject(By.text("Results")), 10000)).click()
         open()
-        device.pressBack()
+        val backIcon = icon("Back")
+        device.pressKeyCode(android.view.KeyEvent.KEYCODE_TAB)
+        test.runOnMainSync {
+            val header = (browser().parent as ViewGroup).getChildAt(0) as ViewGroup
+            check(header.getChildAt(0).requestFocus())
+        }
+        check(backIcon.isFocusable)
+        check(device.wait(Until.hasObject(By.desc("Back").focused(true)), 5000))
+        device.pressEnter()
+        text("Preview HTML")
         open()
         test.runOnMainSync { check(WebViewCompat.getWebViewRenderProcess(browser())?.terminate() == true) }
         text("The viewer stopped")
@@ -356,6 +418,53 @@ class HtmlViewerTest {
         }
     }
 
+    @Test fun reportAppearance() = with(Display()) {
+        try {
+            for (mode in listOf("dark", "light", "large")) {
+                val scale = if (mode == "large") 1.3f else 1f
+                device.executeShellCommand("settings put system font_scale $scale")
+                check(device.wait(Condition<UiDevice, Boolean> {
+                    activity.resources.configuration.fontScale == scale
+                }, 10000))
+                val theme = if (mode == "light") "light" else "dark"
+                test.runOnMainSync {
+                    shell.evaluateJavascript("""
+                        document.documentElement.dataset.theme = '$theme';
+                        document.documentElement.dataset.density = 'compact';
+                    """.trimIndent(), null)
+                }
+                resize(351, 758)
+                text("Saved survey").click()
+                text("Isolated chart ready")
+                capture("$mode-view-cover")
+                icon("Back")
+                icon("Download Crossings.html · v2")
+                icon("Version history · Current · v2")
+                test.runOnMainSync {
+                    val header = (visibleBrowser(activity.window.decorView)!!.parent as ViewGroup).getChildAt(0) as ViewGroup
+                    check(header.height == 104 && header.getChildAt(1).width >= 240)
+                    check((header.getChildAt(2) as android.widget.Button).text == "v2")
+                    check(header.getChildAt(0) is android.widget.ImageButton)
+                }
+                capture("$mode-view-wide")
+                checkNotNull(device.findObject(By.descContains("Version history"))).click()
+                text("Version 1 · Saved")
+                capture("$mode-menu-wide")
+                capture("$mode-menu-cover")
+                text("Version 2 · Current")
+                text("Download Crossings.html · v1")
+                device.pressBack()
+                text("Isolated chart ready")
+                device.pressBack()
+                text("Saved survey")
+            }
+        } finally {
+            device.executeShellCommand("settings put system font_scale 1")
+            device.executeShellCommand("wm size reset")
+            device.executeShellCommand("wm density reset")
+        }
+    }
+
     @Test fun largeReports() = with(Display()) {
         val baseline = InstrumentationRegistry.getArguments().getString("baseline") == "true"
         fun compare(theme: String) {
@@ -373,10 +482,10 @@ class HtmlViewerTest {
                 for ((index, size) in listOf(52428799, 16777217, 16777215, 4194305, 4194303).withIndex()) {
                     val version = 5 - index
                     checkNotNull(device.findObject(By.descContains("Version history"))).click()
-                    text("Saved · v$version").click()
+                    text("Version $version · Saved").click()
                     val end = "End of survey v$version / $size bytes"
                     text(end)
-                    text("Saved · v$version")
+                    icon("Version history · Saved · v$version")
                     if (version == 5) {
                         resize(351, 758)
                         text(end)

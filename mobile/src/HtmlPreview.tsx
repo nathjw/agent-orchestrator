@@ -1,7 +1,9 @@
-import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { HostError, type PairedClient } from "./client";
-import type { Artifact, versions } from "./Evidence";
+import { Check, History as HistoryIcon } from "lucide-react";
+import { Download, DownloadDialog } from "./Download";
+import { sizeLabel, type Artifact, type versions } from "./Evidence";
 import { PortalSheets, Sheet } from "./Surface";
 import { useWindow } from "./window";
 
@@ -28,17 +30,24 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 	api?: PairedClient; file: Artifact; record?: History; error?: HostError; refresh: () => void;
 	select: (next?: Artifact) => void;
 }) {
+	const target = useContext(DownloadDialog);
+	const dialog = useCallback((el: HTMLElement | null) => target?.(el?.closest("dialog") ?? null), [target]);
 	const { reportBeside } = useWindow();
 	// The native page still owns this reader when the shell sheet disappears
 	// in split view. Retain the companion portal across that entire lifetime.
 	const present = useContext(PortalSheets)?.present;
 	useLayoutEffect(() => present?.(), [present]);
 	const [received, progress] = useState(0);
+	const [attempt, retry] = useState(0);
 	const [picker, show] = useState(false);
 	const [problem, report] = useState<string>();
 	// Resolving a live link checkpoints its identity before native verification.
-	// Keep that constraint through retries and restores until a version is chosen.
+	// Keep that constraint through retries and restores until native verifies the pin or the user chooses a row.
 	const requireLatest = file.version === undefined || file.requireLatest === true;
+	const listTop = useRef(0);
+	const restoreList = useCallback((list: HTMLDivElement | null) => {
+		if (list) list.scrollTop = listTop.current;
+	}, []);
 	const rows = record?.versions ?? [];
 	const latest = rows[0];
 	const row = file.version === undefined ? latest : rows.find(v => v.version === file.version);
@@ -46,7 +55,8 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 	const selected = row && (!file.fingerprint || row.fileFingerprint === file.fingerprint) &&
 		(file.size === undefined || file.size === row.size) && (!requireLatest || live(row)) ? row : undefined;
 	const name = record?.path ?? file.path;
-	const valid = record?.registered === true && record.artifactId && isHtmlArtifact({ path: name });
+	const artifactId = record?.artifactId;
+	const valid = record?.registered === true && artifactId && isHtmlArtifact({ path: name });
 	const delivered = file.deliveredVersion ?? (file.pinned ? file.version : undefined);
 	function choose(v: Version, fromLive = false) {
 		if (!record) return;
@@ -54,6 +64,9 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 			version: v.version, size: v.size, fingerprint: v.fileFingerprint, html: true, deliveredVersion: delivered,
 			requireLatest: fromLive });
 	}
+	// Only this mounted reader can request its parked WebView. The ID is
+	// ephemeral. The exact verified pin survives Activity replacement.
+	const reader = useRef<string | undefined>(undefined);
 	const close = useRef(() => select());
 	close.current = () => select();
 	const resolved = !!(record && selected && valid && file.instance && file.artifactId && file.version && file.fingerprint);
@@ -72,39 +85,63 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 		report(undefined);
 		void api.read("openHtmlArtifact", { projectId: file.project, sessionId: file.sessionId, createdAt: record.session.createdAt,
 			artifactId: record.artifactId, path: name, version, fingerprint, size, light: document.documentElement.dataset.theme === "light",
-			...(!requireLatest && { saved: true }) }, signal, progress).then(({ body }) => {
+			...(!requireLatest && { saved: true, reader: reader.current }) }, signal, progress, id => {
+			if (signal.aborted || api.signal.aborted) return;
+			reader.current = id;
+			if (requireLatest) choose(selected);
+		}).then(({ body }) => {
 			if (signal.aborted || api.signal.aborted) return;
 			if ("closed" in body && body.closed) close.current();
-			else if ("versions" in body && body.versions) { show(true); refresh(); }
+			else if ("versions" in body && body.versions) { listTop.current = 0; show(true); refresh(); }
 			else throw new Error();
 		}).catch(cause => {
 			if (!signal.aborted && !api.signal.aborted) report(failure(cause));
 		});
+		// Checkpointing the displayed pin clears requireLatest without reopening it.
 		return () => controller.abort();
-	}, [api, key, resolved, error, picker, requireLatest]);
+	}, [api, key, resolved, error, picker, attempt]);
 	const unavailable = error ? failure(error) : !record ? undefined : !valid ?
 		"Registered HTML report unavailable. Check the file on the host." : !selected ?
 			(file.version ? "Version " + file.version : "This revision") + " is unavailable. No other version was substituted." : problem;
 	if (reportBeside && resolved && !picker && !unavailable && api) return null;
-	return <Sheet small title={name} subtitle={file.version ? (file.version === delivered ? "Delivered report" : "Report") + " · v" + file.version : undefined}
-		close={() => picker ? show(false) : select()}>
+	return <Sheet small title={name} close={() => picker ? show(false) : select()}>
+		<span hidden ref={dialog} />
 		{!api ? <p role="status">Offline · Reconnect to the original host to check this report.</p> : <>
-			{unavailable && <><p role="alert">{unavailable}</p><button onClick={() => {
-				report(undefined); refresh();
-			}}>Retry preview</button></>}
-			{!picker && !unavailable && <>
+			{unavailable && <div className="report-problem"><p role="alert">{unavailable}</p>
+				<button className="ghost" onClick={() => {
+					report(undefined); show(false); refresh();
+				}}>Retry preview</button></div>}
+			{!unavailable && (!picker || !record) && <>
 				<p role="status">Verifying report…{received > 0 && selected && received < selected.size &&
 					<span aria-live="off"> {Math.floor(100 * received / selected.size)}%</span>}</p>
 				<button className="secondary" onClick={() => select()}>Cancel</button>
 			</>}
-			{(picker || unavailable) && valid && <>
-				<strong>Report versions</strong>
-				{rows.map(v => <button key={v.version} className="secondary" aria-current={selected === v}
-					onClick={() => {
-						if (!picker && !requireLatest && selected === v) refresh();
-						choose(v); report(undefined); show(false);
-					}}>{live(v) ? "Current" : "Saved"} · v{v.version}{delivered === v.version && " · Delivered"}</button>)}
-			</>}
+			{(picker || unavailable) && valid && artifactId && !error &&
+				<div role="group" aria-label="Report versions" className="report-versions"
+					ref={restoreList} onScroll={event => { listTop.current = event.currentTarget.scrollTop; }}>
+					{rows.map(v => {
+						const active = selected === v;
+						const status = delivered === v.version ? "Delivered" : live(v) ? "Current" : "Saved";
+						const label = ["Version " + v.version, status, sizeLabel(v.size), name,
+							v.createdAt, v.source, v.harness, v.restoredFrom && "Restored from v" + v.restoredFrom].filter(Boolean).join(" · ");
+						return <div key={v.version}>
+							<button className="action-row" aria-current={active} aria-label={label}
+								onClick={() => {
+									if (!picker && active) retry(n => n + 1);
+									if (!active) reader.current = undefined;
+									choose(v); report(undefined); show(false);
+								}}>
+								{active ? <Check aria-hidden /> : <HistoryIcon aria-hidden />}
+								<span>Version {v.version}<small>{status} · {sizeLabel(v.size)}</small></span>
+							</button>
+							<Download label={"Download " + name + " · v" + v.version} source={{
+								kind: "artifact", handle: file.handle, projectId: file.project, sessionId: file.sessionId,
+								createdAt: record.session.createdAt, artifactId, path: name,
+								version: v.version, size: v.size, fingerprint: v.fileFingerprint,
+							}} />
+						</div>;
+					})}
+				</div>}
 		</>}
 	</Sheet>;
 }

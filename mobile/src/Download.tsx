@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { CircleAlert, CircleCheck, CircleX, Download as DownloadIcon, X } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { NativePort } from "./bridge";
@@ -23,15 +24,18 @@ export function canDownload(source: DownloadSource) {
 }
 
 type Notice = {
-	source: DownloadSource; state: "saving" | "saved" | "error" | "interrupted" | "offline" | "stale";
+	source: DownloadSource; state: "saving" | "saved" | "error" | "interrupted" | "offline" | "stale" | "denied";
 	progress?: number; name?: string;
 };
+// A modal makes the rest of the document inert. Keep status and Retry
+// in its top layer while DocumentsUI retires the foreground connection.
+export const DownloadDialog = createContext<((dialog: HTMLDialogElement | null) => void) | undefined>(undefined);
 const Downloads = createContext<((source: DownloadSource) => void) | undefined>(undefined);
 let sequence = 0;
 
-export function Download({ source }: { source: DownloadSource }) {
+export function Download({ source, label }: { source: DownloadSource; label?: string }) {
 	const start = useContext(Downloads);
-	return <button type="button" className="ghost download" aria-label={"Download " + source.path}
+	return <button type="button" className="ghost download" aria-label={label ?? "Download " + source.path}
 		disabled={!start || !canDownload(source)} onClick={() => start?.(source)}><DownloadIcon aria-hidden /></button>;
 }
 
@@ -39,6 +43,7 @@ export function Download({ source }: { source: DownloadSource }) {
 // signal retires when DocumentsUI opens and must not own the accepted save.
 export function DownloadProvider({ client, children }: { client?: PairedClient; children: ReactNode }) {
 	const [notice, show] = useState<Notice>();
+	const [dialog, target] = useState<HTMLDialogElement | null>(null);
 	const active = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => active.current?.abort(), []);
 	useEffect(() => {
@@ -87,6 +92,7 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 					case "SAVING": return show({ source, state: "saving", progress: reply.progress });
 					case "SAVED": return finish({ source, state: "saved", name: reply.name });
 					case "CANCELLED": return finish();
+					case "DENIED": return finish({ source, state: "denied" });
 					case "STALE": return finish({ source, state: "stale" });
 					case "OFFLINE": return finish({ source, state: "offline" });
 					case "ERROR": return finish({ source, state: "error" });
@@ -102,19 +108,19 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 	}
 
 	return <Downloads.Provider value={client ? start : undefined}>
-		{children}
-		{notice && <DownloadNotice notice={notice} retry={client ? () => start(notice.source) : undefined}
+		<DownloadDialog.Provider value={target}>{children}</DownloadDialog.Provider>
+		{notice && <DownloadNotice dialog={dialog} notice={notice} retry={client ? () => start(notice.source) : undefined}
 			close={() => { active.current?.abort(); show(undefined); }} />}
 	</Downloads.Provider>;
 }
 
-function DownloadNotice({ notice, retry, close }: { notice: Notice; retry?: () => void; close: () => void }) {
+function DownloadNotice({ notice, retry, close, dialog }: { dialog: HTMLDialogElement | null; notice: Notice; retry?: () => void; close: () => void }) {
 	const { safe } = useWindow();
 	const { source, state, progress } = notice;
 	const saving = state === "saving";
 	const retryable = state === "error" || state === "offline" || state === "interrupted";
 	const name = state === "saved" ? notice.name : source.path.split("/").at(-1);
-	return <div className="download-layer" style={safe}>
+	const layer = <div className="download-layer" style={safe}>
 		<div className={"download-notice " + state}>
 			{retryable ? <button className="ghost dismiss-error" onClick={close} aria-label="Dismiss download error">
 				<CircleX aria-hidden />
@@ -127,6 +133,7 @@ function DownloadNotice({ notice, retry, close }: { notice: Notice; retry?: () =
 				{state === "error" && <small>Choose another location.</small>}
 				{state === "interrupted" && <small>Transfer interrupted. Try again.</small>}
 				{state === "offline" && <small>Check the host connection.</small>}
+				{state === "denied" && <small>Access denied. Check the pairing.</small>}
 				{state === "stale" && <small>Select the file again.</small>}
 				{saving && progress !== undefined && <progress aria-label="Save progress" value={progress} max={100} />}
 			</div>
@@ -135,4 +142,5 @@ function DownloadNotice({ notice, retry, close }: { notice: Notice; retry?: () =
 					onClick={close}><X aria-hidden /></button>}
 		</div>
 	</div>;
+	return dialog ? createPortal(layer, dialog) : layer;
 }

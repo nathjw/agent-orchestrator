@@ -37,7 +37,8 @@ internal fun validateHtml(stream: InputStream, work: Work, token: String) {
 
 // A single unlinked descriptor changes owners only after the entire pinned
 // response, UTF-8 and current registration have been checked.
-internal class HtmlDocument private constructor(val artifact: HtmlArtifact, private val file: RandomAccessFile) : Closeable {
+internal class HtmlDocument private constructor(val artifact: HtmlArtifact, val host: Host, private val file: RandomAccessFile) : Closeable {
+    val reader = java.util.UUID.randomUUID().toString()
     var current = false
         private set
     val stream = object : InputStream() {
@@ -49,7 +50,7 @@ internal class HtmlDocument private constructor(val artifact: HtmlArtifact, priv
 
     companion object {
         fun load(dir: File, url: HttpUrl, host: Host, work: Work, operation: Operation,
-            progress: (Map<String, Any>) -> Unit,
+            retained: HtmlDocument?, progress: (Map<String, Any>) -> Unit,
             ready: (HtmlDocument) -> Unit): Map<String, Any> {
             val artifact = requireNotNull(operation.html)
             val session = mapOf("sessionId" to artifact.session)
@@ -60,6 +61,22 @@ internal class HtmlDocument private constructor(val artifact: HtmlArtifact, priv
                 check(result["body"] as Map<*, *>)
                 return null
             }
+            fun authorize(page: HtmlDocument): Map<String, Any>? {
+                var latest = false
+                read("listSessionArtifactVersions", session + ("path" to artifact.path)) {
+                    latest = artifact.checkVersion(it)
+                }?.let { return it }
+                return read("getSession", session) { page.current = artifact.checkOwner(it) && latest }
+            }
+            // The retained WebView has consumed its one-use stream. Recheck
+            // access and the entire pin before making that page visible again.
+            if (retained != null && retained.host.matchesPairing(host) && artifact.saved &&
+                retained.artifact.sameVersion(artifact) && retained.artifact.light == artifact.light) {
+                authorize(retained)?.let { return it }
+                work.check()
+                ready(retained)
+                return mapOf("status" to 200)
+            }
             read("getSession", session) { artifact.checkOwner(it) }?.let { return it }
             // Free-space estimates can change while downloading. Handle both
             // creation and each actual write without reserving the whole file.
@@ -68,18 +85,14 @@ internal class HtmlDocument private constructor(val artifact: HtmlArtifact, priv
             try {
                 val result = Daemon(url, work).use { it.execute(host, operation, original = file, emit = progress) }
                 if (result["status"] != 200) return result
-                val page = HtmlDocument(artifact, file)
+                val page = HtmlDocument(artifact, host, file)
                 fileAccess {
                     file.seek(0)
                     validateHtml(page.stream, work, host.token)
                     file.seek(0)
                 }
                 // Detect replacement or a new save during a slow transfer.
-                var latest = false
-                read("listSessionArtifactVersions", session + ("path" to artifact.path)) {
-                    latest = artifact.checkVersion(it)
-                }?.let { return it }
-                read("getSession", session) { page.current = artifact.checkOwner(it) && latest }?.let { return it }
+                authorize(page)?.let { return it }
                 work.check()
                 ready(page)
                 transferred = true

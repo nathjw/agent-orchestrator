@@ -303,8 +303,11 @@ internal class Operation private constructor(
         fun download(origin: HttpUrl, args: Map<*, *>): Operation {
             require(args["kind"] == "artifact" && args.keys == setOf("kind", "projectId", "sessionId",
                 "createdAt", "artifactId", "path", "version", "size", "fingerprint"))
-            val pin = pin(args, saved = true)
-            require(':' !in pin.path)
+            return download(origin, pin(args, saved = true))
+        }
+
+        fun download(origin: HttpUrl, pin: ArtifactPin): Operation {
+            require(pin.saved && ':' !in pin.path)
             return Operation(originalUrl(origin, pin.session, pin.path, pin.version), original = pin)
         }
 
@@ -1069,8 +1072,10 @@ internal class Operation private constructor(
                     val html = name == "openHtmlArtifact"
                     if (html) {
                         val keys = setOf("projectId", "sessionId", "createdAt", "artifactId", "path", "version", "size", "fingerprint", "light")
-                        require(args.keys == keys || args.keys == keys + "saved" && args["saved"] == true ||
-                            args.keys == keys + "saved" + "verifyOnly" && args["saved"] == true && args["verifyOnly"] == true)
+                        require(args.keys == keys || args["saved"] == true && (
+                            args.keys == keys + "saved" ||
+                            args.keys == keys + "saved" + "reader" && Regex("[a-f0-9-]{36}").matches(args.text("reader")) ||
+                            args.keys == keys + "saved" + "verifyOnly" && args["verifyOnly"] == true))
                         require(path.isHtmlArtifact() &&
                             ':' !in path && path.none { it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' })
                     } else {

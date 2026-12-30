@@ -77,10 +77,23 @@ internal class DocumentSave(private val context: Context, private val selected: 
                 msg["op"] == "save" && !raw.contains(host.token))
             ArtifactDownload(host, work, msg["source"] as Map<*, *>)
         } catch (_: Exception) { return reply("STALE") }
-        val job = Job(host, work, source, ::reply)
+        start(Job(host, work, source, ::reply))
+    }
+
+    fun report(document: HtmlDocument, reply: (String, String) -> Unit) {
+        if (pending != null) return reply("BUSY", "")
+        val host = document.host
+        val current = selected()
+        if (!host.matchesPairing(current) || current?.status != Status.ONLINE) return reply("OFFLINE", "")
+        val work = Work("report")
+        val source = ArtifactDownload(host, work, document.artifact)
+        start(Job(host, work, source) { status, name, _ -> if (status != "SAVING") reply(status, name) })
+    }
+
+    private fun start(job: Job) {
         pending = job
         run(job) {
-            val name = source.verify()
+            val name = job.source.verify()
             main.post {
                 if (pending !== job) return@post
                 try {
@@ -107,7 +120,8 @@ internal class DocumentSave(private val context: Context, private val selected: 
             if (status == Status.REVOKED) revoke(job.host)
             main.post {
                 finish(job, when (status) {
-                    Status.STALE, Status.DENIED, Status.IDENTITY -> "STALE"
+                    Status.STALE, Status.IDENTITY -> "STALE"
+                    Status.DENIED -> "DENIED"
                     Status.CANCELLED, Status.REVOKED -> "CANCELLED"
                     Status.OFFLINE -> "OFFLINE"
                     else -> if (job.destination) "ERROR" else "INTERRUPTED"

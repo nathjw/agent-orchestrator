@@ -764,8 +764,8 @@ it.each([
 	const liveAttempts = newest === 2 ? 2 : 1;
 	expect(opens).toHaveLength(liveAttempts);
 	expect(opens.every(o => o.version === 2 && !o.saved)).toBe(true);
-	await screen.findByText("Current · v" + newest);
-	fireEvent.click(screen.getByText((newest === 2 ? "Current" : "Saved") + " · v2"));
+	await screen.findByRole("button", { name: new RegExp("^Version " + newest + " · Current") });
+	fireEvent.click(screen.getByText("Version 2"));
 	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 	expect(opens).toHaveLength(liveAttempts + 1);
 	expect(opens.at(-1)).toMatchObject({ version: 2, saved: true });

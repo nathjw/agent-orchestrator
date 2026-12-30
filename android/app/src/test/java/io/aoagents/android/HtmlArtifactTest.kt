@@ -44,6 +44,11 @@ class HtmlArtifactTest {
         for (size in listOf(PREVIEW_LIMIT + 1L, 52428800L, Int.MAX_VALUE + 1L)) {
             assertEquals(size, requireNotNull(operation(args + ("size" to size.toDouble())).html).size)
         }
+        val resume = args + mapOf("saved" to true, "reader" to "a".repeat(36))
+        assertEquals(op.url, operation(resume).url)
+        assertThrows(Exception::class.java) { operation(resume - "saved") }
+        assertThrows(Exception::class.java) { operation(resume + ("verifyOnly" to true)) }
+        assertThrows(Exception::class.java) { operation(resume + ("reader" to "bad")) }
         val report = requireNotNull(op.html)
         val saved = mapOf("fileFingerprint" to report.fingerprint, "size" to 12.0, "version" to 2.0)
         assertThrows(Failure::class.java) {

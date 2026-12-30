@@ -24,9 +24,16 @@ internal sealed interface DownloadSource {
     fun stage(file: RandomAccessFile, progress: (Long) -> Unit)
 }
 
-internal class ArtifactDownload(private val host: Host, private val work: Work, fields: Map<*, *>) : DownloadSource {
+internal class ArtifactDownload private constructor(private val host: Host, private val work: Work,
+    build: (okhttp3.HttpUrl) -> Operation) : DownloadSource {
+    constructor(host: Host, work: Work, fields: Map<*, *>) : this(host, work, { Operation.download(it, fields) })
+    constructor(host: Host, work: Work, pin: HtmlArtifact) : this(host, work, {
+        Operation.download(it, ArtifactPin(pin.project, pin.session, pin.createdAt, pin.id, pin.path,
+            pin.version, pin.size, pin.fingerprint, saved = true))
+    })
+
     private val url = destination(host.address, true)
-    private val operation = Operation.download(url, fields)
+    private val operation = build(url)
     private val pin = requireNotNull(operation.original)
     override val size = pin.size
 
@@ -39,7 +46,8 @@ internal class ArtifactDownload(private val host: Host, private val work: Work, 
         return when (response["status"]) {
             200 -> body ?: fail(Status.STALE)
             401 -> fail(if (body?.get("code") == "DEVICE_REVOKED") Status.REVOKED else Status.DENIED)
-            403, 404, 409, 410 -> fail(Status.STALE)
+            403 -> fail(Status.DENIED)
+            404, 409, 410 -> fail(Status.STALE)
             else -> fail(Status.OFFLINE)
         }
     }

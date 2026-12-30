@@ -129,6 +129,7 @@ reply_path = ".ao/attachments/attachment-1.jpg"
 report = b""
 report_versions = {}
 report_hashes = {}
+report_reads = []
 artifacts = {}
 artifact_reads = []
 leak = threading.Event()
@@ -180,6 +181,10 @@ window.onload = async () => {
   try {localStorage.setItem('x','1'); return} catch {}
   for (const url of ['http://127.0.0.1:PORT/forbidden','sibling.json','https://appassets.androidplatform.net/index.html',
                      'file:///android_asset/index.html', 'content://example.invalid/test']) if (!await blocked(url)) return;
+  const download = document.createElement('a');
+  download.download = 'untrusted.html';
+  download.href = 'data:text/html,untrusted';
+  download.click();
   result.textContent = 'Isolated chart ready';
   const draw = offset => document.querySelector('section').replaceChildren(...samples.slice(offset, offset + 9).map(n => {
     const bar = document.createElement('i');
@@ -223,7 +228,7 @@ class Listener(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        global health_checks
+        global health_checks, report, report_versions
         if self.path == "/forbidden":
             leak.set()
             return self.reply(403)
@@ -317,6 +322,13 @@ class Listener(BaseHTTPRequestHandler):
                 if self.path != f"/api/v1/sessions/lab-1/preview/files/Crossings.html?source=artifact&raw=true&artifactVersion={version}":
                     continue
                 fingerprint = report_hashes[version]
+                if downloads:
+                    report_reads.append(version)
+                    if report_reads == [2, 2]:
+                        # A later save must not retarget either pending download.
+                        report = b"<p>New crossing</p>"
+                        report_hashes[3] = hashlib.sha256(report).hexdigest()
+                        report_versions = {3: report, **report_versions}
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
                 self.send_header("ETag", f'"{fingerprint}"')
@@ -784,12 +796,15 @@ def check_adaptive(port):
         report = b"<p>Survey</p>"
         report_versions = {1: report}
         online.set()
-    phases = ("HtmlViewerTest#saveOriginals",) if downloads else (
+    phases = ("HtmlViewerTest#saveOriginals", "HtmlViewerTest#reportDownloads") if downloads else (
                   "LauncherIconTest#keyCrew", "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
                   "AdaptiveTest#isolatedFilePreviews", "AdaptiveTest#imageGestures", "WorkdayTest#cover", "WorkdayTest#expanded",
                   "HtmlViewerTest#interactiveReport", "HtmlViewerTest#reclaimAfterRestart", "HtmlViewerTest#largeReports",
                   "HtmlViewerTest#attachedReply")
     for phase in phases:
+        if phase == "HtmlViewerTest#reportDownloads":
+            report = interactive_report(port).ljust(16 * 1024 * 1024 + 1)
+            report_versions = {2: report, 1: interactive_report(port).replace(b"North bridge open", b"Earlier survey")}
         if phase == "HtmlViewerTest#largeReports":
             mib = 1024 * 1024
             sizes = [round(20.8 * mib), 50 * mib - 1, 16 * mib + 1, 16 * mib - 1, 4 * mib + 1, 4 * mib - 1]
@@ -836,6 +851,13 @@ def check_adaptive(port):
             (Path(os.environ["AO_CAPTURE"]) / "report.png").write_bytes(image)
         print(phase, "passed")
     if downloads:
+        if report_reads != [2, 2, 1]:
+            raise RuntimeError("Report reloaded or unexpected download")
+        for name, version in (("Crossings.html", 2), ("Earlier.html", 1)):
+            saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + name], timeout=30)
+            if saved != report_versions[version]:
+                raise RuntimeError("Wrong HTML version or changed bytes")
+            print("Verified", name, "v" + str(version), len(saved), "bytes", hashlib.sha256(saved).hexdigest())
         if artifact_reads != [*artifacts, "Notes.txt", "Notes.txt", "Notes.txt"] or leak.is_set():
             raise RuntimeError("Unexpected file transfers")
         if directory := os.getenv("AO_CAPTURE"):

@@ -244,10 +244,10 @@ Kotlin checks the paired generation, session creation time, project, registratio
 artifact ID and path. It streams the pinned revision into an unlinked file
 with a 32 KiB buffer, checks the strong ETag, exact length, digest and
 complete UTF-8, then rechecks the owner and revision. A live open must also
-still match the latest file. A saved
-selection stays pinned until changed. The version picker disposes of the
-page before returning to the shell. Planning can verify a delivery without
-opening a page. No HTML bytes cross back to React.
+still match the latest file. The verified selection stays pinned until changed.
+The trusted header and shell version rows use the system Save flow to fetch
+and verify an independent copy of the requested original. Planning can verify
+a delivery without opening a page. No HTML bytes cross back to React.
 Each report uses a new WebView and a one-use main-frame response on a
 fresh random .invalid host. The CSP sandbox gives inline scripts an opaque
 origin and DOM storage is disabled. Reports share one dedicated profile
@@ -257,9 +257,12 @@ stay unavailable. There are no app listeners, asset routes or external navigatio
 The view blocks network, file and content loads and disables WebRTC before
 page scripts. Providers without multiple profiles or document-start scripts
 cannot open a report. The native header stays outside page control.
-Back, cancellation, loss of the foreground binding, renderer failure and a
-15-minute expiry dispose of the page. Resizing preserves it. Activity
-replacement returns to the task and requires an explicit verified reopen.
+The version and Save pickers can temporarily hide and pause one page.
+Resuming it requires the mounted reader ID, original pairing, matching pin and
+fresh owner and version checks. The 15-minute expiry continues while hidden.
+Back, cancellation, ordinary backgrounding and renderer failure dispose of
+the displayed page. Resizing preserves it. A replacement Activity can restore
+scroll only after verifying the same report version.
 
 Document previews cannot open externally or export files.
 No filesystem path on the device, arbitrary host path, token or request

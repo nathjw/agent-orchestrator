@@ -205,7 +205,7 @@ interface Reads {
 	listSessionArtifactVersions: Path<"listSessionArtifactVersions"> & { path: string };
 	openHtmlArtifact: Path<"getSessionArtifactVersion"> & {
 		projectId: string; createdAt: string; artifactId: string; path: string; fingerprint: string; size: number; light: boolean;
-		saved?: true; verifyOnly?: true;
+		saved?: true; verifyOnly?: true; reader?: string;
 	};
 	previewVersion: Path<"getSessionArtifactVersion"> & { path: string; fingerprint: string; size: number; page: number };
 	downloadConversationImage: PromptImage & { thumbnail: boolean };
@@ -390,8 +390,8 @@ export class PairedClient {
 		this.port.onmessage = null;
 	}
 
-	read<K extends keyof Reads>(op: K, args: Args[K], signal?: AbortSignal, progress?: (received: number) => void) {
-		return this.call(op, args, signal, { progress });
+	read<K extends keyof Reads>(op: K, args: Args[K], signal?: AbortSignal, progress?: (received: number) => void, displayed?: (reader: string) => void) {
+		return this.call(op, args, signal, { progress, displayed });
 	}
 	openPullRequest(url: string) {
 		return this.call("openPullRequest", { url });
@@ -409,8 +409,8 @@ export class PairedClient {
 	}
 
 	private call<K extends keyof Args>(op: K, args: Args[K], signal?: AbortSignal,
-		{ consume, checked, dispatched, progress }: {
-			consume?: (frame: Frame) => void; checked?: WriteGuard; dispatched?: () => void; progress?: (received: number) => void;
+		{ consume, checked, dispatched, progress, displayed }: {
+			consume?: (frame: Frame) => void; checked?: WriteGuard; dispatched?: () => void; progress?: (received: number) => void; displayed?: (reader: string) => void;
 		} = {}) {
 		return new Promise<Response<Reply<K>>>((resolve, reject) => {
 			if (this.signal.aborted || signal?.aborted) return reject(new DOMException("Cancelled", "AbortError"));
@@ -468,6 +468,10 @@ export class PairedClient {
 				// Chunks belong only to this pending call on this generation.
 				// Acknowledge one at a time and publish only a complete result.
 				if (jsonRead && reply.progress === true) return arm();
+				if (op === "openHtmlArtifact" && typeof reply.reader === "string" && /^[a-f0-9-]{36}$/.test(reply.reader)) {
+					displayed?.(reply.reader);
+					return arm();
+				}
 				if ((download || op === "openHtmlArtifact") && typeof reply.received === "number" && Number.isSafeInteger(reply.received)) {
 					progress?.(reply.received);
 					return arm();

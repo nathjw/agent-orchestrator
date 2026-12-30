@@ -1,7 +1,9 @@
 <resources>
     <string name="report_back">Back</string>
-    <string name="report_current">Current · v%1$d ▾</string>
-    <string name="report_saved">Saved · v%1$d ▾</string>
+    <string name="report_current">Current · v%1$d</string>
+    <string name="report_saved">Saved · v%1$d</string>
+    <string name="report_short">v%1$d</string>
+    <string name="report_download">Download %1$s · v%2$d</string>
     <string name="report_versions">Version history · %1$s</string>
     <string name="report_expand">Expand report</string>
     <string name="report_split">Show beside task</string>
