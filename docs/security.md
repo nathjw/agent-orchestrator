@@ -148,6 +148,13 @@ invalidation keys. Switching, forgetting, revoking, backgrounding and
 network transitions retire the binding. ACCESS_NETWORK_STATE observes
 default network changes. The WebView still cannot open connections.
 
+For daemon updates the frame can request status, optionally inspecting idle
+activity, check releases or force the reviewed offer. Kotlin inserts the
+verified saved identity on POST and checks the response identity before
+delivery, including large statuses. The force token and unresolved decision
+exist only in memory on the phone. Reconnection can read status but cannot
+replay a decision. A retry needs another explicit review.
+
 Requests are limited to 262,144 UTF-16 units and change frames to 64 KiB.
 For JSON reads, 512 KiB decompressed and 1,100,000 encoded UTF-16 units are
 inline targets. Queue lists, PR and review lists, reviewer conversations,

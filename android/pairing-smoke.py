@@ -561,7 +561,7 @@ def secondary(emulator):
     # The test binary binds only an ephemeral loopback secondary. No local
     # daemon discovery, proxy, user profile, shared token or provider process.
     with TemporaryDirectory() as scratch, subprocess.Popen(
-        [os.environ["AO_ANDROID_FIXTURE"], "-test.run=^TestAndroidSecondaryFixture$", "-test.timeout=210s"],
+        [os.environ["AO_ANDROID_FIXTURE"], "-test.run=^TestAndroidSecondaryFixture$", "-test.timeout=300s" if emulator else "-test.timeout=210s"],
         env={**os.environ, "AO_ANDROID_TEST_DIR": scratch, "AO_DATA_DIR": scratch},
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
     ) as daemon:
@@ -589,6 +589,30 @@ def secondary(emulator):
         def register(name, platform):
             return api((Path(scratch) / name).read_text(), "remote-host/devices",
                        {"platform": platform, "name": platform})["token"]
+
+        def check_updates():
+            destination("Settings")
+            tap(text("Daemon updates", visible=("v1.0.0 installed",)))
+            tap(control("Check for updates"))
+            text("Checking for updates")
+            command("update-step")
+            tap(control("Update now", visible=("v2.0.0",)))
+            text("Unsaved work may be lost")
+            key("BACK")
+            tap(control("Close daemon updates", visible=("Update available",)))
+            command("update-wait")
+            tap(text("Manage hosts"))
+            tap(text("Daemon updates", visible=("Waiting for idle",)))
+            tap(text("Active work"))
+            tap(control("Update now", visible=("lab-3",)))
+            tap(control("Update now", visible=("Cancel", "v1.0.0", "v2.0.0", "Unsaved work may be lost")))
+            text("Preparing the update")
+            command("update-restart")
+            tap(control("Done", visible=("Update verified", "v2.0.0")))
+            text("v2.0.0 installed")
+            key("BACK")
+            text("v2.0.0 installed", visible=("Manage hosts",))
+            print("Paired Android checked, cancelled review, escalated a wait and verified the simulated restart")
 
         def check_policy():
             destination("Tasks")
@@ -631,6 +655,10 @@ def secondary(emulator):
                 text("Pair a host")
                 pair(reverse, (Path(scratch) / "pairing").read_text())
                 tap(text("Lab 0"))
+                if sys.argv[1:] == ["--updates"]:
+                    check_updates()
+                    command("count", "2")
+                    return
                 if sys.argv[1:] == ["--policy"]:
                     check_policy()
                     command("count", "3")
@@ -687,8 +715,10 @@ def secondary(emulator):
             print("Authenticated two-device attention, start and stop converged with exactly three mutations")
             if emulator:
                 adb("shell", "wm", "size", "reset")
+                check_updates()
+                command("count", "5")
                 check_policy()
-                command("count", "6")
+                command("count", "8")
             if not emulator:
                 child = "sessions/lab-3"
                 lead = "sessions/lab-2"
@@ -1044,7 +1074,7 @@ def check_upgrade():
 
 # Exercise app Back with the AVD hardware keyboard, without an IME consuming it first.
 adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
-if sys.argv[1:] in (["--live"], ["--policy"]):
+if sys.argv[1:] in (["--live"], ["--policy"], ["--updates"]):
     secondary(True)
     sys.exit(0)
 if upgrade:

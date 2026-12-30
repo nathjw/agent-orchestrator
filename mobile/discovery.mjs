@@ -1,3 +1,4 @@
+import { updateHost, checkUpdates } from "./daemon-updates.mjs";
 import { archiveHost } from "./archive.mjs";
 import { checkDetails, detailsHost } from "./details.mjs";
 import { agentHost, checkAgents } from "./agents.mjs";
@@ -65,6 +66,8 @@ try {
 	const inbox = process.argv.includes("--inbox");
 	if (inbox) await page.addInitScript(inboxHost);
 	const mode = process.argv[2];
+	const updates = mode === "--updates";
+	if (updates) await page.addInitScript(updateHost);
 	const details = mode === "--details";
 	if (details) await page.addInitScript(detailsHost);
 	const agents = mode === "--agents";
@@ -129,7 +132,7 @@ try {
 	const gestures = process.argv.includes("--gestures");
 	if (mode === "--files" || saved) await page.addInitScript(archiveHost);
 	const downloads = mode === "--downloads";
-	const files = downloads || details || agents || gestures || routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
+	const files = updates || downloads || details || agents || gestures || routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (navigation || run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost, screens);
 	const before = process.argv.includes("--baseline");
@@ -168,8 +171,9 @@ try {
 			}
 			if (op === "remember") return;
 			if (op === "reconnect") host.status = sessionStorage.offline || window.runLab?.offline ? "OFFLINE" : "ONLINE";
+			if (window.updateLab?.long) Object.assign(host, window.updateLab.long);
 			const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" :
-				{ hosts: [host], active: handle, error: "", workspace: sessionStorage.getItem("view") ?? "" };
+				{ hosts: window.updateLab ? [host, window.updateLab.other] : [host], active: handle, error: "", workspace: sessionStorage.getItem("view") ?? "" };
 			const data = JSON.stringify({ v: 1, id, result, coldLaunch: (!!window.inbox || screens) && !sessionStorage.getItem("view"), generation: window.savedGeneration ?? "b".repeat(36) });
 			queueMicrotask(() => this.onmessage({ data }));
 		} };
@@ -279,6 +283,9 @@ try {
 					(busy || window.attentionReply) && op === "getInbox" ? args.view : op;
 				deliver(key, () => this.onmessage?.({ data }));
 			};
+			if (op === "getDaemonUpdate" || op === "requestDaemonUpdate") {
+				return reply(window.updateLab?.respond(op, args) ?? { status: 404, body: {} });
+			}
 			if (op === "openHtmlArtifact") {
 				window.report = request;
 				window.finishReport = failure => reply(failure === "VERSIONS" ? { status: 200, body: { versions: true } } : failure ? { failure } : { status: 200, body: { closed: true } });
@@ -467,7 +474,10 @@ try {
 		await page.reload();
 		await checkProjects({ page, button, back, before, capture });
 	}
-	if (downloads) {
+	if (updates) {
+		await checkUpdates({ page, button, before, capture, back });
+		assert.deepEqual(errors, []);
+	} else if (downloads) {
 		await checkDownloads({ page, button, before, capture });
 		assert.deepEqual(errors, []);
 	} else if (images) {
