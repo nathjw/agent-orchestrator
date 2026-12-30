@@ -1871,7 +1871,14 @@ it.each(["poll", "history"])("rechecks an off-page departure during history merg
 	client.close();
 });
 
-it.each(["poll", "history"])("keeps a history LIMIT retry separate from the live poll (%s first)", async first => {
+const metadataLimit = { code: "CHAT_PAGE_METADATA_LIMIT" };
+const pageLimits = [
+	{ status: 0, body: {}, failure: "LIMIT" },
+	{ status: 409, body: metadataLimit, failure: undefined },
+];
+
+it.each(pageLimits.flatMap(error => ["poll", "history"].map(first => ({ ...error, first }))))(
+	"keeps a history limit ($status) separate from the live poll ($first first)", async ({ first, status, body, failure }) => {
 	vi.useFakeTimers();
 	const { client, calls, respond } = paired();
 	const hook = renderHook(() => useConversation(client, chatScope));
@@ -1883,21 +1890,167 @@ it.each(["poll", "history"])("keeps a history LIMIT retry separate from the live
 	for (const limit of [12, 4, 1]) {
 		const page = calls.at(-1)!;
 		expect(page.args).toMatchObject({ beforeSequence: 20, limit });
-		await act(async () => page.reply({}, 0, "LIMIT"));
+		await act(async () => page.reply(body, status, failure));
 	}
 	if (first === "history") await act(async () => poll.reply(liveHead));
 	expect(hook.result.current.verified).toBe(true);
 	expect(hook.result.current.error).toBeUndefined();
-	expect(hook.result.current.pageError?.failure).toBe("LIMIT");
+	expect(hook.result.current.pageError).toMatchObject({ status, body, failure });
 	await act(() => vi.advanceTimersByTimeAsync(900));
 	expect(calls).toHaveLength(6);
 	await respond("getSessionConversation", liveHead);
-	expect(hook.result.current.pageError?.failure).toBe("LIMIT");
+	expect(hook.result.current.pageError).toMatchObject({ status, body, failure });
 	act(() => hook.result.current.earlier());
 	expect(calls[6].args.beforeSequence).toBe(20);
 	await respond("getSessionConversation", { ...liveHead, oldestSequence: 8 });
 	expect(hook.result.current.pageError).toBeUndefined();
 	expect(hook.result.current.value?.oldestSequence).toBe(8);
+	client.close();
+});
+
+it.each(pageLimits.flatMap(error => [false, true].map(review => ({ ...error, review }))))(
+	"retries smaller pages for the same owner and cursor ($status, reviewer $review)", async ({ review, status, body, failure }) => {
+	const { client, calls, respond } = paired();
+	const reviewer = review ? { pin: "pass", reviewId: "review", sessionId: task.id, harness: "codex",
+		name: "Codex", pr: "pr", role: "primary", reports: [], status: "running" } : undefined;
+	const operation = review ? "getReviewerConversation" : "getSessionConversation";
+	const rejectPage = () => act(async () => calls.at(-1)!.reply(body, status, failure));
+	const head = { ...liveHead, mobilePage: true, reviewId: reviewer?.reviewId };
+	const hook = renderHook(() => useConversation(client, reviewer ?
+		{ ...chatScope, owner: reviewer.reviewId, kind: "review", reviewer } : chatScope));
+	await rejectPage();
+	await respond(operation, head);
+	expect(calls.map(c => c.args.limit)).toEqual([12, 4]);
+	act(() => hook.result.current.earlier());
+	for (const limit of [12, 4, 1]) {
+		expect(calls.at(-1)?.args).toEqual({ ...(review ? { reviewId: "review" } : { sessionId: task.id }), beforeSequence: 20, limit });
+		await rejectPage();
+	}
+	expect(hook.result.current.historyLimited).toBe(true);
+	expect(hook.result.current.verified).toBe(true);
+	act(() => hook.result.current.earlier());
+	await rejectPage();
+	await respond(operation, { ...head, oldestSequence: 16 });
+	expect(hook.result.current.value?.oldestSequence).toBe(16);
+	expect(hook.result.current.historyLimited).toBe(false);
+	expect(calls).toHaveLength(7);
+	client.close();
+});
+
+it.each([[409, "CHAT_SECTION_CHANGED"], [409, "CHAT_REVIEW_CHANGED"], [403, metadataLimit.code], [404, metadataLimit.code]])(
+	"does not treat %i %s as optional history", async (status, code) => {
+	const { client, calls, respond } = paired();
+	const hook = renderHook(() => useConversation(client, chatScope));
+	await respond("getSessionConversation", liveHead);
+	act(() => hook.result.current.earlier());
+	await respond("getSessionConversation", { code }, status);
+	expect(calls).toHaveLength(2);
+	expect(hook.result.current.verified).toBe(false);
+	expect(hook.result.current.historyLimited).toBe(false);
+	expect(hook.result.current.error?.status).toBe(status);
+	if (status !== 409) expect(hook.result.current.value).toBeUndefined();
+	client.close();
+});
+
+it.each(["poll first", "retry first", "late limit"])("keeps only the missing prefix when a wider poll overlaps a history retry (%s)", async order => {
+	vi.useFakeTimers();
+	const { client, calls, respond } = paired();
+	const hook = renderHook(() => useConversation(client, chatScope));
+	const page = (start: number, end: number, text: string) => ({ ...liveHead, mobilePage: true, oldestSequence: start,
+		messages: Array.from({ length: end - start + 1 }, (_, i) => ({ kind: "message", id: String(start + i), sequence: start + i, text })) });
+	await respond("getSessionConversation", page(20, 30, "initial"));
+	act(() => hook.result.current.earlier());
+	for (let i = 0; i < 3; i++) await respond("getSessionConversation", metadataLimit, 409);
+	expect(hook.result.current.historyLimited).toBe(true);
+	act(() => hook.result.current.earlier());
+	const retry = calls.at(-1)!;
+	expect(retry.args.beforeSequence).toBe(20);
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	const poll = calls.at(-1)!;
+	expect(poll.args.beforeSequence).toBeUndefined();
+	const deliverRetry = () => act(async () => retry.reply(page(16, 19, "history")));
+	if (order === "retry first") await deliverRetry();
+	await act(async () => poll.reply(page(18, 30, "live")));
+	expect(hook.result.current.historyLimited).toBe(false);
+	if (order === "poll first") await deliverRetry();
+	if (order === "late limit") {
+		await act(async () => retry.reply(metadataLimit, 409));
+		for (const limit of [4, 1]) {
+			expect(calls.at(-1)?.args).toMatchObject({ beforeSequence: 20, limit });
+			await respond("getSessionConversation", metadataLimit, 409);
+		}
+	}
+	const start = order === "late limit" ? 18 : 16;
+	const { value, verified, historyLimited } = hook.result.current;
+	expect(verified).toBe(true);
+	expect(historyLimited).toBe(false);
+	expect(value?.oldestSequence).toBe(start);
+	expect(value?.messages).toEqual([...page(start, 17, "history").messages, ...page(18, 30, "live").messages]);
+	client.close();
+});
+
+it.each(["branch", "cursor", "connection"])("forgets a failed history boundary on a new %s", async change => {
+	const { client, respond } = paired();
+	const hook = renderHook(() => useConversation(client, chatScope));
+	await respond("getSessionConversation", liveHead);
+	act(() => hook.result.current.earlier());
+	for (let i = 0; i < 3; i++) await respond("getSessionConversation", metadataLimit, 409);
+	expect(hook.result.current.historyLimited).toBe(true);
+	if (change === "connection") act(() => client.loseContinuity());
+	else act(() => { void hook.result.current.refreshIfIdle(); });
+	await respond("getSessionConversation", { ...liveHead, activeBranchId: change === "branch" ? "new" : undefined,
+		oldestSequence: change === "cursor" ? 18 : 20 });
+	expect(hook.result.current.verified).toBe(true);
+	expect(hook.result.current.historyLimited).toBe(false);
+	client.close();
+});
+
+it("cancels a shrinking history read when another host opens the same conversation", async () => {
+	const home = paired(), other = paired("Other");
+	const hook = renderHook(client => useConversation(client, chatScope), { initialProps: home.client });
+	await home.respond("getSessionConversation", liveHead);
+	act(() => hook.result.current.earlier());
+	await home.respond("getSessionConversation", metadataLimit, 409);
+	const late = home.calls.at(-1)!;
+	expect(late.args.limit).toBe(4);
+	hook.rerender(other.client);
+	await other.respond("getSessionConversation", liveHead);
+	await act(async () => late.reply(metadataLimit, 409));
+	expect(home.calls).toHaveLength(3);
+	expect(other.calls).toHaveLength(1);
+	expect(hook.result.current.historyLimited).toBe(false);
+	expect(hook.result.current.verified).toBe(true);
+	home.client.close();
+	other.client.close();
+});
+
+it("stops at an oversized burst gap and retries only its boundary without skipping or duplicating rows", async () => {
+	vi.useFakeTimers();
+	const { client, calls, respond } = paired();
+	const hook = renderHook(() => useConversation(client, chatScope));
+	const page = (start: number, count: number) => ({ ...liveHead, mobilePage: true, oldestSequence: start, latestSequence: start + count - 1,
+		messages: Array.from({ length: count }, (_, i) => ({ kind: "message", id: String(start + i), sequence: start + i, text: "Part" })) });
+	const sendPage = (start: number, count: number) => respond("getSessionConversation", page(start, count));
+	await sendPage(20, 11);
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	await sendPage(38, 12);
+	await sendPage(33, 5);
+	for (const limit of [12, 4, 1]) {
+		expect(calls.at(-1)?.args).toMatchObject({ beforeSequence: 33, limit });
+		await respond("getSessionConversation", metadataLimit, 409);
+	}
+	expect(hook.result.current.verified).toBe(true);
+	expect(hook.result.current.value?.messages[0].sequence).toBe(33);
+	expect(hook.result.current.historyLimited).toBe(true);
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	await sendPage(39, 12);
+	expect(calls).toHaveLength(7);
+	expect(hook.result.current.historyLimited).toBe(true);
+	act(() => hook.result.current.earlier());
+	expect(calls.at(-1)?.args).toMatchObject({ beforeSequence: 33, limit: 12 });
+	await sendPage(21, 12);
+	expect(hook.result.current.value?.messages.map(m => m.sequence)).toEqual(Array.from({ length: 30 }, (_, i) => i + 21));
+	expect(hook.result.current.historyLimited).toBe(false);
 	client.close();
 });
 
@@ -2201,7 +2354,7 @@ it("stitches a burst across a projected activity and a simultaneous earlier page
 	client.close();
 });
 
-it("keeps verified content readable through a legacy oversized refresh but blocks writes until recovery", async () => {
+it.each(pageLimits)("keeps an oversized refresh ($status) unverified until explicit recovery", async ({ status, body, failure }) => {
 	vi.useFakeTimers();
 	const { client, calls, respond } = paired();
 	const hook = renderHook(() => useConversation(client, chatScope));
@@ -2209,7 +2362,7 @@ it("keeps verified content readable through a legacy oversized refresh but block
 	await act(() => vi.advanceTimersByTimeAsync(900));
 	for (const limit of [12, 4, 1]) {
 		expect(calls.at(-1)?.args.limit).toBe(limit);
-		await act(async () => calls.at(-1)!.reply({}, 0, "LIMIT"));
+		await act(async () => calls.at(-1)!.reply(body, status, failure));
 	}
 	act(() => client.invalidate());
 	await act(() => vi.advanceTimersByTimeAsync(30000));

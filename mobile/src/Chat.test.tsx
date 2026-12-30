@@ -29,10 +29,13 @@ function snapshot(id = "main"): Conversation {
 		settings: {}, branchedFromEarlierMessage: false, nativeForkAvailableAfterSequence: 0, continueTurnId: "" };
 }
 
+const metadataLimit = "CHAT_PAGE_METADATA_LIMIT";
+type PageLimit = "LIMIT" | typeof metadataLimit;
+
 function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }, recipient = row, lead = recipient) {
-	const state = { limits: [] as number[], over: false, policy: false, chat: snapshot(), session: recipient, sessionStatus: 200, holdPage: undefined as ((deliver: () => void) => void) | undefined,
+	const state = { limits: [] as number[], over: undefined as PageLimit | undefined, policy: false, chat: snapshot(), session: recipient, sessionStatus: 200, holdPage: undefined as ((deliver: () => void) => void) | undefined,
 		checkpoint: undefined as (() => void) | undefined, saved: "", full: false, page: undefined as Conversation | undefined,
-		earlier: undefined as ((before: number, limit: number) => Conversation | "LIMIT") | undefined };
+		earlier: undefined as ((before: number, limit: number) => Conversation | PageLimit) | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
 		respond: (status: number, body: object) => void }[] = [];
 	const port: NativePort = { onmessage: null, postMessage(raw) {
@@ -49,8 +52,9 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 		else if (request.op === "getSessionConversation" || request.op === "getReviewerConversation") {
 			const { beforeSequence, limit } = request.args;
 			if (!beforeSequence) state.limits.push(limit);
-			const range = !beforeSequence && state.over ? "LIMIT" : beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
-			if (range === "LIMIT") respond(0, {}, range);
+			const range = beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.over ?? state.chat;
+			if (range === metadataLimit) respond(409, { code: range });
+			else if (range === "LIMIT") respond(0, {}, range);
 			else if (state.holdPage) {
 				const saved = structuredClone(range ?? state.chat);
 				state.holdPage(() => respond(200, saved));
@@ -1530,14 +1534,14 @@ it.each(["delivered", "cancelled"])("verifies a %s prompt after a burst exhausts
 	expect(screen.getByText("First reply")).toBeVisible();
 });
 
-it("keeps the live thread usable when an off-page prompt exceeds every page size", async () => {
+it.each(["LIMIT", metadataLimit] as const)("keeps the live thread usable with an off-page prompt %s", async failure => {
 	const { calls, state, view, connect } = fixture();
 	addQueue(state.chat);
 	const older = structuredClone(state.chat);
 	state.chat.messages = [state.chat.messages[2], message(4, "Live answer")];
 	Object.assign(state.chat, { oldestSequence: 3, latestSequence: 4, hasMoreBefore: true });
 	const sizes: number[] = [];
-	state.earlier = (_, limit) => { sizes.push(limit); return "LIMIT"; };
+	state.earlier = (_, limit) => { sizes.push(limit); return failure; };
 	const client = connect();
 	render(view(client));
 	await screen.findByText("Live answer");
@@ -2093,6 +2097,98 @@ it.each(["team-a", "team-b"])("distinguishes duplicate provider routes and submi
 	expect(button(/^Model & effort/)).toHaveTextContent(label);
 });
 
+it.each(["ready", "head", "quote"])("rechecks every send after an oversized history page (%s)", async required => {
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	state.chat = { ...snapshot(), mobilePage: true, oldestSequence: 3, latestSequence: 3,
+		hasMoreBefore: true, messages: [message(3, "Current reply")] };
+	const history = vi.fn((): PageLimit => metadataLimit);
+	state.earlier = history;
+	render(view(client));
+	await screen.findByText("Current reply");
+	if (required === "quote") fireEvent.click(button("Quote"));
+	text("Add this to the map.");
+	fireEvent.click(button("Earlier messages"));
+	await screen.findByText("Earlier messages unavailable");
+	expect(history.mock.calls).toEqual([[3, 12], [3, 4], [3, 1]]);
+	expect(screen.queryByText("Retry conversation")).toBeNull();
+	expect(button("Send message")).toBeEnabled();
+	if (required === "head") state.over = metadataLimit;
+	if (required === "quote") state.chat = { ...state.chat, oldestSequence: 4, latestSequence: 4,
+		messages: [message(4, "New reply")] };
+	fireEvent.click(button("Send message"));
+	if (required === "ready") {
+		await waitFor(() => expect(calls).toHaveLength(1));
+		expect(calls[0]).toMatchObject({ op: "sendSessionConversationMessage", args: { text: "Add this to the map." } });
+		await act(async () => calls[0].respond(202, { duplicate: false, state: "running" }));
+		expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("");
+		expect(calls).toHaveLength(1);
+	} else {
+		await screen.findByText(/Refresh and try sending again/);
+		expect(calls).toHaveLength(0);
+		expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Add this to the map.");
+		expect(screen.queryByText(/Message recorded|Message accepted/)).toBeNull();
+		if (required === "quote") expect(history.mock.calls.slice(3)).toEqual([[4, 12], [4, 4], [4, 1]]);
+	}
+	expect(state.limits).toEqual(required === "head" ? [12, 12, 4, 1] : [12, 12]);
+	client.close();
+});
+
+it("blocks a retained question until its pending revision can be read again", async () => {
+	const refresh = controlConversationRefresh();
+	const { state, view, connect, calls } = pending();
+	const client = connect();
+	await act(async () => { render(view(client)); });
+	answer();
+	const old = state.chat;
+	state.chat = { ...old, activities: [], oldestSequence: 3, latestSequence: 3, hasMoreBefore: true,
+		messages: [message(3, "Latest reply")] };
+	state.earlier = () => metadataLimit;
+	await act(async () => fireEvent.click(button("Send answer")));
+	expect(screen.getByText(/Couldn’t verify this request/)).toBeVisible();
+	await refresh();
+	expect(screen.getByText("Latest reply")).toBeVisible();
+	expect(screen.getByText("Review the complete request on Desktop.")).toBeVisible();
+	expect(screen.queryByText("Review answer")).toBeNull();
+	expect(screen.queryByText("Retry conversation")).toBeNull();
+	state.earlier = () => old;
+	act(() => client.invalidate());
+	await refresh();
+	expect(screen.getByLabelText("Instructions")).toHaveValue("Save both");
+	expect(button("Review answer")).toBeEnabled();
+	expect(calls).toHaveLength(0);
+	client.close();
+});
+
+it("keeps a saved draft through first open and an unverified latest page", async () => {
+	const refresh = controlConversationRefresh();
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	state.over = metadataLimit;
+	await act(async () => { render(view(client)); });
+	expect(screen.getByText("Couldn’t load the latest messages")).toBeVisible();
+	expect(screen.queryByText(/Update AO/)).toBeNull();
+	expect(screen.queryByLabelText(/^Message Codex/)).toBeNull();
+	act(() => client.invalidate());
+	await act(() => vi.advanceTimersByTimeAsync(30000));
+	expect(state.limits).toEqual([12, 4, 1]);
+	state.over = undefined;
+	await act(async () => fireEvent.click(button("Retry conversation")));
+	text("Unsent");
+	state.over = metadataLimit;
+	act(() => client.invalidate());
+	await refresh();
+	expect(screen.getByText("First reply")).toBeVisible();
+	expect(screen.getByText(/Latest messages unverified/)).toBeVisible();
+	expect(button("Send message")).toBeDisabled();
+	state.over = undefined;
+	await act(async () => fireEvent.click(button("Retry conversation")));
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Unsent");
+	expect(button("Send message")).toBeEnabled();
+	expect(calls).toHaveLength(0);
+	client.close();
+});
+
 it("allows a local Earlier messages retry without interrupting a busy composer", async () => {
 	const { state, view, connect, calls } = fixture();
 	const client = connect();
@@ -2104,13 +2200,13 @@ it("allows a local Earlier messages retry without interrupting a busy composer",
 	text("Keep this draft");
 	const history = button("Earlier messages");
 	fireEvent.click(history);
-	expect(await screen.findByText(/Tap Earlier messages to retry/)).toBeVisible();
+	expect(await screen.findByText("Earlier messages unavailable")).toBeVisible();
 	expect(button("Queue message")).toBeEnabled();
-	expect(button("Earlier messages")).toBe(history);
+	expect(screen.queryByText("Earlier messages")).toBeNull();
 	state.earlier = () => snapshot();
-	fireEvent.click(history);
+	fireEvent.click(button("Retry earlier messages"));
 	expect(await screen.findByText("First reply")).toBeVisible();
-	expect(screen.queryByText(/Tap Earlier messages to retry/)).toBeNull();
+	expect(screen.queryByText("Earlier messages unavailable")).toBeNull();
 	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Keep this draft");
 	expect(calls).toHaveLength(0);
 	client.close();
@@ -2999,21 +3095,21 @@ it("keeps partial approvals inert and partial queued prompts readable without pr
 
 it("recovers a legacy one-entry LIMIT on reconnect and refuses an oversized preflight", async () => {
 	const { state, view, connect, calls } = fixture();
-	state.over = true;
+	state.over = "LIMIT";
 	const client = connect();
 	const app = render(view(client));
-	await screen.findByText(/Update AO on the host to read/);
+	await screen.findByText(/older version of AO/);
 	expect(state.limits).toEqual([12, 4, 1]);
 	expect(screen.queryByText(/Reference ·/)).toBeNull();
 	act(() => client.close());
-	state.over = false;
+	state.over = undefined;
 	const next = connect();
 	app.rerender(view(next));
 	await screen.findByText("First reply");
 	text("Unsent");
-	state.over = true;
+	state.over = "LIMIT";
 	fireEvent.click(button("Send message"));
-	await screen.findByText(/Update AO on the host and refresh/);
+	await screen.findByText(/Refresh and try sending again/);
 	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Unsent");
 	expect(calls).toHaveLength(0);
 	next.close();

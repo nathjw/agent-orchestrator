@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { HostError, StaleWrite, type WriteGuard, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
+import { conversationPageLimit, HostError, StaleWrite, type WriteGuard, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
 import { readReviews, reviewsApply, type Reviewer } from "./reviewers";
 import { instance, presentation, title, useLive } from "./discovery";
 
@@ -56,7 +56,7 @@ export async function readPage(api: PairedClient, sessionId: string, signal: Abo
 				throw new HostError(operation, 409);
 			return body;
 		} catch (error) {
-			if (!(error instanceof HostError && error.failure === "LIMIT" && limit > 1)) throw error;
+			if (signal.aborted || !conversationPageLimit(error) || limit === 1 || api.signal?.aborted) throw error;
 		}
 	}
 	throw new HostError(operation);
@@ -99,7 +99,7 @@ export function matchesPrompt(turn: Turn, message?: Message) {
 // a batch member stays in sequence and a promoted source becomes an activity.
 export type ThreadSnapshot = Conversation & {
 	offPage?: Message[]; pendingDepartures?: number[];
-	gaps?: number[]; historyLimited?: boolean;
+	gaps?: number[]; historyLimited?: { cursor: number; signal: AbortSignal };
 	headStart?: number; headRead?: number; settledTurn?: string;
 };
 
@@ -166,7 +166,7 @@ export function retainHistory(chat: ThreadSnapshot, keepStart: boolean, anchor?:
 function prependHistory(older: Conversation, current: ThreadSnapshot): ThreadSnapshot {
 	const merged: ThreadSnapshot = mergeHistory(older, current);
 	if (merged === current) return current;
-	merged.historyLimited = false;
+	merged.historyLimited = undefined;
 	const queued = new Set(waitingTurns(older).map(t => t.id));
 	if (!queued.size) return merged;
 	const live = new Map(waitingTurns(current).map(t => [t.id, t]));
@@ -187,7 +187,7 @@ function prependHistory(older: Conversation, current: ThreadSnapshot): ThreadSna
 }
 
 async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | undefined,
-	page: (before: number) => Promise<Conversation>, budget: number, headStart: number) {
+	page: (before: number) => Promise<Conversation | undefined>, headStart: number) {
 	const queued = waitingTurns(next);
 	const prior = previous ? waitingTurns(previous) : [];
 	const floor = next.oldestSequence ?? 0;
@@ -216,17 +216,8 @@ async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | und
 	}
 	for (const seq of [...needed].sort((a, b) => b - a)) {
 		if (!needed.has(seq)) continue;
-		if (budget-- <= 0) break;
-		let range: Conversation;
-		try {
-			range = await page(seq + 1);
-		} catch (error) {
-			// Even one message with its activities can exceed the bridge limit.
-			// Keep the usable head and leave this range unverified for refresh.
-			if (error instanceof HostError && error.failure === "LIMIT") continue;
-			throw error;
-		}
-		if (identity(range) !== identity(next)) throw new HostError("getSessionConversation", 409);
+		const range = await page(seq + 1);
+		if (!range) continue;
 		for (const m of range.messages) if (needed.delete(m.sequence)) messages.set(m.id, m);
 		// Sequences absent inside this authoritative range were removed.
 		for (const n of needed) if (n <= seq && n >= (range.oldestSequence ?? 0)) needed.delete(n);
@@ -268,22 +259,34 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 						!["pending", "running"].includes(prior.status) && ["pending", "running"].includes(a.status)) ? prior : a;
 			});
 		}
-		// Stitch a burst larger than one page back to the retained history.
-		// Cursors must decrease. Keep recovery bounded even on a busy host.
+		// The live reader's signal changes on reconnect or a continuity gap.
+		const limited = same && previous.historyLimited?.signal === signal ? previous.historyLimited : undefined;
 		let remaining = 8;
-		async function prepend() {
-			let older: Conversation;
+		// Only optional reads within this snapshot may leave a range unverified.
+		// Required reads (including write preflights) always propagate the error.
+		async function optionalPage(before: number) {
+			if (remaining <= 0) return undefined;
+			remaining--;
 			try {
-				older = await page(next.oldestSequence);
+				const range = await page(before);
+				if (next.mobilePage && !range.mobilePage || identity(range) !== identity(next))
+					throw new HostError("getSessionConversation", 409);
+				return range;
 			} catch (cause) {
-				if (!(cause instanceof HostError && cause.failure === "LIMIT")) throw cause;
-				next.historyLimited = true;
+				if (signal.aborted || !conversationPageLimit(cause)) throw cause;
+				return undefined;
+			}
+		}
+		// Stitch a burst back to retained history only when the pages meet.
+		async function prepend() {
+			const cursor = next.oldestSequence!;
+			const older = await optionalPage(cursor);
+			if (!older) {
+				next.historyLimited = { cursor, signal };
 				remaining = 0;
 				return;
 			}
-			if (identity(older) !== identity(next)) throw new HostError("getSessionConversation", 409);
 			next = mergeHistory(older, next);
-			remaining--;
 		}
 		if (same) {
 			while (remaining && next.hasMoreBefore && next.oldestSequence! > previous.latestSequence + 1)
@@ -298,18 +301,13 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 				// gates even when newer queued messages own the entire live page.
 				const retained = next.activities.filter(a => boundary && a.sequence < boundary &&
 					a.status === "pending" && (a.activityKind === "user_input" || a.activityKind === "approval"));
-				for (const item of retained.slice(0, remaining)) {
-					remaining--;
-					let refreshed: Conversation;
-					try {
-						refreshed = await page(item.sequence + 1);
-					} catch (cause) {
-						if (!(cause instanceof HostError && cause.failure === "LIMIT")) throw cause;
+				for (const item of retained) {
+					const refreshed = await optionalPage(item.sequence + 1);
+					if (!refreshed) {
 						// Preserve the request, but retire its actionable copy until verified.
 						next.activities = next.activities.map(a => a === item ? { ...a, desktopDetails: true } : a);
 						continue;
 					}
-					if (identity(refreshed) !== identity(next)) throw new HostError("getSessionConversation", 409);
 					const current = refreshed.activities.filter(a => a.sequence === item.sequence);
 					next.activities = next.activities.flatMap(a => a === item ? current : [a]);
 				}
@@ -319,11 +317,10 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 		// message from the same turn is already on this page.
 		const matches = (item: Message | Activity) => anchor ? item.id === anchor : item.turnId === turnId;
 		while (remaining > 0 && next.hasMoreBefore && (anchor || turnId) &&
-			(!previous || sequence && !previous.historyLimited && next.oldestSequence! > sequence) &&
+			(!previous || sequence && limited?.cursor !== next.oldestSequence && next.oldestSequence! > sequence) &&
 			!next.messages.some(matches) && !next.activities.some(matches))
 			await prepend();
-		if (same && previous.historyLimited && next.hasMoreBefore && next.oldestSequence === previous.oldestSequence)
-			next.historyLimited = true;
+		if (limited && next.hasMoreBefore && next.oldestSequence === limited.cursor) next.historyLimited = limited;
 		// Section conflicts can concern a completed command far behind the
 		// head. Recheck just that row, once, on the ordered conversation read.
 		const stale = changed.current;
@@ -350,10 +347,12 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 				}
 			}
 		}
-		await refreshQueue(next, same ? previous : undefined, page, remaining, headStart);
+		await refreshQueue(next, same ? previous : undefined, optionalPage, headStart);
 		return retainHistory(next, !!anchor || !!turnId, anchor, turnId);
 	});
-	const restoring = !query.value?.historyLimited && !!sequence && !!query.value?.hasMoreBefore && query.value.oldestSequence! > sequence;
+	const historyLimited = !!query.pageError || query.verified && !!query.value?.historyLimited &&
+		query.value.historyLimited.cursor === query.value.oldestSequence;
+	const restoring = !historyLimited && !!sequence && !!query.value?.hasMoreBefore && query.value.oldestSequence! > sequence;
 	const busy = query.value?.controller === "busy" || query.value?.messages.some(m => m.streaming);
 	useEffect(() => {
 		if (!api || query.loading || query.error) return;
@@ -365,14 +364,17 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 		const cursor = chat?.oldestSequence;
 		if (!chat?.hasMoreBefore || !cursor) return;
 		const branch = identity(chat);
+		const overlaps = (current: ThreadSnapshot) => identity(current) === branch && current.hasMoreBefore &&
+			(current.oldestSequence ?? Infinity) <= cursor;
 		query.prepend({
-			matches: current => identity(current) === branch && current.hasMoreBefore,
+			overlaps,
+			matches: current => overlaps(current) && current.oldestSequence === cursor,
 			async read(client, signal) {
 				const older = await readPage(client, scope.reviewer?.sessionId ?? scope.owner, signal, cursor, scope.reviewer);
-				if (identity(older) !== branch) throw new HostError("getSessionConversation", 409);
+				if (chat.mobilePage && !older.mobilePage || identity(older) !== branch) throw new HostError("getSessionConversation", 409);
 				// The live snapshot owns overlapping sequences, removals and turns.
 				// Never join across a branch change or an unfilled gap.
-				return current => (current.oldestSequence ?? Infinity) <= cursor ? retainHistory(prependHistory(older, current), true, anchor, turnId) : current;
+				return current => overlaps(current) ? retainHistory(prependHistory(older, current), true, anchor, turnId) : current;
 			},
 		});
 	}
@@ -381,7 +383,7 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 		changed.current = { instance: scope.instance, branch: identity(query.value), sequence, token };
 		query.refresh();
 	}
-	return { ...query, earlier, refreshEntry };
+	return { ...query, historyLimited, earlier, refreshEntry };
 }
 
 export function restriction(row: Session) {

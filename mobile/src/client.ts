@@ -236,6 +236,15 @@ export class HostError extends Error {
 	}
 }
 
+// Only a conversation page can be retried at a smaller row count. A section
+// conflict, access failure or write response must retain its own semantics.
+export function conversationPageLimit(error: unknown) {
+	return error instanceof HostError &&
+		(error.operation === "getSessionConversation" || error.operation === "getReviewerConversation") &&
+		(error.status === 0 && error.failure === "LIMIT" ||
+			error.status === 409 && error.body?.code === "CHAT_PAGE_METADATA_LIMIT");
+}
+
 // A local refusal is the only safe point to recheck without risking replay.
 export class StaleWrite extends HostError {
 	constructor(operation: string) { super(operation, 0, undefined, undefined, "STALE"); }

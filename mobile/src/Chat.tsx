@@ -7,14 +7,14 @@ import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { PromptFiles, promptParts, type Uploads } from "./PromptFiles";
 import { excerptQuote, OpenReply, ReadBody, ReplyExcerpt, ReplyReader } from "./ReplyReader";
-import { ChevronUp, CircleCheck, Quote, Square } from "lucide-react";
+import { ChevronUp, CircleCheck, CloudAlert, History, Quote, RotateCw, Square } from "lucide-react";
 import { FileComposer, type Echo } from "./Attachments";
 import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
 import { string } from "./interaction";
 import { FeedbackSource, pullRequestEvent } from "./PullRequestEvent";
 import { Markdown } from "./Markdown";
-import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
+import { conversationPageLimit, HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
 import { ReviewCopies } from "./ReviewerRows";
 import { reviewTarget, type Reviewer } from "./reviewers";
 import { crossesGap, reviewInstance, reviewerLive, type ChatScope, type ThreadSnapshot, acceptsMessages, activeTurn, canQuote, canReply, liveChatSession, chatWrite, checkDestination, reviewWriteTarget, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
@@ -487,15 +487,30 @@ export function Chat(props: Props) {
 		!chat.activities.some(item => item.id === messageId && item.activityKind === props.requestKind);
 	const unavailable = changed ? "The linked conversation is no longer available." :
 		replaced ? "This request has changed. Go back to choose again." : undefined;
-	const earlier = !unavailable && chat?.hasMoreBefore && <>
-		<button className={missing ? undefined : "ghost earlier"} data-destination={JSON.stringify(["earlier", identity(chat), chat.oldestSequence])}
-			disabled={!query.verified || query.prepending} aria-busy={query.prepending} onClick={query.earlier}><ChevronUp />Earlier messages</button>
-		{(query.pageError || query.value?.historyLimited) && <small role="alert">Update AO on the host if this page stays unavailable. Tap Earlier messages to retry.</small>}
-	</>;
-	const limited = query.error?.failure === "LIMIT" || query.error?.body?.code === "CHAT_PAGE_METADATA_LIMIT";
+	const earlier = !unavailable && chat?.hasMoreBefore && <div className="earlier">
+		{query.historyLimited && <span role="status"><History aria-hidden />Earlier messages unavailable</span>}
+		<button className={missing && !query.historyLimited ? undefined : "ghost"}
+			data-destination={JSON.stringify(["earlier", identity(chat), chat.oldestSequence])}
+			disabled={!query.verified || query.prepending} aria-busy={query.prepending}
+			onPointerDown={event => event.preventDefault()} onClick={query.earlier}
+			aria-label={query.historyLimited ? "Retry earlier messages" : undefined}>
+			{query.historyLimited ? "Retry" : <><ChevronUp aria-hidden />Earlier messages</>}
+		</button>
+	</div>;
+	const limited = conversationPageLimit(query.error);
 	const read = () => Promise.all([query.refreshIfIdle(), props.refreshTask?.()]);
+	if (limited && !chat) return <div className="chat">
+		<div className="chat-recovery">
+			<CloudAlert aria-hidden />
+			<strong role="status">Couldn’t load the latest messages</strong>
+			<p>{query.error?.failure === "LIMIT" ? "Try again. If your host runs an older version of AO, update it or read this chat on Desktop." :
+				"Try again. If the chat still won’t open, you can read it on Desktop."}</p>
+			<button className="ghost" disabled={!client} onClick={query.refresh}><RotateCw aria-hidden />Retry conversation</button>
+		</div>
+		<Pull name="conversation" read={read} />
+	</div>;
 	return <div className="chat">
-		{limited ? <p role="alert">Update AO on the host to read large conversations, or open this task on Desktop.</p> :
+		{limited ? <p role="status">Latest messages unverified. Retry before sending or responding.</p> :
 			absent ? <p role="status">No saved conversation for this review.</p> : terminal ?
 			<p role="status">Terminal only · Use Desktop to inspect this reviewer.</p> :
 			<QueryState query={query} name={reviewer ? "reviewer history" : "conversation"} />}

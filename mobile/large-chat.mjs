@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { settle } from "./screen-space.mjs";
 
-// Synthetic host only. The base bundle receives the same over-limit entry
-// through the legacy transport, the current one receives its projection.
-export function largeHost(before) {
+// Synthetic host only. Exercise the host conflict separately from the native limit.
+export function largeHost() {
 	const intro = "I checked both approaches to the northern creek crossing.";
 	const section = "## Ridge track\n\nThe ridge is the shorter route. Follow the blue markers until the path turns east above the creek.";
 	const report = intro + "\n\n" + section + "\n\nThe steps are dry and the handrail is in place. Take care on the loose gravel just past the bend.\n\n" +
@@ -20,7 +19,17 @@ export function largeHost(before) {
 	const steps = [3, 4, 5].map(n => ({ ...stamp(n, 41), kind: "activity", activityKind: "command", summary: "Read trail data",
 		status: "completed", detail: { command: "cat route-" + n + ".json" } }));
 	const latest = { ...msg(6, 42, intro + "\n\n" + section), bodyRef: markdown };
+	window.prepareTaskRows = tasks => { tasks[0].displayName = "Creek survey"; };
 	window.largeReads = [];
+	window.historyReads = [];
+	window.pageFailure = "latest";
+	const crossing = (sequence, minute, text, human) => ({ ...msg(sequence, minute, text, human), turnId: "creek",
+		createdAt: "2026-11-01T23:0" + minute + ":00Z" });
+	const current = [
+		crossing(3, 3, "Which crossing should we use after rain?", true),
+		crossing(4, 3, "I’ll compare the two tracks and check the river report."),
+		crossing(8, 4, "**Take the northern footbridge.** The ford is still underwater.\n\nFollow the blue markers along the ridge. Turn east at the last sign and rejoin the creek path after the bridge."),
+	];
 	window.largeReply = (op, args, respond) => {
 		if (op === "getSessionConversationSection") {
 			const parts = args.token === output.token ? log : reply;
@@ -35,8 +44,25 @@ export function largeHost(before) {
 			throw new Error("Unexpected section offset");
 		}
 		if (op !== "getSessionConversation") return false;
+		if (window.pageFailure === "legacy" && markdown.bytes > 524288) {
+			window.largeReads.push(args.limit);
+			return respond({ failure: "LIMIT" }), true;
+		}
+		if (window.pageFailure) {
+			const earlier = !!args.beforeSequence;
+			if (earlier) window.historyReads.push([args.beforeSequence, args.limit]);
+			else window.largeReads.push(args.limit);
+			if (window.pageFailure === "latest" || earlier && window.pageFailure === "history")
+				return respond({ status: 409, body: { code: "CHAT_PAGE_METADATA_LIMIT" } }), true;
+			return respond({ status: 200, body: { sessionId: args.sessionId, mobilePage: true, conversationId: "crossing", activeBranchId: "main",
+				usage: { contextUsed: 48000, contextWindow: 128000 }, mode: "chat", controller: "ready", turns: [],
+				oldestSequence: earlier ? 1 : 3, latestSequence: 8, hasMoreBefore: !earlier,
+				messages: earlier ? [crossing(1, 2, "Use yesterday’s field notes.", true), crossing(2, 2, "The ranger confirmed the bridge opened on Friday.")] : current,
+				activities: earlier ? [] : steps.map((item, i) => ({ ...item, id: "step" + i, sequence: 5 + i,
+					summary: "Read route-" + (5 + i) + ".json", detail: { command: "cat route-" + (5 + i) + ".json" } })),
+			} }), true;
+		}
 		window.largeReads.push(args.limit);
-		if (before && markdown.bytes > 524288) return respond({ failure: "LIMIT" }), true;
 		const earlier = !!args.beforeSequence;
 		const messages = earlier ? [msg(1, 38, "I’ll compare both tracks.")] : [msg(2, 40, "Which crossing should we use after rain?", true), latest];
 		if (window.showLog && !earlier) {
@@ -68,14 +94,64 @@ export async function checkLarge({ page, button, before, capture, back }) {
 	}
 	await resize(...sizes[0]);
 	await button(/River Atlas/).tap();
-	await button(/Survey creek/).tap();
+	const task = button(/Creek survey/);
+	const field = page.locator(".reply textarea").first();
+	const retry = button("Retry conversation");
+	const limits = before ? [12] : [12, 4, 1];
+	await task.tap();
+	await retry.waitFor();
+	assert.equal(await field.count(), 0);
+	assert.deepEqual(await page.evaluate(() => window.largeReads), limits);
+	await show((before ? "before-" : "") + "latest");
+	await page.evaluate(() => { window.pageFailure = "history"; });
+	await retry.tap();
+	await field.fill("Add this to the map.");
+	await resize(...sizes[0]);
+	await field.evaluate(el => el.setSelectionRange(4, 8));
+	await button("Earlier messages").tap();
+	const earlier = button("Retry earlier messages");
+	await (before ? retry : earlier).waitFor();
+	assert.deepEqual(await page.evaluate(() => window.historyReads), limits.map(n => [3, n]));
+	assert.equal(await button("Send message").isEnabled(), !before);
+	if (!before) assert.deepEqual(await field.evaluate(el => [el.selectionStart, el.selectionEnd, el === document.activeElement]), [4, 8, true]);
+	await field.blur();
+	await show((before ? "before-" : "") + "history");
 	if (before) {
-		await page.getByText(/response is too large/).waitFor();
+		await back();
+		await page.evaluate(() => { window.pageFailure = "legacy"; window.largeReads = []; });
+		await task.tap();
+		await retry.waitFor();
 		assert.deepEqual(await page.evaluate(() => window.largeReads), [12, 4, 1]);
 		await show("before");
 		return;
 	}
-	const field = page.locator(".reply textarea").first();
+	assert.equal(await retry.count(), 0);
+	assert.ok((await earlier.boundingBox()).height >= 48);
+	await button("Attach files").tap();
+	await button(/^2 files/).waitFor();
+	await field.focus();
+	await field.evaluate(el => el.setSelectionRange(4, 8));
+	await resize(...sizes[0]);
+	await resize(...sizes[1]);
+	await page.evaluate(() => { window.burstEvents(); });
+	await page.waitForFunction(() => window.largeReads.length === 5);
+	await page.evaluate(() => { window.pageFailure = "recovered"; window.holdNext("getSessionConversation"); });
+	await earlier.tap();
+	await page.waitForFunction(() => window.held.has("getSessionConversation"));
+	assert.ok(await earlier.isDisabled());
+	await page.evaluate(() => window.held.get("getSessionConversation")());
+	await page.getByText("The ranger confirmed the bridge opened on Friday.").waitFor();
+	assert.ok(await button(/^2 files/).isVisible());
+	assert.deepEqual(await page.evaluate(() => window.historyReads), [12, 4, 1, 12].map(n => [3, n]));
+	assert.equal(await earlier.count(), 0);
+	assert.equal(await button("Earlier messages").count(), 0);
+	assert.equal(await field.inputValue(), "Add this to the map.");
+	assert.deepEqual(await field.evaluate(el => [el.selectionStart, el.selectionEnd, el === document.activeElement]), [4, 8, true]);
+	await field.fill("");
+	await back();
+	await resize(...sizes[0]);
+	await page.evaluate(() => { window.pageFailure = ""; });
+	await task.tap();
 	const reader = button("Read full reply");
 	await reader.waitFor();
 	assert.equal(await field.evaluate(el => el === document.activeElement), false);
@@ -119,5 +195,5 @@ export async function checkLarge({ page, button, before, capture, back }) {
 	await capture("light-regular");
 	for (const control of [output, button("Earlier messages")]) assert.ok((await control.boundingBox()).height >= 48);
 	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-	console.log("Large conversation, reader, output, fold, Back and earlier history passed");
+	console.log("Latest and earlier page recovery, draft, files, large conversation, reader, output, fold and Back passed");
 }
