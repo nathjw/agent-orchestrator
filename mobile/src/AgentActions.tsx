@@ -5,6 +5,7 @@ import { HostError, type PairedClient } from "./client";
 import { instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
 import { HeaderOptions, useChatMenu } from "./Header";
 import { TaskFeedback, type Navigation } from "./Shell";
+import { ReadState, RequestNotice } from "./Status";
 import { Sheet, sheetPortal } from "./Surface";
 import { refused, useTaskRead, useTaskReview } from "./taskReview";
 import { useCommitView, useView } from "./Workspace";
@@ -16,7 +17,6 @@ function actionIcon(action: Action, orchestrator: boolean) {
 	return orchestrator && action === "stop" ? CircleStop : orchestrator && action === "all" ? Users : icons[action];
 }
 const changed = "Agent, task or access changed. Review the latest state in the menu.";
-const unconfirmed = "Request unconfirmed. Check the current state before trying again.";
 
 function Confirmation({ action, review, projectLabel, memberName, cancel, apply }: {
 	action: Action; review: Review; projectLabel?: string; memberName?: string; cancel: () => void; apply: () => void;
@@ -65,7 +65,10 @@ function StopResults({ results, close, team }: { results: Outcome[]; close: () =
 }
 
 interface Intent { action: Action; review: Review; client: PairedClient; continuity: number }
-interface Props extends Target { client?: PairedClient; nav: Navigation; stale: boolean; member?: { name: string; open: () => void } }
+interface Props extends Target {
+	client?: PairedClient; nav: Navigation; stale: boolean;
+	member?: { name: string; open: () => void; header: boolean };
+}
 
 export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 	const { row, lead, project, projectLabel } = target;
@@ -76,13 +79,15 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 	const [notice, report] = useState("");
 	const [retry, offer] = useState<string>();
 	const [pending, wait] = useState(false);
+	const [checking, setChecking] = useState(false);
 	const active = useRef<AbortController | undefined>(undefined);
 	const scope = { project, instance: instance(lead), agent: instance(row), form: "agent-controls" };
-	const [uncertain, mark] = useView(scope, "uncertain", false);
-	const commit = useCommitView<boolean>(scope, "uncertain");
+	const [uncertain, mark] = useView<Action | boolean>(scope, "uncertain", false);
+	const commit = useCommitView<Action>(scope, "uncertain");
 	const ready = useWriteState(client) === "ready" && !stale;
 	const key = JSON.stringify([scope, projectLabel, nav.route.detail, lead.agentRevision, row.agentRevision]);
-	const open = member ? menu : moreOpen;
+	const header = !member || member.header;
+	const open = menu || header && moreOpen;
 	const available = eligible(lead) && eligible(row);
 	const state = useTaskRead(available && (open || intent || retry) ? client : undefined, project, key,
 		(api, signal) => inspectAgent(api, signal, target));
@@ -120,7 +125,7 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 		try {
 			// Flush drafts and persist only uncertainty. A reload cannot replay
 			// the write or inherit consent to perform the second step.
-			await commit(true, signal);
+			await commit(action, signal);
 			const run = (step: Action) => check(signal, step === "all" || reviewed.orchestrator ? undefined : [lead.id, row.id],
 				guard => dispatchAgent(client, signal, guard, () => { sent = true; }, target, reviewed, step, stopped));
 			let result = await run(action);
@@ -131,13 +136,16 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 				result = await run("resume");
 				if (!current()) return;
 			}
-			// A malformed single-stop receipt needs the same read-only check as a lost reply.
-			const unknownStop = reviewed.orchestrator && action === "stop" && result.results?.[0]?.state === "unknown";
-			if (!unknownStop) mark(undefined);
+			// A malformed receipt needs the same read-only check as a lost reply.
+			const unknown = result.results?.some(r => r.state === "unknown");
+			if (!unknown) mark(undefined);
 			if (result.changed) report((stopped ? "Stop confirmed. Start skipped. " : "") + changed);
 			else if (result.next) nav.open(taskRoute(result.next));
-			else if (result.results) display(result.results);
-			else report(action === "restart" ? "Agent restarted." : "Agent resumed.");
+			else if (result.results) {
+				const outcome = result.results[0];
+				if (action === "stop" && outcome?.state === "stopped") nav.confirmed(reviewed.orchestrator ? "Orchestrator stopped" : "Agent stopped");
+				else if (!unknown || action === "all") display(result.results);
+			} else nav.confirmed(action === "restart" ? "Agent restarted" : "Agent resumed");
 		} catch (error) {
 			if (!sent || refused(error)) mark(undefined);
 			if (!current()) return;
@@ -157,59 +165,66 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 	}
 
 	async function reconcile() {
-		if (!ready || !client || active.current) return;
+		if (!uncertain || !ready || !client || active.current) return;
 		const controller = active.current = new AbortController();
 		const { signal } = controller;
 		const continuity = client.continuity;
-		wait(true);
+		setChecking(true);
 		try {
 			const { body: { session } } = await client.read("getSession", { sessionId: row.id }, signal);
-			if (signal.aborted || continuity !== client.continuity) return;
+			if (signal.aborted || client.signal.aborted || continuity !== client.continuity) return;
 			if (!valid(session) || instance(session) !== instance(row) || session.kind !== row.kind ||
-				session.projectId !== row.projectId || session.taskParentId !== row.taskParentId) throw new Error();
+				session.projectId !== row.projectId || session.taskParentId !== row.taskParentId ||
+				session.statusReadiness !== "ready" || !session.status || session.status === "no_signal") throw new Error();
 			mark(undefined);
 			report((member?.name ?? agentName(row)) + " · " + presentation(session).label + ". The earlier request is unconfirmed.");
 		} catch {
-			if (!signal.aborted) report("Couldn’t verify this agent.");
+			if (!signal.aborted && continuity === client.continuity) report("Couldn’t verify this agent.");
 		} finally {
 			active.current = undefined;
-			wait(false);
-			state.afterAttempt();
-			if (!client.signal.aborted) client.invalidate();
+			setChecking(false);
 		}
 	}
 
+	const orchestrator = lead.kind === "orchestrator";
+	const subject = orchestrator ? projectLabel ?? title(lead) : uncertain === "all" ? title(lead) : member?.name ?? agentName(row);
+	const operation = typeof uncertain === "string" && (orchestrator && uncertain === "stop" ? stopOrchestrator : labels[uncertain]);
+	const guidance = checking ? "Checking…" : !client ? "Host unavailable. Reconnect to check." :
+		notice || (!ready ? "Waiting for verified status." : "Check before retrying.");
 	const button = (action: Action, hint?: string) => {
 		if (!review || !permits(review, action)) return null;
 		const Icon = actionIcon(action, review.orchestrator);
 		const label = review.orchestrator && action === "stop" ? stopOrchestrator : labels[action];
-		return <button className="ghost" data-lifecycle={action} disabled={uncertain} onClick={() => choose(action)}>
+		return <button className="ghost" data-lifecycle={action} disabled={!!uncertain} onClick={() => choose(action)}>
 			<Icon />{label}{hint && <small>{hint}</small>}</button>;
 	};
-	const single = button(review?.exited ? "resume" : "restart", row.taskParentId && !member ? title(row) : undefined);
+	const single = review?.exited ? "resume" : "restart";
 	const scopeLabel = review?.orchestrator ? projectLabel : row.taskParentId ? title(lead) : project ? "This task" : "This chat";
 	return <>
-		{member ? available && <>
+		{member && available && <>
 			<button className="ghost member-actions" aria-label={"Actions for " + member.name} data-destination={instance(row)} onClick={e => {
 				e.currentTarget.focus(); show(true);
 			}}><MoreHorizontal /></button>
 			{menu && sheetPortal(<Sheet panel="options" title={member.name} close={() => show(false)}>
 				<div className="panel-list" data-lifecycle="member"><strong>{member.name}</strong>
 					<button className="ghost" onClick={member.open}><MessageSquare />{row.mode === "chat" ? "Open conversation" : "Open details"}</button>
-					{single}{button("stop")}
+					{button(single)}{button("stop")}
 				</div>
 			</Sheet>)}
-		</> : <HeaderOptions more section="agents">
-			{single}{review?.orchestrator && button("stop")}{button("all", scopeLabel)}{button("reset")}
+		</>}
+		{header && <HeaderOptions more section="agents">
+			{button(single, row.taskParentId ? title(row) : undefined)}
+			{review?.orchestrator && button("stop")}{button("all", scopeLabel)}{button("reset")}
 		</HeaderOptions>}
 		<TaskFeedback>
-			{pending ? <p role="status">Waiting for the host…</p> : (uncertain || notice) && <div role="status">
-				{notice} {uncertain && unconfirmed}
-				{!uncertain && retry && review?.key === retry && review.exited && <button className="ghost" onClick={() => choose("resume")}>Retry start</button>}
-				<button className="ghost" disabled={uncertain && !ready} onClick={uncertain ? reconcile : () => {
-					report(""); offer(undefined);
-				}}>{uncertain ? lead.kind === "orchestrator" ? "Check status" : "Check state" : "Dismiss"}</button>
-			</div>}
+			{pending ? <ReadState label="Waiting for the host…" /> : uncertain ?
+				<RequestNotice disabled={!ready || checking} check={reconcile}>
+					{operation && <>{operation} · </>}<bdi>{subject}</bdi>. {guidance}
+				</RequestNotice> : notice && <div role="status">
+					{notice}
+					{retry && review?.key === retry && review.exited && <button className="ghost" onClick={() => choose("resume")}>Retry start</button>}
+					<button className="ghost" onClick={() => { report(""); offer(undefined); }}>Dismiss</button>
+				</div>}
 		</TaskFeedback>
 		{sheetPortal(<>
 			{intent && <Confirmation {...intent} memberName={member?.name} projectLabel={projectLabel} cancel={() => {

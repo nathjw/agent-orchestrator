@@ -88,6 +88,63 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 	return { state, calls, view, connect, storage };
 }
 
+it("waits for verified empty history and keeps cached messages during a new connection", async () => {
+	vi.useFakeTimers();
+	onTestFinished(() => { vi.useRealTimers(); });
+	const { state, view, connect } = fixture();
+	let release!: () => void;
+	state.holdPage = deliver => { release = deliver; };
+	state.chat = { ...snapshot(), controller: "connecting", messages: [], latestSequence: 0 };
+	const client = connect();
+	const app = render(view(client));
+	const tick = async (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+	await tick(100);
+	expect(screen.queryByText("Connecting…")).toBeNull();
+	await tick(120);
+	const connecting = screen.getByText("Connecting…");
+	expect(connecting.querySelectorAll(".chat-lattice-dot")).toHaveLength(16);
+	await act(async () => release());
+	expect(screen.getByText("Connecting…")).toBe(connecting);
+	expect(screen.queryByText(/No messages|Read-only/)).toBeNull();
+	expect(screen.queryByRole("textbox")).toBeNull();
+	const refresh = async () => {
+		client.invalidate();
+		await tick(610);
+		await act(async () => release());
+	};
+	state.chat.controller = "ready";
+	await refresh();
+	expect(screen.getByText("No messages yet.")).toBeVisible();
+	state.chat = snapshot();
+	await refresh();
+	client.invalidate();
+	await tick(900);
+	expect(screen.getByText("First reply")).toBeVisible();
+	expect(screen.queryByText(/Connecting…|No messages/)).toBeNull();
+	app.rerender(view());
+	client.close();
+	const replacement = connect();
+	app.rerender(view(replacement));
+	await tick(300);
+	expect(screen.getByText("Last known messages")).toBeVisible();
+	expect(screen.getByText("First reply")).toBeVisible();
+	expect(screen.queryByText(/Connecting…|No messages/)).toBeNull();
+	expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+	await act(async () => release());
+	expect(screen.getByText("First reply")).toBeVisible();
+});
+
+it("replaces an empty snapshot with failure when the latest read fails", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.messages = [];
+	render(view(connect()));
+	await screen.findByText("No messages yet.");
+	state.over = "LIMIT";
+	fireEvent.click(screen.getByRole("button", { name: "Refresh conversation" }));
+	await screen.findByText(/Latest messages unverified/);
+	expect(screen.queryByText(/Connecting…|No messages/)).toBeNull();
+});
+
 it.each([
 	{ messageId: "absent" }, { turnId: "old-turn" }, { messageId: "1", turnId: "old-turn" },
 	{ messageId: "1", conversationId: "different" },

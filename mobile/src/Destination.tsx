@@ -42,6 +42,7 @@ import { entryKey, type InboxQuery } from "./inboxModel";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { HeaderOptions, ScreenHeader, Views, connection, useChatMenu } from "./Header";
+import { ReadState } from "./Status";
 import { TaskFeedback, type Detail, type Navigation, type TaskTab } from "./Shell";
 import { QueryState, TaskStatus } from "./TaskList";
 import { itemScope, ReadingPane, useAppearance, useView, type Scope } from "./Workspace";
@@ -342,7 +343,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 	if (!row) return <ReadingPane scope={scope} label="Task details" refreshLabel={results ? "results" : "details"}
 		refresh={() => Promise.all([query.refreshIfIdle(), results && history.refreshIfIdle(), queue?.query.refreshIfIdle()])}>
 		<ScreenHeader title={target.agent} state={target.tab} />
-		{query.loading || client && !query.error ? <p role="status">Loading task…</p> : <>
+		{client && !query.error ? <ReadState pane label={target.tab === "Chat" ? "Connecting…" : "Loading task…"} /> : <>
 			<Reference {...context} target={target} reason={query.error?.status === 404 ?
 				"This task or agent is no longer available here. Go back to choose another." :
 				"Can’t open this task. Check access on the selected host."} />
@@ -394,6 +395,8 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 		(project || row.mode === "chat") && (project ? "Rename task" : "Rename chat");
 	const configure = !reviewerRoute && hasTaskSettings({ lead, row }) ? () => showSettings({ owner, reply }) : undefined;
 	const details = fullView && target.tab === "Details";
+	// On Team the selected child's row owns both menus and one request receipt.
+	const headerAgent = target.tab === "Team" && row.taskParentId ? row : undefined;
 	const controls = !reviewerRoute && lead.kind === "worker" && !row.taskParentId && <TaskControls key={target.instance}
 		lead={lead} client={client} stale={!query.verified} details={details}
 		finish={fullView && !target.orchestrator ? { project, agents, unavailable, nav, related, results, refresh: query.afterAttempt } : undefined} />;
@@ -414,7 +417,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 			</HeaderOptions>
 		</ScreenHeader>
 		{!details && controls}
-		{!reviewerRoute && fullView && <AgentActions key={owner} {...context} lead={lead} row={row} nav={nav}
+		{!reviewerRoute && fullView && !headerAgent && <AgentActions key={owner} {...context} lead={lead} row={row} nav={nav}
 			stale={!query.verified || !!transition || !!related && related.state !== "completed"} />}
 		{!reviewerRoute && (ownsQueue || related) && query.verified && <QueueLink lead={lead} client={client} nav={nav} target={target} />}
 		{!reviewerRoute && <HeaderOptions more section="links">
@@ -470,7 +473,8 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 				</>}
 				{!fullView ? <Reference {...context} target={target} reason="Open this reference on Desktop to see the requested view." /> :
 					target.tab === "Team" ? <>{unavailable && <p role="alert">Some task agents are unavailable.</p>}
-						<Team stale={!query.verified || !!transition || !!related && related.state !== "completed"} handle={host.handle} lead={lead} agents={agents} nav={nav} client={client} reviews={relevant ? reviews : undefined} /></> :
+						<Team headerAgent={headerAgent} stale={!query.verified || !!transition || !!related && related.state !== "completed"}
+							handle={host.handle} lead={lead} agents={agents} nav={nav} client={client} reviews={relevant ? reviews : undefined} /></> :
 					target.tab === "Results" ? <Results open={openFile}
 						query={history} recovery={recovery} row={row} host={host} client={client} nav={nav}
 						refreshTask={query.refresh} stale={!query.verified} agents={agents}

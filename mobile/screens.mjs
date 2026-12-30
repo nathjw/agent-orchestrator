@@ -142,7 +142,13 @@ export async function checkScreens({ page, button, capture, back, before }) {
 		await page.waitForFunction(() => window.held.has("listProjects"));
 		await field.press("Control+Enter");
 		assert.ok(await send.isDisabled());
+		await page.evaluate(() => window.holdNext("getSessionConversation"));
 		await page.evaluate(() => window.held.get("listProjects")());
+		await page.waitForFunction(() => window.held.has("getSessionConversation"));
+		await page.getByText("Last known messages").waitFor();
+		await settle(page);
+		assert.ok(await send.isDisabled());
+		await page.evaluate(() => window.held.get("getSessionConversation")());
 	}
 	await send.click({ trial: true });
 	if (!before) {
@@ -471,8 +477,16 @@ async function growReply({ page, button, field, send, pane, before, resize, capt
 		assert.ok(await send.isDisabled());
 		await reach(field, button("Attach files"), send);
 		assert.equal((await page.locator(".reply").boundingBox()).height, 60);
-		assert.ok(await field.evaluate(el => el.matches(":focus-visible") && getComputedStyle(el).outlineStyle === "none" &&
-			getComputedStyle(el.closest(".reply-line")).boxShadow.endsWith("0px 0px 0px 1px inset")));
+		assert.deepEqual(await field.evaluate(el => {
+			const line = el.closest(".reply-line");
+			const field = getComputedStyle(el);
+			const stroke = getComputedStyle(line, "::after");
+			return {
+				focused: el.matches(":focus-visible"), outline: field.outlineStyle,
+				fieldShadow: field.boxShadow, lineShadow: getComputedStyle(line).boxShadow,
+				width: stroke.borderWidth, style: stroke.borderStyle, matchesCaret: stroke.borderColor === field.caretColor,
+			};
+		}), { focused: true, outline: "none", fieldShadow: "none", lineShadow: "none", width: "1px", style: "solid", matchesCaret: true });
 	}
 	await capture(prefix + "-empty");
 	await page.keyboard.type("Check the crossing.");

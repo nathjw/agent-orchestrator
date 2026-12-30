@@ -5,6 +5,7 @@ import { instance, taskRoute, title } from "./discovery";
 import { finishBlock, finishKey, inspectFinish, lifecycleLead, returning, type Controls, type Finish, type Step } from "./finishReview";
 import { ready as delivered } from "./planning";
 import type { Summary } from "./queue";
+import { ReadState, RequestNotice } from "./Status";
 import { TaskFeedback, type Navigation } from "./Shell";
 import { Sheet, sheetPortal } from "./Surface";
 import { refused, useTaskRead, useTaskReview } from "./taskReview";
@@ -241,16 +242,19 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 	const copy = sheet && description(sheet.action, !project, sheet.name);
 	const compact = sheet && (!project || returning(sheet.action));
 	const destructive = sheet?.action === "stop" || !project && sheet?.action === "archive";
+	const request = receipt && (receipt.action === "start" ? "Resume agent" :
+		description(receipt.action, !project, title(lead)).label);
 	const feedback = <>
 		<TaskFeedback>
-			{pending ? <p role="status">Checking the {noun} and waiting for the host…</p> : receipt && !partial && <>
-				<p role="alert">{current?.operation ? "Task operation in progress. Check Details or recover on Desktop." :
-					"Request unconfirmed. Check the latest state before acting again."}</p>
-				<button className="secondary" disabled={!client || result.loading} onClick={() => {
-					setChecking(receipt);
-					result.afterAttempt();
-				}}>Check task state</button>
-			</>}
+			{pending ? <ReadState label={"Checking the " + noun + " and waiting for the host…"} /> : receipt && !partial &&
+				<RequestNotice title={current?.operation ? "Task operation in progress" : undefined}
+					disabled={!client || !!result.loading} check={() => {
+						setChecking(receipt);
+						result.afterAttempt();
+					}}>
+					{request}. {!client ? "Host unavailable. Reconnect to check." : result.error ? "Couldn’t verify the " + noun + "." :
+						current?.operation ? "Check Details or recover on Desktop." : "Check before retrying."}
+				</RequestNotice>}
 			{partial && <div role="status" className="restored"><strong><CircleAlert />{project ? "Task" : "Chat"} {partial.restored ? "restored" : "reopened"}</strong>
 				<p>{partial.message}</p><button className="ghost" onClick={() => setPartial(undefined)}>Dismiss</button></div>}
 			{error && <p role="alert">{error} <button className="ghost" onClick={() => report("")}>Dismiss</button></p>}

@@ -1,7 +1,7 @@
 import { useChatRequest, type RequestInbox, type RequestSearch } from "./ChatRequest";
 import { Pull } from "./Pull";
 import { createPortal } from "react-dom";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActionRow, FileIcon } from "./ActionRow";
 import { BotIcon } from "../../packages/product-ui/src/icons";
 import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../frontend/src/renderer/lib/render-frame";
@@ -9,7 +9,7 @@ import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { PromptFiles, promptParts, type Gallery, type Uploads } from "./PromptFiles";
 import { excerptQuote, OpenReply, ReadBody, ReplyExcerpt, ReplyReader, validBodyRef } from "./ReplyReader";
-import { ChevronUp, CircleCheck, CircleStop, CloudAlert, History, Lock, Quote, RotateCw, Square } from "lucide-react";
+import { ChevronUp, CircleCheck, CircleStop, CloudAlert, History, Lock, MessageSquare, Quote, RotateCw, Square } from "lucide-react";
 import { FileComposer, type Echo } from "./Attachments";
 import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
@@ -26,7 +26,8 @@ import { ArtifactLinks, artifactReference, PromptRefresh, type ReportLink, useEv
 import type { FileEntry } from "./files";
 import { ApprovalMenu } from "./ApprovalPolicy";
 import { ModelEffortMenu } from "./ModelEffort";
-import { ChatContext, HeaderOptions, HeaderScope } from "./Header";
+import { ReadState } from "./Status";
+import { ChatContext, Connection, HeaderOptions, HeaderScope } from "./Header";
 import { Companion, type Navigation } from "./Shell";
 import { Confirmation, PortalSheets, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
@@ -73,8 +74,8 @@ function readOnlyStatus(row: Session, chat: Conversation, reason?: string) {
 			<span><Lock aria-hidden />Read-only</span>
 		</div>;
 	}
-	const state = chat.controller === "recovering" ? "Recovering conversation" :
-		chat.controller === "connecting" ? "Connecting" : presentation(row).label;
+	if (chat.controller === "connecting") return null;
+	const state = chat.controller === "recovering" ? "Recovering conversation" : presentation(row).label;
 	return <small>Read-only · {state}</small>;
 }
 
@@ -162,7 +163,8 @@ function EarlierDraft({ scope }: { scope: Scope }) {
 	</>;
 }
 
-function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }: Props & {
+function Thread({ chat, scope, earlier, recent, refreshEntry, search, availability, ...props }: Props & {
+	availability?: ReactNode;
 	search: RequestSearch;
 	refreshEntry: (sequence: number, token: string) => void; recent: () => void; chat: ThreadSnapshot; scope: ChatScope; earlier?: ReactNode }) {
 	const { client, handle, row, lead, messageId, nav, stale, inputCard } = props;
@@ -484,7 +486,9 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 						<ChevronUp aria-hidden />Earlier messages
 					</button>
 				</div> : earlier}
-				{!rows.length && !chat.hasMoreBefore && !activity && <p>No messages yet.</p>}
+				{!stale && !rows.length && !chat.messages.length && !chat.hasMoreBefore && !activity && !unconfirmed.length &&
+					chat.conversationId && !chat.liveStateIncomplete && (acceptsMessages(chat) || chat.controller === "stopped") &&
+					<ReadState pane icon={MessageSquare} label="No messages yet." />}
 				{rows.map((item, index) => {
 					const first = Array.isArray(item) ? item[0].row : item;
 					const previous = rows[index - 1];
@@ -527,6 +531,8 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 				</article>)}
 			</ReadingPane>
 		</div></FeedbackSource.Provider>
+		{/* Keep the first visible message in place as the connection settles. */}
+		{availability}
 		{closed && problem && <p role="alert">{problem}</p>}
 		{reviewer ? <ReviewCopies lead={lead} member={reviewer} excludeVersion={scope.version} /> :
 			<EarlierDraft scope={{ ...view, version: "1" }} />}
@@ -587,6 +593,13 @@ export function Chat(props: Props) {
 		</button>
 	</div>;
 	const limited = conversationPageLimit(query.error);
+	const { phase } = useContext(Connection);
+	const emptyPage = !chat || !chat.messages.length && !chat.activities.length && !chat.hasMoreBefore;
+	const connecting = !phase && client && !query.error && !absent && !unavailable && !missing &&
+		(!chat || !query.verified && emptyPage || !reviewer && chat.controller === "connecting" &&
+			!readOnlyStatus(row, chat, restriction(props.lead) || restriction(row)));
+	const availability = connecting ? <ReadState pane={emptyPage} label="Connecting…" /> :
+		!phase && client && chat && !query.error && !query.verified && <small role="status">Last known messages</small>;
 	const read = () => Promise.all([query.refreshIfIdle(), props.refreshTask?.()]);
 	if (limited && !chat) return <div className="chat">
 		<div className="chat-recovery">
@@ -599,10 +612,11 @@ export function Chat(props: Props) {
 		<Pull name="conversation" read={read} />
 	</div>;
 	return <div className="chat">
-		{limited ? <p role="status">Latest messages unverified. Retry before sending or responding.</p> :
+		{connecting && emptyPage ? availability :
+			limited ? <p role="status">Latest messages unverified. Retry before sending or responding.</p> :
 			absent ? <p role="status">No saved conversation for this review.</p> : terminal ?
 			<p role="status">Terminal only · Use Desktop to inspect this reviewer.</p> :
-			<QueryState query={query} name={reviewer ? "reviewer history" : "conversation"} />}
+			query.error && <QueryState query={query} name={reviewer ? "reviewer history" : "conversation"} />}
 		{query.error && !terminal && <button className="ghost" disabled={!client} onClick={query.refresh}>Retry conversation</button>}
 		{!limited && (query.error || absent) && !chat && props.recovery}
 		{(!chat || unavailable || missing) && <Pull name="conversation" read={read} />}
@@ -613,7 +627,7 @@ export function Chat(props: Props) {
 				{earlier}
 				{props.recovery}
 			</section> : <PromptRefresh.Provider value={query.refreshEntry}><Thread search={query} refreshEntry={query.refreshEntry} earlier={earlier} recent={query.refreshFromHead} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
-				scope={{ ...scope, version: identity(chat) }} /></PromptRefresh.Provider>}
+				availability={!emptyPage && availability} scope={{ ...scope, version: identity(chat) }} /></PromptRefresh.Provider>}
 		</>}
 	</div>;
 }

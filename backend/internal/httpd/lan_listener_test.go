@@ -139,23 +139,17 @@ func TestLANManagerAuthGatesSharedHandler(t *testing.T) {
 }
 
 func TestLANManagerServesHTTP2WithoutTLS(t *testing.T) {
-	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	_, base := startShutdownTestLAN(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, r.Proto)
-	})
-	st := &authState{}
-	st.setHash(mobilebridge.HashPassword("secret12"))
-	m := NewLANManager(inner, st, 0, slog.Default())
-	port, err := m.Start(0)
-	if err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	defer m.Stop(context.Background())
+	}))
 
 	protocols := new(http.Protocols)
 	protocols.SetUnencryptedHTTP2(true)
 	client := &http.Client{Transport: &http.Transport{Protocols: protocols}}
-	base := fmt.Sprintf("http://127.0.0.1:%d/anything", port)
-	resp, err := client.Get(base)
+	// Release the pooled h2c connection before the fixture drains the listener.
+	defer client.CloseIdleConnections()
+	url := base + "/anything"
+	resp, err := client.Get(url)
 	if err != nil {
 		t.Fatalf("h2c without auth: %v", err)
 	}
@@ -163,7 +157,7 @@ func TestLANManagerServesHTTP2WithoutTLS(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("h2c without auth: got %d want 401", resp.StatusCode)
 	}
-	req, _ := http.NewRequest(http.MethodGet, base, nil)
+	req, _ := http.NewRequest(http.MethodGet, url, nil)
 	req.Header.Set("Authorization", "Bearer secret12")
 	resp, err = client.Do(req)
 	if err != nil {

@@ -61,8 +61,8 @@ function Orchestrator({ project, client, nav }: { project: string; client?: Pair
 	useLayoutEffect(() => { if (row) nav.replace(taskRoute(row)); }, [row]);
 	return <ReadingPane scope={{ project, form: "orchestrator" }} label="Project orchestrator" refresh={lead.refreshIfIdle}>
 		<ScreenHeader title="Project orchestrator" />
-		<QueryState query={lead} name="the project orchestrator" />
-		{lead.value && !row && <p>No active project orchestrator. Start one on Desktop.</p>}
+		<QueryState query={lead} pane name="the project orchestrator" />
+		{lead.verified && !row && <p>No active project orchestrator. Start one on Desktop.</p>}
 	</ReadingPane>;
 }
 
@@ -194,7 +194,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 			target={target} nav={nav} manage={() => manage("settings")} inbox={inbox} />;
 	const switchProject = () => show(true);
 	return <Connection value={{ phase, editor, setEditor, banner }}><QueueProvider key={id} project={id} client={live} observe={inbox.observeQueue}>
-		<Shell host={displayHost} attentionCount={inbox.value ? own.length : undefined} otherCount={entries.length - own.length}
+		<Shell host={displayHost} client={live} attentionCount={inbox.value ? own.length : undefined} otherCount={entries.length - own.length}
 			incomplete={inbox.stale} partial={inbox.value?.more} project={{ id, label }} banner={!editor && banner} switchContext={switchProject}
 			chooser={switching ? { content: projects, close: closeProjects, search: search.show, searching: search.open } : undefined}
 			onExit={() => {

@@ -1,9 +1,10 @@
 import { busyWorkspace, nearLimit } from "./test/itemHistory";
+import { ScreenHeader } from "./Header";
 import { restoreRoutes, Shell } from "./Shell";
 import { choose, header, menu } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, onTestFinished, expect, it, vi } from "vitest";
 import { Fixture, lab } from "./test/Fixture";
 import { DraftField, itemScope, ReadingPane, useView, Workspace, type Scope } from "./Workspace";
 import { measure } from "./window";
@@ -23,6 +24,68 @@ function resize(width: number, height = 760, scale = 1) {
 	fireEvent(window, new Event("resize"));
 }
 afterEach(() => { delete window.aoWindow; vi.restoreAllMocks(); });
+
+it("announces success once across a fold, expires it and clears it on navigation", async () => {
+	vi.useFakeTimers();
+	onTestFinished(() => { vi.useRealTimers(); });
+	const { port } = device();
+	resize(351);
+	render(<Workspace port={port} handle={lab.handle} initial="">
+		<Shell host={lab} project={{ id: "atlas", label: "Atlas" }} screens={{ Tasks: {
+			list: nav => <><ScreenHeader title="Tasks" /><button onClick={() => nav.open({ kind: "newChat" })}>Open</button></>,
+			detail: (_, nav) => <><ScreenHeader title="Creek survey" />
+				<button onClick={() => nav.confirmed("Agent resumed")}>Confirm</button></>,
+		} }} />
+	</Workspace>);
+	fireEvent.click(button("Open"));
+	fireEvent.click(button("Confirm"));
+	const status = document.querySelector(".sr-only[aria-live]");
+	expect(status).toHaveTextContent("Agent resumed");
+	expect(document.querySelector("header .header-success")).toHaveTextContent("Agent resumed");
+	expect(document.querySelector(".task-feedback:not(:empty)")).toBeNull();
+	resize(692, 716);
+	await act(() => vi.advanceTimersByTimeAsync(4950));
+	expect(document.querySelector(".sr-only[aria-live]")).toBe(status);
+	expect(status).toHaveTextContent("Agent resumed");
+	await act(() => vi.advanceTimersByTimeAsync(100));
+	expect(status).toBeEmptyDOMElement();
+	fireEvent.click(button("Confirm"));
+	back();
+	expect(screen.queryByText("Agent resumed")).toBeNull();
+});
+
+it.each([["atlas", "Task"], ["", "Chat"]])("confirms an archive back in search for project %s without disrupting editing", async (id, noun) => {
+	vi.useFakeTimers();
+	onTestFinished(() => { vi.useRealTimers(); });
+	const { port } = device();
+	resize(351);
+	const scope = { project: id, form: "Tasks" };
+	function Search() {
+		const [value, change] = useView(scope, "search", "");
+		return <ScreenHeader title="Tasks" search={{ scope, label: "Search", value, change, exclusive: true }} />;
+	}
+	render(<Workspace port={port} handle={lab.handle} initial="">
+		<Shell host={lab} project={{ id, label: "Atlas" }} screens={{ Tasks: {
+			list: nav => <><Search /><button onClick={e => nav.select({ kind: "task", sessionId: "a", instance: "a",
+				agent: "a", tab: "Chat" }, e.currentTarget)}>Survey</button></>,
+			detail: (_, nav) => <button onClick={() => nav.finished("a", true)}>Archive</button>,
+		} }} />
+	</Workspace>);
+	header("Search");
+	fireEvent.change(screen.getByRole("searchbox"), { target: { value: "survey" } });
+	fireEvent.click(button("Survey"));
+	fireEvent.click(button("Archive"));
+	const field = screen.getByRole("searchbox") as HTMLInputElement;
+	expect(field).toHaveValue("survey");
+	expect(document.querySelector("header .header-success")).toHaveTextContent(noun + " archived");
+	expect(document.querySelector(".sr-only[aria-live]")).toHaveTextContent(noun + " archived");
+	expect(field).toHaveFocus();
+	field.setSelectionRange(1, 3);
+	await act(() => vi.advanceTimersByTimeAsync(5100));
+	expect(screen.queryByText(noun + " archived")).toBeNull();
+	expect(field).toHaveFocus();
+	expect([field.selectionStart, field.selectionEnd]).toEqual([1, 3]);
+});
 
 it.each([
 	[390, 800, 1, false], [820, 700, 1, true], [520, 700, 1, false],

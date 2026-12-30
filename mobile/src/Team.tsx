@@ -16,7 +16,7 @@ import { isWorkflowPass, type Reviewer, type useReviews } from "./reviewers";
 import { useView } from "./Workspace";
 import { QueryState } from "./TaskList";
 
-interface Props { stale?: boolean; handle: string; lead: Session; client?: PairedClient; nav: Navigation }
+interface Props { stale?: boolean; handle: string; lead: Session; client?: PairedClient; nav: Navigation; headerAgent?: Session }
 
 function memberNames(agents: Session[]) {
 	const names = agents.map((row, i) => {
@@ -75,7 +75,7 @@ function assignmentPin(row: Session, work: Assignment) {
 	return JSON.stringify(["assignment", instance(row), work.id, work.turnId]);
 }
 
-function Member({ stale, handle, preview, lead, row, name, client, nav, work, reports }: MemberProps) {
+function Member({ stale, handle, preview, lead, row, name, client, nav, work, reports, headerAgent }: MemberProps) {
 	const owner = { project: row.projectId, sessionId: row.id };
 	const chat = row.mode === "chat";
 	const child = row === lead ? undefined : row;
@@ -129,8 +129,8 @@ function Member({ stale, handle, preview, lead, row, name, client, nav, work, re
 			<span className="member-copy"><strong>{row === lead ? provider : name}</strong><small>{row === lead ? name : provider}</small></span>
 			<small className={state.tone}>{status}</small><ChevronIcon direction="right" />
 		</button>
-			{row !== lead && row.agentRevision && <AgentActions project={lead.projectId ?? ""} lead={lead} row={row} client={client}
-				stale={!!stale} nav={nav} member={{ name, open: () => open() }} />}
+			{row !== lead && (row.agentRevision || row === headerAgent) && <AgentActions project={lead.projectId ?? ""} lead={lead} row={row} client={client}
+				stale={!!stale} nav={nav} member={{ name, open: () => open(), header: row === headerAgent }} />}
 		</div>
 		{blocked && blocked !== state.label && <p>{blocked}</p>}
 		{chat && !archived(row) && state.needs &&

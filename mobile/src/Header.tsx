@@ -1,5 +1,5 @@
 import { BusyIcon } from "./BusyIcon";
-import { Archive, Bell, Check, CirclePause, FileDiff, FileText, FolderOpen, Inbox, Info, ListChecks, ListOrdered, MessageCircle, Users, Workflow, type LucideIcon } from "lucide-react";
+import { Archive, Bell, Check, CircleCheck, CirclePause, FileDiff, FileText, FolderOpen, Inbox, Info, ListChecks, ListOrdered, MessageCircle, Users, Workflow, type LucideIcon } from "lucide-react";
 import { Children, createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
@@ -19,6 +19,7 @@ export function connection(host: Host) {
 
 type Panel = "Menu" | "Views" | "More";
 interface Slots {
+	success?: string;
 	title: HTMLElement;
 	meter: HTMLElement | null;
 	views: HTMLElement | null;
@@ -155,14 +156,23 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 	const spinner = checking && <ConnectionSpinner />;
 	const subtitle = [status, state, !compact && project !== title && project, !compact && host.label].filter(Boolean);
 	const overflow = !action?.icon && width < (search ? 310 : 320);
+	// Shell owns the single live announcement. When the subtitle is in use,
+	// keep its full width and place the confirmation beside the title.
+	const occupied = notice || status || indicator;
+	const success = slots.success && <small aria-hidden className="header-success">
+		<CircleCheck /><span>{slots.success}</span>
+	</small>;
 	const heading = <strong role="heading" aria-level={1}>{title}</strong>;
 	const inline = checking && children && !indicator;
-	const caption = <span>{inline ? <span className="connection-title">{heading}<ChevronIcon direction="down" /></span> : heading}
-		{(notice || status) && <small>{spinner}{notice || status}</small>}</span>;
+	const caption = <span>{inline || occupied && success ? <span className="connection-title">
+		{heading}{inline && <ChevronIcon direction="down" />}{occupied && success}
+	</span> : heading}
+		{(notice || status) ? <small>{spinner}{notice || status}</small> : !occupied && success}</span>;
 	return <>
 		{createPortal(search && slots.searching ?
 			<>
 				{status && <span role="status" className="search-connection">{spinner || <Info aria-hidden />}<span className="sr-only">{status}</span></span>}
+				{success}
 				<SearchField {...search} close={() => slots.search(false)} />
 			</> : <>
 				{children ? <button className="context" aria-label={["Choose view", title, ...subtitle].join(" · ")}
@@ -189,8 +199,8 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 	</>;
 }
 
-export function Frame({ host, project, children, dual, drawer, hideMore, preview, badge, count, back, editor, more, searching, search, dismissPanels }: {
-	host?: Host; project?: string; children: ReactNode; dual?: boolean; drawer?: ReactNode; badge?: ReactNode;
+export function Frame({ host, project, success, children, dual, drawer, hideMore, preview, badge, count, back, editor, more, searching, search, dismissPanels }: {
+	host?: Host; project?: string; success?: string; children: ReactNode; dual?: boolean; drawer?: ReactNode; badge?: ReactNode;
 	preview?: boolean; hideMore?: boolean; count?: string; back?: { label: string; run: () => void }; editor?: boolean; more?: ReactNode;
 	dismissPanels?: boolean; searching?: boolean; search?: (value: boolean) => void;
 }) {
@@ -223,7 +233,7 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 		wasSearching.current = searching;
 	}, [searching, title]);
 	const slots = host && title && project && search ? {
-		title, meter, registerAction, views: panel === "Views" ? options : null, more: panel === "More" ? options : null,
+		title, meter, success, registerAction, views: panel === "Views" ? options : null, more: panel === "More" ? options : null,
 		reply: panel === "More" ? reply.current : undefined, choose, project, host, width: size.width / size.scale, searching: !!searching, search,
 	} : null;
 	return <div className={"frame" + (drawer || back || search ? " browsing" : "") + (size.short || size.ime ? " short" : "") +

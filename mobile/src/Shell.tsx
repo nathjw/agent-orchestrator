@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useRef, useSta
 import { createPortal } from "react-dom";
 import { Check, CircleCheck, ChevronsUpDown, Inbox, ListChecks, ListOrdered, PanelLeft } from "lucide-react";
 import logo from "../../frontend/assets/ao-logo.svg";
+import type { PairedClient } from "./client";
 import { hasChatPin } from "./discovery";
 import { Frame, HeaderScope, connection } from "./Header";
 import type { DeletedItem } from "./queueActions";
@@ -35,6 +36,7 @@ export interface Navigation {
 	back: () => boolean;
 	consumeReturn: (anchor: string) => boolean;
 	removed: (item: DeletedItem) => void;
+	confirmed: (message: string) => void;
 	resumed: (target: Extract<Detail, { kind: "task" }>) => void;
 	finished: (instance: string, archived: boolean) => void;
 }
@@ -85,9 +87,9 @@ function sameDrawerTarget(current: Record<string, unknown> | undefined, target: 
 	return !!current && Object.keys({ ...current, ...target }).every(key => current[key] === target[key]);
 }
 
-export function Shell({ tools, chooser, host, project, screens, switchContext, needsAttention, onExit, banner, attentionCount, otherCount, incomplete, partial }: {
+export function Shell({ tools, chooser, host, client, project, screens, switchContext, needsAttention, onExit, banner, attentionCount, otherCount, incomplete, partial }: {
 	chooser?: { content: ReactNode; close: () => void; searching: boolean; search: (open: boolean) => void };
-	tools?: (nav: Navigation, current?: string) => ReactNode; host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
+	client?: PairedClient; tools?: (nav: Navigation, current?: string) => ReactNode; host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
 	attentionCount?: number; otherCount?: number; incomplete?: boolean; partial?: boolean;
 	switchContext?: () => void; needsAttention?: boolean; onExit?: () => boolean; banner?: ReactNode;
 }) {
@@ -175,7 +177,17 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		return true;
 	}
 	useBack(back);
-	const [notice, announce] = useState<string>();
+	const [notice, announce] = useState<{
+		message: string; page: Destination; detail?: Detail; handle: string; project: string;
+	}>();
+	function confirm(message: string, owner: Route) {
+		announce({ message, detail: owner.detail, page: owner.page, handle: host.handle, project: project.id });
+	}
+	const visible = notice && !chooser && notice.handle === host.handle && notice.project === project.id &&
+		notice.page === route.page && notice.detail === detail;
+	// A fresh read on the replacement connection may confirm a saved finish.
+	// Clear only feedback that predates the change.
+	useLayoutEffect(() => announce(undefined), [client, client?.continuity]);
 	const { notice: receipt, showDeletion } = useQueueNotice(chooser ? undefined : route, lane);
 	// A confirmed deletion still returns focus to its neighbour after a stream gap.
 	const [deletionReturn, setDeletionReturn] = useState<Route>();
@@ -185,9 +197,10 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 	}, [deletionReturn, deleted]);
 	useLayoutEffect(() => {
 		if (!notice) return;
-		const timer = setTimeout(() => announce(undefined), 3000);
+		if (!visible) { announce(undefined); return; }
+		const timer = setTimeout(() => announce(undefined), 5000);
 		return () => clearTimeout(timer);
-	}, [notice]);
+	}, [notice, visible]);
 	const navigation: Navigation = {
 		deleted,
 		removed: item => {
@@ -216,9 +229,14 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 			showDeletion(destination, item);
 			save([...remaining, destination]);
 		},
+		confirmed: message => {
+			if (!client?.signal.aborted && detail && currentHistory().at(-1)?.detail === detail) confirm(message, route);
+		},
 		resumed: target => {
 			if (detail?.kind !== "task" || detail.instance !== target.instance || currentHistory() !== stored) return;
-			if (target.tab === "Chat" && (detail.tab !== "Chat" || hasChatPin(detail))) navigation.open(target);
+			const open = target.tab === "Chat" && (detail.tab !== "Chat" || hasChatPin(detail));
+			if (open) navigation.open(target);
+			confirm("Agent resumed", open ? { ...route, detail: target } : route);
 		},
 		finished: (instance, archived) => {
 			if (detail?.kind !== "task" || detail.instance !== instance || currentHistory() !== stored) return;
@@ -226,9 +244,10 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 				// Drop all tabs and agent links for this task, preserving its source.
 				const remaining = before.filter(r => r.detail?.kind !== "task" || r.detail.instance !== instance);
 				setEditing(false);
-				save(remaining.length ? remaining : [{ page: route.page }]);
-			}
-			announce((project.id ? "Task" : "Chat") + (archived ? " archived" : " marked complete"));
+				const destination = remaining.at(-1) ?? { page: route.page };
+				save(remaining.length ? remaining : [destination]);
+				confirm((project.id ? "Task" : "Chat") + " archived", destination);
+			} else confirm((project.id ? "Task" : "Chat") + " marked complete", route);
 		},
 		consumeReturn: anchor => {
 			if (pendingReturn.current !== route || route.sourceAnchor !== anchor) return false;
@@ -311,6 +330,8 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		const opener = route.sourceMenu ? content.current?.closest(".frame")?.querySelector<HTMLElement>("header [aria-label=Menu]") :
 			!detail && trigger.current?.isConnected && trigger.current !== document.body ? trigger.current : undefined;
 		if (!detail) trigger.current = null;
+		// Archiving removes the opener. Keep the restored search field's focus.
+		if (!detail && searching && visible) return;
 		// After recreation the list can arrive after Back. Only transfer focus
 		// while it remains on the pane, and only to the original instance.
 		const source = () => pane && Array.from(pane.querySelectorAll<HTMLElement>("button[data-anchor]"))
@@ -375,7 +396,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 			leave(() => navigation.open(next, menu ?? undefined));
 		} }, chooser ? undefined : tool)}
 	</>;
-	return <Frame dismissPanels={deleted} host={host} project={project.label} dual={dual} drawer={drawer} editor={editor} preview={!chooser && primaryChat && image && showSide}
+	return <Frame success={visible ? notice.message : undefined} dismissPanels={deleted} host={host} project={project.label} dual={dual} drawer={drawer} editor={editor} preview={!chooser && primaryChat && image && showSide}
 		hideMore={!!chooser || !detail && route.page !== "Queue"}
 		searching={chooser?.searching ?? searching} search={chooser?.search ?? search} count={"Inbox · " + announcement}
 		badge={shortBadge ? <b aria-hidden="true">{shortBadge}</b> : null}
@@ -386,7 +407,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 			{receipt && <div className="queue-notice-area" style={dual && !size.horizontal ? size.safe : undefined}>
 				<div className="queue-notice" role="status"><CircleCheck aria-hidden />{receipt.message}</div>
 			</div>}
-			{notice && <div className="task-notice" role="status" style={size.safe}><span>{notice}</span></div>}
+			<span className="sr-only" aria-live="polite" aria-atomic="true">{visible && notice.message}</span>
 			<span className="inbox-announce" aria-live="polite" aria-atomic="true">{spoken}</span>
 			{/* Keep the split grid aligned with the physical hinge. */}
 			{!dual && banner}

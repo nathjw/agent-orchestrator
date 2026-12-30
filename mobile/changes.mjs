@@ -623,11 +623,11 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await page.getByRole("dialog", { name: "Put on hold?" }).getByRole("button", { name: "Put on hold", exact: true }).tap();
 	await page.waitForFunction(() => window.held.has("applyTaskCommand"));
 	assert.equal(await page.evaluate(() => window.holdWrite.command), "hold");
-	assert.ok(await page.getByText("Waiting for the host…", { exact: true }).isVisible());
+	await page.getByText("Waiting for the host…", { exact: true }).waitFor();
 	await page.evaluate(() => window.held.get("applyTaskCommand")());
-	const warning = page.getByText(/Receipt unconfirmed/);
+	const warning = page.getByText(/Request unconfirmed/);
 	await warning.waitFor();
-	const check = button("Check task state");
+	const check = button("Check status");
 	await reach(check);
 	for (const [width, height] of [[692, 716], [351, 758]]) {
 		await page.setViewportSize({ width, height });
@@ -636,7 +636,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	}
 	await page.evaluate(() => window.failCheck = true);
 	await check.tap();
-	await page.getByText(/Receipt unconfirmed.*Couldn’t verify/).waitFor();
+	await page.getByText(/Couldn’t verify task state/).waitFor();
 	await page.evaluate(() => { window.failCheck = false; window.holdNext("getTaskWorkflow"); });
 	await check.tap();
 	await page.waitForFunction(() => window.held.has("getTaskWorkflow"));

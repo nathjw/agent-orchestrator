@@ -213,7 +213,7 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 		{activity && failure && <p role="status">{failure}</p>}
 		<ReadingPane ordered refreshLabel="Inbox" refresh={() => Promise.all([attention.refreshIfIdle(), updates.refreshIfIdle()])}
 			key={String(activity)} scope={{ ...scope, form: activity ? "activity" : "attention" }} label={activity ? "Activity" : "Needs you"}>
-			<QueryState query={query} name={activity ? "recent activity" : "human requests"} />
+			<QueryState query={query} pane name={activity ? "recent activity" : "human requests"} />
 			{query.error && client && !query.error.unsupported && <button className="ghost" onClick={query.refreshIfIdle}>Retry</button>}
 			{!rows.length && query.value?.more && <p>No matches on these pages. Load more to check further.</p>}
 			{receipt && <p role="status">Receipt unconfirmed. Check the task on this phone.</p>}

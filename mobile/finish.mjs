@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { coordinateTap, observeControl } from "./refresh.mjs";
-import { settle } from "./screen-space.mjs";
+import { reach, settle } from "./screen-space.mjs";
 
 // A settled version of the settings fixture. Keep the list, roster, task
 // workflow and Chat independent so tests can change one during preflight.
@@ -102,7 +102,7 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 		}
 		await resize(351, 758);
 	}
-	async function start(lifecycle = "open", options = {}) {
+	async function start(lifecycle = "open", options = {}, search = "") {
 		await page.evaluate(() => sessionStorage.clear());
 		await page.reload();
 		await page.evaluate(({ lifecycle, taskId, options }) => {
@@ -110,6 +110,10 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 		}, { lifecycle, taskId: sessionId, options });
 		await resize(351, 758);
 		await button(/River Atlas/).tap();
+		if (search) {
+			await button("Search").tap();
+			await page.getByLabel("Search tasks").fill(search);
+		}
 		if (lifecycle === "archived") {
 			await button(/^Choose view/).tap();
 			await button("Archived").tap();
@@ -243,7 +247,7 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 	await page.evaluate(() => { window.holdNext("getTaskWorkflow"); window.ordered("lab-0", "river-200"); });
 	await page.waitForFunction(() => window.held.has("getTaskWorkflow"));
 	await coordinateTap(page, () => page.evaluate(() => window.held.get("getTaskWorkflow")()));
-	await page.getByText("Task marked complete").waitFor();
+	await page.locator(".header-success").filter({ hasText: "Task marked complete" }).waitFor();
 	await page.getByText(/Waypoint 12/).waitFor();
 	const [done] = await writes();
 	assert.match(done.args.requestId, /^[\da-f-]{36}$/);
@@ -252,14 +256,14 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 	await more();
 	await button("Archive task").waitFor();
 	assert.equal(await button("Mark complete").count(), 0);
-	await page.getByText("Task marked complete").waitFor({ state: "hidden" });
+	await page.locator(".header-success").filter({ hasText: "Task marked complete" }).waitFor({ state: "hidden", timeout: 5500 });
 	assert.equal(await button(/Model & effort|Approval policy/).count(), 0);
 	await record("completed");
 	await button("Archive task").tap();
 	await heading("Archive completed task?").waitFor();
 	await record("archive");
 	await button("Archive task").evaluate(b => { b.click(); b.click(); });
-	await page.getByText("Task archived").waitFor();
+	await page.locator(".header-success").filter({ hasText: "Task archived" }).waitFor();
 	assert.deepEqual(await writes(), [done, { op: "archiveCompletedSession", handle, args: { sessionId, projectId: "lab-0" } }]);
 	await button(/Survey creek crossings/).waitFor({ state: "hidden" });
 	await back();
@@ -285,7 +289,7 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 	await button(/2 files/).waitFor();
 	await choose("Archive task");
 	await button("Stop and archive").tap();
-	await page.getByText("Task archived").waitFor();
+	await page.locator(".header-success").filter({ hasText: "Task archived" }).waitFor();
 	assert.deepEqual(await writes(), [{ op: "killSession", handle, args: { sessionId } }]);
 	await button(/^Choose view/).tap();
 	await button("Archived").tap();
@@ -293,14 +297,20 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 	await button(/View phone copy/).tap();
 	assert.equal(await page.getByLabel("Select to copy").inputValue(), "Keep this phone draft");
 	await button(/Remove Crossings/).waitFor();
-	await start("on_hold");
+	await start("on_hold", {}, "creek");
 	await more();
 	await button("Move to active").waitFor();
 	assert.equal(await button("Mark complete").count(), 0);
 	await button("Archive task").tap();
 	await page.evaluate(() => window.finish.malformed = true);
 	await button("Stop and archive").tap();
-	await page.getByText("Task archived").waitFor();
+	await page.locator(".header-success").filter({ hasText: "Task archived" }).waitFor();
+	const search = page.getByLabel("Search tasks");
+	await button(/Survey creek crossings/).waitFor({ state: "hidden" });
+	await reach(search, button("Clear search"), button("Close search"));
+	assert.equal(await search.inputValue(), "creek");
+	assert.ok(await search.evaluate(el => document.activeElement === el));
+	await capture("archive-search");
 	assert.equal((await writes()).length, 1);
 	await start("completed");
 	await choose("Archive task");
@@ -325,11 +335,11 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 	await choose("Mark complete");
 	await page.evaluate(() => window.finish.drop = true);
 	await confirm.tap();
-	await button("Check task state").waitFor();
+	await button("Check status").waitFor();
 	await page.evaluate(() => { window.finish.drop = false; });
 	await choose("Mark complete");
 	await confirm.tap();
-	await page.getByText("Task marked complete").waitFor();
+	await page.locator(".header-success").filter({ hasText: "Task marked complete" }).waitFor();
 	const attempts = await writes();
 	assert.equal(attempts.length, 2);
 	assert.deepEqual(attempts[0], attempts[1]);
@@ -341,8 +351,8 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 		await button("Stop and archive").tap();
 		await page.waitForFunction(() => window.held.has("killSession"));
 		await page.evaluate(() => { sessionStorage.offline = "1"; window.disconnect(); });
-		await button("Check task state").waitFor();
-		assert.equal(await page.getByText("Task archived").count(), 0);
+		await button("Check status").waitFor();
+		assert.equal(await page.locator(".header-success").filter({ hasText: "Task archived" }).count(), 0);
 		if (leave) await back();
 		await page.evaluate(() => {
 			delete sessionStorage.offline;
@@ -354,12 +364,12 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 			await button("Archived").tap();
 			await button(/Survey creek crossings/).tap();
 			await page.getByText(/Waypoint 12/).waitFor();
-			await button("Check task state").waitFor({ state: "hidden" });
+			await button("Check status").waitFor({ state: "hidden" });
 			await settle(page);
 			await button(/View phone copy/).tap();
 			assert.equal(await page.getByLabel("Select to copy").inputValue(), "Read this after reconnecting");
-			assert.equal(await page.getByText("Task archived").count(), 0);
-		} else await page.getByText("Task archived").waitFor();
+			assert.equal(await page.locator(".header-success").filter({ hasText: "Task archived" }).count(), 0);
+		} else await page.locator(".header-success").filter({ hasText: "Task archived" }).waitFor();
 		await page.evaluate(() => window.held.get("killSession")());
 		assert.equal((await writes()).length, 1);
 	}
@@ -371,7 +381,7 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 	await back();
 	await dialog.waitFor({ state: "hidden" });
 	await page.evaluate(() => window.held.get("getTaskWorkflow")());
-	await page.getByText("Task marked complete").waitFor();
+	await page.locator(".header-success").filter({ hasText: "Task marked complete" }).waitFor();
 	assert.deepEqual((await writes()).map(w => w.op), ["applyTaskCommand"]);
 	await start();
 	await page.evaluate(() => { window.finish.lead = { queueOwned: true }; window.ordered("lab-0"); });
