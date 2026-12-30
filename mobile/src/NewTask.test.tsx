@@ -1253,3 +1253,50 @@ it("replays a pre-policy version 2 attempt byte-for-byte through two empty-recei
 	}
 	expect(JSON.parse(saved).entries.find(([key]: [string]) => key.includes("intentId"))[1]).toEqual(intent);
 });
+
+it("reviews each ordered current slot, keeps permissions and memory local, and submits only the confirmed launch", async () => {
+	const { view, state, writes } = fixture();
+	const reviewers = [
+		{ harness: "codex", agentConfig: { model: "old", effort: "low", permissions: "auto", useMemories: true } },
+		{ harness: "codex", agentConfig: { model: "support", effort: "xhigh" } },
+		{ harness: "claude-code", agentConfig: { model: "third", effort: "medium" } },
+		{ harness: "codex", agentConfig: {} },
+		{ harness: "codex" },
+	];
+	state.defaults.reviewers = reviewers;
+	Object.assign(state.panel, { reviewers, rows: [
+		{ action: "Keep", current: { harness: "codex", model: "resolved", effort: "high", account: "review-login" } },
+		{ action: "Keep", current: { harness: "codex", model: "second" } },
+		{ action: "Keep", current: { harness: "codex", model: "wrong-harness", effort: "low" } },
+	] });
+	render(view);
+	await openReview(true);
+	await screen.findByRole("checkbox");
+	const dialog = screen.getByRole("dialog", { name: "Start this task?" });
+	const summary = within(dialog.querySelector<HTMLElement>(".execution-facts")!);
+	for (const [index, [model, policy]] of [
+		["Codex · resolved · High", "Auto · Memories requested"],
+		["Codex · second · Extra high", "Read-only (default)"],
+		["Claude Code · third · Medium", "Read-only · Fixed by Claude Code"],
+		["Codex · Provider default · Default effort", "Read-only (default)"],
+		["Codex · Model unavailable · Effort unavailable", "Read-only (default)"],
+	].entries()) {
+		const row = summary.getByText(index ? "Supporting reviewer " + index : "Primary reviewer").parentElement!;
+		expect(within(row).getByText(model)).toBeVisible();
+		expect(within(row).getByText(policy)).toBeVisible();
+	}
+	expect(dialog).not.toHaveTextContent(/wrong-harness|old · Low/);
+	expect(button("Start task")).toBeDisabled();
+	fireEvent.click(button("Execution details"));
+	expect(screen.getByText(/review-login/)).toBeVisible();
+	fireEvent.click(button("Execution details"));
+	expect(writes()).toEqual([]);
+	fireEvent.click(screen.getByRole("checkbox"));
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(writes()).toHaveLength(1));
+	expect(writes()[0].args.body).toEqual({
+		clientRequestId: expect.any(String), prompt: "Compare routes", taskType: "implementation", harness: "codex",
+		expectedApprovalMode: "auto", expectedLaunchKey: state.defaults.key, useMemories: false, accountId: "a",
+		workflowRef: "lab.design@2", workflowReaderKey: state.readerKey, workflowPanelKey: "panel", workflowPublisher: state.publisher,
+	});
+});

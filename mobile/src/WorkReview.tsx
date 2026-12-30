@@ -1,16 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Brain, ChevronDown, Clock, Gauge, GitMerge, ListChecks, ListTree, Rocket, Server, ShieldCheck,
-	UserCheck, Workflow, type LucideIcon } from "lucide-react";
+import { Bot, Brain, CircleUserRound, Clock, Gauge, Hash, ListChecks, ListOrdered, Rocket, Server, ShieldCheck,
+	UserCheck, Workflow, Users } from "lucide-react";
 import { operation } from "../../frontend/src/renderer/lib/workflow-run-labels";
-import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { implementationRef } from "../../packages/product-ui/src/workflow-default";
 import { types } from "./discovery";
 import type { Host } from "./hosts";
 import type { QueueReview } from "./queueItemForm";
-import { reviewerName, rolePolicy } from "./queuePolicy";
+import { rolePolicy } from "./queuePolicy";
 import type { LaunchReview } from "./taskLaunch";
 import { launchAutomation, outputs, purpose, requirements, selection, taskMemories, workflowName, type Brief } from "./workSettings";
-import "./work-review.css";
+import { AgentFacts, agentName, capitalise, Cost, Disclosure, ExecutionFacts, Fact, join, proposer, ReviewerFacts, roleLabel } from "./WorkFacts";
 
 // A fast preview can put the confirmation under a second tap on Review.
 export function useReviewOpening() {
@@ -46,44 +45,21 @@ function ReviewBrief({ prompt }: { prompt: string }) {
 	</div>;
 }
 
-function Fact({ icon: Icon, name, children }: { icon: LucideIcon; name: string; children: ReactNode }) {
-	return <div className="review-fact"><dt><Icon aria-hidden />{name}</dt><dd>{children}</dd></div>;
-}
-
-function Automation({ name, enabled, icon }: { name: string; enabled: boolean; icon: LucideIcon }) {
-	return <Fact name={name} icon={icon}><span className={enabled ? "enabled" : undefined}>{enabled ? "On" : "Off"}</span></Fact>;
-}
-
-function Detail({ name, children }: { name: string; children: ReactNode }) {
-	return <div><strong>{name}</strong>{children}</div>;
-}
-
 function ExecutionDetails({ children }: { children: ReactNode }) {
-	const id = useId();
-	const trigger = useRef<HTMLButtonElement>(null);
 	const anchor = useRef(0);
 	const [open, setOpen] = useState(false);
-	useLayoutEffect(() => {
-		if (open) trigger.current?.scrollIntoView?.({ block: "start" });
-	}, [open]);
-	return <div className="execution-details">
-		<button ref={trigger} aria-controls={id} aria-expanded={open} onClick={event => {
-			const body = event.currentTarget.closest(".sheet-body");
-			if (body) {
-				if (open) body.scrollTop = anchor.current;
-				else anchor.current = body.scrollTop;
-			}
-			setOpen(!open);
-		}}>
-			<ListTree aria-hidden />Execution details<ChevronDown aria-hidden />
-		</button>
-		<div id={id} hidden={!open}>{children}</div>
-	</div>;
+	return <Disclosure open={open} toggle={button => {
+		const body = button.closest(".sheet-body");
+		if (body) {
+			if (open) body.scrollTop = anchor.current;
+			else anchor.current = body.scrollTop;
+		}
+		setOpen(!open);
+		if (!open) requestAnimationFrame(() => button.scrollIntoView?.({ block: "start" }));
+	}}>
+		<dl className="review-facts">{children}</dl>
+	</Disclosure>;
 }
-
-const agentName = (id: string) => getAgentIdentity(id).label;
-const join = (...values: (string | undefined | false | null)[]) => values.filter(Boolean).join(" · ");
-const effortName = (value: string) => value === "xhigh" ? "Extra high" : value.charAt(0).toUpperCase() + value.slice(1);
 
 function Notice({ queue, planning, merge, retry, blocked }: {
 	queue?: QueueReview; planning: boolean; merge: boolean; retry?: boolean; blocked: boolean;
@@ -138,22 +114,15 @@ export function WorkSummary(props: ReviewProps) {
 	const possible = actions.filter(a => (a !== "ao.merge" || autoMerge) &&
 		(a !== "ao.submitReview" || preview?.panel?.active) && (a !== "ao.requestNativeReview" || autoReview || defaults.workersRequestReview));
 	const sameLogin = account?.email && options.accounts.some(a => a.id !== account.id && a.email === account.email);
-	const reviewers = defaults.reviewers.flatMap((r, i) => {
-		if (!r.harness || !queue && !autoReview && !defaults.workersRequestReview) return [];
-		const current = preview?.panel?.rows?.[i]?.current;
-		const config = r.agentConfig;
-		const access = rolePolicy(r.harness, config?.permissions, true);
-		return [{ name: reviewerName(i), access, agent: agentName(r.harness),
-			model: current?.model || config?.model, effort: current?.effort || config?.effort,
-			login: current?.account || options.agents.find(a => a.id === r.harness)?.authentication.account?.email,
-			memories: config?.useMemories }];
-	});
+	const active = !planning && (autoReview || !!defaults.workersRequestReview);
+	const reviewers = saved ? [saved.reviewer, ...saved.additionalReviewers ?? []] : defaults.reviewers;
+	const panel = preview?.panel;
 	return <section className="launch-summary">
 		<div className="review-intro">
 			<div className="review-target"><Server aria-hidden /><span>{host.label} / {project}{lane && " · " + lane}</span></div>
 			<h3>{brief.title.trim() || types[s.taskType] + " task"}</h3>
 			<ReviewBrief prompt={brief.prompt} />
-			{source?.raisedByAgent && <small>Proposed by {source.raisedByAgent.name} · {source.raisedByAgent.sessionId}</small>}
+			{source?.raisedByAgent && <small>Proposed by {proposer(source.raisedByAgent)}</small>}
 		</div>
 		{!!brief.files.length && <section className="review-files"><strong>Files to send to {project}</strong>{attachments}</section>}
 		<Notice queue={queue} planning={planning} merge={!!autoMerge} retry={retry} blocked={!!review.issues.length} />
@@ -161,55 +130,50 @@ export function WorkSummary(props: ReviewProps) {
 		{!!preview?.humanSteps?.length && <strong>Requires a later human decision · {preview.humanSteps.join(", ")}</strong>}
 		{queue && !!groupCost?.pendingStops && <p role="alert">Group cost stops pending · Check the group on Desktop.</p>}
 		{children}
-		<dl className="review-facts">
+		<ExecutionFacts autoReview={!planning && autoReview} autoMerge={!planning && autoMerge}>
 			{queue && <Fact name="Prerequisites" icon={ListChecks}>{queue.prerequisites.length ?
 				queue.prerequisites.map((d, i) => <div key={i}>Requires {d}</div>) : "None"}</Fact>}
 			<Fact name="Workflow" icon={Workflow}>{workflowTitle}</Fact>
 			{s.output && <Fact name="Output" icon={ListChecks}>{outputs[s.output]}</Fact>}
-			<Fact name="Lead" icon={Bot}>{join(lead, defaults.config.mode, model?.label || model?.id || modelId || "Provider default",
-				effortName(effort || model?.defaultEffort || "Default effort"))}</Fact>
+			<Fact name="Lead" icon={Bot}>{roleLabel(defaults.worker, {
+				mode: defaults.config.mode, model: model?.label || model?.id || modelId, effort: effort || model?.defaultEffort,
+			})}</Fact>
 			{(s.account || options.accounts.length > 1) && <Fact name="Account" icon={UserCheck}>{join(login, sameLogin && account?.id)}</Fact>}
 			<Fact name="Approval policy" icon={ShieldCheck}>{access}</Fact>
 			<Fact name="Memories" icon={Brain}>{memory}</Fact>
-			<Fact name="Max cost" icon={Gauge}>{s.budget ? "$" + s.budget + " USD" : "Unlimited"} · Whole task</Fact>
+			<Cost budget={s.budget} />
 			{group && <Fact name="Group limit" icon={Gauge}>{group.name} · {!groupCost ? "Unknown" :
 				groupCost.maxCostUsd == null ? "Unlimited" : "$" + groupCost.maxCostUsd + " USD"} · Shared</Fact>}
-			{saved?.taskAgents.map(a => <Fact key={a.name} name={"Agent · " + a.name} icon={Bot}>
-				{join(agentName(a.harness), rolePolicy(a.harness, a.agentConfig.permissions).summary, a.useMemories && "Memories requested")}
-			</Fact>)}
-			{!planning && reviewers.map(r => (r.memories || !r.access.fixed && r.access.selected !== "default") &&
-				<Fact key={r.name} name={r.name} icon={ShieldCheck}>{join(r.agent, r.access.summary, r.memories && "Memories requested")}</Fact>)}
+			<AgentFacts agents={saved?.taskAgents} />
+			{active && <ReviewerFacts reviewers={reviewers} active panel={panel} />}
 			{!planning && !autoReview && defaults.workersRequestReview && <Fact name="Lead instruction" icon={UserCheck}>Request PR reviews</Fact>}
-		</dl>
-		<dl className="review-automation">
-			<Automation name="Auto Review" enabled={!planning && autoReview} icon={UserCheck} />
-			<Automation name="Auto Merge" enabled={!planning && !!autoMerge} icon={GitMerge} />
-		</dl>
+		</ExecutionFacts>
 		<ExecutionDetails>
-			<Detail name="Workflow">
-				{!workflow && workflowTitle}
-				{workflow && <>{join(purpose(workflow), requirements(workflow))}<br />{workflow.ref} · Workflow revision · {workflow.revision}<br /></>}
-				{preview?.maxTurns != null && <>Up to {preview.maxTurns} initial agent {preview.maxTurns === 1 ? "turn" : "turns"}. Later events can add work.<br /></>}
-				{!planning && <>Auto Review · {queue ? "Work item" : s.autoReview === undefined ? "Project default" : "Task override"}</>}
-			</Detail>
-			<Detail name="Account">{join(lead, login, account?.email && account.id, !s.account && "Host default")}</Detail>
-			{reviewers.map(r => <Detail key={r.name} name={r.name}>
-				{join(r.agent, r.model, r.effort, planning && "Inactive")}<br />{join(r.login, r.access.summary, r.memories && "Memories requested")}
-			</Detail>)}
-			{saved?.taskAgents.map(a => <Detail key={a.name} name={a.name}>
-				{join("On demand", agentName(a.harness), a.agentConfig.model, a.agentConfig.effort, rolePolicy(a.harness, a.agentConfig.permissions).summary)}
-			</Detail>)}
-			{preview?.readers?.map((r, i) => <Detail key={i} name={r.role}>{join(agentName(r.harness), r.model, r.effort, r.account)}</Detail>)}
-			{preview?.assignments?.map((a, i) => <Detail key={i} name={a.step}>{join(a.agent, a.session, a.workflow, a.path)}</Detail>)}
-			{!!possible.length && <Detail name="Possible actions">{possible.map(operation).join(" · ")}</Detail>}
-			<Detail name="Host and project">{join(host.label, host.address, project, "Chat")}</Detail>
-			{group && <Detail name="Task group">{group.name} · {group.id} · Revision {group.revision}</Detail>}
-			{queue && <Detail name="Work item">
-				{source ? "Revision " + source.revision : "New work item"} · {queue.body.category} · {lane}
-				{source && <div>Item ID · {source.id}</div>}<div>Lane ID · {queue.body.laneId}</div>
-				{queue.dependencies.map((d, i) => <div key={i}>{d}</div>)}
-			</Detail>}
-			{!!actions.length && <Detail name="Workflow action IDs">{actions.join(", ")}</Detail>}
+			<Fact name="Workflow" icon={Workflow} note={<>
+				{workflow && join(purpose(workflow), requirements(workflow))}
+				{preview?.maxTurns != null && <div>Up to {preview.maxTurns} initial agent {preview.maxTurns === 1 ? "turn" : "turns"}. Later events can add work.</div>}
+			</>}>{workflow ? join(workflow.ref, "Revision " + workflow.revision) : workflowTitle}</Fact>
+			{!planning && <Fact name="Auto Review" icon={UserCheck}>{queue ? "Work item" : s.autoReview === undefined ? "Project default" : "Task override"}</Fact>}
+			<Fact name="Account" icon={CircleUserRound} stack>{join(lead, login, account?.email && account.id, !s.account && "Host default")}</Fact>
+			{(queue || active) && <ReviewerFacts reviewers={reviewers} active={active} panel={panel} agents={options.agents} />}
+			<AgentFacts agents={saved?.taskAgents} />
+			{preview?.readers?.map((r, i) => <Fact key={i} name={r.role} icon={Bot} stack note={r.account}>
+				{join(agentName(r.harness), r.model, r.effort)}
+			</Fact>)}
+			{preview?.assignments?.map((a, i) => <Fact key={i} name={a.step} icon={Workflow} stack>
+				{join(a.agent, a.session, a.workflow, a.path)}
+			</Fact>)}
+			{!!possible.length && <Fact name="Possible actions" icon={ListChecks} stack>{possible.map(operation).join(" · ")}</Fact>}
+			<Fact name="Host and project" icon={Server} note={host.address}>{host.label} / {project} · Chat</Fact>
+			{group && <Fact name="Task group" icon={Users} stack>{group.name} · {group.id} · Revision {group.revision}</Fact>}
+			{queue && <>
+				<Fact name="Work item" icon={ListOrdered} stack>{join(lane, capitalise(queue.body.category),
+					source ? "Revision " + source.revision : "New work item")}</Fact>
+				{source && <Fact name="Item ID" icon={Hash} stack>{source.id}</Fact>}
+				<Fact name="Lane ID" icon={Hash} stack>{queue.body.laneId}</Fact>
+				{queue.dependencies.map((d, i) => <Fact key={i} name="Prerequisite" icon={ListChecks} stack>{d}</Fact>)}
+			</>}
+			{!!actions.length && <Fact name="Workflow action IDs" icon={Hash} stack>{actions.join(", ")}</Fact>}
 		</ExecutionDetails>
 	</section>;
 }

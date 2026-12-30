@@ -1,10 +1,12 @@
-import { Check, ClipboardCheck, CodeXml, FileText, Files, GitPullRequest, Info, MessagesSquare, type LucideIcon } from "lucide-react";
-import { getAgentIdentity } from "../../packages/product-ui/src/agents";
-import { reviewerName, rolePolicy } from "./queuePolicy";
-import { workflowLabel } from "../../packages/product-ui/src/workflow-default";
+import { Bot, Brain, Calendar, Check, ClipboardCheck, CodeXml, FileText, Files, GitPullRequest, Hash, ListChecks,
+	ListOrdered, ListTree, MessagesSquare, ShieldCheck, Tag, User, Workflow, type LucideIcon } from "lucide-react";
+import { rolePolicy } from "./queuePolicy";
+import { effectiveWorkflow, implementationRef } from "../../packages/product-ui/src/workflow-default";
+import { useLocalClock } from "./ChatTime";
+import { outputs } from "./workSettings";
+import { AgentFacts, capitalise, Cost, Disclosure, ExecutionFacts, Fact, join, proposer, ReviewerFacts, roleLabel } from "./WorkFacts";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { ChevronIcon, XIcon } from "../../packages/product-ui/src/icons";
-import type { components } from "../../frontend/src/api/schema";
 import { AttachmentRows } from "./Attachments";
 import { HostError } from "./client";
 import { useRefreshRead } from "./Pull";
@@ -16,18 +18,13 @@ import { sameItem, type RemoveItem } from "./queueActions";
 import { ItemActions } from "./ItemActions";
 import { QueueFeedback } from "./LaneEditor";
 import { Markdown } from "./Markdown";
-import { describe, eligibility, itemTitle, leadMemories, type Item } from "./queue";
+import { describe, eligibility, itemTitle, type Item } from "./queue";
 import { itemRoute } from "./QueueRow";
 import type { Navigation } from "./Shell";
 import { Sheet } from "./Surface";
 import { QueryState, TaskStatus } from "./TaskList";
 import { useQueue } from "./useQueue";
 import { useView, type Anchor, type Scope } from "./Workspace";
-
-function settingsLabel(agent?: string, config?: components["schemas"]["AgentConfig"], reviewer = false) {
-	if (!agent) return "Not configured";
-	return [getAgentIdentity(agent).label, config?.model, config?.effort, "Approval policy · " + rolePolicy(agent, config?.permissions, reviewer).summary].filter(Boolean).join(" · ");
-}
 
 export function ItemInfo({ item, nav, remove, scope, stale, review, preview, handle, open }: {
 	item: Item; nav: Navigation; scope: Scope; stale: boolean; review: () => void; preview: (file: Saved) => void;
@@ -111,7 +108,7 @@ export function ItemInfo({ item, nav, remove, scope, stale, review, preview, han
 				{shortcut(FileText, "Brief", "title")}
 				{shortcut(Files, "Saved files", "Saved files", item.attachments?.length ?? 0)}
 				{shortcut(GitPullRequest, "Prerequisites", "Prerequisites", item.dependencies?.length ?? 0)}
-				{shortcut(Info, "Execution details", "settings")}
+				{shortcut(ListTree, "Execution details", "settings")}
 			</HeaderOptions>
 			<HeaderOptions more>
 				{action && <button className="ghost" disabled={action.disabled} onClick={action.run}>
@@ -142,15 +139,14 @@ export function ItemInfo({ item, nav, remove, scope, stale, review, preview, han
 		</section> : <small data-anchor="Saved files" tabIndex={-1}>No saved files</small>}
 		{links("Prerequisites", item.dependencies) ?? <small data-anchor="Prerequisites" tabIndex={-1}>No prerequisites</small>}
 		{links("Dependent work", item.dependents)}
-		<details data-anchor="settings" tabIndex={-1} open={expanded} onToggle={e => expand(e.currentTarget.open)}>
-			<summary>Execution details</summary>
+		<Disclosure anchor="settings" open={expanded} toggle={() => expand(!expanded)}>
 			{reason && reason !== issue && <p>{reason}</p>}
-			{id && <small>Lead · {id}{row && <> · <TaskStatus row={row} />{row.taskOperationId && " · Operation pending"}</>}</small>}
+			{row && <small>Lead · <TaskStatus row={row} />{row.taskOperationId && " · Operation pending"}</small>}
 			{item.state === "in_progress" && row?.mode === "chat" && !lead.error &&
 				<p>These are the saved settings. Open Lead to change approval policy in an eligible conversation. Live reviewer policies are fixed.</p>}
-			<Settings item={item} lane={lane} />
+			<Settings item={item} lane={group?.lane.name} scope={scope} />
 			<ArtifactLinks text={item.prompt} handle={handle} open={open} />
-		</details>
+		</Disclosure>
 		{source && <Sheet title="Brief source" subtitle={lane + " · Revision " + item.revision} close={() => show(false)}>
 			<div className="literal">{item.prompt}</div>
 		</Sheet>}
@@ -160,29 +156,48 @@ export function ItemInfo({ item, nav, remove, scope, stale, review, preview, han
 	</>;
 }
 
-function Settings({ item, lane }: { item: Item; lane: string }) {
+function Settings({ item, lane, scope }: { item: Item; lane?: string; scope: Scope }) {
 	const s = item.settings;
-	if (!s) return <small>Item {item.id} · Revision {item.revision} · {lane}</small>;
-	return <dl>
-		<dt>Item ID</dt><dd>{item.id} · Revision {item.revision}</dd>
-		<dt>Lane</dt><dd>{lane} · {item.laneId}</dd>
-		{item.category && <><dt>Category</dt><dd>{item.category}</dd></>}
-		{item.orchestratorId && <><dt>Orchestrator</dt><dd>{item.orchestratorId}</dd></>}
-		<dt>Origin</dt><dd>{item.raisedByAgent ? item.raisedByAgent.name + " · " + item.raisedByAgent.sessionId : "Project queue"}</dd>
-		<dt>Created</dt><dd>{new Date(item.createdAt).toLocaleString()}</dd>
-		{item.completedAt && <><dt>Finished</dt><dd>{new Date(item.completedAt).toLocaleString()}</dd></>}
-		{item.taskGroupId && <><dt>Group</dt><dd>{item.taskGroupId}</dd></>}
-		<dt>Workflow</dt><dd>{workflowLabel(s)}{s.workflowSnapshot && " · Pinned"}</dd>
-		{s.requestedOutput && <><dt>Output</dt><dd>{s.requestedOutput.replace("_", " ")}</dd></>}
-		<dt>Lead</dt><dd>{settingsLabel(s.lead?.agent, s.lead?.agentConfig)} · {s.mode === "chat" ? "Chat" : "Terminal"}</dd>
-		<dt>Cost limit</dt><dd>{s.maxCostUsd == null ? "Unlimited" : "$" + s.maxCostUsd}</dd>
-		<dt>Lead memory</dt><dd>{leadMemories(s)}</dd>
-		{s.taskAgents?.map(a => <div key={a.name} className="queue-agent"><dt>{a.name}</dt><dd>{settingsLabel(a.harness, a.agentConfig)}</dd></div>)}
-		<dt>Auto Review</dt><dd>{s.autoReview ? "On" : "Off"}</dd>
-		{[s.reviewer, ...s.additionalReviewers ?? []].map((r, i) => r?.harness && <div key={i} className="queue-agent">
-			<dt>{reviewerName(i)}</dt><dd>{settingsLabel(r.harness, r.agentConfig, true)}</dd>
-		</div>)}
-		<dt>Auto Merge</dt><dd>{s.autoMerge ? "On" : "Off"}</dd>
-		{s.workflowPublisher && <><dt>Publisher</dt><dd>@{s.workflowPublisher.login}</dd></>}
-	</dl>;
+	const [technical, show] = useView(scope, "technical", false);
+	const clock = useLocalClock();
+	const planning = s?.taskType === "planning";
+	const workflow = s && effectiveWorkflow(s);
+	const lead = s?.lead;
+	const policy = lead?.agent && lead.agentConfig?.permissions ? rolePolicy(lead.agent, lead.agentConfig.permissions).summary : "Unavailable";
+	function timestamp(value: string) {
+		const date = new Date(value);
+		return <time dateTime={value}>{Number.isFinite(date.getTime()) ? join(clock.date.format(date), clock.clock.format(date)) : value}</time>;
+	}
+	return <>
+		<ExecutionFacts autoReview={s && !planning && s.autoReview} autoMerge={!planning && s?.autoMerge}>
+			<Fact name="Lane" icon={ListOrdered}>{lane || (item.state === "completed" ? "History" : "Unavailable")} · Revision {item.revision}</Fact>
+			{item.category && <Fact name="Category" icon={Tag}>{capitalise(item.category)}</Fact>}
+			{s ? <>
+				<Fact name="Workflow" icon={Workflow}>{join(workflow === implementationRef ? "Implementation v1 · Default" :
+					workflow || (planning ? "Planning" : "Default workflow"), !!s.workflowSnapshot && "Pinned")}</Fact>
+				{s.requestedOutput && <Fact name="Output" icon={ListChecks}>{outputs[s.requestedOutput]}</Fact>}
+				{s.workflowPublisher && <Fact name="Publisher" icon={User}>@{s.workflowPublisher.login}</Fact>}
+				<Fact name="Lead" icon={Bot}>{roleLabel(lead?.agent, lead?.agentConfig)}</Fact>
+				<Fact name="Approval policy" icon={ShieldCheck}>{policy}</Fact>
+				<Fact name="Memories" icon={Brain}>{lead?.agent === "claude-code" ? "Claude Code manages its own memories" : s.useMemories ? "Requested" : "Off"}</Fact>
+				<Cost budget={s.maxCostUsd} />
+				<AgentFacts agents={s.taskAgents} />
+				<ReviewerFacts reviewers={[s.reviewer, ...s.additionalReviewers ?? []]} active={!planning && s.autoReview} />
+			</> : <Fact name="Item" icon={Hash} stack>{item.id}<small>Saved settings unavailable</small></Fact>}
+		</ExecutionFacts>
+		<Disclosure technical anchor="technical" open={technical} toggle={() => show(!technical)}>
+			<dl className="review-facts">
+				{s?.mode && <Fact name="Interface" icon={MessagesSquare}>{s.mode === "chat" ? "Chat" : "Terminal"}</Fact>}
+				<Fact name="Origin" icon={User} stack>{item.raisedByAgent ? proposer(item.raisedByAgent) : "Project queue"}</Fact>
+				<Fact name="Created" icon={Calendar}>{timestamp(item.createdAt)}</Fact>
+				{item.completedAt && <Fact name="Finished" icon={Calendar}>{timestamp(item.completedAt)}</Fact>}
+				<Fact name="Item ID" icon={Hash} stack>{item.id}</Fact>
+				<Fact name="Lane ID" icon={Hash} stack>{item.laneId}</Fact>
+				{item.leadSessionId && <Fact name="Lead session" icon={Hash} stack>{item.leadSessionId}</Fact>}
+				{item.orchestratorId && <Fact name="Orchestrator" icon={Hash} stack>{item.orchestratorId}</Fact>}
+				{item.taskGroupId && <Fact name="Task group" icon={Hash} stack>{item.taskGroupId}</Fact>}
+				{s?.workflowPublisher && <Fact name="Publisher ID" icon={Hash} stack>{s.workflowPublisher.id}</Fact>}
+			</dl>
+		</Disclosure>
+	</>;
 }

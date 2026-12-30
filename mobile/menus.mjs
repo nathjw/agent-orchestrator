@@ -293,7 +293,7 @@ export async function checkMenus({ page, button, before, capture, back }) {
 	await button(/^Choose view · Work item/).waitFor();
 	await titleMenus("item", "Brief");
 	await openPanel("Views");
-	await button("Execution details").tap();
+	await page.getByRole("dialog", { name: "Views" }).getByRole("button", { name: "Execution details" }).tap();
 	await page.locator('[data-anchor="settings"]:focus').waitFor();
 	await back();
 	await button("Clear search · contrast").tap();

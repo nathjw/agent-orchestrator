@@ -98,7 +98,6 @@
 }
 .queue-alert { color: var(--amber); }
 .queue-brief { white-space: pre-wrap; color: inherit; line-height: 1.55; }
-.queue-agent { display: contents; }
 header .ghost.text-action { width: auto; padding-inline: .375rem; font-size: .9375rem; color: var(--blue); }
 .panel-list .ghost.danger { background: transparent; color: var(--red); }
 .panel-list .ghost[aria-description] span small { padding: .125rem 0 0; }
@@ -116,12 +115,10 @@ header .ghost.text-action { width: auto; padding-inline: .375rem; font-size: .93
 .work-item .document > :first-child { margin-top: 0; }
 .work-item .document li, .work-item .document td { white-space: pre-wrap; }
 .work-item .document h3 { font-size: 1.125rem; margin-top: 1rem; }
-.work-item > section, .work-item > details { border-top: 1px solid var(--border); gap: .25rem; }
+.work-item > section { border-top: 1px solid var(--border); gap: .25rem; }
 .work-item > section h3 { margin: .75rem 0 0; font-size: 1rem; font-weight: 600; }
 .work-item > section .task-row { border: none; padding-inline: 0; }
 .work-item > section .task-row span { flex: 1; }
-.work-item > details summary { min-height: 48px; padding-block: .75rem; font-weight: 600; cursor: pointer; }
-.work-item > details dl { margin-block: .5rem; }
 .lane-comparison { gap: .625rem; }
 .lane-comparison [role="alert"] { color: var(--amber); }
 .lane-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .75rem; }
@@ -130,3 +127,7 @@ header .ghost.text-action { width: auto; padding-inline: .375rem; font-size: .93
 .sheet-body:has(.lane-comparison) { flex: 1 1 auto; min-height: 0; }
 .short .sheet-body:has(.lane-comparison) + .actions { flex-wrap: nowrap; padding: .375rem; }
 .short .sheet-body:has(.lane-comparison) + .actions button { flex: 1; padding: .25rem; }
+
+.work-item > .execution-details { container-type: inline-size; }
+.work-item > .execution-details > div:not([hidden]) { display: grid; gap: 11px; }
+.work-item > .execution-details > div > :is(p, small) { padding-inline: 12px; }
