@@ -16615,6 +16615,22 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: With expectedFileFingerprint, request the complete original for
+          this changed manifest entry in a pinned workspace or PR comparison. Binary
+          content uses base64.
+        in: query
+        name: expectedEntryFingerprint
+        schema:
+          description: With expectedFileFingerprint, request the complete original
+            for this changed manifest entry in a pinned workspace or PR comparison.
+            Binary content uses base64.
+          type: string
+      - description: Selected patch fingerprint required for an original.
+        in: query
+        name: expectedFileFingerprint
+        schema:
+          description: Selected patch fingerprint required for an original.
+          type: string
       - description: Read the selected immutable comparison, including an empty commit
           range.
         in: query
@@ -16758,7 +16774,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Read one text-capable side of a workspace comparison
+      summary: Read one comparison side, optionally including a pinned changed file’s
+        original bytes
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/workspace/files:
@@ -35830,7 +35847,14 @@ components:
           type: string
         exists:
           type: boolean
+        fileFingerprint:
+          description: Verified patch fingerprint for an original.
+          type: string
         mediaType:
+          type: string
+        originalPath:
+          description: Verified original path for this side, including the old name
+            before a rename.
           type: string
         path:
           type: string

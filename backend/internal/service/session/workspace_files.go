@@ -229,6 +229,7 @@ type WorkspaceFileDetail struct {
 	FileFingerprint    string
 	Historical         bool
 	fileModTime        time.Time
+	original           []byte // Bounded source of this preview. Never serialized in the detail.
 }
 
 // UpdateWorkspaceFileInput replaces one existing text file. The fingerprint is
@@ -1381,10 +1382,11 @@ func workspaceFileDetail(ctx context.Context, id domain.SessionID, root, prefix,
 		}
 		detail.Size = info.Size()
 		detail.fileModTime = info.ModTime()
-		content, binary, truncated, err := readWorkspaceTextFile(file, maxWorkspaceFileBytes)
+		content, binary, truncated, original, err := readWorkspaceDetail(file, info.Size())
 		if err != nil {
 			return WorkspaceFileDetail{}, err
 		}
+		detail.original = original
 		detail.Binary = binary
 		detail.ContentTruncated = truncated
 		if !binary {
@@ -1766,7 +1768,7 @@ func scratchWorkspaceFile(root string, id domain.SessionID, rel string) (Workspa
 	if err != nil {
 		return WorkspaceFileDetail{}, err
 	}
-	content, binary, truncated, err := readWorkspaceTextFile(file, maxWorkspaceFileBytes)
+	content, binary, truncated, original, err := readWorkspaceDetail(file, info.Size())
 	if err != nil {
 		return WorkspaceFileDetail{}, err
 	}
@@ -1785,6 +1787,7 @@ func scratchWorkspaceFile(root string, id domain.SessionID, rel string) (Workspa
 		ContentTruncated: truncated,
 		ImageMediaType:   workspaceImageDetailMediaType(rel, binary, false),
 		fileModTime:      info.ModTime(),
+		original:         original,
 	}
 	if !binary {
 		detail.Content = content
@@ -2747,22 +2750,47 @@ func pathWithin(root, target string) bool {
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func readWorkspaceTextFile(file string, limit int) (string, bool, bool, error) {
-	handle, err := os.Open(file)
-	if err != nil {
-		return "", false, false, apierr.NotFound("WORKSPACE_FILE_NOT_FOUND", "Workspace file not found")
+func readWorkspaceDetail(file string, size int64) (string, bool, bool, []byte, error) {
+	limit := maxWorkspaceFileBytes
+	if size <= maxWorkspaceRevisionBytes {
+		limit = maxWorkspaceRevisionBytes
 	}
-	defer func() { _ = handle.Close() }()
-	data, err := io.ReadAll(io.LimitReader(handle, int64(limit+1)))
+	data, err := readWorkspacePrefix(file, limit)
+	if err != nil {
+		return "", false, false, nil, err
+	}
+	text, binary, truncated := workspaceTextPreview(data, maxWorkspaceFileBytes)
+	if int64(len(data)) != size || size > maxWorkspaceRevisionBytes {
+		data = nil
+	}
+	return text, binary, truncated, data, nil
+}
+
+func readWorkspaceTextFile(file string, limit int) (string, bool, bool, error) {
+	data, err := readWorkspacePrefix(file, limit)
 	if err != nil {
 		return "", false, false, err
 	}
+	text, binary, truncated := workspaceTextPreview(data, limit)
+	return text, binary, truncated, nil
+}
+
+func readWorkspacePrefix(file string, limit int) ([]byte, error) {
+	handle, err := os.Open(file)
+	if err != nil {
+		return nil, apierr.NotFound("WORKSPACE_FILE_NOT_FOUND", "Workspace file not found")
+	}
+	defer func() { _ = handle.Close() }()
+	return io.ReadAll(io.LimitReader(handle, int64(limit+1)))
+}
+
+func workspaceTextPreview(data []byte, limit int) (string, bool, bool) {
 	truncated := len(data) > limit
 	if truncated {
 		data = data[:limit]
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
-		return "", true, truncated, nil
+		return "", true, truncated
 	}
 	if !utf8.Valid(data) && truncated {
 		// A bounded preview can end in the middle of a valid multi-byte rune.
@@ -2776,9 +2804,9 @@ func readWorkspaceTextFile(file string, limit int) (string, bool, bool, error) {
 		}
 	}
 	if !utf8.Valid(data) {
-		return "", true, truncated, nil
+		return "", true, truncated
 	}
-	return string(data), false, truncated, nil
+	return string(data), false, truncated
 }
 
 func isBinary(data []byte) bool {

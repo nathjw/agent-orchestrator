@@ -79,6 +79,9 @@ type WorkspaceCommitSelection struct {
 // WorkspaceSelectionRevisionInput reads one side of a file in a commit
 // selection. CommitSHA is the legacy single-commit alias for CommitSHAs.
 type WorkspaceSelectionRevisionInput struct {
+	ExpectedEntryFingerprint string
+	ExpectedFileFingerprint  string
+
 	Snapshot         bool
 	Path             string
 	Side             WorkspaceFileBlobSide
@@ -114,15 +117,18 @@ func (s *Service) GetWorkspaceCommitSelection(ctx context.Context, id domain.Ses
 	return selection, nil
 }
 
-// GetWorkspaceSelectionFileRevision reads one side of a file in a commit
-// selection: the selection's before revision, or its after revision. Both
-// are immutable, so the worktree is never read.
+// GetWorkspaceSelectionFileRevision reads one side of a commit selection or
+// a fingerprint-pinned Changes original. Only a workspace original reads
+// the worktree. Snapshot reads stay on the immutable selection.
 func (s *Service) GetWorkspaceSelectionFileRevision(ctx context.Context, id domain.SessionID, input WorkspaceSelectionRevisionInput) (WorkspaceFileRevision, error) {
 	ctx, cancel := context.WithTimeout(ctx, workspaceReviewTimeout)
 	defer cancel()
 	shas, err := selectionCommitSHAs(input.CommitSHA, input.CommitSHAs)
 	if err != nil {
 		return WorkspaceFileRevision{}, err
+	}
+	if input.ExpectedEntryFingerprint != "" || input.ExpectedFileFingerprint != "" {
+		return s.workspaceOriginal(ctx, id, input)
 	}
 	if input.Scope != "" && input.Scope != WorkspaceDiffCommitted {
 		return WorkspaceFileRevision{}, commitScopeRequired()

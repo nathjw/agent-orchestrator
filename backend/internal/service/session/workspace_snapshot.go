@@ -127,6 +127,10 @@ func (s *Service) GetWorkspaceSnapshotFile(ctx context.Context, id domain.Sessio
 	if err != nil {
 		return WorkspaceFileDetail{}, err
 	}
+	return snapshotFile(ctx, id, rel, selection)
+}
+
+func snapshotFile(ctx context.Context, id domain.SessionID, rel string, selection WorkspaceCommitSelection) (WorkspaceFileDetail, error) {
 	detail := WorkspaceFileDetail{SessionID: id, Path: rel, Status: WorkspaceFileUnmodified, Historical: true, CompareBaseSHA: selection.before, CompareBaseRef: selection.View.BaseRef, CompareMode: WorkspaceCompareBase, WorkspaceVersion: hashWorkspaceReviewValue(selection.root, selection.before, selection.after)}
 	for _, file := range selection.Files {
 		if file.Path != rel {
@@ -154,6 +158,7 @@ func (s *Service) GetWorkspaceSnapshotFile(ctx context.Context, id domain.Sessio
 	if !exists {
 		return WorkspaceFileDetail{}, apierr.NotFound("WORKSPACE_SNAPSHOT_FILE_NOT_FOUND", "File is unavailable in this snapshot")
 	}
+	detail.original = data
 	detail.Size = size
 	detail.ContentTruncated = truncated || size > maxWorkspaceFileBytes
 	detail.Binary = isBinary(data) || !utf8.Valid(data)

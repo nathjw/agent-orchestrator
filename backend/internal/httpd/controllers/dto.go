@@ -530,6 +530,9 @@ type WorkspaceFileBlobQuery struct {
 
 // WorkspaceFileRevisionQuery selects one text-capable comparison side.
 type WorkspaceFileRevisionQuery struct {
+	ExpectedEntryFingerprint string `query:"expectedEntryFingerprint,omitempty" description:"With expectedFileFingerprint, request the complete original for this changed manifest entry in a pinned workspace or PR comparison. Binary content uses base64."`
+	ExpectedFileFingerprint  string `query:"expectedFileFingerprint,omitempty" description:"Selected patch fingerprint required for an original."`
+
 	Snapshot         bool   `query:"snapshot,omitempty" description:"Read the selected immutable comparison, including an empty commit range."`
 	Path             string `query:"path" required:"true" description:"Session-worktree-relative file path."`
 	Scope            string `query:"scope,omitempty" enum:"combined,uncommitted,committed,staged,unstaged,untracked" description:"Comparison scope. Defaults to combined."`
@@ -1141,6 +1144,8 @@ type WorkspaceDiffsResponse struct {
 
 // WorkspaceFileRevisionResponse returns one bounded side of a file comparison.
 type WorkspaceFileRevisionResponse struct {
+	OriginalPath     string                           `json:"originalPath,omitempty" description:"Verified original path for this side, including the old name before a rename."`
+	FileFingerprint  string                           `json:"fileFingerprint,omitempty" description:"Verified patch fingerprint for an original."`
 	SessionID        domain.SessionID                 `json:"sessionId"`
 	Path             string                           `json:"path"`
 	Side             sessionsvc.WorkspaceFileBlobSide `json:"side" enum:"before,after"`

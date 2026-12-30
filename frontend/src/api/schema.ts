@@ -5138,7 +5138,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read one text-capable side of a workspace comparison */
+        /** Read one comparison side, optionally including a pinned changed file’s original bytes */
         get: operations["getSessionWorkspaceFileRevision"];
         put?: never;
         post?: never;
@@ -12430,7 +12430,11 @@ export interface components {
             content: string;
             encoding?: string;
             exists: boolean;
+            /** @description Verified patch fingerprint for an original. */
+            fileFingerprint?: string;
             mediaType?: string;
+            /** @description Verified original path for this side, including the old name before a rename. */
+            originalPath?: string;
             path: string;
             revision?: string;
             sessionId: string;
@@ -32423,6 +32427,10 @@ export interface operations {
     getSessionWorkspaceFileRevision: {
         parameters: {
             query: {
+                /** @description With expectedFileFingerprint, request the complete original for this changed manifest entry in a pinned workspace or PR comparison. Binary content uses base64. */
+                expectedEntryFingerprint?: string;
+                /** @description Selected patch fingerprint required for an original. */
+                expectedFileFingerprint?: string;
                 /** @description Read the selected immutable comparison, including an empty commit range. */
                 snapshot?: boolean;
                 /** @description Session-worktree-relative file path. */

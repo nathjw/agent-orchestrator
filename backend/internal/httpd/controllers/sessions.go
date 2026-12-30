@@ -1151,10 +1151,15 @@ func (c *SessionsController) getWorkspaceFileRevision(w http.ResponseWriter, r *
 	workspaceVersion := strings.TrimSpace(query.Get("workspaceVersion"))
 	expectedRevision := strings.TrimSpace(query.Get("expectedRevision"))
 	var revision sessionsvc.WorkspaceFileRevision
-	// A branch or pull request view, or ticked commits, read a commit
-	// selection; anything else reads the checked-out comparison as before.
-	if query.Get("snapshot") == "true" || view.Branch != "" || view.PRNumber != 0 || view.SourceURL != "" || commitSHA != "" || len(commitSHAs) > 0 {
+	// Original bytes require both the selected manifest and detail pins.
+	original := query.Has("expectedEntryFingerprint") || query.Has("expectedFileFingerprint")
+	if original && (query.Get("expectedEntryFingerprint") == "" || query.Get("expectedFileFingerprint") == "") {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_WORKSPACE_ORIGINAL", "Both file fingerprints are required", nil)
+		return
+	}
+	if original || query.Get("snapshot") == "true" || view.Branch != "" || view.PRNumber != 0 || view.SourceURL != "" || commitSHA != "" || len(commitSHAs) > 0 {
 		revision, err = c.Svc.GetWorkspaceSelectionFileRevision(r.Context(), sessionID(r), sessionsvc.WorkspaceSelectionRevisionInput{
+			ExpectedEntryFingerprint: query.Get("expectedEntryFingerprint"), ExpectedFileFingerprint: query.Get("expectedFileFingerprint"),
 			Snapshot: query.Get("snapshot") == "true", Path: relPath, Side: side, Scope: scope, View: view, CommitSHA: commitSHA, CommitSHAs: commitSHAs, WorkspaceVersion: workspaceVersion, ExpectedRevision: expectedRevision,
 		})
 	} else {
@@ -2666,6 +2671,7 @@ func workspaceDiffsResponse(diffs sessionsvc.WorkspaceDiffs) WorkspaceDiffsRespo
 
 func workspaceFileRevisionResponse(revision sessionsvc.WorkspaceFileRevision) WorkspaceFileRevisionResponse {
 	return WorkspaceFileRevisionResponse{
+		OriginalPath: revision.OriginalPath, FileFingerprint: revision.FileFingerprint,
 		SessionID: revision.SessionID, Path: revision.Path, Side: revision.Side, Revision: revision.Revision,
 		WorkspaceVersion: revision.WorkspaceVersion, MediaType: revision.MediaType, Encoding: revision.Encoding,
 		Size: revision.Size, Exists: revision.Exists, Binary: revision.Binary, Truncated: revision.Truncated, Content: revision.Content,
