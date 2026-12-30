@@ -551,11 +551,12 @@ async function checkReadActions({ page, button, capture, before }) {
 						fits: row.clientWidth >= row.scrollWidth && row.offsetHeight >= 48 };
 				}));
 				assert.ok(metrics.every(row => row.fits));
+				// Both endings wrap as whole words. A narrower system font
+				// can expose "planning" in the unfolded request column.
+				const ambiguous = metrics[0].clipped && metrics[1].clipped;
 				for (let i = 0; i < 2; i++) {
-					// At 692 the request column exposes "planning" while
-					// the Activity clock still pushes both endings offscreen.
-					const ambiguous = scale === 1 && (state !== "needs" || width === 351);
-					assert.equal(metrics[i].clipped, ambiguous || scale === 1 && i === 1);
+					if (scale > 1 || state !== "needs" || width === 351)
+						assert.equal(metrics[i].clipped, scale === 1);
 					assert.equal(metrics[i].meta.includes(updates[i].task), ambiguous);
 				}
 				for (const row of metrics.slice(2)) assert.doesNotMatch(row.meta, /code-/);

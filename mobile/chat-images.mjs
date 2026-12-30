@@ -180,6 +180,9 @@ export async function checkImages({ page, button, back, capture, before }) {
 				document.documentElement.dataset.theme = theme;
 				document.documentElement.style.fontSize = size + "px";
 			}, [theme, size]);
+			// Let the transcript restore its anchor after a fold or text
+			// resize before scrolling the next lazy gallery into view.
+			await settle(page);
 			assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
 			for (const [id, names, groups] of [
 				[12, ["Brief.md", "Screen.png", "Screen.png", "Notes.txt"], [2]],

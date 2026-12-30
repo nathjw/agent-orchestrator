@@ -572,7 +572,7 @@ select {
 }
 .master > .reading > div:has(> .inbox-request) { padding-top: .75rem; }
 .dual:not(.vertical) .master > .reading > div:has(> .inbox-row) { padding-inline: 8px; }
-.master > .reading > div:has(> .inbox-event) { padding-right: clamp(8px, 6vw - 13px, 13px); }
+.master > .reading > div:has(> .inbox-event) { padding-right: 8px; }
 .inbox-day {
 	padding: .5rem 5px;
 	font-size: .8125rem;
