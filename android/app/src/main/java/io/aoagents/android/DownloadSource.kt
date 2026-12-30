@@ -45,27 +45,21 @@ internal abstract class HostDownload(private val host: Host, private val work: W
 
 internal class ArtifactDownload private constructor(host: Host, work: Work,
     build: (okhttp3.HttpUrl) -> Operation) : HostDownload(host, work) {
-    constructor(host: Host, work: Work, fields: Map<*, *>) : this(host, work, { url ->
-        require("page" !in fields && "thumbnail" !in fields)
-        when (fields["kind"]) {
-            "queue" -> Operation.from(url, "downloadWorkQueueAttachment", fields - "kind" + ("page" to 1.0))
-            "prompt" -> Operation.from(url, "downloadConversationImage", fields - "kind" + ("thumbnail" to false))
-            else -> Operation.download(url, fields)
-        }
-    })
+    constructor(host: Host, work: Work, fields: Map<*, *>) : this(host, work, { Operation.download(it, fields) })
     constructor(host: Host, work: Work, pin: HtmlArtifact) : this(host, work, {
         Operation.download(it, ArtifactPin(pin.project, pin.session, pin.createdAt, pin.id, pin.path,
             pin.version, pin.size, pin.fingerprint, saved = true))
     })
 
     private val operation = build(url)
-    override val size = operation.original?.size ?: requireNotNull(operation.preview).size.toLong()
+    override val size = operation.original?.size ?: requireNotNull(operation.attachment).size.toLong()
 
     override fun verify(): String {
-        // Attachment routes bind the exact metadata and bytes together.
-        // They have no separate version listing. Stage must authorize the
-        // pinned request after the picker returns, before opening the output.
-        val pin = operation.original ?: return suggestedName(requireNotNull(operation.preview).name, null)
+        operation.attachment?.let {
+            request(operation)
+            return suggestedName(it.name, null)
+        }
+        val pin = requireNotNull(operation.original)
         val session = mapOf("sessionId" to pin.session)
         val latest = pin.checkVersion(request(Operation.from(url, "listSessionArtifactVersions", session + ("path" to pin.path))))
         val current = pin.checkOwner(request(Operation.from(url, "getSession", session)))

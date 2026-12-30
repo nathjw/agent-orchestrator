@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { CircleAlert, CircleCheck, CircleX, Download as DownloadIcon, X } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { NativePort } from "./bridge";
-import { HostError, type PairedClient, type PromptImage, type QueueDownload } from "./client";
+import { HostError, type PairedClient, type PromptAttachment, type QueueDownload } from "./client";
 import { BusyIcon } from "./BusyIcon";
 import { useWindow } from "./window";
 
@@ -22,7 +22,7 @@ export type DownloadSource = Readonly<{
 	kind: "artifact"; handle: string; projectId: string; sessionId: string; createdAt: string;
 	artifactId: string; path: string; fingerprint: string; size: number; version?: number;
 }> | Readonly<{ kind: "queue"; handle: string } & QueueDownload> |
-	Readonly<{ kind: "prompt"; handle: string } & PromptImage>;
+	Readonly<{ kind: "prompt"; handle: string } & PromptAttachment>;
 
 type Source = DownloadSource | ChangeSource;
 
@@ -34,7 +34,8 @@ function filename(source: Source) {
 export function canDownload(source: DownloadSource) {
 	if (source.kind !== "artifact") {
 		const key = source.kind === "prompt" ? source.identity : source.attachmentId;
-		if (!source.handle || !source.name || !Number.isSafeInteger(source.bytes) || source.bytes < 1 ||
+		if (!source.handle || typeof source.mimeType !== "string" || !source.name || source.name === "." || source.name === ".." ||
+			/[\\/\p{Cc}]/u.test(source.name) || !Number.isSafeInteger(source.bytes) || source.bytes < 1 ||
 			source.bytes > 50 * 1048576 || !/^attachment-[a-f0-9]{64}([.][A-Za-z0-9_-]+)+$/.test(key)) return false;
 		return source.kind === "prompt" ? !!source.sessionId && /^[a-f0-9]{64}$/.test(source.token) &&
 			Number.isSafeInteger(source.sequence) && source.sequence > 0 :
@@ -56,14 +57,14 @@ export const Downloads = createContext<((source: Source, stale?: () => void) => 
 export const Saving = createContext<Source | undefined>(undefined);
 let sequence = 0;
 
-export function Download({ source, label: customLabel, display = "icon", close }: {
-	source: DownloadSource; label?: string; display?: "icon" | "row" | "version" | "fallback"; close?: () => void;
+export function Download({ source, label: customLabel, display = "icon", close, stale }: {
+	source: DownloadSource; label?: string; display?: "icon" | "row" | "version" | "fallback"; close?: () => void; stale?: () => void;
 }) {
 	const start = useContext(Downloads);
 	const label = display === "version" && source.kind === "artifact" ? "Download version " + source.version :
-		display === "icon" ? "Download " + filename(source) : "Download";
+		display === "icon" || source.kind === "prompt" ? "Download " + filename(source) : "Download";
 	return <button type="button" className={"ghost " + (display === "icon" ? "download" : "download-" + display)}
-		aria-label={customLabel ?? label} disabled={!start || !canDownload(source)} onClick={() => { close?.(); start?.(source); }}>
+		aria-label={customLabel ?? label} disabled={!start || !canDownload(source)} onClick={() => { close?.(); start?.(source, stale); }}>
 		<DownloadIcon aria-hidden />
 		{(display === "row" || display === "fallback") && "Download"}
 		{display === "row" && <small>{sizeLabel(source.kind === "artifact" ? source.size : source.bytes)}</small>}
@@ -75,6 +76,7 @@ export function Download({ source, label: customLabel, display = "icon", close }
 export function DownloadProvider({ client, children }: { client?: PairedClient; children: ReactNode }) {
 	const [notice, show] = useState<Notice>();
 	const [dialog, target] = useState<HTMLDialogElement | null>(null);
+	const refresh = useRef<(() => void) | undefined>(undefined);
 	const active = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => active.current?.abort(), []);
 	useEffect(() => {
@@ -83,10 +85,11 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 		return () => clearTimeout(timer);
 	}, [notice]);
 
-	async function start(source: Source, staleComparison?: () => void) {
+	async function start(source: Source, onStale?: () => void) {
 		if (active.current) return;
+		refresh.current = onStale;
 		const port = window.aoDownloads;
-		if (!client || client.scope.handle !== source.handle || !port) return show({ source, state: "offline" });
+		if (!client || client.signal.aborted || client.scope.handle !== source.handle || !port) return show({ source, state: "offline" });
 		const job = active.current = new AbortController();
 		const id = String(++sequence);
 		const { handle } = source;
@@ -124,7 +127,7 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 					case "SAVED": return finish({ source, state: "saved", name: reply.name });
 					case "CANCELLED": return finish();
 					case "DENIED": return finish({ source, state: "denied" });
-					case "STALE": staleComparison?.(); return finish({ source, state: "stale" });
+					case "STALE": onStale?.(); return finish({ source, state: "stale" });
 					case "OFFLINE": return finish({ source, state: "offline" });
 					case "ERROR": return finish({ source, state: "error" });
 					default: return finish({ source, state: "interrupted" });
@@ -142,7 +145,7 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 		<DownloadDialog.Provider value={target}>
 			<Saving.Provider value={notice?.state === "saving" ? notice.source : undefined}>{children}</Saving.Provider>
 		</DownloadDialog.Provider>
-		{notice && <DownloadNotice dialog={dialog} notice={notice} retry={client ? () => start(notice.source) : undefined}
+		{notice && <DownloadNotice dialog={dialog} notice={notice} retry={client ? () => start(notice.source, refresh.current) : undefined}
 			close={() => { active.current?.abort(); show(undefined); }} />}
 	</Downloads.Provider>;
 }
@@ -172,7 +175,8 @@ function DownloadNotice({ notice, retry, close, dialog }: { dialog: HTMLDialogEl
 				{state === "offline" && <small>Check the host connection.</small>}
 				{state === "denied" && <small>Access denied. Check the pairing.</small>}
 				{state === "stale" && <small>{source.kind === "change" ?
-					"Complete file unavailable (2 MiB limit). Refresh Changes and select a version again." : "Select the file again."}</small>}
+					"Complete file unavailable (2 MiB limit). Refresh Changes and select a version again." :
+					source.kind === "queue" ? "Reopen the work item and review the latest saved files." : "Select the file again."}</small>}
 				{saving && progress !== undefined && <progress aria-label="Save progress" value={progress} max={100} />}
 			</div>
 			{retryable ? <button className="ghost" disabled={!retry} onClick={retry}>Retry</button> :

@@ -6,7 +6,7 @@ import { HtmlPreview } from "./HtmlPreview";
 import { Companion } from "./Shell";
 import { createContext, useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNode } from "react";
 import { fileSource, TextWindows } from "./textWindows";
-import { canDownload, Saving, sizeLabel, type DownloadSource } from "./Download";
+import { Download, canDownload, Saving, sizeLabel, type DownloadSource } from "./Download";
 import { CopyPreview, FileMenu, UnavailablePreview, useFileMenu, ZoomControls, type FileOptions } from "./FileMenu";
 import { FileTextPane, MarkdownReader, PartialPreview, type ReadingText } from "./MarkdownReader";
 import { ImageViewer, type ImagePosition } from "./ImageViewer";
@@ -15,7 +15,7 @@ import { CheckIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { artifactAtPath, isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { artifactLink, parseArtifactLink } from "../../packages/shared/artifacts/links";
 import type { components } from "../../frontend/src/api/schema";
-import { HostError, rasterUrl, type FileScope, type PairedClient, type Archive, type MemberPreview, type Preview, type PromptImage, type QueueDownload } from "./client";
+import { HostError, rasterUrl, type FileScope, type PairedClient, type Archive, type MemberPreview, type Preview, type PromptAttachment, type QueueDownload } from "./client";
 import { instance, useLive } from "./discovery";
 import type { FileEntry, Saved } from "./files";
 import type { Item } from "./queue";
@@ -38,7 +38,7 @@ interface QueueSelection {
 	refresh: () => void;
 }
 export const PromptRefresh = createContext<((sequence: number, token: string) => void) | undefined>(undefined);
-export interface PromptTarget { handle: string; project: string; prompt: PromptImage }
+export interface PromptTarget { handle: string; project: string; prompt: PromptAttachment }
 type Target = Artifact | LocalFile | QueueFile | PromptTarget;
 
 const changed = "The item or saved file changed. Return to the queue and select the file again.";
@@ -618,13 +618,24 @@ export function useEvidence(scope: Scope, client?: PairedClient, alongside = fal
 		if (alongside) slot?.reveal?.();
 		select(next);
 	}
-	function openSaved(file: Saved) {
+	function savedTarget(file: Saved): QueueFile | undefined {
 		if (!queue) return;
 		const { handle, item, revision } = queue;
-		open({ handle, generation: client?.scope.generation, download: {
+		return { handle, generation: client?.scope.generation, download: {
 			projectId: scope.project, itemId: item?.id ?? "", createdAt: item?.createdAt ?? "", revision,
 			attachmentId: file.path, bytes: file.bytes, name: file.name, mimeType: file.mimeType,
-		} });
+		} };
 	}
-	return { open, openSaved, viewer: target && <Evidence queue={queue} alongside={alongside} client={client} target={target} select={select} /> };
+	function openSaved(file: Saved) {
+		const target = savedTarget(file);
+		if (target) open(target);
+	}
+	function downloadSaved(file: Saved, close?: () => void) {
+		const target = savedTarget(file);
+		if (!target || !matches(target, queue)) return;
+		const source = { kind: "queue" as const, handle: target.handle, ...target.download };
+		if (canDownload(source)) return <Download source={source} stale={queue?.refresh} close={close} display={close ? "row" : "icon"} label={"Download " + file.name} />;
+		return undefined;
+	}
+	return { open, openSaved, downloadSaved, viewer: target && <Evidence queue={queue} alongside={alongside} client={client} target={target} select={select} /> };
 }

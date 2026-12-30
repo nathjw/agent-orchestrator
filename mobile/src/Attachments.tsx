@@ -1,5 +1,5 @@
 import { BusyIcon } from "./BusyIcon";
-import { Maximize2 } from "lucide-react";
+import { Maximize2, MoreHorizontal } from "lucide-react";
 import type { Reviewer } from "./reviewers";
 import type { Uploads } from "./PromptFiles";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from "react";
@@ -102,17 +102,21 @@ function failure(error: unknown, files: FileEntry[] = [], dispatched = false) {
 	return "Delivery uncertain. Check the conversation before retrying.";
 }
 
-export function AttachmentRows<T extends FileEntry>({ files, preview, remove, disabled, checking, expired }: {
-	files: T[]; preview: (file: T) => void; remove?: (file: T) => void;
+export type SavedDownload = (file: Saved, close?: () => void) => ReactNode;
+
+export function AttachmentRows<T extends FileEntry>({ files, preview, download, remove, disabled, checking, expired }: {
+	files: T[]; download?: SavedDownload; preview: (file: T) => void; remove?: (file: T) => void;
 	disabled?: boolean; checking?: boolean; expired?: boolean;
 }) {
+	const [menu, show] = useState<string>();
 	const rows = files.map((file, i) => {
 		const label = file.name + " · " + (i + 1) + " of " + files.length + " · " + sizeLabel(file.bytes);
 		const detail = local(file) ? checking ? "Checking access…" : expired ? "Check access" :
 			file.staged ? "Staged on host" : "Ready" : "Saved on host";
 		const id = local(file) ? file.id : file.path;
+		const save = !local(file) && download?.(file);
 		return <div className="file-chip" key={id} data-anchor={local(file) ? undefined : id}>
-			<ActionRow icon={<FileIcon path={file.name} />} aria-label={"Preview " + label + " · " + detail}
+			<ActionRow chevron={!save} icon={<FileIcon path={file.name} />} aria-label={"Preview " + label + " · " + detail}
 				disabled={disabled || local(file) && (checking || expired)}
 				onClick={event => {
 					event.currentTarget.focus({ preventScroll: true });
@@ -120,7 +124,19 @@ export function AttachmentRows<T extends FileEntry>({ files, preview, remove, di
 				}}>
 				<bdi>{file.name}</bdi><small>{sizeLabel(file.bytes)} · {detail}</small>
 			</ActionRow>
-			{remove && <button className="ghost" disabled={disabled} aria-label={"Remove " + label}
+			{save}
+			{save && remove && !local(file) && <>
+				<button type="button" className="ghost file-overflow" aria-label={"File actions for " + label}
+					onClick={() => show(id)}><MoreHorizontal /></button>
+				{menu === id && <Sheet panel="files" title="File actions" close={() => show(undefined)}>
+					<div className="panel-list">
+						{download?.(file, () => show(undefined))}
+						<button type="button" className="ghost" disabled={disabled} aria-label={"Remove " + label}
+							onClick={() => { show(undefined); remove(file); }}><XIcon />Remove</button>
+					</div>
+				</Sheet>}
+			</>}
+			{remove && <button type="button" className="ghost file-remove" disabled={disabled} aria-label={"Remove " + label}
 				onClick={() => remove(file)}><XIcon /></button>}
 		</div>;
 	});
@@ -155,12 +171,12 @@ function usePicker(address: Address, files: FileEntry[], change: (files: FileEnt
 	return { pick, error, cancel: () => controller.current?.abort() };
 }
 
-export function AttachmentList({ files, address, preview, saved, change, disabled, checking, expired, pending, status, allowPick = true, stack }: {
-	files: FileEntry[]; address: Address; preview: (file: LocalFile) => void; saved?: (file: Saved) => void; change: (files: FileEntry[]) => void;
+export function AttachmentList({ files, address, preview, saved, download, change, disabled, checking, expired, pending, status, allowPick = true, stack }: {
+	files: FileEntry[]; address: Address; preview: (file: LocalFile) => void; saved?: (file: Saved) => void; download?: SavedDownload; change: (files: FileEntry[]) => void;
 	disabled: boolean; checking: boolean; expired: boolean; pending: boolean; status: (value: boolean) => void; allowPick?: boolean; stack?: boolean;
 }) {
 	const { pick, error, cancel } = usePicker(address, files, change, status);
-	const rows = <AttachmentRows files={files} preview={file => local(file) ? preview({ ...address, file: file.id, name: file.name, bytes: file.bytes, mimeType: file.mimeType }) : saved?.(file)}
+	const rows = <AttachmentRows files={files} download={download} preview={file => local(file) ? preview({ ...address, file: file.id, name: file.name, bytes: file.bytes, mimeType: file.mimeType }) : saved?.(file)}
 		disabled={disabled || pending} checking={checking} expired={expired} remove={file => {
 			change(files.filter(f => f !== file));
 			dispose(address, [file]);

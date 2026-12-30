@@ -164,6 +164,7 @@ class HtmlViewerTest {
                 "md" -> "text/markdown"
                 "pdf" -> "application/pdf"
                 "gif" -> "image/gif"
+                "png" -> "image/png"
                 else -> "application/octet-stream"
             })
             checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text(name)), 10000))
@@ -243,11 +244,27 @@ class HtmlViewerTest {
             text("Close $name").click()
             text("Task files")
         }
-        check(intents.isEmpty())
-        test.removeMonitor(monitor)
         text("Choose view · Survey creek crossings").click()
         checkNotNull(device.wait(Until.findObject(By.text("Chat")), 10000)).click()
-        checkNotNull(device.wait(Until.findObject(draft.text("Draft")), 10000))
+        checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text("Draft")), 10000))
+        text("Brief.bin").click()
+        choose("Brief.bin")
+        confirm()
+        text("Saved Brief.bin")
+        text("Open Map.png").click()
+        text("Expand image").click()
+        text("File actions").click()
+        choose("Map.png")
+        device.waitForIdle()
+        check(device.takeScreenshot(File(activity.cacheDir, "map-picker.png")))
+        confirm()
+        text("Saved Map.png")
+        text("Exit full screen").click()
+        text("Expand image")
+        device.pressBack()
+        checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text("Draft")), 10000))
+        check(intents.isEmpty())
+        test.removeMonitor(monitor)
     }
 
     @Test fun changeDownloads() {

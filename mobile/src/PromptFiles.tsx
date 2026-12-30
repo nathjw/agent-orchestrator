@@ -1,8 +1,9 @@
 import { ChevronRight, ImageOff, Images, Paperclip } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactElement } from "react";
 import { withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
+import { Download, canDownload } from "./Download";
 import { FileIcon } from "./ActionRow";
-import { HostError, rasterUrl, type PairedClient, type PromptImage, type Session } from "./client";
+import { HostError, rasterUrl, type PairedClient, type PromptAttachment, type Session } from "./client";
 import { PromptRefresh, sizeLabel, type PromptTarget } from "./Evidence";
 import type { Message } from "./conversation";
 
@@ -20,20 +21,18 @@ export function promptParts(text: string, content: Message["content"], id: unkno
 }
 
 type File = NonNullable<Message["promptFiles"]>[number];
-export type Gallery = { client?: PairedClient; row: Session; handle: string; open: (target: PromptTarget) => void };
+export type Gallery = { client?: PairedClient; row: Session; reviewId?: string; handle: string; open: (target: PromptTarget) => void };
 
-function imageRequest(file: File, sequence: number, row: Session): PromptImage | undefined {
+function original(file: File, sequence: number, { row, handle, reviewId }: Gallery): PromptAttachment | undefined {
 	const { identity, token, name, bytes, mimeType } = file;
-	if (file.projectId !== (row.projectId ?? "") || !row.createdAt || file.createdAt !== row.createdAt ||
-		!Number.isSafeInteger(sequence) || sequence < 1 || !token || !/^[a-f0-9]{64}$/.test(token) ||
-		!/^attachment-[a-f0-9]{64}([.][a-zA-Z0-9_-]+)+$/.test(identity) ||
-		!/^image\/(png|jpe?g|webp|gif)$/.test(mimeType) || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > 50 * 1048576 ||
-		!name || /[\\/\p{Cc}]/u.test(name)) return;
-	return { sessionId: row.id, sequence, token, identity, name, bytes, mimeType };
+	if (file.projectId !== (row.projectId ?? "") || !row.createdAt || file.createdAt !== row.createdAt || !token) return;
+	const request = { sessionId: row.id, sequence, token, identity, name, bytes, mimeType, ...(reviewId && { reviewId }) };
+	if (canDownload({ kind: "prompt", handle, ...request })) return request;
+	return undefined;
 }
 
 function Thumbnail({ gallery, request, label, position }: {
-	gallery: Gallery; request: PromptImage; label: string; position: string;
+	gallery: Gallery; request: PromptAttachment; label: string; position: string;
 }) {
 	const { client, handle, open, row } = gallery;
 	const tile = useRef<HTMLButtonElement>(null);
@@ -119,8 +118,8 @@ export function PromptFiles({ content, files = [], gallery, sequence = 0, pendin
 	for (const [i, { file, projected }] of attachments.entries()) {
 		const position = i + 1 + " of " + count;
 		const ordinal = "#" + (i + 1);
-		const request = gallery && projected && imageRequest(file, sequence, gallery.row);
-		if (projected && request && gallery) {
+		const request = gallery && projected && original(file, sequence, gallery);
+		if (projected && request && gallery && /^image\/(png|jpe?g|webp|gif)$/.test(request.mimeType)) {
 			const short = !file.opening && request.name.length <= 16 && !/^attachment-/i.test(request.name);
 			const label = short ? (numbered ? ordinal + " " : "") + request.name : ordinal;
 			tiles.push(<Thumbnail key={request.token} gallery={gallery} request={request} label={label} position={position} />);
@@ -138,7 +137,8 @@ export function PromptFiles({ content, files = [], gallery, sequence = 0, pendin
 			</small>);
 		} else rows.push(<details key={i} className="prompt-file">
 			<summary><FileIcon path={file.name} />{number}<bdi>{file.name}</bdi><span className="sr-only"> · {position}</span><ChevronRight /></summary>
-			<small>{file.mimeType} · {sizeLabel(file.bytes)} · Preview unavailable. Check Desktop.</small>
+			{request && gallery ? <Download source={{ kind: "prompt", handle: gallery.handle, ...request }} size={sizeLabel(file.bytes)} /> :
+				<small>{file.mimeType} · {sizeLabel(file.bytes)} · Preview unavailable. Check Desktop.</small>}
 		</details>);
 	}
 	flushGallery();

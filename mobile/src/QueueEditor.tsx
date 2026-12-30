@@ -164,7 +164,7 @@ function Editor({ host, address, latest, lane, stale, itemFailed, reviewOnOpen, 
 		original.current && itemContent(original.current) !== itemContent(latest) ||
 		String(latest.revision) !== version || JSON.stringify([latest.id, latest.createdAt]) !== instance);
 	const item = !creating && !conflict ? latest ?? undefined : undefined;
-	const { open, openSaved, viewer } = useEvidence(scope, client, false,
+	const { open, openSaved, downloadSaved, viewer } = useEvidence(scope, client, false,
 		{ handle: address.handle, item, revision: Number(version), files, refresh });
 	const settings = workFields(form);
 	const brief = { title, prompt: draft.text, files, settings };
@@ -408,7 +408,7 @@ function Editor({ host, address, latest, lane, stale, itemFailed, reviewOnOpen, 
 		issue={!missing && !error && !expired && (dirty || pending || item) ? reason ?? reviewIssue : undefined}
 		heading={<WorkTitle scope={scope} mode="queue" title={title} rename={rename} />}
 		brief={<DraftField scope={scope} original={latest?.prompt} label="Brief" />}
-		attachments={<AttachmentList stack files={files} address={address} preview={open} saved={openSaved}
+		attachments={<AttachmentList stack files={files} address={address} preview={open} saved={openSaved} download={downloadSaved}
 			change={next => { select(next); mark(true); report(""); }} disabled={busy}
 			checking={access === "checking"} expired={expired} pending={picking} status={pick} />}
 		sections={queueSections({ form, view, scope, item, change, options, client, switchTask, reviewerModels })}
@@ -454,7 +454,7 @@ function Editor({ host, address, latest, lane, stale, itemFailed, reviewOnOpen, 
 					onClick={() => void submit(false, review)}><CircleCheck aria-hidden />{pending ? "Save pending" : "Mark pending"}</button>
 			</>}>
 			<WorkSummary review={review} host={host} attachments={
-				<AttachmentRows files={review.brief.files} disabled={busy} preview={file =>
+				<AttachmentRows files={review.brief.files} download={downloadSaved} disabled={busy} preview={file =>
 					local(file) ? open({ ...address, file: file.id, name: file.name, bytes: file.bytes, mimeType: file.mimeType }) : openSaved(file)} />
 			}>
 				{busy && <small role="status">Checking with host…</small>}

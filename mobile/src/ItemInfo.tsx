@@ -7,7 +7,7 @@ import { outputs } from "./workSettings";
 import { AgentFacts, capitalise, Cost, Disclosure, ExecutionFacts, Fact, join, proposer, ReviewerFacts, roleLabel } from "./WorkFacts";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { ChevronIcon, XIcon } from "../../packages/product-ui/src/icons";
-import { AttachmentRows } from "./Attachments";
+import { AttachmentRows, type SavedDownload } from "./Attachments";
 import { HostError } from "./client";
 import { useRefreshRead } from "./Pull";
 import { presentation, taskRoute, types, useLive, valid } from "./discovery";
@@ -26,8 +26,8 @@ import { QueryState, TaskStatus } from "./TaskList";
 import { useQueue } from "./useQueue";
 import { useView, type Anchor, type Scope } from "./Workspace";
 
-export function ItemInfo({ item, nav, remove, scope, stale, review, preview, handle, open }: {
-	item: Item; nav: Navigation; scope: Scope; stale: boolean; review: () => void; preview: (file: Saved) => void;
+export function ItemInfo({ item, nav, remove, scope, stale, review, preview, download, handle, open }: {
+	item: Item; nav: Navigation; scope: Scope; stale: boolean; review: () => void; download: SavedDownload; preview: (file: Saved) => void;
 	handle: string; open: (target: Artifact) => void;
 	remove: (change: RemoveItem) => void;
 }) {
@@ -135,7 +135,7 @@ export function ItemInfo({ item, nav, remove, scope, stale, review, preview, han
 		<article className="document" data-anchor="brief"><Markdown text={item.prompt} open={visit} explicitLinks /></article>
 		{item.attachments?.length ? <section data-anchor="Saved files" tabIndex={-1}>
 			<h3>Saved files</h3>
-			<AttachmentRows files={item.attachments} preview={preview} />
+			<AttachmentRows files={item.attachments} download={download} preview={preview} />
 		</section> : <small data-anchor="Saved files" tabIndex={-1}>No saved files</small>}
 		{links("Prerequisites", item.dependencies) ?? <small data-anchor="Prerequisites" tabIndex={-1}>No prerequisites</small>}
 		{links("Dependent work", item.dependents)}

@@ -149,14 +149,14 @@ try {
 	await page.route("**/*", async route => {
 		const url = new URL(route.request().url());
 		if (url.origin !== origin || !/^\/(index\.html|assets\/[\w.-]+)$/.test(url.pathname)) return route.abort();
-		const file = new URL((before ? "./.cache/base" : "./dist") + url.pathname, import.meta.url);
+		const file = new URL((before || process.argv.includes("--originals-base") ? "./.cache/base" : "./dist") + url.pathname, import.meta.url);
 		await route.fulfill({
 			body: await readFile(file),
 			contentType: { html: "text/html", js: "text/javascript", css: "text/css", svg: "image/svg+xml" }[url.pathname.split(".").at(-1)],
 			headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'" },
 		});
 	});
-	await page.addInitScript(({ files, gestures, map, screens, menus, html, busy, downloads }) => {
+	await page.addInitScript(({ files, gestures, map, screens, menus, html, busy, downloads, originals }) => {
 		let handle = "a".repeat(36);
 		const host = { handle, label: "Linux lab", status: sessionStorage.offline ? "OFFLINE" : "ONLINE", address: "https://lab.invalid" };
 		window.replaceHost = () => {
@@ -226,7 +226,7 @@ try {
 			tasks[0].artifactFiles = ["Survey.html", "Review.md", "Cover.png", "Checks.pdf", "comparisons.zip", "Notes.txt", "Design.bin"]
 				.map((path, i) => ({ path, id: "file-" + i, registered: true, size: 1842, sha256: "3".repeat(64) }));
 		}
-		if (downloads || map || window.resultLab || window.savedGeneration || window.teamReply) {
+		if (downloads || originals || map || window.resultLab || window.savedGeneration || window.teamReply) {
 			window.cancelledDownloads = [];
 			window.aoDownloads = { postMessage(raw) {
 				const { id, handle, op, source } = JSON.parse(raw);
@@ -449,7 +449,7 @@ try {
 			else throw new Error("Unexpected operation");
 			reply({ status: 200, body });
 		} };
-	}, { files, gestures, screens, menus, html, busy, downloads, map: process.argv.includes("--files") });
+	}, { files, gestures, screens, menus, html, busy, downloads, originals: images || saved || queued, map: process.argv.includes("--files") });
 	const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
 	const metrics = (ime, hinge = null) => page.evaluate(async value => {
 		window.aoWindow = value;

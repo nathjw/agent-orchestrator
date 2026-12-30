@@ -131,6 +131,50 @@ class DownloadTest {
         }
     }
 
+    @Test fun attachmentPinsStaySeparateFromPreviewAndRecheckOwnershipAfterTransfer() {
+        val url = destination("https://lab.invalid", false)
+        val key = "$hash:Brief.txt:text/plain".encodeUtf8().sha256().hex()
+        val id = "attachment-$key.txt"
+        val common = mapOf("bytes" to bytes.length.toDouble(), "name" to "Brief.txt", "mimeType" to "text/plain")
+        val prompt = common + mapOf("kind" to "prompt", "sessionId" to "child", "token" to hash, "sequence" to 7.0, "identity" to id)
+        val queue = common + mapOf("kind" to "queue", "projectId" to "lab", "itemId" to "plan", "revision" to 2.0,
+            "createdAt" to "2026-01-01T00:00:00Z", "attachmentId" to id)
+        assertEquals("/api/v1/sessions/child/conversation/attachment?sequence=7&token=$hash",
+            Operation.download(url, prompt).url.encodedPath + "?" + Operation.download(url, prompt).url.query)
+        assertEquals("createdAt=2026-01-01T00:00:00Z&revision=2&attachmentId=$id", Operation.download(url, queue).url.query)
+        val review = prompt + mapOf("reviewId" to "panel", "mimeType" to "image/png")
+        assertEquals("panel", Operation.download(url, review).url.queryParameter("reviewId"))
+        for (fields in listOf(prompt, queue)) {
+            val op = Operation.download(url, fields + ("bytes" to FILE_LIMIT.toDouble()))
+            assertNull(op.preview)
+            assertEquals(if (fields == queue) "true" else null, op.url.queryParameter("original"))
+            assertFalse(op.jsonRead)
+            for (bad in listOf("path" to "/tmp/file", "name" to "../file", "thumbnail" to true, "page" to 1.0,
+                "bytes" to FILE_LIMIT + 1.0, "token" to "bad", "revision" to 0.0, "reviewId" to "../panel"))
+                assertThrows(Exception::class.java) { Operation.download(url, fields + bad) }
+            MockWebServer().use { server ->
+                fun original() = server.response(raw().setHeader("Content-Type", "application/octet-stream"))
+                val source = ArtifactDownload(server.host(), Work(), fields)
+                original()
+                assertEquals("Brief.txt", source.verify())
+                original()
+                original()
+                val output = ByteArrayOutputStream()
+                saveOriginal(temp.root, source, {}, {}) { output }
+                assertArrayEquals(bytes.toByteArray(), output.toByteArray())
+                original()
+                server.response(MockResponse().setResponseCode(409).setBody("{}"))
+                assertEquals(Status.STALE, assertThrows(Failure::class.java) {
+                    saveOriginal(temp.root, source, {}, {}) { error("Changed revision") }
+                }.status)
+                original()
+                assertEquals(Status.STALE, assertThrows(Failure::class.java) {
+                    ArtifactDownload(server.host(), Work(), fields + ("name" to "Other.txt")).verify()
+                }.status)
+            }
+        }
+    }
+
     @Test fun closedSourceAndName() {
         val url = destination("https://lab.invalid", false)
         for (suffix in listOf("html", "md", "txt", "png", "pdf", "zip", "bin")) {
@@ -182,12 +226,15 @@ class DownloadTest {
                 "createdAt" to fields["createdAt"], "revision" to 3.0, "attachmentId" to id)
             for (args in listOf(prompt, queue)) {
                 val source = ArtifactDownload(server.host(), Work(), args)
+                fun original() = server.response(raw().setHeader("Content-Type", "application/octet-stream"))
+                original()
                 assertEquals(name, source.verify())
-                server.response(raw().setHeader("Content-Type", "application/octet-stream"))
+                original()
+                original()
                 val output = ByteArrayOutputStream()
                 saveOriginal(temp.root, source, {}, {}) { output }
                 assertArrayEquals(bytes.toByteArray(), output.toByteArray())
-                repeat(2) { server.takeRequest() }
+                repeat(8) { server.takeRequest() }
                 val path = server.takeRequest().path!!
                 if (args == prompt) assertTrue(path.endsWith("/chat/conversation/image?sequence=7&token=" + "a".repeat(64)))
                 else assertTrue(path.endsWith("&revision=3&attachmentId=$id"))

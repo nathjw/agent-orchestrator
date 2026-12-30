@@ -97,6 +97,7 @@ function Content({ message, uploads, gallery }: { message: Message; uploads: Upl
 }
 
 interface Props {
+	gallery?: Gallery;
 	uploads: Uploads[];
 	clock: Clock;
 	client?: PairedClient; scope: FileScope; view: Scope; row: Session; lead: Session; target: string;
@@ -104,10 +105,10 @@ interface Props {
 	report: (value: string) => void;
 }
 
-export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, target, chat, entries, pending, enabled, eligible, report }: Props) {
+export function QueuedReplies({ gallery: owner, uploads, clock, client, scope, view, row, lead, target, chat, entries, pending, enabled, eligible, report }: Props) {
 	const [open, show] = useState(false);
 	const evidence = useEvidence({ ...view, form: "queued-evidence" }, client);
-	const gallery = client && scope.kind === "chat" ? { client, handle: client.scope.handle, row, open: evidence.open } : undefined;
+	const gallery = owner && { ...owner, open: evidence.open };
 	const [review, select] = useState<Review>();
 	const [attempt, save, current] = useView<Attempt | undefined>(view, "promotion", undefined);
 	const commit = useCommitView<Attempt>(view, "promotion");

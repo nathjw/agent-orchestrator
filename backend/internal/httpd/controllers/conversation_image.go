@@ -27,6 +27,12 @@ type PromptImageQuery struct {
 	Sequence int64  `query:"sequence" required:"true" minimum:"1"`
 	Token    string `query:"token" required:"true" minLength:"64" maxLength:"64" description:"Exact message and attachment revision from the mobile page."`
 }
+type PromptAttachmentQuery struct {
+	Sequence int64  `query:"sequence" required:"true" minimum:"1"`
+	Token    string `query:"token" required:"true" minLength:"64" maxLength:"64" description:"Exact message and attachment revision from the mobile page."`
+	ReviewID string `query:"reviewId,omitempty" maxLength:"128" description:"Reviewer conversation on this session, for inline reviewer images only."`
+}
+
 type PromptFileResponse struct {
 	Name      string           `json:"name"`
 	MimeType  string           `json:"mimeType"`
@@ -93,7 +99,17 @@ func inlineImage(b ports.ChatContent, i int) (promptSource, bool) {
 // Project from the same stored rows for both listing and download. The token
 // is a comparison value, never a path, credential or independent read grant.
 func (c *ConversationsController) promptFiles(ctx context.Context, s chatsvc.Snapshot, p *ConversationSnapshotResponse, want string) *promptSource {
-	if c.Sessions == nil || c.Renders == nil || s.Conversation.ID == "" || s.Conversation.ReviewID != "" || s.Conversation.SessionID != s.SessionID {
+	if c.Sessions == nil || c.Renders == nil || s.Conversation.ID == "" {
+		return nil
+	}
+	// Reviewer snapshots resolve the owning session via the review record.
+	// Their inline delivery is authoritative, never the lead's upload receipts.
+	review := p.ReviewID != ""
+	if review {
+		if s.Conversation.Scope != domain.ConversationScopeReview || (s.Conversation.ReviewID != "" && s.Conversation.ReviewID != p.ReviewID) || (s.Conversation.SessionID != "" && s.Conversation.SessionID != s.SessionID) {
+			return nil
+		}
+	} else if s.Conversation.Scope == domain.ConversationScopeReview || s.Conversation.ReviewID != "" || s.Conversation.SessionID != s.SessionID {
 		return nil
 	}
 	owner, err := c.Sessions.GetRecord(ctx, s.SessionID)
@@ -107,11 +123,11 @@ func (c *ConversationsController) promptFiles(ctx context.Context, s chatsvc.Sna
 		var files []attachmentstore.PromptFile
 		opening := false
 		original, version := text, ""
-		if queue, ok := c.Queue.(queuePrompts); ok && msg.MessageMetadata != nil {
+		if queue, ok := c.Queue.(queuePrompts); ok && !review && msg.MessageMetadata != nil {
 			files, original, version = queue.PromptFiles(ctx, owner, msg)
 			opening = len(files) > 0
 		}
-		if len(files) == 0 && msg.Origin == domain.MessageOriginHuman && msg.Revision == 0 && strings.Contains(text, ".ao/attachments/") {
+		if !review && len(files) == 0 && msg.Origin == domain.MessageOriginHuman && msg.Revision == 0 && strings.Contains(text, ".ao/attachments/") {
 			if msg.ClientMessageID != "" {
 				files = c.Renders.Prompt(ctx, owner, "send:"+msg.ClientMessageID, text)
 			} else if msg.TurnID != "" {
@@ -125,11 +141,14 @@ func (c *ConversationsController) promptFiles(ctx context.Context, s chatsvc.Sna
 			}
 		}
 		var out []PromptFileResponse
-		add := func(src promptSource, index int) {
+		add := func(src promptSource, index, ordinal int) {
 			a := src.file.Saved
 			d := PromptFileResponse{Name: a.Name, MimeType: a.MimeType, Bytes: a.Bytes, Identity: a.Path, CreatedAt: owner.CreatedAt, ProjectID: owner.ProjectID, Opening: opening}
-			if rasterType(a.MimeType) != "" && a.Bytes > 0 && a.Bytes <= attachmentstore.MaxFileBytes {
-				pin, _ := json.Marshal([]any{owner.ID, s.Conversation.ID, s.Conversation.ActiveBranchID, kind, msg.ID, msg.Sequence, msg.Revision, msg.Origin, msg.TurnID, msg.ClientMessageID, msg.Text, version, index, src.file.Path, d})
+			if src.inline != nil {
+				d.Ordinal = ordinal
+			}
+			if msg.ID != "" && msg.Sequence > 0 && a.Bytes > 0 && a.Bytes <= attachmentstore.MaxFileBytes {
+				pin, _ := json.Marshal([]any{owner.ID, p.ReviewID, s.Conversation.ID, s.Conversation.ActiveBranchID, kind, msg.ID, msg.Sequence, msg.Revision, msg.Origin, msg.TurnID, msg.ClientMessageID, msg.Text, version, index, ordinal, src.file.Path, d})
 				d.Token = fmt.Sprintf("%x", sha256.Sum256(pin))
 				if want == d.Token {
 					selected = &src
@@ -151,7 +170,7 @@ func (c *ConversationsController) promptFiles(ctx context.Context, s chatsvc.Sna
 			}
 			text += msg.Text[len(original):]
 			for i, f := range files {
-				add(promptSource{file: f}, i)
+				add(promptSource{file: f}, i, i+1)
 			}
 		}
 		// Native images live in the durable delivery itself. Never resolve URIs.
@@ -164,9 +183,8 @@ func (c *ConversationsController) promptFiles(ctx context.Context, s chatsvc.Sna
 				ordinal := len(out)
 				for i, b := range blocks {
 					if src, ok := inlineImage(b, i); ok {
-						add(src, i)
 						ordinal++
-						out[len(out)-1].Ordinal = ordinal
+						add(src, i, ordinal)
 						continue
 					}
 					summaries := contentSummaries([]ports.ChatContent{b})
@@ -206,24 +224,40 @@ func (c *ConversationsController) promptFiles(ctx context.Context, s chatsvc.Sna
 	return selected
 }
 
-func (c *ConversationsController) image(w http.ResponseWriter, r *http.Request) {
+func (c *ConversationsController) readPrompt(w http.ResponseWriter, r *http.Request, imageOnly bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	seq, e := strconv.ParseInt(q.Get("sequence"), 10, 54)
 	token := q.Get("token")
 	_, invalid := hex.DecodeString(token)
-	if err != nil || e != nil || seq < 1 || len(q) != 2 || len(q["sequence"]) != 1 || len(q["token"]) != 1 || len(token) != 64 || invalid != nil || r.ContentLength != 0 {
-		envelope.WriteAPIError(w, r, 400, "validation", "CHAT_IMAGE_INVALID", "Invalid image reference.", nil)
-		return
+	review := q.Get("reviewId")
+	code := "CHAT_ATTACHMENT_"
+	fields := 2
+	if imageOnly {
+		code = "CHAT_IMAGE_"
+	} else if review != "" && len(review) <= 128 && len(q["reviewId"]) == 1 {
+		fields++
 	}
-	svc, ok := c.Svc.(pagedConversationService)
-	if !ok {
-		envelope.WriteAPIError(w, r, 501, "unsupported", "CHAT_IMAGE_UNSUPPORTED", "Image previews unavailable.", nil)
+	if err != nil || e != nil || seq < 1 || len(q) != fields || len(q["sequence"]) != 1 || len(q["token"]) != 1 || len(token) != 64 || invalid != nil || r.ContentLength != 0 {
+		envelope.WriteAPIError(w, r, 400, "validation", code+"INVALID", "Invalid attachment reference.", nil)
 		return
 	}
 	ctx, id := r.Context(), sessionID(r)
+	var snapshot func() (chatsvc.Snapshot, error)
+	if review != "" {
+		svc, ok := c.reviewService(w, r)
+		if !ok {
+			return
+		}
+		snapshot = func() (chatsvc.Snapshot, error) { return svc.SnapshotPageForReview(ctx, review, seq+1, 1) }
+	} else if svc, ok := c.Svc.(pagedConversationService); ok {
+		snapshot = func() (chatsvc.Snapshot, error) { return svc.SnapshotPage(ctx, id, seq+1, 0, 1) }
+	} else {
+		envelope.WriteAPIError(w, r, 501, "unsupported", code+"UNSUPPORTED", "Attachment reads unavailable.", nil)
+		return
+	}
 	lookup := func() *promptSource {
-		s, err := svc.SnapshotPage(ctx, id, seq+1, 0, 1)
+		s, err := snapshot()
 		if err != nil || s.SessionID != id {
 			return nil
 		}
@@ -235,13 +269,14 @@ func (c *ConversationsController) image(w http.ResponseWriter, r *http.Request) 
 			return nil
 		}
 		p := conversationPageResponse(s, true)
+		p.ReviewID = review
 		return c.promptFiles(ctx, s, &p, token)
 	}
 	changed := func() {
-		envelope.WriteAPIError(w, r, 409, "conflict", "CHAT_IMAGE_CHANGED", "Refresh the conversation and select the image again.", nil)
+		envelope.WriteAPIError(w, r, 409, "conflict", code+"CHANGED", "Refresh the conversation and select the attachment again.", nil)
 	}
 	src := lookup()
-	if src == nil {
+	if src == nil || imageOnly && rasterType(src.file.Saved.MimeType) == "" {
 		changed()
 		return
 	}
@@ -253,11 +288,11 @@ func (c *ConversationsController) image(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if err != nil {
-			envelope.WriteAPIError(w, r, 404, "not_found", "CHAT_IMAGE_MISSING", "Original image unavailable.", nil)
+			envelope.WriteAPIError(w, r, 404, "not_found", code+"MISSING", "Original attachment unavailable.", nil)
 			return
 		}
 		defer stream.Close()
-		if stream.Type != rasterType(src.file.Saved.MimeType) || ctx.Err() != nil || lookup() == nil {
+		if mime := rasterType(src.file.Saved.MimeType); mime != "" && stream.Type != mime || ctx.Err() != nil || lookup() == nil {
 			changed()
 			return
 		}
@@ -275,7 +310,7 @@ func (c *ConversationsController) image(w http.ResponseWriter, r *http.Request) 
 			changed()
 			return
 		}
-		envelope.WriteErrorWithCode(w, r, err, "CHAT_IMAGE_FAILED", "Unable to read the original image")
+		envelope.WriteErrorWithCode(w, r, err, code+"FAILED", "Unable to read the original attachment")
 	}
 }
 

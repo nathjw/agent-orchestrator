@@ -38,7 +38,7 @@ class OperationTest {
         val owner = """{"reviewId":"panel-b"}"""
         val read = operation("getReviewerConversation", """{"reviewId":"panel-b","beforeSequence":22,"limit":4}""")
         assertEquals(base, read.url.encodedPath)
-        assertEquals("mobilePage=true&limit=4&beforeSequence=22", read.url.query)
+        assertEquals("promptFiles=true&mobilePage=true&limit=4&beforeSequence=22", read.url.query)
         assertTrue(read.largeRead)
         val pass = """"reviewId":"panel-b","expectedRunId":"run-b","expectedConversationId":"panel-thread","expectedActiveBranchId":"panel-thread:root""""
         val send = """{$pass,"text":"Which trail?","clientMessageId":"once"}"""

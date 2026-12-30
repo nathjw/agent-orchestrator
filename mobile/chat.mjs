@@ -38,7 +38,9 @@ export function chatHost(screens) {
 	window.fromDesktop = () => {
 		enqueue("desktop", "Include a photo of the sign.", { content: [{ type: "excerpt", text: "The ford is closed." },
 			{ type: "image", name: "sign.jpg" }] });
-		enqueue("later", "Check the map legend.");
+		enqueue("later", "Check the map legend.", { promptFiles: [{ name: "Legend.pdf", mimeType: "application/pdf",
+			identity: "attachment-" + "d".repeat(64) + ".pdf", token: "e".repeat(64), bytes: 23000,
+			projectId: "lab-0", createdAt: "2026-11-01T08:00:00Z" }] });
 		window.burstEvents();
 	};
 	window.inspectionUpdate = () => messages.push({ ...messages[1], id: "update", sequence: messages.length + 1,
@@ -905,6 +907,13 @@ export async function checkQueued({ page, button, before, capture, back }) {
 	await checkChatEdge(pane, false);
 	await list.tap();
 	await capture("after-list");
+	const writes = await page.evaluate(() => window.chatWrites.length);
+	await page.locator(".prompt-file summary").filter({ hasText: "Legend.pdf" }).tap();
+	await button("Download Legend.pdf").tap();
+	assert.equal(await page.evaluate(() => window.downloadSource.token), "e".repeat(64));
+	await page.evaluate(() => window.downloadReply("CANCELLED"));
+	assert.equal(await page.evaluate(() => window.chatWrites.length), writes);
+	assert.equal(await field.inputValue(), draft);
 	await button("Steer through message 2").tap();
 	const review = page.getByRole("dialog");
 	await review.locator(".prompt-files summary").tap();

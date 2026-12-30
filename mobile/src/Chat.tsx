@@ -352,7 +352,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 		reviewer.reviewId === chat.reviewId && !reviewReason :
 		liveChatSession(row) && !restriction(lead) && (!chat.harness || chat.harness === row.harness) &&
 		(row.interactionState === "workflow" || !restriction(row)));
-	const requestOwner = client?.scope.handle === handle && (lead.projectId ?? "") === scope.project &&
+	const requestOwner = (!client || client.scope.handle === handle) && (lead.projectId ?? "") === scope.project &&
 		(row.taskParentId ? row.taskParentId === lead.id : instance(row) === instance(lead)) &&
 		(!reviewer || reviewer.sessionId === lead.id);
 	const requestClient = requestOwner && verified && enabled && !props.readOnlyHeader ? client : undefined;
@@ -399,7 +399,8 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 	const recipient = row.taskParentId ? "Child · " + name + " · " + row.id : name;
 	const target = reviewer ? reviewTarget(reviewer) : [recipient, title(row) !== row.id && title(row), !row.taskParentId && row.id].filter(Boolean).join(" · ");
 
-	const gallery = !reviewer && requestOwner ? { client, handle, row, open } : undefined;
+	const gallery = requestOwner && (!reviewer || chat.reviewId === reviewer.reviewId) ?
+		{ client, handle, row, open, reviewId: reviewer?.reviewId } : undefined;
 	function entry(item: typeof rows[number], reports: ReportLink[], projection: ReturnType<typeof coordination>): ReactNode {
 		if (Array.isArray(item)) return <Steps rows={item} scope={view} visit={visit}
 			runs={runs} save={save} progress={step => <Fragment key={step.id}>{entry(step, [], coordination(step))}</Fragment>} />;
@@ -566,7 +567,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 		{closed && problem && <p role="alert">{problem}</p>}
 		{reviewer ? <ReviewCopies lead={lead} member={reviewer} excludeVersion={scope.version} /> :
 			<EarlierDraft scope={{ ...view, version: "1" }} />}
-		<QueuedReplies uploads={uploads} clock={clock} client={client} scope={scope} view={view} row={row} lead={lead} target={target}
+		<QueuedReplies gallery={gallery} uploads={uploads} clock={clock} client={client} scope={scope} view={view} row={row} lead={lead} target={target}
 			chat={chat} entries={queue.entries} pending={unconfirmed.filter(e => e.queued)}
 			enabled={enabled && !interruptPending} eligible={eligible && !interruptPending} report={report} />
 		<WorkSignal work={request.signal ?? activity} />

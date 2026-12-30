@@ -44,9 +44,9 @@ type SessionQuery = NonNullable<operations["listSessions"]["parameters"]["query"
 export interface FileScope {
 	project: string; owner: string; instance: string; draft: string; version: string; kind: "chat" | "review" | "launch" | "queue" | "standalone";
 }
-export type PromptImage = Path<"downloadConversationImage"> & operations["downloadConversationImage"]["parameters"]["query"] &
+export type PromptAttachment = Path<"downloadConversationAttachment"> & operations["downloadConversationAttachment"]["parameters"]["query"] &
 	Pick<Schema["ControllersPromptFileResponse"], "identity" | "name" | "mimeType" | "bytes">;
-export type QueueDownload = Path<"downloadWorkQueueAttachment"> & operations["downloadWorkQueueAttachment"]["parameters"]["query"] &
+export type QueueDownload = Path<"downloadWorkQueueAttachment"> & Omit<operations["downloadWorkQueueAttachment"]["parameters"]["query"], "original"> &
 	Pick<Schema["WorkQueueAttachment"], "name" | "bytes" | "mimeType">;
 export interface ImageSource { source: string; width: number; height: number }
 export interface ImageRegion { left: number; top: number; right: number; bottom: number; sample: number }
@@ -210,7 +210,7 @@ interface Reads {
 		saved?: true; verifyOnly?: true; reader?: string;
 	};
 	previewVersion: Path<"getSessionArtifactVersion"> & { path: string; fingerprint: string; size: number; page: number };
-	downloadConversationImage: PromptImage & { thumbnail: boolean };
+	downloadConversationImage: PromptAttachment & { thumbnail: boolean };
 	downloadWorkQueueAttachment: QueueDownload & { page: number };
 	previewText: { textSource: string; offset: number };
 	previewMember: { archive: string; entry: string; page: number };

@@ -66,3 +66,23 @@ func TestPreviewTextAcrossBlocks(t *testing.T) {
 		require.Equal(t, test.valid, p.UTF8Text, "tail %q", test.tail)
 	}
 }
+
+func TestReadPromptOriginal(t *testing.T) {
+	ctx := t.Context()
+	store := New(t.TempDir())
+	data := []byte("PDF or arbitrary bytes\x00")
+	const leaf = "attachment-1.bin"
+	file := Uploaded(WorkspaceDir+"/"+leaf, "Notes.bin", "application/octet-stream", ".bin", data)
+	require.NoError(t, store.PutCanonical(ctx, "lead", leaf, data))
+	stream, err := store.ReadPrompt(ctx, "lead", file)
+	require.NoError(t, err)
+	defer stream.Close()
+	var result bytes.Buffer
+	require.NoError(t, stream.Write(ctx, &result))
+	require.Equal(t, data, result.Bytes())
+	_, err = store.ReadPrompt(ctx, "other", file)
+	require.Error(t, err)
+	file.Saved.Name = "other.bin"
+	_, err = store.ReadPrompt(ctx, "lead", file)
+	require.ErrorIs(t, err, fs.ErrInvalid)
+}

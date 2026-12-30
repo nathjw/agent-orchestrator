@@ -433,7 +433,7 @@ func (c *ConversationsController) section(w http.ResponseWriter, r *http.Request
 		return nil, ""
 	}
 	ref, part := body()
-	if seq > 0 && review == "" && (ref == nil || ref.Token != token) {
+	if seq > 0 && (ref == nil || ref.Token != token) {
 		c.promptFiles(r.Context(), snapshot, &page, "")
 		ref, part = body()
 	}

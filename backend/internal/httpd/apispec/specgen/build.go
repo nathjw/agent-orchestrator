@@ -1261,6 +1261,7 @@ type conversationSectionQuery struct {
 }
 
 type conversationSnapshotQuery struct {
+	PromptFiles    *bool  `query:"promptFiles,omitempty" description:"Project verified inline reviewer images on mobile pages."`
 	MobilePage     *bool  `query:"mobilePage,omitempty" description:"Return a byte-bounded timeline with revision-bound body references, steer summaries and a cursor for remaining entries. Supersedes outputLimit."`
 	BeforeSequence *int64 `query:"beforeSequence,omitempty" minimum:"1" description:"Read items older than this conversation sequence. Omit for the newest page."`
 	Limit          *int64 `query:"limit,omitempty" minimum:"1" maximum:"500" description:"Maximum messages to return; tool activity between them comes along without counting. Defaults to 200."`
@@ -1474,6 +1475,10 @@ func shellTerminalOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/image", id: "downloadConversationImage", tag: "conversations",
 			summary: "Read a verified raster attachment from the current conversation revision", pathParams: []any{controllers.SessionIDParam{}, controllers.PromptImageQuery{}},
+			resps: []respUnit{{http.StatusOK, controllers.WorkQueueAttachmentDownload{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		}, {
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/attachment", id: "downloadConversationAttachment", tag: "conversations",
+			summary: "Read a verified original attachment from the current conversation revision", pathParams: []any{controllers.SessionIDParam{}, controllers.PromptAttachmentQuery{}},
 			resps: []respUnit{{http.StatusOK, controllers.WorkQueueAttachmentDownload{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		}, {
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/section", id: "getSessionConversationSection", tag: "conversations",
@@ -4388,7 +4393,7 @@ func workQueueOperations() []operation {
 		makeOp("DELETE", base+"/lanes/{laneId}", "deleteWorkQueueLane", "Delete an empty lane", lane, nil, controllers.WorkQueueActionResponse{}, 200),
 		makeOp("POST", base+"/items", "createWorkQueueItem", "Save a pending work item with optional workflow reader verification", project, controllers.WorkQueueCreateItemRequest{}, controllers.WorkQueueItemResponse{}, 201),
 		makeOp("GET", base+"/items/{itemId}", "getWorkQueueItem", "Read a full saved work item", item, nil, controllers.WorkQueueItemResponse{}, 200),
-		makeOp("GET", base+"/items/{itemId}/attachment", "downloadWorkQueueAttachment", "Download a verified saved file at the reviewed revision (16 MiB, or 50 MiB for supported UTF-8 text, media and ZIP)", append(item, controllers.WorkQueueAttachmentQuery{}), nil, controllers.WorkQueueAttachmentDownload{}, 200),
+		makeOp("GET", base+"/items/{itemId}/attachment", "downloadWorkQueueAttachment", "Download a verified saved file at the reviewed revision (up to 50 MiB for originals or supported previews)", append(item, controllers.WorkQueueAttachmentQuery{}), nil, controllers.WorkQueueAttachmentDownload{}, 200),
 		makeOp("PUT", base+"/items/{itemId}", "editWorkQueueItem", "Edit a pending work item with optional workflow reader verification", item, controllers.WorkQueueItemRequest{}, controllers.WorkQueueItemResponse{}, 200),
 		makeOp("DELETE", base+"/items/{itemId}", "deleteWorkQueueItem", "Delete a pending work item", append(append([]any{}, item...), controllers.WorkQueueDeleteQuery{}), nil, controllers.WorkQueueActionResponse{}, 200),
 		makeOp("POST", base+"/items/{itemId}/move", "moveWorkQueueItem", "Move pending work before an item or to the end, optionally checking the preceding item", item, controllers.WorkQueueMoveRequest{}, controllers.WorkQueueActionResponse{}, 200),

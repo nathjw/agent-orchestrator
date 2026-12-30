@@ -418,8 +418,8 @@ function QueuePreview({ client, files = [spec], revision = 3, selected = spec, r
 	client?: PairedClient; files?: typeof spec[]; revision?: number; selected?: typeof spec; refresh?: () => void;
 }) {
 	const item = { id: "plan", projectId: "lab", revision, createdAt: "2026-01-01T00:00:00.000001Z", attachments: [selected] };
-	const { openSaved, viewer } = useEvidence({ project: "lab" }, client, false, { handle, revision, item, files, refresh });
-	return <><button onClick={() => openSaved(selected)}>Read</button>{viewer}</>;
+	const { openSaved, downloadSaved, viewer } = useEvidence({ project: "lab" }, client, false, { handle, revision, item, files, refresh });
+	return <><button onClick={() => openSaved(selected)}>Read</button>{downloadSaved(selected)}{viewer}</>;
 }
 
 it.each([
@@ -1182,4 +1182,40 @@ it.each(["artifact", "queue"])("restores a nested %s ZIP folder against fresh en
 	fireEvent.click(screen.getByLabelText("Back to Inner"));
 	fireEvent.click(screen.getByLabelText("Back to Outer"));
 	expect(screen.getByLabelText("Back to sample.zip")).toBeVisible();
+});
+
+it("keeps a saved queue pin through offline picker return and refuses a changed revision", () => {
+	const { sent, reply } = downloads();
+	const { client, calls } = paired(() => { throw new Error("Unexpected preview or write"); });
+	const refresh = vi.fn();
+	const view = (api?: PairedClient, revision = 3) => <Workspace handle={handle} port={checkpoint}>
+		<DownloadProvider client={api}><QueuePreview client={api} revision={revision} refresh={refresh} /></DownloadProvider>
+	</Workspace>;
+	const app = render(view(client));
+	fireEvent.click(screen.getByRole("button", { name: "Download Field report.md" }));
+	const pin = { kind: "queue", projectId: "lab", itemId: "plan", createdAt: "2026-01-01T00:00:00.000001Z",
+		revision: 3, attachmentId: spec.path, name: spec.name, bytes: spec.bytes, mimeType: spec.mimeType };
+	expect(sent[0].source).toEqual(pin);
+	app.rerender(view());
+	reply(sent[0].id, "OFFLINE");
+	expect(screen.getByText("Retry")).toBeDisabled();
+	app.rerender(view(client, 4));
+	fireEvent.click(screen.getByText("Retry"));
+	expect(sent[1].source).toEqual(pin);
+	reply(sent[1].id, "STALE");
+	expect(screen.getByText(/review the latest saved files/)).toBeVisible();
+	expect(refresh).toHaveBeenCalledTimes(1);
+	expect(calls).toHaveLength(0);
+	expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("never sends an original pin to a different host", () => {
+	const { sent } = downloads();
+	const { client } = paired(() => { throw new Error("Unexpected host read"); });
+	render(<DownloadProvider client={client}><Download source={{ kind: "prompt", handle: "other",
+		sessionId: "one", sequence: 1, token: "d".repeat(64), identity: spec.path, name: spec.name,
+		bytes: spec.bytes, mimeType: spec.mimeType }} /></DownloadProvider>);
+	fireEvent.click(screen.getByRole("button", { name: /^Download/ }));
+	expect(screen.getByText("Check the host connection.")).toBeVisible();
+	expect(sent).toHaveLength(0);
 });

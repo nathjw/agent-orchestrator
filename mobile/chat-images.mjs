@@ -23,8 +23,8 @@ export function imageHost(before) {
 	});
 	const context = "Keep the writing area clear on both displays and preserve drafts while settings are open. Use the attached examples for the screen layout.";
 	const [brief, left, right, notes] = files(4);
-	Object.assign(brief, { name: "Brief.md", mimeType: "text/markdown", token: undefined });
-	Object.assign(notes, { name: "Notes.txt", mimeType: "text/plain", token: undefined });
+	Object.assign(brief, { name: "Brief.md", mimeType: "text/markdown" });
+	Object.assign(notes, { name: "Notes.txt", mimeType: "text/plain" });
 	left.name = right.name = "Screen.png";
 	const mixed = (sequence, promptFiles, content) => ({
 		...m(sequence, "Check the brief first, then compare the two screens with the notes.", promptFiles),
@@ -178,7 +178,8 @@ export async function checkImages({ page, button, back, capture, before }) {
 		for (const [theme, size] of [["dark", 16], ["light", 16], ["light", 22]]) {
 			await page.evaluate(([theme, size]) => {
 				document.documentElement.dataset.theme = theme;
-				document.documentElement.style.fontSize = size + "px";
+				window.aoWindow = { scale: size / 16, ime: false };
+				window.dispatchEvent(new Event("ao-window"));
 			}, [theme, size]);
 			// Let the transcript restore its anchor after a fold or text
 			// resize before scrolling the next lazy gallery into view.
@@ -221,6 +222,63 @@ export async function checkImages({ page, button, back, capture, before }) {
 					if (rect.control) assert.ok(rect.width >= 48 && rect.height >= 48);
 					if (i) assert.ok(rect.y > boxes[i - 1].y || rect.y === boxes[i - 1].y && rect.x > boxes[i - 1].x);
 					assert.ok((await items.nth(i).innerText()).includes("#" + (i + 1)));
+				}
+				if (id === 12) {
+					const base = process.argv.includes("--originals-base");
+					const shot = async name => {
+						await settle(page);
+						assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), size + "px");
+						await capture("original-" + name + "-" + width + "-" + theme + "-" + size);
+					};
+					const download = async (name, index) => {
+						const save = button("Download " + name);
+						const box = await save.boundingBox();
+						assert.ok(box.width >= 48 && box.height >= 48);
+						await save.tap();
+						const pin = await page.evaluate(() => window.downloadSource);
+						assert.equal(pin.kind, "prompt");
+						assert.equal(pin.sequence, 12);
+						assert.equal(pin.token, String(400 + index).padStart(64, "0"));
+						await page.evaluate(() => window.downloadReply("CANCELLED"));
+					};
+					const file = row.locator(".prompt-file summary").first();
+					await file.tap();
+					await shot("document");
+					if (!base) await download("Brief.md", 0);
+					await file.tap();
+					await tiles.first().tap();
+					await button("Expand image").waitFor();
+					await page.locator(".page-image").evaluate(el => el.decode());
+					await button("File actions").tap();
+					await button("File information").waitFor();
+					await shot("menu");
+					if (base) await back();
+					else await download("Screen.png", 1);
+					await button("Expand image").tap();
+					await button("Exit full screen").waitFor();
+					const zoom = button("Zoom image");
+					await zoom.press("+");
+					await zoom.press("ArrowRight");
+					const transform = () => page.locator(".image-stage img").evaluate(el => el.style.transform);
+					const initial = await transform();
+					assert.match(initial, /scale\(1.5\)/);
+					if (!base) await page.locator(".media.image").getByRole("button", { name: "File actions" }).tap();
+					await shot("full");
+					if (!base) {
+						await download("Screen.png", 1);
+						await button("Exit full screen").waitFor();
+						assert.equal(await transform(), initial);
+						if (width === 351 && theme === "dark") {
+							await page.setViewportSize({ width: 692, height: 716 });
+							await settle(page);
+							await page.setViewportSize({ width, height });
+							await settle(page);
+							assert.match(await transform(), /scale\(1.5\)/);
+						}
+					}
+					await back();
+					await back();
+					await settle(page);
 				}
 				if (theme !== "dark") continue;
 				for (const [i, tile] of (await tiles.all()).entries()) {

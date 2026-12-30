@@ -8,6 +8,7 @@ import { delayed, full, phone } from "./test/setup";
 import { digest } from "./Attachments";
 import { workspaceLimit } from "./hosts";
 import { Frame } from "./Header";
+import { DownloadProvider } from "./Download";
 import { Chat } from "./Chat";
 import type { Reviewer } from "./reviewers";
 import type { RequestInbox } from "./ChatRequest";
@@ -4812,7 +4813,8 @@ it("keeps a failed thumbnail and retries the tapped original after out-of-order 
 		disconnect() {}
 	});
 	onTestFinished(() => { vi.unstubAllGlobals(); });
-	render(view(connect()));
+	const client = connect();
+	render(<DownloadProvider client={client}>{view(client)}</DownloadProvider>);
 	await waitFor(() => expect(calls).toHaveLength(2));
 	expect(calls[1].args).toMatchObject({ token: secondImage.token, thumbnail: true });
 	const src = "https://appassets.androidplatform.net/preview/" + "a".repeat(36);
@@ -4822,8 +4824,11 @@ it("keeps a failed thumbnail and retries the tapped original after out-of-order 
 	fireEvent.click(button(/2 of 4 · Thumbnail unavailable/));
 	await waitFor(() => expect(calls[2]?.args).toMatchObject({ token: promptImage.token, thumbnail: false }));
 	await act(async () => calls[2].respond(500, {}));
+	expect(button("Download Shared name.png")).toBeEnabled();
 	fireEvent.click(await screen.findByRole("button", { name: "Retry preview" }));
 	await waitFor(() => expect(calls[3]?.args).toEqual(calls[2].args));
+	await act(async () => calls[3].respond(404, {}));
+	expect(screen.queryByRole("button", { name: "Download Shared name.png" })).toBeNull();
 });
 
 it.each([
@@ -5488,4 +5493,73 @@ it("does not carry a reply menu or selection across sessions with the same messa
 	expect(screen.queryByRole("dialog", { name: "Reply actions" })).toBeNull();
 	fireEvent.click(button(/Reply actions/));
 	expect(screen.getByRole("dialog", { name: "Reply actions" })).toHaveTextContent("Different reply");
+});
+
+it("saves only the chosen projected document without opening a preview or sending the draft", async () => {
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	const archive = { ...promptImage, name: "Bundle.zip", mimeType: "application/zip" };
+	const token = "d".repeat(64);
+	state.chat.messages = [{ ...message(1, "Compare", "desk"), promptFiles: [
+		archive, promptImage, { ...archive, token }, { ...archive, token: undefined },
+	] }];
+	const postMessage = vi.fn();
+	window.aoDownloads = { postMessage, onmessage: null };
+	onTestFinished(() => { delete window.aoDownloads; });
+	render(<DownloadProvider client={client}>{view(client)}</DownloadProvider>);
+	const rows = await screen.findAllByText("Bundle.zip");
+	const draft = screen.getByRole("textbox", { name: /^Message/ });
+	fireEvent.change(draft, { target: { value: "Keep this" } });
+	const disclosure = rows[1].closest("summary")!;
+	fireEvent.click(disclosure);
+	const button = within(disclosure.parentElement!).getByRole("button", { name: "Download Bundle.zip" });
+	fireEvent.click(button);
+	expect(postMessage).toHaveBeenCalledTimes(1);
+	const request = JSON.parse(postMessage.mock.calls[0][0]);
+	expect(request.source).toEqual({ kind: "prompt", sessionId: "one", sequence: 1, identity: archive.identity,
+		name: archive.name, bytes: archive.bytes, mimeType: archive.mimeType, token });
+	act(() => window.aoDownloads!.onmessage?.(new MessageEvent("message", {
+		data: JSON.stringify({ ...request, status: "CANCELLED" }),
+	})));
+	expect(draft).toHaveValue("Keep this");
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(rows[2].closest("details")!.querySelector("button")).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
+it.each(["child", "reviewer"])("binds the %s image action to its recorded owner through a picker return", async kind => {
+	vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	const reviewer = kind === "reviewer" ? { reviewId: "panel", sessionId: row.id, pin: "round1", harness: "codex",
+		name: "Reviewer", pr: "#84", role: "Primary", reports: [], status: "completed", readOnly: "Complete" } : undefined;
+	const recipient = reviewer ? row : { ...row, id: "child", taskParentId: row.id };
+	const { state, view, connect, calls } = fixture(undefined, recipient, row);
+	state.chat.sessionId = recipient.id;
+	state.chat.reviewId = reviewer?.reviewId;
+	state.chat.messages = [{ ...message(1, "Map", "sent"), promptFiles: [promptImage] }];
+	const postMessage = vi.fn();
+	window.aoDownloads = { postMessage, onmessage: null };
+	onTestFinished(() => { delete window.aoDownloads; });
+	const renderChat = (client?: PairedClient) => <DownloadProvider client={client}>{view(client, { reviewer })}</DownloadProvider>;
+	const client = connect();
+	const app = render(renderChat(client));
+	fireEvent.click(await screen.findByRole("button", { name: /^Open Shared name/ }));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	const src = "https://appassets.androidplatform.net/preview/" + "e".repeat(36);
+	await act(async () => calls[0].respond(200, { kind: "image", src }));
+	fireEvent.click(await screen.findByRole("button", { name: "Expand image" }));
+	const image = document.querySelector(".image-stage img")!;
+	fireEvent.click(within(document.querySelector<HTMLElement>(".media.image")!).getByRole("button", { name: "File actions" }));
+	fireEvent.click(await screen.findByRole("button", { name: "Download Shared name.png" }));
+	const request = JSON.parse(postMessage.mock.calls[0][0]);
+	expect(request.source).toEqual({ kind: "prompt", sessionId: recipient.id, reviewId: reviewer?.reviewId, sequence: 1,
+		identity: promptImage.identity, token: promptImage.token, name: promptImage.name, bytes: 12, mimeType: "image/png" });
+	client.close();
+	app.rerender(renderChat());
+	act(() => window.aoDownloads!.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...request, status: "OFFLINE" }) })));
+	expect(await screen.findByText("Check the host connection.")).toBeVisible();
+	app.rerender(renderChat(connect()));
+	await waitFor(() => expect(screen.getByText("Retry")).toBeEnabled());
+	expect(document.querySelector(".image-stage img")).toBe(image);
+	expect(calls).toHaveLength(1);
 });

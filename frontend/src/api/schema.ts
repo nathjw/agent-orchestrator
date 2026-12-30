@@ -2225,7 +2225,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Download a verified saved file at the reviewed revision (16 MiB, or 50 MiB for supported UTF-8 text, media and ZIP) */
+        /** Download a verified saved file at the reviewed revision (up to 50 MiB for originals or supported previews) */
         get: operations["downloadWorkQueueAttachment"];
         put?: never;
         post?: never;
@@ -3429,6 +3429,23 @@ export interface paths {
         put?: never;
         /** Answer a pending approval in a chat session */
         post: operations["resolveSessionConversationApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/conversation/attachment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a verified original attachment from the current conversation revision */
+        get: operations["downloadConversationAttachment"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -20879,6 +20896,8 @@ export interface operations {
     downloadWorkQueueAttachment: {
         parameters: {
             query: {
+                /** @description Request original bytes even for large files without preview support. */
+                original?: boolean;
                 /** @description Exact item creation timestamp from getWorkQueueItem. */
                 createdAt: string;
                 /** @description Reviewed item revision. */
@@ -23128,6 +23147,8 @@ export interface operations {
     getReviewerConversation: {
         parameters: {
             query?: {
+                /** @description Project verified inline reviewer images on mobile pages. */
+                promptFiles?: null | boolean;
                 /** @description Return a byte-bounded timeline with revision-bound body references, steer summaries and a cursor for remaining entries. Supersedes outputLimit. */
                 mobilePage?: null | boolean;
                 /** @description Read items older than this conversation sequence. Omit for the newest page. */
@@ -25758,6 +25779,77 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    downloadConversationAttachment: {
+        parameters: {
+            query: {
+                sequence: number;
+                /** @description Exact message and attachment revision from the mobile page. */
+                token: string;
+                /** @description Reviewer conversation on this session, for inline reviewer images only. */
+                reviewId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "Content-Disposition": "attachment";
+                    "Content-Length": number;
+                    /** @description Quoted lowercase hex SHA-256 of the raw response bytes. */
+                    ETag: string;
+                    "X-Content-Type-Options": "nosniff";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

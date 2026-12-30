@@ -137,7 +137,8 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/chat-view", c.setChatView)
 	r.Get("/sessions/{sessionId}/conversation", c.snapshot)
 	r.Get("/sessions/{sessionId}/conversation/section", c.section)
-	r.Get("/sessions/{sessionId}/conversation/image", c.image)
+	r.Get("/sessions/{sessionId}/conversation/image", func(w http.ResponseWriter, r *http.Request) { c.readPrompt(w, r, true) })
+	r.Get("/sessions/{sessionId}/conversation/attachment", func(w http.ResponseWriter, r *http.Request) { c.readPrompt(w, r, false) })
 	r.Get("/reviews/{reviewId}/conversation/section", c.section)
 	r.Post("/sessions/{sessionId}/conversation/messages", c.send)
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
@@ -341,6 +342,9 @@ func (c *ConversationsController) reviewSnapshot(w http.ResponseWriter, r *http.
 	response := conversationPageResponse(snapshot, r.URL.Query().Get("mobilePage") == "true")
 	response.ReviewID = chi.URLParam(r, "reviewId")
 	response.ReviewBranchGuard = c.ReviewPasses != nil
+	if r.URL.Query().Get("mobilePage") == "true" && r.URL.Query().Get("promptFiles") == "true" {
+		c.promptFiles(r.Context(), snapshot, &response, "")
+	}
 	if r.URL.Query().Get("mobilePage") == "true" {
 		writeMobilePage(w, r, response, mobileRange{before: before, limit: limit})
 		return

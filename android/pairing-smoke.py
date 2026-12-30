@@ -118,6 +118,12 @@ changed = threading.Event()
 ready = threading.Event()
 conversation_read = threading.Event()
 photo = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+if downloads:
+    from media_fixture import chart
+    photo = chart(17 * 1024 * 1024)
+document = b"Original field notes\n\x00"
+document_hash = hashlib.sha256(document).hexdigest()
+document_key = hashlib.sha256(f"{document_hash}:Brief.bin:application/octet-stream".encode()).hexdigest()
 photo_hash = hashlib.sha256(photo).hexdigest()
 photo_key = hashlib.sha256(f"{photo_hash}:Map.png:image/png".encode()).hexdigest()
 compacted = threading.Event()
@@ -439,13 +445,18 @@ class Listener(BaseHTTPRequestHandler):
             return self.reply(200, session=plan)
         if self.path == "/api/v1/sessions/lab-1/conversation/skills":
             return self.reply(200, skills=[])
-        if self.path == "/api/v1/sessions/lab-1/conversation/image?sequence=2&token=" + "a" * 64:
+        if self.path in ("/api/v1/sessions/lab-1/conversation/image?sequence=2&token=" + "a" * 64,
+                         "/api/v1/sessions/lab-1/conversation/attachment?sequence=2&token=" + "b" * 64):
+            content = photo if "/image?" in self.path else document
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(len(photo)))
-            self.send_header("ETag", f'"{photo_hash}"')
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("ETag", f'"{hashlib.sha256(content).hexdigest()}"')
             self.end_headers()
-            self.wfile.write(photo)
+            try:
+                self.wfile.write(content)
+            except ConnectionError:
+                pass  # Ownership checks close the response after its headers.
             return
         if self.path.startswith("/api/v1/sessions/lab-1/conversation/section?"):
             cursor = parse_qs(urlsplit(self.path).query)
@@ -463,6 +474,12 @@ class Listener(BaseHTTPRequestHandler):
             sent = dict(kind="message", id="photo", sequence=2, revision=0, role="user", origin="human", text="Verify this map",
                         promptFiles=[dict(identity=f"attachment-{photo_key}.png", token="a" * 64, name="Map.png",
                                           mimeType="image/png", bytes=len(photo), projectId="lab", createdAt=task["createdAt"])])
+            if downloads:
+                sent["promptFiles"].append(dict(identity=f"attachment-{document_key}.bin", token="b" * 64, name="Brief.bin",
+                    mimeType="application/octet-stream", bytes=len(document), projectId="lab", createdAt=task["createdAt"]))
+                return self.reply(200, sessionId=task["id"], conversationId="survey", mobilePage=True, mode="chat",
+                                  controller="ready", activeBranchId="survey:root", latestSequence=2,
+                                  messages=[sent], turns=[], activities=[], hasMoreBefore=False)
             rows = [large, sent] if variant == "debug" and "promptFiles=true" in self.path else [large]
             return self.reply(200, sessionId=task["id"], conversationId="survey", mobilePage=compact, mode="chat", controller="ready",
                               **(dict(metadataRef=dict(pageLimit=12, token="f" * 64, format="metadata", bytes=300000,
@@ -967,7 +984,7 @@ def check_adaptive(port):
             "adb", "shell", "am", "instrument", "-w", "-e", "class",
             "io.aoagents.android." + phase,
             package + ".test/androidx.test.runner.AndroidJUnitRunner",
-        ], text=True, timeout=180 if downloads or html_only else 110)
+        ], text=True, timeout=300 if downloads else 180 if html_only else 110)
         if "OK (1 test)" not in result or "FAILURES" in result:
             # Only print test locations. Runner diagnostics can contain input values.
             for location in re.findall(r"(?:LauncherIconTest|LaunchSurfaceTest|AdaptiveTest|WorkdayTest|HtmlViewerTest|ImageDetail)[.]kt:[0-9]+", result):
@@ -1010,19 +1027,20 @@ def check_adaptive(port):
                 any(artifact_reads.count(name) < 2 for name in ("Design.bin", "Checks.pdf", "River.gif", "Review.md"))):
             raise RuntimeError("Unexpected file transfers")
         if directory := os.getenv("AO_CAPTURE"):
-            image = subprocess.check_output(["adb", "exec-out", "run-as", package, "cat", "cache/picker.png"], timeout=10)
-            (Path(directory) / "picker.png").write_bytes(image)
+            for capture in ("picker.png", "map-picker.png"):
+                image = subprocess.check_output(["adb", "exec-out", "run-as", package, "cat", "cache/" + capture], timeout=10)
+                (Path(directory) / capture).write_bytes(image)
         if "Notes.txt" in adb("shell", "ls", "/sdcard/Download"):
             raise RuntimeError("Partial output survived")
         metadata = adb("shell", "content", "query", "--uri", "content://media/external/file",
                        "--projection", "_display_name:mime_type:_size")
-        for name, original in artifacts.items():
+        for name, original in {**artifacts, "Map.png": photo, "Brief.bin": document}.items():
             if name == "Notes.txt":
                 name = "Field.txt"
             saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + name], timeout=30)
             if saved != original:
                 raise RuntimeError("Downloaded bytes differ")
-            mime = {".txt": "text/plain", ".gif": "image/gif", ".pdf": "application/pdf", ".md": "text/markdown"}.get(
+            mime = {".png": "image/png", ".txt": "text/plain", ".gif": "image/gif", ".pdf": "application/pdf", ".md": "text/markdown"}.get(
                 Path(name).suffix, "application/octet-stream")
             if f"_display_name={name}, mime_type={mime}, _size={len(saved)}" not in metadata:
                 raise RuntimeError("Unexpected provider metadata for " + name)

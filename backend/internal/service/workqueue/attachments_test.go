@@ -168,7 +168,17 @@ func TestQueueAttachmentSnapshot(t *testing.T) {
 	out, err = read(ctx, limit)
 	require.NoError(t, err)
 	require.Len(t, out.Content, 16<<20)
-	refused(t, create(t, "over", make([]byte, (16<<20)+1)), "WORK_QUEUE_ATTACHMENT_TOO_LARGE")
+	large := make([]byte, (16<<20)+1)
+	row := create(t, "over", large)
+	refused(t, row, "WORK_QUEUE_ATTACHMENT_TOO_LARGE")
+	out, err = s.ReadAttachment(ctx, "p", row.ID, AttachmentReview{
+		CreatedAt: row.CreatedAt, Revision: row.Revision, AttachmentID: row.Attachments[0].Path, Original: true,
+	})
+	require.NoError(t, err)
+	defer out.Stream.Close()
+	digest := sha256.New()
+	require.NoError(t, out.Stream.Write(ctx, digest))
+	require.Equal(t, sha256.Sum256(large), [sha256.Size]byte(digest.Sum(nil)))
 
 	t.Run("large saved Markdown", func(t *testing.T) {
 		// Split a scalar at both a verification block and the old size limit.
