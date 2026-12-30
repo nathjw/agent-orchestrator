@@ -312,3 +312,20 @@ it("retires the previous pairing before opening an identically named project thr
 	expect(screen.queryByText(/Access denied/)).toBeNull();
 	expect(operations.at(-1)).toMatchObject({ op: "listSessions", handle: other.handle });
 });
+
+it("surfaces a download revocation write failure even during picker reconnect", async () => {
+	const { host, initial, port, probes, respond, connected } = setup();
+	await connected("First");
+	fireEvent(window, new Event("ao-background"));
+	fireEvent(window, new Event("ao-network"));
+	const reconnect = probes().at(-1)!;
+	expect(reconnect.op).toBe("reconnect");
+	fireEvent(window, new Event("ao-revocation-storage-failure"));
+	const revoked = { ...initial, hosts: [{ ...host, status: "REVOKED" }] };
+	await respond(port, { id: reconnect.id, result: { ...revoked, error: "REVOKED" } });
+	const refresh = probes().at(-1)!;
+	expect(refresh.op).toBe("hosts");
+	await respond(port, { id: refresh.id, result: { ...revoked, error: "" } });
+	expect(screen.getByText(/old pairing and drafts may return after restart/)).toBeVisible();
+	expect(screen.queryByText("First")).toBeNull();
+});

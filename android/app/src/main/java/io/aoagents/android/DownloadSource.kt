@@ -1,0 +1,91 @@
+package io.aoagents.android
+
+import java.io.File
+import java.io.OutputStream
+import java.io.RandomAccessFile
+
+internal fun suggestedName(path: String, historical: Long?): String {
+    val leaf = path.substringAfterLast('/').replace(Regex("[\\p{C}<>:\"|?*]"), "_").trim().trim('.').ifBlank { "download" }
+    val suffix = leaf.lastIndexOf('.').takeIf { it > 0 && leaf.length - it <= 32 }?.let { leaf.substring(it) }.orEmpty()
+    val ending = (historical?.let { " (v$it)" } ?: "") + suffix
+    var stem = leaf.removeSuffix(suffix)
+    while ((stem + ending).toByteArray().size > 255) stem = stem.substring(0, stem.offsetByCodePoints(stem.length, -1))
+    return stem + ending
+}
+
+internal fun Host.matchesPairing(other: Host?) = other != null && handle == other.handle &&
+    identity == other.identity && address == other.address && token.isNotEmpty() && token == other.token
+
+// Only the typed source adapter knows the host routes. The picker and writer
+// work with an immutable identity and a private, fully verified descriptor.
+internal sealed interface DownloadSource {
+    val size: Long
+    fun verify(): String
+    fun stage(file: RandomAccessFile, progress: (Long) -> Unit)
+}
+
+internal class ArtifactDownload(private val host: Host, private val work: Work, fields: Map<*, *>) : DownloadSource {
+    private val url = destination(host.address, true)
+    private val operation = Operation.download(url, fields)
+    private val pin = requireNotNull(operation.original)
+    override val size = pin.size
+
+    private fun request(op: Operation, file: RandomAccessFile? = null, progress: (Long) -> Unit = {}): Map<*, *> {
+        work.check()
+        val response = Daemon(url, work).use { daemon ->
+            daemon.execute(host, op, original = file) { progress(it.getValue("received") as Long) }
+        }
+        val body = response["body"] as? Map<*, *>
+        return when (response["status"]) {
+            200 -> body ?: fail(Status.STALE)
+            401 -> fail(if (body?.get("code") == "DEVICE_REVOKED") Status.REVOKED else Status.DENIED)
+            403, 404, 409, 410 -> fail(Status.STALE)
+            else -> fail(Status.OFFLINE)
+        }
+    }
+
+    override fun verify(): String {
+        val session = mapOf("sessionId" to pin.session)
+        val latest = pin.checkVersion(request(Operation.from(url, "listSessionArtifactVersions", session + ("path" to pin.path))))
+        val current = pin.checkOwner(request(Operation.from(url, "getSession", session)))
+        return suggestedName(pin.path, if (latest && current) null else pin.version)
+    }
+
+    override fun stage(file: RandomAccessFile, progress: (Long) -> Unit) {
+        request(operation, file, progress)
+    }
+}
+
+internal fun saveOriginal(dir: File, source: DownloadSource, check: () -> Unit,
+    progress: (Int) -> Unit, open: () -> OutputStream) {
+    check()
+    fileAccess { scratch(dir) }.use { file ->
+        val size = source.size
+        source.stage(file) { check(); progress((it * 50 / size).toInt()) }
+        // Re-authorize the exact pin after the chooser and the network read.
+        check()
+        source.verify()
+        file.seek(0)
+        if (file.length() != size) fail(Status.STALE)
+        check()
+        progress(50)
+        open().use { output ->
+            val buffer = ByteArray(32768)
+            var copied = 0L
+            var percent = 50
+            while (copied < size) {
+                check()
+                val n = file.read(buffer, 0, minOf(size - copied, buffer.size.toLong()).toInt())
+                if (n <= 0) fail(Status.STALE)
+                check()
+                output.write(buffer, 0, n)
+                copied += n
+                val next = 50 + (copied * 49 / size).toInt()
+                if (next > percent) { progress(next); percent = next }
+            }
+            check()
+            output.flush()
+            check()
+        }
+    }
+}

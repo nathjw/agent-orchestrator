@@ -7,36 +7,9 @@ import java.io.InputStream
 import java.io.RandomAccessFile
 import java.nio.charset.CharacterCodingException
 
-internal data class HtmlArtifact(
-    val project: String, val session: String, val createdAt: String, val id: String,
-    val path: String, val version: Long, val size: Long, val fingerprint: String, val light: Boolean,
-    val saved: Boolean = false, val verifyOnly: Boolean = false,
-) {
-    fun checkOwner(body: Map<*, *>): Boolean {
-        val row = body["session"] as? Map<*, *> ?: fail(Status.STALE)
-        val files = row["artifactFiles"] as? List<*> ?: fail(Status.STALE)
-        val file = files.filterIsInstance<Map<*, *>>().singleOrNull { it["id"] == id || it["path"] == path }
-            ?: fail(Status.STALE)
-        // Standalone owners omit projectId on the wire. An explicit invalid value must still fail.
-        val ownerProject = if ("projectId" in row) row["projectId"] else ""
-        if (row["id"] != session || ownerProject != project || row["createdAt"] != createdAt ||
-            file["registered"] != true || file["id"] != id || file["path"] != path) fail(Status.STALE)
-        val live = file["sha256"] == fingerprint && file["size"] == size.toDouble()
-        if (!saved && !live) fail(Status.STALE)
-        return live
-    }
-
-    fun checkVersion(body: Map<*, *>): Boolean {
-        // Same bytes can be saved twice. Only a deliberate pin may open an older row.
-        val rows = body["versions"] as? List<*> ?: fail(Status.STALE)
-        val row = rows.filterIsInstance<Map<*, *>>().singleOrNull { it["version"] == version.toDouble() }
-            ?: fail(Status.STALE)
-        val latest = rows.first() === row
-        if (body["path"] != path || !saved && !latest ||
-            row["fileFingerprint"] != fingerprint || row["size"] != size.toDouble()) fail(Status.STALE)
-        return latest
-    }
-}
+internal class HtmlArtifact(
+    pin: ArtifactPin, val light: Boolean, val verifyOnly: Boolean,
+) : ArtifactPin(pin.project, pin.session, pin.createdAt, pin.id, pin.path, pin.version, pin.size, pin.fingerprint, pin.saved)
 
 internal fun validateHtml(stream: InputStream, work: Work, token: String) {
     val reader = java.io.InputStreamReader(stream, Charsets.UTF_8.newDecoder())
@@ -93,7 +66,7 @@ internal class HtmlDocument private constructor(val artifact: HtmlArtifact, priv
             val file = fileAccess { scratch(dir) }
             var transferred = false
             try {
-                val result = Daemon(url, work).use { it.execute(host, operation, html = file, emit = progress) }
+                val result = Daemon(url, work).use { it.execute(host, operation, original = file, emit = progress) }
                 if (result["status"] != 200) return result
                 val page = HtmlDocument(artifact, file)
                 fileAccess {

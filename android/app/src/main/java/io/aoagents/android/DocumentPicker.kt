@@ -28,7 +28,8 @@ internal class DocumentPicker(private val context: Context, private val files: D
         }
     }
     private var pending: Pending? = null
-    private var launched = false
+    var launched = false
+        private set
     private var importing = false
 
     fun receive(raw: String, send: (String) -> Unit) {

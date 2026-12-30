@@ -9,6 +9,11 @@ internal val creationId = Regex("[A-Za-z0-9_-]{1,64}")
 private fun String.isHtmlArtifact() = endsWith(".html", ignoreCase = true) || endsWith(".htm", ignoreCase = true)
 
 private fun Map<*, *>.text(key: String) = (get(key) as? String) ?: fail(Status.CANCELLED)
+private fun Map<*, *>.artifactPath() = text("path").also { path ->
+    require(path.length in 1..1024 && path.split('/').all {
+        it.isNotBlank() && it != "." && it != ".." && it.none { c -> c.isISOControl() || c == '\\' }
+    })
+}
 private fun Map<*, *>.identifier(key: String) = text(key).also { require(segment.matches(it)) }
 private fun Map<*, *>.positive(key: String) = integer(key, 1.0)
 private fun Map<*, *>.integer(key: String, minimum: Double): Long {
@@ -276,10 +281,33 @@ internal class Operation private constructor(
     val edit: Boolean = false,
     val preview: Preview? = null,
     val html: HtmlArtifact? = null,
+    val original: ArtifactPin? = html,
 ) {
-    val jsonRead get() = !stream && preview == null && html == null && !delete && upload == null && (post == null || readOnlyPost)
+    val jsonRead get() = !stream && preview == null && original == null && !delete && upload == null && (post == null || readOnlyPost)
 
     companion object {
+        private fun pin(args: Map<*, *>, saved: Boolean) = ArtifactPin(
+            args.text("projectId").also { require(it.isEmpty() || segment.matches(it)) }, args.identifier("sessionId"),
+            args.text("createdAt").also { java.time.Instant.parse(it) }, args.identifier("artifactId"),
+            args.artifactPath(), args.positive("version"), args.integer("size", 0.0),
+            args.text("fingerprint").also { require(revisionKey.matches(it)) }, saved)
+
+        private fun originalUrl(origin: HttpUrl, session: String, path: String, version: Long): HttpUrl {
+            val url = origin.newBuilder().addPathSegments("api/v1/sessions/$session/preview/files")
+            path.split('/').forEach { url.addPathSegment(it) }
+            return url.addQueryParameter("source", "artifact").addQueryParameter("raw", "true")
+                .addQueryParameter("artifactVersion", version.toString()).build()
+        }
+
+        // This factory is deliberately outside from(): aoData cannot fetch raw originals.
+        fun download(origin: HttpUrl, args: Map<*, *>): Operation {
+            require(args["kind"] == "artifact" && args.keys == setOf("kind", "projectId", "sessionId",
+                "createdAt", "artifactId", "path", "version", "size", "fingerprint"))
+            val pin = pin(args, saved = true)
+            require(':' !in pin.path)
+            return Operation(originalUrl(origin, pin.session, pin.path, pin.version), original = pin)
+        }
+
         fun from(origin: HttpUrl, name: String, args: Map<*, *>, host: String = "", files: Documents? = null): Operation {
             fun route(path: String) = origin.newBuilder().addPathSegments("api/v1/$path").build()
             fun fields(vararg keys: String) = require(args.keys == keys.toSet())
@@ -1017,10 +1045,7 @@ internal class Operation private constructor(
                     Operation(url, preview = Preview(filename, page.toInt() - 1, null, size.toInt(), QueueFile(id, mime)))
                 }
                 "listSessionArtifactVersions", "previewVersion", "openHtmlArtifact" -> {
-                    val path = args.text("path")
-                    require(path.length in 1..1024 && path.split('/').all {
-                        it.isNotBlank() && it != "." && it != ".." && it.none { c -> c.isISOControl() || c == '\\' }
-                    })
+                    val path = args.artifactPath()
                     val session = "sessions/${args.identifier("sessionId")}"
                     if (name == "listSessionArtifactVersions") {
                         fields("sessionId", "path")
@@ -1044,16 +1069,9 @@ internal class Operation private constructor(
                     val page = if (html) 1L else args.positive("page")
                     require(page <= 2000)
                     val version = args.positive("version")
-                    val identity = if (html) HtmlArtifact(
-                        args.text("projectId").also { require(it.isEmpty() || segment.matches(it)) }, args.identifier("sessionId"),
-                        args.text("createdAt").also { java.time.Instant.parse(it) }, args.identifier("artifactId"),
-                        path, version, size, hash, args["light"] as Boolean, args["saved"] == true, args["verifyOnly"] == true) else null
-                    val url = route("$session/preview/files").newBuilder()
-                    path.split('/').forEach { url.addPathSegment(it) }
-                    url.addQueryParameter("source", "artifact").addQueryParameter("raw", "true")
-                        .addQueryParameter("artifactVersion", version.toString())
-                    if (identity != null) Operation(url.build(), html = identity)
-                    else Operation(url.build(), preview = Preview(path, page.toInt() - 1, hash, size.toInt()))
+                    val url = originalUrl(origin, args.identifier("sessionId"), path, version)
+                    if (html) Operation(url, html = HtmlArtifact(pin(args, args["saved"] == true), args["light"] as Boolean, args["verifyOnly"] == true))
+                    else Operation(url, preview = Preview(path, page.toInt() - 1, hash, size.toInt()))
                 }
                 "getSessionArtifactVersion" -> {
                     fields("sessionId", "version", "path")

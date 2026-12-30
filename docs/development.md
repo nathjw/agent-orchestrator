@@ -201,6 +201,7 @@ To repeat just one device suite, pass its name to
 | Suite | Required inputs |
 | --- | --- |
 | `pairing` | Debug APK and `AO_ANDROID_FIXTURE` for the authenticated secondary |
+| `downloads` | Fixture APK and instrumentation APK, real Save picker and Downloads readback |
 | `adaptive` | Fixture APK and instrumentation APK built after the workday check |
 | `upgrade` | `AO_ANDROID_CANDIDATES` from the disposable release build |
 
@@ -925,6 +926,16 @@ The secondary fixture sends scratch bytes to the real staging controller and
 checks a versioned download, bad fingerprint and pruned version. The emulator
 also exercises the picker contract, one disposable MediaStore URI and the
 isolated PNG/PDF renderer.
+
+Run `node mobile/discovery.mjs --downloads` for the Results download controls,
+progress, confirmation and Retry at both phone sizes. The browser supplies
+synthetic replies. For real provider verification run
+`bash android/emulator-smoke.sh downloads android/gradlew -p android assembleFixture assembleFixtureAndroidTest`.
+It uses a fresh offline API 35 AVD, checks Save intent types, cancels, rotates,
+checks that another writer’s bytes survive both a complete and an interrupted
+transfer, retries with a rename and compares Android Downloads byte for byte.
+See `mobile/src/Download.tsx` and the pinned Retry example in `files.test.tsx`
+when adding an entry point.
 
 The `--files` journey also checks ZIP navigation, pagination, focus, member
 readers and archive version changes at cover and unfolded sizes. The

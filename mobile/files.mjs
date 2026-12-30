@@ -130,6 +130,10 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 		await unfold();
 		await capture("files-before-expanded");
 	}
+	if (!before) {
+		assert.equal(await button("Download Uncaptured.bin").count(), 0);
+		assert.ok(await button(/^Uncaptured.bin .*Download unavailable/).isEnabled());
+	}
 	await button(/Field report.md/).click();
 	const viewer = page.getByRole("dialog", { name: /Field report.md/ });
 	const contents = viewer.getByRole("region", { name: "File contents" });
@@ -430,4 +434,96 @@ export async function checkHtml({ page, button, back, capture, before }) {
 		assert.ok(await page.evaluate(() => !window.calls.includes("previewVersion")));
 		console.log("HTML task return", width, height, theme, scale, "target", box.width, box.height);
 	}
+}
+
+// Paired production entry with synthetic host metadata and picker callbacks.
+// The Android provider and byte-for-byte readback run in pairing-smoke.py.
+export async function checkDownloads({ page, button, before, capture }) {
+	await button(/River Atlas/).click();
+	await button(/Survey creek/).click();
+	await button(/^Choose view/).click();
+	await button("Results").click();
+	await page.getByText("Design.bin").waitFor();
+	for (const [theme, scale] of [["dark", 1], ["light", 1], ["dark", 1.5]]) {
+		for (const [width, height] of [[351, 758], [692, 716]]) {
+			await page.setViewportSize({ width, height });
+			await page.evaluate(async ({ theme, scale }) => {
+				document.documentElement.dataset.theme = theme;
+				window.aoWindow = { scale, ime: false };
+				dispatchEvent(new Event("ao-window"));
+				await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+			}, { theme, scale });
+			const shot = state => capture([before ? "before" : "after", theme, scale, width, state].join("-"));
+			await shot("files");
+			if (before) continue;
+			const download = button("Download comparisons.zip");
+			const box = await download.boundingBox();
+			assert.ok(box.width >= 48 && box.height >= 48);
+			await download.click();
+			await page.waitForFunction(() => !!window.downloadReply);
+			await page.evaluate(() => window.downloadReply("SAVING"));
+			await page.getByRole("progressbar").waitFor();
+			await shot("progress");
+			await page.evaluate(() => window.downloadReply("ERROR"));
+			await button("Retry").waitFor();
+			await shot("error");
+			await button("Retry").click();
+			await page.evaluate(() => window.downloadReply("SAVED", "comparisons (1).zip"));
+			await page.getByText("comparisons (1).zip").waitFor();
+			await shot("saved");
+			await button("Dismiss download status").click();
+			await page.evaluate(() => delete window.downloadReply);
+		}
+	}
+	if (before) return;
+	const binary = button("Download Design.bin");
+	await binary.scrollIntoViewIfNeeded();
+	const scroll = () => binary.evaluate(el => el.closest(".reading").scrollTop);
+	const reading = await scroll();
+	assert.ok(reading > 0);
+	await binary.tap();
+	await page.waitForFunction(() => !!window.downloadReply);
+	await page.evaluate(() => dispatchEvent(new Event("ao-background")));
+	await page.setViewportSize({ width: 351, height: 758 });
+	await page.evaluate(() => {
+		window.downloadReply("CANCELLED");
+		delete window.downloadReply;
+		dispatchEvent(new Event("ao-network"));
+	});
+	await page.setViewportSize({ width: 692, height: 716 });
+	await page.waitForFunction(() => document.querySelector(".download:enabled"));
+	await page.locator(".download-notice").waitFor({ state: "detached" });
+	await page.waitForFunction(() => document.querySelector('[aria-label="Download Design.bin"]')?.closest(".reading").scrollTop > 0);
+	assert.ok(Math.abs(await scroll() - reading) <= 1);
+
+	// The task, project and landing page are different subtrees of one pairing.
+	await binary.tap();
+	await page.waitForFunction(() => !!window.downloadReply);
+	await page.evaluate(() => window.downloadReply("SAVING"));
+	const progress = page.getByRole("progressbar");
+	await progress.waitFor();
+	await button("Menu").click();
+	await button(/Switch project or host/).click();
+	await button(/^Project 1\b/).first().click();
+	await button(/^Choose view · Tasks/).waitFor();
+	assert.ok(await progress.isVisible(), "Project switch cancelled the active save");
+	await page.evaluate(() => window.aoBack());
+	await button(/^River Atlas/).waitFor();
+	assert.ok(await progress.isVisible(), "Project list cancelled the active save");
+	await page.evaluate(() => window.downloadReply("SAVED", "Design.bin"));
+	await page.getByText("Design.bin", { exact: true }).waitFor();
+	assert.deepEqual(await page.evaluate(() => window.cancelledDownloads), []);
+
+	await button("Dismiss download status").click();
+	await page.evaluate(() => delete window.downloadReply);
+	await button(/^River Atlas/).click();
+	await binary.tap();
+	await page.waitForFunction(() => !!window.downloadReply);
+	await page.evaluate(() => window.downloadReply("SAVING"));
+	await progress.waitFor();
+	await page.evaluate(() => window.replaceHost());
+	await page.waitForFunction(() => window.requests.some(r => r.op === "listProjects" && r.handle.startsWith("c")));
+	assert.deepEqual(await page.evaluate(() => window.cancelledDownloads), ["a".repeat(36)]);
+	await page.evaluate(() => window.downloadReply("SAVED", "late.bin"));
+	assert.equal(await page.locator(".download-notice").count(), 0);
 }

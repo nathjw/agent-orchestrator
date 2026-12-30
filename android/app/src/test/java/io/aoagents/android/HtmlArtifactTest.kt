@@ -164,7 +164,7 @@ class HtmlArtifactTest {
                 server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":"BAD_PASSWORD"}"""))
                 server.enqueue(reply)
                 scratch(temp.root).use { file ->
-                    Daemon(origin, Work()).use { it.execute(host, op, html = file) {} }
+                    Daemon(origin, Work()).use { it.execute(host, op, original = file) {} }
                     assertEquals(body.length.toLong(), file.length())
                 }
             }
