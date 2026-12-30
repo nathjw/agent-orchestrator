@@ -837,6 +837,40 @@ class OperationTest {
         }
     }
 
+    @Test fun renameOnlyPatchesTheVerifiedSessionName() {
+        val name = "🌊".repeat(100)
+        val body = mapOf("displayName" to name)
+        val args = mapOf("sessionId" to "lab-2.a", "body" to body)
+        for (bad in listOf("sessionId" to "../other", "sessionId" to "a%2Fb", "sessionId" to "a?b",
+            "sessionId" to "", "method" to "POST", "projectId" to "lab", "body" to (body + ("branch" to "main")),
+            "body" to mapOf("displayName" to 42), "body" to emptyMap<String, String>(),
+            "body" to mapOf("displayName" to "  "), "body" to mapOf("displayName" to name + "a"))) {
+            assertThrows(Exception::class.java) { Operation.from(url, "renameSession", args + bad) }
+        }
+        MockWebServer().use { server ->
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val origin = server.url("/")
+            val host = Host("a", "Lab", origin.toString(), "lab", "aod_" + "a".repeat(64), Status.ONLINE)
+            val op = Operation.from(origin, "renameSession", args)
+            assertFalse(op.jsonRead)
+            server.enqueue(MockResponse().setBody("""{"hostId":"other","apiVersion":1}"""))
+            assertThrows(Failure::class.java) { Daemon(origin, Work()).use { it.execute(host, op) {} } }
+            assertNull(server.takeRequest().getHeader("Authorization"))
+            server.enqueue(MockResponse().setBody("""{"hostId":"lab","apiVersion":1}"""))
+            server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":"BAD_PASSWORD"}"""))
+            server.enqueue(MockResponse().setBody(json.toJson(body + mapOf("ok" to true, "sessionId" to "lab-2.a"))))
+            Daemon(origin, Work()).use { assertEquals(200, it.execute(host, op) {}["status"]) }
+            repeat(2) { assertNull(server.takeRequest().getHeader("Authorization")) }
+            val request = server.takeRequest()
+            assertEquals("PATCH", request.method)
+            assertEquals("/api/v1/sessions/lab-2.a", request.path)
+            assertEquals("lab", request.getHeader("X-AO-Expected-Host-ID"))
+            assertEquals("Bearer ${host.token}", request.getHeader("Authorization"))
+            assertEquals(body, json.fromJson(request.body.readUtf8()))
+            assertEquals(4, server.requestCount)
+        }
+    }
+
     @Test fun finishRequestsPostOnceToThePairedHost() {
         MockWebServer().use { server ->
             server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)

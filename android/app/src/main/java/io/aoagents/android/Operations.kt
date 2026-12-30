@@ -884,6 +884,15 @@ internal class Operation private constructor(
                     } else fields("sessionId", "path")
                     Operation(url.build(), largeRead = true)
                 }
+                "renameSession" -> {
+                    fields("sessionId", "body")
+                    val id = args.identifier("sessionId")
+                    val body = args["body"] as Map<*, *>
+                    require(body.keys == setOf("displayName"))
+                    val displayName = body.text("displayName").trim()
+                    require(displayName.codePointCount(0, displayName.length) in 1..100)
+                    Operation(route("sessions/$id"), post = json.toJson(mapOf("displayName" to displayName)), patchSettings = true)
+                }
                 "getSession", "listTaskAgents" -> {
                     fields("sessionId")
                     val suffix = if (name == "listTaskAgents") "/task-agents" else ""

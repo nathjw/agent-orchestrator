@@ -612,6 +612,13 @@ class AndroidTransportTest {
                         cold.receive(ORIGIN, true, json.toJson(msg)) { replies.add(json.fromJson(it) as Map<*, *>) }
                         return next(id)["body"] as Map<*, *>
                     }
+                    val lead = mapOf("sessionId" to "lab-2")
+                    val name = mapOf("displayName" to "Audit map tile expiry 🌊")
+                    send("9251", "renameSession", lead + ("body" to name))
+                    assertEquals(lead + name + ("ok" to true), next("9251")["body"])
+                    val renamed = read("9252", "getSession", lead)["session"] as Map<*, *>
+                    assertEquals(lead["sessionId"], renamed["id"])
+                    assertEquals(name["displayName"], renamed["displayName"])
                     val history = read("923", "getSessionConversation", thread)
                     val entry = (history["messages"] as List<*>).single() as Map<*, *>
                     val pin = (entry["promptFiles"] as List<*>).single() as Map<*, *>

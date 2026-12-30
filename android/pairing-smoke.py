@@ -201,7 +201,8 @@ window.onload = async () => {
 </script>""").replace("PORT", port).encode()
 
 
-# The closed worker only exists on the disposable debug pairing fixture.
+# The closed worker and standalone chat belong to the disposable debug pairing fixture.
+chat_name = "Packing checklist"
 closed = dict(taskId="lab-3", epoch=1, lifecycle="completed", revision=4, completionReason="accepted")
 started = threading.Event()
 restarted = threading.Event()
@@ -397,7 +398,8 @@ class Listener(BaseHTTPRequestHandler):
         plan = dict(task, id="lab-2", displayName="Compare trail maps")
         if variant == "debug":
             task["artifactFiles"] = inventory
-            chat = dict(task, id="standalone-1", displayName="Packing checklist")
+            chat = dict(task, id="standalone-1", taskType="implementation", taskLifecycle="open",
+                        taskGroupId="", activity=dict(state="idle"), displayName=chat_name)
             del chat["projectId"]
             general = "/api/v1/sessions?active=true&kind=worker&limit=40&compact=true&standaloneChat=true"
             if self.path == general:
@@ -406,6 +408,11 @@ class Listener(BaseHTTPRequestHandler):
                 return self.reply(200, sessions=[chat])
             if self.path == "/api/v1/sessions/standalone-1":
                 return self.reply(200, session=chat)
+            # Opening More also reads task controls. A bare 404 would disable the route for this pairing.
+            if self.path == "/api/v1/sessions/standalone-1/workflow":
+                return self.reply(200, task=dict(taskId=chat["id"], lifecycle="open", epoch=1, revision=1))
+            if self.path == "/api/v1/sessions/standalone-1/cost-limit":
+                return self.reply(200, taskId=chat["id"], revision=1, reached=False, stopPending=False)
             if self.path == "/api/v1/sessions/standalone-1/task-agents":
                 return self.reply(200, agents=[])
             if self.path.startswith("/api/v1/sessions/standalone-1/conversation?"):
@@ -478,6 +485,16 @@ class Listener(BaseHTTPRequestHandler):
             # Keep adaptive setup independent of automatic network retries.
             return self.reply(403 if adaptive else 503)
         self.reply(200, status="ok", service="agent-orchestrator-daemon", pid=1)
+
+    def do_PATCH(self):
+        global chat_name
+        if (self.path != "/api/v1/sessions/standalone-1" or self.headers.get("Authorization") != "Bearer " + token or
+                self.headers.get("X-AO-Expected-Host-ID") != "isolated"):
+            return self.reply(403)
+        if json.loads(self.rfile.read(int(self.headers["Content-Length"]))) != {"displayName": "Daypack"}:
+            return self.reply(400)
+        chat_name = "Daypack"
+        self.reply(200, ok=True, sessionId="standalone-1", displayName=chat_name)
 
     def do_POST(self):
         global registrations, current_revision
@@ -1161,9 +1178,16 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         destination("Tasks", visible=("Needs you · 1", "Review Planning result"))
         destination("General Chat", visible=("Compare trail maps", "Review Planning result"))
         tap(text("Packing checklist"))
-        text("Bring a compass")
+        tap(control("More", visible=("Bring a compass",)))
+        tap(control("Rename chat"))
+        find("selected name", lambda n: n["class"] == "android.widget.EditText" and
+             "Packing checklist" in n["text"], focused="true")
+        type_value("Daypack")
+        tap(control("Save", visible=("7 / 100",)))
+        text("Daypack", visible=("Bring a compass",))
         key("BACK")
-        text("Packing checklist")
+        text("Daypack", visible=("General Chat",))
+        print("WebView standalone rename preserved history and refreshed the chat list")
         key("BACK")
         completed = text("Check walking times", visible=("Survey creek crossings",))
         print("WebView Tasks and General Chat read full legacy rows with", len(json.dumps(inventory).encode()), "bytes of files")

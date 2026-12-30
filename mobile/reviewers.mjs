@@ -405,7 +405,7 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 		await old.click();
 		await page.getByText(/Read-only · Superseded review/).waitFor();
 		await button("More").click();
-		assert.equal(await button(/Restart agent|Resume agent|Stop all agents|Reset orchestrator/).count(), 0);
+		assert.equal(await button(/Rename|Restart agent|Resume agent|Stop all agents|Reset orchestrator/).count(), 0);
 		await back();
 		assert.equal(await editor.count(), 0);
 		await back();
@@ -516,7 +516,7 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 	await button("Interrupt").click();
 	await button("Send message").waitFor();
 	await button("More").click();
-	assert.equal(await button(/permissions|policy|resume|steer/i).count(), 0);
+	assert.equal(await button(/rename|permissions|policy|resume|steer/i).count(), 0);
 	await button(/Model & effort/).click();
 	await page.getByRole("combobox", { name: "Model", exact: true }).selectOption("atlas");
 	await button("Apply").click();

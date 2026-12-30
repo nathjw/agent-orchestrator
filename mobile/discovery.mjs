@@ -1,3 +1,4 @@
+import { checkRename, renameHost } from "./rename.mjs";
 import { updateHost, checkUpdates } from "./daemon-updates.mjs";
 import { archiveHost } from "./archive.mjs";
 import { checkDetails, detailsHost } from "./details.mjs";
@@ -99,7 +100,9 @@ try {
 	const activity = mode === "--activity";
 	if (activity) await page.addInitScript(activityHost);
 	const images = mode === "--chat-images";
-	const chat = images || readable || activity || large || commands || times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
+	const rename = mode === "--rename";
+	if (rename) await page.addInitScript(renameHost);
+	const chat = rename || images || readable || activity || large || commands || times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
 	const settings = process.argv.includes("--task-settings");
 	const team = settings || process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
@@ -372,6 +375,7 @@ try {
 			if (window.finishReply?.(request, tasks, reply)) return;
 			if (window.settingsReply?.(request, tasks[0], reply)) return;
 			if (window.htmlReply?.(op, args, tasks, reply)) return;
+			if (window.renameReply?.(op, args, reply)) return;
 			if (window.generalReply?.(op, args, reply)) return;
 			if ((window.attentionReply ?? window.inboxReply)?.(op, args, tasks, reply)) return;
 			if (window.changesReply?.(op, args, tasks, reply)) return;
@@ -521,6 +525,9 @@ try {
 		assert.deepEqual(errors, []);
 	} else if (mode === "--editor-controls") {
 		await checkEditorControls({ page, button, before, capture, back, metrics });
+		assert.deepEqual(errors, []);
+	} else if (rename) {
+		await checkRename({ page, button, before, capture, back });
 		assert.deepEqual(errors, []);
 	} else if (general) {
 		await checkGeneral({ page, button, before, capture, back });
