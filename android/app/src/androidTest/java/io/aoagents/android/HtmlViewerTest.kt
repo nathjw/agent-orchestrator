@@ -188,18 +188,35 @@ class HtmlViewerTest {
         fun resize(width: Int, height: Int) {
             // The taskbar inset changes between phone and tablet mode.
             // Measure the current window again after that transition settles.
+            fun matches(): Boolean {
+                var ready = false
+                test.runOnMainSync { ready = shell.width == 2 * width && shell.height == 2 * height }
+                return ready
+            }
             repeat(3) {
-                device.waitForIdle()
-                if (shell.width == 2 * width && shell.height == 2 * height) return
+                if (matches()) return
                 val insets = activity.window.decorView.height - shell.height
                 device.executeShellCommand("wm size ${2 * width}x${2 * height + insets}")
-                check(device.wait(Condition<UiDevice, Boolean> { shell.width == 2 * width }, 5000))
+                if (device.wait(Condition<UiDevice, Boolean> { matches() }, 2500)) {
+                    device.waitForIdle()
+                    if (matches()) return
+                }
             }
-            device.waitForIdle()
-            check(shell.width == 2 * width && shell.height == 2 * height)
+            check(matches())
         }
         fun capture(name: String) {
             if (name.endsWith("wide")) resize(692, 716) else resize(351, 758)
+            // Accessibility can see the marker a frame before WebView paints it.
+            val painted = java.util.concurrent.CountDownLatch(1)
+            test.runOnMainSync {
+                val view = requireNotNull(visibleBrowser(activity.window.decorView))
+                view.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        view.postOnAnimation { view.postOnAnimation { painted.countDown() } }
+                    }
+                })
+            }
+            check(painted.await(5, TimeUnit.SECONDS))
             device.waitForIdle()
             val location = IntArray(2)
             test.runOnMainSync { shell.getLocationOnScreen(location) }
