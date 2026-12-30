@@ -119,10 +119,9 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 		await back();
 		await button("View source").tap();
 		await page.getByText("# Field survey", { exact: true }).waitFor();
-		await button("Expand document").tap();
+		assert.equal(await button("Expand document").count(), 0);
 		await button("File actions").tap();
 		await button("Show Markdown").tap();
-		await back();
 		await contents.evaluate(el => el.scrollTop = 240);
 		await metrics(false);
 		assert.ok(await contents.evaluate(el => el.scrollTop > 200));

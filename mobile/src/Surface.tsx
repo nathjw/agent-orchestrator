@@ -120,7 +120,9 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 			const bar = target.getBoundingClientRect();
 			const box = dialog.getBoundingClientRect();
 			dialog.style.setProperty("--menu-top", Math.min(bar.bottom - box.top - 2, box.height / 3) + "px");
-			dialog.style.setProperty("--menu-right", Math.max(8, box.right - bar.right + 8) + "px");
+			// An asymmetric hinge can put the bar wholly outside the safe dialog.
+			const right = bar.right <= box.left ? 8 : Math.max(8, box.right - bar.right + 8);
+			dialog.style.setProperty("--menu-right", right + "px");
 		};
 		position();
 		const observer = typeof ResizeObserver === "function" ? new ResizeObserver(position) : undefined;

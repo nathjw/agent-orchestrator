@@ -152,6 +152,32 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await drawer(button);
 		await button(/^Inbox ·/).click();
 		await button(/Review Planning result/).click();
+		await evidence.waitFor();
+		await page.evaluate(() => {
+			window.resultLab.task.planningResults[1].references[0].supporting[0].reference = "coverage.md";
+		});
+		await pull(page, "results");
+		await unfold();
+		await button(/coverage.md · v2/).first().tap();
+		await page.getByText(/Cedar Ridge,42 MB/).waitFor();
+		await button("Expand document").tap();
+		await button("File actions").tap();
+		await button(/^File details.*v2.*Pinned/).tap();
+		await button("Beside chat").tap();
+		await settle(page);
+		assert.equal(await page.locator("dialog.markdown[open]").count(), 0);
+		const composer = page.getByRole("textbox", { name: /^Message / });
+		await composer.fill("Verify the delivered coverage.");
+		assert.ok(await composer.evaluate(el => document.activeElement === el));
+		await page.getByText(/Still showing v2/).waitFor();
+		assert.deepEqual(await page.evaluate(() => window.resultLab.previews.map(p => [p.path, p.version, p.fingerprint])),
+			[["coverage.md", 2, "2".repeat(64)]]);
+		await capture("paired-markdown");
+		await composer.fill("");
+		await button("Close coverage.md").tap();
+		await cover();
+		await page.reload();
+		await evidence.waitFor();
 		await page.evaluate(() => { window.resultLab.partial = true; window.resultLab.response = "First check passed. ".repeat(16); });
 		await pull(page, "results");
 		await page.getByText(/Response evidence is incomplete/).waitFor();

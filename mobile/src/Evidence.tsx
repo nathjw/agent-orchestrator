@@ -289,6 +289,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	// Don't mount a new top-layer sheet over the full-screen viewer on fold.
 	const companion = !html && alongside && (slot?.split || slot?.reveal || (preview.image || preview.markdown) && file && !file.pinned);
 	const previousPane = useRef<HTMLDivElement | null>(null);
+	const markdownReader = useRef<HTMLDivElement>(null);
 	const pane = preview.viewer ? previousPane.current : companion ? slot?.pane : null;
 	useLayoutEffect(() => { previousPane.current = pane ?? null; }, [pane]);
 	const close = () => select(undefined);
@@ -305,7 +306,9 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 		}
 		return () => {
 			slot.show(undefined);
-			if (!pane.contains(document.activeElement) || !(previous instanceof HTMLElement)) return;
+			// Direct Close can come from the expanded reader outside the pane.
+			const focused = document.activeElement;
+			if (!(previous instanceof HTMLElement) || !(pane.contains(focused) || markdownReader.current?.contains(focused))) return;
 			if (preview.markdown) queueMicrotask(() => previous.focus({ preventScroll: true }));
 			else previous.focus({ preventScroll: true });
 		};
@@ -328,7 +331,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 		const status = file?.pinned ? (pinned ? versionLabel(pinned) : "v" + file.version) + " · Delivered · Pinned" :
 			pinned ? versionLabel(pinned) : file?.version ? "v" + file.version + " · Unavailable" : undefined;
 		const bytes = "file" in target ? target.bytes : pinned?.size;
-		return <MarkdownReader name={name} scope={preview.scope} pane={pane} inline={inline} single={!!pane && !slot?.split}
+		return <MarkdownReader ref={markdownReader} name={name} scope={preview.scope} pane={pane} inline={inline} single={!!pane && !slot?.split}
 			close={close} action={action} content={available ? preview.text : undefined} status={status}
 			versions={file && !file.pinned ? rows.map(row => ({
 				label: versionLabel(row), size: sizeLabel(row.size), selected: pinned === row, choose: api ? () => choose(row) : undefined,

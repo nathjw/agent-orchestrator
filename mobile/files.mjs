@@ -1,4 +1,4 @@
-import { drawer } from "./screen-space.mjs";
+import { drawer, reach } from "./screen-space.mjs";
 import { readerLayout } from "./reader-layout.mjs";
 import assert from "node:assert/strict";
 
@@ -93,7 +93,26 @@ async function markdownPane({ page, button, before, capture, back, metrics }) {
 		await back();
 		await link.waitFor();
 		assert.ok(await link.evaluate(el => document.activeElement === el));
+
+		await link.press("Enter");
+		await reader.waitFor();
+		await button("Expand document").tap();
+		await button(/^Close northern/).tap();
+		await link.waitFor();
+		assert.ok(await link.evaluate(el => document.activeElement === el), "Direct Close returns focus to the Chat link");
 	}
+	if (before) return;
+	await page.setViewportSize({ width: 850, height: 700 });
+	await metrics(false, { vertical: true, start: 400, end: 420 });
+	await link.tap();
+	await page.getByRole("region", { name: "File contents" }).waitFor();
+	await button("File actions").tap();
+	await reach(button("Copy"), button("View source"), button(/^Saved versions/), button("File details"));
+	await capture("hinge-actions");
+	await button("View source").tap();
+	await page.locator(".source").getByText("# Creek crossings").waitFor();
+	await back();
+	await metrics(false);
 }
 
 // Real production screens, synthetic paired replies. Never issue a host write.
@@ -280,6 +299,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	});
 	await page.setViewportSize({ width: 351, height: 758 });
 	await contents.getByRole("table").waitFor();
+	assert.equal(await button("Expand document").count(), 0);
 	assert.equal(await contents.locator("script,img,a,iframe,button").count(), 0);
 	assert.equal(await page.evaluate(() => window.previewScript), undefined);
 	assert.deepEqual(requestsOutside, []);

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Check, Copy, FileCode, FileText, History, Info, Minimize2 } from "lucide-react";
 import { MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
@@ -30,12 +30,13 @@ export function CopyPreview({ content, close }: { content: TextPreview; close: (
 type Menu = "File actions" | "Saved versions" | "File details" | "Copy";
 type Choice = { label: string; size: string; selected: boolean; choose?: () => void };
 
-export function MarkdownReader({ scope, name, content, close, details, status, versions, action, inline, pane, single, returnAnchor, children }: {
+export function MarkdownReader({ ref, scope, name, content, close, details, status, versions, action, inline, pane, single, returnAnchor, children }: {
 	scope: Scope; name: string; content?: TextPreview; close: () => void; details: ReactNode;
 	status?: string; versions?: Choice[]; action?: ReactNode; inline?: boolean; pane?: HTMLElement | null; single?: boolean;
-	returnAnchor?: string; children?: ReactNode;
+	ref?: RefObject<HTMLDivElement | null>; returnAnchor?: string; children?: ReactNode;
 }) {
 	const [source, showSource] = useView(scope, "source", false);
+	const canExpand = !!(pane || inline);
 	const [expanded, expand] = useState(false);
 	const [menu, show] = useState<Menu>();
 	const bar = useRef<HTMLDivElement>(null);
@@ -53,14 +54,14 @@ export function MarkdownReader({ scope, name, content, close, details, status, v
 	}, [content, menu]);
 	const dismiss = () => show(undefined);
 	const actions = () => show("File actions");
-	const reader = <div className="beside-reader markdown-reader" role={single && !expanded ? "dialog" : undefined}
+	const reader = <div ref={ref} className="beside-reader markdown-reader" role={single && !expanded ? "dialog" : undefined}
 		aria-label={single && !expanded ? title : undefined}>
 		<div ref={bar} className="bar file-heading markdown-heading">
 			<h2 aria-label={title} tabIndex={-1} title={title}>
 				<bdi>{title.slice(0, title.length - suffix.length)}</bdi>{suffix}
 			</h2>
-			<button ref={toggle} className="ghost" aria-label={expanded ? "Return to pane" : "Expand document"}
-				onClick={() => expand(!expanded)}>{expanded ? <Minimize2 /> : <WorkspaceIcon name="expand" />}</button>
+			{canExpand && <button ref={toggle} className="ghost" aria-label={expanded ? "Return to pane" : "Expand document"}
+				onClick={() => expand(!expanded)}>{expanded ? <Minimize2 /> : <WorkspaceIcon name="expand" />}</button>}
 			<button className="ghost" aria-label="File actions" aria-haspopup="dialog" aria-expanded={!!menu}
 				onClick={actions}><MoreHorizontalIcon /></button>
 			<button className="ghost" aria-label={"Close " + title} onClick={close}><XIcon /></button>
@@ -91,7 +92,7 @@ export function MarkdownReader({ scope, name, content, close, details, status, v
 						<strong>{menu}</strong>
 						{menu === "File details" ? <>
 							{details}
-							{action && <div onClick={dismiss}>{action}</div>}
+							{action && <div onClick={() => { dismiss(); expand(false); }}>{action}</div>}
 						</> : versions?.map(row =>
 							<button key={row.label} className="ghost" aria-pressed={row.selected} disabled={!row.choose}
 								onClick={() => { dismiss(); row.choose?.(); }}>
@@ -104,7 +105,7 @@ export function MarkdownReader({ scope, name, content, close, details, status, v
 	</div>;
 	if (!expanded && pane) return createPortal(reader, pane);
 	if (!expanded && inline) return reader;
-	return <Sheet panel="markdown" title={title} returnAnchor={returnAnchor} close={expanded ? () => expand(false) : close}>
+	return <Sheet panel="markdown" title={title} returnAnchor={returnAnchor} close={canExpand && expanded ? () => expand(false) : close}>
 		{reader}
 	</Sheet>;
 }
