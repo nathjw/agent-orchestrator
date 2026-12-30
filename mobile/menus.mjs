@@ -189,6 +189,19 @@ export async function checkMenus({ page, button, before, capture, back }) {
 		assert.ok(await views.locator(".sheet-body").evaluate(el => el.scrollTop > 0));
 		await last.tap();
 		await focused(title);
+		// Open at the short size with a summary taller than the menu viewport.
+		await button("Search").tap();
+		await page.getByLabel("Search tasks").fill("Survey creek crossings and check the northern footbridge after heavy rain");
+		await back();
+		await openPanel("Views");
+		const summary = views.getByText(/matching tasks .*Survey creek crossings/);
+		assert.ok((await summary.boundingBox()).height > (await views.locator(".sheet-body").boundingBox()).height);
+		const all = button("All");
+		await focused(all);
+		await capture("menus-wrapped-summary");
+		await reach(all);
+		await back();
+		await focused(title);
 		await button("Clear filters").tap();
 		await resize(...sizes[0]);
 	}

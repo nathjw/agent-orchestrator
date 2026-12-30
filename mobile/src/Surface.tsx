@@ -107,9 +107,9 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 		};
 	}, [pending]);
 	useLayoutEffect(() => {
-		// Folding or opening the IME can clip the focused row without moving focus.
-		if (titlePane) ref.current?.querySelector<HTMLElement>(":focus")?.scrollIntoView?.({ block: "nearest" });
-	}, [titlePane]);
+		// Reveal the focused row once the header portal is ready and after pane changes.
+		if (titlePane && !pending) ref.current?.querySelector<HTMLElement>(":focus")?.scrollIntoView?.({ block: "nearest" });
+	}, [pending, titlePane]);
 	const exit = <button className="ghost" aria-label={panel === "reply-reader" ? "Return to conversation" : done ? "Done" : "Close " + title} disabled={dismissDisabled} onClick={dismiss}>{panel === "reply-reader" ? <ArrowLeft /> : done ? "Done" : <XIcon />}</button>;
 	const dialog = <dialog ref={ref} data-title-menu={titlePane && ""}
 		style={titlePane ?? (panel === "drawer" ? drawerSafe : safe)} aria-label={navigation ? title : undefined}
