@@ -948,6 +948,20 @@ renderer. Repeated opens must use distinct origins in one report profile.
 A fresh fixture process verifies cold-start cleanup of the previous profile.
 The fixture captures only the synthetic report layer.
 
+The adaptive HTML suite also opens illustrated reports at 4 MiB and 16 MiB
+plus and minus one byte, 20.8 MiB and 50 MiB minus one byte. The last
+script shows a versioned marker only after the embedded charts decode.
+
+To reuse the Android binary transport, resolve the exact identity and size
+on the paired host, request the pinned raw endpoint through `Daemon` and
+check its status and endpoint-specific headers. Pass a fresh `scratch`
+descriptor, response source, `Work`, exact byte count and expected SHA-256
+to `verifyDownload`. It checks cancellation, EOF and the digest as it streams.
+Only byte counts are eligible for progress replies. Keep format limits at
+the reader. Rewind the same descriptor for validation and reading, recheck
+ownership before handoff and close it on every failure or when its reader
+is released. Never reuse a prior pairing’s descriptor.
+
 The HTML route checks use the same saved v1 and current v2 markers as
 `frontend/scripts/artifact-html-fixture.mjs`. Only the isolated page can
 advance its counter. The shell tests inspect paired requests and never
@@ -960,11 +974,11 @@ execute a document.
 | Workflow decision with a v2 delivery and v3 current | v2, no decision or draft change | `--run` |
 | Chat picker, fold, expand, Back, then Results | “Bridge checks underway” counter survives resizing, draft returns, “North bridge open” is interactive | `HtmlViewerTest` |
 | Reload, reconnect or change host with identical path | Recheck the pin, reject stale replies and replacement sessions | `--html-routes`, `files.test.tsx`, `HtmlArtifactRoutes.test.tsx` |
-| Missing, invalid, oversized or unsupported revision | No markup, substitute revision or external navigation | `--html`, `files.test.tsx`, `HtmlArtifactTest`, `HtmlArtifactRoutes.test.tsx` |
+| Missing, invalid, mismatched or unsupported revision | No markup, substitute revision or external navigation | `--html`, `files.test.tsx`, `HtmlArtifactTest`, `HtmlArtifactRoutes.test.tsx` |
 
 Use `FileComposer` with a stable draft scope and `useEvidence` with the
-originating host handle. A saved result carries its artifact ID, version and
-fingerprint separately from the canonical link. Keep approvals outside the
+originating host handle. A saved HTML result carries its artifact ID, version,
+byte count and fingerprint separately from the canonical link. Keep approvals outside the
 reader. Do not infer complete review from displaying a preview. Staging has
 no remote undo or receipt lookup. Removing a file drops its message reference.
 After an interrupted upload the host may retain unreferenced bytes.

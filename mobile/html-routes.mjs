@@ -6,12 +6,12 @@ import assert from "node:assert/strict";
 // boundary, including the two distinct interactive pages and native controls.
 export function htmlHost() {
 	const path = "survey/Bridge #1.HtM";
-	const file = { path, name: "Bridge #1.HtM", kind: "file", registered: true, id: "chart", sha256: "2".repeat(64), size: 200002 };
+	const file = { path, name: "Bridge #1.HtM", kind: "file", registered: true, id: "chart", sha256: "2".repeat(64), size: 21810381 };
 	const url = "ao://sessions/lab-0/river-200/artifacts/survey/Bridge%20%231.HtM";
 	const first = "1".repeat(64);
 	const reports = ["North.html", "South.html", "East.html", "West.html", "Creek.html", "Ridge.html"];
 	const long = "Crossing-" + "accessibility".repeat(8) + ".html";
-	const versions = [2, 1].map(version => ({ version, size: 200000 + version, fileFingerprint: String(version).repeat(64) }));
+	const versions = [2, 1].map(version => ({ version, size: version === 2 ? 21810381 : 52428799, fileFingerprint: String(version).repeat(64) }));
 	const saved = { kind: "artifact", sessionId: "child", projectId: "lab-0", reference: path, artifactId: file.id, version: 1, fingerprint: first };
 	window.htmlReply = (op, args, tasks, reply) => {
 		const lead = { ...tasks[0], status: "idle", taskLifecycle: "open", artifactFiles: [file,
@@ -121,7 +121,7 @@ export async function checkHtmlRoutes({ page, button, before, capture }) {
 		assert.equal(generation, "b".repeat(36));
 		assert.deepEqual(args, { projectId: "lab-0", sessionId, createdAt: sessionId === "child" ? "2026-11-02T08:00:00Z" : "2026-11-01T08:00:00Z",
 			path: "survey/Bridge #1.HtM", artifactId: "chart", version, fingerprint: String(version).repeat(64),
-			size: 200000 + version, light: false, ...(version === 1 && { saved: true }) });
+			size: version === 2 ? 21810381 : 52428799, light: false, ...(version === 1 && { saved: true }) });
 		assert.equal(await page.locator("iframe, .reader .source").count(), 0);
 		assert.equal(await button("Copy").count(), 0);
 		assert.equal(await page.evaluate(() => window.calls.includes("previewVersion")), false);
@@ -139,6 +139,17 @@ export async function checkHtmlRoutes({ page, button, before, capture }) {
 	assert.ok(await link.evaluate(el => el.offsetWidth >= 48 && el.offsetHeight >= 48));
 	await link.tap();
 	await request(lead, 2);
+	await page.evaluate(() => window.aoData.onmessage({ data: JSON.stringify({ ...window.report, received: 10905191 }) }));
+	await page.getByText("50%").waitFor();
+	await button("Cancel").tap();
+	await page.waitForFunction(() => window.cancelledReport);
+	await page.evaluate(() => { delete window.report; window.finishReport(""); });
+	await link.tap();
+	await request(lead, 2);
+	await page.evaluate(() => { delete window.report; window.finishReport("FILE_STORAGE"); });
+	await page.getByText(/Free space on this device/).waitFor();
+	await button("Retry preview").tap();
+	await request(lead, 2);
 	await finish(true);
 	const first = button("Saved · v1");
 	await first.waitFor();
@@ -149,7 +160,7 @@ export async function checkHtmlRoutes({ page, button, before, capture }) {
 	await page.setViewportSize({ width: 692, height: 716 });
 	await page.setViewportSize({ width: 351, height: 395 });
 	await page.waitForFunction(() => sessionStorage.view.includes("1111111111111111"));
-	assert.equal(await page.evaluate(() => window.calls.filter(op => op === "openHtmlArtifact").length), 3);
+	assert.equal(await page.evaluate(() => window.calls.filter(op => op === "openHtmlArtifact").length), 5);
 	await page.reload();
 	await request(lead, 1);
 	await finish();

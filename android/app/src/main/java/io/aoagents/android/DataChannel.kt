@@ -179,9 +179,11 @@ internal class DataChannel(
                         if (receipt != null && !receipt.ack.await(60, TimeUnit.SECONDS)) fail(Status.OFFLINE)
                         work.check()
                     }
-                    val response = if (operation.preview?.html != null) {
+                    val response = if (operation.html != null) {
                         val result = HtmlDocument.load(requireNotNull(files).dir, url, host, work, operation,
-                            requireNotNull(previews)) { page ->
+                            progress = { frame ->
+                                if (slots.tryAcquire()) deliver(frame, false)
+                            }) { page ->
                             enqueue {
                                 if (jobs[id] !== work || work.cancelled) page.close()
                                 else if (page.artifact.verifyOnly) {
@@ -199,7 +201,10 @@ internal class DataChannel(
                         }
                         // The outstanding call owns both the download and the displayed page.
                         if (result["status"] == 200) return@Runnable
-                        result
+                        // Do not forward arbitrary response content from a report URL.
+                        val revoked = (result["body"] as? Map<*, *>)?.get("code") == "DEVICE_REVOKED"
+                        mapOf("status" to result.getValue("status"), "body" to mapOf(
+                            "code" to if (revoked) "DEVICE_REVOKED" else "REPORT_UNAVAILABLE"))
                     } else Daemon(url, work).use { daemon ->
                         daemon.execute(host, operation, previews, transfer = transfer) { frame ->
                             if (!slots.tryAcquire(1, TimeUnit.SECONDS)) fail(Status.OFFLINE)

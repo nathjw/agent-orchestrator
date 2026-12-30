@@ -22,7 +22,7 @@ import { ReadingPane, useView, type Scope } from "./Workspace";
 type Version = components["schemas"]["ArtifactVersionSummary"];
 export interface Artifact {
 	handle: string; project: string; sessionId: string; path: string;
-	html?: boolean; requireLatest?: boolean; deliveredVersion?: number; pinned?: boolean;
+	html?: boolean; size?: number; requireLatest?: boolean; deliveredVersion?: number; pinned?: boolean;
 	instance?: string; artifactId?: string; version?: number; fingerprint?: string;
 }
 export interface LocalFile { handle: string; scope: FileScope; file: string; name: string; bytes?: number; mimeType?: string }

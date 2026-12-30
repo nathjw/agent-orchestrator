@@ -22,7 +22,7 @@ import javax.net.ssl.SSLException
 
 internal enum class Status {
     STALE, ONLINE, OFFLINE, IDENTITY, INCOMPATIBLE, DENIED, LOCKED, REVOKED, INVALID_CODE,
-    LIMIT, DUPLICATE, ADDRESS, TRUST, STORAGE, CANCELLED, UNCERTAIN, TLS, MALFORMED
+    LIMIT, DUPLICATE, ADDRESS, TRUST, STORAGE, CANCELLED, UNCERTAIN, TLS, MALFORMED, FILE_STORAGE
 }
 
 internal class Failure(val status: Status) : IOException()
@@ -143,7 +143,7 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             .header("X-AO-Expected-Host-ID", host.identity)
             .header("X-Request-Id", requestId)
             .header("Accept", if (operation.stream) "text/event-stream" else "application/json")
-        if (operation.preview?.queue != null || operation.preview?.html != null) {
+        if (operation.preview?.queue != null || operation.html != null) {
             request.header("Accept", "application/octet-stream").header("Accept-Encoding", "identity")
         }
         if (project != null) request.header("X-AO-Project-Policy", "${approval.session}:${project.live}:${project.revision}")
@@ -166,7 +166,7 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             .callTimeout(0, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS).build()
         // Bound inactivity, not total download time. Identity probes still
         // have their own short deadlines, and no request is replayed.
-        else if (operation.jsonRead) client.newBuilder()
+        else if (operation.jsonRead || operation.html != null) client.newBuilder()
             .callTimeout(0, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
         // Native history restore can take ten minutes. Hold drains agents sequentially.
         // Keep this below the bridge deadline, with room for the identity probes.
@@ -190,14 +190,19 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
                 if (response.header("Content-Type")?.substringBefore(';') != "text/event-stream") fail(Status.INCOMPATIBLE)
                 readChanges(source, emit)
             }
-            if (operation.preview != null && response.isSuccessful) {
+            if (response.isSuccessful && (operation.html != null || operation.preview != null)) {
                 if (status != 200) fail(Status.STALE)
-                val body = if (operation.preview.html != null) {
-                    if (response.headers.values("ETag").singleOrNull() != "\"${operation.preview.fingerprint}\"" ||
+                val body = if (operation.html != null) {
+                    val report = operation.html
+                    val lengths = response.headers.values("Content-Length")
+                    if (response.headers.values("ETag").singleOrNull() != "\"${report.fingerprint}\"" ||
+                        lengths.isNotEmpty() && lengths.singleOrNull() != report.size.toString() ||
                         response.header("Content-Encoding") != null || response.header("Content-Range") != null) fail(Status.STALE)
-                    requireNotNull(previews).verify(requireNotNull(html), operation.preview, source, work, response.headers)
+                    verifyDownload(requireNotNull(html), source, work, report.size, report.fingerprint) {
+                        emit(mapOf("received" to it))
+                    }
                     emptyMap()
-                } else requireNotNull(previews).download(operation.preview, source, work, response.headers)
+                } else requireNotNull(previews).download(requireNotNull(operation.preview), source, work, response.headers)
                 return mapOf("status" to status, "body" to body, "requestId" to requestId)
             }
             // Decide from decompressed bytes on this connection, including for

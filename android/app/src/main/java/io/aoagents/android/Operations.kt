@@ -275,8 +275,9 @@ internal class Operation private constructor(
     val reviewerImages: Boolean = false,
     val edit: Boolean = false,
     val preview: Preview? = null,
+    val html: HtmlArtifact? = null,
 ) {
-    val jsonRead get() = !stream && preview == null && !delete && upload == null && (post == null || readOnlyPost)
+    val jsonRead get() = !stream && preview == null && html == null && !delete && upload == null && (post == null || readOnlyPost)
 
     companion object {
         fun from(origin: HttpUrl, name: String, args: Map<*, *>, host: String = "", files: Documents? = null): Operation {
@@ -1036,8 +1037,8 @@ internal class Operation private constructor(
                         fields("sessionId", "path", "version", "page", "size", "fingerprint")
                         require(!path.isHtmlArtifact())
                     }
-                    val size = args["size"] as Double
-                    if (size !in 0.0..PREVIEW_LIMIT.toDouble() || size % 1 != 0.0) fail(Status.LIMIT)
+                    val size = args.integer("size", 0.0)
+                    if (!html && size > PREVIEW_LIMIT) fail(Status.LIMIT)
                     val hash = args.text("fingerprint")
                     require(Regex("[0-9a-f]{64}").matches(hash))
                     val page = if (html) 1L else args.positive("page")
@@ -1046,12 +1047,13 @@ internal class Operation private constructor(
                     val identity = if (html) HtmlArtifact(
                         args.text("projectId").also { require(it.isEmpty() || segment.matches(it)) }, args.identifier("sessionId"),
                         args.text("createdAt").also { java.time.Instant.parse(it) }, args.identifier("artifactId"),
-                        path, version, size.toInt(), hash, args["light"] as Boolean, args["saved"] == true, args["verifyOnly"] == true) else null
+                        path, version, size, hash, args["light"] as Boolean, args["saved"] == true, args["verifyOnly"] == true) else null
                     val url = route("$session/preview/files").newBuilder()
                     path.split('/').forEach { url.addPathSegment(it) }
                     url.addQueryParameter("source", "artifact").addQueryParameter("raw", "true")
                         .addQueryParameter("artifactVersion", version.toString())
-                    Operation(url.build(), preview = Preview(path, page.toInt() - 1, hash, size.toInt(), html = identity))
+                    if (identity != null) Operation(url.build(), html = identity)
+                    else Operation(url.build(), preview = Preview(path, page.toInt() - 1, hash, size.toInt()))
                 }
                 "getSessionArtifactVersion" -> {
                     fields("sessionId", "version", "path")

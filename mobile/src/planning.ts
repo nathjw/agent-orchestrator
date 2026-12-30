@@ -151,7 +151,7 @@ async function inspect(api: PairedClient, lead: Session, ref: Reference, queue: 
 		const history = await versions(api, target, signal);
 		const version = history.versions.find(v => v.version === ref.version && v.fileFingerprint === ref.fingerprint);
 		if (!version || !belongs(history.session, lead) || history.html && !history.registered) return { error: "Original file or saved version unavailable." };
-		if (version.size > 16 * 1048576) return { error: "File too large. Review on Desktop." };
+		if (!history.html && version.size > 16 * 1048576) return { error: "File too large. Review on Desktop." };
 		return { file: { ...target, html: history.html, instance: history.owner, path: history.path, version: version.version,
 			fingerprint: version.fileFingerprint, size: version.size }, owner: history.session };
 	}
@@ -179,6 +179,7 @@ async function inspect(api: PairedClient, lead: Session, ref: Reference, queue: 
 }
 
 function evidenceError(error: unknown) {
+	if (error instanceof HostError && error.failure === "FILE_STORAGE") return "Free space on this device and retry verification.";
 	return error instanceof HostError && error.unsupported ? "Evidence unsupported. Update the host or review on Desktop." :
 		"Original evidence unavailable. Refresh or review on Desktop.";
 }

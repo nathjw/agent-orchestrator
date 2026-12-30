@@ -1,6 +1,13 @@
 package io.aoagents.android
 
-import okhttp3.Headers
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import okio.Source
+import okio.Timeout
+import okio.buffer
+import okio.ByteString.Companion.toByteString
+import java.security.MessageDigest
 import okio.Buffer
 import okio.ByteString.Companion.encodeUtf8
 import org.junit.Assert.*
@@ -16,7 +23,7 @@ class HtmlArtifactTest {
         "version" to 2.0, "fingerprint" to "a".repeat(64), "light" to false)
     private fun operation(fields: Map<String, Any>) = Operation.from(url, "openHtmlArtifact", fields)
 
-    @Test fun acceptsOnlyBoundedPinnedReports() {
+    @Test fun acceptsOnlyExactPinnedReports() {
         val op = operation(args)
         assertEquals("/api/v1/sessions/r-1/preview/files/guide%20%231.html", op.url.encodedPath)
         assertEquals("source=artifact&raw=true&artifactVersion=2", op.url.encodedQuery)
@@ -24,7 +31,7 @@ class HtmlArtifactTest {
         for (bad in listOf("projectId" to "../park", "url" to "https://example.invalid", "html" to "<script>", "path" to "../demo.html",
             "path" to "content://a/b.html", "path" to "file:///a.html", "path" to "demo.svg", "path" to "demo.pdf",
             "path" to "notes.md", "path" to "index.html?x", "path" to "a/./b.html", "version" to 0.0,
-            "fingerprint" to "", "size" to -1.0, "size" to 1.5, "size" to PREVIEW_LIMIT + 1.0)) {
+            "fingerprint" to "", "size" to -1.0, "size" to 1.5, "size" to 9007199254740992.0)) {
             assertThrows(Exception::class.java) { operation(args + bad) }
         }
         assertThrows(Exception::class.java) { operation(args + ("saved" to "true")) }
@@ -32,7 +39,12 @@ class HtmlArtifactTest {
         assertThrows(Exception::class.java) {
             Operation.from(url, "previewVersion", args - setOf("projectId", "createdAt", "artifactId", "light") + ("page" to 1.0))
         }
-        val report = requireNotNull(op.preview?.html)
+        assertNull(op.preview)
+        assertFalse(op.jsonRead)
+        for (size in listOf(PREVIEW_LIMIT + 1L, 52428800L, Int.MAX_VALUE + 1L)) {
+            assertEquals(size, requireNotNull(operation(args + ("size" to size.toDouble())).html).size)
+        }
+        val report = requireNotNull(op.html)
         val saved = mapOf("fileFingerprint" to report.fingerprint, "size" to 12.0, "version" to 2.0)
         assertThrows(Failure::class.java) {
             report.checkVersion(mapOf("path" to report.path, "versions" to listOf(saved + ("version" to 3.0), saved)))
@@ -51,7 +63,7 @@ class HtmlArtifactTest {
     }
 
     @Test fun savedRequiresOneExactVersionAndRegisteredOwner() {
-        val artifact = requireNotNull(operation(args + ("saved" to true)).preview?.html)
+        val artifact = requireNotNull(operation(args + ("saved" to true)).html)
         val row = mapOf("version" to 2.0, "size" to 12.0, "fileFingerprint" to artifact.fingerprint)
         fun check(vararg rows: Map<String, Any>) = artifact.checkVersion(mapOf("path" to artifact.path, "versions" to rows.toList()))
         assertFalse(check(row + ("version" to 3.0), row))
@@ -69,17 +81,14 @@ class HtmlArtifactTest {
 
     @Test fun completeDigestAndStrictDecodeBeforeHandOff() {
         val bytes = "<p>Field report</p>"
-        val previews = Previews(Documents(temp.root)) { _, _, _, _, _ -> error("Unexpected raster") }
-        val preview = requireNotNull(operation(args + mapOf("size" to bytes.length.toDouble(),
-            "fingerprint" to bytes.encodeUtf8().sha256().hex())).preview)
+        val fingerprint = bytes.encodeUtf8().sha256().hex()
         for (bad in listOf(bytes.dropLast(1), bytes + "!", bytes.replace("p", "b"))) {
             scratch(temp.root).use {
-                assertThrows(Failure::class.java) { previews.verify(it, preview, Buffer().writeUtf8(bad), Work(), Headers.headersOf()) }
+                assertThrows(Failure::class.java) { verifyDownload(it, Buffer().writeUtf8(bad), Work(), bytes.length.toLong(), fingerprint) }
             }
         }
-        assertThrows(Exception::class.java) { previews.download(preview, Buffer().writeUtf8(bytes), Work(), Headers.headersOf()) }
         val token = "aod_" + "a".repeat(64)
-        val prefix = "a".repeat(16383)
+        val prefix = "a".repeat(16383 + token.length)
         validateHtml((prefix + "🗺").byteInputStream(), Work(), token)
         for (bad in listOf(byteArrayOf(-16, -97), byteArrayOf(0), " ".toByteArray(), (prefix + token).toByteArray())) {
             assertEquals(Status.DENIED, assertThrows(Failure::class.java) {
@@ -90,5 +99,85 @@ class HtmlArtifactTest {
             validateHtml(bytes.byteInputStream(), Work().apply { cancel() }, token)
         }.status)
         assertTrue(temp.root.list()!!.isEmpty())
+    }
+
+    @Test fun boundedTransferAndCancellation() {
+        val block = "<p>Survey</p>\n".repeat(512).encodeToByteArray()
+        val blocks = 7300
+        val size = blocks.toLong() * block.size
+        val digest = MessageDigest.getInstance("SHA-256")
+        repeat(blocks) { digest.update(block) }
+        val hash = digest.digest().toByteString().hex()
+        for (cancel in listOf(false, true)) {
+            val work = Work()
+            var written = 0
+            val source = object : Source {
+                override fun timeout() = Timeout.NONE
+                override fun close() = Unit
+                override fun read(sink: Buffer, byteCount: Long): Long {
+                    check(byteCount in block.size.toLong()..32768)
+                    check(sink.size == 0L)
+                    if (written == blocks) return -1
+                    sink.write(block)
+                    if (++written == 32 && cancel) work.cancel()
+                    return block.size.toLong()
+                }
+            }.buffer()
+            val file = scratch(temp.root)
+            file.use {
+                assertTrue(temp.root.list()!!.isEmpty())
+                if (cancel) {
+                    assertEquals(Status.CANCELLED, assertThrows(Failure::class.java) {
+                        verifyDownload(it, source, work, size, hash)
+                    }.status)
+                    assertEquals(32, written)
+                } else {
+                    verifyDownload(it, source, work, size, hash)
+                    assertEquals(size, it.length())
+                }
+            }
+            assertThrows(java.io.IOException::class.java) { file.read() }
+        }
+    }
+
+    @Test fun storageErrorsDoNotInvalidatePairing() {
+        val missing = temp.root.resolve("missing/dir")
+        assertEquals(Status.FILE_STORAGE, assertThrows(Failure::class.java) {
+            fileAccess { scratch(missing) }
+        }.status)
+        val file = scratch(temp.root)
+        file.close()
+        assertEquals(Status.FILE_STORAGE, assertThrows(Failure::class.java) {
+            verifyDownload(file, Buffer().writeUtf8("x"), Work(), 1, "a".repeat(64))
+        }.status)
+    }
+
+    @Test fun requiresStrongTagAndCompleteResponse() {
+        val body = "<b>Hello</b>"
+        val hash = body.encodeUtf8().sha256().hex()
+        MockWebServer().use { server ->
+            val origin = server.url("/")
+            val host = Host("phone", "Lab", origin.toString(), "lab", "aod_" + "1".repeat(64))
+            val op = Operation.from(origin, "openHtmlArtifact", args + ("fingerprint" to hash))
+            fun download(reply: MockResponse) {
+                server.enqueue(MockResponse().setBody("""{"hostId":"lab","apiVersion":1}"""))
+                server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":"BAD_PASSWORD"}"""))
+                server.enqueue(reply)
+                scratch(temp.root).use { file ->
+                    Daemon(origin, Work()).use { it.execute(host, op, html = file) {} }
+                    assertEquals(body.length.toLong(), file.length())
+                }
+            }
+            fun response() = MockResponse().setBody(body).setHeader("ETag", "\"$hash\"")
+            download(response().setChunkedBody(body, 3))
+            assertThrows(java.io.IOException::class.java) {
+                download(response().setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+            }
+            for (bad in listOf(response().setResponseCode(206), response().setHeader("ETag", "W/\"$hash\""),
+                response().setHeader("Content-Range", "bytes 0-11/12"), response().setBody(body.dropLast(1)),
+                response().setChunkedBody(body + "!", 2), response().setBody(body.replace("Hello", "Other")))) {
+                assertEquals(Status.STALE, assertThrows(Failure::class.java) { download(bad) }.status)
+            }
+        }
     }
 }

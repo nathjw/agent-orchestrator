@@ -123,10 +123,33 @@ compacted = threading.Event()
 # Only the paired adaptive test serves this report. Script after the complete
 # dataset exercises the pinned binary route well past either JSON/text limit.
 report = b""
-saved_report = b""
+report_versions = {}
+report_hashes = {}
 artifacts = {}
 artifact_reads = []
 leak = threading.Event()
+
+
+def illustrated_report(version, size, image):
+    # Real embedded charts occupy the body. The final script checks decoding
+    # and supplies a visible, version-specific end marker in the isolated page.
+    start = b"""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:5%;font:16px/1.5 system-ui;background:#11171b;color:#f2f8f7}
+small,footer{color:#94e8cd;font-weight:bold}p{color:#c4d2df}
+section{display:flex;overflow:auto;gap:16px}img{width:100%;flex:none;object-fit:cover;height:34vh;border-radius:16px}
+footer{margin-top:24px;padding:16px 0;border-top:1px solid #354247}</style>
+<small>RIVER ATLAS &nbsp; / &nbsp; FIELD NOTES</small><h1>Creek crossings</h1>
+<p>Survey stations along the western approach. Swipe to compare survey maps.</p><section>"""
+    chart = b'<img alt="Survey map" src="data:image/png;base64,' + base64.b64encode(image) + b'">'
+    end = f"""</section><footer></footer><script>
+onload = () => {{
+  if ([...document.images].every(i => i.naturalWidth === 2248))
+    document.querySelector('footer').textContent = 'End of survey v{version} / {size} bytes';
+}};
+</script>""".encode()
+    count, padding = divmod(size - len(start) - len(end), len(chart))
+    assert count > 0
+    return start + chart * count + b" " * padding + end
 
 
 def interactive_report(port):
@@ -253,7 +276,7 @@ class Listener(BaseHTTPRequestHandler):
                                   messages=[dict(kind="message", id="old", sequence=1, role="assistant", text="Timing recorded")])
         if adaptive and report:
             path = "Crossings.html"
-            fingerprint = hashlib.sha256(report).hexdigest()
+            fingerprint = report_hashes[max(report_versions)]
             task["artifactFiles"] = [dict(path=path, name=path, kind="html", registered=True, id="crossings",
                                           sha256=fingerprint, size=len(report))]
             for name, data in artifacts.items():
@@ -270,12 +293,12 @@ class Listener(BaseHTTPRequestHandler):
                     self.end_headers()
                     return self.wfile.write(data)
             if self.path == "/api/v1/sessions/lab-1/artifact-versions?path=Crossings.html":
-                return self.reply(200, path=path, versions=[dict(version=v, size=len(data), fileFingerprint=hashlib.sha256(data).hexdigest())
-                                                          for v, data in ((2, report), (1, saved_report))])
-            for version, data in ((2, report), (1, saved_report)):
+                return self.reply(200, path=path, versions=[dict(version=v, size=len(data), fileFingerprint=report_hashes[v])
+                                                          for v, data in report_versions.items()])
+            for version, data in report_versions.items():
                 if self.path != f"/api/v1/sessions/lab-1/preview/files/Crossings.html?source=artifact&raw=true&artifactVersion={version}":
                     continue
-                fingerprint = hashlib.sha256(data).hexdigest()
+                fingerprint = report_hashes[version]
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
                 self.send_header("ETag", f'"{fingerprint}"')
@@ -653,12 +676,18 @@ if not re.fullmatch(r"emulator-\d+", os.getenv("ANDROID_SERIAL", "")) or adb("sh
     raise RuntimeError("Expected an isolated emulator")
 
 def check_adaptive(port):
-    global report, saved_report
+    global report, report_versions, report_hashes
     # Keep pairing codes and server credentials out of instrumentation.
     adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
     for phase in ("LauncherIconTest#keyCrew", "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
                   "AdaptiveTest#isolatedFilePreviews", "AdaptiveTest#imageGestures", "WorkdayTest#cover", "WorkdayTest#expanded",
-                  "HtmlViewerTest#interactiveReport", "HtmlViewerTest#reclaimAfterRestart"):
+                  "HtmlViewerTest#interactiveReport", "HtmlViewerTest#reclaimAfterRestart", "HtmlViewerTest#largeReports"):
+        if phase == "HtmlViewerTest#largeReports":
+            mib = 1024 * 1024
+            sizes = [round(20.8 * mib), 50 * mib - 1, 16 * mib + 1, 16 * mib - 1, 4 * mib + 1, 4 * mib - 1]
+            report_versions = {6 - i: illustrated_report(6 - i, size, artifacts["chart-2248.png"])
+                               for i, size in enumerate(sizes)}
+            report = report_versions[6]
         if phase == "HtmlViewerTest#interactiveReport":
             if registrations != 1 or health_checks != 1:
                 raise RuntimeError("Unexpected network action on layout change")
@@ -673,7 +702,9 @@ def check_adaptive(port):
             report = interactive_report(port)
             saved_report = report.replace(b"North bridge open", b"Bridge checks underway").replace(
                 b"'Crossings ' + samples.length + ' count '", b"'Saved count '")
+            report_versions = {2: report, 1: saved_report}
             online.set()
+        report_hashes = {v: hashlib.sha256(data).hexdigest() for v, data in report_versions.items()}
         adb("shell", "am", "force-stop", package)
         result = subprocess.check_output([
             "adb", "shell", "am", "instrument", "-w", "-e", "class",
@@ -696,7 +727,7 @@ def check_adaptive(port):
                 raise RuntimeError("Missing synthetic report capture")
             (Path(os.environ["AO_CAPTURE"]) / "report.png").write_bytes(image)
         print(phase, "passed")
-    if registrations != 1 or health_checks != 2 or leak.is_set() or artifact_reads != list(artifacts):
+    if registrations != 1 or health_checks != 3 or leak.is_set() or artifact_reads != list(artifacts):
         raise RuntimeError("Unexpected report network access")
     print("Adaptive comparison, typing, font scale, process restart and Android Back passed")
 
