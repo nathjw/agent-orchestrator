@@ -79,7 +79,7 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			})));
 		}
 	} };
-	const view = (client?: PairedClient, options?: { reviewer?: Reviewer; inbox?: RequestInbox }) => <Workspace handle="test" port={storage} initial={state.saved}>
+	const view = (client?: PairedClient, options?: { reviewer?: Reviewer; inbox?: RequestInbox; readOnlyHeader?: boolean }) => <Workspace handle="test" port={storage} initial={state.saved}>
 		<Frame drawer={<div />} project="Park" search={() => {}} host={{ handle: "test", label: "Home", status: "ONLINE", address: "https://test.invalid" }}>
 			<Chat {...pin} {...options} nav={{} as Navigation} handle="test" client={client} row={recipient} lead={lead} stale={false} />
 		</Frame>
@@ -110,6 +110,83 @@ it("finds the pinned response on an earlier page of the same turn", async () => 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const text = (value: string) => fireEvent.change(screen.getByLabelText(/^Message Codex · one/), { target: { value } });
 const running = { id: "live", state: "running" as const, requestedAt: "" };
+
+it.each([
+	[{}, "Agent stopped"],
+	[{ status: "exited" }, "Agent stopped"],
+	[{ needsResume: true }, "Resume from the task menu"],
+	[{ interactionState: "queue_hold" }, "Stopped by the queue"],
+	[{ taskAgentLocked: true }, "Agent locked"],
+	[{ provisionState: "failed" }, "Setup failed"],
+] as const)("keeps the transcript and the specific read-only reason on stop %j", async (changes, reason) => {
+	const { state, view, connect } = fixture(undefined, { ...row, ...changes });
+	state.chat.controller = "stopped";
+	render(view(connect()));
+	await screen.findByText("First reply");
+	expect(screen.getByText(new RegExp(reason))).toBeVisible();
+	expect(screen.getAllByText(/Read-only/)).toHaveLength(1);
+	expect(screen.queryByText(/Idle · stopped|Exited · stopped/)).toBeNull();
+	expect(screen.queryByRole("textbox")).toBeNull();
+	expect(document.querySelectorAll(".chat-stopped")).toHaveLength(reason === "Agent stopped" ? 1 : 0);
+});
+
+it("leaves the finished lead's read-only state in the header", async () => {
+	const { state, view, connect } = fixture(undefined, { ...row, kind: "worker", taskLifecycle: "completed" });
+	state.chat.controller = "stopped";
+	render(view(connect(), { readOnlyHeader: true }));
+	await screen.findByText("First reply");
+	expect(screen.queryByText(/Read-only|Agent stopped/)).toBeNull();
+	expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+it("cancels only file preparation in the expanded reply and restores Queue", async () => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.turns = [running];
+	state.chat.controller = "busy";
+	const picks: string[] = [];
+	const original = window.aoDocuments;
+	window.aoDocuments = { onmessage: null, postMessage: raw => picks.push(JSON.parse(raw).op) };
+	onTestFinished(() => { window.aoDocuments = original; });
+	render(view(connect()));
+	await screen.findByText("Working…");
+	const grid = screen.getByTestId("lattice-loader");
+	expect(grid.children).toHaveLength(16);
+	expect(grid.querySelectorAll("[data-trail-step]")).toHaveLength(12);
+	expect(grid).toHaveAttribute("aria-hidden", "true");
+	fireEvent.click(button("More"));
+	fireEvent.click(button("Expand reply"));
+	text("Keep this");
+	fireEvent.click(button("Attach files"));
+	expect(screen.getByText("Preparing files…").querySelector(".chat-lattice")).toBeInTheDocument();
+	expect(screen.queryByRole("button", { name: /Queue message|Send message/ })).toBeNull();
+	fireEvent.click(button("Cancel file preparation"));
+	await waitFor(() => expect(button("Queue message")).toBeEnabled());
+	expect(screen.queryByText("Preparing files…")).toBeNull();
+	expect(within(screen.getByRole("dialog")).getByRole("textbox")).toHaveValue("Keep this");
+	expect(picks).toEqual(["pick", "cancel"]);
+	expect(calls).toHaveLength(0);
+});
+
+it("keeps the receipt and draft when cancelling after dispatch, then reconciles history", async () => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	render(view(client));
+	await screen.findByText("First reply");
+	text("Check the crossing");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	const { clientMessageId } = calls[0].args;
+	expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+	fireEvent.click(button("Cancel submission"));
+	await screen.findByText(/Delivery uncertain/);
+	expect(state.saved).toContain(clientMessageId);
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Check the crossing");
+	state.chat.messages.push(message(++state.chat.latestSequence, "Check the crossing", clientMessageId));
+	act(() => client.invalidate());
+	await screen.findByText("Message recorded");
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("");
+	expect(calls.map(call => call.op)).toEqual(["sendSessionConversationMessage"]);
+});
 
 it("never releases a pending Send when local retry saves the quote and text", async () => {
 	const { calls, view, connect } = fixture();
@@ -272,7 +349,10 @@ it.each(["progress", "branch", "recipient", "access", "quote", "cancel", "interr
 		if (change === "interrupt") state.chat.turns[0].id = "replacement";
 		if (change === "approval") state.chat.activities[0].status = "resolved";
 		if (change === "steer") state.chat.turns[1].queuedPrompt!.revision++;
-		if (change === "cancel") fireEvent.click(button("Cancel submission"));
+		if (change === "cancel") {
+			expect(screen.queryByRole("button", { name: "Queue message" })).toBeNull();
+			fireEvent.click(button("Cancel submission"));
+		}
 		await act(async () => {
 			client.invalidate(progress);
 			for (const slot of slots) slot.respond(200, { projects: [] });
@@ -3578,6 +3658,7 @@ const startedCompact: Conversation["activities"][number] = {
 function signal(label?: string) {
 	const line = document.querySelector(".chat-work");
 	expect(line?.textContent).toBe(label);
+	expect(document.querySelectorAll(".chat-work .chat-lattice")).toHaveLength(label === "Working…" ? 1 : 0);
 	expect(document.querySelectorAll(".chat-work[aria-live=polite]")).toHaveLength(label ? 1 : 0);
 	expect(document.querySelector(".thread .chat-work")).toBeNull();
 	expect(screen.queryByText("Update · Running")).toBeNull();

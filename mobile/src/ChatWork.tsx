@@ -1,5 +1,6 @@
+import { BusyIcon } from "./BusyIcon";
 import { useEffect, useRef, useState } from "react";
-import { Brain, ChevronRight, FilePenLine, LoaderCircle, Minimize2, PenLine, Search, Terminal, Wrench, type LucideIcon } from "lucide-react";
+import { Brain, ChevronRight, FilePenLine, Minimize2, PenLine, Search, Terminal, Wrench, type LucideIcon } from "lucide-react";
 import { stepInProgress } from "../../frontend/src/renderer/components/chat/activity-summary";
 import type { Conversation } from "./client";
 import { acceptsMessages, activeTurn, type Activity, type Message, type ThreadSnapshot } from "./conversation";
@@ -8,9 +9,9 @@ export const compactLabel = "Compacting…";
 export const compaction = (a: Activity) => a.activityKind === "system" &&
 	(a.detail?.event === "compaction.started" || a.detail?.event === "compaction");
 
-type Work = { label: string; Icon: LucideIcon; jump?: () => void };
+type Work = { label: string; Icon: LucideIcon | typeof BusyIcon; jump?: () => void };
 
-const working = { label: "Working…", Icon: LoaderCircle };
+const working = { label: "Working…", Icon: BusyIcon };
 const compacting = { label: compactLabel, Icon: Minimize2 };
 const actions = {
 	reasoning: { label: "Thinking…", Icon: Brain },

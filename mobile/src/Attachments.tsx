@@ -1,3 +1,4 @@
+import { BusyIcon } from "./BusyIcon";
 import { Maximize2 } from "lucide-react";
 import type { Reviewer } from "./reviewers";
 import type { Uploads } from "./PromptFiles";
@@ -534,8 +535,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 					controls?.editor.current?.focus();
 				}}>Start separate reply</button>
 			</>}
-			{delivering && <button className="secondary" onClick={() => active.current?.abort()}>Cancel submission</button>}
-			{pending && <button className="secondary" onClick={picker.cancel}>Preparing files… Cancel</button>}
+			{pending && <p className="preparing" role="status"><BusyIcon />Preparing files…</p>}
 		</div>
 		{commands.picker}
 		<div className="reply-line">
@@ -544,10 +544,14 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 				disabled={imagesUnavailable || requesting || sending || opening?.locked || pending || state !== "ready" || files.length >= 8} onClick={picker.pick}><PlusIcon /></button>
 			<DraftField scope={view} editor={opening?.editor ?? controls?.editor} submit={() => send()} label={opening ? "First message" : "Message " + target}
 				placeholder={opening ? "Message" : "Message " + recipient} expanded={expanded} />
+			{pending || delivering ? <button key="cancel" className="reply-cancel"
+				aria-label={pending ? "Cancel file preparation" : "Cancel submission"}
+				onPointerDown={event => event.preventDefault()}
+				onClick={pending ? picker.cancel : () => active.current?.abort()}><XIcon /></button> :
 			<button className="chat-arrow" aria-label={(error && !attempt?.steer ? "Retry · " : "") + label}
-				aria-busy={requesting || sending || pending} aria-description={status || progress || undefined}
+				aria-busy={requesting || sending} aria-description={status || progress || undefined}
 				onPointerDown={event => { if (command || commands.picker) event.preventDefault(); }}
-				disabled={blocked || !!reason || attempt?.steer} onClick={() => send()}><ChatArrow /></button>
+				disabled={blocked || !!reason || attempt?.steer} onClick={() => send()}><ChatArrow /></button>}
 		</div>
 	</section>;
 	return <>

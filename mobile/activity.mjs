@@ -104,7 +104,7 @@ export async function checkActivity({ page, button, before, capture, back }) {
 	const pane = page.getByRole("region", { name: "Conversation" });
 	const field = page.locator(".reply textarea");
 	const line = page.locator(".chat-work");
-	const icon = line.locator("svg");
+	const icon = line.locator("svg, .busy-icon");
 	const views = button(/^Choose view/);
 	const menu = page.getByRole("dialog", { name: "Views" });
 	const choose = phase => page.evaluate(value => window.setPhase(value), phase);
@@ -165,7 +165,8 @@ export async function checkActivity({ page, button, before, capture, back }) {
 		assert.equal(await group.innerText(), historyTitle);
 		assert.ok(Math.abs(slot.y + slot.height - composer.y) <= 1);
 		assert.ok(Math.abs(viewport.y + viewport.height - slot.y) <= 1);
-		return [answer.y + answer.height, step.y, viewport.height, slot.y, slot.height, composer.y];
+		const label = await line.locator(":scope > span:last-child").boundingBox();
+		return [answer.y + answer.height, step.y, viewport.height, slot.y, slot.height, composer.y, label.x, label.y];
 	};
 	const historyTitle = await group.innerText();
 	if (before) {
@@ -193,9 +194,18 @@ export async function checkActivity({ page, button, before, capture, back }) {
 	};
 	await refresh();
 	assert.equal(await page.evaluate(() => window.changes), 0);
-	assert.ok(await icon.evaluate(el => el.getAnimations().length === 1));
+	const grid = line.locator(".chat-lattice");
+	assert.deepEqual(await grid.evaluate(el => [el.offsetWidth, el.offsetHeight, ...Array.from(el.children,
+		dot => dot.dataset.trailStep === undefined ? null : Number(dot.dataset.trailStep))]),
+		[13, 13, 0, 1, 2, 3, 11, null, null, 4, 10, null, null, 5, 9, 8, 7, 6]);
+	const trail = grid.locator("[data-trail-step]");
+	assert.deepEqual(await trail.evaluateAll(dots => dots.map(dot => {
+		const [animation] = dot.getAnimations();
+		return [Number(dot.dataset.trailStep), animation.effect.getTiming().duration, animation.effect.getTiming().delay];
+	}).sort(([a], [b]) => a - b)), Array.from({ length: 12 }, (_, i) => [i, 1200, i * 100 - 1200]));
 	await page.emulateMedia({ reducedMotion: "reduce" });
-	assert.equal(await icon.evaluate(el => el.getAnimations().length), 0);
+	assert.equal(await icon.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
+	assert.ok(await trail.evaluateAll(dots => dots.every(dot => getComputedStyle(dot).opacity === "0.45")));
 	await capture("reduced-motion");
 	await page.emulateMedia({ reducedMotion: "no-preference" });
 	for (const [width, height, scale] of [...sizes, [351, 398, 1.4]]) {
@@ -336,7 +346,7 @@ async function checkRequests({ page, button, before, capture, back, size, sizes,
 				await line.getByText(label).waitFor();
 				assert.equal(await line.count(), 1);
 				assert.equal(await action.count(), 0);
-				assert.equal(await page.locator(".chat-lattice").count(), 0);
+				assert.equal(await line.locator(".chat-lattice").count(), 0);
 				const box = await line.boundingBox();
 				assert.equal(box.height, scene === "unknown" ? 29 : 48);
 				assert.equal(box.y + box.height, (await page.locator(".reply").boundingBox()).y);

@@ -246,7 +246,7 @@ it("keeps one heading and the same task button across a page boundary within a b
 	expect(first.querySelector("strong")).toHaveAttribute("title", task.displayName);
 	expect(first.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(2);
 	expect(first.querySelector("svg.merged")).toBeInTheDocument();
-	expect(button(/Mapping.*Agent working/).querySelector("svg.working")).toBeInTheDocument();
+	expect(button(/Mapping.*Agent working/).querySelector(".working .chat-lattice")).toBeInTheDocument();
 	expect(button(/Survey/).querySelector("svg.attention")).toBeInTheDocument();
 	expect(button(/Deferred.*Queue item cancelled/).querySelector("svg.attention")).toBeNull();
 	fireEvent.click(button("Load more"));

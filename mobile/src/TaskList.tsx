@@ -1,6 +1,7 @@
+import { BusyIcon } from "./BusyIcon";
 import { Fragment, useEffect, useState } from "react";
 import { Archive, ChevronDown, ChevronUp, CircleAlert, CircleCheck, CirclePause, CirclePlay, CircleX, Clock, FileText,
-	GitMerge, GitPullRequest, LoaderCircle, MessageCircle, MessageCircleQuestionMark } from "lucide-react";
+	GitMerge, GitPullRequest, MessageCircle, MessageCircleQuestionMark } from "lucide-react";
 import { CheckIcon, ChevronIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { toSessionStatus } from "../../packages/product-ui/src/session-models";
 import { type PairedClient, type Session } from "./client";
@@ -79,7 +80,7 @@ function taskDecoration(row: Session, { label, tone }: ReturnType<typeof present
 	if (label === "On hold") return { Icon: CirclePause, color: "" };
 	if (label === "Completed") return { Icon: CircleCheck, color: row.projectId ? "" : "completed" };
 	if (label === "Archived") return { Icon: Archive, color: "" };
-	if (tone === "working") return { Icon: LoaderCircle, color: "working" };
+	if (tone === "working") return { Icon: BusyIcon, color: "working" };
 	return label === "Idle" ? { Icon: row.projectId ? MessageCircle : CirclePlay, color: "idle" } : { Icon: Clock, color: "" };
 }
 
@@ -309,7 +310,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 				(!project && !active && !more ? <section className="empty-chats">
 					<h2>Start a conversation</h2>
 					<p>Chat directly on this host without a project.</p>
-					<button onClick={newChat}><PlusIcon />New chat</button>
+					<button className="ghost" onClick={newChat}><span><PlusIcon />New chat</span></button>
 				</section> : <p role="status">{more ? "No matches in these pages." : active ? "No matching " + plural + "." :
 					"No tasks in this project. Use New task to get started."}</p>)}
 			{visible.map(({ row, id, status, entry }, index) => {

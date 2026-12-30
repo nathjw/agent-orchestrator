@@ -20,6 +20,7 @@ it("waits for a matching reply before allowing pairing", async () => {
 	expect(sent[0]).toEqual({ v: 1, op: "bootstrap", id: expect.any(String) });
 	await act(async () => { reply("started", "stale"); });
 	expect(screen.getByRole("status")).toHaveTextContent("Starting");
+	expect(screen.getByRole("status").querySelector(".chat-lattice")).toHaveAttribute("aria-hidden", "true");
 	await act(async () => { reply("started"); });
 	expect(sent[1].op).toBe("ready");
 	await act(async () => { reply("ready"); });
@@ -27,6 +28,7 @@ it("waits for a matching reply before allowing pairing", async () => {
 	await act(async () => { reply({ hosts: [], active: "", error: "" }); });
 	expect(screen.getByRole("heading", { name: "Pair a host" })).toBeVisible();
 	expect(screen.getByRole("status")).toHaveTextContent("No host paired");
+	expect(screen.queryByTestId("lattice-loader")).toBeNull();
 	expect(port.onmessage).toBeNull();
 });
 
