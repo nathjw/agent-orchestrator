@@ -1,5 +1,6 @@
 import { Marked, marked, type MarkedToken, type Token } from "marked";
 import { createElement, memo, type ReactNode } from "react";
+import { copyMessage, prose } from "./ChatText";
 
 const nodeLimit = 12000;
 
@@ -38,6 +39,15 @@ function withinLimits(text: string, remaining: number) {
 	return true;
 }
 
+function nodeBudget() {
+	let remaining = nodeLimit;
+	function charge(count: number) {
+		remaining -= count;
+		if (remaining < 0) throw new RangeError();
+	}
+	return { charge, remaining: () => remaining };
+}
+
 // Only consume the lexer. Untrusted prose cannot create HTML, navigate
 // the WebView or initiate image requests. Link activation goes to the owner.
 // Create one renderer per message and call it synchronously for each body
@@ -55,11 +65,7 @@ export const FileMarkdown = memo(function FileMarkdown({ text }: { text: string 
 });
 
 function boundedRenderer(open: ((href: string) => void) | undefined, explicit: boolean, file: boolean) {
-	let remaining = nodeLimit;
-	function charge(count: number) {
-		remaining -= count;
-		if (remaining < 0) throw new RangeError();
-	}
+	const { charge, remaining } = nodeBudget();
 	function render(tokens: Token[], listAnchor?: string, root = false): ReactNode[] {
 		charge(tokens.length);
 		return tokens.map((raw, i) => {
@@ -72,7 +78,7 @@ function boundedRenderer(open: ((href: string) => void) | undefined, explicit: b
 				case "paragraph": return <p key={i}>{children()}</p>;
 				case "heading": return file ? createElement("h" + token.depth, { key: i }, children()) : <h3 key={i}>{children()}</h3>;
 				case "blockquote": return <blockquote key={i}>{children()}</blockquote>;
-				case "codespan": return <code key={i}>{token.text}</code>;
+				case "codespan": return <code className={file ? undefined : "inline-code"} key={i}>{token.text}</code>;
 				case "code": return <pre tabIndex={open || file ? 0 : undefined} key={i}><code>{token.text}</code></pre>;
 				case "strong": return <strong key={i}>{children()}</strong>;
 				case "em": return <em key={i}>{children()}</em>;
@@ -94,21 +100,27 @@ function boundedRenderer(open: ((href: string) => void) | undefined, explicit: b
 					</table></div>;
 				}
 				case "link": case "image": {
-					if (!open) return children() || token.text;
+					if (!open) return !file && token.text === token.href ? token.text : children() || token.text;
 					if (explicit && (token.type === "image" || !token.raw.startsWith("["))) return token.raw;
 					const href = token.href;
+					const label = token.text !== href && token.raw.startsWith("[") && token.tokens?.every(part => part.type === "text")
+						? prose(token.text, charge) : token.text;
 					return /^(https?|ao):\/\//i.test(href) ? <button key={i} className="ghost document-link" data-destination={href}
-						onClick={() => open(href)}>{token.text || href}</button> : token.raw;
+						onClick={() => open(href)}>{label || href}</button> : token.raw;
 				}
-				case "text": return token.tokens ? <span key={i}>{children()}</span> : token.text;
-				case "escape": return token.text;
+				case "text": return token.tokens ? <span key={i}>{children()}</span> :
+					file || token.escaped ? token.text : prose(token.text, charge);
+				case "escape":
+					// Marked treats a Windows path separator before a colon as
+					// a Markdown escape. Keep it when it belongs to the path.
+					return !file && token.text === ":" && /\\[^\\\s]+$/.test(tokens[i - 1]?.raw ?? "") ? token.raw : token.text;
 				default: return token.raw;
 			}
 		});
 	}
 	return (text: string) => {
 		// Keep pathological markup selectable without building a huge element tree.
-		if (withinLimits(text, remaining) && (!file || text.split("**", 1001).length <= 1000)) {
+		if (withinLimits(text, remaining()) && (!file || text.split("**", 1001).length <= 1000)) {
 			try {
 				const tokens = open || file ? marked.lexer(text) : excerptMarkdown.lexer(text);
 				if (!file) return render(tokens);
@@ -128,6 +140,31 @@ export const Markdown = memo(function Markdown({ text, open, explicitLinks = fal
 	return createMarkdownRenderer(open, explicitLinks)(text);
 });
 
+// Pending prompts and queued messages are plain text. Use the lexer only
+// to locate prose, preserving the original markers, spacing and line breaks.
+export const PlainPrompt = memo(function PlainPrompt({ text }: { text: string }) {
+	if (!text.includes(":") || !withinLimits(text, nodeLimit)) return text;
+	const { charge } = nodeBudget();
+	function plain(source: string, tokens: Token[]): ReactNode {
+		charge(tokens.length);
+		let start = 0;
+		const parts = tokens.map(token => {
+			const at = source.indexOf(token.raw, start);
+			if (at < 0) throw new RangeError();
+			const before = source.slice(start, at);
+			start = at + token.raw.length;
+			const children = token.type === "list" ? token.items :
+				token.type !== "link" && token.type !== "image" && "tokens" in token && token.tokens;
+			return [before, children ? plain(token.raw, children) :
+				token.type === "text" && !token.escaped ? prose(token.raw, charge) : token.raw];
+		});
+		return [...parts, source.slice(start)];
+	}
+	try {
+		return <span onCopy={copyMessage}>{plain(text, marked.lexer(text))}</span>;
+	} catch { return text; }
+});
+
 // Keep just the first block in the accessibility tree. Never put a link,
 // a scrollable table or a focusable code block inside a clipped excerpt.
 export function markdownPreview(text: string) {
@@ -135,11 +172,12 @@ export function markdownPreview(text: string) {
 	// Bound even a single enormous paragraph. The final two-line fit is
 	// measured in the reader, including the actual type scale and width.
 	let remaining = 384;
-	let nodesLeft = nodeLimit;
+	const { charge } = nodeBudget();
 	function inline(tokens: Token[]): ReactNode {
 		const nodes: ReactNode[] = [];
 		for (const raw of tokens) {
-			if (remaining <= 0 || --nodesLeft < 0) { more = true; break; }
+			if (remaining <= 0) { more = true; break; }
+			charge(1);
 			const token = raw as MarkedToken;
 			const children = () => "tokens" in token && token.tokens && inline(token.tokens);
 			const i = nodes.length;
@@ -151,15 +189,19 @@ export function markdownPreview(text: string) {
 				case "table": nodes.push(inline(token.header[0].tokens)); break;
 				case "br": more = true; nodes.push(" "); break;
 				case "html": more = true; break;
-				default:
+				default: {
 					if (token.type === "link" || token.type === "image") more = true;
-					if ("tokens" in token && token.tokens) nodes.push(children());
+					const literal = token.type === "link" && (token.text === token.href || !token.raw.startsWith("["));
+					if (!literal && "tokens" in token && token.tokens) nodes.push(children());
 					else if ("text" in token) {
 						const value = token.text.slice(0, remaining);
-						nodes.push(token.type === "codespan" ? <code key={i}>{value}</code> : value);
+						if (token.type === "codespan") nodes.push(<code className="inline-code" key={i}>{value}</code>);
+						else if (token.type === "text" && !token.escaped) nodes.push(prose(value, charge));
+						else nodes.push(value);
 						remaining -= token.text.length;
 						if (remaining < 0) more = true;
 					}
+				}
 			}
 		}
 		return nodes;

@@ -36,11 +36,11 @@ export default defineConfig({
 				if (/^frontend\/src\/renderer\/components\/chat\/(composerSuggest|activity-(action|icons|payload|step|summary)|literal-tool-calls|memory-path|memory-writes|orchestrator-commands)\.ts$/.test(path)) continue;
 				if (["frontend/src/renderer/components/app-icons.tsx", "frontend/src/renderer/components/chat/LatticeLoader.tsx",
 					"frontend/src/renderer/components/chat/lattice.css", "frontend/src/renderer/lib/model-labels.ts", "frontend/src/renderer/lib/mcp-tool.ts", "frontend/src/renderer/lib/render-frame.ts",
-					"frontend/src/renderer/lib/utils.ts", "frontend/src/renderer/types/conversation.ts",
+					"frontend/src/renderer/lib/emoji-shortcodes.ts", "frontend/src/renderer/lib/utils.ts", "frontend/src/renderer/types/conversation.ts",
 					"frontend/src/renderer/components/chat/messageAttachments.ts", "frontend/src/renderer/lib/file-media.ts",
 					"packages/shared/chat/ansi.ts", "packages/shared/chat/pull-request-automation.ts", "packages/shared/files/file-formats.ts", "packages/shared/files/diff-parser.ts", "packages/shared/artifacts/links.ts", "packages/shared/artifacts/deliverables.ts", "frontend/assets/ao-logo.svg", "frontend/src/styles/tokens.css", "frontend/src/renderer/lib/sse-backoff.ts"].includes(path)) continue;
 				if (/^frontend\/src\/renderer\/lib\/(workflow-(run|run-labels|run-map|activity|history|status)|pr-repository)\.ts$/.test(path)) continue;
-				if (/^node_modules\/(prop-types|acorn|@mynaui\/icons-react|lucide-react|diff|marked|react|react-dom|scheduler|clsx|tailwind-merge)\//.test(path)) continue;
+				if (/^node_modules\/(prop-types|acorn|@mynaui\/icons-react|lucide-react|diff|gemoji|marked|react|react-dom|scheduler|clsx|tailwind-merge)\//.test(path)) continue;
 				this.error("Unexpected mobile dependency: " + path);
 			}
 		},

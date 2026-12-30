@@ -14,7 +14,8 @@ import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTi
 import { InputCard, requestKey, useAnswers } from "./InputCard";
 import { string } from "./interaction";
 import { FeedbackSource, pullRequestEvent } from "./PullRequestEvent";
-import { Markdown } from "./Markdown";
+import { copyMessage, sourceSelection } from "./ChatText";
+import { Markdown, PlainPrompt } from "./Markdown";
 import { conversationPageLimit, HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
 import { ReviewCopies } from "./ReviewerRows";
 import { reviewTarget, type Reviewer } from "./reviewers";
@@ -55,6 +56,11 @@ interface Props {
 	inputCard?: (activity: Activity, chat: Conversation) => ReactNode;
 }
 
+// Goal snapshots and clears complete an observation, even mid-turn.
+function visibleActivity(item: Activity) {
+	return item.activityKind !== "system" || item.detail?.event !== "goal.updated";
+}
+
 function Bubble({ message, inline, uploads, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture }: {
 	message: Message; inline?: InlineWork; uploads: Uploads[]; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
 	handle: string; preview: ReturnType<typeof useEvidence>["open"];
@@ -71,7 +77,7 @@ function Bubble({ message, inline, uploads, turn, stamp, clock, name, receipt, q
 	function selected() {
 		const selection = window.getSelection();
 		if (selection?.rangeCount && content.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) {
-			const text = selection.toString();
+			const text = sourceSelection(selection.getRangeAt(0), selection.toString());
 			return message.bodyRef ? text : text.trim();
 		}
 		return "";
@@ -90,7 +96,11 @@ function Bubble({ message, inline, uploads, turn, stamp, clock, name, receipt, q
 						// verifies selected text unchanged against the pinned revision.
 						if (selection) return quote(selection);
 						const node = content.current;
-						if (node) quote(message.bodyRef ? excerptQuote(node) : (node.innerText ?? node.textContent).trim());
+						if (!node) return;
+						if (message.bodyRef) return quote(excerptQuote(node));
+						const range = document.createRange();
+						range.selectNodeContents(node);
+						quote(sourceSelection(range, node.innerText ?? node.textContent ?? "").trim());
 					}}><Quote /></button>}
 				{capture && assistant && !message.bodyRef && !message.streaming && !!body.trim() &&
 					<button className="ghost" onClick={() => capture(selected() || body)}>Work item</button>}
@@ -279,17 +289,19 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 	const requestClient = requestOwner && verified && enabled && !props.readOnlyHeader ? client : undefined;
 	const request = useChatRequest(chat, search, requestClient,
 		lead, row, reviewer ? undefined : props.inbox, props.withdrawn ? messageId : undefined);
-	const activity = useMemo(() => verified && !request.waiting && !request.target ? currentWork(chat, manual, request.withdrawn) :
-		undefined, [chat, verified, manual, request.waiting, request.target, request.withdrawn]);
+	// Keep the original page and sequence numbers for history and requests.
+	const visible = useMemo(() => ({ ...chat, activities: chat.activities.filter(visibleActivity) }), [chat]);
+	const activity = useMemo(() => verified && !request.waiting && !request.target ? currentWork(visible, manual, request.withdrawn) :
+		undefined, [visible, verified, manual, request.waiting, request.target, request.withdrawn]);
 	const { inline, signal } = useWorkSignal(activity);
 	const answers = useAnswers(lead, row, chat, !stale, reviewer && scope.instance);
 	const queue = useMemo(() => queuedReplies(chat), [chat]);
 	const clock = useLocalClock();
 	const timeline = useMemo(() => {
 		const start = request.boundary;
-		return start ? { ...chat, messages: chat.messages.filter(m => m.sequence >= start),
-			activities: chat.activities.filter(a => a.sequence >= start) } : chat;
-	}, [chat, request.boundary]);
+		return start ? { ...visible, messages: visible.messages.filter(m => m.sequence >= start),
+			activities: visible.activities.filter(a => a.sequence >= start) } : visible;
+	}, [visible, request.boundary]);
 	const { rows, times, runs, save } = useTimeline(timeline, queue.hidden, view, clock, client, messageId);
 	const [uploads] = useView<Uploads[]>(view, "sentFiles", []);
 	// Attach the daemon's registered changes once, at the end of their
@@ -399,7 +411,8 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 				decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
 				client={requestClient} row={row} lead={lead} enabled={!!requestClient} scope={scope} answers={answers} /> : <>
 				{steer && <PromptFiles content={item.content} />}
-				{item.bodyRef ? <><p>{text}</p><ReadBody item={item} author={sender || undefined} /></> : <Markdown text={text} open={visit} />}
+				{item.bodyRef ? <><p>{steer ? <PlainPrompt text={text} /> : text}</p><ReadBody item={item} author={sender || undefined} /></> :
+					<Markdown text={text} open={visit} />}
 			</>}
 		</article>;
 	}
@@ -408,14 +421,14 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 		{!completedLead && <ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{!completedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{reason && <small>Read-only · {reason}</small>}
-		<FeedbackSource.Provider value={{ client, scope, refreshEntry }}><div className="thread document">
+		<FeedbackSource.Provider value={{ client, scope, refreshEntry }}><div className="thread document" onCopy={copyMessage}>
 			<ReadingPane jumpRef={jump} scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={request.pin ?? messageId}>
 				{request.boundary ? <div className="earlier">
 					<button className="ghost" onPointerDown={event => event.preventDefault()} onClick={request.reveal}>
 						<ChevronUp aria-hidden />Earlier messages
 					</button>
 				</div> : earlier}
-				{!rows.length && <p>No messages yet.</p>}
+				{!rows.length && !chat.hasMoreBefore && !activity && <p>No messages yet.</p>}
 				{rows.map((item, index) => {
 					const first = Array.isArray(item) ? item[0].row : item;
 					const previous = rows[index - 1];
@@ -453,7 +466,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 					<div className="activity-line"><p>Turn {ended.state}{ended.errorMessage && " · " + ended.errorMessage}</p></div>
 				</>}
 				{unconfirmed.map(echo => !echo.queued && <article key={echo.id} className="human" data-anchor={echo.id}>
-					<small role="status">You · {echo.status}</small>{echo.quote && <blockquote>{echo.quote.text}</blockquote>}{echo.text}
+					<small role="status">You · {echo.status}</small>{echo.quote && <blockquote>{echo.quote.text}</blockquote>}<PlainPrompt text={echo.text} />
 				</article>)}
 			</ReadingPane>
 		</div></FeedbackSource.Provider>
@@ -498,7 +511,7 @@ export function Chat(props: Props) {
 	const terminal = reviewer && query.error?.body?.code === "SESSION_MODE_MISMATCH";
 	const chat = absent || terminal ? undefined : query.value;
 	const messageId = props.messageId ?? (turnId ? chat?.messages.find(m => m.turnId === turnId)?.id ??
-		chat?.activities.find(a => a.turnId === turnId)?.id : undefined);
+		chat?.activities.find(a => a.turnId === turnId && visibleActivity(a))?.id : undefined);
 	const changed = props.conversationId && chat && props.conversationId !== chat.conversationId;
 	const missing = chat && (messageId ? ![...chat.messages, ...chat.activities].some(item =>
 		item.id === messageId && (!turnId || item.turnId === turnId)) : !!turnId);

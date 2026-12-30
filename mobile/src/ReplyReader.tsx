@@ -4,6 +4,7 @@ import { stripAnsi } from "../../packages/shared/chat/ansi";
 import { BotIcon } from "../../packages/product-ui/src/icons";
 import { HostError, type PairedClient } from "./client";
 import type { Activity, ChatScope, Message } from "./conversation";
+import { copyMessage } from "./ChatText";
 import { createMarkdownRenderer, Markdown } from "./Markdown";
 import { Sheet } from "./Surface";
 
@@ -50,7 +51,9 @@ export function excerptQuote(content: HTMLElement) {
 		if (fragments[last] && !fragments[last].endsWith("\n\n")) fragments[last] += "\n\n";
 	}
 	function collect(node: Node) {
-		if (node.nodeName === "CODE") {
+		if (node instanceof HTMLElement && node.dataset.shortcode) {
+			fragments[fragments.length - 1] += node.dataset.shortcode;
+		} else if (node.nodeName === "CODE") {
 			fragments[fragments.length - 1] += node.textContent;
 		} else if (node.nodeType === Node.TEXT_NODE) {
 			const [first, ...rest] = (node.textContent ?? "").split(/[*`~]|(?<![\p{L}\p{N}])_+|!?\[|\]|\\$|&(?:#\w*|\w*)$|<(?=[^>]*$)/u);
@@ -164,7 +167,7 @@ export function ReplyReader({ client, scope, target, close, visit, refreshEntry,
 		<article ref={article} className={literal ? "full-reply document pr-original" : "full-reply document"}>
 			{!literal && <div className="byline">{reply ? <BotIcon /> : <Terminal />}{author || (reply ? "Message" : "Command output")}</div>}
 			{page.start > 0 && <button className="ghost" disabled={!!request || !client} onClick={() => load({ offset: 0 })}>Read from start</button>}
-			{reply ? <Markdown text={page.text} open={visit} /> : <pre tabIndex={0}>{ref.format === "output" ? stripAnsi(page.text) : page.text}</pre>}
+			{reply ? <div onCopy={copyMessage}><Markdown text={page.text} open={visit} /></div> : <pre tabIndex={0}>{ref.format === "output" ? stripAnsi(page.text) : page.text}</pre>}
 			{page.next === ref.bytes ? <small role="status">{ref.truncated ? "The host truncated this entry. No more was stored." :
 				ref.partial ? "End of stored output. The host may have received only part of it." : literal ? "End of feedback" : reply ? "End of reply" : "End of output"}</small> :
 				!client ? <small role="status">Reconnect to continue reading.</small> :

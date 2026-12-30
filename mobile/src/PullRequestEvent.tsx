@@ -8,6 +8,7 @@ import {
 import { HostError, type PairedClient } from "./client";
 import type { Activity, Message } from "./conversation";
 import { Evidence } from "./Evidence";
+import { copyMessage } from "./ChatText";
 import { createMarkdownRenderer, markdownPreview } from "./Markdown";
 import { readSection, ReplyReader, validBodyRef } from "./ReplyReader";
 import { Sheet } from "./Surface";
@@ -154,7 +155,7 @@ function Findings({ items, heading, open }: { items: Finding[]; heading: string;
 			{count === 1 ? "View full feedback" : "View all " + count + " " + noun}<ChevronRight />
 		</button>}
 		{start !== undefined && (<Sheet panel="reply-reader" title={heading} close={() => move(undefined)}>
-			<div className="full-reply document pr-page" ref={page}>
+			<div className="full-reply document pr-page" ref={page} onCopy={copyMessage}>
 				<div className="pr-event">{findingsPage(items, start, false, visit)}</div>
 				<div aria-live="polite">{start + 1}–{Math.min(start + findingsPerPage, count)} of {count}</div>
 				{start > 0 && <button className="ghost" onClick={() => move(start - findingsPerPage)}><ChevronLeft />Previous {noun}</button>}
