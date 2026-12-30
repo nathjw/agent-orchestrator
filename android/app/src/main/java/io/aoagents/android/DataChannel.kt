@@ -80,6 +80,12 @@ internal class DataChannel(
         if (msg.keys != envelope.keys + setOf("op", "args")) return reject()
         val name = msg["op"] as? String ?: return reject()
         val args = msg["args"] as? Map<*, *> ?: return reject()
+        if (name == "releaseHtml") {
+            val reader = args["reader"] as? String ?: return reject()
+            if (args.size != 1) return reject()
+            viewer?.release(reader)
+            return
+        }
         if (name == "ack") {
             val receipt = receipts[id] ?: return
             if (args.size == 1 && args["index"] == receipt.index.toDouble()) receipts.remove(id)?.ack?.countDown()

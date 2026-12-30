@@ -50,6 +50,26 @@ internal class DocumentSave(private val context: Context, private val selected: 
     private var pending: Job? = null
     val choosing get() = (pending?.code ?: -1) >= 0
 
+    // Between launch and result no worker owns the job. Transfer just the
+    // pinned request, never a reference to the old Activity or reply port.
+    class Chooser(val host: Host, val work: Work, val source: DownloadSource, val code: Int, val launchedAt: Long)
+
+    fun detachChooser(): Chooser? {
+        val job = pending?.takeIf { it.code >= 0 } ?: return null
+        pending = null
+        return Chooser(job.host, job.work, job.source, job.code, job.launchedAt)
+    }
+
+    fun attachChooser(chooser: Chooser, reply: (String, String) -> Unit) {
+        check(pending == null)
+        pending = Job(chooser.host, chooser.work, chooser.source) { status, name, _ ->
+            if (status != "SAVING") reply(status, name)
+        }.apply {
+            code = chooser.code
+            launchedAt = chooser.launchedAt
+        }
+    }
+
     fun receive(raw: String, generation: String, send: (String) -> Unit) {
         if (raw.length > 16384) return
         val msg = runCatching { json.fromJson(raw) as? Map<*, *> }.getOrNull() ?: return

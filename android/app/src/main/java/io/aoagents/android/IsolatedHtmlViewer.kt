@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 internal interface HtmlViewer : AutoCloseable {
+    fun release(reader: String) {}
     fun retained(reader: String?): HtmlDocument? = null
     fun show(document: HtmlDocument, done: (String?) -> Unit)
 }
@@ -109,11 +110,14 @@ internal class IsolatedHtmlViewer(
 
     fun position(): Position? {
         val page = active ?: parked ?: return restore
+        page.target?.let { return it }
         val view = page.browser ?: return null
         return Position(page.document.host.handle, page.document.artifact, view.scrollX, view.scrollY)
     }
 
+    fun stopRestoring() { active?.stopRestoring() }
     fun park() { active?.park() }
+    override fun release(reader: String) { parked?.takeIf { it.document.reader == reader }?.dispose() }
     fun discard() { parked?.dispose() }
     override fun retained(reader: String?) = parked?.document?.takeIf { it.reader == reader }
 
@@ -145,11 +149,17 @@ internal class IsolatedHtmlViewer(
 
     override fun close() { active?.dispose() }
 
+    private class ReportView(context: android.content.Context) : WebView(context) {
+        fun fits(position: Position) = width > 0 && height > 0 &&
+            computeHorizontalScrollRange() - width >= position.x &&
+            computeVerticalScrollRange() - height >= position.y
+    }
+
     private inner class Page(val document: HtmlDocument, var done: (String?) -> Unit) {
         // Never reuse a document origin, even within the report-only profile.
         val url = "https://report-${UUID.randomUUID()}.invalid/index.html"
         val layer = LinearLayout(root.context)
-        var browser: WebView? = null
+        var browser: ReportView? = null
         private lateinit var versions: Button
         val accessibility = shell.importantForAccessibility
         val focusable = shell.focusable
@@ -157,12 +167,33 @@ internal class IsolatedHtmlViewer(
         val timeout = Runnable { finish("VIEWER") }
         val expiry = Runnable { finish("EXPIRED") }
 
+        // A committed document can still be waiting for a chart or table.
+        // Wait up to five seconds for the range, then settle for the
+        // nearest possible offset. Never move the page after user input.
+        var target: Position? = null
+        private var attempts = 0
+        private val restoreScroll = object : Runnable {
+            override fun run() {
+                val view = browser ?: return
+                val position = target ?: return
+                if (view.fits(position) || attempts++ >= 50) {
+                    view.scrollTo(position.x, position.y)
+                    stopRestoring()
+                } else root.postDelayed(this, 100)
+            }
+        }
+
+        fun stopRestoring() {
+            target = null
+            root.removeCallbacks(restoreScroll)
+        }
+
         @SuppressLint("SetJavaScriptEnabled") // Isolated profile, opaque sandbox and inline code only.
         fun open() {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return finish("UNSUPPORTED")
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return finish("UNSUPPORTED")
             val name = profile ?: return finish("UNSUPPORTED")
-            val view = WebView(root.context)
+            val view = ReportView(root.context)
             browser = view
             WebViewCompat.setProfile(view, name)
             // WebRTC can use non-HTTP transports outside connect-src.
@@ -190,11 +221,11 @@ internal class IsolatedHtmlViewer(
             }
             view.setDownloadListener { _, _, _, _, _ -> }
             view.setOnLongClickListener { true }
-            val position = restore?.takeIf { it.handle == document.host.handle && it.pin.sameVersion(document.artifact) }
+            target = restore?.takeIf { it.handle == document.host.handle && it.pin.sameVersion(document.artifact) }
             restore = null
             view.webViewClient = DocumentClient(document, url, {
                 root.removeCallbacks(timeout)
-                if (position != null) view.post { if (browser === view) view.scrollTo(position.x, position.y) }
+                if (target != null) root.post(restoreScroll)
             }, { finish("VIEWER") })
             val artifact = document.artifact
             val ink = if (artifact.light) Color.rgb(21, 22, 24) else Color.WHITE
@@ -338,6 +369,7 @@ internal class IsolatedHtmlViewer(
             }
             if (parked === this) parked = null
             root.removeCallbacks(timeout)
+            stopRestoring()
             root.removeCallbacks(expiry)
             root.removeView(layer)
             document.close()

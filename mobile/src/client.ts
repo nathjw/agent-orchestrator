@@ -393,6 +393,13 @@ export class PairedClient {
 	read<K extends keyof Reads>(op: K, args: Args[K], signal?: AbortSignal, progress?: (received: number) => void, displayed?: (reader: string) => void) {
 		return this.call(op, args, signal, { progress, displayed });
 	}
+	releaseHtml(reader: string) {
+		// Local cleanup has no result and must not wait for a transfer slot.
+		if (this.signal.aborted) return;
+		try {
+			this.port.postMessage(JSON.stringify({ v: 1, id: String(++sequence), ...this.scope, op: "releaseHtml", args: { reader } }));
+		} catch { /* detached */ }
+	}
 	openPullRequest(url: string) {
 		return this.call("openPullRequest", { url });
 	}

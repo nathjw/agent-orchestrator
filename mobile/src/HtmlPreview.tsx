@@ -67,6 +67,15 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 	// Only this mounted reader can request its parked WebView. The ID is
 	// ephemeral. The exact verified pin survives Activity replacement.
 	const reader = useRef<string | undefined>(undefined);
+	// The foreground connection can change while the same reader is parked.
+	// Release on version switch or final unmount, never on a request cleanup.
+	const connection = useRef(api);
+	connection.current = api;
+	function release() {
+		if (reader.current) connection.current?.releaseHtml(reader.current);
+		reader.current = undefined;
+	}
+	useLayoutEffect(() => release, []);
 	const close = useRef(() => select());
 	close.current = () => select();
 	const resolved = !!(record && selected && valid && file.instance && file.artifactId && file.version && file.fingerprint);
@@ -128,7 +137,7 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 							<button className="action-row" aria-current={active} aria-label={label}
 								onClick={() => {
 									if (!picker && active) retry(n => n + 1);
-									if (!active) reader.current = undefined;
+									if (!active) release();
 									choose(v); report(undefined); show(false);
 								}}>
 								{active ? <Check aria-hidden /> : <HistoryIcon aria-hidden />}

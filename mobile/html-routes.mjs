@@ -32,6 +32,7 @@ export function htmlHost() {
 		const child = { ...lead, id: "child", taskParentId: lead.id, displayName: "Survey assistant", createdAt: "2026-11-02T08:00:00Z" };
 		const ok = body => { reply({ status: 200, body }); return true; };
 		switch (op) {
+			case "releaseHtml": window.released = args.reader; return true;
 			case "getSession": return ok({ session: args.sessionId === child.id ? child : lead });
 			case "listTaskAgents": return ok({ agents: [child] });
 			case "listSessionArtifactVersions": return ok({ path: args.path, versions });
@@ -162,6 +163,7 @@ export async function checkHtmlRoutes({ page, button, before, capture }) {
 	await page.getByText(/Free space on this device/).waitFor();
 	await button("Retry preview").tap();
 	await request(lead, 2);
+	await page.evaluate(() => window.aoData.onmessage({ data: JSON.stringify({ ...window.report, reader: "c".repeat(36) }) }));
 	await finish(true);
 	const versions = page.getByRole("group", { name: "Report versions" });
 	const first = button(/^Version 1 · Saved · 50.0 MiB/);
@@ -187,7 +189,9 @@ export async function checkHtmlRoutes({ page, button, before, capture }) {
 	});
 	await page.evaluate(() => window.completeDownload("CANCELLED"));
 	assert.equal(await second.getAttribute("aria-current"), "true");
+	assert.equal(await page.evaluate(() => window.released), undefined);
 	await first.press("Enter");
+	await page.waitForFunction(() => window.released === "c".repeat(36));
 	await request(lead, 1);
 	await page.setViewportSize({ width: 692, height: 716 });
 	await page.setViewportSize({ width: 351, height: 395 });
@@ -261,6 +265,6 @@ export async function checkHtmlRoutes({ page, button, before, capture }) {
 	await button("Queue").tap();
 	await page.locator('[data-anchor="crossings"]').tap();
 	await open(button("Survey in brief"), lead, 2);
-	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => !/^(get|list|events|openHtmlArtifact)/.test(op))), []);
+	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => !/^(get|list|events|openHtmlArtifact|releaseHtml)/.test(op))), []);
 	console.log("Chat, presentation, child render, saved selection, current and previous deliveries, files, work item and Team report identities passed");
 }

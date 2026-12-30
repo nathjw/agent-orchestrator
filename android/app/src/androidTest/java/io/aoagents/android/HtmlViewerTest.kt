@@ -422,6 +422,61 @@ class HtmlViewerTest {
         }
     }
 
+    @Test fun cancelVersionSwitch() {
+        val activity = survey()
+        text("Saved survey").click()
+        text("Isolated chart ready")
+        val original = requireNotNull(visibleBrowser(activity.window.decorView))
+        icon("Version history · Current · v2").click()
+        text("Version 1 · Saved").click()
+        text("Cancel").click()
+        text("Saved survey")
+        test.runOnMainSync { check(original.parent == null) }
+    }
+
+    @Test fun splitEscape() {
+        val activity = survey()
+        val shell = requireNotNull(visibleBrowser(activity.window.decorView))
+        try {
+            text("Saved survey").click()
+            text("Isolated chart ready")
+            device.executeShellCommand("wm size 2260x2400")
+            device.waitForIdle()
+            icon("Show beside task").click()
+            text("Choose view · Survey creek crossings").click()
+            val results = By.text("Results")
+            check(device.wait(Until.hasObject(results), 10000))
+            test.runOnMainSync { check(shell.hasFocus()) }
+            device.pressKeyCode(android.view.KeyEvent.KEYCODE_ESCAPE)
+            check(device.wait(Until.gone(results), 5000))
+            text("Saved survey")
+            icon("Expand report")
+            text("Isolated chart ready")
+            icon("Back").click()
+            text("Saved survey")
+        } finally {
+            device.executeShellCommand("wm size reset")
+        }
+    }
+
+    @Test fun recreateDuringSave() {
+        val activity = survey()
+        text("Saved survey").click()
+        icon("Version history · Current · v2").click()
+        text("Version 1 · Saved").click()
+        text("Bridge checks underway")
+        icon("Download Crossings.html · v1").click()
+        val picker = By.clazz("android.widget.EditText").text("Crossings (v1).html")
+        check(device.wait(Until.hasObject(picker), 15000))
+        test.runOnMainSync { activity.recreate() }
+        check(device.wait(Condition<UiDevice, Boolean> { activity.isDestroyed }, 10000))
+        checkNotNull(device.findObject(picker)).text = "Recreated.html"
+        checkNotNull(device.findObject(By.text(java.util.regex.Pattern.compile("(?i)save")))).click()
+        check(device.wait(Condition<UiDevice, Boolean> {
+            device.executeShellCommand("stat -c %s /sdcard/Download/Recreated.html").trim() == "4194304"
+        }, 15000))
+    }
+
     @Test fun reportAppearance() = with(Display()) {
         try {
             for (mode in listOf("dark", "light", "large")) {
@@ -462,29 +517,58 @@ class HtmlViewerTest {
                 device.pressBack()
                 text("Saved survey")
             }
+        } finally {
+            device.executeShellCommand("settings put system font_scale 1")
+            device.executeShellCommand("wm size reset")
+            device.executeShellCommand("wm density reset")
+        }
+    }
+
+    @Test fun restoreDelayedReport() {
+        val activity = survey()
+        try {
+            device.executeShellCommand("wm size 920x1580")
+            device.waitForIdle()
             // Recreate with a historical revision open. Only that exact
             // version may be fetched again, with native scroll restored.
             text("Saved survey").click()
             icon("Version history · Current · v2").click()
             text("Version 1 · Saved").click()
-            text("Bridge checks underway")
-            test.runOnMainSync { requireNotNull(visibleBrowser(activity.window.decorView)).scrollTo(0, 240) }
+            text("Isolated chart ready")
+            val original = requireNotNull(visibleBrowser(activity.window.decorView))
+            test.runOnMainSync { original.evaluateJavascript("populateTable()", null) }
+            text("Table ready")
+            test.runOnMainSync { original.scrollTo(0, 2400) }
             device.waitForIdle()
+            test.runOnMainSync { check(original.scrollY == 2400 && original.height < 2400) }
             val monitor = test.addMonitor(MainActivity::class.java.name, null, false)
             test.runOnMainSync { activity.recreate() }
             val replacement = checkNotNull(test.waitForMonitorWithTimeout(monitor, 10000))
             enterWorkspace(replacement)
             icon("Version history · Saved · v1")
-            text("Isolated chart ready")
-            check(device.wait(Condition<UiDevice, Boolean> {
-                var restored = false
-                test.runOnMainSync { restored = visibleBrowser(replacement.window.decorView)?.scrollY == 240 }
-                restored
-            }, 5000))
+            val restored = requireNotNull(visibleBrowser(replacement.window.decorView))
+            fun rendered(condition: String): Boolean {
+                val result = LinkedBlockingQueue<String>()
+                return device.wait(Condition<UiDevice, Boolean> {
+                    test.runOnMainSync { restored.evaluateJavascript(condition) { result.offer(it) } }
+                    result.poll(2, TimeUnit.SECONDS) == "true"
+                }, 8000)
+            }
+            check(rendered("typeof populateTable === 'function'"))
+            // Some WebView versions remember an out-of-range native offset.
+            // Simulate those that clamp it when the short first layout paints.
+            test.runOnMainSync {
+                restored.scrollTo(0, 0)
+                restored.evaluateJavascript("populateTable()", null)
+            }
+            val belowFold = rendered("document.querySelector('#result').textContent === 'Table ready' && scrollY > innerHeight")
+            var y = 0
+            test.runOnMainSync { y = restored.scrollY }
+            device.pressBack()
+            text("Saved survey")
+            check(belowFold && y == 2400)
         } finally {
-            device.executeShellCommand("settings put system font_scale 1")
             device.executeShellCommand("wm size reset")
-            device.executeShellCommand("wm density reset")
         }
     }
 
