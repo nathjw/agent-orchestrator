@@ -2,13 +2,15 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { createPortal } from "react-dom";
 import { ArrowLeft, Check, Copy, FileCode, FileText, History, Info, Minimize2 } from "lucide-react";
 import { MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
-import type { Preview } from "./client";
+import type { TextPreview } from "./client";
+import type { TextWindows } from "./textWindows";
+import { TextSections } from "./TextSections";
 import { FileMarkdown } from "./Markdown";
 import { Sheet } from "./Surface";
 import { ReadingPane, useView, type Scope } from "./Workspace";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 
-type TextPreview = Extract<Preview, { kind: "text" }>;
+export type ReadingText = TextPreview & { windows?: TextWindows };
 
 export function LiteralText({ text }: { text: string }) {
 	if (!text) return <p>Empty file</p>;
@@ -18,20 +20,30 @@ export function LiteralText({ text }: { text: string }) {
 }
 
 export function PartialPreview() {
-	return <p className="partial" role="alert">Partial preview · First 96 KiB only. Review the full evidence on Desktop before deciding.</p>;
+	return <p className="partial" role="alert">Partial preview · Only the first 96 KiB are available. Reopen the file to try again.</p>;
 }
 
-export function CopyPreview({ content, close }: { content: TextPreview; close: () => void }) {
+export function CopyPreview({ content, close }: { content: ReadingText; close: () => void }) {
+	const portion = content.windows?.sections;
 	return <Sheet title="Copy preview" close={close}>
-		<label>Select to copy{content.truncated && " · Partial preview"}<textarea readOnly value={content.text} onFocus={e => e.target.select()} /></label>
+		<label>Select to copy{portion ? " · Loaded sections" : content.truncated && " · Partial preview"}<textarea readOnly value={portion?.map(s => s.text).join("") ?? content.text} onFocus={e => e.target.select()} /></label>
 	</Sheet>;
+}
+
+export function FileTextBody({ content, source, zoom }: { content: ReadingText; source: boolean; zoom?: number }) {
+	return <article className={source ? "source" : "document markdown-body"} style={zoom ? { fontSize: zoom + "%" } : undefined}>
+		{content.windows ? <TextSections key={content.textSource} windows={content.windows} source={source} ending="End of file" /> : <>
+			{source ? <LiteralText text={content.text} /> : <FileMarkdown text={content.text} />}
+			{content.size !== undefined && !content.truncated && <small className="text-end" role="status"><Check aria-hidden />End of file</small>}
+		</>}
+	</article>;
 }
 
 type Menu = "File actions" | "Saved versions" | "File details" | "Copy";
 type Choice = { label: string; size: string; selected: boolean; choose?: () => void };
 
 export function MarkdownReader({ ref, scope, name, content, close, back, details, status, versions, action, inline, pane, single, expandable, returnAnchor, children }: {
-	scope: Scope; name: string; content?: TextPreview; close: () => void; back?: ReactNode; details: ReactNode;
+	scope: Scope; name: string; content?: ReadingText; close: () => void; back?: ReactNode; details: ReactNode;
 	status?: string; versions?: Choice[]; action?: ReactNode; inline?: boolean; pane?: HTMLElement | null; single?: boolean; expandable?: boolean;
 	ref?: RefObject<HTMLDivElement | null>; returnAnchor?: string; children?: ReactNode;
 }) {
@@ -75,10 +87,9 @@ export function MarkdownReader({ ref, scope, name, content, close, back, details
 		</div>
 		<div className={"reader" + (returnAnchor ? " queue-reader" : "")}>
 			{children}
-			{content?.truncated && <PartialPreview />}
+			{content?.truncated && !content.windows && <PartialPreview />}
 			{content && <ReadingPane scope={source ? { ...scope, form: scope.form + "/source" } : scope} label="File contents" ordered>
-				{source ? <article className="source"><LiteralText text={content.text} /></article> :
-					<article className="document markdown-body"><FileMarkdown text={content.text} /></article>}
+				<FileTextBody content={content} source={source} />
 			</ReadingPane>}
 		</div>
 		{menu === "Copy" ? content && <CopyPreview content={content} close={dismiss} /> :
@@ -86,7 +97,7 @@ export function MarkdownReader({ ref, scope, name, content, close, back, details
 				<div className="panel-list">
 					{menu === "File actions" ? <>
 						{content && <>
-							<button className="ghost" onClick={() => show("Copy")}><Copy />Copy{content.truncated && " partial preview"}</button>
+							<button className="ghost" onClick={() => show("Copy")}><Copy />Copy{content.windows ? " loaded sections" : content.truncated && " partial preview"}</button>
 							<button className="ghost" onClick={() => { dismiss(); showSource(!source); }}>
 								<FileCode />{source ? "Show Markdown" : "View source"}
 							</button>

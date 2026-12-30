@@ -99,6 +99,10 @@ class ZipArchiveTest {
         val large = previews.member(listing.args(long, "川"), Work())
         assertEquals(true, large["truncated"])
         assertEquals(source.take(96 * 1024), large["text"])
+        fun next(frame: Map<String, Any>) = previews.text(mapOf("textSource" to frame["textSource"],
+            "offset" to (frame["next"] as Int).toDouble()), Work())
+        val content = generateSequence(large) { if (it["truncated"] == true) next(it) else null }
+        assertEquals(source, content.joinToString("") { it["text"] as String })
         assertEquals("", previews.member(listing.args("zero.txt"), Work())["text"])
         assertEquals("pdf", previews.member(listing.args("report.pdf", page = 2), Work("pdf"))["kind"])
         val image = previews.member(listing.args("detail.jpg", "Screens"), Work("member"))
@@ -106,6 +110,7 @@ class ZipArchiveTest {
             "right" to 900.0, "bottom" to 300.0, "sample" to 1.0)
         assertTrue("src" in previews.region(crop, Work("region")))
         previews.clear("request")
+        rejects(Status.STALE) { next(large) }
         assertTrue(outputs.all { !it.channel.isOpen })
         rejects(Status.STALE) { previews.region(crop, Work()) }
         rejects(Status.STALE) { previews.member(listing.args("guide.md", "Notes"), Work()) }

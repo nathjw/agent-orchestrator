@@ -116,12 +116,71 @@ async function markdownPane({ page, button, before, capture, back, metrics }) {
 	await metrics(false);
 }
 
+async function longDocument({ page, button, back, metrics }) {
+	await page.setViewportSize({ width: 351, height: 758 });
+	await metrics(false);
+	await page.evaluate(() => {
+		const limit = 96 * 1024;
+		const text = "# First observation\n\n" + "## Creek crossing\n\nUse the northern footbridge.\n\n".repeat(2090) +
+			"# Final observation\n\nThe last crossing is open.";
+		const textSource = crypto.randomUUID();
+		const offsets = window.textOffsets = [];
+		window.savedArchiveReply = window.archiveReply;
+		window.archiveReply = (op, args, reply) => {
+			if (op === "listSessionArtifactVersions") {
+				reply({ status: 200, body: { path: args.path, versions: [{ version: 3, size: text.length, fileFingerprint: "3".repeat(64) }] } });
+				return true;
+			}
+			if (op !== "previewText" && op !== "previewVersion") return false;
+			const offset = args.offset ?? 0;
+			offsets.push(offset);
+			if (offset && offsets.length === 2) {
+				reply({ status: 503, body: {} });
+				return true;
+			}
+			if (offset && args.textSource !== textSource) throw new Error("Wrong text source");
+			const next = Math.min(text.length, offset + limit);
+			reply({ status: 200, body: { kind: "text", textSource, size: text.length, offset, next,
+				text: text.slice(offset, next), truncated: next < text.length } });
+			return true;
+		};
+	});
+	await button("Read the field report").tap();
+	const pane = page.getByRole("region", { name: "File contents" });
+	await pane.getByText("First observation").waitFor();
+	assert.deepEqual(await page.evaluate(() => window.textOffsets), [0]);
+	assert.equal(await pane.getByText("End of file").count(), 0);
+	await page.waitForFunction(() => {
+		const el = document.querySelector(".reader .reading");
+		el.scrollTop = el.scrollHeight;
+		return el.innerText.includes("Retry section");
+	}, undefined, { timeout: 12000 });
+	assert.equal(await pane.getByText("End of file").count(), 0);
+	await button("Retry section").tap();
+	await page.waitForFunction(() => {
+		const el = document.querySelector(".reader .reading");
+		el.scrollTop = el.scrollHeight;
+		return el.innerText.includes("End of file");
+	}, undefined, { timeout: 12000 });
+	assert.equal(await pane.getByText("Final observation").count(), 1);
+	assert.ok(await pane.evaluate(el => el.textContent.length < 65536));
+	await button("Expand document").tap();
+	await page.setViewportSize({ width: 692, height: 716 });
+	await metrics(false);
+	await back();
+	await pane.getByText("Final observation").waitFor();
+	assert.deepEqual(await page.evaluate(() => window.textOffsets), [0, 98304, 98304]);
+	await back();
+	await page.evaluate(() => window.archiveReply = window.savedArchiveReply);
+}
+
 // Real production screens, synthetic paired replies. Never issue a host write.
 export async function checkFiles({ page, button, before, capture, back, cover, unfold, metrics }) {
 	await button(/River Atlas/).press("Enter");
 	await button(/Survey creek/).click();
 	if (!before) await checkArchive({ page, button, back, metrics, capture });
 	await markdownPane({ page, button, before, capture, back, metrics });
+	if (!before) await longDocument({ page, button, back, metrics });
 	await button(/^Choose view/).click();
 	await button("Results").click();
 	await page.getByText(/Field report.md/).waitFor();

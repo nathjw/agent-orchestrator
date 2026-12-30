@@ -20,7 +20,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 
 internal const val PREVIEW_LIMIT = 16 * 1024 * 1024
-private const val TEXT_LIMIT = 96 * 1024
+internal const val TEXT_LIMIT = 96 * 1024
 
 // Loop extensions are optional. Only a trailer after exactly one image
 // establishes a still GIF. Skip tables and sub-blocks without decoding them.
@@ -95,11 +95,15 @@ internal data class QueueFile(val id: String, val mime: String) {
     }
 }
 
-internal fun textPreview(bytes: ByteArray, truncated: Boolean): Map<String, Any> {
+internal fun textPreview(bytes: ByteArray, truncated: Boolean, offset: Int = 0): Map<String, Any> {
+    val input = ByteBuffer.wrap(bytes)
     val chars = CharBuffer.allocate(bytes.size)
-    val result = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes), chars, !truncated)
+    val result = Charsets.UTF_8.newDecoder().decode(input, chars, !truncated)
     if (result.isError || bytes.contains(0)) fail(Status.DENIED)
-    return mapOf("kind" to "text", "text" to chars.flip().toString(), "truncated" to truncated)
+    // The decoder leaves a partial scalar unread. Keep CRLF together too.
+    val hold = if (truncated && input.position() == bytes.size && bytes.lastOrNull() == 13.toByte()) 1 else 0
+    return mapOf("kind" to "text", "text" to String(chars.array(), 0, chars.position() - hold),
+        "truncated" to truncated, "offset" to offset, "next" to offset + input.position() - hold)
 }
 
 internal class Previews(private val files: Documents,
@@ -109,6 +113,9 @@ internal class Previews(private val files: Documents,
     private class Source(val owner: String, val file: RandomAccessFile, val size: RasterResult, val archive: ZipArchive?, val pdf: Boolean)
     private class Output(val owner: String, val source: Source?, val file: RandomAccessFile,
         val archive: ZipArchive?, var taken: Boolean = false)
+    private class Text(val owner: String, val file: RandomAccessFile, val archive: ZipArchive?, val size: Int,
+        val offsets: MutableSet<Int>)
+    private val texts = mutableMapOf<String, Text>()
     private val archives = mutableMapOf<String, ZipArchive>()
     private val sources = mutableMapOf<String, Source>()
     private val outputs = mutableMapOf<String, Output>()
@@ -122,6 +129,11 @@ internal class Previews(private val files: Documents,
         }
         outputs.values.removeAll {
             val remove = id == null || it.owner == id || it.source?.owner == id || it.archive?.owner == id
+            if (remove) it.file.close()
+            remove
+        }
+        texts.values.removeAll {
+            val remove = id == null || it.owner == id || it.archive?.owner == id
             if (remove) it.file.close()
             remove
         }
@@ -154,19 +166,11 @@ internal class Previews(private val files: Documents,
         progress: ((Long) -> Unit)? = null): Map<String, Any> {
         if (spec.size !in 0..FILE_LIMIT || spec.thumbnail && spec.size > PREVIEW_LIMIT) fail(Status.LIMIT)
         val expected = spec.queue?.fingerprint(headers, spec.name, spec.size) ?: requireNotNull(spec.fingerprint)
-        if (spec.size > PREVIEW_LIMIT) {
-            work.check()
-            // WebP has the longest signature. Leave the prefix in the source
-            // so accepted downloads still verify every byte from offset zero.
-            if (!source.request(12)) fail(Status.STALE)
-            val prefix = source.peek().readByteArray(12)
-            if (mediaType(prefix) == null && !zipSignature(prefix)) fail(Status.LIMIT)
-        }
         val file = snapshot(files.dir) { verifyDownload(it, source, work, spec.size.toLong(), expected, progress) }
         var retained = false
         try {
             val body = preview(file, spec.name, spec.page, work, spec.queue?.mime, downloaded = true, thumbnail = spec.thumbnail)
-            retained = "document" in body || "detail" in body || "archive" in body
+            retained = "textSource" in body || "document" in body || "detail" in body || "archive" in body
             return body
         } finally {
             if (!retained) file.close()
@@ -205,7 +209,7 @@ internal class Previews(private val files: Documents,
         var retained = false
         try {
             val body = preview(file, name, page.toInt() - 1, work, downloaded = true, archive = archive)
-            retained = "document" in body || "detail" in body
+            retained = "textSource" in body || "document" in body || "detail" in body
             synchronized(this) {
                 work.check()
                 if (archives[archive.id] !== archive) fail(Status.STALE)
@@ -247,12 +251,57 @@ internal class Previews(private val files: Documents,
         val mime = mediaType(bytes)
         if (archive != null) checkMemberType(name, mime, bytes)
         if (mime == null) {
-            if (length > PREVIEW_LIMIT) fail(Status.LIMIT)
             if (page != 0 || name.substringAfterLast('.').lowercase() in
-                setOf("png", "jpg", "jpeg", "gif", "webp", "pdf")) fail(Status.DENIED)
-            return textPreview(bytes, length > bytes.size)
+                setOf("png", "jpg", "jpeg", "gif", "webp", "pdf", "html", "htm", "mhtml", "xhtml") ||
+                declared?.substringBefore(';')?.trim()?.lowercase() in setOf("text/html", "application/xhtml+xml") ||
+                startsHtmlDocument(bytes.toString(Charsets.UTF_8))) fail(Status.DENIED)
+            val body = textPreview(bytes, length > bytes.size) + ("size" to length.toInt())
+            if (length <= bytes.size) return body
+            val token = UUID.randomUUID().toString()
+            val input = if (downloaded) file else copy(file, work)
+            try {
+                synchronized(this) {
+                    work.check()
+                    if (archive != null && archives[archive.id] !== archive) fail(Status.STALE)
+                    if (texts.size >= 4) fail(Status.LIMIT)
+                    texts[token] = Text(work.id, input, archive, length.toInt(), mutableSetOf(body["next"] as Int))
+                }
+                return body + ("textSource" to token)
+            } catch (e: Throwable) {
+                if (!downloaded) input.close()
+                throw e
+            }
         }
         return renderPng(file, work, page, mime, needsStillWarning(mime, bytes), downloaded, archive = archive, thumbnail = thumbnail)
+    }
+
+    // Allow retries and reading backwards, but never seek to an offset
+    // that was not returned for this exact snapshot. No shared file cursor.
+    fun text(args: Map<*, *>, work: Work): Map<String, Any> {
+        if (args.keys != setOf("textSource", "offset")) fail(Status.DENIED)
+        val token = args["textSource"] as? String ?: fail(Status.DENIED)
+        val at = args["offset"] as? Double ?: fail(Status.DENIED)
+        if (at % 1 != 0.0 || at !in 1.0..FILE_LIMIT.toDouble()) fail(Status.DENIED)
+        val offset = at.toInt()
+        val source = synchronized(this) {
+            val source = texts[token] ?: fail(Status.STALE)
+            if (offset !in source.offsets || offset >= source.size) fail(Status.DENIED)
+            source
+        }
+        val buffer = ByteBuffer.allocate(minOf(TEXT_LIMIT, source.size - offset))
+        try {
+            while (buffer.hasRemaining()) {
+                work.check()
+                if (source.file.channel.read(buffer, offset.toLong() + buffer.position()) <= 0) fail(Status.STALE)
+            }
+        } catch (e: Failure) { throw e } catch (_: java.io.IOException) { fail(Status.STALE) }
+        val body = textPreview(buffer.array(), offset + buffer.capacity() < source.size, offset)
+        synchronized(this) {
+            work.check()
+            if (texts[token] !== source) fail(Status.STALE)
+            source.offsets.add(body["next"] as Int)
+        }
+        return body + mapOf("size" to source.size, "textSource" to token)
     }
 
     fun region(args: Map<*, *>, work: Work): Map<String, Any> {

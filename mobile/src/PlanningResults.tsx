@@ -137,7 +137,7 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 			const proposal = ref.kind === "proposal";
 			const start = !i || proposal !== (refs[i - 1].kind === "proposal");
 			const pin = JSON.stringify([scope.version, i, ref.kind, ref.projectId, ref.sessionId, ref.reference,
-				ref.conversationId, ref.turnId, ref.version, ref.fingerprint, check?.responseRevision,
+				ref.conversationId, ref.turnId, ref.version, ref.fingerprint, check?.responseRevision, check?.sections?.ref.token,
 				owner && instance(owner), item?.id, item?.createdAt]);
 			const source = owner && owner.id !== lead.id && (owner.displayName ? title(owner) : agent(owner));
 			const caption = ref.caption?.trim();
@@ -174,7 +174,7 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 						Returned response{source && " · " + source}
 					</ActionRow>
 					{note && <small>{note}</small>}
-					{response && response !== result.summary && <EvidenceText {...{ lead, client, pin }} kind="response" text={response}
+					{(check.sections || response && response !== result.summary) && <EvidenceText {...{ lead, client, pin }} sections={check.sections} kind="response" text={response ?? ""}
 						description={source || "Returned response"} />}
 				</div>;
 			} else {

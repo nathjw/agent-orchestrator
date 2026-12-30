@@ -5,7 +5,8 @@ import { createPortal } from "react-dom";
 import { HtmlPreview } from "./HtmlPreview";
 import { Companion } from "./Shell";
 import { createContext, useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNode } from "react";
-import { CopyPreview, LiteralText, MarkdownReader, PartialPreview } from "./MarkdownReader";
+import { fileSource, TextWindows } from "./textWindows";
+import { CopyPreview, FileTextBody, MarkdownReader, PartialPreview, type ReadingText } from "./MarkdownReader";
 import { ImageViewer } from "./ImageViewer";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { CheckIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
@@ -184,10 +185,10 @@ function errorLabel(error: unknown, saved = false) {
 
 // Android issues a single-use, no-store URL per raster. Keep the actual
 // image with this response while its presentation moves between panes.
-type LoadedPreview = Extract<MemberPreview, { kind: "text" }> |
+type LoadedPreview = ReadingText |
 	(Exclude<MemberPreview, { kind: "text" }> & { image: HTMLImageElement });
 
-type SnapshotOptions = { saved?: boolean; archive?: boolean; memberPage?: number; onConflict?: () => void };
+type SnapshotOptions = { bytes?: number; saved?: boolean; archive?: boolean; memberPage?: number; onConflict?: () => void };
 
 function previewError(error: unknown, { saved, archive, memberPage }: SnapshotOptions) {
 	const host = error instanceof HostError ? error : undefined;
@@ -235,7 +236,11 @@ function useSnapshot(api: PairedClient | undefined, key: string,
 			if (signal.aborted || api.signal.aborted) return;
 			if (token && body.kind !== "pdf") throw new Error("Invalid PDF page");
 			if (body.kind === "pdf" && body.document && !token) pdf.current = { token: body.document, owner: controller };
-			if (body.kind === "text" || body.kind === "archive") set({ generation, key, page, value: body });
+			if (body.kind === "text" && (body.size !== undefined || body.textSource !== undefined)) {
+				const source = fileSource(api, body, options.bytes ?? body.size!);
+				const windows = body.truncated || body.text.length > 16384 ? new TextWindows(source) : undefined;
+				set({ generation, key, page, value: { ...body, windows } });
+			} else if (body.kind === "text" || body.kind === "archive") set({ generation, key, page, value: body });
 			else if (rasterUrl(body.src)) set({ generation, key, page, value: { ...body, image: new Image() } });
 			else throw new Error("Invalid preview");
 		}).catch(error => {
@@ -284,14 +289,14 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 			local ? client.read("previewLocal", { scope: target.scope, file: target.file, page: outerPage }, signal) :
 			client.read("previewVersion", { path: name, sessionId: target.sessionId, version: version!.version,
 				fingerprint: version!.fileFingerprint, size: version!.size, page: outerPage }, signal);
-	}, { onConflict, saved, archive: /\.zip$/i.test(name) }, outerPage);
+	}, { onConflict, saved, bytes: saved ? target.download.bytes : local ? target.bytes : version?.size, archive: /\.zip$/i.test(name) }, outerPage);
 	const source = outer.loaded?.value;
 	const archive = useArchive(api && source?.kind === "archive" ? source : undefined, scope, name);
 	const member = archive?.member;
 	const [innerPage, innerTurn] = useView(archive?.scope ?? scope, "page", 1);
 	const inner = useSnapshot(member ? api : undefined, JSON.stringify([archive?.source.archive, member?.id]),
 		(client, signal) => client.read("previewMember", { archive: archive!.source.archive, entry: member!.id, page: innerPage }, signal),
-		{ memberPage: innerPage }, innerPage);
+		{ memberPage: innerPage, bytes: member?.bytes }, innerPage);
 	const { loaded, expired, retry } = member ? inner : outer;
 	const page = member ? innerPage : outerPage;
 	const turn = member ? innerTurn : outerTurn;
@@ -346,12 +351,10 @@ function PreviewContents({ scope, content, tools, name, page = 1, turn, offline,
 			<button className="ghost" onClick={() => copying(true)}>Copy</button>
 		</div>}
 		{copy && content.kind === "text" && <CopyPreview content={content} close={() => copying(false)} />}
-		{content.kind === "text" && content.truncated && <PartialPreview />}
+		{content.kind === "text" && content.truncated && !content.windows && <PartialPreview />}
 		{content.kind !== "text" && content.frameOnly && <small>Still preview · Animation is not shown.</small>}
 		{content.kind === "text" ? <ReadingPane scope={scope} label="File contents" ordered>
-			<article style={{ fontSize: zoom + "%" }} className="source">
-				<LiteralText text={content.text} />
-			</article>
+			<FileTextBody content={content} source zoom={zoom} />
 		</ReadingPane> : <div className="media-preview" role="region" aria-label="File contents" tabIndex={-1}>
 			<button aria-label={"View " + name + " full screen"} onClick={open} ref={node => {
 				if (node && !full && content.image.parentNode !== node) node.replaceChildren(content.image);
@@ -541,7 +544,7 @@ function QueueReader({ client, target, queue, select }: {
 	const d = target.download;
 	const offline = !client || client.scope.handle !== target.handle || client.signal.aborted;
 	const stale = target.invalid || !matches(target, queue);
-	const large = d.bytes > 50 * 1048576 || d.bytes > 16 * 1048576 && /^text\//i.test(d.mimeType);
+	const large = d.bytes > 50 * 1048576;
 	const ready = !offline && !stale && !large && target.generation === client.scope.generation;
 	const preview = usePreview({ api: mounted && ready ? client : undefined, target, tools, actions: () => showTools(true), onConflict: () => {
 		// An integrity conflict may leave the descriptor unchanged. Keep
@@ -552,7 +555,7 @@ function QueueReader({ client, target, queue, select }: {
 	if (!mounted) return null;
 	const warning = offline ? <p role="status">Offline. Reconnect to the original host to check this file.</p> :
 		stale ? <p role="alert">{changed}</p> :
-		large ? <p role="alert">Too large for this reader (16 MiB for text, 50 MiB for media). Inspect the saved file on Desktop.</p> :
+		large ? <p role="alert">Too large for this reader (50 MiB limit). Inspect the saved file on Desktop.</p> :
 		!ready ? <><p role="status">Connection changed. Check this saved revision again.</p>
 			<button onClick={() => select({ ...target, generation: client.scope.generation })}>Recheck preview</button></> :
 		null;

@@ -263,9 +263,10 @@ class OperationTest {
         assertEquals("3", read.url.queryParameter("revision"))
         assertEquals(id, read.url.queryParameter("attachmentId"))
         assertEquals(70042, read.preview!!.size)
+        assertEquals(16777217, operation(op, args.replace("70042", "16777217")).preview!!.size)
         for (bad in listOf(args.replace("lab", ".."), args.replace("wq-1", "a/b"), args.replace(created, "yesterday"),
             args.replace(":3,", ":0,"), args.replace(id, "../$id"), args.replace("Field", "/Field"),
-            args.replace("70042", "0"), args.replace("70042", "16777217"), args.replace(":1}", ":2001}"),
+            args.replace("70042", "0"), args.replace("70042", "52428801"), args.replace(":1}", ":2001}"),
             args.replace("}", ""","url":"https://example.invalid"}"""))) {
             assertThrows(Exception::class.java) { operation(op, bad) }
         }

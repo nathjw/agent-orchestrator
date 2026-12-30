@@ -68,7 +68,7 @@ private val htmlStart = Regex("""(?i)<(?:!doctype\s+html|html|head|body|script|i
 
 // Inspect the first token after a possible BOM, XML declaration or comments.
 // The literal and Markdown readers can safely show embedded code examples.
-private fun startsHtmlDocument(text: String): Boolean {
+internal fun startsHtmlDocument(text: String): Boolean {
     var at = 0
     while (at < text.length) {
         while (at < text.length && (text[at].isWhitespace() || text[at] == '\uFEFF')) at++
@@ -104,7 +104,7 @@ private data class Record(
         directory -> "folder"
         encrypted -> "encrypted"
         method != 0 && method != 8 || flags and 0x080e.inv() != 0 -> "unsupported"
-        size > FILE_LIMIT || size > packed * MAX_RATIO || size > PREVIEW_LIMIT && kind(name) in setOf("text", "markdown") -> "limit"
+        size > FILE_LIMIT || size > packed * MAX_RATIO -> "limit"
         else -> kind(name)
     }
 

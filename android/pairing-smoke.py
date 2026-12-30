@@ -702,24 +702,41 @@ def check_media():
     report = b"<p>Survey</p>"
     report_versions = {1: report}
     report_hashes = {1: hashlib.sha256(report).hexdigest()}
-    artifacts.update(media())
+    reader = bool(os.getenv("AO_TEXT_READER"))
+    if reader:
+        first = "# Cover display\n\nWe tested the compact layout with a full work queue and the keyboard open.\n\n" \
+            "## What changed\n\n- The list opens on active work.\n- The composer can grow while typing.\n" \
+            "- Reviewer details sit below the brief.\n\n## Next checks\n\nCompare both displays.\n\n"
+        notes = "### Notes\n\nLong prompts now wrap across lines so the message stays readable.\n\n"
+        final = "# Unfolded display\n\nWith the phone open, we checked that the selected task and reading position survived each fold.\n\n" \
+            "## What changed\n\n- The same conversation is still open.\n- Attachments keep their original order.\n" \
+            "- Drafts stay with the selected task.\n\n## Final checks\n\nThe last screenshots show the keyboard open on the cover display. " \
+            "No controls cover the latest reply.\n\n### Summary\n\nBoth layouts keep the composer within reach. Ready for review."
+        artifacts["field-notes.md"] = (first + notes * 1310 + final).encode()
+    else:
+        artifacts.update(media())
     online.set()
     adb("shell", "am", "force-stop", package)
     adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
     result = subprocess.check_output([
-        "adb", "shell", "am", "instrument", "-w", "-e", "class", "io.aoagents.android.HtmlViewerTest#largeMedia",
+        "adb", "shell", "am", "instrument", "-w", "-e", "class", "io.aoagents.android.HtmlViewerTest#" + ("largeText" if reader else "largeMedia"),
         "-e", "baseline", str(baseline).lower(), package + ".test/androidx.test.runner.AndroidJUnitRunner",
     ], text=True, timeout=220)
     if os.getenv("AO_CAPTURE"):
         output = Path(os.environ["AO_CAPTURE"])
         for name in adb("shell", "run-as", package, "ls", "cache").split():
-            if re.fullmatch(r"((dark|light)-(png|pdf|zip)-(cover|wide)|(detail|folder)-wide)\.png|viewer-memory\.txt", name):
+            if re.fullmatch(r"((dark|light)-(png|pdf|zip|text)-(cover|wide)|(detail|folder)-wide)\.png|viewer-memory\.txt", name):
                 (output / name).write_bytes(subprocess.check_output(
                     ["adb", "exec-out", "run-as", package, "cat", "cache/" + name], timeout=10))
         (output / "reads.json").write_text(json.dumps(artifact_reads))
     if "OK (1 test)" not in result or "FAILURES" in result:
         print(re.findall(r"HtmlViewerTest[.]kt:[0-9]+", result))
         raise RuntimeError("Media test failed")
+    if reader:
+        if artifact_reads != ["field-notes.md"] * 2:
+            raise RuntimeError("Unexpected text transfers")
+        print("Text reading, fold and Back passed", artifact_reads)
+        return
     expected = [] if baseline else list(artifacts)[:3]
     if artifact_reads != expected + ["below.pdf"] + expected:
         raise RuntimeError("Unexpected artifact reads: " + str(artifact_reads))

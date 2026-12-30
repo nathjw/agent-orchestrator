@@ -97,7 +97,8 @@ export function resultsHost(direct) {
 						src: "https://appassets.androidplatform.net/preview/" + "2".repeat(36) };
 					break;
 				}
-				body = { kind: "text", text: "Region,Size,Offline\nCedar Ridge,42 MB,Yes\nLake Trail,36 MB,Yes", truncated: false }; break;
+				body = { kind: "text", text: "Region,Size,Offline\nCedar Ridge,42 MB,Yes\nLake Trail,36 MB,Yes".padEnd(args.size),
+					size: args.size, offset: 0, next: args.size, truncated: false }; break;
 			case "getTaskAutoMerge": body = policy; break;
 			case "setSessionAutoReview":
 				lab.writes.push({ op, args });
