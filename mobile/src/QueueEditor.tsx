@@ -171,7 +171,7 @@ function Editor({ host, address, latest, lane, stale, itemFailed, reviewOnOpen, 
 	const config = useLive(client, project, "queue-options/" + settings.worker,
 		async (api, signal) => ({ options: await workOptions(api, project, settings.worker, signal), mutation }), { epoch });
 	const options = config.value?.options;
-	const reviewerModels = useReviewerModels();
+	const reviewerModels = useReviewerModels(options);
 	const retired = creating && attempt?.retired;
 	const receipt = useLive(creating && attempt && !retired && !busy ? client : undefined, project, attempt?.id ?? "",
 		(api, signal) => readItem(api, project, "wq-" + attempt!.id, signal), { epoch });

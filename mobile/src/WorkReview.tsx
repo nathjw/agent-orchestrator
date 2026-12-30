@@ -9,7 +9,7 @@ import type { QueueReview } from "./queueItemForm";
 import { rolePolicy } from "./queuePolicy";
 import type { LaunchReview } from "./taskLaunch";
 import { launchAutomation, outputs, purpose, requirements, selection, taskMemories, workflowName, type Brief } from "./workSettings";
-import { AgentFacts, agentName, capitalise, Cost, Disclosure, ExecutionFacts, Fact, join, proposer, ReviewerFacts, roleLabel } from "./WorkFacts";
+import { AgentFacts, agentName, capitalise, Cost, Disclosure, ExecutionFacts, Fact, join, proposer, ReviewerFacts, reviewersActive, roleLabel } from "./WorkFacts";
 
 // A fast preview can put the confirmation under a second tap on Review.
 export function useReviewOpening() {
@@ -113,7 +113,7 @@ export function WorkSummary(props: ReviewProps) {
 	const possible = actions.filter(a => (a !== "ao.merge" || autoMerge) &&
 		(a !== "ao.submitReview" || preview?.panel?.active) && (a !== "ao.requestNativeReview" || autoReview || defaults.workersRequestReview));
 	const sameLogin = account?.email && options.accounts.some(a => a.id !== account.id && a.email === account.email);
-	const active = !planning && (autoReview || !!defaults.workersRequestReview);
+	const active = reviewersActive(planning, autoReview, defaults.workersRequestReview);
 	// In an outgoing queue request, omitting agentConfig means the editor left
 	// the overrides at Default. Normalize only the display copy.
 	const reviewers = saved ? [saved.reviewer, ...saved.additionalReviewers ?? []].map(

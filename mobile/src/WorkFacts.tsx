@@ -83,6 +83,10 @@ export function AgentFacts({ agents }: { agents?: Schema["AgentPreset"][] }) {
 	</Fact>);
 }
 
+export function reviewersActive(planning: boolean, autoReview: boolean, workersRequestReview?: boolean) {
+	return !planning && (autoReview || !!workersRequestReview);
+}
+
 export function ReviewerFacts({ reviewers, inactive, panel, agents }: {
 	reviewers: Schema["DomainReviewerConfig"][]; inactive?: boolean; panel?: Schema["WorkflowPanelPreview"];
 	agents?: Schema["AgentReadinessSnapshot"][];

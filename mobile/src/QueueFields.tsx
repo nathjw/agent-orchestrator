@@ -6,6 +6,7 @@ import { PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import type { PairedClient } from "./client";
 import type { SettingSection } from "./BriefEditor";
 import { types, useLive } from "./discovery";
+import { modelLabels } from "./modelLabels";
 import { leadMemories, type Item, type Queue } from "./queue";
 import { cycleTargets, dependencyLabel, reviewerSources, rolePreferences, updateFields, workFields, type QueueForm } from "./queueItemForm";
 import { QueueApproval } from "./QueueApproval";
@@ -14,7 +15,7 @@ import { SettingSwitch } from "./SettingSwitch";
 import { Sheet } from "./Surface";
 import { AgentFields, Choice, TaskFields, TextField } from "./WorkFields";
 import { useView, type Scope } from "./Workspace";
-import { join, roleDetails } from "./WorkFacts";
+import { join, reviewersActive, roleDetails } from "./WorkFacts";
 import { known, outputs, requirements, selection, type WorkOptions, type WorkSettings } from "./workSettings";
 
 interface Fields {
@@ -22,11 +23,21 @@ interface Fields {
 	change: (patch: Partial<QueueForm>) => void;
 }
 
-// Keep labels learned from open pickers local to this editor, outside the saved form.
-export function useReviewerModels() {
-	const [byHarness, remember] = useReducer((previous, next: {
+// Both the lead settings and the reviewer pickers refresh catalogues. Keep the
+// latest successful result for each harness in this editor, outside the form.
+export function useReviewerModels(options?: WorkOptions) {
+	const [byHarness, remember] = useReducer((previous, { agentId, models }: {
 		agentId: string; models: WorkOptions["models"];
-	}) => new Map(previous).set(next.agentId, next.models), new Map<string, WorkOptions["models"]>());
+	}) => {
+		const labels = modelLabels(models.map(m => ({ value: m.id, name: m.label, group: m.provider })));
+		return new Map(previous).set(agentId, models.map((m, i) => ({ ...m, label: labels[i].name })));
+	}, new Map<string, WorkOptions["models"]>());
+	useEffect(() => {
+		if (!options || options.agentError) return;
+		const agentId = options.defaults.worker;
+		if (options.agents.some(a => a.id === agentId && a.installation.state !== "not_installed"))
+			remember({ agentId, models: options.models });
+	}, [options]);
 	return { byHarness, remember };
 }
 
@@ -169,12 +180,15 @@ function ReviewerSummary({ form, options, models }: {
 }) {
 	const q = form.settings;
 	const planning = q.taskType === "planning";
-	const active = !planning && q.autoReview;
+	const autoReview = !planning && q.autoReview;
+	const active = reviewersActive(planning, q.autoReview, options?.defaults.workersRequestReview);
 	const reviewers = [q.reviewer, ...q.additionalReviewers ?? []];
+	const configured = reviewers.some(r => r.harness);
 	const sources = reviewerSources(form);
 	return <>
-		Auto Review {active ? "on" : "off"} · Auto Merge {!planning && q.autoMerge ? "on" : "off"}
-		{(active || reviewers.some(r => r.harness)) && <span className="reviewer-summary">
+		Auto Review {autoReview ? "on" : "off"} · Auto Merge {!planning && q.autoMerge ? "on" : "off"}
+		{configured && active && !autoReview && " · Lead instructed to request PR reviews"}
+		{(autoReview || configured) && <span className="reviewer-summary">
 			{reviewers.map((reviewer, i) => {
 				const { harness } = reviewer;
 				const catalogue = models?.get(harness) ?? (options?.defaults.worker === harness ? options.models : undefined);

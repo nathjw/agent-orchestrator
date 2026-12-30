@@ -40,6 +40,10 @@ function paired(label = "Home", editor = false, saved = "") {
 	const data = { ...scope, projects: [project], synced: 100 };
 	const inbox = { manual: false };
 	const modes = ["default", "accept-edits", "auto"];
+	const launch = { workersRequestReview: false, models: [
+		{ id: "ridge", label: "Ridge", efforts: ["low", "xhigh"] },
+		{ id: "retired", label: "Summit", unavailableReason: "Removed" },
+	] };
 	const calls: { id: string; op: string; args: Record<string, string>; reply: (body: object, status?: number, failure?: string) => void }[] = [];
 	const acks = new Map<string, number>();
 	const port = { onmessage: null, postMessage(raw: string) {
@@ -57,14 +61,12 @@ function paired(label = "Home", editor = false, saved = "") {
 		if (editor) {
 			const definition={ref:"ao.implementation@1",taskType:"implementation",revision:0,published:true};
  const options: Record<string, object> = {
-				getTaskLaunch: { defaults: { key: "launch", autoReview: false, projectId: "same", worker: request.args.worker || "codex", config: {}, reviewers: [] },
+				getTaskLaunch: { defaults: { key: "launch", autoReview: false, workersRequestReview: launch.workersRequestReview,
+					projectId: "same", worker: request.args.worker || "codex", config: {}, reviewers: [] },
 					chatHarnesses: ["codex", "claude-code"], outputs: [] },
 				getAgentReadiness: { agents: ["codex", "claude-code"].map(id => ({ id, installation: { state: "installed" }, authentication: { state: "configured" } })) },
 				listChatPermissionModes: { agents: [{ agent: request.args.agents, modes }] },
-				getAgentModels: { agentId: request.args.agent, models: [
-					{ id: "ridge", label: "Ridge", efforts: ["low", "xhigh"] },
-					{ id: "retired", label: "Summit", unavailableReason: "Removed" },
-				] }, listAgentAccounts: { accounts: [] },
+				getAgentModels: { agentId: request.args.agent, models: launch.models }, listAgentAccounts: { accounts: [] },
 				getTaskTypes: { types: [{ type: "implementation" }, { type: "planning" }] },
 				previewWorkflow:{definition,readerKey:"checked",digest:"pin"},
  getWorkflowCatalogue: { definitions: [definition], launchInputs: true, launchChecks: true },
@@ -118,7 +120,7 @@ function paired(label = "Home", editor = false, saved = "") {
 			<ProjectHome host={host} data={{ ...data, projects }} warning="" client={online ? client : undefined}
 				manage={vi.fn()} reconnect={vi.fn()} />
 		</Workspace>;
-	return { view, client, host, port, respond, transfer, calls, inbox, modes, saved: () => saved };
+	return { view, client, host, port, respond, transfer, calls, inbox, modes, launch, saved: () => saved };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -1030,8 +1032,9 @@ function queueRow(title: RegExp, revision: number) {
 	return row;
 }
 
-async function editQueue(item = draft) {
+async function editQueue(item = draft, { workersRequestReview = false } = {}) {
 	const api = paired("Home", true);
+	api.launch.workersRequestReview = workersRequestReview;
 	api.client.reconciled(0);
 	const app = render(api.view());
 	fireEvent.click(button(/Atlas/));
@@ -1239,6 +1242,52 @@ it("keeps model labels scoped to the reviewer harness after closing its picker",
 	await within(screen.getByLabelText("Primary reviewer model")).findByRole("option", { name: "Ridge" });
 	back();
 	expect(overview).toHaveAccessibleName(/Claude Code · Ridge.*Default effort · Read-only · Fixed by Claude Code/);
+});
+
+it.each(["implementation", "planning"])("shows the %s roster when the lead requests reviews with Auto Review off", async taskType => {
+	const item = { ...draft, settings: { ...draft.settings, taskType, additionalReviewers: [{ harness: "claude-code" }] } };
+	await editQueue(item, { workersRequestReview: true });
+	const overview = button(/^Reviewers/);
+	expect(overview).toHaveAccessibleName(/Auto Review off · Auto Merge off.*Primary.*Codex.*Supporting 1.*Claude Code/);
+	if (taskType === "planning") {
+		expect(overview).toHaveAccessibleName(/Primary.*Inactive.*Supporting 1.*Inactive/);
+		expect(overview).not.toHaveTextContent("Lead instructed");
+	} else {
+		expect(overview).toHaveTextContent("Lead instructed to request PR reviews");
+		expect(overview).not.toHaveTextContent("Inactive");
+	}
+});
+
+it("distinguishes duplicate reviewer model labels after the picker loads", async () => {
+	const reviewer = (model: string) => ({ harness: "opencode-v2", agentConfig: { model } });
+	const item = { ...draft, settings: { ...draft.settings, autoReview: true,
+		reviewer: reviewer("provider-a/flash"), additionalReviewers: [reviewer("provider-b/flash")] } };
+	const { launch } = await editQueue(item);
+	launch.models = ["provider-a/flash", "provider-b/flash"].map(id => ({ id, label: "Flash", efforts: [] }));
+	const overview = button(/^Reviewers/);
+	expect(overview).toHaveAccessibleName(/Primary.*provider-a\/flash.*Supporting 1.*provider-b\/flash/);
+	fireEvent.click(overview);
+	await within(screen.getByLabelText("Supporting reviewer 1 model")).findAllByRole("option", { name: /^Flash/ });
+	back();
+	expect(overview).toHaveAccessibleName(/Primary.*OpenCode · Flash \(provider-a\).*Supporting 1.*OpenCode · Flash \(provider-b\)/);
+});
+
+it("uses the latest reviewer catalogue after a settings refresh with the picker closed", async () => {
+	const item = { ...draft, settings: { ...draft.settings, autoReview: true,
+		reviewer: { harness: "codex", agentConfig: { model: "retired" } } } };
+	const { launch, respond } = await editQueue(item);
+	const overview = button(/^Reviewers/);
+	expect(overview).toHaveAccessibleName(/Summit.*Model unavailable/);
+	launch.models = [{ id: "retired", label: "Old peak", unavailableReason: "Removed" }];
+	fireEvent.click(overview);
+	await within(screen.getByLabelText("Primary reviewer model")).findByRole("option", { name: "Old peak" });
+	back();
+	expect(overview).toHaveAccessibleName(/Old peak.*Model unavailable/);
+	launch.models = [{ id: "retired", label: "New peak", efforts: [] }];
+	pull("settings");
+	await respond("getProjectWorkQueue", { ...queue, items: [item] });
+	expect(overview).toHaveAccessibleName(/Codex · New peak/);
+	expect(overview).not.toHaveTextContent("Model unavailable");
 });
 
 it("previews unsaved reviewer settings on create and restores them from the phone draft", async () => {
