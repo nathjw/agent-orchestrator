@@ -627,7 +627,6 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		let previousWorkHeight = 0;
 		const request = typeof messageId === "object" ? messageId : undefined;
 		let target = typeof messageId === "string" ? messageId : request?.id;
-		let requestContext: Anchor | undefined;
 		if (!store.get(id)) pane.scrollTop = 0;
 		const atBottom = () => pane.scrollHeight - pane.clientHeight - pane.scrollTop < 2;
 		function restore() {
@@ -637,6 +636,8 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			viewportHeight = window.innerHeight;
 			previousReplyHeight = replyHeight();
 			previousWorkHeight = workHeight();
+			const original = store.get(id) as (Anchor & { requestContext?: Anchor }) | undefined;
+			let saved = original;
 			const pinned = findAnchor(target);
 			if (pinned) {
 				// A collapsed group borrows its first step's anchor. Wait for
@@ -647,11 +648,10 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 				// Keep a little preceding context when there is room. Retain
 				// the exact request and its cursor for folds and Back.
 				const room = height - pinned.offsetHeight - 53;
-				store.set(id, { item: target, sequence: request?.sequence,
-					offset: request ? Math.max(0, Math.min(96, room)) : offset, top: 0 });
+				saved = { item: target, sequence: request?.sequence,
+					offset: request ? Math.max(0, Math.min(96, room)) : offset, top: 0 };
 				target = undefined;
 			}
-			let saved = store.get(id) as Anchor | undefined;
 			if (follow && !saved) {
 				pane.scrollTop = pane.scrollHeight;
 				lastTop = pane.scrollTop;
@@ -660,13 +660,11 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			}
 			if (!saved) return;
 			let row = findAnchor(saved.item);
-			// A resolved request can fold into the preceding steps. Use the
-			// surrounding row and actual scroll position captured at the jump.
-			if (!row && request && saved.item === request.id && requestContext) {
-				saved = requestContext;
-				store.set(id, saved);
-				row = findAnchor(saved.item);
-				requestContext = undefined;
+			// A resolved request can fold into the preceding steps. Only
+			// promote a fallback that is actually in the restored history.
+			if (!row && saved.requestContext) {
+				row = findAnchor(saved.requestContext.item);
+				if (row) saved = saved.requestContext;
 			}
 			if (row) {
 				const box = row.getBoundingClientRect();
@@ -675,8 +673,15 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 				const offset = (ordered === "groups" || evidence) && row.contains(document.activeElement)
 					? Math.min(saved.offset, Math.max(0, height - box.height)) : saved.offset;
 				pane.scrollTop += box.top - top() - offset;
-				if (request && saved.item === request.id) requestContext = position();
+				// Save the nearby row with the request so it survives Back.
+				// Recompute after a fold or prepend, including on a later visit.
+				if (pinned && request || saved.requestContext) {
+					const context = position();
+					if (JSON.stringify(context) !== JSON.stringify(saved.requestContext))
+						saved = { ...saved, top: context.top, requestContext: context };
+				}
 			} else pane.scrollTop = saved.top;
+			if (saved !== original) store.set(id, saved);
 			// Keep the anchor through a temporary clamp, but only offer a
 			// jump when there is content below the restored position.
 			if (follow) setAway(!atBottom());

@@ -354,7 +354,7 @@ async function checkRequests({ page, button, before, capture, back, size, sizes,
 			await record("resolved", width);
 		}
 	}
-	if (!before) {
+	if (!before) for (const reopen of [false, true]) {
 		await size(...sizes[0]);
 		await reset("grouped");
 		await button(/River Atlas/).tap();
@@ -364,11 +364,20 @@ async function checkRequests({ page, button, before, capture, back, size, sizes,
 		const group = pane.locator('[data-anchor="previous-command"]');
 		const y = (await group.boundingBox()).y;
 		assert.ok(await pane.evaluate(el => el.scrollTop > 350));
+		if (reopen) {
+			await back();
+			await task.tap();
+			await button("Choose answer").waitFor();
+			await settle(page);
+			await reach(button("Choose answer"));
+			assert.ok(Math.abs((await group.boundingBox()).y - y) <= 1, "Restore the request after Back");
+		}
 		await choose("resolved");
 		await line.getByText("Working…").waitFor();
 		await settle(page);
 		assert.match(await group.innerText(), /2 steps/);
-		assert.ok(Math.abs((await group.boundingBox()).y - y) <= 1, "Hold the group when the resolved request folds into it");
+		const after = (await group.boundingBox()).y;
+		assert.ok(Math.abs(after - y) <= 1, `Resolution moved the group from ${y} to ${after} (reopened: ${reopen})`);
 	}
 	if (process.env.AO_CAPTURE && !before) await page.screencast.stop();
 	await reset();
