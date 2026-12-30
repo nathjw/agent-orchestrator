@@ -95,6 +95,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	return {
 		pause, client: snapshot && snapshot.signal !== active?.signal ? undefined : active,
 		writable, checking, failure: connectionFailure(failure),
+		accessLost: failure?.status === 401 || failure?.status === 403 || failure?.failure === "STORAGE",
 		data: snapshot?.data, offline: status === "OFFLINE" || !!snapshot?.loss,
 		warning: snapshot?.loss instanceof HostError ? connectionFailure(snapshot.loss)?.warning : undefined,
 		bind(value?: string, next?: Host) {

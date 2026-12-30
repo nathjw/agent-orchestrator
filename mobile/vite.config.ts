@@ -34,7 +34,7 @@ export default defineConfig({
 				if (production && /^mobile\/src\/(test\/|.*\.test\.)/.test(path)) this.error("Test dependency: " + path);
 				if (/^(mobile\/(src\/|index\.html$)|packages\/product-ui\/src\/)/.test(path)) continue;
 				if (/^frontend\/src\/renderer\/components\/chat\/(composerSuggest|activity-(action|icons|payload|step|summary)|literal-tool-calls|memory-path|memory-writes|orchestrator-commands)\.ts$/.test(path)) continue;
-				if (["frontend/src/renderer/components/app-icons.tsx", "frontend/src/renderer/components/chat/LatticeLoader.tsx",
+				if (["frontend/src/api/daemon-updates.ts", "frontend/src/renderer/components/app-icons.tsx", "frontend/src/renderer/components/chat/LatticeLoader.tsx",
 					"frontend/src/renderer/components/chat/lattice.css", "frontend/src/renderer/lib/model-labels.ts", "frontend/src/renderer/lib/mcp-tool.ts", "frontend/src/renderer/lib/render-frame.ts",
 					"frontend/src/renderer/lib/emoji-shortcodes.ts", "frontend/src/renderer/lib/utils.ts", "frontend/src/renderer/types/conversation.ts",
 					"frontend/src/renderer/components/chat/messageAttachments.ts", "frontend/src/renderer/lib/file-media.ts",

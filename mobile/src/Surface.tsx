@@ -40,6 +40,8 @@ export function sheetPortal(children: ReactNode) {
 export const PortalSheets = createContext<{ present?: () => () => void } | undefined>(undefined);
 
 interface SheetProps {
+	closeLabel?: string;
+	descriptionId?: string;
 	icon?: ReactNode;
 	title: string;
 	subtitle?: ReactNode;
@@ -69,7 +71,7 @@ function panelFocus(dialog: HTMLDialogElement) {
 	return first?.matches("button:enabled:not(.danger)") ? first : dialog.querySelector("button");
 }
 
-export function Sheet({ title, icon, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, titlePane, headerRef, anchorBar, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
+export function Sheet({ title, closeLabel, descriptionId, icon, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, titlePane, headerRef, anchorBar, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
 	const portal = useContext(PortalSheets);
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
@@ -139,10 +141,10 @@ export function Sheet({ title, icon, subtitle, returnAnchor, returnFocus, tools,
 		observer?.observe(dialog);
 		return () => observer?.disconnect();
 	}, [anchorBar, safe]);
-	const exit = <button className="ghost" aria-label={panel === "reply-reader" ? "Return to conversation" : done ? "Done" : "Close " + title} disabled={dismissDisabled} onClick={dismiss}>{panel === "reply-reader" ? <ArrowLeft /> : done ? "Done" : <XIcon />}</button>;
+	const exit = <button className="ghost" aria-label={closeLabel ?? (panel === "reply-reader" ? "Return to conversation" : done ? "Done" : "Close " + title)} disabled={dismissDisabled} onClick={dismiss}>{panel === "reply-reader" ? <ArrowLeft /> : done ? "Done" : <XIcon />}</button>;
 	const dialog = <dialog ref={ref} data-file-reader={fileReader || undefined} data-title-menu={titlePane && ""}
 		style={titlePane ?? (panel === "drawer" ? drawerSafe : safe)} aria-label={header ? undefined : title}
-		aria-labelledby={header ? titleId : undefined} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
+		aria-labelledby={header ? titleId : undefined} aria-describedby={descriptionId ?? (panel === "editor" && subtitle ? titleId + "-state" : undefined)}
 		aria-modal="true" className={"sheet" + (small ? " small" : panel === "image" ? " media image" : panel ? " " + panel : "") + (anchorBar ? " anchored" : "")}
 		onKeyDown={event => {
 			if (panel !== "drawer" || event.key !== "Tab") return;
@@ -159,7 +161,7 @@ export function Sheet({ title, icon, subtitle, returnAnchor, returnFocus, tools,
 				{(panel === "editor" || panel === "media" || panel === "reply-reader") && exit}
 				<h2 tabIndex={-1} id={titleId} aria-label={panel === "editor" ? title : undefined}>{icon}{subtitle ? <><bdi>{title}</bdi><small id={titleId + "-state"}>{subtitle}</small></> : title}</h2>
 				{tools}
-				{!icon && panel !== "editor" && panel !== "media" && panel !== "reply-reader" && exit}
+				{(!icon || closeLabel) && panel !== "editor" && panel !== "media" && panel !== "reply-reader" && exit}
 			</div>}
 			<div className="sheet-body">{navigation && panel !== "files" && exit}{children}</div>
 			{actions && <div className="actions">{actions}</div>}
