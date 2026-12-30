@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -21,6 +22,7 @@ type Preview struct {
 	Size        int64
 	Fingerprint string
 	Type        string
+	UTF8Text    bool
 }
 
 const blockSize = 64 << 10
@@ -67,12 +69,15 @@ func (s *Store) OpenPreview(ctx context.Context, id domain.SessionID, name strin
 		return nil, fs.ErrInvalid
 	}
 	digest := sha256.New()
-	buf := make([]byte, blockSize)
+	// Carry at most one incomplete scalar between blocks. Validate text in
+	// the digest pass without changing the block boundaries used by Write.
+	buf := make([]byte, blockSize+utf8.UTFMax)
+	carry := 0
 	for offset := int64(0); offset < p.Size; offset += blockSize {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		block := buf[:min(blockSize, p.Size-offset)]
+		block := buf[utf8.UTFMax:][:min(blockSize, p.Size-offset)]
 		if _, err := io.ReadFull(f, block); err != nil {
 			return nil, err
 		}
@@ -81,6 +86,23 @@ func (s *Store) OpenPreview(ctx context.Context, id domain.SessionID, name strin
 			if bytes.HasPrefix(block, []byte("PK\x05\x06")) {
 				p.Type = "application/zip"
 			}
+			p.UTF8Text = p.Type == "text/plain; charset=utf-8" || p.Type == "text/xml; charset=utf-8"
+		}
+		if p.UTF8Text {
+			text := buf[utf8.UTFMax-carry : utf8.UTFMax+len(block)]
+			end := len(text)
+			if offset+int64(len(block)) < p.Size {
+				last := end - 1
+				for last > end-utf8.UTFMax && !utf8.RuneStart(text[last]) {
+					last--
+				}
+				if !utf8.FullRune(text[last:]) {
+					end = last
+				}
+			}
+			p.UTF8Text = bytes.IndexByte(text, 0) < 0 && utf8.Valid(text[:end])
+			carry = len(text) - end
+			copy(buf[utf8.UTFMax-carry:], text[end:])
 		}
 		digest.Write(block)
 		p.blocks = append(p.blocks, sha256.Sum256(block))

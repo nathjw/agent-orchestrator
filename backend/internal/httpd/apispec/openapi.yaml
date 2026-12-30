@@ -6565,7 +6565,7 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Download a verified saved file at the reviewed revision (16 MiB, or
-        50 MiB for supported media and ZIP)
+        50 MiB for supported UTF-8 text, media and ZIP)
       tags:
       - projects
   /api/v1/projects/{projectId}/work-queue/items/{itemId}/cancel:
