@@ -316,6 +316,13 @@ class AndroidTransportTest {
                 send("9", "getSession", mapOf("sessionId" to selected))
                 val session = (next("9")["body"] as Map<*, *>)["session"] as Map<*, *>
                 assertEquals("Survey creek crossings", session["displayName"])
+                val changeFile = ChangeDownload(host, Work(), pinned + mapOf("kind" to "change", "prNumber" to 34.0,
+                    "projectId" to "lab", "createdAt" to session["createdAt"], "side" to "after", "originalPath" to pinned["path"],
+                    "expectedEntryFingerprint" to "c".repeat(64), "expectedFileFingerprint" to "d".repeat(64)))
+                assertEquals("a & b.ts", changeFile.verify())
+                val outputFile = java.io.ByteArrayOutputStream()
+                saveOriginal(temp.root, changeFile, {}, {}) { outputFile }
+                assertArrayEquals("Café 🏔\r\n".toByteArray(), outputFile.toByteArray())
                 send("10", "listTaskAgents", mapOf("sessionId" to selected))
                 val agents = (next("10")["body"] as Map<*, *>)["agents"] as List<*>
                 assertEquals(selected, (agents.single() as Map<*, *>)["taskParentId"])

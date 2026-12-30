@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { parseUnifiedDiff } from "../../packages/shared/files/diff-parser";
-import { checkRows, diffPage, manifest, providerPage, prStatus, quoteDiff, readFile, rounds, same, unthreadedFindings,
-	type FileDetail, type PR, type Review } from "./changeModel";
+import { changeDownloads, checkRows, diffPage, manifest, providerPage, prStatus, quoteDiff, readFile, rounds, same, unthreadedFindings,
+	type FileDetail, type FileSummary, type PR, type Review } from "./changeModel";
 import type { PairedClient } from "./client";
 
 const source = { url: "https://github.com/example/atlas/pull/2", number: 2 };
@@ -85,4 +85,34 @@ it("never passes a navigation query, user info or another provider to the native
 	for (const htmlUrl of [pr.url + "?auth=test", pr.url + "#login", "file:///note", pr.url.replace("github", "x@github"),
 		pr.url.replace("github.com", "github.com.example"), pr.url.replace("/2", "/3")])
 		expect(providerPage({ ...pr, htmlUrl })).toBeUndefined();
+});
+
+it("pins only the selected manifest entry and maps the original name for each available side", () => {
+	const owner = { id: "task", projectId: "p", createdAt: "2026-01-01T00:00:00Z" };
+	const entry = { path: "dir/new.ts", previousPath: "before/old.ts", status: "renamed", fileFingerprint: "f".repeat(64) } as FileSummary;
+	const file = { ...entry, fileFingerprint: "e".repeat(64), historical: true, sessionId: owner.id,
+		compareBaseSha: revision.base, deleted: false, diffTruncated: true, contentTruncated: true } as FileDetail;
+	const sides = changeDownloads("phone", owner, source, revision, entry, file);
+	expect(sides.map(s => [s.side, s.originalPath])).toEqual([["after", entry.path], ["before", entry.previousPath]]);
+	for (const side of sides) {
+		expect(side).toMatchObject({ path: entry.path, expectedTipSha: revision.head, expectedBaseSha: revision.base,
+			expectedEntryFingerprint: entry.fileFingerprint, expectedFileFingerprint: file.fileFingerprint });
+		expect(side).not.toHaveProperty("diff");
+	}
+	for (const bad of [{ historical: false }, { sessionId: "wrong" }, { previousPath: "other" },
+		{ compareBaseSha: revision.head }, { fileFingerprint: "?" }, { path: "../other" }, { deleted: true }]) {
+		expect(changeDownloads("phone", owner, source, revision, entry, { ...file, ...bad })).toEqual([]);
+	}
+	for (const pin of [{ ...revision, head: "HEAD" }, { ...revision, base: "" }])
+		expect(changeDownloads("phone", owner, source, pin, entry, file)).toEqual([]);
+	expect(changeDownloads("phone", owner, source, revision, undefined, file)).toEqual([]);
+	const workspace = { number: 0, url: "" };
+	for (const status of ["added", "deleted"] as const) {
+		const selected = { ...entry, status, previousPath: undefined };
+		const live = { ...file, ...selected, historical: false, deleted: status === "deleted" };
+		const saved = changeDownloads("phone", owner, workspace, { ...revision, workspace: "d".repeat(64) }, selected, live);
+		expect(saved).toHaveLength(1);
+		expect(saved[0]).toMatchObject({ side: live.deleted ? "before" : "after", workspaceVersion: "d".repeat(64) });
+		expect(changeDownloads("phone", owner, workspace, revision, selected, live)).toEqual([]);
+	}
 });

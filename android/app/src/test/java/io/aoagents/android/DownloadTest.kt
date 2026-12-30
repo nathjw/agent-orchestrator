@@ -18,6 +18,69 @@ class DownloadTest {
         "artifactId" to "file", "createdAt" to "2026-01-01T00:00:00Z", "path" to "files/Review.bin",
         "size" to bytes.length.toDouble(), "fingerprint" to hash, "version" to 2.0)
 
+    private val change = mapOf("kind" to "change", "projectId" to "lab", "sessionId" to "chat",
+        "createdAt" to fields["createdAt"], "path" to "src/new.txt", "originalPath" to "old.txt", "side" to "before",
+        "expectedEntryFingerprint" to "e".repeat(64), "expectedFileFingerprint" to hash,
+        "expectedBaseSha" to "a".repeat(40), "workspaceVersion" to "c".repeat(64))
+
+    @Test fun revisionOperationRequiresACompleteComparisonAndNeverOpensTheProvider() {
+        val url = destination("https://lab.invalid", false)
+        val pr = change - "workspaceVersion" + mapOf("prNumber" to 42.0, "sourceUrl" to "https://github.com/lab/code/pull/42",
+            "expectedTipSha" to "b".repeat(40))
+        val op = Operation.changeRevision(url, pr, hash)
+        assertTrue(op.jsonRead)
+        assertEquals("lab.invalid", op.url.host)
+        assertEquals("/api/v1/sessions/chat/workspace/file/revision", op.url.encodedPath)
+        assertEquals("true", op.url.queryParameter("snapshot"))
+        for (key in listOf("path", "sourceUrl", "expectedBaseSha", "expectedTipSha", "side", "expectedFileFingerprint"))
+            assertEquals(pr[key], op.url.queryParameter(key))
+        assertEquals(hash, op.url.queryParameter("expectedRevision"))
+        assertThrows(Exception::class.java) { Operation.from(url, "getSessionWorkspaceFileRevision", pr) }
+        for (bad in listOf(pr - "expectedTipSha", change - "expectedBaseSha", change - "workspaceVersion",
+            change + ("path" to "../x"), change + ("side" to "other"), change + ("expectedFileFingerprint" to ""),
+            change + ("expectedBaseSha" to "HEAD"), change + ("uri" to "file:///x"), change + ("originalPath" to "/x")))
+            assertThrows(Exception::class.java) { Operation.changeRevision(url, bad) }
+    }
+
+    @Test fun changesReverifyOriginalBytesAndOwnerAfterPicker() {
+        val owner = mapOf("session" to mapOf("id" to "chat", "projectId" to "lab", "createdAt" to fields["createdAt"]))
+        fun MockWebServer.send(body: Map<*, *>) = response(MockResponse().setBody(json.toJson(body)))
+        MockWebServer().use { server ->
+            for (text in listOf("", "Café 🏔\r\n", "a".repeat(300000), "PNG\u0000")) {
+                val source = ChangeDownload(server.host(), Work(), change)
+                val data = text.toByteArray()
+                val digest = ("${data.size}:" + text).encodeUtf8().sha256().hex()
+                val binary = text.contains('\u0000')
+                val row = mapOf("sessionId" to "chat", "path" to change["path"], "side" to "before", "originalPath" to "old.txt",
+                    "revision" to digest, "fileFingerprint" to hash, "workspaceVersion" to change["workspaceVersion"],
+                    "size" to data.size, "exists" to true, "truncated" to false, "binary" to binary,
+                    "encoding" to if (binary) "base64" else "utf-8",
+                    "content" to if (binary) java.util.Base64.getEncoder().encodeToString(data) else text)
+                server.send(owner)
+                server.send(row)
+                assertEquals("old.txt", source.verify())
+                server.send(row)
+                server.send(owner)
+                val output = ByteArrayOutputStream()
+                saveOriginal(temp.root, source, {}, {}) { output }
+                assertArrayEquals(data, output.toByteArray())
+                if (binary) for (bad in listOf("content" to "", "content" to "AAAAAA==", "binary" to false,
+                    "encoding" to "utf-8", "side" to "after", "path" to "another", "originalPath" to "new.txt",
+                    "fileFingerprint" to "", "revision" to "", "truncated" to true, "exists" to false,
+                    "workspaceVersion" to "d".repeat(64), "size" to 3)) {
+                    server.send(row + bad)
+                    assertEquals(Status.STALE, assertThrows(Failure::class.java) {
+                        saveOriginal(temp.root, source, {}, {}) { error("Unverified original") }
+                    }.status)
+                }
+            }
+            server.send(mapOf("session" to mapOf("id" to "chat", "createdAt" to fields["createdAt"], "projectId" to "other")))
+            assertEquals(Status.STALE, assertThrows(Failure::class.java) {
+                ChangeDownload(server.host(), Work(), change).verify()
+            }.status)
+        }
+    }
+
     @Test fun closedSourceAndName() {
         val url = destination("https://lab.invalid", false)
         for (suffix in listOf("html", "md", "txt", "png", "pdf", "zip", "bin")) {

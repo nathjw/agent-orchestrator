@@ -1,3 +1,4 @@
+import { short, type ChangeSource } from "./changeModel";
 import { createPortal } from "react-dom";
 import { CircleAlert, CircleCheck, CircleX, Download as DownloadIcon, X } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -23,7 +24,10 @@ export type DownloadSource = Readonly<{
 }> | Readonly<{ kind: "queue"; handle: string } & QueueDownload> |
 	Readonly<{ kind: "prompt"; handle: string } & PromptImage>;
 
-function filename(source: DownloadSource) {
+type Source = DownloadSource | ChangeSource;
+
+function filename(source: Source) {
+	if (source.kind === "change") return source.originalPath;
 	return source.kind === "artifact" ? source.path : source.name;
 }
 
@@ -42,14 +46,14 @@ export function canDownload(source: DownloadSource) {
 }
 
 type Notice = {
-	source: DownloadSource; state: "saving" | "saved" | "error" | "interrupted" | "offline" | "stale" | "denied";
+	source: Source; state: "saving" | "saved" | "error" | "interrupted" | "offline" | "stale" | "denied";
 	progress?: number; name?: string;
 };
 // A modal makes the rest of the document inert. Keep status and Retry
 // in its top layer while DocumentsUI retires the foreground connection.
 export const DownloadDialog = createContext<((dialog: HTMLDialogElement | null) => void) | undefined>(undefined);
-const Downloads = createContext<((source: DownloadSource) => void) | undefined>(undefined);
-export const Saving = createContext<DownloadSource | undefined>(undefined);
+export const Downloads = createContext<((source: Source, stale?: () => void) => void) | undefined>(undefined);
+export const Saving = createContext<Source | undefined>(undefined);
 let sequence = 0;
 
 export function Download({ source, label: customLabel, display = "icon", close }: {
@@ -79,7 +83,7 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 		return () => clearTimeout(timer);
 	}, [notice]);
 
-	async function start(source: DownloadSource) {
+	async function start(source: Source, staleComparison?: () => void) {
 		if (active.current) return;
 		const port = window.aoDownloads;
 		if (!client || client.scope.handle !== source.handle || !port) return show({ source, state: "offline" });
@@ -120,7 +124,7 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 					case "SAVED": return finish({ source, state: "saved", name: reply.name });
 					case "CANCELLED": return finish();
 					case "DENIED": return finish({ source, state: "denied" });
-					case "STALE": return finish({ source, state: "stale" });
+					case "STALE": staleComparison?.(); return finish({ source, state: "stale" });
 					case "OFFLINE": return finish({ source, state: "offline" });
 					case "ERROR": return finish({ source, state: "error" });
 					default: return finish({ source, state: "interrupted" });
@@ -159,11 +163,16 @@ function DownloadNotice({ notice, retry, close, dialog }: { dialog: HTMLDialogEl
 					{saving ? "Saving " : state === "saved" ? "Saved " : state === "stale" ? "Version unavailable · " : "Couldn’t save "}
 					<bdi>{name || "file"}</bdi>{saving && "…"}
 				</span>
+				{source.kind === "change" && (saving || state === "saved") && <small>
+					{source.side === "before" ? "Base · " + short(source.expectedBaseSha) : "prNumber" in source ?
+						"PR #" + source.prNumber + " · " + short(source.expectedTipSha) : "Working file"}
+				</small>}
 				{state === "error" && <small>Choose another location.</small>}
 				{state === "interrupted" && <small>Transfer interrupted. Try again.</small>}
 				{state === "offline" && <small>Check the host connection.</small>}
 				{state === "denied" && <small>Access denied. Check the pairing.</small>}
-				{state === "stale" && <small>Select the file again.</small>}
+				{state === "stale" && <small>{source.kind === "change" ?
+					"Complete file unavailable (2 MiB limit). Refresh Changes and select a version again." : "Select the file again."}</small>}
 				{saving && progress !== undefined && <progress aria-label="Save progress" value={progress} max={100} />}
 			</div>
 			{retryable ? <button className="ghost" disabled={!retry} onClick={retry}>Retry</button> :

@@ -311,6 +311,40 @@ internal class Operation private constructor(
             return Operation(originalUrl(origin, pin.session, pin.path, pin.version), original = pin)
         }
 
+        private fun changePath(path: String): String {
+            require(path.length in 1..4096 && !path.contains('\\') && path.none { it.isISOControl() } &&
+                path.split('/').none { it in setOf("", ".", "..") } && ':' !in path)
+            return path
+        }
+
+        // getSessionWorkspaceFileRevision is for the Save listener only. Reuse
+        // the exact path and snapshot validation used to obtain the patch.
+        fun changeRevision(origin: HttpUrl, args: Map<*, *>, revision: String? = null): Operation {
+            val common = setOf("kind", "projectId", "sessionId", "createdAt", "path", "originalPath", "side",
+                "expectedEntryFingerprint", "expectedFileFingerprint")
+            val pr = "prNumber" in args
+            val keys = if (pr) setOf("prNumber", "sourceUrl", "expectedTipSha", "expectedBaseSha")
+                else if (args["side"] == "before") setOf("workspaceVersion", "expectedBaseSha") else setOf("workspaceVersion")
+            require(args["kind"] == "change" && args.keys == common + keys)
+            args.identifier("projectId")
+            java.time.Instant.parse(args.text("createdAt"))
+            require(args["side"] == "before" || args["side"] == "after")
+            val file = args.filterKeys { it == "sessionId" || it == "path" || pr && it in keys }
+            val patch = from(origin, "getSessionWorkspaceFile", file).url
+            val path = args.text("path")
+            require(path == path.trim())
+            val original = changePath(args.text("originalPath"))
+            require(original == path || args["side"] == "before" && original == original.trim())
+            val url = patch.newBuilder().addPathSegment("revision").addQueryParameter("side", args.text("side"))
+            for (key in listOf("expectedEntryFingerprint", "expectedFileFingerprint", "workspaceVersion")) {
+                if (key in args) url.addQueryParameter(key, args.text(key).also { require(revisionKey.matches(it)) })
+            }
+            if (!pr && "expectedBaseSha" in args) url.addQueryParameter("expectedBaseSha",
+                args.text("expectedBaseSha").also { require(Regex("[0-9a-f]{40}([0-9a-f]{24})?").matches(it)) })
+            if (revision != null) url.addQueryParameter("expectedRevision", revision.also { require(revisionKey.matches(it)) })
+            return Operation(url.build(), largeRead = true)
+        }
+
         fun from(origin: HttpUrl, name: String, args: Map<*, *>, host: String = "", files: Documents? = null): Operation {
             fun route(path: String) = origin.newBuilder().addPathSegments("api/v1/$path").build()
             fun fields(vararg keys: String) = require(args.keys == keys.toSet())
@@ -802,9 +836,7 @@ internal class Operation private constructor(
                         post = json.toJson(body), largeRead = true, readOnlyPost = true)
                 }
                 "getSessionWorkspaceFile" -> {
-                    val path = args.text("path")
-                    require(path.length in 1..4096 && !path.contains('\\') && path.none { it.isISOControl() } &&
-                        path.split('/').none { it in setOf("", ".", "..") } && !path.startsWith("/") && ':' !in path)
+                    val path = changePath(args.text("path"))
                     val url = route("sessions/${args.identifier("sessionId")}/workspace/file").newBuilder()
                         .addQueryParameter("path", path)
                     if ("prNumber" in args) {

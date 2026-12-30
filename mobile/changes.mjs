@@ -19,6 +19,14 @@ export function changesHost(sessionId = "river-199") {
 		...Array.from({ length: 300 }, (_, i) => ({ path: "src/area" + i + ".ts", status: "renamed",
 			previousPath: "src/path" + i + ".ts", additions: 5000, deletions: 0 })),
 	];
+	for (const file of files) file.fileFingerprint = "c".repeat(64);
+	window.saves = [];
+	window.aoDownloads = { postMessage(raw) {
+		const { id, handle, op, source } = JSON.parse(raw);
+		if (op === "cancel") return;
+		window.saves.push(source);
+		window.saved = (status, name) => this.onmessage?.({ data: JSON.stringify({ v: 1, id, handle, status, name }) });
+	} };
 	const checks = ["passed", "failed", "in_progress", "queued", "skipped", "cancelled"].map((status, i) =>
 		({ name: ["Unit tests", "Layout", "Integration", "Accessibility", "Documentation", "Preview"][i], status }));
 	const question = "How does the filter handle an empty list?";
@@ -53,7 +61,7 @@ export function changesHost(sessionId = "river-199") {
 		sessionStorage.setItem("observed", JSON.stringify(window.observed));
 		const task = tasks.find(t => t.id === sessionId);
 		Object.assign(task, { autoReviewEnabled: !sessionStorage.reviewOff, status: "idle", activity: { state: "idle" }, branch: "trail-filters",
-			taskLifecycle: "open", taskGroupId: undefined,
+			taskLifecycle: "open", taskGroupId: undefined, interactionState: window.readOnly ? "blocked" : "available",
 			displayName: "Trail search filters", prs: prs.map(p => ({ number: p.number, url: p.url, state: "open", ci: "failing", review: "approved" })) });
 		const manifest = { sessionId, files, summary: { files: files.length, additions: 1500004, deletions: 3 }, truncated: true };
 		let body;
@@ -68,7 +76,7 @@ export function changesHost(sessionId = "river-199") {
 		else if (op === "listSessionPRs") body = { sessionId, prs, linkedPrs: [] };
 		else if (op === "getPRStack") body = { stack: { number: 12, baseBranch: "main", open: true,
 			layers: prs.map(p => ({ ...p, headBranch: p.sourceBranch })) } };
-		else if (op === "getSessionWorkspaceManifest") body = { ...manifest, workspaceVersion: "workspace", truncated: false };
+		else if (op === "getSessionWorkspaceManifest") body = { ...manifest, workspaceVersion: "d".repeat(64), compareBaseSha: base, truncated: false };
 		else if (op === "getSessionWorkspaceCommitSelection") {
 			const pr = prs.find(p => p.number === args.prNumber && p.url === args.sourceUrl);
 			body = { ...manifest, combinable: true, tipSha: pr.headSha, baseSha: base };
@@ -81,7 +89,8 @@ export function changesHost(sessionId = "river-199") {
 				"@@ -26,3 +26,5 @@ routes\n  const hits = trails.filter(trail => {\n-   return matches(trail, query)\n+   return matches(trail, query)\n+     && trail.km <= maxDistance\n+     && allowed.has(trail.difficulty)\n  })" +
 				(args.expectedTipSha === next ? "\n+new revision" : "");
 			body = { ...file, sessionId, diff: !args.prNumber && window.edited ? diff.replace("maxDistance", "limitInMile") : diff, diffTruncated: large, size: 234, historical: !!args.prNumber,
-				compareBaseSha: args.expectedBaseSha, fileFingerprint: args.expectedTipSha || (window.edited ? "edit" : "work") };
+				deleted: file.status === "deleted", compareBaseSha: args.expectedBaseSha || base,
+				fileFingerprint: args.expectedTipSha?.padEnd(64, "0") || (window.edited ? "e" : "f").repeat(64) };
 		} else if (op === "listReviews") body = { runs, reviews: [{ prUrl: url + 34, targetSha: head, status: "needs_review" }] };
 		else if (op === "listSessionConversationConfigOptions" && args.sessionId === sessionId) body = { options: [], approvalPolicy: {
 			sessionId, harness: task.harness, conversationId: "field", providerBusy: !!window.busy,
@@ -182,6 +191,56 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button(/^Choose view/).click();
 	await button("Changes").click();
 	await diff.waitFor();
+	const download = button("Download · filter.ts");
+	const lastSave = () => page.evaluate(() => window.saves.at(-1));
+	const cancelSave = () => page.evaluate(() => window.saved("CANCELLED"));
+	async function versions(pr) {
+		for (const [theme, scale] of [["dark", 1], ["light", 1], ["dark", 1.5]]) {
+			for (const [width, height] of [[351, 758], [692, 716]]) {
+				await page.setViewportSize({ width, height });
+				await page.evaluate(({ theme, scale }) => {
+					document.documentElement.dataset.theme = theme;
+					window.aoWindow = { scale, ime: false };
+					window.dispatchEvent(new Event("ao-window"));
+				}, { theme, scale });
+				await settle(page);
+				if (scale > 1) {
+					await diff.evaluate(el => { el.scrollTop = el.scrollHeight; });
+					await settle(page);
+				}
+				const id = [before ? "before" : "after", pr ? "pr" : "workspace", theme, scale, width].join("-");
+				await capture(id);
+				if (before) continue;
+				await reach(download, button("Quote diff in Chat"));
+				await download.tap();
+				const after = button(pr ? /Download PR version.*4a7cd623/ : /Download working file/);
+				const base = button(/Download base version.*aaaaaaaa/);
+				await reach(after, base, button("Close filter.ts"));
+				await capture(id + "-versions");
+				await back();
+			}
+		}
+		await metrics(false);
+	}
+	await versions(true);
+	await source.click();
+	await button(/Task workspace/).click();
+	await diff.waitFor();
+	await versions(false);
+	await source.click();
+	await button(/#34 · Trail search filters/).click();
+	await diff.waitFor();
+	assert.equal(await lastSave(), undefined);
+	if (!before) {
+		await page.evaluate(() => { window.readOnly = true; window.change(); });
+		await page.getByText(/Lead Chat unavailable/).waitFor();
+		await download.tap();
+		await button(/Download PR version/).tap();
+		assert.equal((await lastSave()).side, "after");
+		await cancelSave();
+		await page.evaluate(() => { window.readOnly = false; window.change(); });
+		await button("Quote diff in Chat").waitFor();
+	}
 	await readerLayout({ page, before, capture }, "patch", diff);
 	if (!before) {
 		assert.match(await choose.getAttribute("aria-label"), /1 of 304.*File list truncated by host/);
@@ -196,7 +255,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await capture("changes-cover");
 	await unfold();
 	await page.evaluate(() => { window.busy = true; });
-	if (!before) await button("More").click();
+	if (!await button("Beside chat").isVisible()) await button("More").click();
 	await button("Beside chat").click();
 	await editor.waitFor();
 	assert.equal(await editor.inputValue(), "Please check the limit.");
@@ -205,6 +264,13 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await metrics(false);
 	await capture((before ? "before" : "after") + "-pair");
 	if (!before) {
+		await download.tap();
+		await button(/Download base version/).tap();
+		assert.equal((await lastSave()).expectedBaseSha, "a".repeat(40));
+		await page.evaluate(() => window.saved("SAVED", "filter.ts"));
+		await page.getByText("Base · aaaaaaaaa").waitFor();
+		await button("Dismiss download status").tap();
+		assert.equal(await editor.inputValue(), "Please check the limit.");
 		const conversation = page.locator(".companion").getByRole("region", { name: "Conversation" });
 		await checkJump(page, conversation, button);
 		await page.evaluate(() => { window.companionSteps = true; window.burstEvents(); });
@@ -226,7 +292,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await unfold();
 	await button("Field report").click();
 	await page.getByText(/Revision 3/).waitFor();
-	await page.getByRole("dialog", { name: before ? "File preview" : /Field report.md/ }).waitFor();
+	await page.getByRole("dialog", { name: before ? /File preview|Field report.md/ : /Field report.md/ }).waitFor();
 	if (!before) {
 		const reads = () => page.evaluate(() => window.calls.filter(op => op === "previewVersion"));
 		const opened = await reads();
@@ -290,6 +356,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await back();
 	await diff.waitFor();
 	await button(/Load 7e9812ef/).waitFor();
+	await download.waitFor();
 	assert.match(await source.getAttribute("aria-label"), /4a7cd623/);
 	await page.evaluate(() => sessionStorage.removeItem("advanced"));
 	await page.reload();
@@ -345,6 +412,9 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await choose.click();
 	await button(/map.png/).press("Enter");
 	await page.getByText(/Binary image/).waitFor();
+	await button("Download PR version · map.png").tap();
+	assert.equal((await lastSave()).side, "after");
+	await cancelSave();
 	await choose.click();
 	await button(/missing.ts/).click();
 	await button("Retry patch").waitFor();
@@ -353,6 +423,10 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await diff.getByText("old", { exact: true }).waitFor();
 	await button("More").click();
 	await button("Full screen").click();
+	await button("Download base version · old.ts").click();
+	assert.equal((await lastSave()).side, "before");
+	await page.locator("dialog .download-notice").waitFor();
+	await cancelSave();
 	const patch = diff.locator(".patch");
 	const fileReads = () => page.evaluate(() => window.observed.filter(op => op === "getSessionWorkspaceFile").length);
 	const loaded = await fileReads();
@@ -387,6 +461,14 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	assert.match(await choose.getAttribute("aria-label"), /from src\/path40.ts · 45 of 304/);
 	await page.getByText(/Diff truncated/).waitFor();
 	await capture("renamed-patch");
+	const renamed = button("Download · area40.ts");
+	await renamed.scrollIntoViewIfNeeded();
+	const offset = await diff.evaluate(el => el.scrollTop);
+	await renamed.click();
+	await button(/Download base version.*path40.ts/).click();
+	assert.equal((await lastSave()).originalPath, "src/path40.ts");
+	await cancelSave();
+	assert.equal(await diff.evaluate(el => el.scrollTop), offset);
 	await button("Next").click();
 	await diff.getByText("Route 120", { exact: true }).waitFor();
 	await button("More").click();
@@ -432,6 +514,16 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		const node = el.firstChild;
 		window.getSelection().setBaseAndExtent(node, node.textContent.indexOf("trail"), node, node.length);
 	});
+	await download.tap();
+	await unfold();
+	await button(/Download PR version.*4a7cd623/).tap();
+	assert.deepEqual(await lastSave(), { kind: "change", projectId: "lab-0", sessionId: "river-199",
+		createdAt: "2026-11-01T08:00:00Z", path: "src/trails/filter.ts", originalPath: "src/trails/filter.ts",
+		side: "after", expectedFileFingerprint: "4a7cd623".repeat(5).padEnd(64, "0"), expectedEntryFingerprint: "c".repeat(64),
+		expectedBaseSha: "a".repeat(40), expectedTipSha: "4a7cd623".repeat(5), prNumber: 34,
+		sourceUrl: "https://github.com/example/atlas/pull/34" });
+	await cover();
+	await cancelSave();
 	await button("Quote selection in Chat").click();
 	const text = await editor.inputValue();
 	assert.match(text, /^Please check the limit\.\n\nPR #34/);
@@ -461,8 +553,14 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await source.click();
 	await button(/Task workspace/).click();
 	await diff.waitFor();
-	await page.evaluate(() => window.editWorkspace());
+	await download.tap();
+	await button(/Download working file/).tap();
+	assert.equal((await lastSave()).workspaceVersion, "d".repeat(64));
+	await page.evaluate(() => { window.editWorkspace(); window.saved("STALE"); });
+	await page.getByText(/Complete file unavailable/).waitFor();
+	await button("Dismiss download status").tap();
 	await button("Refresh file").waitFor();
+	assert.equal(await download.count(), 0);
 	await diff.getByText(/maxDistance/).waitFor();
 	await button("Refresh file").click();
 	await diff.getByText(/limitInMile/).waitFor();
@@ -486,7 +584,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button("Beside chat").click();
 	await editor.waitFor();
 	await button("Quote diff in Chat").click();
-	await page.waitForFunction(() => document.querySelector(".reply textarea")?.value.includes("Workspace · work"));
+	await page.waitForFunction(() => document.querySelector(".reply textarea")?.value.includes("Workspace · ffffffff"));
 	assert.ok(await diff.isVisible() && await editor.evaluate(el => el === document.activeElement));
 	await page.waitForFunction(() => {
 		const field = document.querySelector(".reply textarea");

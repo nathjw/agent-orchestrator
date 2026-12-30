@@ -79,9 +79,23 @@
 	.changes .diff-reader > .reading { border: 0; }
 	.changes .diff-reader > .reading > div { padding-inline: var(--pad); }
 }
-.diff-reader .change-tools .quote-diff { background: var(--card); border-radius: 2rem; padding-inline: 1rem; }
 @media (max-height: 500px) {
 	.change-context.pr { display: flex; }
 	.change-context .change-file > svg:first-child, .change-context.pr .counts { display: none; }
 	.change-context .review-tabs { display: none; }
 }
+.diff-reader .diff-actions { gap: .375rem; }
+.diff-reader .diff-actions :is(.quote-diff, .download-change) {
+	background: var(--card); border-radius: 2rem; padding-inline: .625rem; max-width: 100%;
+}
+.diff-actions .download-change svg { width: 1.125rem; }
+.sheet-body:has(> .change-version) { gap: 0; padding: .5rem; }
+.sheet-body .change-version {
+	width: 100%; justify-content: start; text-align: start; font-weight: 400; color: var(--foreground);
+	padding: .5rem .625rem; gap: .75rem;
+}
+.change-version svg { color: var(--muted-foreground); }
+.sheet-body .change-version small { display: block; font-size: .8125rem; padding: 0; }
+.sheet.small:has(.change-version) .file-heading small { padding: 0; }
+.sheet.small:has(.change-version) .file-heading h2 { font-size: 1.0625rem; }
+.sheet.small:has(.change-version) > .sheet-content { max-width: 24rem; }

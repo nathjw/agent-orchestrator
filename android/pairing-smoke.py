@@ -132,6 +132,7 @@ report_versions = {}
 report_hashes = {}
 report_reads = []
 report_phase = None
+change_files = {"Trail.txt": "Café 🏔\r\n".encode() + b"x" * 8000, "Map.png": photo}
 artifacts = {}
 artifact_reads = []
 leak = threading.Event()
@@ -265,6 +266,39 @@ class Listener(BaseHTTPRequestHandler):
                     createdAt="2026-01-01T00:00:00Z", updatedAt="2026-01-02T00:00:00Z",
                     statusReadiness="ready", status="idle", interactionState="available", prs=[], harness="codex",
                     displayName="Survey creek crossings", taskGroupId="park")
+        if report_phase == "HtmlViewerTest#changeDownloads":
+            task["taskType"] = "implementation"
+            prefix = "/api/v1/sessions/lab-1/"
+            file = dict(path="src/Trail.txt", previousPath="Map.png", status="renamed", additions=1,
+                        deletions=1, size=len(change_files["Trail.txt"]), binary=False, deleted=False)
+            if self.path == prefix + "pr":
+                return self.reply(200, sessionId="lab-1", prs=[], linkedPrs=[])
+            if self.path == prefix + "workspace/manifest":
+                return self.reply(200, sessionId="lab-1", files=[dict(file, fileFingerprint="f" * 64)],
+                                  workspaceVersion="a" * 64, compareBaseSha="b" * 40, summary=dict(files=1))
+            if self.path == prefix + "workspace/file?path=src%2FTrail.txt":
+                return self.reply(200, sessionId="lab-1", **file, fileFingerprint="e" * 64,
+                                  compareBaseSha="b" * 40, diff="@@ -1 +1 @@\n-old\n+excerpt")
+            if self.path.startswith(prefix + "workspace/file/revision?"):
+                query = parse_qs(urlsplit(self.path).query)
+                side = query["side"][0]
+                before = side == "before"
+                name = "Map.png" if before else "Trail.txt"
+                data = change_files[name]
+                digest = hashlib.sha256(str(len(data)).encode() + b":" + data).hexdigest()
+                expected = dict(side=[side], path=[file["path"]], expectedEntryFingerprint=["f" * 64],
+                                expectedFileFingerprint=["e" * 64], workspaceVersion=["a" * 64])
+                if before:
+                    expected["expectedBaseSha"] = ["b" * 40]
+                if "expectedRevision" in query:
+                    expected["expectedRevision"] = [digest]
+                if query != expected:
+                    return self.reply(409)
+                return self.reply(200, sessionId="lab-1", path=file["path"], side=side, revision=digest,
+                                  originalPath=name if before else file["path"], fileFingerprint="e" * 64,
+                                  workspaceVersion="a" * 64, exists=True, size=len(data), truncated=False,
+                                  binary=before, encoding="base64" if before else "utf-8",
+                                  content=base64.b64encode(data).decode() if before else data.decode())
         if variant == "debug":
             returning = dict(task, id="lab-3", taskGroupId="", taskType="implementation", displayName="Check walking times",
                              agentRevision=current_revision,
@@ -828,7 +862,7 @@ def check_adaptive(port):
         report = b"<p>Survey</p>"
         report_versions = {1: report}
         online.set()
-    phases = ("HtmlViewerTest#saveOriginals", "HtmlViewerTest#reportDownloads") if downloads else (
+    phases = ("HtmlViewerTest#saveOriginals", "HtmlViewerTest#changeDownloads", "HtmlViewerTest#reportDownloads") if downloads else (
                   "LauncherIconTest#keyCrew", "LaunchSurfaceTest#lateLightHintRecoloursVisibleError",
                   "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
                   "AdaptiveTest#isolatedFilePreviews", "AdaptiveTest#imageGestures", "WorkdayTest#cover", "WorkdayTest#expanded",
@@ -913,6 +947,11 @@ def check_adaptive(port):
             raise RuntimeError("Unexpected report network access")
         return
     if downloads:
+        for name, data in change_files.items():
+            saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + name], timeout=30)
+            if saved != data:
+                raise RuntimeError("Saved comparison bytes differ")
+            print("Verified", name, len(saved), "bytes", hashlib.sha256(saved).hexdigest())
         if report_reads != [2, 2, 1]:
             raise RuntimeError("Report reloaded or unexpected download")
         for name, version in (("Crossings.html", 2), ("Earlier.html", 1)):

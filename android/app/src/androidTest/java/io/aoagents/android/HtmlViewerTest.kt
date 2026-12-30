@@ -233,6 +233,22 @@ class HtmlViewerTest {
         checkNotNull(device.wait(Until.findObject(draft.text("Draft")), 10000))
     }
 
+    @Test fun changeDownloads() {
+        survey()
+        text("Choose view · Survey creek crossings").click()
+        text("Changes").click()
+        for ((version, name) in listOf("working file" to "Trail.txt", "base version" to "Map.png")) {
+            text("Download · Trail.txt").click()
+            text("Download $version").click()
+            checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text(name)), 15000))
+            device.waitForIdle()
+            checkNotNull(device.wait(Until.findObject(By.text(java.util.regex.Pattern.compile("(?i)save"))), 10000)).click()
+            text("Saved $name")
+            text("Quote diff in Chat")
+            device.waitForIdle()
+        }
+    }
+
     @Test fun reportDownloads() {
         val activity = survey()
         text("Saved survey").click()
