@@ -141,16 +141,32 @@ and separating bounds relative to the inset WebView.
 
 The second trusted-frame listener accepts named operations for the active
 pairing and generation only. Kotlin probes identity and the secondary
-challenge on the same socket before each authorized call. Only bounded
-operation results and error envelopes cross back, correlated by pairing,
+challenge on the same socket before each authorized call. Results and
+error envelopes cross back in bounded messages, correlated by pairing,
 generation and call ID. One change stream projects cursor, heartbeat and
 invalidation keys. Switching, forgetting, revoking, backgrounding and
 network transitions retire the binding. ACCESS_NETWORK_STATE observes
 default network changes. The WebView still cannot open connections.
 
-Messages are limited to 262144 UTF-16 units, decompressed JSON responses
-to 512 KiB and change frames to 64 KiB. Successful queue lists, PR and review lists, workspace manifests,
-PR range selections and single-file comparisons can use up to 3 MiB.
+Requests are limited to 262,144 UTF-16 units and change frames to 64 KiB.
+For JSON reads, 512 KiB decompressed and 1,100,000 encoded UTF-16 units are
+inline targets. Queue lists, PR and review lists, reviewer conversations,
+workspace manifests, PR range selections and single-file comparisons use
+3 MiB and 3,500,000 units. Neither target cuts off a valid read.
+
+For larger responses Kotlin continues on the verified connection and checks
+the decompressed bytes and decoded JSON strings for reflected credentials.
+Ordinary large results are parsed incrementally. Operations that require
+native policy, ownership or revocation checks still decode the object before
+delivery. If encoding alone exceeds the bridge target, Kotlin splits that
+reply too. The trusted frame acknowledges each numbered chunk of up to
+32,768 UTF-16 units before the next one is sent. It accepts the result only
+after the final count matches and the complete message parses. The WebView
+holds the chunks and assembles one JSON result in memory. Cancellation and
+binding changes discard unfinished transfers. Progress renews the read
+deadline. No operation is reissued to transfer a large result. Write
+responses retain their 512 KiB limit and file and preview limits are unchanged.
+
 Changes requests the entire PR range through a read-only selection POST
 and pins file reads to the associated PR URL, number, base and head.
 The workspace uses a separate per-file fingerprint for mutable content.

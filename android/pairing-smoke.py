@@ -159,6 +159,12 @@ completed_revision = "c" * 64
 agent_revision = "a" * 64
 current_revision = completed_revision
 
+# Model a paired older host that ignores the compact and standalone filters.
+inventory = [dict(id=f"artifact-{i:04}", name=f"report-{i:04}.html", kind="html", registered=True,
+                  path=f"field-surveys/northern-creek-crossings/report-{i:04}.html", size=16384, sha256="a" * 64,
+                  updatedAt="2026-01-02T00:00:00Z", rawUrl=f"https://example.invalid/reports/report-{i:04}.html?raw=true",
+                  previewUrl=f"https://example.invalid/reports/report-{i:04}.html") for i in range(1380)]
+
 
 class Listener(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -264,17 +270,34 @@ class Listener(BaseHTTPRequestHandler):
         # A delivered plan opens Results. Keep the authenticated Chat check
         # on an ordinary task while the Inbox has a separate pending delivery.
         plan = dict(task, id="lab-2", displayName="Compare trail maps")
+        if variant == "debug":
+            task["artifactFiles"] = inventory
+            chat = dict(task, id="standalone-1", displayName="Packing checklist")
+            del chat["projectId"]
+            general = "/api/v1/sessions?active=true&kind=worker&limit=40&compact=true&standaloneChat=true"
+            if self.path == general:
+                return self.reply(200, sessions=[task], nextCursor="older")
+            if self.path == general + "&cursor=older":
+                return self.reply(200, sessions=[chat])
+            if self.path == "/api/v1/sessions/standalone-1":
+                return self.reply(200, session=chat)
+            if self.path == "/api/v1/sessions/standalone-1/task-agents":
+                return self.reply(200, agents=[])
+            if self.path.startswith("/api/v1/sessions/standalone-1/conversation?"):
+                return self.reply(200, sessionId=chat["id"], conversationId="packing", mode="chat", latestSequence=1,
+                                  controller="ready", activities=[], turns=[], messages=[
+                                      dict(kind="message", id="gear", sequence=1, role="assistant", text="Bring a compass")])
         if self.path.startswith("/api/v1/inbox?"):
             pending = dict(project="lab", kind="planning", ref="report", task=plan["id"], agent=plan["id"],
                            title=plan["displayName"], created=plan["createdAt"], agentCreated=plan["createdAt"], revision=2)
             return self.reply(200, entries=[pending] if "view=attention" in self.path else [], hasMore=False)
         if self.path == "/api/v1/projects/lab/task-groups":
             return self.reply(200, groups=[dict(projectId="lab", id="park", name="Parks", revision=1)])
-        if self.path == "/api/v1/sessions?active=true&kind=worker&limit=40&sort=tasks&project=lab":
+        if self.path == "/api/v1/sessions?active=true&kind=worker&limit=40&sort=tasks&project=lab&compact=true":
             if variant == "debug":
                 return self.reply(200, sessions=[plan, task, returning])
             return self.reply(200, sessions=[plan, task], taskCounts=dict(active=2, onHold=0, completed=0))
-        if self.path == "/api/v1/sessions?active=true&kind=worker&limit=40&project=lab":
+        if self.path == "/api/v1/sessions?active=true&kind=worker&limit=40&project=lab&compact=true":
             return self.reply(200, sessions=[task, plan])
         if self.path == "/api/v1/sessions?active=true&kind=orchestrator&limit=1&project=lab":
             return self.reply(200, sessions=[])
@@ -788,6 +811,14 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         destination("Tasks")
         text("Compare trail maps")
         text("Review Planning result")
+        destination("General Chat")
+        tap(text("Packing checklist"))
+        text("Bring a compass")
+        key("BACK")
+        text("Packing checklist")
+        key("BACK")
+        text("Survey creek crossings")
+        print("WebView Tasks and General Chat read full legacy rows with", len(json.dumps(inventory).encode()), "bytes of files")
         tap(text("Check walking times"))
         text("Timing recorded")
         tap(control("More"))

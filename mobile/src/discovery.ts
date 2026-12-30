@@ -254,28 +254,30 @@ function fallbackRank(row: Session) {
 	return 2;
 }
 
-export interface Page { counts?: TaskCounts; rows: Session[]; cursor: string; pages: number; version: number; generation: string; signal: AbortSignal }
+export interface Page {
+	counts?: TaskCounts; rows: Session[]; cursor: string; pages: number; version: number; generation: string; signal: AbortSignal;
+	scope: string; cursors: ReadonlySet<string>;
+}
 export async function sessions(client: PairedClient, signal: AbortSignal, project: string,
 	history: boolean, pages: number | (() => number), previous?: Page, orchestrator = false): Promise<Page> {
 	// A tap during a live read can extend that very walk. Always continue
 	// from its own cursor, even if a new event has queued another refresh.
 	const limit = () => typeof pages === "number" ? pages : pages();
 	const rows = new Map<string, Session>();
-	const cursors = new Set<string>();
+	const scope = JSON.stringify([client.scope.handle, project, history, orchestrator]);
+	const prior = previous?.scope === scope ? previous : undefined;
 	const { generation } = client.scope;
 	const version = client.cacheVersion;
 	// Load more can continue a settled snapshot. An invalidation or a fresh
 	// connection requires new cursors even if the filter did not change.
-	const append = previous?.signal === client.signal && previous.generation === generation && previous.version === version &&
-		previous.pages < limit() && previous.cursor;
-	let cursor = append ? previous.cursor : "";
-	let count = append ? previous.pages : 0;
-	if (append) {
-		cursors.add(cursor);
-		for (const row of previous.rows) rows.set(instance(row), row);
-	}
+	const append = prior?.signal === client.signal && prior.generation === generation && prior.version === version &&
+		prior.pages < limit() && prior.cursor ? prior : undefined;
+	let cursor = append?.cursor ?? "";
+	let count = append?.pages ?? 0;
+	const cursors = new Set(append?.cursors);
+	for (const row of append?.rows ?? []) rows.set(instance(row), row);
 	const tasks = !!project && !history && !orchestrator;
-	let counts = append ? previous.counts : undefined;
+	let counts = append?.counts;
 	// Cursor positions change with activity. Refresh the visible range from the head.
 	do {
 		const { body } = await client.read("listSessions", { project, active: !history, kind: orchestrator ? "orchestrator" : "worker",
@@ -285,26 +287,33 @@ export async function sessions(client: PairedClient, signal: AbortSignal, projec
 			counts = totals && [totals.active, totals.onHold, totals.completed].every(n => Number.isSafeInteger(n) && n >= 0)
 				? totals : undefined;
 		}
-		if (!Array.isArray(body.sessions) || !body.sessions.every(valid)) throw new HostError("listSessions");
+		if (!Array.isArray(body.sessions) || !body.sessions.every(valid)) throw new HostError("listSessions", 0, undefined, undefined, "MALFORMED");
+		const before = rows.size;
 		for (const row of body.sessions) {
 			if ((row.projectId ?? "") !== project || row.taskParentId || archived(row) !== history ||
 				(row.kind === "orchestrator") !== orchestrator || (!project && (row.kind !== "worker" || row.mode !== "chat"))) continue;
-			rows.set(instance(row), row);
+			// Hosts predating compact lists send the entire inventory. Validate
+			// it above, but only keep it on the separate detail read.
+			rows.set(instance(row), row.artifactFiles ? { ...row, artifactFiles: undefined } : row);
 		}
 		cursor = body.nextCursor ?? "";
-		if (typeof cursor !== "string" || cursors.has(cursor)) throw new HostError("listSessions");
+		if (typeof cursor !== "string" || !/^[A-Za-z0-9_-]{0,1024}$/.test(cursor) || cursors.has(cursor))
+			throw new HostError("listSessions", 0, undefined, undefined, "MALFORMED");
 		cursors.add(cursor);
-		count++;
+		// An older daemon ignores standaloneChat. Skip unrelated worker
+		// pages without consuming the requested chat page or filter lookahead.
+		if (project || rows.size > before || !cursor) count++;
 	} while (cursor && count < limit());
+	const page = { scope, cursors, cursor, pages: count, generation, version, signal: client.signal };
 	if (tasks) {
 		const ordered = [...rows.values()];
 		if (!counts) ordered.sort((a, b) => fallbackRank(a) - fallbackRank(b));
-		return { rows: ordered, counts, cursor, pages: count, generation, version, signal: client.signal };
+		return { ...page, rows: ordered, counts };
 	}
 	const ordered: Session[] = [];
-	for (const old of previous?.rows ?? []) {
+	for (const old of prior?.rows ?? []) {
 		const row = rows.get(instance(old));
 		if (row) { ordered.push(row); rows.delete(instance(old)); }
 	}
-	return { rows: ordered.concat([...rows.values()]), cursor, pages: count, generation, version, signal: client.signal };
+	return { ...page, rows: ordered.concat([...rows.values()]) };
 }
