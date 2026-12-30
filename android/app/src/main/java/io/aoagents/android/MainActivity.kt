@@ -492,7 +492,10 @@ class MainActivity : Activity() {
                 val content = if (path == "index.html") {
                     stream.bufferedReader().use { initial.entry(it.readText()) }.byteInputStream()
                 } else stream
-                WebResourceResponse(mime, "UTF-8", 200, "OK", headers, content)
+                // Startup remounts between local stages. Reuse only the hashed,
+                // bundled logo across those mounts. Previews never reach here.
+                val policy = if (mime == "image/svg+xml") headers + ("Cache-Control" to "private, max-age=86400") else headers
+                WebResourceResponse(mime, "UTF-8", 200, "OK", policy, content)
             } catch (_: IOException) {
                 blocked()
             }
