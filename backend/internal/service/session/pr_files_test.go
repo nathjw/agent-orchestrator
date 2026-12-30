@@ -124,7 +124,9 @@ func TestPRCommitListStopsAtTheCapButEveryPRCommitStillOpens(t *testing.T) {
 	}
 	commits := importCommits(t, repo, "feature", base, fixture)
 	head := commits[len(commits)-1]
-	runGit(t, repo, "commit", "--allow-empty", "-m", "outside the pull request")
+	// After the bulk import, this commit can start a detached commit-graph
+	// writer that races t.TempDir cleanup.
+	runGit(t, repo, "-c", "maintenance.auto=false", "commit", "--allow-empty", "-m", "outside the pull request")
 	outside := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
 
 	st := newFakeStore()
