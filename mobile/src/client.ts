@@ -130,7 +130,7 @@ interface TaskWrites {
 	resolveSessionConversationApproval: Path<"resolveSessionConversationApproval"> & Interaction &
 		Pick<Schema["ControllersSessionApprovalRequest"], "decisionId">;
 	applyTaskCommand: Path<"applyTaskCommand"> & Schema["ControllersTaskCommandRequest"] &
-		({ command: "hold" | "release_hold"; reason?: never } | { command: "complete"; reason: "accepted" });
+		({ command: "hold" | "release_hold" | "archive" | "stop_and_archive" | "restore" | "reopen"; reason?: never } | { command: "complete"; reason: "accepted" });
 	archiveCompletedSession: Path<"archiveCompletedSession"> & Schema["ControllersArchiveCompletedSessionRequest"];
 	killSession: Path<"killSession">;
 	resumeAgent: Path<"resumeAgent"> & Required<NonNullable<operations["resumeAgent"]["parameters"]["query"]>>;
@@ -232,7 +232,7 @@ export class HostError extends Error {
 			// missing route should disable further guarded edits.
 			this.failure === "INCOMPATIBLE" &&
 			!["compactSessionConversation", "listChatPermissionModes", "updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation",
-					"applyTaskCommand", "archiveCompletedSession", "killSession"].includes(this.operation);
+					"resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(this.operation);
 	}
 }
 

@@ -39,6 +39,7 @@ export function sheetPortal(children: ReactNode) {
 export const PortalSheets = createContext<{ present?: () => () => void } | undefined>(undefined);
 
 interface SheetProps {
+	icon?: ReactNode;
 	title: string;
 	subtitle?: string;
 	returnAnchor?: string;
@@ -66,7 +67,7 @@ function panelFocus(dialog: HTMLDialogElement) {
 	return first?.matches("button:enabled:not(.danger)") ? first : dialog.querySelector("button");
 }
 
-export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, titlePane, anchorBar, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
+export function Sheet({ title, icon, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, titlePane, anchorBar, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
 	const portal = useContext(PortalSheets);
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
@@ -148,9 +149,9 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 		<div className="sheet-content">
 			{header && <div className={subtitle ? "bar file-heading" : "bar"}>
 				{(panel === "editor" || panel === "media" || panel === "reply-reader") && exit}
-				<h2 tabIndex={-1} id={titleId} aria-label={panel === "editor" ? title : undefined}>{subtitle ? <><bdi>{title}</bdi><small id={titleId + "-state"}>{subtitle}</small></> : title}</h2>
+				<h2 tabIndex={-1} id={titleId} aria-label={panel === "editor" ? title : undefined}>{icon}{subtitle ? <><bdi>{title}</bdi><small id={titleId + "-state"}>{subtitle}</small></> : title}</h2>
 				{tools}
-				{panel !== "editor" && panel !== "media" && panel !== "reply-reader" && exit}
+				{!icon && panel !== "editor" && panel !== "media" && panel !== "reply-reader" && exit}
 			</div>}
 			<div className="sheet-body">{navigation && panel !== "files" && exit}{children}</div>
 			{actions && <div className="actions">{actions}</div>}

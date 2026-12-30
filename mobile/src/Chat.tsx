@@ -52,6 +52,7 @@ interface Props {
 	stale: boolean;
 	recovery?: ReactNode;
 	readOnlyHeader?: boolean;
+	restoring?: boolean;
 	refreshTask?: () => unknown;
 	inputCard?: (activity: Activity, chat: Conversation) => ReactNode;
 }
@@ -172,7 +173,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 			!chat.reviewBranchGuard || !chat.reviewId ? "Update AO on the host to reply to reviewers" :
 			!chat.activeBranchId ? "Reviewer branch unverified" : !reviewerLive(chat) ?
 			chat.controller === "stopped" ? "Reviewer stopped" : "Reviewer not accepting messages" : undefined));
-	const closed = reviewer ? !!reviewReason : !canReply(row) || !!restriction(lead) || !acceptsMessages(chat);
+	const closed = reviewer ? !!reviewReason : !!props.restoring || !canReply(row) || !!restriction(lead) || !acceptsMessages(chat);
 	const eligible = !closed && !stale && readiness !== "offline";
 	const enabled = eligible && readiness === "ready";
 	const [posting, setPosting] = useState(false);
@@ -323,7 +324,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 	}, [rows, chat.turns]);
 	const ended = chat.turns.at(-1);
 	const name = reviewer?.name || agent(row);
-	const completedLead = !reviewer && !!row.projectId && row.kind === "worker" && !row.taskParentId && row.taskLifecycle === "completed";
+	const closedLead = !reviewer && row.kind === "worker" && !row.taskParentId && (row.taskLifecycle === "completed" || row.taskLifecycle === "archived");
 	const canInterrupt = turn && !closed && (!reviewer || turn.providerTurnId && chat.capabilities?.includes("interrupt"));
 	const interruptStatus = waiting ? "Waiting for the turn to stop…" : retry ? "Interrupt unconfirmed. Review the turn in More." : "";
 	const recipient = row.taskParentId ? "Child · " + name + " · " + row.id : name;
@@ -418,8 +419,8 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 	}
 	return <OpenReply.Provider value={read}>
 		{(!reviewer || chat.reviewId === reviewer.reviewId) && <ChatContext usage={chat.usage} />}
-		{!completedLead && <ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
-		{!completedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
+		{!closedLead && <ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
+		{!closedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{reason && <small>Read-only · {reason}</small>}
 		<FeedbackSource.Provider value={{ client, scope, refreshEntry }}><div className="thread document" onCopy={copyMessage}>
 			<ReadingPane jumpRef={jump} scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={request.pin ?? messageId}>
