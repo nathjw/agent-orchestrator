@@ -169,6 +169,34 @@ export async function reach(...targets) {
 	}
 }
 
+export async function checkChatEdge(pane, visible) {
+	const edge = await pane.evaluate(el => {
+		const thread = el.parentElement;
+		const style = getComputedStyle(thread, "::after");
+		if (style.content === "none" || style.visibility === "hidden") return null;
+		const bounds = () => [el.scrollTop, el.scrollHeight, ...Array.from(thread.parentElement.querySelectorAll(
+			".thread, .reading, .latest, .chat-work, .reply, .queued-replies"), node => node.getBoundingClientRect().toJSON())];
+		const painted = bounds();
+		const sheet = document.styleSheets[0];
+		const off = sheet.insertRule(".thread::after { content: none !important }");
+		const plain = bounds();
+		sheet.deleteRule(off);
+		const rect = el.getBoundingClientRect();
+		return { painted, plain, position: style.position, pointer: style.pointerEvents, image: style.backgroundImage,
+			bottom: thread.getBoundingClientRect().bottom - parseFloat(style.bottom), end: rect.bottom,
+			width: parseFloat(style.width), paneWidth: rect.width, height: parseFloat(style.height),
+			expected: Math.min(rect.height * .1, Math.max(18, Math.min(innerHeight * .045, 34))) };
+	});
+	if (!visible) return assert.equal(edge, null);
+	assert.ok(edge, "Expected the live conversation fade");
+	assert.deepEqual(edge.painted, edge.plain);
+	assert.equal(edge.position, "absolute");
+	assert.equal(edge.pointer, "none");
+	assert.match(edge.image, /linear-gradient\(.*29%.*68%/);
+	assert.equal(edge.bottom, edge.end);
+	assert.ok(Math.abs(edge.width - edge.paneWidth) < .1 && Math.abs(edge.height - edge.expected) < .1);
+}
+
 // An intentional overlay in history only. Keep measure() strict at the live edge.
 export async function checkJump(page, pane, button, before = false, capture) {
 	await settle(page);
