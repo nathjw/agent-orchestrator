@@ -81,6 +81,7 @@ class MainActivity : Activity() {
     }
 
     private var firstFrame = false
+    private var dismissSplash: (() -> Unit)? = null
     private var ready = false
     private var coldLaunch = false
     private val display by lazy { getSharedPreferences(DISPLAY, MODE_PRIVATE) }
@@ -89,6 +90,12 @@ class MainActivity : Activity() {
     }
     private var appearance = Appearance()
     private val background get() = getColor(if (appearance.light) R.color.surface_light else R.color.surface_dark)
+
+    private fun reveal() {
+        firstFrame = true
+        dismissSplash?.invoke()
+        dismissSplash = null
+    }
 
     @Suppress("DEPRECATION") // API 28–34 still draw opaque system bar backgrounds.
     private fun applyAppearance() {
@@ -118,15 +125,13 @@ class MainActivity : Activity() {
         root = FrameLayout(this)
         geometry = WindowGeometry(this, root)
         setContentView(root)
-        // Hand off from Android's splash to the painted local shell. Neither
-        // a host reply nor the draft channel participates in this barrier.
-        root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
-            override fun onPreDraw(): Boolean {
-                if (!firstFrame) return false
-                root.viewTreeObserver.removeOnPreDrawListener(this)
-                return true
+        // Let WebView draw under the system splash. Blocking traversal until
+        // page finish can leave its accessibility tree stale after a fold.
+        if (Build.VERSION.SDK_INT >= 31) {
+            splashScreen.setOnExitAnimationListener { splash ->
+                if (firstFrame) splash.remove() else dismissSplash = { splash.remove() }
             }
-        })
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
         }
@@ -138,12 +143,15 @@ class MainActivity : Activity() {
         } else {
             // Upgrade from a build with only encrypted checkpoints. Let the
             // normal local registry read seed the hint before the first draw.
+            val hold = ViewTreeObserver.OnPreDrawListener { false }
+            root.viewTreeObserver.addOnPreDrawListener(hold)
             val context = applicationContext
             worker.draft {
                 runCatching { registry(context) }
                 runOnUiThread {
                     if (!isDestroyed && !isFinishing) {
                         applyAppearance()
+                        root.viewTreeObserver.removeOnPreDrawListener(hold)
                         launch()
                     }
                 }
@@ -464,9 +472,8 @@ class MainActivity : Activity() {
             view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
                 override fun onComplete(requestId: Long) {
                     if (view === browser) {
-                        firstFrame = true
+                        reveal()
                         if (ready) root.removeCallbacks(timeout)
-                        root.invalidate()
                     }
                 }
             })
@@ -537,7 +544,7 @@ class MainActivity : Activity() {
     }
 
     private fun showError() {
-        firstFrame = true
+        reveal()
         dispose()
         root.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
