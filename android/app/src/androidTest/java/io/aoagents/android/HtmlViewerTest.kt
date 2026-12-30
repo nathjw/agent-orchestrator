@@ -262,9 +262,11 @@ class HtmlViewerTest {
         device.executeShellCommand("wm size reset")
     }
 
-    @Test fun largeReports() {
-        device.setOrientationNatural()
-        device.executeShellCommand("wm density 320")
+    private inner class Display {
+        init {
+            device.setOrientationNatural()
+            device.executeShellCommand("wm density 320")
+        }
         val activity = survey()
         val shell = requireNotNull(visibleBrowser(activity.window.decorView))
         fun resize(width: Int, height: Int) {
@@ -287,6 +289,7 @@ class HtmlViewerTest {
             check(matches())
         }
         fun capture(name: String) {
+            File(activity.cacheDir, "viewer-memory.txt").appendText("$name ${android.os.Debug.getPss()} KiB PSS\n")
             if (name.endsWith("wide")) resize(692, 716) else resize(351, 758)
             // Accessibility can see the marker a frame before WebView paints it.
             val painted = java.util.concurrent.CountDownLatch(1)
@@ -310,6 +313,9 @@ class HtmlViewerTest {
             content.recycle()
             screen.recycle()
         }
+    }
+
+    @Test fun largeReports() = with(Display()) {
         val baseline = InstrumentationRegistry.getArguments().getString("baseline") == "true"
         fun compare(theme: String) {
             resize(351, 758)
@@ -348,6 +354,101 @@ class HtmlViewerTest {
                 activity.resources.configuration.fontScale == 1.3f
             }, 10000))
             test.runOnMainSync { shell.evaluateJavascript("document.documentElement.dataset.theme = 'light'", null) }
+            compare("light")
+        } finally {
+            device.executeShellCommand("settings put system font_scale 1")
+            device.executeShellCommand("wm size reset")
+            device.executeShellCommand("wm density reset")
+        }
+    }
+
+    @Test fun largeMedia() = with(Display()) {
+        val baseline = InstrumentationRegistry.getArguments().getString("baseline") == "true"
+        fun js(expression: String): Boolean {
+            val result = LinkedBlockingQueue<String>()
+            test.runOnMainSync { shell.evaluateJavascript("Boolean($expression)") { result.offer(it) } }
+            return result.poll(3, TimeUnit.SECONDS) == "true"
+        }
+        fun await(expression: String) {
+            check(device.wait(Condition<UiDevice, Boolean> { js(expression) }, 15000)) { expression }
+        }
+        fun click(label: String) {
+            val button = "Array.from(document.querySelectorAll('button')).find(b => b.innerText.includes('$label'))"
+            await(button)
+            js("$button.click()")
+        }
+        val image = "document.querySelector('.page-image')"
+        val list = "document.querySelector('[aria-label=\"Archive contents\"]')"
+        fun ready(name: String) {
+            when {
+                baseline && name != "below.pdf" -> text("Too large to preview")
+                name.endsWith("zip") -> await(list)
+                name.endsWith("pdf") -> await("$image?.naturalHeight === 1600")
+                else -> await("$image?.naturalWidth === 500")
+            }
+        }
+        fun compare(theme: String) {
+            js("Object.assign(document.documentElement.dataset,{theme:'$theme',density:'compact'})")
+            for (name in listOf("display.png", "Checks.pdf", "screenshots.zip")) {
+                resize(351, 758)
+                click(name)
+                ready(name)
+                if (!baseline && name.endsWith("pdf")) {
+                    repeat(3) { i ->
+                        if (js("document.body.innerText.includes('Page ${i+1} of 38')")) {
+                            click("Next")
+                            await("$image?.naturalHeight === 1600 && document.body.innerText.includes('Page ${i+2} of 38')")
+                        }
+                    }
+                    text("Page 4 of 38")
+                }
+                val label = theme + "-" + name.substringAfterLast('.')
+                capture("$label-cover")
+                capture("$label-wide")
+                ready(name)
+                if (!baseline && theme == "dark") {
+                    resize(351, 758)
+                    ready(name)
+                    resize(692, 716)
+                    ready(name)
+                    if (name.endsWith("png")) {
+                        js("document.querySelector('[aria-label=\"Expand image\"]').click()")
+                        await("document.querySelector('.image-stage img')?.naturalWidth")
+                        val target = device.findObject(androidx.test.uiautomator.UiSelector().className("android.webkit.WebView"))
+                        val x = shell.width / 2
+                        val y = shell.height / 2
+                        check(target.performTwoPointerGesture(android.graphics.Point(x - 35, y), android.graphics.Point(x + 35, y),
+                            android.graphics.Point(x - 500, y), android.graphics.Point(x + 500, y), 24))
+                        await("document.querySelector('.image-detail img')?.naturalWidth > 0")
+                        capture("detail-wide")
+                        device.pressBack()
+                        await("!document.querySelector('.image-stage')")
+                    }
+                    if (name.endsWith("zip")) {
+                        click("Maps")
+                        click("unsafe.html")
+                        await("$list?.innerText.includes('separately registered')")
+                        click("display.png")
+                        ready("display.png")
+                        device.pressBack()
+                        await("$list && document.activeElement.innerText.includes('display.png')")
+                        capture("folder-wide")
+                        device.pressBack()
+                        await("$list && document.activeElement.innerText.includes('Maps')")
+                    }
+                }
+                device.pressBack()
+                await("!document.querySelector('.reader')")
+            }
+        }
+        try {
+            compare("dark")
+            click("below.pdf")
+            ready("below.pdf")
+            device.pressBack()
+            await("!document.querySelector('.reader')")
+            device.executeShellCommand("settings put system font_scale 1.3")
+            await("window.aoWindow.scale > 1.2")
             compare("light")
         } finally {
             device.executeShellCommand("settings put system font_scale 1")

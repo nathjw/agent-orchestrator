@@ -19,7 +19,8 @@ from xml.etree import ElementTree
 
 
 downloads = sys.argv[1:] == ["--downloads"]
-adaptive = downloads or sys.argv[1:] == ["--adaptive"]
+media_only = sys.argv[1:] == ["--media"]
+adaptive = downloads or media_only or sys.argv[1:] == ["--adaptive"]
 upgrade = len(sys.argv) == 3 and sys.argv[1] == "--upgrade"
 variant = "candidate" if upgrade else "fixture" if adaptive else "debug"
 package = "io.aoagents.android." + variant
@@ -290,7 +291,8 @@ class Listener(BaseHTTPRequestHandler):
                     artifact_reads.append(name)
                     self.send_response(200)
                     self.send_header("ETag", f'"{digest}"')
-                    mime = {".zip": "application/zip", ".txt": "text/plain", ".png": "image/png"}
+                    mime = {".zip": "application/zip", ".txt": "text/plain", ".png": "image/png",
+                            ".pdf": "application/pdf"}
                     self.send_header("Content-Type", mime.get(Path(name).suffix, "application/octet-stream"))
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
@@ -689,6 +691,37 @@ if sys.argv[1:] == ["--contracts"]:
 if not re.fullmatch(r"emulator-\d+", os.getenv("ANDROID_SERIAL", "")) or adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
     raise RuntimeError("Expected an isolated emulator")
 
+def check_media():
+    from media_fixture import media
+    global report, report_versions, report_hashes
+    baseline = bool(os.getenv("AO_MEDIA_BASE_APK"))
+    report = b"<p>Survey</p>"
+    report_versions = {1: report}
+    report_hashes = {1: hashlib.sha256(report).hexdigest()}
+    artifacts.update(media())
+    online.set()
+    adb("shell", "am", "force-stop", package)
+    adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
+    result = subprocess.check_output([
+        "adb", "shell", "am", "instrument", "-w", "-e", "class", "io.aoagents.android.HtmlViewerTest#largeMedia",
+        "-e", "baseline", str(baseline).lower(), package + ".test/androidx.test.runner.AndroidJUnitRunner",
+    ], text=True, timeout=220)
+    if os.getenv("AO_CAPTURE"):
+        output = Path(os.environ["AO_CAPTURE"])
+        for name in adb("shell", "run-as", package, "ls", "cache").split():
+            if re.fullmatch(r"((dark|light)-(png|pdf|zip)-(cover|wide)|(detail|folder)-wide)\.png|viewer-memory\.txt", name):
+                (output / name).write_bytes(subprocess.check_output(
+                    ["adb", "exec-out", "run-as", package, "cat", "cache/" + name], timeout=10))
+        (output / "reads.json").write_text(json.dumps(artifact_reads))
+    if "OK (1 test)" not in result or "FAILURES" in result:
+        print(re.findall(r"HtmlViewerTest[.]kt:[0-9]+", result))
+        raise RuntimeError("Media test failed")
+    expected = [] if baseline else list(artifacts)[:3]
+    if artifact_reads != expected + ["below.pdf"] + expected:
+        raise RuntimeError("Unexpected artifact reads: " + str(artifact_reads))
+    print("Verified downloads, page turns, region detail, archive Back and fold passed", artifact_reads)
+
+
 def check_adaptive(port):
     global report, report_versions, report_hashes
     # Keep pairing codes and server credentials out of instrumentation.
@@ -882,7 +915,7 @@ if upgrade:
     text("No host paired.")
     print("Cold release install rendered offline React pairing")
 if adaptive:
-    adb("install", "-r", "app/build/outputs/apk/fixture/app-fixture.apk")
+    adb("install", "-r", os.environ.get("AO_MEDIA_BASE_APK", "app/build/outputs/apk/fixture/app-fixture.apk") if media_only else "app/build/outputs/apk/fixture/app-fixture.apk")
     adb("shell", "am", "start", "-W", "-S", "-n", component)
 
 with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
@@ -891,6 +924,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
     try:
         pair(port, code)
         text("Pairing saved")
+        if media_only:
+            check_media()
+            sys.exit(0)
         if adaptive:
             check_adaptive(port)
             sys.exit(0)
