@@ -829,7 +829,19 @@ func (r SessionRuntime) ownedWork(ctx context.Context, i domain.WorkQueueItem) (
 	if err != nil {
 		return work, err
 	}
-	check := workflow.RequestSettlement(i.ID, i.LeadSessionID, i.OrchestratorID, requests)
+	// Avoid loading the project's sessions for active work. A pending
+	// callback may require that snapshot to verify supervisor retirement.
+	check := workflow.RequestSettlement(i, requests, nil)
+	var rows []domain.SessionRecord
+	if check.OK() || i.ID != "" && check.Reason == "wake_pending" {
+		rows, err = r.Store.ListSessions(ctx, i.ProjectID)
+		if err != nil {
+			return work, err
+		}
+		if !check.OK() {
+			check = workflow.RequestSettlement(i, requests, rows)
+		}
+	}
 	work.Requests = check
 	switch check.Reason {
 	case "request_limit":
@@ -839,10 +851,6 @@ func (r SessionRuntime) ownedWork(ctx context.Context, i domain.WorkQueueItem) (
 	}
 	if !check.OK() {
 		return work, nil
-	}
-	rows, err := r.Store.ListSessions(ctx, i.ProjectID)
-	if err != nil {
-		return work, err
 	}
 	for _, rec := range rows {
 		if rec.ID != i.LeadSessionID && rec.TaskParentID != i.LeadSessionID {

@@ -319,12 +319,27 @@ func createSupervisor(t *testing.T, st *sqlite.Store, project domain.ProjectID) 
 	return rec.ID
 }
 
-func TestConflictAttentionFollowsReplacementOrchestrator(t *testing.T) {
-	s, st, rt, coordinator, delivery, item := attentionDeliveryFixtureWithMode(t, domain.SessionModeChat)
-	ctx := t.Context()
+func setConflict(rt *SessionRuntime) {
 	task := rt.Sessions.(readySessions).task
 	task.PRs = []domain.PRFacts{{URL: "pr", HeadSHA: "head", Mergeability: domain.MergeConflicting}}
 	rt.Sessions = readySessions{task: task}
+}
+
+func startReplacementChat(t *testing.T, delivery *attentionDelivery, project domain.ProjectID) domain.SessionID {
+	t.Helper()
+	ctx, st := t.Context(), delivery.store
+	next := createSupervisor(t, st, project)
+	conv, err := st.CreateConversation(ctx, "replacement", domain.ConversationScopeSession, project, next, time.Now())
+	require.NoError(t, err)
+	delivery.conversation = conv.ID
+	require.NoError(t, st.ClaimChatControllerGeneration(ctx, next, "attention-generation"))
+	return next
+}
+
+func TestConflictAttentionFollowsReplacementOrchestrator(t *testing.T) {
+	s, st, rt, coordinator, delivery, item := attentionDeliveryFixtureWithMode(t, domain.SessionModeChat)
+	ctx := t.Context()
+	setConflict(rt)
 	original, err := rt.Progress(ctx, item)
 	require.NoError(t, err)
 	require.Equal(t, "needs_attention", original.State)
@@ -339,11 +354,7 @@ func TestConflictAttentionFollowsReplacementOrchestrator(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "unknown", gap.State)
 
-	next := createSupervisor(t, st, item.ProjectID)
-	conv, err := st.CreateConversation(ctx, "replacement", domain.ConversationScopeSession, item.ProjectID, next, time.Now())
-	require.NoError(t, err)
-	delivery.conversation = conv.ID
-	require.NoError(t, st.ClaimChatControllerGeneration(ctx, next, "attention-generation"))
+	next := startReplacementChat(t, delivery, item.ProjectID)
 	for range 2 {
 		p, err := rt.Progress(ctx, item)
 		require.NoError(t, err)
