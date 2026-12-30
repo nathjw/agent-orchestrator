@@ -39,13 +39,13 @@ export function useManualCompact(chat: ThreadSnapshot, verified: boolean) {
 
 // A busy controller can be dispatching the queue. Only a durable turn (or
 // our own outstanding compact request) identifies work in this thread.
-export function currentWork(chat: ThreadSnapshot, manual: boolean): Work | undefined {
+export function currentWork(chat: ThreadSnapshot, manual: boolean, withdrawn: Set<string>): Work | undefined {
 	if (!chat.conversationId || !acceptsMessages(chat) || chat.controller === "hibernated" ||
 		chat.threadState?.status === "system_error" || chat.threadState?.waitingOn?.length) return;
 	const turn = activeTurn(chat);
 	if (manual && !turn) return { label: compactLabel };
 	if (!turn || turn.completedAt || turn.id === chat.settledTurn) return;
-	if (chat.activities.some(a => a.turnId === turn.id && a.status === "pending" &&
+	if (chat.activities.some(a => a.turnId === turn.id && a.status === "pending" && !withdrawn.has(a.id) &&
 		(a.activityKind === "approval" || a.activityKind === "user_input"))) return;
 
 	// Retained history and prepends can still contain old, unrefreshed

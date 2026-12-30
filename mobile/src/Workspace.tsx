@@ -563,7 +563,7 @@ function useNavigationTap() {
 
 export function ReadingPane({ scope, label, children, follow, messageId, ordered, refresh, refreshLabel, jumpRef }: {
 	jumpRef?: RefObject<(() => void) | null>;
-	scope: Scope; label: string; children: ReactNode; follow?: boolean; messageId?: string; refresh?: () => unknown; refreshLabel?: string; ordered?: boolean | "groups";
+	scope: Scope; label: string; children: ReactNode; follow?: boolean; messageId?: string | { id: string; sequence: number }; refresh?: () => unknown; refreshLabel?: string; ordered?: boolean | "groups";
 }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const store = useStore();
@@ -588,6 +588,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			if (ordered) cached = anchors;
 			return anchors;
 		}
+		const findAnchor = (item?: string) => item && rows().find(node => node.dataset.anchor === item);
 		function firstVisible(y: number) {
 			// Adjacent lanes restart at the same height. Search each ordered
 			// group in traversal order, including after a one-column reflow.
@@ -624,7 +625,8 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		let viewportHeight = 0;
 		let previousReplyHeight = 0;
 		let previousWorkHeight = 0;
-		let target = messageId;
+		const request = typeof messageId === "object" ? messageId : undefined;
+		let target = typeof messageId === "string" ? messageId : request?.id;
 		if (!store.get(id)) pane.scrollTop = 0;
 		const atBottom = () => pane.scrollHeight - pane.clientHeight - pane.scrollTop < 2;
 		function restore() {
@@ -634,17 +636,22 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			viewportHeight = window.innerHeight;
 			previousReplyHeight = replyHeight();
 			previousWorkHeight = workHeight();
-			const pinned = target && rows().find(row => row.dataset.anchor === target);
+			const original = store.get(id) as (Anchor & { requestContext?: Anchor }) | undefined;
+			let saved = original;
+			const pinned = findAnchor(target);
 			if (pinned) {
 				// A collapsed group borrows its first step's anchor. Wait for
 				// useTimeline to reveal that row before consuming the pin.
 				if (pinned.matches(".step-group > button")) return;
 				const step = pinned.closest(".step-group");
 				const offset = step?.querySelector(":scope > button[aria-expanded=true]")?.getBoundingClientRect().height ?? 0;
-				store.set(id, { item: target, offset, top: 0 });
+				// Keep a little preceding context when there is room. Retain
+				// the exact request and its cursor for folds and Back.
+				const room = height - pinned.offsetHeight - 53;
+				saved = { item: target, sequence: request?.sequence,
+					offset: request ? Math.max(0, Math.min(96, room)) : offset, top: 0 };
 				target = undefined;
 			}
-			const saved = store.get(id) as Anchor | undefined;
 			if (follow && !saved) {
 				pane.scrollTop = pane.scrollHeight;
 				lastTop = pane.scrollTop;
@@ -652,7 +659,13 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 				return;
 			}
 			if (!saved) return;
-			const row = saved.item && rows().find(node => node.dataset.anchor === saved.item);
+			let row = findAnchor(saved.item);
+			// A resolved request can fold into the preceding steps. Only
+			// promote a fallback that is actually in the restored history.
+			if (!row && saved.requestContext) {
+				row = findAnchor(saved.requestContext.item);
+				if (row) saved = saved.requestContext;
+			}
 			if (row) {
 				const box = row.getBoundingClientRect();
 				// A hinge can shorten the pane below a focused card. Keep its
@@ -660,7 +673,15 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 				const offset = (ordered === "groups" || evidence) && row.contains(document.activeElement)
 					? Math.min(saved.offset, Math.max(0, height - box.height)) : saved.offset;
 				pane.scrollTop += box.top - top() - offset;
+				// Save the nearby row with the request so it survives Back.
+				// Recompute after a fold or prepend, including on a later visit.
+				if (pinned && request || saved.requestContext) {
+					const context = position();
+					if (JSON.stringify(context) !== JSON.stringify(saved.requestContext))
+						saved = { ...saved, top: context.top, requestContext: context };
+				}
 			} else pane.scrollTop = saved.top;
+			if (saved !== original) store.set(id, saved);
 			// Keep the anchor through a temporary clamp, but only offer a
 			// jump when there is content below the restored position.
 			if (follow) setAway(!atBottom());
@@ -698,7 +719,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			}
 			remember();
 		}
-		function remember() {
+		function position(): Anchor {
 			const y = top();
 			// Tab can cross columns without scrolling. Preserve the focused
 			// card or lane header on a fold until the reader scrolls past it.
@@ -709,9 +730,12 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			// Include the beginning of the expanded run in the history request
 			// on Back, while restoring the offset against the actual step.
 			const group = row?.parentElement?.dataset;
-			const next = { item: row?.dataset.anchor, start: group?.start,
+			return { item: row?.dataset.anchor, start: group?.start,
 				sequence: Number(group?.startSequence ?? row?.dataset.sequence) || undefined,
 				offset: row ? row.getBoundingClientRect().top - y : 0, top: pane.scrollTop };
+		}
+		function remember() {
+			const next = position();
 			if (JSON.stringify(next) !== JSON.stringify(store.get(id))) store.set(id, next);
 		}
 		// Expanding a large step group or selecting text at the tail is an

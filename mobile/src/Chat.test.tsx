@@ -9,6 +9,7 @@ import { workspaceLimit } from "./hosts";
 import { Frame } from "./Header";
 import { Chat } from "./Chat";
 import type { Reviewer } from "./reviewers";
+import type { RequestInbox } from "./ChatRequest";
 import { PairedClient, type Conversation, type Session } from "./client";
 import { withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { promptParts } from "./PromptFiles";
@@ -78,9 +79,9 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			})));
 		}
 	} };
-	const view = (client?: PairedClient, reviewer?: Reviewer) => <Workspace handle="test" port={storage} initial={state.saved}>
+	const view = (client?: PairedClient, options?: { reviewer?: Reviewer; inbox?: RequestInbox }) => <Workspace handle="test" port={storage} initial={state.saved}>
 		<Frame drawer={<div />} project="Park" search={() => {}} host={{ handle: "test", label: "Home", status: "ONLINE", address: "https://test.invalid" }}>
-			<Chat {...pin} reviewer={reviewer} nav={{} as Navigation} handle="test" client={client} row={recipient} lead={lead} stale={false} />
+			<Chat {...pin} {...options} nav={{} as Navigation} handle="test" client={client} row={recipient} lead={lead} stale={false} />
 		</Frame>
 	</Workspace>;
 	return { state, calls, view, connect };
@@ -2948,7 +2949,7 @@ it("waits for visibility, pins every section to the reviewer and avoids duplicat
 		disconnect() {}
 	});
 	onTestFinished(() => { vi.unstubAllGlobals(); });
-	render(view(client, reviewer));
+	render(view(client, { reviewer }));
 	await screen.findByText("Loading feedback…");
 	expect(calls).toHaveLength(0);
 	act(() => reveal());
@@ -3508,13 +3509,13 @@ it("keeps quiet work and empty streams visible alongside queue actions and clear
 	signal();
 });
 
-it.each(["queued", "rolled back", "recovering", "interrupted", "waiting", "idle"])("has no activity line for %s evidence", async state => {
+it.each(["queued", "rolled back", "recovering", "interrupted", "idle"])("has no activity line for %s evidence", async state => {
 	const { state: { chat }, view, connect } = fixture();
 	Object.assign(chat, {
 		controller: state === "recovering" ? "recovering" : "busy", latestSequence: 2,
 		turns: state === "idle" ? [] : [{ ...running, rolledBack: state === "rolled back",
 			state: state === "queued" || state === "interrupted" ? state : "running" }],
-		threadState: state === "waiting" ? { waitingOn: ["waiting_on_approval"] } : undefined,
+		threadState: { waitingOn: ["waiting_on_approval"] },
 		activities: [startedCompact],
 	});
 	render(view(connect()));
@@ -3586,4 +3587,293 @@ it.each(["started", "idle", "lost"])("retains the accepted compact across a lagg
 		expect(screen.getByTestId("lattice-loader")).toBe(lattice);
 	} else signal();
 	expect(screen.queryByText("Conversation compacted")).toBeNull();
+});
+
+function outside(approval = true) {
+	const f = pending(approval);
+	const { state } = f;
+	const page = { ...state.chat, activeBranchId: "root", latestSequence: 14, mobilePage: true,
+		threadState: { waitingOn: [approval ? "waiting_on_approval" : "waiting_on_user_input"] } };
+	state.chat = { ...page, oldestSequence: 3, hasMoreBefore: true, activities: [],
+		messages: Array.from({ length: 12 }, (_, i) => message(3 + i, "Newer " + i)) };
+	const reads: number[] = [];
+	state.earlier = before => { reads.push(before); return page; };
+	return { ...f, page, reads };
+}
+
+it.each([true, false])("discovers an off-page decision without a route pin and retires it in place (approval %s)", async approval => {
+	const refresh = controlConversationRefresh();
+	const { view, connect, state, calls, page, reads } = outside(approval);
+	const client = connect();
+	render(view(client));
+	await act(() => vi.advanceTimersByTimeAsync(0));
+	const label = approval ? "Approval needed" : "Answer needed";
+	const action = approval ? "Allow once" : "Choose answer";
+	expect(reads).toEqual([3]);
+	expect(screen.queryByText(action)).toBeNull();
+	expect(document.querySelectorAll(".chat-work")).toHaveLength(1);
+	text("Keep the old markers.");
+	fireEvent.click(button(label));
+	expect(button(action)).toBeEnabled();
+	expect(screen.queryByRole("button", { name: label })).toBeNull();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.getByDisplayValue("Keep the old markers.")).not.toHaveFocus();
+	if (approval) {
+		fireEvent.click(button(action));
+		expect(screen.getByRole("dialog")).toBeVisible();
+	}
+	page.activities[0].status = "resolved";
+	page.activities[0].revision++;
+	state.chat.threadState = undefined;
+	act(() => client.invalidate());
+	await refresh();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.queryByText(action)).toBeNull();
+	signal("Working…");
+	expect(calls).toHaveLength(0);
+	expect(reads).toEqual([3, 3]);
+});
+
+it.each(["branch", "session", "turn", "wrong kind", "missing id", "empty", "old revision"])(
+	"leaves an unverified wait passive after %s", async reason => {
+	const { view, connect, page, calls } = outside();
+	const request = page.activities[0];
+	if (reason === "branch") page.activeBranchId = "other";
+	if (reason === "session") page.sessionId = "other";
+	if (reason === "turn") page.turns = [{ ...running, providerTurnId: "next" }];
+	if (reason === "wrong kind") request.activityKind = "user_input";
+	if (reason === "missing id") delete request.requestId;
+	if (reason === "empty") page.activities = [];
+	if (reason === "old revision") request.revision = -1;
+	render(view(connect()));
+	await screen.findByText("Waiting for input");
+	await waitFor(() => expect(button("Earlier messages")).toHaveAttribute("aria-busy", "false"));
+	expect(screen.queryByText("Approval needed")).toBeNull();
+	expect(screen.queryByText("Allow once")).toBeNull();
+	expect(screen.getByText("Waiting for input").closest("button")).toBeNull();
+	expect(document.querySelectorAll(".chat-work")).toHaveLength(1);
+	expect(calls).toHaveLength(0);
+});
+
+it.each(["LIMIT", metadataLimit] as const)("keeps a verified head and retries a blocked request page (%s)", async failure => {
+	const { view, connect, state, page, calls } = outside();
+	const history = vi.fn((): PageLimit => failure);
+	state.earlier = history;
+	render(view(connect()));
+	const retry = await screen.findByRole("button", { name: "Retry earlier messages" });
+	expect(history.mock.calls).toEqual([[3, 12], [3, 4], [3, 1]]);
+	expect(screen.getByText("Newer 11")).toBeVisible();
+	expect(screen.getByText("Waiting for input")).toBeVisible();
+	expect(screen.queryByText("Approval needed")).toBeNull();
+	expect(screen.queryByText("Allow once")).toBeNull();
+	state.earlier = () => page;
+	fireEvent.click(retry);
+	expect(await screen.findByRole("button", { name: "Allow once" })).toBeEnabled();
+	expect(screen.queryByText("Earlier messages unavailable")).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
+it("keeps the manual cursor available when only a deeper request page exceeds the limit", async () => {
+	const { view, connect, state, calls } = outside();
+	const history = vi.fn((before: number): Conversation | PageLimit => before === 3 ?
+		{ ...state.chat, oldestSequence: 2, messages: [message(2, "Earlier reply")] } : metadataLimit);
+	state.earlier = history;
+	render(view(connect()));
+	await waitFor(() => expect(history).toHaveBeenCalledTimes(4));
+	expect(history.mock.calls).toEqual([[3, 12], [2, 12], [2, 4], [2, 1]]);
+	expect(screen.getByText("Waiting for input")).toBeVisible();
+	fireEvent.click(button("Earlier messages"));
+	expect(await screen.findByText("Earlier reply")).toBeVisible();
+	expect(screen.queryByText("Earlier messages unavailable")).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
+it("bounds a provider-only lookup across unchanged live reads and keeps manual paging", async () => {
+	const refresh = controlConversationRefresh();
+	const { view, connect, state } = outside();
+	state.chat.oldestSequence = 50;
+	state.chat.latestSequence = 61;
+	state.chat.messages = Array.from({ length: 12 }, (_, i) => message(50 + i, "Newer " + i));
+	const cursors: number[] = [];
+	state.earlier = before => {
+		cursors.push(before);
+		return { ...state.chat, oldestSequence: before - 1, messages: [message(before - 1, "Earlier")] };
+	};
+	const client = connect();
+	render(view(client));
+	await act(() => vi.advanceTimersByTimeAsync(2100));
+	expect(cursors).toEqual([50, 49, 48, 47]);
+	state.chat.messages.shift();
+	state.chat.oldestSequence++;
+	state.chat.messages.push({ ...message(++state.chat.latestSequence, "Follow up", "desk"), turnId: "next" });
+	state.chat.turns.push({ id: "next", requestedAt: "", state: "queued",
+		queuedPrompt: { messageId: "62", revision: 1, sequence: 62 } });
+	act(() => client.invalidate());
+	await refresh();
+	expect(button(/^Show 1 queued/)).toBeEnabled();
+	expect(cursors).toEqual([50, 49, 48, 47]);
+	expect(screen.getByText("Waiting for input")).toBeVisible();
+	fireEvent.click(button("Earlier messages"));
+	await act(() => vi.advanceTimersByTimeAsync(0));
+	expect(cursors[4]).toBe(50);
+	expect(screen.getByText("Earlier")).toBeVisible();
+	state.chat.threadState = undefined;
+	act(() => client.invalidate());
+	await refresh();
+	signal("Working…");
+});
+
+it.each(["poll first", "page first", "withdrawn"])("merges a held request lookup across a poll (%s)", async order => {
+	controlConversationRefresh();
+	const { state, connect, view, calls, page } = outside();
+	let release!: () => void;
+	let releasePoll!: () => void;
+	let lookups = 0;
+	state.earlier = () => {
+		lookups++;
+		state.holdPage = send => { release = send; };
+		return page;
+	};
+	const client = connect();
+	render(view(client));
+	await act(() => vi.advanceTimersByTimeAsync(0));
+	expect(screen.getByText("Waiting for input")).toBeVisible();
+	state.holdPage = send => { releasePoll = send; };
+	if (order === "withdrawn") state.chat.threadState = undefined;
+	state.chat.messages[0].text = "Revised at same sequence";
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	state.holdPage = undefined;
+	if (order === "page first") await act(async () => release());
+	await act(async () => releasePoll());
+	expect(screen.getByText("Revised at same sequence")).toBeVisible();
+	if (order !== "page first") await act(async () => release());
+	expect(lookups).toBe(1);
+	if (order !== "withdrawn") {
+		fireEvent.click(button("Approval needed"));
+		expect(button("Allow once")).toBeEnabled();
+		expect(screen.getByText("Revised at same sequence")).toBeVisible();
+	} else {
+		signal("Working…");
+		expect(screen.queryByText("Approval needed")).toBeNull();
+	}
+	expect(calls).toHaveLength(0);
+});
+
+const reference = { project: "park", task: "one", agent: "one", created: "now", agentCreated: "now",
+	kind: "approval" as const, chat: true, title: "one", ref: "first", revision: 3 };
+
+it.each([{ project: "other" }, { created: "other" }, { agentCreated: "other" }, { agent: "other" },
+	{ status: "unread" }, { kind: "gate" as const }, { kind: "needs_input" as const }])(
+	"ignores unrelated Inbox evidence %j", async patch => {
+	const { state, connect, view, reads } = outside();
+	state.chat.threadState = undefined;
+	render(view(connect(), { inbox: { complete: true, currentRows: [{ ...reference, ...patch }] } }));
+	await screen.findByText("Working…");
+	expect(reads).toEqual([]);
+});
+
+it("requires the live Inbox reference and retires its review on withdrawal from a complete window", async () => {
+	const { state, connect, view, page, calls } = outside();
+	state.chat.threadState = undefined;
+	const client = connect();
+	const app = render(view(client, { inbox: { complete: true, currentRows: [{ ...reference, ref: "unrelated" }] } }));
+	await screen.findByText("Waiting for input");
+	expect(screen.queryByText("Approval needed")).toBeNull();
+	app.rerender(view(client, { inbox: { complete: true, currentRows: [{ ...reference, revision: 4 }] } }));
+	await waitFor(() => expect(button("Earlier messages")).toBeEnabled());
+	expect(screen.queryByText("Approval needed")).toBeNull();
+	app.rerender(view(client, { inbox: { complete: true, currentRows: [reference] } }));
+	fireEvent.click(await screen.findByRole("button", { name: "Approval needed" }));
+	fireEvent.click(button("Allow once"));
+	app.rerender(view(client, { inbox: { complete: false, currentRows: [] } }));
+	expect(screen.getByRole("dialog")).toBeVisible();
+	app.rerender(view(client, { inbox: { complete: true, currentRows: [] } }));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.queryByText("Allow once")).toBeNull();
+	expect(page.activities[0].status).toBe("pending");
+	signal("Working…");
+	expect(calls).toHaveLength(0);
+});
+
+it("keeps a stable decision across list reorder and advances on settlement", async () => {
+	const refresh = controlConversationRefresh();
+	const { state, view, connect } = pending();
+	const first = state.chat.activities[0];
+	state.chat.activities.push({ ...first, id: "second", requestId: "permit", sequence: 3, detail: permission, activityKind: "approval" });
+	state.chat.latestSequence++;
+	const client = connect();
+	const observed = new Set<Element>();
+	vi.stubGlobal("IntersectionObserver", class {
+		observe(node: Element) { observed.add(node); }
+		disconnect() { observed.clear(); }
+	});
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	const app = render(view(client));
+	await act(() => vi.advanceTimersByTimeAsync(0));
+	expect(button("Answer needed")).toBeEnabled();
+	expect([...observed][0]).toHaveAttribute("data-anchor", first.id);
+	state.chat.activities.reverse();
+	act(() => client.invalidate());
+	await refresh();
+	expect(button("Answer needed")).toBeEnabled();
+	first.status = "resolved";
+	act(() => client.invalidate());
+	await refresh();
+	expect(button("Approval needed")).toBeEnabled();
+	expect(document.querySelectorAll(".chat-work")).toHaveLength(1);
+	app.rerender(view());
+	expect(screen.queryByText("Approval needed")).toBeNull();
+	expect(button("Allow once")).toBeDisabled();
+});
+
+it.each(["revision", "branch", "request", "settled", "desktop"])(
+	"revalidates a navigated permission on its original page before posting (%s)", async change => {
+	const { view, connect, page, calls } = outside();
+	render(view(connect()));
+	fireEvent.click(await screen.findByRole("button", { name: "Approval needed" }));
+	fireEvent.click(button("Allow once"));
+	if (change === "revision") page.activities[0].revision++;
+	if (change === "branch") page.activeBranchId = "another";
+	if (change === "request") page.activities[0].requestId = "another";
+	if (change === "settled") page.activities[0].status = "resolved";
+	if (change === "desktop") page.activities[0].desktopDetails = true;
+	fireEvent.click(within(screen.getByRole("dialog")).getByText("Allow once"));
+	await screen.findByText(/Request changed or refused/);
+	expect(calls).toHaveLength(0);
+});
+
+it("keeps a live permission when it moves off the head, then drops confirmation if verification fails", async () => {
+	const refresh = controlConversationRefresh();
+	const { state, connect, view, page, reads, calls } = outside();
+	const head = state.chat;
+	state.chat = { ...page, latestSequence: 2 };
+	const client = connect();
+	render(view(client));
+	await act(() => vi.advanceTimersByTimeAsync(0));
+	fireEvent.click(button("Allow once"));
+	state.chat = head;
+	act(() => client.invalidate());
+	await refresh();
+	expect(reads).toEqual([3]);
+	expect(screen.getByRole("dialog")).toBeVisible();
+	state.earlier = () => "LIMIT";
+	act(() => client.invalidate());
+	await refresh();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.queryByText("Allow once")).toBeNull();
+	expect(screen.getByText(/complete request on Desktop/)).toBeVisible();
+	expect(screen.getByText("Waiting for input")).toBeVisible();
+	expect(calls).toHaveLength(0);
+});
+
+it("does not surface a request or read ahead in read-only Chat", async () => {
+	const { view, connect, state } = fixture(undefined, { ...row, interactionState: "blocked" });
+	state.chat = outside().state.chat;
+	const read = vi.fn(() => outside().page);
+	state.earlier = read;
+	render(view(connect()));
+	await screen.findByText(/Read-only/);
+	expect(document.querySelector(".chat-work")).toBeNull();
+	expect(button("Earlier messages")).toBeEnabled();
+	expect(read).not.toHaveBeenCalled();
 });

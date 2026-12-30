@@ -101,6 +101,7 @@ export type ThreadSnapshot = Conversation & {
 	offPage?: Message[]; pendingDepartures?: number[];
 	gaps?: number[]; historyLimited?: { cursor: number; signal: AbortSignal };
 	headStart?: number; headRead?: number; settledTurn?: string;
+	requestBoundary?: number; unverifiedRequests?: Set<string>;
 };
 
 // Keep both ends and the linked or visible row when reading far back. Never
@@ -229,6 +230,17 @@ async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | und
 		(allowance -= retainedSize(m)) >= 0);
 }
 
+export const isDecision = (a: Activity) => a.activityKind === "approval" || a.activityKind === "user_input";
+
+function sameRequestTurn(head: Conversation, page: Conversation) {
+	const turn = activeTurn(head);
+	const older = activeTurn(page);
+	return identity(page) === identity(head) && page.reviewId === head.reviewId && (!head.reviewId || page.reviewBranchGuard) &&
+		(!head.harness || !page.harness || page.harness === head.harness) && (!head.mobilePage || page.mobilePage) &&
+		turn && older && !older.completedAt && turn.id === older.id && turn.providerTurnId === older.providerTurnId &&
+		page.controller === "busy" && acceptsMessages(page) && page.threadState?.status !== "system_error";
+}
+
 // Only one ordered reader per visible conversation. Coalesce foreground
 // changes and also sample active text revisions that don't advance sequence.
 export function useConversation(api: PairedClient | undefined, scope: ChatScope, anchor?: string, sequence?: number, turnId?: string) {
@@ -244,19 +256,26 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 		// A replay can predate an in-place completion even at the same
 		// sequence. Don't resurrect a settled turn, tool or compaction.
 		if (same) {
-			// Only suppress the visual signal. Input and interrupt controls
-			// still validate the actual host turn and request independently.
+			// settledTurn only suppresses progress and navigation signals.
+			// InputCard verifies a fresh request against the actual live turn.
 			const active = activeTurn(next);
 			const priorTurn = active && previous.turns.find(t => t.id === active.id);
 			if (priorTurn && (previous.settledTurn === priorTurn.id || priorTurn.rolledBack ||
 				!["running", "queued"].includes(priorTurn.state))) next.settledTurn = priorTurn.id;
 			const activities = new Map(previous.activities.map(a => [a.id, a]));
 			next.activities = next.activities.map(a => {
-				if (a.activityKind === "approval" || a.activityKind === "user_input") return a;
 				const prior = activities.get(a.id);
-				return prior && prior.activityKind === a.activityKind && prior.turnId === a.turnId && prior.sequence === a.sequence &&
-					(prior.revision > a.revision || prior.revision === a.revision &&
-						!["pending", "running"].includes(prior.status) && ["pending", "running"].includes(a.status)) ? prior : a;
+				if (!prior || prior.activityKind !== a.activityKind || prior.turnId !== a.turnId || prior.sequence !== a.sequence) return a;
+				if (isDecision(a)) {
+					// Never substitute a cached pending decision for a live read.
+					if (a.status !== "pending") return a;
+					if (prior.status !== "pending" && prior.revision >= a.revision) return prior;
+					if (prior.revision > a.revision || prior.requestId !== a.requestId)
+						(next.unverifiedRequests ??= new Set()).add(a.id);
+					return a;
+				}
+				return prior.revision > a.revision || prior.revision === a.revision &&
+					!["pending", "running"].includes(prior.status) && ["pending", "running"].includes(a.status) ? prior : a;
 			});
 		}
 		// The live reader's signal changes on reconnect or a continuity gap.
@@ -295,21 +314,25 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 				const boundary = next.oldestSequence;
 				headStart = boundary ?? 0;
 				next = mergeHistory(previous, next);
+				if (previous.requestBoundary && boundary && next.oldestSequence! < boundary)
+					next.requestBoundary = Math.min(previous.requestBoundary, boundary);
 				if (previous.gaps?.length && boundary && previous.oldestSequence! < boundary)
 					next.gaps = [...new Set(previous.gaps.map(first => Math.min(first, boundary)))];
 				// A resolution updates the old sequence in place. Refresh retained
 				// gates even when newer queued messages own the entire live page.
 				const retained = next.activities.filter(a => boundary && a.sequence < boundary &&
-					a.status === "pending" && (a.activityKind === "user_input" || a.activityKind === "approval"));
+					a.status === "pending" && isDecision(a));
 				for (const item of retained) {
+					(next.unverifiedRequests ??= new Set()).add(item.id);
 					const refreshed = await optionalPage(item.sequence + 1);
-					if (!refreshed) {
-						// Preserve the request, but retire its actionable copy until verified.
-						next.activities = next.activities.map(a => a === item ? { ...a, desktopDetails: true } : a);
-						continue;
-					}
-					const current = refreshed.activities.filter(a => a.sequence === item.sequence);
-					next.activities = next.activities.flatMap(a => a === item ? current : [a]);
+					if (!refreshed) continue;
+					const current = refreshed.activities.find(a => a.sequence === item.sequence && a.id === item.id &&
+						a.activityKind === item.activityKind && a.turnId === item.turnId);
+					if (current && current.status === "pending" && (!sameRequestTurn(next, refreshed) ||
+						current.requestId !== item.requestId || current.revision < item.revision)) continue;
+					next.unverifiedRequests?.delete(item.id);
+					next.activities = current ? next.activities.map(a => a === item ? current : a) :
+						next.activities.filter(a => a !== item);
 				}
 			}
 		}
@@ -378,12 +401,58 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 			},
 		});
 	}
+	// Polls can refresh the live tail while the lookup is in flight. Keep only
+	// the requested pages and apply them to the latest compatible snapshot.
+	function findRequest(match: (a: Activity) => boolean, current: () => boolean) {
+		const chat = query.value;
+		if (historyLimited || !chat?.hasMoreBefore || !chat.oldestSequence) return;
+		const start = chat.oldestSequence;
+		const flags = (head: ThreadSnapshot) => JSON.stringify([...(head.threadState?.waitingOn ?? [])].sort());
+		const overlaps = (head: ThreadSnapshot) => current() && !!sameRequestTurn(chat, head) &&
+			activeTurn(head)?.id !== head.settledTurn && flags(chat) === flags(head) &&
+			!!head.hasMoreBefore && (head.oldestSequence ?? Infinity) <= start;
+		query.prepend({
+			overlaps,
+			matches: head => overlaps(head) && head.oldestSequence === start,
+			async read(client, signal) {
+				const pages: Conversation[] = [];
+				let cursor = start;
+				while (pages.length < 4 && current()) {
+					let older: Conversation;
+					try {
+						older = await readPage(client, chat.sessionId, signal, cursor, scope.reviewer);
+					} catch (error) {
+						// Only the first page shares the manual history cursor.
+						if (error instanceof HostError && [403, 404, 410].includes(error.status)) throw error;
+						if (cursor === start && conversationPageLimit(error)) throw error;
+						break;
+					}
+					if (signal.aborted || !sameRequestTurn(chat, older) || !older.oldestSequence ||
+						older.oldestSequence >= cursor || ![...older.messages, ...older.activities].every(row =>
+							Number.isSafeInteger(row.sequence) && row.sequence >= older.oldestSequence! && row.sequence < cursor)) break;
+					pages.push(older);
+					const found = older.activities.find(match);
+					if (found) return head => {
+						if (!overlaps(head) || found.sequence >= head.oldestSequence! ||
+							head.activities.some(a => a.id === found.id || match(a))) return head;
+						const merged = pages.reduce<ThreadSnapshot>((tail, page) => prependHistory(page, tail), head);
+						const prefix = retainHistory(merged, true, anchor || found.id, turnId);
+						return prefix.activities.includes(found)
+							? { ...prefix, requestBoundary: head.requestBoundary ?? head.oldestSequence } : head;
+					};
+					if (!older.hasMoreBefore) break;
+					cursor = older.oldestSequence;
+				}
+				return head => head;
+			},
+		});
+	}
 	function refreshEntry(sequence: number, token: string) {
 		if (!query.value) return;
 		changed.current = { instance: scope.instance, branch: identity(query.value), sequence, token };
 		query.refresh();
 	}
-	return { ...query, historyLimited, earlier, refreshEntry };
+	return { ...query, historyLimited, earlier, refreshEntry, findRequest };
 }
 
 export function restriction(row: Session) {
