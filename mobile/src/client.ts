@@ -37,7 +37,6 @@ export type Projects = Output<"listProjects">;
 export type Scope = Readonly<{ handle: string; generation: string }>;
 export type Change = { type: string; seq: string; projectId: string; sessionId: string };
 type Listener = (change?: Change, reason?: "periodic") => void;
-export const idleRefreshMs = 90000;
 type Attachment = Required<Pick<Schema["WorkQueueAttachmentInput"], "name" | "mimeType" | "data">>;
 type Draft = Required<Pick<Input<"createWorkQueueItem">, "laneId" | "title" | "prompt" | "clientRequestId">> &
 	{ draft: true; attachments?: [Attachment] };

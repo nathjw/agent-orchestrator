@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { toSessionActivity, toSessionStatus } from "../../packages/product-ui/src/session-models";
 import { getAgentActivityView, getSessionStatusView } from "../../packages/product-ui/src/session-presentation";
-import { conversationPageLimit, HostError, idleRefreshMs, type PairedClient, type Session, type TaskCounts } from "./client";
+import { conversationPageLimit, HostError, type PairedClient, type Session, type TaskCounts } from "./client";
+import { refreshTimer } from "./foreground";
 import type { Detail } from "./Shell";
 
 const offline = () => () => {};
@@ -119,11 +120,8 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 		const controller = new AbortController();
 		const signal = controller.signal;
 		let running: Promise<void> | undefined;
-		let pending = false;
-		let missedPoll = false;
-		let deferredPoll: ReturnType<typeof setTimeout> | undefined;
 		let limited = false;
-		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timer = refreshTimer(600, () => { running = update(); });
 		// Keep reading anchors and history for the same pairing. Reuse of a
 		// paging cursor additionally requires the original live connection.
 		let previous = matches ? snapshot.value : undefined;
@@ -172,10 +170,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 		};
 		async function update(fromHead = false) {
 			if (!client || signal.aborted || client.signal.aborted) return;
-			pending = false;
-			missedPoll = false;
-			clearTimeout(deferredPoll);
-			deferredPoll = undefined;
+			timer.reset();
 			limited = false;
 			set(old => ({ ...(old.project === project && old.key === key && old.handle === handle && old), handle, project, key, loading: true, error: undefined }));
 			try {
@@ -200,39 +195,26 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 			} finally {
 				running = undefined;
 				prefixes.length = 0;
-				if (pending && active()) schedule();
-				else if (missedPoll && active()) deferredPoll = setTimeout(schedule, idleRefreshMs);
+				if (!limited && active()) timer.settled();
 			}
-		}
-		function schedule() {
-			if (limited) return;
-			if (running) pending = true;
-			else timer ??= setTimeout(() => { timer = undefined; running = update(); }, 600);
 		}
 		// A manual refresh can share the current read. Mutation recovery still
 		// uses refresh() below to invalidate an older in-flight response.
 		request.current = fromHead => {
 			if (running) return running;
-			clearTimeout(timer);
-			timer = undefined;
 			return running = update(fromHead);
 		};
 		const unsubscribe = watch && client.subscribe((change, reason) => {
-			// A legacy chat scan can span several quiet ticks. Give it a full
-			// interval after it settles. Live changes still queue a follow-up.
-			if (reason === "periodic") {
-				if (running) missedPoll = true;
-				if (running || deferredPoll) return;
-			}
-			if (hostWide || !change?.projectId || change.projectId === project && (!projectEventsOnly || !change.sessionId)) schedule();
+			if (limited) return;
+			if (hostWide || !change?.projectId || change.projectId === project && (!projectEventsOnly || !change.sessionId))
+				timer.schedule(!!running, reason);
 		});
 		running = update();
 		return () => {
 			request.current = page.current = undefined;
 			controller.abort();
 			readingPage?.controller.abort();
-			clearTimeout(timer);
-			clearTimeout(deferredPoll);
+			timer.reset();
 			if (unsubscribe) unsubscribe();
 		};
 	}, [client, continuity, project, key, attempt, projectEventsOnly, epoch, watch, hostWide]);

@@ -1,7 +1,38 @@
-import { HostError, idleRefreshMs, PairedClient, type Projects, type Scope } from "./client";
+import { HostError, PairedClient, type Projects, type Scope } from "./client";
 import type { NativePort } from "./bridge";
 
 export interface SnapshotData extends Projects, Scope { synced: number }
+
+const idleRefreshMs = 90000;
+
+// Both the project catalogue and a live query can outlast a quiet tick.
+// Keep one follow-up per reader. Real changes take priority over polling,
+// including during the interval after a slow read settles.
+export function refreshTimer(delay: number, start: () => void) {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let pending: "change" | "periodic" | undefined;
+	function reset() {
+		clearTimeout(timer);
+		timer = undefined;
+		pending = undefined;
+	}
+	function schedule(reading: boolean, reason?: "periodic") {
+		if (reading) {
+			if (reason) pending ??= reason;
+			else pending = "change";
+			return;
+		}
+		if (pending === "periodic") {
+			if (reason) return;
+			reset();
+		}
+		timer ??= setTimeout(start, delay);
+	}
+	function settled() {
+		if (pending) timer = setTimeout(start, delay + (pending === "periodic" ? idleRefreshMs : 0));
+	}
+	return { schedule, settled, reset };
+}
 
 // Open at the head *before* taking a snapshot. A retained cursor can disappear
 // after restart or pruning. No replay or unbounded walk through old changes.
@@ -9,12 +40,10 @@ export function foreground(port: NativePort, scope: Scope, update: (data: Snapsh
 	lost: (error: HostError) => void) {
 	let cursor: bigint | undefined;
 	let reading: Promise<void> | undefined;
-	let queued = false;
-	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timer = refreshTimer(500, start);
 	let idle: ReturnType<typeof setInterval> | undefined;
 	const client = new PairedClient(port, scope, stop, start);
 	function start() {
-		clearTimeout(timer);
 		return reading ??= refresh();
 	}
 	function stop(error: unknown) {
@@ -22,11 +51,10 @@ export function foreground(port: NativePort, scope: Scope, update: (data: Snapsh
 		client.close();
 		lost(error instanceof HostError ? error : new HostError("events"));
 	}
-	client.signal.addEventListener("abort", () => { clearTimeout(timer); clearInterval(idle); });
+	client.signal.addEventListener("abort", () => { timer.reset(); clearInterval(idle); });
 
 	async function refresh() {
-		timer = undefined;
-		queued = false;
+		timer.reset();
 		const epoch = client.continuity;
 		try {
 			const { body } = await client.read("listProjects", {});
@@ -40,14 +68,10 @@ export function foreground(port: NativePort, scope: Scope, update: (data: Snapsh
 		} catch (error) { stop(error); }
 		finally {
 			reading = undefined;
-			if (queued && !client.signal.aborted) schedule();
+			if (!client.signal.aborted) timer.settled();
 		}
 	}
-	function schedule() {
-		if (reading) queued = true;
-		else timer ??= setTimeout(start, 500);
-	}
-	client.subscribe(schedule);
+	client.subscribe((_, reason) => timer.schedule(!!reading, reason));
 	void client.stream(frame => {
 		if (frame.type === "heartbeat" || !("seq" in frame)) return;
 		const seq = BigInt(frame.seq);

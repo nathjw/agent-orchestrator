@@ -175,6 +175,54 @@ it("deduplicates events, reconciles gaps, coalesces bursts and discards late eve
 	expect(vi.getTimerCount()).toBe(0);
 });
 
+it("defers periodic project reads after a slow snapshot while coalescing live changes promptly", async () => {
+	vi.useFakeTimers();
+	const f = fixture(), update = vi.fn(), lost = vi.fn();
+	const client = foreground(f.port, a, update, lost);
+	const stream = f.sent[0];
+	f.deliver({ event: { type: "cursor", seq: "0" } }, stream);
+	await vi.advanceTimersByTimeAsync(500);
+	const reads = () => f.sent.filter(request => request.op === "listProjects");
+	async function advance(seconds: number, reading = false) {
+		for (let i = 0; i < seconds; i += 30) {
+			f.deliver({ event: { type: "heartbeat" } }, stream);
+			if (reading) f.deliver({ progress: true }, reads().at(-1)!);
+			await vi.advanceTimersByTimeAsync(30000);
+		}
+	}
+	await advance(120, true);
+	f.reply(projects("First"));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(update).toHaveBeenLastCalledWith(expect.objectContaining(projects("First")));
+	await advance(90);
+	expect(reads()).toHaveLength(1);
+	await vi.advanceTimersByTimeAsync(500);
+	expect(reads()).toHaveLength(2);
+
+	// A real change followed by a periodic tick still gets a prompt follow-up.
+	f.event("1");
+	await advance(120, true);
+	f.reply(projects("Second"));
+	await vi.advanceTimersByTimeAsync(500);
+	expect(reads()).toHaveLength(3);
+	expect(update).toHaveBeenLastCalledWith(expect.objectContaining(projects("Second")));
+	await advance(120, true);
+	f.reply(projects("Third"));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(update).toHaveBeenCalledTimes(3);
+	// A live change also preempts an already deferred poll.
+	f.event("2");
+	await vi.advanceTimersByTimeAsync(500);
+	expect(reads()).toHaveLength(4);
+	await advance(120, true);
+	f.reply(projects("Fourth"));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(update).toHaveBeenCalledTimes(4);
+	expect(lost).not.toHaveBeenCalled();
+	client.close();
+	expect(vi.getTimerCount()).toBe(0);
+});
+
 it("publishes each active snapshot during sustained change traffic and verifies without a quiet read", async () => {
 	vi.useFakeTimers();
 	const f = fixture();

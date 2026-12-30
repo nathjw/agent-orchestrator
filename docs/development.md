@@ -340,9 +340,10 @@ throughout a transfer.
    An absent change means invalidate the whole scope. Replace subscriptions
    with the client. The shared foreground feed opens at the current cursor,
    coalesces changes, refreshes on gaps and checks for quiet changes every
-   90 seconds. A periodic check during a running live query waits a full
-   interval after that read settles. Explicit refreshes and live changes
-   still take priority. No delivery is promised while backgrounded.
+   90 seconds. If a periodic check overlaps the project catalogue or
+   another live query, that reader waits a full interval after the read
+   settles. Explicit refreshes and live changes still take priority.
+   No delivery is promised while backgrounded.
 4. Gate submission on `useHosts().writable` and current feature eligibility.
    Keep one `WriteAttempt` per reviewed intent and call `submit(client)`
    only from a user action. Generate a creation ID once with
