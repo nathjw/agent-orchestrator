@@ -57,6 +57,14 @@ class HtmlViewerTest {
         check(context.packageName == "io.aoagents.android.fixture")
         device.executeShellCommand("wm size reset")
         val activity = test.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        enterWorkspace(activity)
+        text("Choose view · Tasks")
+        text("Review Planning result")
+        text("Survey creek crossings").click()
+        return activity
+    }
+
+    private fun enterWorkspace(activity: android.app.Activity) {
         fun browser() = requireNotNull(visibleBrowser(activity.window.decorView))
         // Trigger the fixture-only entry after its usual startup, using the
         // pairing already established by the offline AVD. No secrets in test IPC.
@@ -68,10 +76,6 @@ class HtmlViewerTest {
             result.poll(2, TimeUnit.SECONDS) == "true"
         }, 15000))
         test.runOnMainSync { browser().evaluateJavascript("dispatchEvent(new Event('fixture-report'))", null) }
-        text("Choose view · Tasks")
-        text("Review Planning result")
-        text("Survey creek crossings").click()
-        return activity
     }
 
     // Only substitute the DocumentsUI choice. The paired WebView imports the
@@ -458,6 +462,25 @@ class HtmlViewerTest {
                 device.pressBack()
                 text("Saved survey")
             }
+            // Recreate with a historical revision open. Only that exact
+            // version may be fetched again, with native scroll restored.
+            text("Saved survey").click()
+            icon("Version history · Current · v2").click()
+            text("Version 1 · Saved").click()
+            text("Bridge checks underway")
+            test.runOnMainSync { requireNotNull(visibleBrowser(activity.window.decorView)).scrollTo(0, 240) }
+            device.waitForIdle()
+            val monitor = test.addMonitor(MainActivity::class.java.name, null, false)
+            test.runOnMainSync { activity.recreate() }
+            val replacement = checkNotNull(test.waitForMonitorWithTimeout(monitor, 10000))
+            enterWorkspace(replacement)
+            icon("Version history · Saved · v1")
+            text("Isolated chart ready")
+            check(device.wait(Condition<UiDevice, Boolean> {
+                var restored = false
+                test.runOnMainSync { restored = visibleBrowser(replacement.window.decorView)?.scrollY == 240 }
+                restored
+            }, 5000))
         } finally {
             device.executeShellCommand("settings put system font_scale 1")
             device.executeShellCommand("wm size reset")

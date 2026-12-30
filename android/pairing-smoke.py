@@ -20,7 +20,8 @@ from xml.etree import ElementTree
 
 downloads = sys.argv[1:] == ["--downloads"]
 media_only = sys.argv[1:] == ["--media"]
-adaptive = downloads or media_only or sys.argv[1:] == ["--adaptive"]
+html_only = sys.argv[1:] == ["--html"]
+adaptive = html_only or downloads or media_only or sys.argv[1:] == ["--adaptive"]
 upgrade = len(sys.argv) == 3 and sys.argv[1] == "--upgrade"
 variant = "candidate" if upgrade else "fixture" if adaptive else "debug"
 package = "io.aoagents.android." + variant
@@ -801,6 +802,9 @@ def check_adaptive(port):
                   "AdaptiveTest#isolatedFilePreviews", "AdaptiveTest#imageGestures", "WorkdayTest#cover", "WorkdayTest#expanded",
                   "HtmlViewerTest#interactiveReport", "HtmlViewerTest#reclaimAfterRestart", "HtmlViewerTest#largeReports",
                   "HtmlViewerTest#attachedReply")
+    if html_only:
+        phases = ("HtmlViewerTest#reportAppearance",)
+        artifacts["Survey.zip"] = b"PK"
     for phase in phases:
         if phase == "HtmlViewerTest#reportDownloads":
             report = interactive_report(port).ljust(16 * 1024 * 1024 + 1)
@@ -822,6 +826,7 @@ def check_adaptive(port):
                 bundle.writestr("Review.md", "# Archive review\n\nSaved crossing notes")
                 bundle.writestr("Report.html", "<script>throw 1</script>")
             artifacts["Survey.zip"] = archive.getvalue()
+        if phase in ("HtmlViewerTest#interactiveReport", "HtmlViewerTest#reportAppearance"):
             report = interactive_report(port)
             saved_report = report.replace(b"North bridge open", b"Bridge checks underway").replace(
                 b"'Crossings ' + samples.length + ' count '", b"'Saved count '")
@@ -833,7 +838,7 @@ def check_adaptive(port):
             "adb", "shell", "am", "instrument", "-w", "-e", "class",
             "io.aoagents.android." + phase,
             package + ".test/androidx.test.runner.AndroidJUnitRunner",
-        ], text=True, timeout=180 if downloads else 110)
+        ], text=True, timeout=180 if downloads or html_only else 110)
         if "OK (1 test)" not in result or "FAILURES" in result:
             # Only print test locations. Runner diagnostics can contain input values.
             for location in re.findall(r"(?:LauncherIconTest|AdaptiveTest|WorkdayTest|HtmlViewerTest|ImageDetail)[.]kt:[0-9]+", result):
@@ -850,6 +855,10 @@ def check_adaptive(port):
                 raise RuntimeError("Missing synthetic report capture")
             (Path(os.environ["AO_CAPTURE"]) / "report.png").write_bytes(image)
         print(phase, "passed")
+    if html_only:
+        if registrations != 1 or leak.is_set() or artifact_reads:
+            raise RuntimeError("Unexpected report network access")
+        return
     if downloads:
         if report_reads != [2, 2, 1]:
             raise RuntimeError("Report reloaded or unexpected download")
