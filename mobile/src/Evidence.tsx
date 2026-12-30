@@ -9,7 +9,7 @@ import { CheckIcon, FileTextIcon, MoreHorizontalIcon, XIcon } from "../../packag
 import { artifactAtPath, isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { artifactLink, parseArtifactLink } from "../../packages/shared/artifacts/links";
 import type { components } from "../../frontend/src/api/schema";
-import { HostError, type FileScope, type PairedClient, type Preview, type QueueDownload } from "./client";
+import { HostError, rasterUrl, type FileScope, type PairedClient, type Preview, type QueueDownload } from "./client";
 import { instance, useLive } from "./discovery";
 import type { FileEntry, Saved } from "./files";
 import type { Item } from "./queue";
@@ -146,8 +146,8 @@ function errorLabel(error: unknown, saved = false) {
 type LoadedPreview = Extract<Preview, { kind: "text" }> |
 	(Exclude<Preview, { kind: "text" }> & { image: HTMLImageElement });
 
-function usePreview({ api, target, version, tools, onConflict }: {
-	api?: PairedClient; target: Target; version?: Version; tools?: boolean; onConflict?: () => void;
+function usePreview({ api, target, version, tools, onConflict, actions }: {
+	api?: PairedClient; target: Target; version?: Version; tools?: boolean; actions: () => void; onConflict?: () => void;
 }) {
 	const local = "file" in target;
 	const saved = "download" in target;
@@ -174,7 +174,7 @@ function usePreview({ api, target, version, tools, onConflict }: {
 				local ? await client.read("previewLocal", { scope: target.scope, file: target.file, page }, signal) :
 				await client.read("previewVersion", { path: name, sessionId: target.sessionId, version: version!.version,
 					fingerprint: version!.fileFingerprint, size: version!.size, page }, signal);
-			if (body.kind !== "text" && !/^https:\/\/appassets\.androidplatform\.net\/preview\/[a-f0-9-]{36}$/.test(body.src))
+			if (body.kind !== "text" && !rasterUrl(body.src))
 				throw new Error("Invalid preview");
 			if (signal.aborted || client.signal.aborted) return;
 			set({ generation: client.scope.generation, key,
@@ -214,8 +214,9 @@ function usePreview({ api, target, version, tools, onConflict }: {
 		!content ? <><p role="alert">{loaded.error}</p><button disabled={!api} onClick={() => retry(attempt + 1)}>Retry preview</button></> :
 		markdown ? null : <PreviewContents {...{ scope, content, tools, open, full }} name={name} page={page} turn={turn} offline={!api} />;
 	return { body, scope, markdown, text: content?.kind === "text" ? content : undefined, image: media?.kind === "image",
-		expand: open && <button className="ghost" aria-label="Expand image" onClick={open}><WorkspaceIcon name="expand" /></button>,
-		viewer: full && <ImageViewer image={media.image} name={title} close={() => expand(undefined)} /> };
+		expand: open && <button className="ghost" aria-label="Expand image" data-image={media.kind === "image" || undefined} onClick={open}><WorkspaceIcon name="expand" /></button>,
+		viewer: full && <ImageViewer image={media.image} name={title} close={() => expand(undefined)}
+			api={api} detail={media.detail} actions={media.kind === "image" ? actions : undefined} /> };
 }
 
 function PreviewContents({ scope, content, tools, name, page = 1, turn, offline, open, full }: {
@@ -284,7 +285,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	}, [record, pinned, file?.version, file?.fingerprint, file?.instance]);
 	const ready = !file || !!(pinned && file.fingerprint && file.version && file.instance);
 	const preview = usePreview({ api: ready && !html ? api : undefined,
-		target: file && record ? { ...file, path: record.path } : target, version: pinned, tools });
+		target: file && record ? { ...file, path: record.path } : target, version: pinned, tools, actions: () => showTools(true) });
 	const slot = useContext(Companion);
 	// Don't mount a new top-layer sheet over the full-screen viewer on fold.
 	const companion = !html && alongside && (slot?.split || slot?.reveal || (preview.image || preview.markdown) && file && !file.pinned);
@@ -408,7 +409,7 @@ function QueueReader({ client, target, queue, select }: {
 	const stale = target.invalid || !matches(target, queue);
 	const large = d.bytes > 16 * 1048576;
 	const ready = !offline && !stale && !large && target.generation === client.scope.generation;
-	const preview = usePreview({ api: mounted && ready ? client : undefined, target, tools, onConflict: () => {
+	const preview = usePreview({ api: mounted && ready ? client : undefined, target, tools, actions: () => showTools(true), onConflict: () => {
 		// An integrity conflict may leave the descriptor unchanged. Keep
 		// this selection invalid until the user reopens it.
 		select({ ...target, invalid: true });

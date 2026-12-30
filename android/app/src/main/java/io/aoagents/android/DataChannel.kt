@@ -115,6 +115,11 @@ internal class DataChannel(
             workers.execute {
                 try {
                     work.check()
+                    if (name == "imageRegion") {
+                        val body = requireNotNull(previews).region(args, work)
+                        deliver(mapOf("status" to 200, "body" to body), true)
+                        return@execute
+                    }
                     val url = destination(host.address, true)
                     if (name == "previewLocal") {
                         val (doc, page) = try {

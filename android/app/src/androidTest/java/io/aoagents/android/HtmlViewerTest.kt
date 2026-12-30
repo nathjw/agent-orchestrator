@@ -64,6 +64,7 @@ class HtmlViewerTest {
         text("Menu").click()
         text("Tasks").click()
         text("Survey creek crossings").click()
+        checkImageDetail(browser())
         val draft = By.clazz("android.widget.EditText")
         checkNotNull(device.wait(Until.findObject(draft), 10000)).click()
         device.executeShellCommand("input text Draft")

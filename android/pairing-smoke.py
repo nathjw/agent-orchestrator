@@ -99,6 +99,8 @@ compacted = threading.Event()
 # dataset exercises the pinned binary route well past either JSON/text limit.
 report = b""
 saved_report = b""
+charts = {}
+chart_reads = []
 leak = threading.Event()
 
 
@@ -194,6 +196,19 @@ class Listener(BaseHTTPRequestHandler):
             fingerprint = hashlib.sha256(report).hexdigest()
             task["artifactFiles"] = [dict(path=path, name=path, kind="html", registered=True, id="crossings",
                                           sha256=fingerprint, size=len(report))]
+            for name, data in charts.items():
+                digest = hashlib.sha256(data).hexdigest()
+                task["artifactFiles"].append(dict(path=name, name=name, kind="file", registered=True, id=name,
+                                                  sha256=digest, size=len(data)))
+                if self.path == f"/api/v1/sessions/lab-1/artifact-versions?path={name}":
+                    return self.reply(200, path=name, versions=[dict(version=1, size=len(data), fileFingerprint=digest)])
+                if self.path == f"/api/v1/sessions/lab-1/preview/files/{name}?source=artifact&raw=true&artifactVersion=1":
+                    chart_reads.append(name)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    return self.wfile.write(data)
             if self.path == "/api/v1/sessions/lab-1/artifact-versions?path=Crossings.html":
                 return self.reply(200, path=path, versions=[dict(version=v, size=len(data), fileFingerprint=hashlib.sha256(data).hexdigest())
                                                           for v, data in ((2, report), (1, saved_report))])
@@ -243,7 +258,8 @@ class Listener(BaseHTTPRequestHandler):
                               activeBranchId="survey:root", latestSequence=1, compactionBranchGuard=True, capabilities=["compaction"],
                               usage=dict(contextUsed=8000 if compacted.is_set() else 32000, contextWindow=128000),
                               messages=[dict(kind="message", id="report", sequence=1, revision=1, role="assistant",
-                                  text="[Saved survey](ao://sessions/lab/lab-1/artifacts/Crossings.html)")] if report else [large],
+                                  text="[Saved survey](ao://sessions/lab/lab-1/artifacts/Crossings.html)" +
+                                       "".join(f"\n\n[{name}](ao://sessions/lab/lab-1/artifacts/{name})" for name in charts))] if report else [large],
                               turns=[], activities=[], hasMoreBefore=False)
         if self.path in ("/api/v1/sessions/lab-1/task-agents", "/api/v1/sessions/lab-2/task-agents"):
             return self.reply(200, agents=[])
@@ -525,6 +541,8 @@ def check_adaptive(port):
         if phase == "HtmlViewerTest#interactiveReport":
             if registrations != 1 or health_checks != 1:
                 raise RuntimeError("Unexpected network action on layout change")
+            for name in ("chart-2248.png", "chart-3600.png"):
+                charts[name] = (Path("../mobile/.cache") / name).read_bytes()
             report = interactive_report(port)
             saved_report = report.replace(b"North bridge open", b"Bridge checks underway").replace(
                 b"'Crossings ' + samples.length + ' count '", b"'Saved count '")
@@ -537,7 +555,7 @@ def check_adaptive(port):
         ], text=True, timeout=110)
         if "OK (1 test)" not in result or "FAILURES" in result:
             # Only print test locations. Runner diagnostics can contain input values.
-            for location in re.findall(r"(?:LauncherIcon|Adaptive|Workday|HtmlViewer)Test[.]kt:[0-9]+", result):
+            for location in re.findall(r"(?:LauncherIconTest|AdaptiveTest|WorkdayTest|HtmlViewerTest|ImageDetail)[.]kt:[0-9]+", result):
                 print(phase, location)
             if phase.startswith("WorkdayTest#") and os.getenv("AO_CAPTURE"):
                 image = subprocess.run(["adb", "exec-out", "run-as", package, "cat", "cache/workday.png"],
@@ -551,7 +569,7 @@ def check_adaptive(port):
                 raise RuntimeError("Missing synthetic report capture")
             (Path(os.environ["AO_CAPTURE"]) / "report.png").write_bytes(image)
         print(phase, "passed")
-    if registrations != 1 or health_checks != 2 or leak.is_set():
+    if registrations != 1 or health_checks != 2 or leak.is_set() or chart_reads != list(charts):
         raise RuntimeError("Unexpected report network access")
     print("Adaptive comparison, typing, font scale, process restart and Android Back passed")
 

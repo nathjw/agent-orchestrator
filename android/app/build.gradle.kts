@@ -57,6 +57,7 @@ dependencies {
     implementation("androidx.window:window:1.3.0")
     implementation("androidx.window:window-java:1.3.0")
     implementation("androidx.core:core:1.16.0")
+    implementation("androidx.exifinterface:exifinterface:1.4.1")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("com.squareup.moshi:moshi:1.15.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

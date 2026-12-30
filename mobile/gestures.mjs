@@ -68,7 +68,14 @@ async function checkViewer(page, touch, button, size) {
 	const stage = page.locator(".image-stage");
 	const box = await stage.boundingBox();
 	assert.equal(box.width, size.width);
-	assert.equal(box.y, 59);
+	for (const name of ["Exit full screen", "File actions", "Close survey-inner.png", "Fit image"]) {
+		const control = page.getByRole("dialog").getByRole("button", { name, exact: true });
+		const rect = await control.boundingBox();
+		assert.ok(rect.height >= 48 && rect.width >= 48);
+		await page.keyboard.press("Tab");
+		assert.ok(await control.evaluate(el => document.activeElement === el), name);
+	}
+	assert.equal(box.y, 53);
 	assert.equal(box.y + box.height, size.height);
 	const transform = () => stage.locator("img").evaluate(img => {
 		const matrix = new DOMMatrix(getComputedStyle(img).transform);
@@ -193,7 +200,7 @@ export async function checkGestures({ page, button, before, capture, back, metri
 			await resize(size);
 			assert.ok(await image.evaluate(img => img.src.endsWith("2222")));
 			const bounds = await image.boundingBox();
-			assert.equal(bounds.y, name === "inner" ? 114 : 112);
+			assert.equal(bounds.y, name === "inner" ? 108 : 106);
 			assert.equal(bounds.y + bounds.height, size.height);
 			assert.ok(Math.abs(bounds.width - (name === "cover" ? size.width : size.width / 2)) <= 1);
 			await button("File actions").tap();

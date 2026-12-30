@@ -30,7 +30,7 @@ class DocumentsTest {
     }
 
     private fun frameOnly(name: String, bytes: ByteArray): Boolean {
-        val previews = Previews(Documents(temp.root)) { _, output, _, _ -> output.write(1); 1 }
+        val previews = Previews(Documents(temp.root)) { _, output, _, _, _ -> output.write(1); RasterResult(1, 8, 8) }
         try {
             return RandomAccessFile(temp.newFile(), "rw").use { file ->
                 file.write(bytes)
@@ -68,9 +68,9 @@ class DocumentsTest {
     }
 
     @Test fun verifyQueueIdentityAndEntireBodyBeforePreview() {
-        val previews = Previews(Documents(temp.root)) { _, output, page, pdf ->
+        val previews = Previews(Documents(temp.root)) { _, output, page, pdf, _ ->
             output.write(1)
-            if (pdf) { assertEquals(1, page); 2 } else { assertEquals(0, page); 1 }
+            RasterResult(if (pdf) { assertEquals(1, page); 2 } else { assertEquals(0, page); 1 }, 8, 8)
         }
         val text = "x".repeat(96 * 1024)
         fun read(expected: String, actual: String = expected, name: String = "notes.md", mime: String = "text/markdown",
@@ -102,7 +102,7 @@ class DocumentsTest {
     }
 
     @Test fun queueJpgAliasPreservesSavedMimeAndChecksContent() {
-        val previews = Previews(Documents(temp.root)) { _, output, _, _ -> output.write(1); 1 }
+        val previews = Previews(Documents(temp.root)) { _, output, _, _, _ -> output.write(1); RasterResult(1, 8, 8) }
         fun download(bytes: ByteArray, declared: String = "image/jpg"): Map<String, Any> {
             val digest = bytes.toByteString().sha256().hex()
             val key = "$digest:photo.jpg:image/jpg".encodeUtf8().sha256().hex()
@@ -238,12 +238,12 @@ class DocumentsTest {
             val bytes = "%PDF-1.4 original".toByteArray()
             val doc = files.import(scope, "a.pdf", "application/pdf", bytes.inputStream(), Work())
             lateinit var descriptor: java.io.RandomAccessFile
-            val previews = Previews(files) { input, output, _, _ ->
+            val previews = Previews(files) { input, output, _, _, _ ->
                 descriptor = input
                 input.seek(0)
                 input.write("%PDF-1.4 modified".toByteArray())
                 output.write(1)
-                1
+                RasterResult(1)
             }
             previews.render(doc.file, doc.name, 0, Work())
             previews.clear()

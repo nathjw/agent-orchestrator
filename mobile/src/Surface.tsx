@@ -50,7 +50,7 @@ interface SheetProps {
 	dirty?: boolean;
 	discard?: () => void;
 	small?: boolean;
-	panel?: "reply-reader" | "drawer" | "options" | "editor" | "work-review" | "media" | "files" | "markdown";
+	panel?: "reply-reader" | "drawer" | "options" | "editor" | "work-review" | "media" | "image" | "files" | "markdown";
 	titlePane?: CSSProperties;
 	anchorBar?: RefObject<HTMLElement | null>;
 	pending?: boolean;
@@ -134,7 +134,7 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 	const dialog = <dialog ref={ref} data-title-menu={titlePane && ""}
 		style={titlePane ?? (panel === "drawer" ? drawerSafe : safe)} aria-label={header ? undefined : title}
 		aria-labelledby={header ? titleId : undefined} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
-		aria-modal="true" className={"sheet" + (small ? " small" : panel ? " " + panel : "") + (anchorBar ? " anchored" : "")}
+		aria-modal="true" className={"sheet" + (small ? " small" : panel === "image" ? " media image" : panel ? " " + panel : "") + (anchorBar ? " anchored" : "")}
 		onKeyDown={event => {
 			if (panel !== "drawer" || event.key !== "Tab") return;
 			const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled");
@@ -158,7 +158,7 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 				confirmLabel="Discard" confirm={() => { discard?.(); close(); }}>Unsent edits will be lost.</Confirmation>}
 		</div>
 	</dialog>;
-	return portal || panel === "media" ? sheetPortal(<PortalSheets.Provider value={undefined}>{dialog}</PortalSheets.Provider>) : dialog;
+	return portal || panel === "media" || panel === "image" ? sheetPortal(<PortalSheets.Provider value={undefined}>{dialog}</PortalSheets.Provider>) : dialog;
 }
 
 export function Confirmation({ title, cancelLabel = "Cancel", cancel, confirmLabel, confirm, disabled, children }: {

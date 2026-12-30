@@ -1,3 +1,4 @@
+import { chart } from "./image-detail.mjs";
 // The same journey runs in Chromium and the instrumentation APK's offline WebView.
 // No native bindings, network, accounts, or test hooks in the shipped entry.
 import { readFile, writeFile, mkdir, cp } from "node:fs/promises";
@@ -303,6 +304,13 @@ window.addEventListener("load", () => (${journey})(run.workflowRef).catch(() => 
 
 const browser = await chromium.launch();
 try {
+	const targets = await browser.newPage();
+	for (const size of [[2248, 2480], [3600, 2400]]) {
+		await targets.evaluate(chart, size);
+		const png = await targets.evaluate(() => window.chart.toDataURL().split(",")[1]);
+		await writeFile(new URL("../chart-" + size[0] + ".png", out), Buffer.from(png, "base64"));
+	}
+	await targets.close();
 	for (const width of [390, 920]) {
 		const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch: true, reducedMotion: "reduce" });
 		const origin = "https://appassets.androidplatform.net";

@@ -10,6 +10,7 @@ import { checkSteps, stepHost } from "./steps.mjs";
 import { checkGeneral, generalHost } from "./general-chat.mjs";
 import { checkProjects } from "./projects.mjs";
 import { checkFeedback, feedbackRows, feedbackHost, feedbackBodies } from "./feedback.mjs";
+import { checkDetail } from "./image-detail.mjs";
 import { checkGestures } from "./gestures.mjs";
 import { checkRefresh } from "./refresh.mjs";
 import { checkBusy } from "./busy.mjs";
@@ -354,6 +355,15 @@ try {
 				lead: { agent: "codex", agentConfig: { model: "atlas", permissions: "auto" } } }, lanes: [{ id: "survey", projectId: "lab-0", name: "Survey", paused: false, maxConcurrency: 2 }], items: [] };
 			else if (op === "listSessionArtifactVersions") body = { path: args.path,
 				versions: [3, 2].map(version => ({ version, size: 1842, fileFingerprint: String(version).repeat(64) })) };
+			else if (gestures && window.detail && op === "previewVersion") body = {
+				kind: "image", pages: 1, src: "https://appassets.androidplatform.net/preview/" + crypto.randomUUID(),
+				frameOnly: false, detail: window.detail,
+			};
+			else if (gestures && op === "imageRegion") {
+				const src = "https://appassets.androidplatform.net/preview/" + crypto.randomUUID();
+				window.regions.set(src, args);
+				body = { src };
+			}
 			else if (gestures && op === "previewVersion") body = { kind: "image", pages: 1,
 				src: "https://appassets.androidplatform.net/preview/" + String(args.version).repeat(36), frameOnly: false };
 			else if (op === "previewVersion" && args.path === "Map.pdf") body = { kind: "pdf", pages: 1,
@@ -394,6 +404,12 @@ try {
 		assert.deepEqual(errors, []);
 	} else if (gestures) {
 		await checkGestures({ page, button, before, capture, back, metrics });
+		if (!before) {
+			await page.unroute("https://appassets.androidplatform.net/preview/**");
+			await page.evaluate(() => sessionStorage.clear());
+			await page.reload();
+			await checkDetail({ page, button, back, capture });
+		}
 		assert.deepEqual(errors, []);
 	} else if (readable) {
 		await checkReadable({ page, button, before, capture, back });
