@@ -330,6 +330,13 @@ try {
 				}
 				return reply({ status: 200, body: { hasMore: busy && args.page < 5 && !(extra && args.page === 2), entries } });
 			}
+			if (map && sessionStorage.readerText && (op === "listSessionArtifactVersions" || op === "previewVersion")) {
+				const text = sessionStorage.readerText;
+				const size = text.length;
+				return reply({ status: 200, body: op === "previewVersion" ?
+					{ kind: "text", text, size, offset: 0, next: size, truncated: false } :
+					{ path: args.path, versions: [{ version: Number(sessionStorage.readerPin), size, fileFingerprint: "3".repeat(64) }] } });
+			}
 			if (window.archiveReply?.(op, args, reply)) return;
 			if (window.detailsReply?.(op, args, reply)) return;
 			if (window.agentReply?.(request, reply)) return;

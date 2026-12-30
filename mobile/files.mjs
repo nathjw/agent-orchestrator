@@ -174,6 +174,62 @@ async function longDocument({ page, button, back, metrics }) {
 	await page.evaluate(() => window.archiveReply = window.savedArchiveReply);
 }
 
+async function checkWindowRetention({ page, button, back, metrics }) {
+	const pane = page.getByRole("region", { name: "File contents" });
+	const open = async (pin, text) => {
+		await page.evaluate(([pin, text]) => {
+			sessionStorage.readerText = text;
+			sessionStorage.readerPin = pin;
+		}, [pin, text]);
+		await button(/Field report.md/).click();
+		await pane.locator("[data-anchor]").first().waitFor();
+	};
+	const position = () => pane.evaluate(el => {
+		const y = el.getBoundingClientRect().top;
+		const row = [...el.querySelectorAll("[data-anchor]")].find(node => node.getBoundingClientRect().bottom > y + .5);
+		return [row.dataset.anchor, Math.round(row.getBoundingClientRect().top - y)];
+	});
+	await open("4", Array.from({ length: 1000 }, (_, i) => ("Note " + i).padEnd(80, "x") + "\n\n").join(""));
+	await page.waitForFunction(() => {
+		const el = document.querySelector(".reader .reading");
+		if (el.querySelector('[data-anchor^="text-7-"]')) return true;
+		el.scrollTop = el.scrollHeight;
+	});
+	await pane.evaluate(el => el.scrollTop = 110);
+	await metrics(false);
+	const saved = await position();
+	assert.match(saved[0], /^text-[4-9]-/);
+	await page.waitForFunction(item => sessionStorage.view.includes(item), saved[0]);
+	await page.reload();
+	await pane.locator("[data-anchor]").first().waitFor();
+	await metrics(false);
+	assert.deepEqual(await position(), saved);
+	await back();
+
+	const lines = Array.from({ length: 8 }, (_, i) => ("Line " + i).padEnd(9000, "."));
+	await open("5", ["~~~", ...lines, "~~~"].join("\n"));
+	await page.waitForFunction(() => document.querySelectorAll(".reader pre").length === 4);
+	// Give the live IntersectionObserver time to react to each short section.
+	const visible = () => pane.evaluate(async el => {
+		for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame);
+		return [...el.querySelectorAll("pre")].map(node => node.textContent.slice(0, 6));
+	});
+	const expected = offset => lines.slice(offset, offset + 4).map(line => line.slice(0, 6));
+	assert.deepEqual(await visible(), expected(0));
+	await button("Load more").tap();
+	assert.deepEqual(await visible(), expected(1));
+	await button("Load previous section").tap();
+	assert.deepEqual(await visible(), expected(0));
+	for (let i = 1; i <= 4; i++) {
+		assert.equal(await pane.getByText("End of file").count(), 0);
+		await button("Load more").tap();
+		assert.deepEqual(await visible(), expected(i));
+	}
+	await pane.getByText("End of file").waitFor();
+	await back();
+	await page.evaluate(() => { delete sessionStorage.readerText; delete sessionStorage.readerPin; });
+}
+
 // Real production screens, synthetic paired replies. Never issue a host write.
 export async function checkFiles({ page, button, before, capture, back, cover, unfold, metrics }) {
 	await button(/River Atlas/).press("Enter");
@@ -184,6 +240,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await button(/^Choose view/).click();
 	await button("Results").click();
 	await page.getByText(/Field report.md/).waitFor();
+	if (!before) await checkWindowRetention({ page, button, back, metrics });
 	if (before) {
 		await capture("files-before-cover");
 		await unfold();

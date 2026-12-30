@@ -7,7 +7,7 @@ import type { TextWindows } from "./textWindows";
 import { TextSections } from "./TextSections";
 import { FileMarkdown } from "./Markdown";
 import { Sheet } from "./Surface";
-import { ReadingPane, useView, type Scope } from "./Workspace";
+import { ReadingPane, useReadingAnchor, useView, type Scope } from "./Workspace";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 
 export type ReadingText = TextPreview & { windows?: TextWindows };
@@ -30,13 +30,18 @@ export function CopyPreview({ content, close }: { content: ReadingText; close: (
 	</Sheet>;
 }
 
-export function FileTextBody({ content, source, zoom }: { content: ReadingText; source: boolean; zoom?: number }) {
-	return <article className={source ? "source" : "document markdown-body"} style={zoom ? { fontSize: zoom + "%" } : undefined}>
-		{content.windows ? <TextSections key={content.textSource} windows={content.windows} source={source} ending="End of file" /> : <>
-			{source ? <LiteralText text={content.text} /> : <FileMarkdown text={content.text} />}
-			{content.size !== undefined && !content.truncated && <small className="text-end" role="status"><Check aria-hidden />End of file</small>}
-		</>}
-	</article>;
+export function FileTextPane({ scope, content, source, zoom }: { scope: Scope; content: ReadingText; source: boolean; zoom?: number }) {
+	const item = useReadingAnchor(scope)?.item;
+	const index = item && /^text-(\d+)(?:-|$)/.exec(item)?.[1];
+	return <ReadingPane scope={scope} label="File contents" ordered>
+		<article className={source ? "source" : "document markdown-body"} style={zoom ? { fontSize: zoom + "%" } : undefined}>
+			{content.windows ? <TextSections key={JSON.stringify([scope, content.textSource])}
+				initial={index ? Number(index) : undefined} windows={content.windows} source={source} ending="End of file" /> : <>
+				{source ? <LiteralText text={content.text} /> : <FileMarkdown text={content.text} />}
+				{content.size !== undefined && !content.truncated && <small className="text-end" role="status"><Check aria-hidden />End of file</small>}
+			</>}
+		</article>
+	</ReadingPane>;
 }
 
 type Menu = "File actions" | "Saved versions" | "File details" | "Copy";
@@ -88,9 +93,8 @@ export function MarkdownReader({ ref, scope, name, content, close, back, details
 		<div className={"reader" + (returnAnchor ? " queue-reader" : "")}>
 			{children}
 			{content?.truncated && !content.windows && <PartialPreview />}
-			{content && <ReadingPane scope={source ? { ...scope, form: scope.form + "/source" } : scope} label="File contents" ordered>
-				<FileTextBody content={content} source={source} />
-			</ReadingPane>}
+			{content && <FileTextPane scope={source ? { ...scope, form: scope.form + "/source" } : scope}
+				content={content} source={source} />}
 		</div>
 		{menu === "Copy" ? content && <CopyPreview content={content} close={dismiss} /> :
 			menu && <Sheet key={menu} panel="files" anchorBar={bar} title={menu} close={menu === "File actions" ? dismiss : actions}>

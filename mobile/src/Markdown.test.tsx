@@ -110,3 +110,22 @@ it("continues a long table without repeating its heading or dropping rows", asyn
 	expect([...container.querySelectorAll("tbody tr")].map(row => row.firstElementChild?.textContent))
 		.toEqual(rows.map(row => row.split(" | ")[0]));
 });
+
+it("rebuilds an evicted anchor in sequence and only publishes the restored window after a successful retry", async () => {
+	const text = "a".repeat(300000);
+	const source = inlineSource(text);
+	const read = vi.fn(source.read).mockRejectedValueOnce(new Error("Interrupted"));
+	const windows = new TextWindows({ ...source, read });
+	const controller = new AbortController();
+	const original = windows.sections;
+	await expect(windows.restore(14, controller.signal)).rejects.toThrow("Interrupted");
+	expect(windows.sections).toBe(original);
+	await windows.restore(14, controller.signal);
+	expect(read.mock.calls.map(([offset]) => offset)).toEqual([98304, 98304, 196608]);
+	expect(windows.sections.map(section => section.index)).toEqual([11, 12, 13, 14]);
+	const restored = windows.sections;
+	await windows.move(false, controller.signal, () => false);
+	expect(windows.sections).toBe(restored);
+	await windows.move(true, controller.signal);
+	expect(windows.sections.map(section => section.index)).toEqual([10, 11, 12, 13]);
+});

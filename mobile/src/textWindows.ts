@@ -1,6 +1,7 @@
 import { HostError, type PairedClient, type TextPreview } from "./client";
 
 const limit = 96 * 1024;
+const capacity = 4;
 export type Frame = { text: string; next: number };
 export interface TextSource {
 	size: number;
@@ -102,9 +103,14 @@ export class TextWindows {
 		if (source.first) {
 			this.frames.set(0, source.first);
 			const section = this.section(0).next();
-			if (section.done) this.sections.push(section.value);
+			if (section.done) {
+				this.sections.push(section.value);
+				if (section.value.next) this.positions.push(section.value.next);
+			}
 		}
 	}
+
+	get full() { return this.sections.length === capacity; }
 
 	private *section(index: number): Generator<number, Section, Frame> {
 		const cursor = this.positions[index];
@@ -134,10 +140,8 @@ export class TextWindows {
 		}
 	}
 
-	async move(previous: boolean, signal: AbortSignal) {
-		const current = this.sections;
-		const index = previous ? current[0].index - 1 : (current.at(-1)?.index ?? -1) + 1;
-		if (!previous && current.length) this.positions[index] = current.at(-1)!.next!;
+	private async read(index: number, signal: AbortSignal) {
+		signal.throwIfAborted();
 		const reader = this.section(index);
 		let step = reader.next();
 		while (!step.done) {
@@ -148,7 +152,33 @@ export class TextWindows {
 			step = reader.next(frame);
 		}
 		signal.throwIfAborted();
-		const result = step.value;
-		this.sections = previous ? [result, ...current.slice(0, 3)] : [...current.slice(-3), result];
+		if (step.value.next) this.positions[index + 1] = step.value.next;
+		return step.value;
+	}
+
+	// Rebuild cursors from this snapshot's first frame, never from an
+	// offset or token saved by the previous reader. Publish only once the
+	// saved anchor can be measured, yielding between batches of cached data.
+	async restore(index: number, signal: AbortSignal) {
+		const restored: Section[] = [];
+		const start = Math.min(this.positions.length - 1, Math.max(0, index + 1 - capacity));
+		for (let i = start; i <= index; i++) {
+			if (i > start && (i - start) % 8 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+			const section = await this.read(i, signal);
+			restored.push(section);
+			if (restored.length > capacity) restored.shift();
+			if (!section.next) break;
+		}
+		signal.throwIfAborted();
+		this.sections = restored;
+	}
+
+	async move(previous: boolean, signal: AbortSignal, canCommit?: () => boolean) {
+		const current = this.sections;
+		const index = previous ? current[0].index - 1 : (current.at(-1)?.index ?? -1) + 1;
+		const result = await this.read(index, signal);
+		signal.throwIfAborted();
+		if (canCommit && !canCommit()) return;
+		this.sections = previous ? [result, ...current.slice(0, capacity - 1)] : [...current.slice(1 - capacity), result];
 	}
 }

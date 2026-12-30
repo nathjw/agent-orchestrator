@@ -6,7 +6,7 @@ import { HtmlPreview } from "./HtmlPreview";
 import { Companion } from "./Shell";
 import { createContext, useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNode } from "react";
 import { fileSource, TextWindows } from "./textWindows";
-import { CopyPreview, FileTextBody, MarkdownReader, PartialPreview, type ReadingText } from "./MarkdownReader";
+import { CopyPreview, FileTextPane, MarkdownReader, PartialPreview, type ReadingText } from "./MarkdownReader";
 import { ImageViewer } from "./ImageViewer";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { CheckIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
@@ -18,7 +18,7 @@ import { instance, useLive } from "./discovery";
 import type { FileEntry, Saved } from "./files";
 import type { Item } from "./queue";
 import { Sheet } from "./Surface";
-import { ReadingPane, useView, type Scope } from "./Workspace";
+import { useView, type Scope } from "./Workspace";
 
 type Version = components["schemas"]["ArtifactVersionSummary"];
 export interface Artifact {
@@ -353,9 +353,7 @@ function PreviewContents({ scope, content, tools, name, page = 1, turn, offline,
 		{copy && content.kind === "text" && <CopyPreview content={content} close={() => copying(false)} />}
 		{content.kind === "text" && content.truncated && !content.windows && <PartialPreview />}
 		{content.kind !== "text" && content.frameOnly && <small>Still preview · Animation is not shown.</small>}
-		{content.kind === "text" ? <ReadingPane scope={scope} label="File contents" ordered>
-			<FileTextBody content={content} source zoom={zoom} />
-		</ReadingPane> : <div className="media-preview" role="region" aria-label="File contents" tabIndex={-1}>
+		{content.kind === "text" ? <FileTextPane scope={scope} content={content} source zoom={zoom} /> : <div className="media-preview" role="region" aria-label="File contents" tabIndex={-1}>
 			<button aria-label={"View " + name + " full screen"} onClick={open} ref={node => {
 				if (node && !full && content.image.parentNode !== node) node.replaceChildren(content.image);
 			}} />
