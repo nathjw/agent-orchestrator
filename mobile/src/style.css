@@ -610,6 +610,8 @@ select {
 	.inbox-day { padding-block: .4375rem; }
 	.master .inbox-row { padding-inline: 12px; gap: 8px; }
 	.master .inbox-event { padding-block: calc(.5 * var(--pad)); }
+	/* Leave room for an extra wrapped title with wider system fonts. */
+	[data-density="compact"] .master .inbox-event { padding-block: .1875rem; }
 	.master .inbox-request { padding-block: var(--pad); }
 	.inbox-row > svg:first-child { width: 18px; height: 18px; margin: 0; align-self: center; }
 	.inbox-event .inbox-copy {
