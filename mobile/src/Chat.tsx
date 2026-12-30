@@ -163,7 +163,8 @@ function EarlierDraft({ scope }: { scope: Scope }) {
 	</>;
 }
 
-function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }: Props & {
+function Thread({ chat, scope, earlier, recent, refreshEntry, search, availability, ...props }: Props & {
+	availability?: ReactNode;
 	search: RequestSearch;
 	refreshEntry: (sequence: number, token: string) => void; recent: () => void; chat: ThreadSnapshot; scope: ChatScope; earlier?: ReactNode }) {
 	const { client, handle, row, lead, messageId, nav, stale, inputCard } = props;
@@ -530,6 +531,8 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 				</article>)}
 			</ReadingPane>
 		</div></FeedbackSource.Provider>
+		{/* Keep the first visible message in place as the connection settles. */}
+		{availability}
 		{closed && problem && <p role="alert">{problem}</p>}
 		{reviewer ? <ReviewCopies lead={lead} member={reviewer} excludeVersion={scope.version} /> :
 			<EarlierDraft scope={{ ...view, version: "1" }} />}
@@ -595,6 +598,8 @@ export function Chat(props: Props) {
 	const connecting = !phase && client && !query.error && !absent && !unavailable && !missing &&
 		(!chat || !query.verified && emptyPage || !reviewer && chat.controller === "connecting" &&
 			!readOnlyStatus(row, chat, restriction(props.lead) || restriction(row)));
+	const availability = connecting ? <ReadState pane={emptyPage} label="Connecting…" /> :
+		!phase && client && chat && !query.error && !query.verified && <small role="status">Last known messages</small>;
 	const read = () => Promise.all([query.refreshIfIdle(), props.refreshTask?.()]);
 	if (limited && !chat) return <div className="chat">
 		<div className="chat-recovery">
@@ -607,12 +612,11 @@ export function Chat(props: Props) {
 		<Pull name="conversation" read={read} />
 	</div>;
 	return <div className="chat">
-		{connecting ? <ReadState pane={emptyPage} label="Connecting…" /> :
+		{connecting && emptyPage ? availability :
 			limited ? <p role="status">Latest messages unverified. Retry before sending or responding.</p> :
 			absent ? <p role="status">No saved conversation for this review.</p> : terminal ?
 			<p role="status">Terminal only · Use Desktop to inspect this reviewer.</p> :
-			query.error ? <QueryState query={query} name={reviewer ? "reviewer history" : "conversation"} /> :
-			!phase && client && chat && !query.verified && <small role="status">Last known messages</small>}
+			query.error && <QueryState query={query} name={reviewer ? "reviewer history" : "conversation"} />}
 		{query.error && !terminal && <button className="ghost" disabled={!client} onClick={query.refresh}>Retry conversation</button>}
 		{!limited && (query.error || absent) && !chat && props.recovery}
 		{(!chat || unavailable || missing) && <Pull name="conversation" read={read} />}
@@ -623,7 +627,7 @@ export function Chat(props: Props) {
 				{earlier}
 				{props.recovery}
 			</section> : <PromptRefresh.Provider value={query.refreshEntry}><Thread search={query} refreshEntry={query.refreshEntry} earlier={earlier} recent={query.refreshFromHead} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
-				scope={{ ...scope, version: identity(chat) }} /></PromptRefresh.Provider>}
+				availability={!emptyPage && availability} scope={{ ...scope, version: identity(chat) }} /></PromptRefresh.Provider>}
 		</>}
 	</div>;
 }

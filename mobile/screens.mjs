@@ -142,7 +142,13 @@ export async function checkScreens({ page, button, capture, back, before }) {
 		await page.waitForFunction(() => window.held.has("listProjects"));
 		await field.press("Control+Enter");
 		assert.ok(await send.isDisabled());
+		await page.evaluate(() => window.holdNext("getSessionConversation"));
 		await page.evaluate(() => window.held.get("listProjects")());
+		await page.waitForFunction(() => window.held.has("getSessionConversation"));
+		await page.getByText("Last known messages").waitFor();
+		await settle(page);
+		assert.ok(await send.isDisabled());
+		await page.evaluate(() => window.held.get("getSessionConversation")());
 	}
 	await send.click({ trial: true });
 	if (!before) {
