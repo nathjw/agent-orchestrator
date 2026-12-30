@@ -25,6 +25,7 @@ type StopAgentsSelection struct {
 type StopAgentResult struct {
 	SessionID      domain.SessionID
 	AlreadyStopped bool
+	ReviewerErr    error
 	Err            error
 }
 
@@ -33,6 +34,8 @@ type StopAgentResult struct {
 // lead/orchestrator that the user just stopped. Exited callers are already
 // fenced by coordination's durable wake dispatch rule.
 func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection) ([]StopAgentResult, error) {
+	guarded := ExpectedAgentRevision(ctx) != ""
+	rootID := selection.SessionID
 	var match func(domain.SessionRecord) bool
 	switch selection.Scope {
 	case "agent", "task":
@@ -49,11 +52,14 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 		if selection.Scope == "task" && (root.Kind != domain.KindWorker || root.TaskParentID != "") {
 			return nil, fmt.Errorf("%w: task scope requires a task lead", ErrInvalidStopScope)
 		}
+		if err := checkAgentRevision(ctx, root); err != nil {
+			return nil, err
+		}
 		if selection.Scope == "task" && root.TaskCostLimitReached {
 			return m.stopCostHeldTask(ctx, root.ID)
 		}
 		match = func(rec domain.SessionRecord) bool {
-			return rec.ID == root.ID || selection.Scope == "task" && rec.TaskParentID == root.ID
+			return rec.ID == root.ID || selection.Scope == "task" && rec.TaskParentID == root.ID && rec.ProjectID == root.ProjectID
 		}
 	case "project":
 		if selection.ProjectID == "" || selection.SessionID != "" {
@@ -66,6 +72,9 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 		}
 		match = func(rec domain.SessionRecord) bool { return rec.ProjectID == selection.ProjectID }
 	case "host":
+		if guarded {
+			return nil, ErrInvalidStopScope
+		}
 		if selection.SessionID != "" || selection.ProjectID != "" {
 			return nil, fmt.Errorf("%w: host scope does not accept sessionId or projectId", ErrInvalidStopScope)
 		}
@@ -80,13 +89,32 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 	seen := map[domain.SessionID]bool{}
 	// Refresh once after stopping callers to include children created just
 	// before those callers stopped. New user-initiated starts remain explicit.
-	for range 2 {
+	for pass := range 2 {
 		rows, err := m.store.ListAllSessions(ctx)
 		if err != nil {
 			return results, err
 		}
+		// Check the selected root before touching any member or reviewer.
+		if guarded && pass == 0 {
+			roots := 0
+			for _, rec := range rows {
+				if rec.ID == selection.SessionID || selection.Scope == "project" && match(rec) && rec.Kind == domain.KindOrchestrator && !rec.IsTerminated {
+					if err := checkAgentRevision(ctx, rec); err != nil {
+						return nil, err
+					}
+					rootID = rec.ID
+					roots++
+				}
+			}
+			if roots != 1 {
+				return nil, domain.ErrTaskChanged
+			}
+		}
 		sort.Slice(rows, func(i, j int) bool {
 			rank := func(rec domain.SessionRecord) int {
+				if guarded && rec.ID == rootID {
+					return -1
+				}
 				if rec.Kind == domain.KindOrchestrator {
 					return 0
 				}
@@ -107,19 +135,123 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 			seen[rec.ID] = true
 			result := StopAgentResult{SessionID: rec.ID, AlreadyStopped: rec.IsTerminated || rec.Activity.State == domain.ActivityExited && rec.HibernatedAt == nil}
 			if !rec.IsTerminated {
-				_, result.Err = m.exitAgent(ctx, rec.ID, true)
+				stopCtx := ctx
+				var member *domain.SessionRecord
+				if guarded && rec.ID != rootID && rec.Kind != domain.KindOrchestrator {
+					stopCtx = WithAgentRevision(ctx, AgentRevision(rec))
+					member = &rec
+				}
+				var validated bool
+				if guarded && ExpectedAgentRevision(stopCtx) == "" {
+					// Missing runtime identity must not disable the lease check.
+					result.Err = domain.ErrTaskChanged
+				} else {
+					// The list can predate another stop. A restart needs proof
+					// that this call stopped the selected running generation.
+					single := guarded && selection.Scope == "agent"
+					_, validated, result.Err = m.exitAgentWithValidation(stopCtx, rec.ID, !single, member)
+					if single && errors.Is(result.Err, ErrAgentExited) {
+						result.AlreadyStopped, result.Err = true, nil
+					}
+				}
+				if guarded && !validated {
+					if rec.ID == rootID && (errors.Is(result.Err, domain.ErrTaskChanged) ||
+						errors.Is(result.Err, ErrTerminated) || errors.Is(result.Err, ErrNotFound)) {
+						return nil, domain.ErrTaskChanged
+					}
+					if rec.ID == rootID && selection.Scope != "agent" {
+						return nil, result.Err
+					}
+					// A stale lead cannot authorize stopping its reviewer.
+					results = append(results, result)
+					continue
+				}
 			}
 			// A reviewer is independently owned; an exited lead does not prove
 			// its reviewer stopped. Preserve its retained transcript and results.
 			if selection.Scope != "agent" && rec.Kind == domain.KindWorker && rec.TaskParentID == "" {
 				if err := m.terminateReviewer(ctx, rec.ID, "Stopped by user"); err != nil {
-					result.Err = errors.Join(result.Err, fmt.Errorf("reviewer: %w", err))
+					result.ReviewerErr = err
 				}
 			}
 			results = append(results, result)
 		}
 	}
 	return results, nil
+}
+
+// Called under the agent lease. An execution fence alone is not evidence
+// that the retained generation finished shutting down.
+func (m *Manager) checkRetainedStop(ctx context.Context, listed, current domain.SessionRecord) error {
+	settled := func(r domain.SessionRecord) bool {
+		return !r.IsTerminated && r.Activity.State == domain.ActivityExited && r.HibernatedAt == nil &&
+			!r.TaskAgentStopPending && r.TaskOperationID == "" && !r.ProvisionState.IsProvisioning()
+	}
+	if !settled(listed) || !settled(current) || ExpectedAgentRevision(ctx) == "" || AgentRevision(current) != ExpectedAgentRevision(ctx) ||
+		current.TaskLifecycle != listed.TaskLifecycle || current.TaskAgentArchived != listed.TaskAgentArchived ||
+		current.TaskAgentLocked != listed.TaskAgentLocked || current.TaskCostLimitReached != listed.TaskCostLimitReached ||
+		listed.WorkQueueHeld && !current.WorkQueueHeld || listed.WorkQueueCancelled && !current.WorkQueueCancelled {
+		return domain.ErrTaskChanged
+	}
+	switch current.TaskLifecycle {
+	case "", domain.TaskOpen, domain.TaskOnHold, domain.TaskCompleted, domain.TaskArchived:
+	default:
+		return domain.ErrTaskChanged
+	}
+	lead := current.ID
+	if current.TaskParentID != "" {
+		lead = current.TaskParentID
+	}
+	if current.TaskCostLimitReached {
+		store, ok := m.store.(interface {
+			ShutdownBudget(context.Context, domain.SessionID) (domain.TaskCostLimit, error)
+		})
+		if !ok {
+			return domain.ErrTaskChanged
+		}
+		budget, err := store.ShutdownBudget(ctx, lead)
+		if err != nil {
+			return err
+		}
+		if budget.TaskID != lead || budget.StopPending || budget.GroupStopID != "" ||
+			!(budget.Reached || budget.GroupReached || budget.GroupResumeRequired) {
+			return domain.ErrTaskChanged
+		}
+	}
+	if current.WorkQueueHeld || current.WorkQueueCancelled {
+		return m.checkQueueStop(ctx, current, lead)
+	}
+	return nil
+}
+
+func (m *Manager) checkQueueStop(ctx context.Context, current domain.SessionRecord, lead domain.SessionID) error {
+	store, ok := m.store.(interface {
+		WorkQueueItemForSession(context.Context, domain.SessionID) (domain.WorkQueueItem, bool, error)
+		GetWorkQueuePause(context.Context, string) (domain.WorkQueuePause, bool, error)
+	})
+	if !ok || !current.WorkQueueOwned {
+		return domain.ErrTaskChanged
+	}
+	item, found, err := store.WorkQueueItemForSession(ctx, current.ID)
+	if err != nil {
+		return err
+	}
+	if !found || item.ID == "" || item.ProjectID != current.ProjectID || item.LeadSessionID != lead {
+		return domain.ErrTaskChanged
+	}
+	if item.CancelRequested && item.State == "completed" && item.Phase == "completed" && item.Outcome == "cancelled" {
+		return nil
+	}
+	// A pause captures only previously active controllers, but Stopped
+	// confirms the entire team, including members that were already idle.
+	pause, found, err := store.GetWorkQueuePause(ctx, item.ID)
+	if err != nil {
+		return err
+	}
+	if !found || !pause.Stopped || current.WorkQueueCancelled || item.CancelRequested && !pause.Cancelled {
+		return domain.ErrTaskChanged
+	}
+	return nil
 }
 
 func (m *Manager) checkLaunchBudget(ctx context.Context, id domain.SessionID) error {
@@ -148,19 +280,16 @@ func (m *Manager) stopCostHeldTask(ctx context.Context, id domain.SessionID) ([]
 	}
 	results := make([]StopAgentResult, len(selected))
 	var wg sync.WaitGroup
-	var mu sync.Mutex
 	for index, rec := range selected {
 		results[index] = StopAgentResult{SessionID: rec.ID, AlreadyStopped: rec.IsTerminated || rec.Activity.State == domain.ActivityExited && rec.HibernatedAt == nil}
-		run := func(key string, stop func(context.Context) error) {
+		run := func(key string, dst *error, stop func(context.Context) error) {
 			wg.Go(func() {
 				err := m.budgetStops.Do(ctx, key, 2*time.Minute, stop)
-				mu.Lock()
-				results[index].Err = errors.Join(results[index].Err, err)
-				mu.Unlock()
+				*dst = err
 			})
 		}
 		if !rec.IsTerminated {
-			run("session:"+string(rec.ID), func(stopCtx context.Context) error {
+			run("session:"+string(rec.ID), &results[index].Err, func(stopCtx context.Context) error {
 				if rec.ProvisionState.IsProvisioning() {
 					if err := m.cancelAsyncChatSpawn(stopCtx, rec.ID); err != nil {
 						return err
@@ -171,7 +300,7 @@ func (m *Manager) stopCostHeldTask(ctx context.Context, id domain.SessionID) ([]
 			})
 		}
 		if rec.TaskParentID == "" {
-			run("reviewers:"+string(rec.ID), func(stopCtx context.Context) error { return m.terminateReviewer(stopCtx, rec.ID, "Cost limit reached") })
+			run("reviewers:"+string(rec.ID), &results[index].ReviewerErr, func(stopCtx context.Context) error { return m.terminateReviewer(stopCtx, rec.ID, "Cost limit reached") })
 		}
 	}
 	wg.Wait()

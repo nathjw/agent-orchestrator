@@ -642,6 +642,10 @@ func (s *Service) SpawnOrchestrator(
 		if err != nil {
 			return domain.Session{}, err
 		}
+		if expected := sessionmanager.ExpectedAgentRevision(ctx); expected != "" &&
+			(len(existing) != 1 || sessionmanager.AgentRevision(existing[0].SessionRecord) != expected) {
+			return domain.Session{}, toAPIError(domain.ErrTaskChanged)
+		}
 		if len(existing) > 1 {
 			// Each retirement runs its own Cleanup.
 			_, cancelRetireBudget := ports.ExtendSpawnRequestBudget(ctx,
@@ -658,7 +662,11 @@ func (s *Service) SpawnOrchestrator(
 		}
 		retireCtx := context.WithoutCancel(ctx)
 		for _, orch := range existing {
-			_ = s.sendRetireNotice(retireCtx, orch.ID)
+			// Sending a message is not generation-guarded. A paired reset
+			// must only touch the controller under the retirement lease.
+			if sessionmanager.ExpectedAgentRevision(ctx) == "" {
+				_ = s.sendRetireNotice(retireCtx, orch.ID)
+			}
 			retireErr := s.manager.RetireForReplacement(retireCtx, orch.ID)
 			// A failed cleanup can follow a successful terminal transition.
 			if retireErr != nil {

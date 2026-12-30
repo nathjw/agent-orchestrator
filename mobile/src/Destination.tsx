@@ -1,3 +1,4 @@
+import { AgentActions } from "./AgentActions";
 import { Fragment } from "react";
 import logo from "../../frontend/assets/ao-logo.svg";
 import { CodeXml, Copy, ListChecks, Moon, Settings2, Sun, Users } from "lucide-react";
@@ -360,7 +361,8 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 	const recovery = <Reference {...context} target={target} />;
 	return <>
 		<ScreenHeader compact title={reviewerRoute ? reviewer ? reviewer.name + " · Reviewer" : "Reviewer" : title(heading)}
-			notice={!reviewerRoute && finished ? status.label + " · Read-only" : undefined}
+			notice={!reviewerRoute && finished ? status.label + " · Read-only" :
+				heading.kind === "orchestrator" ? context.projectLabel : current === "Team" ? "Team" : undefined}
 			state={reviewerRoute ? "Reviewer chat" : state.join(" · ")}>
 			<Views label="Task view" tabs={tabs} current={current} select={select} descriptions={descriptions}>
 				{(row.taskParentId || reviewerRoute) && <button className="ghost" onClick={() => nav.replace(taskRoute(lead))}>
@@ -372,6 +374,8 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 			</HeaderOptions>
 		</ScreenHeader>
 		{!details && controls}
+		{!reviewerRoute && fullView && <AgentActions key={owner} {...context} lead={lead} row={row} nav={nav}
+			stale={!query.verified || !!transition || !!related && related.state !== "completed"} />}
 		{!reviewerRoute && (ownsQueue || related) && query.verified && <QueueLink lead={lead} client={client} nav={nav} target={target} />}
 		{!reviewerRoute && <HeaderOptions more section="links">
 			<button className="ghost" onClick={() => showCopy(true)}><Copy />Copy task reference</button>
@@ -439,7 +443,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 				</>}
 				{!fullView ? <Reference {...context} target={target} reason="Open this reference on Desktop to see the requested view." /> :
 					target.tab === "Team" ? <>{unavailable && <p role="alert">Some task agents are unavailable.</p>}
-						<Team handle={host.handle} lead={lead} agents={agents} nav={nav} client={client} reviews={relevant ? reviews : undefined} /></> :
+						<Team stale={!query.verified || !!transition || !!related && related.state !== "completed"} handle={host.handle} lead={lead} agents={agents} nav={nav} client={client} reviews={relevant ? reviews : undefined} /></> :
 					target.tab === "Results" ? <Results open={openFile}
 						query={history} recovery={recovery} row={row} host={host} client={client} nav={nav}
 						refreshTask={query.refresh} stale={!query.verified} agents={agents}

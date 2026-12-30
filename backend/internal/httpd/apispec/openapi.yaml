@@ -4437,6 +4437,13 @@ paths:
       - sessions
     post:
       operationId: spawnOrchestrator
+      parameters:
+      - description: Only act on the reviewed agent generation.
+        in: query
+        name: expectedAgentRevision
+        schema:
+          description: Only act on the reviewed agent generation.
+          type: string
       requestBody:
         content:
           application/json:
@@ -4462,6 +4469,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -14618,6 +14631,12 @@ paths:
           format: int64
           minimum: 0
           type: integer
+      - description: Only act on the reviewed agent generation.
+        in: query
+        name: expectedAgentRevision
+        schema:
+          description: Only act on the reviewed agent generation.
+          type: string
       responses:
         "200":
           content:
@@ -17189,6 +17208,13 @@ paths:
   /api/v1/sessions/stop-agents:
     post:
       operationId: stopAgents
+      parameters:
+      - description: Only act on the reviewed agent generation.
+        in: query
+        name: expectedAgentRevision
+        schema:
+          description: Only act on the reviewed agent generation.
+          type: string
       requestBody:
         content:
           application/json:
@@ -17214,6 +17240,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -22443,6 +22475,10 @@ components:
       properties:
         activity:
           $ref: '#/components/schemas/DomainActivity'
+        agentRevision:
+          description: Opaque process generation for guarded stop, resume and clean
+            replacement.
+          type: string
         artifactFiles:
           items:
             $ref: '#/components/schemas/SessionArtifact'
@@ -31241,10 +31277,18 @@ components:
       type: object
     StoppedAgent:
       properties:
+        agentState:
+          enum:
+          - stopped
+          - already_stopped
+          - failed
+          type: string
         error:
           type: string
         errorCode:
           type: string
+        reviewerFailed:
+          type: boolean
         sessionId:
           type: string
         state:

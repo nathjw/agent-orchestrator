@@ -946,4 +946,44 @@ class OperationTest {
             assertEquals(Status.LIMIT, oversized.status)
         }
     }
+
+    @Test
+    fun guardedAgentActionsNeverBroadenTheSelection() {
+        val revision = "a".repeat(64)
+        val guard = """"expectedAgentRevision":"$revision""""
+        for (scope in listOf("agent", "task", "project")) {
+            val key = if (scope == "project") "projectId" else "sessionId"
+            val selection = """"scope":"$scope","$key":"river""""
+            val op = operation("stopAgents", """{$selection,$guard}""")
+            assertEquals("/api/v1/sessions/stop-agents", op.url.encodedPath)
+            assertEquals("{$selection}", op.post)
+            assertEquals(revision, op.url.queryParameter("expectedAgentRevision"))
+            assertTrue(op.taskLifecycle)
+            for (bad in listOf("{$selection}", """{$selection,$guard,"url":"evil"}""",
+                """{$selection,$guard}""".replace("river", "../evil"), """{$selection,$guard}""".replace(scope, "host"))) {
+                assertThrows(Exception::class.java) { operation("stopAgents", bad) }
+            }
+        }
+        val target = """{"sessionId":"agent-1",$guard}"""
+        for (name in listOf("resumeMember", "resumeOrchestrator")) {
+            val op = operation(name, target)
+            assertEquals("/api/v1/sessions/agent-1/resume-agent", op.url.encodedPath)
+            assertEquals("expectedAgentRevision=$revision", op.url.query)
+            assertEquals("", op.post)
+            assertThrows(Exception::class.java) { operation(name, target.replace(revision, "bad")) }
+        }
+        assertThrows(Exception::class.java) { operation("resumeAgent", target) }
+        val worker = operation("resumeAgent", target.replace("}", ""","expectedOpenRevision":4}"""))
+        assertEquals("4", worker.url.queryParameter("expectedOpenRevision"))
+        assertEquals(revision, worker.url.queryParameter("expectedAgentRevision"))
+        val clean = """{"projectId":"river","clean":true,$guard}"""
+        val reset = operation("spawnOrchestrator", clean)
+        assertEquals("/api/v1/orchestrators", reset.url.encodedPath)
+        assertEquals("""{"projectId":"river","clean":true}""", reset.post)
+        assertEquals(revision, reset.url.queryParameter("expectedAgentRevision"))
+        for (bad in listOf(clean.replace("true", "false"), clean.replace("river", "__standalone__"),
+            clean.replace("projectId", "sessionId"), clean.replace("}", ""","mode":"chat"}"""))) {
+            assertThrows(Exception::class.java) { operation("spawnOrchestrator", bad) }
+        }
+    }
 }

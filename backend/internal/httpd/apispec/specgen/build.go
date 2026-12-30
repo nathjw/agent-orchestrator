@@ -3828,9 +3828,11 @@ func sessionOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/stop-agents", id: "stopAgents", tag: "sessions",
-			summary: "Stop agents while preserving sessions, conversations and workspaces",
-			reqBody: controllers.StopAgentsRequest{},
+			summary:    "Stop agents while preserving sessions, conversations and workspaces",
+			pathParams: []any{controllers.AgentRevisionQuery{}},
+			reqBody:    controllers.StopAgentsRequest{},
 			resps: []respUnit{
+				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusOK, controllers.StopAgentsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
@@ -3853,7 +3855,7 @@ func sessionOperations() []operation {
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/resume-agent", id: "resumeAgent", tag: "sessions",
 			summary:    "Resume an exited agent in its existing session",
-			pathParams: []any{controllers.SessionIDParam{}, controllers.ResumeAgentQuery{}},
+			pathParams: []any{controllers.SessionIDParam{}, controllers.ResumeAgentQuery{}, controllers.AgentRevisionQuery{}},
 			resps: []respUnit{
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusOK, controllers.ResumeAgentResponse{}},
@@ -4076,9 +4078,11 @@ func sessionOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/orchestrators", id: "spawnOrchestrator", tag: "sessions",
-			summary: "Spawn an orchestrator session",
-			reqBody: controllers.SpawnOrchestratorRequest{},
+			summary:    "Spawn an orchestrator session",
+			pathParams: []any{controllers.AgentRevisionQuery{}},
+			reqBody:    controllers.SpawnOrchestratorRequest{},
 			resps: []respUnit{
+				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusCreated, controllers.SpawnOrchestratorResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},

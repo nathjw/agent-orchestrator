@@ -783,6 +783,14 @@ type RepositoryRename struct {
 	Name    string
 }
 
+type RetiredOrchestratorHistory struct {
+	SessionID      string
+	ConversationID string
+	BranchID       string
+	AfterSequence  int64
+	LatestSequence int64
+}
+
 type RetiredWorkflowSelection struct {
 	Kind string
 	ID   string

@@ -17,8 +17,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -1692,6 +1694,26 @@ func TestEditMessageNativeForkDoesNotPublishSourceExitBeforeReplacementTurn(t *t
 	}
 }
 
+type waitingChatStop struct {
+	sessionmanager.ChatLauncher
+	service *chatsvc.Service
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (w *waitingChatStop) FenceTaskStop(ctx context.Context, id domain.SessionID) (func(), error) {
+	w.once.Do(func() { close(w.entered) })
+	return w.service.FenceTaskStop(ctx, id)
+}
+func (w *waitingChatStop) StopChat(ctx context.Context, id domain.SessionID) error {
+	w.once.Do(func() { close(w.entered) })
+	return w.service.StopChat(ctx, id)
+}
+
+func (w *waitingChatStop) StopTaskChat(ctx context.Context, id domain.SessionID) error {
+	return w.service.StopTaskChat(ctx, id)
+}
+
 func TestActivateBranchKeepsCapturedSourceIntakeFencedUntilClose(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
@@ -1752,12 +1774,39 @@ func TestActivateBranchKeepsCapturedSourceIntakeFencedUntilClose(t *testing.T) {
 		Text: "stale captured send", ClientMessageID: "stale-captured-send",
 		Origin: domain.MessageOriginHuman,
 	})
+	// The manager lease does not serialize a branch change. Start a stop
+	// against the source while ActivateBranch owns the Chat gate.
+	source, found, err := h.st.GetSession(ctx, testSession)
+	if err != nil || !found {
+		close(closeRelease)
+		t.Fatal("source", err)
+	}
+	waiting := &waitingChatStop{service: h.svc, entered: make(chan struct{})}
+	manager := sessionmanager.New(sessionmanager.Deps{Chat: waiting, Store: h.st, Lifecycle: lifecycle.New(h.st, nil)})
+	stopDone := make(chan error, 1)
+	go func() {
+		_, err := manager.StopAgents(sessionmanager.WithAgentRevision(ctx, sessionmanager.AgentRevision(source)),
+			sessionmanager.StopAgentsSelection{Scope: "agent", SessionID: testSession})
+		stopDone <- err
+	}()
+	select {
+	case <-waiting.entered:
+	case err := <-stopDone:
+		close(closeRelease)
+		t.Fatal("early stop", err)
+	case <-time.After(3 * time.Second):
+		close(closeRelease)
+		t.Fatal("stop failed to reach Chat")
+	}
 	close(closeRelease)
 	if !errors.Is(sendErr, chatsvc.ErrControllerHandoff) {
 		t.Fatalf("captured source send = %v, want ErrControllerHandoff", sendErr)
 	}
 	if err := <-activateDone; err != nil {
 		t.Fatalf("ActivateBranch: %v", err)
+	}
+	if err := <-stopDone; !errors.Is(err, domain.ErrTaskChanged) || !h.svc.HasLiveChatController(testSession) {
+		t.Fatalf("stale stop reached activated branch: %v", err)
 	}
 }
 

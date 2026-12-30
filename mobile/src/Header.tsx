@@ -57,7 +57,7 @@ export function useChatMenu(contributes = false) {
 }
 
 export function HeaderOptions({ children, more = false, section = "actions" }: {
-	children: ReactNode; more?: boolean; section?: "settings" | "actions" | "queue" | "links";
+	children: ReactNode; more?: boolean; section?: "settings" | "actions" | "agents" | "reply" | "queue" | "links";
 }) {
 	const slots = useMenuSlots(more && Children.toArray(children).length > 0);
 	const target = more ? slots?.more?.querySelector(".menu-" + section) : slots?.views;
@@ -244,6 +244,8 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 							<div className="menu-chat" />
 							<div className="menu-settings" />
 							<div className="menu-actions" />
+							<div className="menu-agents" />
+							<div className="menu-reply" />
 							<div className="menu-queue" />
 							<div className="menu-links" />
 							{more}

@@ -66,7 +66,7 @@ export async function readControls(api: PairedClient, signal: AbortSignal, expec
 	const budgetKey = JSON.stringify([limits(lead, budget), cost?.revision, cost?.maxCostUsd, cost?.pendingStops, !!cost?.reached, !!cost?.resumeRequired]);
 	const action = cost?.reached || cost?.resumeRequired || cost?.pendingStops ? undefined : available(state);
 	const key = JSON.stringify([instance(lead), task.lifecycle, task.epoch, task.revision, task.executor, task.workflowRun, lead.interactionState,
-		action === "resume" && [lead.harness, lead.model, lead.mode, lead.branch, lead.terminalGeneration],
+		action === "resume" && [lead.harness, lead.model, lead.mode, lead.branch, lead.terminalGeneration, lead.agentRevision],
 		lead.queueOwned, lead.taskType, action, budgetKey]);
 	return { ...state, group, action, key, budgetKey };
 }

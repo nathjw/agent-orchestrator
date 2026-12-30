@@ -499,3 +499,31 @@ it("sends only reviewed lifecycle fields and never falls back to an unguarded re
 	guard.dispose();
 	client.close();
 });
+
+it("binds stop, guarded resumes and clean replacement to the paired write guard without replay", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	client.reconciled(client.continuity, projects("Lab").projects);
+	const guard = client.guard("same");
+	const expectedAgentRevision = "a".repeat(64);
+	const child = { sessionId: "child", expectedAgentRevision };
+	const stop = client.write("stopAgents", { ...child, scope: "agent" }, guard);
+	expect(f.sent.at(-1)).toMatchObject({ ...a, op: "stopAgents", args: { ...child, scope: "agent" } });
+	f.reply({ agents: [{ sessionId: "child", state: "stopped" }] });
+	expect((await stop).body.agents[0].state).toBe("stopped");
+	const resume = client.write("resumeMember", child, guard);
+	f.deliver({ failure: "INCOMPATIBLE" });
+	await expect(resume).rejects.toMatchObject({ unsupported: false });
+	expect(f.ops()).toEqual(["stopAgents", "resumeMember"]);
+	const old = client.write("spawnOrchestrator", { projectId: "same", clean: true, expectedAgentRevision }, guard);
+	f.reply({ code: "ROUTE_NOT_FOUND" }, 404);
+	await expect(old).rejects.toMatchObject({ unsupported: true });
+	await expect(client.write("spawnOrchestrator", { projectId: "same", clean: true, expectedAgentRevision }, guard))
+		.rejects.toMatchObject({ unsupported: true });
+	client.loseContinuity();
+	client.reconciled(client.continuity);
+	expect(() => client.write("resumeOrchestrator", child, guard)).toThrow();
+	expect(f.ops()).toEqual(["stopAgents", "resumeMember", "spawnOrchestrator"]);
+	guard.dispose();
+	client.close();
+});

@@ -296,11 +296,20 @@ class AndroidTransportTest {
                 send("802", "openHtmlArtifact", html + ("version" to 6))
                 assertEquals(404.0, next("802")["status"])
                 fun openReport(id: String, owner: Map<String, Any> = html): HtmlDocument {
+                    assertNull(viewer.page)
                     send(id, "openHtmlArtifact", owner)
-                    requireNotNull(ui.poll(4, TimeUnit.SECONDS)).invoke()
-                    assertTrue(replies.isEmpty())
-                    return requireNotNull(viewer.page)
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+                    while (true) {
+                        assertTrue("Report $id replied before closing", replies.isEmpty())
+                        viewer.page?.let { return it }
+                        val remaining = deadline - System.nanoTime()
+                        check(remaining > 0) { "Report $id did not open" }
+                        val delivery = ui.poll(remaining, TimeUnit.NANOSECONDS) ?: error("Report $id did not open")
+                        delivery()
+                    }
                 }
+                // Exercise a UI callback queued before the report is ready.
+                ui.add { assertNull(viewer.page) }
                 val page = openReport("803")
                 assertEquals(7L, page.artifact.version)
                 // Acceptance verifies the delivered report independently while

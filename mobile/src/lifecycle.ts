@@ -25,7 +25,9 @@ export async function transition(api: PairedClient, signal: AbortSignal, guard: 
 	const sessionId = lead.id;
 	if (action === "start") {
 		if (!fresh.start) return {};
-		const { body } = await api.write("resumeAgent", { sessionId, expectedOpenRevision: revision }, guard, signal, dispatched);
+		const expectedAgentRevision = fresh.data.lead.agentRevision;
+		const { body } = await api.write("resumeAgent", { sessionId, expectedOpenRevision: revision,
+			...(expectedAgentRevision && { expectedAgentRevision }) }, guard, signal, dispatched);
 		if (body.ok !== true || body.sessionId !== sessionId || body.session &&
 			(!valid(body.session) || instance(body.session) !== instance(lead) || body.session.projectId !== lead.projectId))
 			throw new Error();

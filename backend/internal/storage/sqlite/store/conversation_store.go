@@ -205,6 +205,22 @@ func (s *Store) createConversation(
 				transactionName += " with reset"
 			}
 			rebind := func(q *gen.Queries) error {
+				if existing.CurrentSessionID != nil && *existing.CurrentSessionID != options.session {
+					// Pin the retiring owner's visible branch and sequence range
+					// in the same transaction that transfers write ownership.
+					floor, err := q.SelectConversationContextResetSequence(ctx, gen.SelectConversationContextResetSequenceParams{
+						ConversationID: existing.ID,
+						ProviderItemID: domain.ConversationContextResetProviderItemID(*existing.CurrentSessionID),
+					})
+					if err != nil {
+						return err
+					}
+					if err := q.SaveRetiredOrchestratorHistory(ctx, gen.SaveRetiredOrchestratorHistoryParams{
+						ConversationID: existing.ID, AfterSequence: floor,
+					}); err != nil {
+						return err
+					}
+				}
 				if err := q.BindProjectConversationSession(ctx, gen.BindProjectConversationSessionParams{
 					CurrentSessionID: &options.session,
 					UpdatedAt:        options.now,
@@ -4498,7 +4514,7 @@ func (w *conversationPageWalk) oldest() int64 {
 // belong to the older page.
 func (s *Store) conversationPage(
 	ctx context.Context,
-	conversationID string,
+	conversationID, historyBranch string,
 	beforeSequence, visibleAfterSequence, limit int64,
 ) (messages []gen.ConversationMessage, activities []gen.ConversationActivity, oldest int64, hasMore bool, err error) {
 	walk := &conversationPageWalk{
@@ -4509,7 +4525,7 @@ func (s *Store) conversationPage(
 			sequence: func(row gen.ConversationMessage) int64 { return row.Sequence },
 			read: func(before, n int64) ([]gen.ConversationMessage, error) {
 				rows, err := s.qr.SelectConversationMessagesPage(ctx, gen.SelectConversationMessagesPageParams{
-					ConversationID: conversationID, BeforeSequence: before, PageLimit: n, PageBytes: conversationPageMaxBytes,
+					HistoryBranch: historyBranch, ConversationID: conversationID, BeforeSequence: before, PageLimit: n, PageBytes: conversationPageMaxBytes,
 				})
 				if err != nil {
 					return nil, fmt.Errorf("select message page: %w", err)
@@ -4522,7 +4538,7 @@ func (s *Store) conversationPage(
 			sequence: func(row gen.ConversationActivity) int64 { return row.Sequence },
 			read: func(before, n int64) ([]gen.ConversationActivity, error) {
 				rows, err := s.qr.SelectConversationActivitiesPage(ctx, gen.SelectConversationActivitiesPageParams{
-					ConversationID: conversationID, BeforeSequence: before, PageLimit: n, PageBytes: conversationPageMaxBytes,
+					HistoryBranch: historyBranch, ConversationID: conversationID, BeforeSequence: before, PageLimit: n, PageBytes: conversationPageMaxBytes,
 				})
 				if err != nil {
 					return nil, fmt.Errorf("select activity page: %w", err)
@@ -4698,12 +4714,39 @@ func (s *Store) loadConversationSnapshotRange(
 	if limit > 500 {
 		limit = 500
 	}
-	if beforeSequence <= 0 || beforeSequence > conv.LatestSequence+1 {
-		beforeSequence = conv.LatestSequence + 1
-	}
 	visibleAfterSequence, err := s.conversationVisibleAfterSequence(ctx, conv)
 	if err != nil {
 		return ConversationSnapshot{}, err
+	}
+	presentation := s.conversationHistoryPresentation(ctx, conversationID)
+	return s.readSnapshotPage(ctx, conv, presentation, presentation.snapshot(conv, goal), "", visibleAfterSequence, beforeSequence, afterSequence, limit)
+}
+
+// RetiredOrchestratorHistory reads the previous owner's branch without
+// rebinding the live conversation or exposing the new owner's settings.
+func (s *Store) RetiredOrchestratorHistory(ctx context.Context, id domain.SessionID, project domain.ProjectID, before, after, limit int64) (ConversationSnapshot, error) {
+	h, err := s.qr.SelectRetiredOrchestratorHistory(ctx, string(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ConversationSnapshot{}, ErrConversationNotFound
+	}
+	if err != nil {
+		return ConversationSnapshot{}, err
+	}
+	conv := gen.Conversation{ID: h.ConversationID, CurrentSessionID: &id, LatestSequence: h.LatestSequence}
+	snapshot := ConversationSnapshot{Conversation: domain.ConversationRecord{
+		ID: h.ConversationID, ProjectID: project, Scope: domain.ConversationScopeProject, SessionID: id,
+		ActiveBranchID: h.BranchID, LatestSequence: h.LatestSequence,
+	}}
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	return s.readSnapshotPage(ctx, conv, conversationHistoryPresentation{}, snapshot, h.BranchID, h.AfterSequence, before, after, limit)
+}
+
+func (s *Store) readSnapshotPage(ctx context.Context, conv gen.Conversation, presentation conversationHistoryPresentation, snapshot ConversationSnapshot, historyBranch string, visibleAfterSequence, beforeSequence, afterSequence, limit int64) (ConversationSnapshot, error) {
+	conversationID := conv.ID
+	if beforeSequence <= 0 || beforeSequence > conv.LatestSequence+1 {
+		beforeSequence = conv.LatestSequence + 1
 	}
 	// The floor bounds the rows; visibleAfterSequence alone still decides which
 	// turns are visible, because a positive value there means a context reset.
@@ -4713,19 +4756,18 @@ func (s *Store) loadConversationSnapshotRange(
 	} else {
 		floor = afterSequence
 	}
-	presentation := s.conversationHistoryPresentation(ctx, conversationID)
-	snapshot := presentation.snapshot(conv, goal)
 	snapshot.AfterSequence = afterSequence
 	if beforeSequence <= floor {
 		snapshot.OldestSequence = floor
 		return snapshot, nil
 	}
-	messageRows, activityRows, oldest, hasMore, err := s.conversationPage(ctx, conversationID, beforeSequence, floor, limit)
+	messageRows, activityRows, oldest, hasMore, err := s.conversationPage(ctx, conversationID, historyBranch, beforeSequence, floor, limit)
 	if err != nil {
 		return ConversationSnapshot{}, err
 	}
 
 	turnRows, err := s.qr.SelectConversationTurnsPage(ctx, gen.SelectConversationTurnsPageParams{
+		HistoryBranch:  historyBranch,
 		ConversationID: conversationID,
 		OldestSequence: oldest,
 		BeforeSequence: beforeSequence,
@@ -4747,7 +4789,7 @@ func (s *Store) loadConversationSnapshotRange(
 	snapshot.OldestSequence = oldest
 	snapshot.HasMoreBefore = hasMore
 	for _, row := range turnRows {
-		if conversationTurnVisibleAfterSequence(row, conv, visibleAfterSequence) {
+		if conversationTurnVisibleAfterSequence(row, conv, visibleAfterSequence) && (historyBranch == "" || row.HandledBySessionID == *conv.CurrentSessionID) {
 			snapshot.Turns = append(snapshot.Turns, presentation.turn(row, retriedSources, humanPromptTurns))
 		}
 	}

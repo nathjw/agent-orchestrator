@@ -140,7 +140,7 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 			else {
 				const state = current.lifecycle === "on_hold" ? "on hold" : current.lifecycle;
 				const next = state === "on hold" ? "Review the hold in More." :
-					"Check the connection, then use " + (state === "open" && project ? "Resume agent" : "Resume " + noun) + " in More.";
+					"Check the connection, then use " + (state === "open" ? "Resume agent" : "Resume " + noun) + " in More.";
 				setPartial({ restored: !!receipt.fromArchive, message: "Agent start wasn’t confirmed. This " + noun + " is " + state + ". " + next });
 			}
 		} else if (same && receipt.fromArchive && receipt.action === "reopen") {

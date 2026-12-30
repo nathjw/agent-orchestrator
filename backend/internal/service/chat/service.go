@@ -2488,15 +2488,7 @@ func (s *Service) sessionSnapshot(ctx context.Context, id domain.SessionID, page
 
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if errors.Is(err, domain.ErrNoConversation) {
-		// A chat session has no conversation until its controller first starts.
-		// That is an empty conversation, not a failure — returning an error here
-		// would make a brand-new session look broken.
-		return Snapshot{
-			SessionID:  id,
-			Harness:    record.Harness,
-			Mode:       domain.NormalizeSessionMode(record.Mode),
-			Controller: idleControllerState(record),
-		}, nil
+		return s.unboundSnapshot(ctx, record, page)
 	}
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("conversation for %s: %w", id, err)
@@ -2522,6 +2514,19 @@ func (s *Service) sessionSnapshot(ctx context.Context, id domain.SessionID, page
 			if rows, err = s.withImportedHistory(ctx, id, source.HistoryThrough, rows, page.before, page.limit); err != nil {
 				return Snapshot{}, err
 			}
+		}
+	}
+	if conversation.Scope == domain.ConversationScopeProject {
+		// A reset reuses the conversation ID. Check both the returned owner
+		// and the binding after the reader's last query, since metadata and
+		// timeline rows can be read on opposite sides of the rebind.
+		current, err := s.store.ConversationForSession(ctx, id)
+		if err != nil && !errors.Is(err, domain.ErrNoConversation) {
+			return Snapshot{}, fmt.Errorf("verify conversation for %s: %w", id, err)
+		}
+		if err != nil || current.ID != conversation.ID || current.SessionID != id ||
+			rows.Conversation.SessionID != id || rows.Conversation.ProjectID != record.ProjectID {
+			return s.unboundSnapshot(ctx, record, page)
 		}
 	}
 	waking := s.isWaking(id)
@@ -2553,6 +2558,49 @@ func (s *Service) sessionSnapshot(ctx context.Context, id domain.SessionID, page
 		snapshot.OldestSequence, snapshot.HasMoreBefore = 0, false
 	}
 	return snapshot, nil
+}
+
+func (s *Service) unboundSnapshot(ctx context.Context, record domain.SessionRecord, page *snapshotPage) (Snapshot, error) {
+	id := record.ID
+	if record.Kind == domain.KindOrchestrator && !record.IsTerminated {
+		// Retirement may have completed since the initial session read.
+		current, err := s.requireReadableConversation(ctx, id)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if current.ProjectID != record.ProjectID || current.Kind != record.Kind || !current.CreatedAt.Equal(record.CreatedAt) {
+			return Snapshot{}, domain.ErrNoConversation
+		}
+		record = current
+	}
+	if history, ok := s.store.(interface {
+		RetiredOrchestratorHistory(context.Context, domain.SessionID, domain.ProjectID, int64, int64, int64) (ConversationRows, error)
+	}); ok && record.IsTerminated && record.Kind == domain.KindOrchestrator && record.ProjectID != "" {
+		var bounds snapshotPage
+		if page != nil {
+			bounds = *page
+		}
+		rows, readErr := history.RetiredOrchestratorHistory(ctx, id, record.ProjectID, bounds.before, bounds.after, bounds.limit)
+		if readErr == nil {
+			snapshot := snapshotFromRows(rows, nil)
+			snapshot.SessionID, snapshot.Harness, snapshot.Mode = id, record.Harness, domain.SessionModeChat
+			snapshot.Controller = ports.ChatControllerStopped
+			snapshot.AfterSequence = rows.AfterSequence
+			return snapshot, nil
+		}
+		if !errors.Is(readErr, domain.ErrNoConversation) {
+			return Snapshot{}, readErr
+		}
+	}
+	// A chat session has no conversation until its controller first starts.
+	// That is an empty conversation, not a failure — returning an error here
+	// would make a brand-new session look broken.
+	return Snapshot{
+		SessionID:  id,
+		Harness:    record.Harness,
+		Mode:       domain.NormalizeSessionMode(record.Mode),
+		Controller: idleControllerState(record),
+	}, nil
 }
 
 func snapshotFromRows(rows ConversationRows, dispatching []string) Snapshot {

@@ -551,7 +551,7 @@ async function checkLifecycle({ page, button, before, capture, back, resize, tar
 	await button("Put on hold").waitFor();
 	await record("general");
 	if (before) return;
-	assert.deepEqual(await page.locator(".menu-actions button").allTextContents(),
+	assert.deepEqual(await page.locator(".menu-actions button, .menu-reply button").allTextContents(),
 		["Put on hold", "Complete chat", "Archive chat", "Expand reply"]);
 	await target(button("Complete chat"));
 	await target(button("Archive chat"));

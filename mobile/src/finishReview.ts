@@ -140,6 +140,6 @@ export async function inspectFinish(api: PairedClient, signal: AbortSignal, expe
 	const start = data.action === "resume" || chat?.stopped;
 	if (action === "start" && (!data.action || !start && lead.mode === "chat" && !chat?.usable))
 		return { block: "Check the agent and conversation on Desktop." };
-	return { base, binding, data, start, key: JSON.stringify([base, binding, chat?.key,
+	return { base, binding, data, start, agents, owner, key: JSON.stringify([base, binding, chat?.key,
 		run && [run.run, run.snapshot, run.revision, run.item, run.hold, run.active, run.blockers, run.outcome]]) };
 }

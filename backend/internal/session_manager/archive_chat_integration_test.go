@@ -119,6 +119,8 @@ func archiveChatFixture(t *testing.T, configure ...func(int, *archiveChatConvers
 	}, NewID: uuid.NewString, Log: slog.New(slog.DiscardHandler), Reader: chatsvc.SnapshotReaderFunc(func(ctx context.Context, id string) (chatsvc.ConversationRows, error) {
 		rows, err := st.LoadConversationSnapshot(ctx, id)
 		return chatsvc.ConversationRows{Conversation: rows.Conversation, Turns: rows.Turns, Messages: rows.Messages, Activities: rows.Activities}, err
+	}), PageReader: chatsvc.SnapshotPageReaderFunc(func(ctx context.Context, id string, before, after, limit int64) (chatsvc.ConversationRows, error) {
+		return st.LoadConversationSnapshotRange(ctx, id, before, after, limit)
 	}), Drivers: integrationChatRegistry{domain.HarnessCodex: integrationChatDriver{harness: domain.HarnessCodex, start: newProvider, resume: newProvider}}})
 	t.Cleanup(func() { chat.StopAll(context.Background()) })
 	store := &pausedArchiveFacts{Store: st, entered: make(chan struct{}), proceed: make(chan struct{}), merged: true}
@@ -1009,4 +1011,124 @@ func TestAndroidResumeRequiresOpenRevision(t *testing.T) {
 	_, err = m.ResumeOpenTaskWithMode(t.Context(), id, open.Revision)
 	require.NoError(t, err)
 	require.True(t, chat.HasLiveChatController(id))
+}
+
+func TestAndroidGuardedChatRestart(t *testing.T) {
+	for index, role := range []string{"lead", "member"} {
+		t.Run(role, func(t *testing.T) {
+			m, st, chat, ids, _ := archiveChatFixture(t)
+			close(st.proceed)
+			id := ids[index]
+			rec, err := m.getRecord(t.Context(), id)
+			require.NoError(t, err)
+			revision := AgentRevision(rec)
+			require.NotEmpty(t, revision)
+			ctx := WithAgentRevision(t.Context(), revision)
+			stop := StopAgentsSelection{Scope: "agent", SessionID: id}
+			results, err := m.StopAgents(ctx, stop)
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			require.NoError(t, results[0].Err)
+			require.False(t, chat.HasLiveChatController(id))
+			require.True(t, chat.HasLiveChatController(ids[1-index]))
+			exited, err := m.getRecord(ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, revision, AgentRevision(exited))
+			if index == 0 {
+				task, readErr := m.taskState(ctx, id)
+				require.NoError(t, readErr)
+				_, err = m.ResumeOpenTaskWithMode(ctx, id, task.Revision)
+			} else {
+				_, err = m.ResumeTaskWithMode(ctx, id)
+			}
+			require.NoError(t, err)
+			require.True(t, chat.HasLiveChatController(id))
+			_, err = m.StopAgents(ctx, stop)
+			require.ErrorIs(t, err, domain.ErrTaskChanged)
+			require.True(t, chat.HasLiveChatController(id))
+		})
+	}
+}
+
+func TestRetireLiveChatOrchestrator(t *testing.T) {
+	m, st, chat, _, _ := archiveChatFixture(t, func(i int, c *archiveChatConversation) ports.ChatConversation {
+		if i > 2 {
+			c.providerID = "new-provider"
+			c.sent = append(c.sent, ports.ChatUserMessage{})
+		}
+		return c
+	})
+	ctx := t.Context()
+	spawn := func(prompt string) domain.SessionID {
+		rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator,
+			Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat, Prompt: prompt})
+		require.NoError(t, err)
+		return rec.ID
+	}
+	old := spawn("old instructions")
+	before, err := chat.Snapshot(ctx, old)
+	require.NoError(t, err)
+	require.NotEmpty(t, before.Messages)
+	rec, err := m.getRecord(ctx, old)
+	require.NoError(t, err)
+	// Back has found the old owner. Complete a reset before its page read
+	// so the same SQLite conversation ID now points at the new branch.
+	var next domain.SessionID
+	overlap := chatsvc.New(chatsvc.Options{Store: st.Store, Sessions: st.Store,
+		PageReader: chatsvc.SnapshotPageReaderFunc(func(ctx context.Context, id string, before, after, limit int64) (chatsvc.ConversationRows, error) {
+			require.NoError(t, m.RetireForReplacement(WithAgentRevision(ctx, AgentRevision(rec)), old))
+			require.False(t, chat.HasLiveChatController(old))
+			next = spawn("new instructions")
+			rows, err := st.LoadConversationSnapshotRange(ctx, id, before, after, limit)
+			require.NoError(t, err)
+			require.Equal(t, next, rows.Conversation.SessionID)
+			rows.Conversation.Settings.Model = "replacement-model"
+			return rows, nil
+		})})
+	back, err := overlap.SnapshotPage(ctx, old, 0, 0, 12)
+	require.NoError(t, err)
+	require.Equal(t, old, back.Conversation.SessionID)
+	require.Equal(t, before.Conversation.ActiveBranchID, back.Conversation.ActiveBranchID)
+	require.NotEqual(t, "replacement-model", back.Conversation.Settings.Model)
+	require.Equal(t, ports.ChatControllerStopped, back.Controller)
+	require.Len(t, back.Messages, 1)
+	require.Equal(t, "old instructions", back.Messages[0].Text)
+	fresh, err := chat.SnapshotPage(ctx, next, 0, 0, 12)
+	require.NoError(t, err)
+	require.Equal(t, before.Conversation.ID, fresh.Conversation.ID)
+	require.Len(t, fresh.Messages, 1)
+	require.Equal(t, "new instructions", fresh.Messages[0].Text)
+	previous, err := chat.SnapshotPage(ctx, old, 0, 0, 12)
+	require.NoError(t, err)
+	require.Equal(t, before.Conversation.ID, previous.Conversation.ID)
+	require.Equal(t, before.Conversation.ActiveBranchID, previous.Conversation.ActiveBranchID)
+	require.Equal(t, ports.ChatControllerStopped, previous.Controller)
+	require.Len(t, previous.Messages, 1)
+	require.Equal(t, "old instructions", previous.Messages[0].Text)
+	require.True(t, chat.HasLiveChatController(next))
+	_, err = chat.StartChatTurn(ctx, old, "must stay read-only")
+	require.Error(t, err)
+	require.False(t, chat.HasLiveChatController(old))
+}
+
+type unconfirmedRetirementProvider struct{ *archiveChatConversation }
+
+func (c *unconfirmedRetirementProvider) Terminate() error {
+	return errors.Join(c.Close(), ports.ErrChatRecoveryInconclusive)
+}
+
+func TestRetireLiveChatRequiresProviderShutdown(t *testing.T) {
+	m, _, chat, _, _ := archiveChatFixture(t, func(_ int, c *archiveChatConversation) ports.ChatConversation {
+		return &unconfirmedRetirementProvider{c}
+	})
+	ctx := t.Context()
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat, Prompt: "ongoing"})
+	require.NoError(t, err)
+	require.True(t, chat.HasLiveChatController(rec.ID))
+	err = m.RetireForReplacement(WithAgentRevision(ctx, AgentRevision(rec)), rec.ID)
+	require.ErrorIs(t, err, ports.ErrChatRecoveryInconclusive)
+	current, err := m.getRecord(ctx, rec.ID)
+	require.NoError(t, err)
+	require.False(t, current.IsTerminated)
+	require.Zero(t, m.workspace.(*fakeWorkspace).destroyed)
 }

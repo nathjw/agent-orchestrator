@@ -42,7 +42,7 @@ export function finishHost() {
 				body.activities[0].status = lab.approval ? "pending" : "resolved";
 				if (lab.approval) body.activities[0].activityKind = "approval";
 				delete body.usage;
-				body.controller = "ready";
+				body.controller = lead.activity?.state === "exited" ? "stopped" : "ready";
 				body.turns[0].state = "completed";
 				return send(body);
 			}
@@ -51,7 +51,7 @@ export function finishHost() {
 				if (lab.failStart) return send({}, 409);
 				lab.lead.activity.state = lab.lead.status = "idle";
 				task.revision++;
-				return send({ ok: true, sessionId });
+				return send({ ok: true, sessionId, session: { ...lead, ...lab.lead } });
 			case "applyTaskCommand":
 			case "killSession":
 			case "archiveCompletedSession":
@@ -153,6 +153,19 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 		}
 	}
 	if (!before) {
+		const guarded = { ...linked, lead: { ...linked.lead, agentRevision: "a".repeat(64) }, failStart: true };
+		await start("completed", guarded);
+		await choose("Resume task");
+		await button("Resume task").tap();
+		await page.getByText(/Agent start wasn’t confirmed/).waitFor();
+		await page.evaluate(() => { window.finish.failStart = false; });
+		await choose("Resume agent");
+		await button("Resume agent").tap();
+		await field.waitFor();
+		const attempts = await writes();
+		assert.equal(attempts[0].args.command, "reopen");
+		assert.deepEqual(attempts.slice(1), Array(2).fill({ op: "resumeAgent", handle,
+			args: { sessionId, expectedOpenRevision: 5, expectedAgentRevision: guarded.lead.agentRevision } }));
 		for (const options of [{ restore: "on_hold" }, { restore: "completed", lost: "restore" },
 			{ restore: "completed", refuse: "reopen" }, { restore: "open", change: true }, { restore: "open", badEpoch: true },
 			{ restore: "open", failStart: true }, { restore: "open", running: true }, { restore: "open" }]) {
@@ -207,7 +220,7 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 		await record("completed");
 		return;
 	}
-	assert.deepEqual(await dialog.locator(".menu-actions button").allTextContents(),
+	assert.deepEqual(await dialog.locator(".menu-actions button, .menu-reply button").allTextContents(),
 		["Put on hold", "Mark complete", "Archive task", "Expand reply"]);
 	await button("Archive task").tap();
 	await heading("Stop and archive task?").waitFor();

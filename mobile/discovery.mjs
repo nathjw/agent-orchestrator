@@ -1,3 +1,4 @@
+import { agentHost, checkAgents } from "./agents.mjs";
 import { activityHost, checkActivity } from "./activity.mjs";
 import { commandHost, checkCommands } from "./commands.mjs";
 import { reviewerHost, checkReviewers, checkReviewerActions } from "./reviewers.mjs";
@@ -61,6 +62,8 @@ try {
 	const inbox = process.argv.includes("--inbox");
 	if (inbox) await page.addInitScript(inboxHost);
 	const mode = process.argv[2];
+	const agents = mode === "--agents";
+	if (agents) await page.addInitScript(agentHost);
 	const reviewers = mode === "--reviewers";
 	if (reviewers) await page.addInitScript(reviewerHost);
 	const changes = reviewers || process.argv.includes("--changes");
@@ -118,7 +121,7 @@ try {
 		await page.addInitScript(htmlHost);
 	}
 	const gestures = process.argv.includes("--gestures");
-	const files = gestures || routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
+	const files = agents || gestures || routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (navigation || run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost, screens);
 	const before = process.argv.includes("--baseline");
@@ -306,6 +309,7 @@ try {
 				}
 				return reply({ status: 200, body: { hasMore: busy && args.page < 5 && !(extra && args.page === 2), entries } });
 			}
+			if (window.agentReply?.(request, reply)) return;
 			if (window.feedbackReply?.(op, args, reply)) return;
 			if (window.largeReply?.(op, args, reply)) return;
 			if (window.commandReply?.(op, args, tasks, reply)) return;
@@ -399,7 +403,10 @@ try {
 		await page.reload();
 		await checkProjects({ page, button, back, before, capture });
 	}
-	if (taskRows) {
+	if (agents) {
+		await checkAgents({ page, button, before, capture, back });
+		assert.deepEqual(errors, []);
+	} else if (taskRows) {
 		await checkTaskRows({ page, button, before, capture, back });
 		assert.deepEqual(errors, []);
 	} else if (gestures) {

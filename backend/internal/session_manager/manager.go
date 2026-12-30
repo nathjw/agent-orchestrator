@@ -3324,8 +3324,22 @@ func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID)
 	if err != nil {
 		return fmt.Errorf("retire replacement %s: %w", id, err)
 	}
+	if err := checkAgentRevision(ctx, rec); err != nil {
+		return err
+	}
 	if !ok || rec.IsTerminated {
 		return nil
+	}
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		var release func()
+		rec, release, err = m.fenceChatStop(ctx, rec)
+		if err != nil {
+			return err
+		}
+		defer release()
+		if err := m.stopOwnedChat(ctx, id); err != nil {
+			return fmt.Errorf("retire replacement %s: stop Chat: %w", id, err)
+		}
 	}
 	if rec.Metadata.WorkspacePath == "" || rec.Metadata.Branch == "" {
 		if err := m.store.DeleteSessionWorktrees(ctx, rec.ID); err != nil {
@@ -3601,33 +3615,65 @@ func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.Se
 }
 
 func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, allowExited bool) (domain.SessionRecord, error) {
+	exited, _, err := m.exitAgentWithValidation(ctx, id, allowExited, nil)
+	return exited, err
+}
+
+// The second result distinguishes a failure to validate ownership under
+// the operation lease from a shutdown failure for a verified owner.
+func (m *Manager) exitAgentWithValidation(ctx context.Context, id domain.SessionID, allowExited bool, listed *domain.SessionRecord) (domain.SessionRecord, bool, error) {
 	if err := m.beginAgentOperation(ctx, id, agentOperationExit); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
 			err = ErrAgentExitInProgress
 		}
-		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, err)
+		return domain.SessionRecord{}, false, fmt.Errorf("exit agent %s: %w", id, err)
 	}
 	defer m.endAgentOperation(id, agentOperationExit)
 
 	if err := m.checkTaskMutationUnderAgentLease(ctx, id); err != nil {
-		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, err)
+		return domain.SessionRecord{}, false, fmt.Errorf("exit agent %s: %w", id, err)
 	}
 
 	if active, err := m.hasActiveInterfaceTransition(ctx, id); err != nil {
-		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: interface transition: %w", id, err)
+		return domain.SessionRecord{}, false, fmt.Errorf("exit agent %s: interface transition: %w", id, err)
 	} else if active {
-		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrInterfaceTransitionInProgress)
+		return domain.SessionRecord{}, false, fmt.Errorf("exit agent %s: %w", id, ErrInterfaceTransitionInProgress)
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, err)
+		return domain.SessionRecord{}, false, fmt.Errorf("exit agent %s: %w", id, err)
 	}
 	if !ok {
-		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrNotFound)
+		return domain.SessionRecord{}, false, fmt.Errorf("exit agent %s: %w", id, ErrNotFound)
 	}
 	if rec.IsTerminated {
-		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrTerminated)
+		return domain.SessionRecord{}, false, fmt.Errorf("exit agent %s: %w", id, ErrTerminated)
 	}
+	// Only a guarded group member may use a retained shutdown instead of
+	// exiting. Queue holds are projected on GetSession, not ListAllSessions.
+	if listed != nil && (listed.ExecutionBlocked() || rec.ExecutionBlocked() || listed.WorkQueueCancelled || rec.WorkQueueCancelled) {
+		if err := m.checkRetainedStop(ctx, *listed, rec); err != nil {
+			return domain.SessionRecord{}, false, err
+		}
+		return rec, true, nil
+	}
+	if ExpectedAgentRevision(ctx) != "" && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		var release func()
+		rec, release, err = m.fenceChatStop(ctx, rec)
+		if err != nil {
+			return domain.SessionRecord{}, false, err
+		}
+		defer release()
+	}
+	if err := checkAgentRevision(ctx, rec); err != nil {
+		return domain.SessionRecord{}, false, err
+	}
+	exited, err := m.finishAgentExit(ctx, rec, allowExited)
+	return exited, true, err
+}
+
+func (m *Manager) finishAgentExit(ctx context.Context, rec domain.SessionRecord, allowExited bool) (domain.SessionRecord, error) {
+	id := rec.ID
 	if rec.Activity.State == domain.ActivityExited && !allowExited {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrAgentExited)
 	}
@@ -3702,6 +3748,45 @@ func (m *Manager) releaseTerminalRuntime(ctx context.Context, rec domain.Session
 	return nil
 }
 
+// Branch activation takes the Chat gate independently of the manager lease.
+// Wait for it, then pin intake and replacement through shutdown and re-read
+// the durable owner before touching any provider, side chat or workspace.
+func (m *Manager) fenceChatStop(ctx context.Context, observed domain.SessionRecord) (domain.SessionRecord, func(), error) {
+	fencer, ok := m.chat.(interface {
+		FenceTaskStop(context.Context, domain.SessionID) (func(), error)
+	})
+	if !ok {
+		return domain.SessionRecord{}, nil, ErrIncompleteHandle
+	}
+	release, err := fencer.FenceTaskStop(ctx, observed.ID)
+	if err != nil {
+		return domain.SessionRecord{}, nil, err
+	}
+	current, err := m.getRecord(ctx, observed.ID)
+	if err == nil && (current.IsTerminated || current.Mode != observed.Mode ||
+		current.Metadata.ControllerGeneration != observed.Metadata.ControllerGeneration) {
+		err = domain.ErrTaskChanged
+	}
+	if err == nil {
+		err = checkAgentRevision(ctx, current)
+	}
+	if err != nil {
+		release()
+		return domain.SessionRecord{}, nil, err
+	}
+	return current, release, nil
+}
+
+func (m *Manager) stopOwnedChat(ctx context.Context, id domain.SessionID) error {
+	stopper, ok := m.chat.(interface {
+		StopTaskChat(context.Context, domain.SessionID) error
+	})
+	if !ok {
+		return ErrIncompleteHandle
+	}
+	return stopper.StopTaskChat(ctx, id)
+}
+
 // stopAgentController is the single controller-stop primitive used by the
 // public exit-agent operation and coordinated Codex account switching. It
 // never terminates the AO session or releases its worktree.
@@ -3710,15 +3795,8 @@ func (m *Manager) stopAgentController(ctx context.Context, rec domain.SessionRec
 		if m.chat == nil {
 			return ErrIncompleteHandle
 		}
-		// A cost stop requires proof for side and retained provider hosts too.
-		if rec.TaskCostLimitReached {
-			stopper, ok := m.chat.(interface {
-				StopTaskChat(context.Context, domain.SessionID) error
-			})
-			if !ok {
-				return errors.New("confirmed task Chat stop is unavailable")
-			}
-			return stopper.StopTaskChat(ctx, rec.ID)
+		if rec.TaskCostLimitReached || ExpectedAgentRevision(ctx) != "" {
+			return m.stopOwnedChat(ctx, rec.ID)
 		}
 		return m.chat.StopChat(ctx, rec.ID)
 	}

@@ -1638,7 +1638,25 @@ func (c *SessionsController) unpin(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, sess)})
 }
 
+func reviewedAgent(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	values, present := query["expectedAgentRevision"]
+	if err == nil && !present {
+		return r, true
+	}
+	value := query.Get("expectedAgentRevision")
+	if _, decodeErr := hex.DecodeString(value); err != nil || len(values) != 1 || len(value) != 64 || decodeErr != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_AGENT_REVISION", "Expected one agent revision", nil)
+		return nil, false
+	}
+	return r.WithContext(sessionmanager.WithAgentRevision(r.Context(), value)), true
+}
+
 func (c *SessionsController) resumeAgent(w http.ResponseWriter, r *http.Request) {
+	r, valid := reviewedAgent(w, r)
+	if !valid {
+		return
+	}
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/resume-agent")
 		return
@@ -2174,6 +2192,10 @@ func capActivityText(v string, maxLen int) string {
 }
 
 func (c *SessionsController) spawnOrchestrator(w http.ResponseWriter, r *http.Request) {
+	r, valid := reviewedAgent(w, r)
+	if !valid {
+		return
+	}
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/orchestrators")
 		return
@@ -2349,6 +2371,7 @@ func sessionView(r *http.Request, s domain.Session) SessionView {
 		TaskOperationID:      s.TaskOperationID,
 		Branch:               s.Metadata.Branch,
 		TerminalGeneration:   terminalGeneration,
+		AgentRevision:        sessionmanager.AgentRevision(s.SessionRecord),
 		Model:                s.Metadata.Model,
 		LastUserMessageAt: func() *time.Time {
 			if s.Metadata.LatestUserPromptAt.IsZero() {
