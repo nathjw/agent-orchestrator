@@ -483,7 +483,7 @@ class Listener(BaseHTTPRequestHandler):
             sent = dict(kind="message", id="photo", sequence=2, revision=0, role="user", origin="human", text="Verify this map",
                         promptFiles=[dict(identity=f"attachment-{photo_key}.png", token="a" * 64, name="Map.png",
                                           mimeType="image/png", bytes=len(photo), projectId="lab", createdAt=task["createdAt"])])
-            if downloads:
+            if report_phase == "HtmlViewerTest#saveOriginals":
                 sent["promptFiles"].append(dict(identity=f"attachment-{webp_key}.webp", token="c" * 64, name="Map.webp",
                     mimeType="image/webp", bytes=len(webp), projectId="lab", createdAt=task["createdAt"]))
                 sent["promptFiles"].append(dict(identity=f"attachment-{document_key}.bin", token="b" * 64, name="Brief.bin",
