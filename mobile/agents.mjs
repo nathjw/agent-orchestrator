@@ -45,6 +45,10 @@ export function agentHost() {
 		if (!["stopAgents", "resumeAgent", "resumeMember", "resumeOrchestrator", "spawnOrchestrator"].includes(op)) return false;
 		lab.writes.push({ op, args, handle });
 		if (op === "stopAgents") {
+			if (args.scope !== "agent" && lab.stopFailure === "lost") {
+				reply({ failure: "NETWORK" });
+				return true;
+			}
 			if (args.scope === "task" && row === lead) return ok({ agents: [
 				lab.reviewer ? { sessionId: lead.id, state: "failed", reviewerFailed: true, agentState: lab.reviewer } :
 					{ sessionId: lead.id, state: "stopped" },
@@ -343,6 +347,43 @@ export async function checkAgents({ page, button, capture, back, before }) {
 	await button("Stop agent").click();
 	await confirm();
 	await page.locator(".header-success").filter({ hasText: "Agent stopped" }).waitFor();
+	assert.deepEqual(await writes(), [stop("agent", "field")]);
+	for (const [scope, subject] of [["task", "Creek survey"], ["chat", "Hi"], ["orch", "River Atlas"]]) {
+		await open(scope);
+		await page.evaluate(() => { window.agents.stopFailure = "lost"; });
+		await more();
+		await button(/^Stop all agents/).click();
+		await confirm();
+		await button("Check status").waitFor();
+		await page.reload();
+		await button("Check status").waitFor();
+		assert.equal(await page.locator(".request-notice bdi").innerText(), subject);
+		assert.deepEqual(await writes(), []);
+	}
+	// Team keeps the child as the header target. Both menus must share
+	// the same in-flight request and the same read-only status check.
+	await open("chat");
+	await team();
+	await button(/Map reviewer.*Open conversation/).click();
+	await team();
+	await button("Actions for Map reviewer").click();
+	await button("Stop agent").click();
+	await page.evaluate(() => { window.agents.stopFailure = "lost"; window.holdNext("stopAgents"); });
+	await confirm();
+	await page.waitForFunction(() => window.held.has("stopAgents"));
+	await page.getByText("Waiting for the host…").waitFor();
+	const check = button("Check status");
+	assert.equal(await check.count(), 0);
+	await page.evaluate(() => window.held.get("stopAgents")());
+	await check.waitFor();
+	assert.equal(await check.count(), 1);
+	await page.evaluate(() => { window.calls = []; window.holdNext("getSession"); });
+	await check.click();
+	await page.waitForFunction(() => window.held.has("getSession"));
+	assert.ok(await check.isDisabled());
+	await page.evaluate(() => window.held.get("getSession")());
+	await page.getByText(/earlier request is unconfirmed/).waitFor();
+	assert.deepEqual(await page.evaluate(() => window.calls), ["getSession"]);
 	assert.deepEqual(await writes(), [stop("agent", "field")]);
 	await open("chat");
 	await page.evaluate(() => { window.agents.offline = true; });

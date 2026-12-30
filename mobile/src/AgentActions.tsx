@@ -65,7 +65,10 @@ function StopResults({ results, close, team }: { results: Outcome[]; close: () =
 }
 
 interface Intent { action: Action; review: Review; client: PairedClient; continuity: number }
-interface Props extends Target { client?: PairedClient; nav: Navigation; stale: boolean; member?: { name: string; open: () => void } }
+interface Props extends Target {
+	client?: PairedClient; nav: Navigation; stale: boolean;
+	member?: { name: string; open: () => void; header: boolean };
+}
 
 export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 	const { row, lead, project, projectLabel } = target;
@@ -83,7 +86,8 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 	const commit = useCommitView<Action>(scope, "uncertain");
 	const ready = useWriteState(client) === "ready" && !stale;
 	const key = JSON.stringify([scope, projectLabel, nav.route.detail, lead.agentRevision, row.agentRevision]);
-	const open = member ? menu : moreOpen;
+	const header = !member || member.header;
+	const open = menu || header && moreOpen;
 	const available = eligible(lead) && eligible(row);
 	const state = useTaskRead(available && (open || intent || retry) ? client : undefined, project, key,
 		(api, signal) => inspectAgent(api, signal, target));
@@ -183,7 +187,7 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 	}
 
 	const orchestrator = lead.kind === "orchestrator";
-	const subject = uncertain === "all" || orchestrator ? projectLabel ?? title(lead) : member?.name ?? agentName(row);
+	const subject = orchestrator ? projectLabel ?? title(lead) : uncertain === "all" ? title(lead) : member?.name ?? agentName(row);
 	const operation = typeof uncertain === "string" && (orchestrator && uncertain === "stop" ? stopOrchestrator : labels[uncertain]);
 	const guidance = checking ? "Checking…" : !client ? "Host unavailable. Reconnect to check." :
 		notice || (!ready ? "Waiting for verified status." : "Check before retrying.");
@@ -194,21 +198,23 @@ export function AgentActions({ client, nav, stale, member, ...target }: Props) {
 		return <button className="ghost" data-lifecycle={action} disabled={!!uncertain} onClick={() => choose(action)}>
 			<Icon />{label}{hint && <small>{hint}</small>}</button>;
 	};
-	const single = button(review?.exited ? "resume" : "restart", row.taskParentId && !member ? title(row) : undefined);
+	const single = review?.exited ? "resume" : "restart";
 	const scopeLabel = review?.orchestrator ? projectLabel : row.taskParentId ? title(lead) : project ? "This task" : "This chat";
 	return <>
-		{member ? available && <>
+		{member && available && <>
 			<button className="ghost member-actions" aria-label={"Actions for " + member.name} data-destination={instance(row)} onClick={e => {
 				e.currentTarget.focus(); show(true);
 			}}><MoreHorizontal /></button>
 			{menu && sheetPortal(<Sheet panel="options" title={member.name} close={() => show(false)}>
 				<div className="panel-list" data-lifecycle="member"><strong>{member.name}</strong>
 					<button className="ghost" onClick={member.open}><MessageSquare />{row.mode === "chat" ? "Open conversation" : "Open details"}</button>
-					{single}{button("stop")}
+					{button(single)}{button("stop")}
 				</div>
 			</Sheet>)}
-		</> : <HeaderOptions more section="agents">
-			{single}{review?.orchestrator && button("stop")}{button("all", scopeLabel)}{button("reset")}
+		</>}
+		{header && <HeaderOptions more section="agents">
+			{button(single, row.taskParentId ? title(row) : undefined)}
+			{review?.orchestrator && button("stop")}{button("all", scopeLabel)}{button("reset")}
 		</HeaderOptions>}
 		<TaskFeedback>
 			{pending ? <ReadState label="Waiting for the host…" /> : uncertain ?
