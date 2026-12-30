@@ -529,7 +529,7 @@ export function useReadingAnchor(scope: Scope) {
 // on its neighbour if a live update moved the list. Follow only the original
 // navigation button, never forward a submission or synthesize a scrolling tap.
 function useNavigationTap() {
-	const touch = useRef<{ id: number; button: HTMLButtonElement; identity: string }>(undefined);
+	const press = useRef<{ id: number; button: HTMLButtonElement; identity: string }>(undefined);
 	const [missing, report] = useState(false);
 	const identity = (button: HTMLButtonElement) => JSON.stringify([
 		button.dataset.anchor, button.dataset.created, button.dataset.destination,
@@ -537,17 +537,20 @@ function useNavigationTap() {
 	return {
 		missing,
 		onPointerDownCapture(event: React.PointerEvent) {
-			touch.current = undefined;
+			press.current = undefined;
 			report(false);
-			if (event.pointerType !== "touch" || !event.isPrimary || !(event.target instanceof Element)) return;
+			if (!event.isPrimary || !(event.target instanceof Element)) return;
 			const button = event.target.closest<HTMLButtonElement>("button.task-row[data-anchor], button[data-destination]");
-			if (button && !button.matches(":disabled")) touch.current = { id: event.pointerId, button, identity: identity(button) };
+			// Mouse and pen presses on a chat also need to reject a changed
+			// request, but only touch gets synthetic click redirection.
+			if (event.pointerType !== "touch" && !button?.matches(".chat-row")) return;
+			if (button && !button.matches(":disabled")) press.current = { id: event.pointerId, button, identity: identity(button) };
 		},
-		onPointerCancelCapture() { touch.current = undefined; },
+		onPointerCancelCapture() { press.current = undefined; },
 		onClickCapture(event: React.MouseEvent) {
-			const original = touch.current;
+			const original = press.current;
 			if (!original || (event.nativeEvent as PointerEvent).pointerId !== original.id) return;
-			touch.current = undefined;
+			press.current = undefined;
 			const { button } = original;
 			const available = button.isConnected && button.getClientRects().length && identity(button) === original.identity &&
 				!button.closest(':disabled, [aria-disabled="true"], [inert]');
@@ -555,6 +558,7 @@ function useNavigationTap() {
 			event.preventDefault();
 			event.stopPropagation();
 			if (!available) { report(true); return; }
+			if ((event.nativeEvent as PointerEvent).pointerType !== "touch") return;
 			button.focus({ preventScroll: true });
 			button.click();
 		},

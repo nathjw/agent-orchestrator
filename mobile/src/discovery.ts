@@ -288,7 +288,7 @@ export async function sessions(client: PairedClient, signal: AbortSignal, projec
 		if (!Array.isArray(body.sessions) || !body.sessions.every(valid)) throw new HostError("listSessions");
 		for (const row of body.sessions) {
 			if ((row.projectId ?? "") !== project || row.taskParentId || archived(row) !== history ||
-				(row.kind === "orchestrator") !== orchestrator || (!project && row.mode !== "chat")) continue;
+				(row.kind === "orchestrator") !== orchestrator || (!project && (row.kind !== "worker" || row.mode !== "chat"))) continue;
 			rows.set(instance(row), row);
 		}
 		cursor = body.nextCursor ?? "";

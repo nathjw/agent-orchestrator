@@ -62,7 +62,7 @@ export function Pull({ name, read, children, scope }: {
 			action.style.top = box.top + 8 + "px";
 			action.style.setProperty("--travel", String(ratio));
 			action.dataset.pull = busy ? "busy" : ratio === 1 ? "ready" : "pull";
-			if (!busy && name === "tasks") pane.style.setProperty("--pull", 52 * ratio + "px");
+			if (!busy && (name === "tasks" || name === "chats")) pane.style.setProperty("--pull", 52 * ratio + "px");
 		}
 		function clear() {
 			drag = undefined;

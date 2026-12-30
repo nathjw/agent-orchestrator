@@ -387,6 +387,107 @@ it.each(["same Chat", "different instance", "Details"])("returns through the rig
 	expect(button(/Site plan/)).toBeVisible();
 });
 
+const chat: Session = { ...task, projectId: undefined, taskType: "implementation", displayName: "Hi" };
+
+it("opens one standalone chat from the whole row and keeps its read state on Back", async () => {
+	const { view, respond, client, calls } = paired();
+	render(view([]));
+	fireEvent.click(button("General Chat"));
+	const hi = { ...chat, updatedAt: "2099-01-01T00:00:00Z" };
+	await respond("listSessions", { sessions: [task, hi, ...[
+		{ taskParentId: chat.id }, { mode: "tui" }, { kind: "orchestrator" }, { kind: "other" }, { isTerminated: true },
+	].map((patch, i) => ({ ...hi, id: "skip-" + i, ...patch }))] });
+	expect(calls.find(c => c.op === "listSessions")?.args).toEqual({ project: "", active: true, kind: "worker", limit: 40, cursor: "" });
+	expect(screen.getByRole("heading", { name: "Active 1" })).toBeVisible();
+	expect(screen.getByRole("region", { name: "General Chat" })).toBeVisible();
+	header(/^Choose view/);
+	expect(screen.getByText("1 matching chat")).toBeVisible();
+	expect(screen.getByRole("group", { name: "Chat status" })).toBeVisible();
+	expect(screen.queryByLabelText("Task type")).toBeNull();
+	back();
+	const row = button(/^Hi.*Idle.*Unread/);
+	expect(row.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(2);
+	expect(row).not.toHaveTextContent(/Implementation|PR #/);
+	expect(calls.some(c => /listTaskGroups|getProjectWorkQueue|getSession/.test(c.op))).toBe(false);
+	fireEvent.click(row);
+	await respond("getSession", { session: hi });
+	await respond("listTaskAgents", { agents: [] });
+	expect(button(/^Choose view · Hi · Chat/)).toBeVisible();
+	back();
+	expect(button(/^Hi.*Idle/)).toBe(row);
+	expect(row).toHaveFocus();
+	expect(screen.queryByLabelText("Unread")).toBeNull();
+	client.close();
+});
+
+it("coalesces partial chat pages, keeps duplicate IDs, and joins only current open requests", async () => {
+	const home = paired();
+	home.inbox.manual = true;
+	render(home.view([]));
+	fireEvent.click(button("General Chat"));
+	const duplicate = "Compare the two mountain routes and identify every crossing after heavy rain";
+	const waiting = { ...chat, status: "needs_input", activity: { state: "waiting_input" } };
+	const completed = { ...waiting, id: "done", displayName: duplicate, taskLifecycle: "completed",
+		prs: [{ number: 42, state: "merged", review: "approved" }] };
+	const request = { kind: "user_input", chat: true, project: "", task: "ask", agent: "ask", ref: "message",
+		title: "Question", created: chat.createdAt, agentCreated: chat.createdAt };
+	await home.respond("getInbox", { hasMore: false, entries: [request,
+		{ ...request, agent: "done", task: "done" }, { ...request, agent: "old", task: "old", kind: "blocked" },
+		{ ...request, agent: chat.id, task: chat.id, project: "same" }] });
+	const headings = () => screen.getAllByRole("heading", { level: 2 }).map(el => el.textContent);
+	await home.respond("listSessions", { sessions: [completed, chat, { ...waiting, id: "held", displayName: "Later", taskLifecycle: "on_hold" }],
+		taskCounts: { active: 99, onHold: 9, completed: 10 }, nextCursor: "rest" });
+	expect(headings()).toEqual(["Active 1+", "On hold 1+", "Completed 1+"]);
+	const done = button(/Compare.*Completed/);
+	header(/^Choose view/);
+	expect(screen.getByText("3+ matching chats")).toBeVisible();
+	back();
+	fireEvent.click(button("Load more"));
+	await home.respond("listSessions", { sessions: [completed, { ...chat, id: "other", displayName: duplicate, taskLifecycle: "completed" },
+		{ ...chat, id: "busy", displayName: "Mapping", status: "working", displayStatus: "Working" },
+		{ ...waiting, id: "old", displayName: "Dropped", queueRequestResolved: true },
+		{ ...chat, id: "ask", displayName: "Question" }] });
+	expect(headings()).toEqual(["Active 4", "On hold 1", "Completed 2"]);
+	const list = screen.getByRole("region", { name: "Chat list" });
+	expect([...list.querySelectorAll("strong")].map(el => el.textContent)).toEqual(["Question", "Mapping", "Hi", "Dropped", "Later", duplicate, duplicate]);
+	expect(list).not.toHaveTextContent(/Implementation|PR #|Merged|Queue/);
+	expect(button(/Compare.*done/)).toBe(done);
+	expect(done.nextElementSibling).toBe(button(/Compare.*other/));
+	expect(done.querySelector(".row-id")).toBeNull();
+	choose("Needs you");
+	expect(button(/Question.*Answer question/)).toHaveAttribute("data-destination", expect.stringContaining("message"));
+	expect(document.querySelectorAll(".task-row")).toHaveLength(1);
+	choose("Archived");
+	await home.respond("listSessions", { sessions: [{ ...waiting, id: "gone", isTerminated: true }, completed] });
+	expect(button(/Hi.*Archived/)).toBeVisible();
+	expect(home.calls.filter(c => c.op === "listSessions").map(c => [c.args.active, c.args.cursor]))
+		.toEqual([[true, ""], [true, "rest"], [false, ""]]);
+	expect(home.calls.some(c => /listTaskGroups|getProjectWorkQueue/.test(c.op))).toBe(false);
+	home.client.close();
+});
+
+it("keeps creation, search, attention and refresh failures scoped to chats", async () => {
+	const { view, respond, calls, client } = paired();
+	render(view([]));
+	fireEvent.click(button("General Chat"));
+	await respond("listSessions", { sessions: [] });
+	expect(screen.getByText("Start a conversation")).toBeVisible();
+	choose("Needs you");
+	expect(screen.getByText("No chats need your attention.")).toBeVisible();
+	fireEvent.click(button("All chats"));
+	header("Search");
+	fireEvent.change(screen.getByLabelText("Search chats"), { target: { value: "idea" } });
+	expect(screen.getByText("No matching chats.")).toBeVisible();
+	back();
+	fireEvent.click(button("Clear filters"));
+	pull("chats");
+	await waitFor(() => expect(calls.filter(c => c.op === "listSessions")).toHaveLength(2));
+	await respond("listSessions", {}, 503);
+	expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t load chats.");
+	expect(screen.queryByText("Start a conversation")).toBeNull();
+	client.close();
+});
+
 it("opens the orchestrator from the drawer and returns through a standalone conversation to the original project", async () => {
 	const { respond, view, calls } = paired();
 	const lead = { ...task, kind: "orchestrator" };

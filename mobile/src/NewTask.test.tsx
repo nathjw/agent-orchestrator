@@ -769,15 +769,22 @@ it("retries a restored brief after switching On and back Off with an empty recei
 	second.state.automation = policies;
 	Object.assign(second.state.defaults, { memories: available });
 	second.state.noReceipt = true;
+	// The receipt can arrive before the restored agent's approval policies.
+	second.state.hold = "listChatPermissionModes";
 	render(second.view);
 	await screen.findByText(/No receipt yet/);
 	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
+	await waitFor(() => expect(memorySwitch()).toBeEnabled());
 	fireEvent.click(memorySwitch());
 	expect(memorySwitch().getAttribute("aria-checked")).toBe("true");
 	fireEvent.click(memorySwitch());
 	expect(memorySwitch().getAttribute("aria-checked")).toBe("false");
 	fireEvent.click(button("Close Settings"));
+	await waitFor(() => expect(second.state.release).toBeDefined());
+	expect(button("Review retry")).toBeDisabled();
+	second.state.release!();
+	await waitFor(() => expect(button("Review retry")).toBeEnabled());
 	fireEvent.click(button("Review retry"));
 	await waitFor(() => expect(button("Retry identical request").disabled).toBe(false));
 	fireEvent.click(button("Retry identical request"));
