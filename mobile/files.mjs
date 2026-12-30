@@ -1,3 +1,4 @@
+import { checkArchive } from "./archive.mjs";
 import { drawer, reach } from "./screen-space.mjs";
 import { readerLayout } from "./reader-layout.mjs";
 import assert from "node:assert/strict";
@@ -119,6 +120,7 @@ async function markdownPane({ page, button, before, capture, back, metrics }) {
 export async function checkFiles({ page, button, before, capture, back, cover, unfold, metrics }) {
 	await button(/River Atlas/).press("Enter");
 	await button(/Survey creek/).click();
+	if (!before) await checkArchive({ page, button, back, metrics, capture });
 	await markdownPane({ page, button, before, capture, back, metrics });
 	await button(/^Choose view/).click();
 	await button("Results").click();

@@ -3,6 +3,7 @@ import type { components } from "../../frontend/src/api/schema";
 import type { NativePort } from "./bridge";
 import { HostError, PairedClient, type Projects, type Writes } from "./client";
 import { foreground } from "./foreground";
+import { verifyFiles } from "./planning";
 import { WriteAttempt } from "./writes";
 
 const a = { handle: "a".repeat(36), generation: "1".repeat(36) };
@@ -27,6 +28,38 @@ function fixture() {
 	return { port, sent, reply, deliver, event, ops };
 }
 afterEach(() => vi.useRealTimers());
+
+it("releases each Planning ZIP verification and keeps a normal reader open until dismissed", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	const version = { sessionId: "lead", path: "delivery.zip", version: 2, fingerprint: "a".repeat(64), size: 400 };
+	const file = { handle: a.handle, project: "lab", ...version };
+	const caller = new AbortController();
+	const listing = { kind: "archive", archive: "saved", entries: [] };
+	for (let i = 0; i < 3; i++) {
+		const check = verifyFiles(client, [{ file }], caller.signal);
+		const request = f.sent.at(-1)!;
+		expect(request.op).toBe("previewVersion");
+		f.reply(listing);
+		expect(await check).toMatch(/partial/);
+		expect(f.sent.at(-1)).toMatchObject({ id: request.id, op: "cancel" });
+		expect(caller.signal.aborted).toBe(false);
+	}
+	const pending = verifyFiles(client, [{ file }], caller.signal);
+	const last = f.sent.at(-1)!;
+	caller.abort();
+	await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+	expect(f.sent.at(-1)).toMatchObject({ id: last.id, op: "cancel" });
+
+	const reader = new AbortController();
+	const open = client.read("previewVersion", { ...version, page: 1 }, reader.signal);
+	const request = f.sent.at(-1)!;
+	f.reply(listing);
+	expect((await open).body).toEqual(listing);
+	expect(f.sent.at(-1)?.op).toBe("previewVersion");
+	reader.abort();
+	expect(f.sent.at(-1)).toMatchObject({ id: request.id, op: "cancel" });
+});
 
 it("waits for a complete read across slow chunks and acknowledges each one on its own call", async () => {
 	vi.useFakeTimers();

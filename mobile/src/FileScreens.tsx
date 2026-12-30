@@ -101,11 +101,6 @@ export function ResultReader({ row, lead, host, client, nav, stale, file, select
 		show(false);
 		select();
 	}
-	useLayoutEffect(() => {
-		if (!paired || !slot) return;
-		slot.show(() => close);
-		return () => slot.show(undefined);
-	}, [paired]);
 	useLayoutEffect(() => () => {
 		const button = opener.current;
 		if (button instanceof HTMLElement) queueMicrotask(() => button.focus({ preventScroll: true }));

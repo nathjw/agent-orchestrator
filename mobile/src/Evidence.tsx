@@ -1,3 +1,4 @@
+import { ArchiveReader, useArchive } from "./Archive";
 import { ActionRow, FileIcon } from "./ActionRow";
 import { Connection } from "./Header";
 import { createPortal } from "react-dom";
@@ -11,7 +12,7 @@ import { CheckIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/
 import { artifactAtPath, isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { artifactLink, parseArtifactLink } from "../../packages/shared/artifacts/links";
 import type { components } from "../../frontend/src/api/schema";
-import { HostError, rasterUrl, type FileScope, type PairedClient, type Preview, type QueueDownload } from "./client";
+import { HostError, rasterUrl, type FileScope, type PairedClient, type Archive, type MemberPreview, type Preview, type QueueDownload } from "./client";
 import { instance, useLive } from "./discovery";
 import type { FileEntry, Saved } from "./files";
 import type { Item } from "./queue";
@@ -179,8 +180,65 @@ function errorLabel(error: unknown, saved = false) {
 
 // Android issues a single-use, no-store URL per raster. Keep the actual
 // image with this response while its presentation moves between panes.
-type LoadedPreview = Extract<Preview, { kind: "text" }> |
-	(Exclude<Preview, { kind: "text" }> & { image: HTMLImageElement });
+type LoadedPreview = Extract<MemberPreview, { kind: "text" }> |
+	(Exclude<MemberPreview, { kind: "text" }> & { image: HTMLImageElement });
+
+type SnapshotOptions = { saved?: boolean; archive?: boolean; memberPage?: number; onConflict?: () => void };
+
+function previewError(error: unknown, { saved, archive, memberPage }: SnapshotOptions) {
+	const host = error instanceof HostError ? error : undefined;
+	const failure = host?.failure;
+	if (memberPage !== undefined) {
+		if (memberPage > 1 && failure !== "STALE") return "Preview unavailable for page " + memberPage + ".";
+		switch (failure) {
+			case "STALE": return "Archive expired. Close it and open the saved file again.";
+			case "LIMIT": return "This file exceeds the preview limits.";
+			case "MALFORMED": return "This file is damaged. You can still open the other files.";
+			default: return "Preview unavailable for this file. You can still open the other files.";
+		}
+	}
+	if (failure === "MALFORMED") return archive ? "This ZIP is damaged or contains unsafe entries." : "This file is malformed.";
+	if (archive && failure === "LIMIT") return "This ZIP exceeds the archive preview limits.";
+	return errorLabel(error, saved);
+}
+
+function useSnapshot(api: PairedClient | undefined, key: string,
+	read: (client: PairedClient, signal: AbortSignal) => Promise<{ body: Preview }>,
+	options: SnapshotOptions) {
+	const [data, set] = useState<{ generation: string; key: string; value?: LoadedPreview | Archive; error?: string; permanent?: boolean }>();
+	const [attempt, retry] = useState(0);
+	useEffect(() => {
+		if (!api) {
+			// A released archive cannot be reused across a reconnect.
+			set(previous => options.memberPage !== undefined || previous?.value?.kind === "archive" ? undefined : previous);
+			return;
+		}
+		const controller = new AbortController();
+		const { signal } = controller;
+		const generation = api.scope.generation;
+		set(undefined);
+		read(api, signal).then(({ body }) => {
+			if (signal.aborted || api.signal.aborted) return;
+			if (body.kind === "text" || body.kind === "archive") set({ generation, key, value: body });
+			else if (rasterUrl(body.src)) set({ generation, key, value: { ...body, image: new Image() } });
+			else throw new Error("Invalid preview");
+		}).catch(error => {
+			if (signal.aborted || api.signal.aborted) return;
+			if (options.onConflict && error instanceof HostError && error.status === 409) {
+				options.onConflict();
+				return;
+			}
+			const permanent = options.memberPage !== undefined || error instanceof HostError && (error.failure === "MALFORMED" ||
+				options.archive && (["DENIED", "LIMIT", "STALE"].includes(error.failure ?? "") ||
+					[401, 403, 404, 410, 413].includes(error.status)));
+			set({ generation, key, error: previewError(error, options), permanent });
+		});
+		return () => controller.abort();
+	}, [api, key, attempt]);
+	const loaded = data?.key === key && (!api || api.scope.generation === data.generation) ? data : undefined;
+	return { loaded, retry: () => retry(attempt + 1), expired: () => set(current => current === loaded ?
+		{ generation: loaded!.generation, key, error: "Preview expired." } : current) };
+}
 
 function usePreview({ api, target, version, tools, onConflict, actions }: {
 	api?: PairedClient; target: Target; version?: Version; tools?: boolean; actions: () => void; onConflict?: () => void;
@@ -193,47 +251,33 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 		version: String(target.download.revision) } : { project: local ? target.scope.project : target.project, form: "preview",
 		instance: local ? target.file : JSON.stringify([target.sessionId, target.instance, name]),
 		version: version && version.version + "/" + version.fileFingerprint };
-	const [page, turn] = useView(scope, "page", 1);
-	const key = JSON.stringify([target.handle, scope, page, local && target.scope, version?.size,
+	const [outerPage, outerTurn] = useView(scope, "page", 1);
+	const key = JSON.stringify([target.handle, scope, outerPage, local && target.scope, version?.size,
 		!local && !saved && target.artifactId]);
-	const [data, set] = useState<{ generation: string; key: string; value?: LoadedPreview; error?: string }>();
-	const [attempt, retry] = useState(0);
-	useEffect(() => {
-		if (!api || !local && !saved && (!version || isHtmlArtifact(target))) return;
-		const client = api;
-		const controller = new AbortController();
-		const { signal } = controller;
-		set(undefined);
-		async function load() {
-			if (version && version.size > 16 * 1048576) throw new HostError("previewVersion", 413);
-			const { body } = saved ? await client.read("downloadWorkQueueAttachment", { ...target.download, page }, signal) :
-				local ? await client.read("previewLocal", { scope: target.scope, file: target.file, page }, signal) :
-				await client.read("previewVersion", { path: name, sessionId: target.sessionId, version: version!.version,
-					fingerprint: version!.fileFingerprint, size: version!.size, page }, signal);
-			if (body.kind !== "text" && !rasterUrl(body.src))
-				throw new Error("Invalid preview");
-			if (signal.aborted || client.signal.aborted) return;
-			set({ generation: client.scope.generation, key,
-				value: body.kind === "text" ? body : { ...body, image: new Image() } });
-		}
-		load().catch(error => {
-			if (signal.aborted || api.signal.aborted) return;
-			if (onConflict && error instanceof HostError && error.status === 409) {
-				onConflict();
-				return;
-			}
-			set({ generation: client.scope.generation, key, error: errorLabel(error, saved) });
-		});
-		return () => controller.abort();
-	}, [api, key, attempt]);
+	const outer = useSnapshot(local || saved || version && !isHtmlArtifact(target) ? api : undefined, key, async (client, signal) => {
+		if (version && version.size > 16 * 1048576) throw new HostError("previewVersion", 413);
+		return saved ? client.read("downloadWorkQueueAttachment", { ...target.download, page: outerPage }, signal) :
+			local ? client.read("previewLocal", { scope: target.scope, file: target.file, page: outerPage }, signal) :
+			client.read("previewVersion", { path: name, sessionId: target.sessionId, version: version!.version,
+				fingerprint: version!.fileFingerprint, size: version!.size, page: outerPage }, signal);
+	}, { onConflict, saved, archive: /\.zip$/i.test(name) });
+	const source = outer.loaded?.value;
+	const archive = useArchive(api && source?.kind === "archive" ? source : undefined, scope, name);
+	const member = archive?.member;
+	const [innerPage, innerTurn] = useView(archive?.scope ?? scope, "page", 1);
+	const inner = useSnapshot(member ? api : undefined, JSON.stringify([archive?.source.archive, member?.id, innerPage]),
+		(client, signal) => client.read("previewMember", { archive: archive!.source.archive, entry: member!.id, page: innerPage }, signal),
+		{ memberPage: innerPage });
+	const { loaded, expired, retry } = member ? inner : outer;
+	const page = member ? innerPage : outerPage;
+	const turn = member ? innerTurn : outerTurn;
 	const [expanded, expand] = useState<HTMLImageElement>();
-	const loaded = data?.key === key && (!api || api.scope.generation === data.generation) ? data : undefined;
-	const content = loaded?.value;
+	const content = loaded?.value?.kind !== "archive" ? loaded?.value : undefined;
 	const media = content && content.kind !== "text" ? content : undefined;
 	const full = !!media && expanded === media.image;
-	const title = name.split("/").pop() || name;
+	const title = member?.name ?? (name.split("/").pop() || name);
 	const open = media && (() => expand(media.image));
-	const markdown = !media && (saved && target.download.mimeType === "text/markdown" ||
+	const markdown = !archive && !media && (saved && target.download.mimeType === "text/markdown" ||
 		local && target.mimeType === "text/markdown" || /\.(md|markdown)$/i.test(name));
 	useLayoutEffect(() => {
 		if (!media) return;
@@ -241,15 +285,19 @@ function usePreview({ api, target, version, tools, onConflict, actions }: {
 		image.className = "page-image";
 		image.alt = title + (media.kind === "pdf" ? " · Page " + page : "");
 		image.draggable = false;
-		image.onerror = () => set(current => current === loaded ?
-			{ generation: loaded!.generation, key, error: "Preview expired." } : current);
+		image.onerror = expired;
 		if (!image.hasAttribute("src")) image.src = media.src;
 		return () => { image.onerror = null; expand(undefined); };
 	}, [media]);
 	const body = !loaded ? api && <p role="status">Loading preview…</p> :
-		!content ? <><p role="alert">{loaded.error}</p><button disabled={!api} onClick={() => retry(attempt + 1)}>Retry preview</button></> :
-		markdown ? null : <PreviewContents {...{ scope, content, tools, open, full }} name={name} page={page} turn={turn} offline={!api} />;
-	return { body, scope, markdown, text: content?.kind === "text" ? content : undefined, image: media?.kind === "image",
+		!content ? loaded.error && <>
+			<p role="alert">{loaded.error}</p>
+			{member?.kind === "pdf" && page > 1 && <button disabled={!api} onClick={() => turn(1)}>Return to page 1</button>}
+			{!loaded.permanent && <button disabled={!api} onClick={retry}>Retry preview</button>}
+		</> :
+		markdown || member?.kind === "markdown" ? null : <PreviewContents key={member?.id} scope={archive?.scope ?? scope}
+			{...{ content, open, full }} tools={archive ? archive.reading : tools} name={member?.name ?? name} page={page} turn={turn} offline={!api} />;
+	return { body, scope, archive, markdown, text: content?.kind === "text" ? content : undefined, image: media?.kind === "image",
 		expand: open && <button className="ghost" aria-label="Expand image" data-image={media.kind === "image" || undefined} onClick={open}><WorkspaceIcon name="expand" /></button>,
 		viewer: full && <ImageViewer image={media.image} name={title} close={() => expand(undefined)}
 			api={api} detail={media.detail} actions={media.kind === "image" ? actions : undefined} /> };
@@ -325,18 +373,19 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 		target: file && record ? { ...file, path: record.path } : target, version: pinned, tools, actions: () => showTools(true) });
 	const slot = useContext(Companion);
 	// Don't mount a new top-layer sheet over the full-screen viewer on fold.
-	const companion = !html && alongside && (slot?.split || slot?.reveal || (preview.image || preview.markdown) && file && !file.pinned);
+	const companion = !html && alongside && (slot?.split || slot?.reveal || (preview.image || preview.markdown || preview.archive) && file && !file.pinned);
 	const previousPane = useRef<HTMLDivElement | null>(null);
 	const markdownReader = useRef<HTMLDivElement>(null);
 	const pane = preview.viewer ? previousPane.current : companion ? slot?.pane : null;
 	useLayoutEffect(() => { previousPane.current = pane ?? null; }, [pane]);
 	const close = () => select(undefined);
 	const latest = useRef(close);
-	latest.current = close;
+	latest.current = preview.archive?.back ?? close;
 	useLayoutEffect(() => {
-		if (!pane || !slot) return;
+		if (!slot || !pane && !inline) return;
 		const previous = document.activeElement;
-		slot.show(() => () => latest.current(), preview.image);
+		slot.show(() => () => latest.current(), !inline && preview.image && !preview.archive);
+		if (!pane) return () => slot.show(undefined);
 		// The cover hides Chat until the pane is removed. Transfer focus
 		// after Shell has made the destination visible in either direction.
 		if (preview.markdown && previous?.matches("button[data-destination]")) {
@@ -347,10 +396,10 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 			// Direct Close can come from the expanded reader outside the pane.
 			const focused = document.activeElement;
 			if (!(previous instanceof HTMLElement) || !(pane.contains(focused) || markdownReader.current?.contains(focused))) return;
-			if (preview.markdown) queueMicrotask(() => previous.focus({ preventScroll: true }));
+			if (preview.markdown || preview.archive) queueMicrotask(() => previous.focus({ preventScroll: true }));
 			else previous.focus({ preventScroll: true });
 		};
-	}, [pane, preview.image, preview.markdown]);
+	}, [pane, inline, preview.image && !preview.archive, preview.markdown, !!preview.archive]);
 	// A fold can replace the retained image pane with a modal on the same
 	// commit that opens File actions. Let the reader enter the top layer first.
 	const modal = !pane && !inline;
@@ -391,6 +440,17 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	const title = preview.image ? name.split("/").pop() || name : name;
 	const subtitle = preview.image && file?.version ? (file.pinned ? "Delivered version " : "Version ") + file.version : file ? (file.pinned ? "Delivered version" : "Saved") +
 		(file.version ? " · v" + file.version : "") + (pinned ? " · " + sizeLabel(pinned.size) : "") : "On this device";
+	if (preview.archive) return <ArchiveReader key={preview.archive.source.archive} nav={preview.archive}
+		markdownRef={markdownReader} {...{ pane, inline, close, tools, showDialogs, warnings }} toggle={showTools} expand={preview.expand} viewer={preview.viewer}
+		text={preview.text} details={<>
+			<small>{subtitle}</small>
+			{file && <small>{file.project || "General Chat"} / {file.sessionId}</small>}
+			{file && !file.pinned && rows.map((row, i) => <button className="ghost" key={row.version}
+				aria-pressed={row === pinned} onClick={() => choose(row)}>
+				{row === pinned ? <CheckIcon /> : <WorkspaceIcon name="history" />}Version {row.version}{!i && <small>Latest</small>}
+			</button>)}
+			{action}
+		</>}>{preview.body}</ArchiveReader>;
 	const controls = <>{preview.expand}<button className="ghost" aria-label={preview.image ? "File actions" : "Reading controls"}
 		aria-expanded={tools} onClick={() => showTools(!tools)}><MoreHorizontalIcon /></button></>;
 	const content = <div className="reader">
@@ -465,6 +525,12 @@ function QueueReader({ client, target, queue, select }: {
 		!ready ? <><p role="status">Connection changed. Check this saved revision again.</p>
 			<button onClick={() => select({ ...target, generation: client.scope.generation })}>Recheck preview</button></> :
 		null;
+	if (ready && preview.archive) return <ArchiveReader key={preview.archive.source.archive} nav={preview.archive}
+		tools={tools} toggle={showTools} expand={preview.expand} viewer={preview.viewer} text={preview.text}
+		returnAnchor={d.attachmentId} close={() => select(undefined)} details={<>
+			<small>Item revision {d.revision} · {sizeLabel(d.bytes)}</small>
+			<small>Saved on host · {d.mimeType || "Unknown type"}</small>
+		</>}>{preview.body}</ArchiveReader>;
 	if (preview.markdown) return <MarkdownReader name={d.name} scope={preview.scope} close={() => select(undefined)}
 		returnAnchor={d.attachmentId} content={ready ? preview.text : undefined}
 		details={<><bdi>{d.name}</bdi><small>Item revision {d.revision} · {sizeLabel(d.bytes)}</small>

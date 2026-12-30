@@ -738,3 +738,133 @@ it.each([
 	expect(opens).toHaveLength(liveAttempts + 1);
 	expect(opens.at(-1)).toMatchObject({ version: 2, saved: true });
 });
+
+function archiveBody(archive: string) {
+	return { kind: "archive", archive, entries: [
+		{ id: "b", name: "empty", kind: "folder", bytes: 0 },
+		{ id: "a", name: "北", kind: "folder", bytes: 0 },
+		{ id: "note", parent: "a", name: "Review.md", kind: "markdown", bytes: 600 },
+		{ id: "js", parent: "a", name: "source.ts", kind: "text", bytes: 220 },
+		{ id: "html", name: "map.html", kind: "html", bytes: 400 },
+		{ id: "locked", name: "locked.pdf", kind: "encrypted", bytes: 800 },
+		{ id: "zip", name: "more.zip", kind: "nested", bytes: 99 },
+		{ id: "error", name: "corrupt.txt", kind: "text", bytes: 90 },
+	] };
+}
+
+it("browses a saved queue ZIP without authorizing HTML, nested or encrypted members and retires it on edit", async () => {
+	const bundle = { ...spec, mimeType: "application/zip", name: "bundle.zip", path: spec.path.slice(0, -2) + "zip" };
+	const { client, calls } = paired((op, args) => op === "downloadWorkQueueAttachment" ? { body: archiveBody("verified") } :
+		args.entry === "error" ? { failure: "MALFORMED", status: 0 } :
+		{ body: { kind: "text", truncated: false, text: args.entry === "note" ? "# Review heading" : "const count = 1;" } });
+	const view = (revision: number) => <Workspace handle={handle} port={checkpoint}>
+		<QueuePreview client={client} files={[bundle]} selected={bundle} revision={revision} />
+	</Workspace>;
+	const app = render(view(3));
+	fireEvent.click(screen.getByText("Read"));
+	await screen.findByText("6 entries");
+	for (const [name, reason] of [["map.html", /separately registered/], ["locked.pdf", /encrypted/], ["more.zip", /Archives inside/]] as const) {
+		fireEvent.click(screen.getByText(name));
+		expect(screen.getByRole("status")).toHaveTextContent(reason);
+	}
+	expect(calls.map(call => call.op)).toEqual(["downloadWorkQueueAttachment"]);
+	expect(calls[0].args).toMatchObject({ itemId: "plan", attachmentId: bundle.path, revision: 3, name: bundle.name });
+	const cancel = () => fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+	fireEvent.click(screen.getByText("empty"));
+	expect(screen.getByText("Empty folder")).toBeVisible();
+	cancel();
+	fireEvent.click(screen.getByText("corrupt.txt"));
+	expect(await screen.findByRole("alert")).toHaveTextContent("damaged");
+	expect(screen.queryByText("Retry preview")).toBeNull();
+	cancel();
+	fireEvent.click(screen.getByText("北"));
+	fireEvent.click(screen.getByText("Review.md"));
+	await screen.findByRole("heading", { name: "Review heading" });
+	expect(calls.at(-1)).toMatchObject({ op: "previewMember", args: { archive: "verified", entry: "note", page: 1 } });
+	cancel();
+	expect(screen.getByRole("button", { name: /Review.md/ })).toHaveFocus();
+	fireEvent.click(screen.getByText("source.ts"));
+	expect((await screen.findByText("const count = 1;")).closest(".source")).toBeTruthy();
+	app.rerender(view(4));
+	await screen.findByText(/The item or saved file changed/);
+	expect(screen.queryByText("const count = 1;")).toBeNull();
+	expect(calls.filter(c => c.op === "downloadWorkQueueAttachment")).toHaveLength(1);
+});
+
+it("returns to the first PDF page after a denied ZIP member page without downloading the archive again", async () => {
+	const bundle = { ...spec, mimeType: "application/zip", name: "bundle.zip", path: spec.path.slice(0, -2) + "zip" };
+	const { client, calls } = paired((op, args) => op === "downloadWorkQueueAttachment" ? { body: {
+		kind: "archive", archive: "verified", entries: [{ id: "map", name: "Map.pdf", kind: "pdf", bytes: 800 }],
+	} } : args.page === 2 ? { status: 0, failure: "DENIED" } : { body: {
+		kind: "pdf", pages: 2, src: "https://appassets.androidplatform.net/preview/" + crypto.randomUUID(),
+	} });
+	render(<Workspace handle={handle} port={checkpoint}><QueuePreview client={client} files={[bundle]} selected={bundle} /></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	fireEvent.click(await screen.findByText("Map.pdf"));
+	await screen.findByRole("img", { name: "Map.pdf · Page 1" });
+	fireEvent.click(screen.getByText("Next"));
+	expect(await screen.findByRole("alert")).toHaveTextContent("Preview unavailable for page 2.");
+	fireEvent.click(screen.getByRole("button", { name: "Return to page 1" }));
+	await screen.findByRole("img", { name: "Map.pdf · Page 1" });
+	fireEvent.click(screen.getByRole("button", { name: "Back to bundle.zip" }));
+	fireEvent.click(screen.getByText("Map.pdf"));
+	await screen.findByRole("img", { name: "Map.pdf · Page 1" });
+	expect(calls.map(c => c.op)).toEqual(["downloadWorkQueueAttachment", ...Array(4).fill("previewMember")]);
+	expect(calls.slice(1).map(c => c.args)).toEqual([1, 2, 1, 1].map(page => ({ archive: "verified", entry: "map", page })));
+});
+
+it.each(["host", "version"])("cancels a pending ZIP member and releases the old snapshot after changing %s", async change => {
+	const sent: { id: string; op: string; handle: string; args: Record<string, unknown> }[] = [];
+	let late: () => void;
+	function connect(handle: string) {
+		const port: NativePort = { onmessage: null, postMessage(raw) {
+			const request = JSON.parse(raw);
+			const { op, args } = request;
+			sent.push(request);
+			const reply = (body: object) => port.onmessage?.(new MessageEvent("message", {
+				data: JSON.stringify({ ...request, status: 200, body }),
+			}));
+			if (op === "previewMember") {
+				late = () => reply({ kind: "text", text: "# Obsolete", truncated: false });
+				return;
+			}
+			if (op === "cancel") return;
+			queueMicrotask(() => reply(op === "getSession" ? { session: { id: "archived", projectId: "lab", createdAt: "one",
+				artifactFiles: [{ path: "saved.zip", id: "bundle" }] } } :
+				op === "listSessionArtifactVersions" ? { path: "saved.zip", versions: [2, 1].map(version =>
+					({ version, fileFingerprint: String(version).repeat(64), size: 400 })) } :
+				archiveBody(handle + args.version)));
+		} };
+		const client = new PairedClient(port, { handle, generation: "one" }, vi.fn());
+		client.reconciled(0);
+		return client;
+	}
+	const first = connect(handle);
+	const view = (client: PairedClient, version: number) => <Workspace handle={client.scope.handle} port={checkpoint}>
+		<Evidence client={client} select={vi.fn()} target={{ handle: client.scope.handle, project: "lab", sessionId: "archived",
+			artifactId: "bundle", path: "saved.zip", instance: JSON.stringify(["archived", "one"]), version, fingerprint: String(version).repeat(64) }} />
+	</Workspace>;
+	const app = render(view(first, 1));
+	fireEvent.click(await screen.findByText("北"));
+	fireEvent.click(screen.getByText("Review.md"));
+	await waitFor(() => expect(sent.at(-1)?.op).toBe("previewMember"));
+	const owned = sent.filter(r => ["previewVersion", "previewMember"].includes(r.op));
+	expect(owned[0].args).toMatchObject({ version: 1, fingerprint: "1".repeat(64) });
+	expect(owned[1].args).toEqual({ archive: "home1", entry: "note", page: 1 });
+	app.rerender(change === "host" ? view(connect("other"), 1) : view(first, 2));
+	await screen.findByText("6 entries");
+	await act(async () => { late(); });
+	expect(screen.queryByText("Obsolete")).toBeNull();
+	for (const { id } of owned) expect(sent).toContainEqual(expect.objectContaining({ op: "cancel", id, handle }));
+	expect(sent.filter(r => r.op === "previewMember")).toHaveLength(1);
+	expect(sent.filter(r => r.op === "previewVersion")).toHaveLength(2);
+});
+
+it.each(["MALFORMED", "LIMIT"])("does not offer a retry on a permanent ZIP failure %s", async failure => {
+	const { client } = paired(() => ({ status: 0, failure }));
+	render(<Workspace handle={handle} port={checkpoint}>
+		<Evidence client={client} target={{ handle, scope, file: "zip", name: "sample.zip" }} select={vi.fn()} />
+	</Workspace>);
+	expect(await screen.findByRole("alert")).toHaveTextContent(/ZIP/);
+	expect(screen.queryByText("Retry preview")).toBeNull();
+});

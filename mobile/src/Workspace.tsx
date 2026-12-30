@@ -578,7 +578,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 	const id = key(scope, "anchor");
 	const details = scope.form === "Details";
 	const trackFocus = ordered === "groups" || details;
-	const trackTrigger = scope.form === "Reviews" || scope.form === "Results" || details;
+	const trackTrigger = scope.form === "Reviews" || scope.form === "Results" || scope.form === "files/archive-list" || details;
 	const [away, setAway] = useState(false);
 	const { missing, ...tap } = useNavigationTap();
 	function jump() {

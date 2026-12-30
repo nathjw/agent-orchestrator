@@ -136,6 +136,12 @@ internal class DataChannel(
             val task = Runnable {
                 try {
                     work.check()
+                    if (name == "previewMember") {
+                        val body = try { requireNotNull(previews).member(args, work) }
+                            catch (e: Failure) { throw e } catch (_: Exception) { fail(Status.DENIED) }
+                        deliver(mapOf("status" to 200, "body" to body), true)
+                        return@Runnable
+                    }
                     if (name == "imageRegion") {
                         val body = requireNotNull(previews).region(args, work)
                         deliver(mapOf("status" to 200, "body" to body), true)
