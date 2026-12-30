@@ -1,15 +1,92 @@
-import { Bell, ChevronDown, ChevronUp, History } from "lucide-react";
+import { Bell, Bot, ChevronDown, ChevronUp, CircleAlert, CircleCheck, CircleStop, CircleX, ClipboardCheck, Gauge,
+	GitMerge, GitPullRequest, GitPullRequestClosed, History, ListOrdered, LoaderCircle, MessageCircle,
+	MessageCircleQuestionMark, MessageSquareDiff, ReceiptText, ShieldCheck, Workflow, type LucideIcon } from "lucide-react";
 import { HeaderOptions, ScreenHeader } from "./Header";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
-import { duplicateTitles } from "./discovery";
+import { useLocalClock } from "./ChatTime";
 import { useOpenComparison } from "./Changes";
 import type { PairedClient } from "./client";
 import { destination, entryKey, inboxCount, labels, markRead, nextStep, readKey, useInbox, type Entry, type InboxQuery } from "./inboxModel";
 import type { Navigation, Route } from "./Shell";
 import { ReadingPane, useActivityMarks, useUnconfirmedReceipt, useView } from "./Workspace";
+import { useWindow } from "./window";
 import { useQueue } from "./useQueue";
 import { QueryState } from "./TaskList";
+
+const icons: Record<Entry["kind"], LucideIcon> = {
+	gate: Workflow, inspection: ReceiptText, planning: ClipboardCheck, approval: ShieldCheck,
+	user_input: MessageCircleQuestionMark, waiting_input: MessageCircleQuestionMark, blocked: CircleAlert,
+	setup: CircleX, recovery: CircleAlert, item: ListOrdered, queue: ListOrdered, cost: Gauge, group_cost: Gauge,
+	merge: GitMerge, review: GitPullRequest, ci_pending: LoaderCircle, ci_failing: CircleX, ci_passing: CircleCheck,
+	automation: Bot, active: LoaderCircle, idle: MessageCircle, exited: CircleStop, needs_input: MessageCircleQuestionMark,
+	review_completed: ClipboardCheck, review_changes_requested: MessageSquareDiff, pr_closed_unmerged: GitPullRequestClosed,
+	pr_merged: GitMerge, ready_to_merge: GitPullRequest, work_queue_start_failed: CircleX, work_queue_failed: CircleX,
+};
+
+function eventTone(kind: Entry["kind"]) {
+	switch (kind) {
+		case "idle": case "exited": case "pr_closed_unmerged": return "muted";
+		case "automation": return "automation";
+		case "pr_merged": return "merged";
+		case "setup": case "ci_failing": case "work_queue_start_failed": case "work_queue_failed": return "failure";
+		case "active": case "ci_pending": case "ci_passing": case "review_completed": case "ready_to_merge": return "progress";
+		default: return "attention";
+	}
+}
+
+function useActivityDates(active: boolean) {
+	const { clock, date, full } = useLocalClock();
+	const [day, advance] = useState(0);
+	useEffect(() => {
+		if (!active) return;
+		// Schedule the next local midnight, including short and long DST days.
+		const now = new Date();
+		const next = new Date(now).setHours(24, 0, 0, 0);
+		const timer = setTimeout(() => advance(n => n + 1), next - now.getTime());
+		return () => clearTimeout(timer);
+	}, [active, clock, day]);
+	return useMemo(() => {
+		if (!active) return;
+		const today = new Date();
+		const yesterday = new Date(today);
+		yesterday.setDate(today.getDate() - 1);
+		const short = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+		const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+		function relativeDay(offset: number) {
+			const label = relative.format(offset, "day");
+			return label[0].toLocaleUpperCase() + label.slice(1);
+		}
+		function heading(at: Date) {
+			if (at.toDateString() === today.toDateString()) return relativeDay(0);
+			if (at.toDateString() === yesterday.toDateString()) return relativeDay(-1);
+			return (at.getFullYear() === today.getFullYear() ? short : date).format(at);
+		}
+		return (updated: Entry["updated"], previous: Entry["updated"]) => {
+			if (!updated) return;
+			const at = new Date(updated);
+			const sameDay = previous && at.toDateString() === new Date(previous).toDateString();
+			return { at: updated, day: sameDay ? undefined : heading(at), short: clock.format(at), exact: full.format(at) };
+		};
+	}, [active, clock, date, full, day]);
+}
+
+const subjectOf = (e: Entry) => e.title || e.ref;
+const ownerOf = (e: Entry) => e.task ?? e.item ?? e.group;
+
+// Multiple updates from one session do not make its own title ambiguous.
+function ambiguousSubjects(rows: Entry[]) {
+	const owners = new Map<string, string>();
+	const ambiguous = new Set<string>();
+	for (const row of rows) {
+		const owner = ownerOf(row);
+		if (!owner) continue;
+		const title = subjectOf(row);
+		if (owners.has(title) && owners.get(title) !== owner) ambiguous.add(title);
+		owners.set(title, owner);
+	}
+	return ambiguous;
+}
 
 function LastSync({ synced, stale }: { synced: number; stale: boolean }) {
 	const [, tick] = useState(0);
@@ -40,6 +117,7 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 }) {
 	const scope = { project, form: "inbox" };
 	const prepareComparison = useOpenComparison();
+	const { scale } = useWindow();
 	const [activity, select] = useView(scope, "activity", false);
 	const updates = useInbox(client, project);
 	const [seen, mark] = useActivityMarks(project);
@@ -59,7 +137,8 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 	const activityLabel = "Activity · " + inboxCount(updates, unseen) + " unread";
 	const links = (source: InboxSource) => other.map(item =>
 		<ProjectLink key={item.id} other={item} choose={id => switchProject(id, source)} />);
-	const duplicates = duplicateTitles(rows.map(e => e.title || e.ref));
+	const ambiguous = ambiguousSubjects(rows);
+	const stamp = useActivityDates(activity);
 	// A historical needs_input notification identifies the session only.
 	// An unrelated pending request must never supply its message pin.
 	function open(e: Entry, button: HTMLButtonElement) {
@@ -91,30 +170,43 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 				<h2>{activity ? "No recent activity" : "All caught up"}</h2>
 				{!activity && <p>No open requests in this project.</p>}
 			</section>}
-			{rows.map(e => {
+			{rows.map((e, index) => {
 				const key = entryKey(e);
 				const detail = destination(e);
-				const subject = e.title || e.ref;
-				const owner = e.task ?? e.item ?? e.group;
-				const actor = e.agent !== e.task ? e.agent : undefined;
-				const cue = [actor, duplicates.has(subject) && owner, e.number && "PR #" + e.number, e.revision && "r" + e.revision,
-					activity && e.updated && new Date(e.updated).toLocaleString(), activity && !detail && "History only"].filter(Boolean).join(" · ");
-				const copy = <span className="task-copy">
-					<strong title={subject}>{subject}</strong>
-					<small>
-						<span className={"task-status " + (activity ? "" : "attention")}>{labels[e.kind]}</span>
-						{cue && " · " + cue}
-						{!activity && nextStep[e.kind] && <span className="consequence">{nextStep[e.kind]}</span>}
-						{owner && !duplicates.has(subject) && <span className="row-id"> · {owner}</span>}
-					</small>
-				</span>;
-				if (!detail && !activity) return <div key={key} data-anchor={key} className="task-row inbox-row">{copy}</div>;
-				return <button key={key} data-anchor={key} data-destination={JSON.stringify(detail)} className="task-row inbox-row"
-					aria-pressed={!!detail && JSON.stringify(nav.route.detail) === JSON.stringify(detail)}
-					onClick={event => open(e, event.currentTarget)}>
-					{copy}
-					{activity && unread(e) ? <span className="unread" role="img" aria-label="Unread" /> : detail && <ChevronIcon direction="right" />}
-				</button>;
+				const subject = subjectOf(e);
+				const owner = ownerOf(e);
+				const actor = e.agent !== owner && e.agent !== subject && e.agent;
+				const showOwner = owner && owner !== subject && ambiguous.has(subject);
+				const pr = e.number && !subject.match(/#\d+/g)?.includes("#" + e.number) && "PR #" + e.number;
+				const cue = [actor, showOwner && owner, pr, e.revision && "r" + e.revision,
+					activity && !detail && "History only"].filter(Boolean).join(" · ");
+				const Icon = icons[e.kind];
+				const time = stamp?.(e.updated, rows[index - 1]?.updated);
+				const className = "task-row inbox-row " + (activity ? "inbox-event" : "inbox-request");
+				const copy = <>
+					<Icon aria-hidden strokeWidth={1.7} />
+					<span className="inbox-copy">
+						<strong title={subject} className={scale > 1 ? "wrap" : undefined}>{subject}</strong>
+						<small>
+							<span><span className="task-status">{labels[e.kind]}</span>{cue && " · " + cue}
+								{owner && owner !== subject && !showOwner && <span className="row-id"> · {owner}</span>}
+							</span>
+							{time && <time dateTime={time.at} aria-label={time.exact}>{time.short}</time>}
+							{!activity && nextStep[e.kind] && <span className="consequence">{nextStep[e.kind]}</span>}
+						</small>
+					</span>
+				</>;
+				if (!detail && !activity) return <div key={key} data-anchor={key} className={className}>{copy}</div>;
+				return <Fragment key={key}>
+					{time?.day && <h2 className="inbox-day">{time.day}</h2>}
+					<button data-anchor={key} data-destination={JSON.stringify(detail)} className={className}
+						data-tone={activity ? eventTone(e.kind) : "attention"}
+						aria-pressed={detail && JSON.stringify(nav.route.detail) === JSON.stringify(detail)}
+						onClick={event => open(e, event.currentTarget)}>
+						{copy}
+						{activity && unread(e) ? <span className="unread" role="img" aria-label="Unread" /> : detail && <ChevronIcon direction="right" />}
+					</button>
+				</Fragment>;
 			})}
 			{query.previous && <button className="inline-action" data-destination={JSON.stringify(["previous", project, activity, query.value?.pages])}
 				disabled={!query.verified || query.paging} aria-busy={query.paging} onClick={query.previous}><ChevronUp />Earlier pages</button>}

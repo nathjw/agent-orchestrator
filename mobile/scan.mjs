@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 // both revisions. Count fully exposed buttons, including their hit regions.
 export async function checkScan({ page, button, capture, before }, name) {
 	const inbox = name === "inbox";
+	const activity = name === "project-activity" || name === "chat-activity";
+	const minimumRows = { inbox: 6, tasks: 5, "chat-activity": 7 };
 	const rows = page.locator(".master .task-row");
 	const phase = before ? "before" : "after";
 	async function resize(width, height, scale = 1, ime = false) {
@@ -19,7 +21,7 @@ export async function checkScan({ page, button, capture, before }, name) {
 	const calls = await page.evaluate(() => window.calls.length);
 	for (const [width, height, scale] of [[351, 758, 1], [692, 716, 1], [320, 680, 1.6]]) {
 		await resize(width, height, scale);
-		const report = await rows.evaluateAll(rows => {
+		const report = await rows.evaluateAll((rows, scale) => {
 			const visible = rows.filter(row => {
 				const r = row.getBoundingClientRect();
 				const x = r.left + r.width / 2, y = r.top + r.height / 2;
@@ -33,12 +35,13 @@ export async function checkScan({ page, button, capture, before }, name) {
 				clipped: visible.slice(0, 5).some(row => {
 					const title = row.querySelector("strong");
 					if (title.scrollHeight <= title.clientHeight + 1) return false;
-					// Long project titles may clamp after two complete lines.
-					return !row.matches(".session-row") || title.title !== title.textContent ||
+					if (row.matches(".inbox-row") && scale > 1) return true;
+					// Long subjects may clamp after two complete lines.
+					return !row.matches(".session-row, .inbox-row") || title.title !== title.textContent ||
 						Math.abs(title.clientHeight - 2 * parseFloat(getComputedStyle(title).lineHeight)) > 1;
 				}),
 			};
-		});
+		}, scale);
 		console.log(phase, name, width, height, scale, report);
 		await capture([phase, name, width].join("-"));
 		if (before) continue;
@@ -48,7 +51,18 @@ export async function checkScan({ page, button, capture, before }, name) {
 			// Tasks reserves space for both a state icon and a chevron.
 			const minimum = width === 351 ? (inbox ? 279 : 254) : 380;
 			assert.ok(report.title >= minimum);
-			assert.ok(report.visible >= 5);
+			const required = name === "project-activity" ? (width === 351 ? 10 : 12) : minimumRows[name];
+			assert.ok(report.visible >= required);
+			if (inbox || activity) {
+				const first = rows.first();
+				const status = await first.locator(".task-status").boundingBox();
+				const context = await first.locator(inbox ? ".consequence" : "time").boundingBox();
+				if (inbox) assert.equal(context.y > status.y + 5, width === 351);
+				else {
+					assert.equal(context.x > width - 120, width === 692);
+					if (width === 351) assert.ok(Math.abs(context.y - status.y) < 2);
+				}
+			}
 		}
 	}
 	await page.locator(".master .reading").evaluate(async el => {
@@ -59,6 +73,7 @@ export async function checkScan({ page, button, capture, before }, name) {
 		}
 	});
 	assert.equal(await page.evaluate(() => window.calls.length), calls);
+	if (activity) return;
 	await resize(351, 758);
 	await button(/^Choose view/).click();
 	await capture(phase + "-" + name + "-views");

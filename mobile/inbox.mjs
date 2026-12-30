@@ -1,4 +1,5 @@
-import { reach } from "./screen-space.mjs";
+import { dispatchTouch, observeControl } from "./refresh.mjs";
+import { reach, settle } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import { checkScan } from "./scan.mjs";
 import assert from "node:assert/strict";
@@ -24,6 +25,11 @@ export function inboxHost() {
 		const item = { id: "maps", title: "Retry interrupted downloads", projectId: project, laneId: "survey", state: "pending",
 			phase: "pending", revision: 3, createdAt: lead.createdAt, error: "Launch failed", prompt: "Check downloads.", settings: {} };
 		if (op === "getInbox") {
+			if (sessionStorage.timeline) {
+				const entries = args.view === "attention" ? [] : JSON.parse(sessionStorage.timeline)[args.project];
+				reply({ status: 200, body: { entries, hasMore: entries.length === 60 } });
+				return true;
+			}
 			if (state.failed && args.view === "attention") return reply({ status: 503, body: {} }), true;
 			const activity = [
 				{ ...task(question, "ci_passing", "checks", "Add elevation profiles"), prUrl: "https://github.com/example/river/pull/34", number: 34 },
@@ -89,11 +95,13 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 			await capture("launch-requests-" + width);
 		}
 		await cover();
-		await openInbox();
 	}
+	await openInbox();
 	await needs(6).waitFor();
 	await checkScan({ page, button, before, capture }, "inbox");
-	if (before) return;
+	if (before) return checkTimelines({ page, button, capture, before });
+	assert.equal(await page.locator(".inbox-day, .inbox-row time, .inbox-row .unread").count(), 0);
+	assert.equal(await page.locator(".inbox-row .consequence").count(), 6);
 	await button(/^Choose view/).click();
 	await button("Activity · 4 unread").waitFor();
 	await back();
@@ -134,6 +142,21 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await page.getByText("node verify.mjs markers.json").waitFor();
 	assert.match(await button(/^Choose view/).getAttribute("aria-label"), /Chat · Child · field/);
 	await unfold();
+	await settle();
+	await button("More").tap();
+	await button("Show list").tap();
+	await settle();
+	await capture("inbox-selected");
+	const selected = page.locator('.inbox-row[aria-pressed="true"]');
+	await reach(selected);
+	assert.match(await selected.innerText(), /Review tool request/);
+	assert.ok(await selected.evaluate(el => {
+		const step = el.querySelector(".consequence");
+		return step.getBoundingClientRect().top > el.querySelector(".task-status").getBoundingClientRect().top &&
+			getComputedStyle(el).backgroundColor !== getComputedStyle(el.nextElementSibling).backgroundColor;
+	}));
+	await button("More").tap();
+	await button("Hide list").tap();
 	await page.setViewportSize({ width: 351, height: 360 });
 	await back();
 	await page.waitForFunction(() => document.querySelector('.master .reading').scrollTop === 114);
@@ -272,11 +295,24 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await needs(6).waitFor();
 	const stop = requests.locator(".inbox-row").filter({ hasText: "Group budget stop" });
 	assert.match(await stop.innerText(), /Survey team.*on hold.*Desktop/s);
-	assert.equal(await stop.evaluate(el => el.matches("button") || !!el.querySelector("button,a,svg")), false);
+	assert.equal(await stop.evaluate(el => el.matches("button") || !!el.querySelector("button,a,svg:last-child")), false);
 	await stop.tap();
 	await needs(6).waitFor();
 	assert.equal((await calls()).includes("getTaskUsage"), false);
 	await capture("inbox-group-stop");
+
+	// A replacement can occupy the very same pixels between down and up.
+	await cover();
+	const withdrawn = button(/Another request/);
+	await withdrawn.focus();
+	await observeControl(withdrawn);
+	await dispatchTouch(page, async () => {
+		await page.evaluate(() => { window.inbox.replacement = false; window.ordered("lab-0"); });
+		await withdrawn.waitFor({ state: "detached" });
+	});
+	await page.getByText(/That destination changed/).waitFor();
+	await needs(5).waitFor();
+	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput"]);
 
 	// The Inbox pin resolves to the first step of a new group while the app is closed.
 	await page.evaluate(() => sessionStorage.removeItem("view"));
@@ -296,4 +332,103 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	assert.ok(await thread.evaluate(el => el.scrollTop > 0 && el.scrollHeight > 2 * el.clientHeight));
 	assert.ok(questionBox.y >= headerBox.y + headerBox.height - 1, "Pinned question is below the sticky group heading");
 	await reach(question);
+	await checkTimelines({ page, button, capture, before });
+}
+
+// Same ordered feed on the cover and unfolded, including repeated titles,
+// timestamps and owners. Switch projects through the actual drawer.
+async function checkTimelines({ page, button, before, capture }) {
+	const at = (day, hour, minute) => new Date(Date.UTC(2026, 11, day, hour, minute, 19)).toISOString();
+	const chatTimes = ["12-30T08:11", "11-28T08:12", "11-28T00:50", "11-27T19:02", "11-26T23:24", "11-26T23:21", "11-26T23:21"];
+	const repeated = "can you iterate over the way you can run shell based tasks so I can see how the harness ui renders them";
+	const chat = ["Hi", "hi", "hi", "hi", repeated, repeated, "run a short 15 second foreground shell and background shell - i'm testing how it renders in this web"]
+		.map((title, i) => {
+			const id = "standalone-" + (7 - i);
+			const updated = "2026-" + chatTimes[i] + ":19Z";
+			return { project: "", ref: id, title, task: id, agent: id, chat: true, created: updated, agentCreated: updated,
+				kind: i ? "exited" : "idle", updated, status: i ? "read" : "unread" };
+		});
+	const rows = [
+		["Review found changes for PR #470", "review_changes_requested", 45, 470],
+		["fix(android): open title menus on the left (UX 70)", "ci_pending", 45, 470],
+		["feat(android): give Markdown room to read (UX 73)", "ci_pending", 45, 471],
+		["AO for Android", "idle", 44],
+		["feat(android): navigate to outstanding requests from chat (UX 63)", "ci_pending", 43, 469],
+		["code-93", "idle", 42], ["code-93", "automation", 42],
+		["Android UX 73 · Expand Markdown with one compact file bar and no zoom controls", "idle", 42],
+		["code-93", "automation", 42],
+		["Android UX 70 · Open every title menu below the left side of its header", "idle", 42],
+		["Review complete for PR #469", "review_completed", 42, 469],
+		["code-93", "automation", 38],
+	];
+	const project = Array.from({ length: 60 }, (_, i) => {
+		const [title, kind, minute, number] = rows[i] ?? ["Survey note " + i, "active", 37];
+		const id = title === "code-93" ? title : "code-" + (300 + i);
+		return { ...chat[0], title, project: "lab-0", ref: "notice-" + i, task: id, agent: id, kind, number, updated: at(30, 10, minute) };
+	});
+	const shared = "Review the trail map and verify the coordinates of every creek crossing ".repeat(3).trim();
+	for (const [i, agent] of ["field", "survey"].entries())
+		Object.assign(project[12 + i], { title: shared, task: "river-200", agent });
+	const device = await page.context().newCDPSession(page);
+	const zone = timezoneId => device.send("Emulation.setTimezoneOverride", { timezoneId });
+	await zone("UTC");
+	await page.clock.setFixedTime(new Date(at(30, 11, 0)));
+	await page.evaluate(data => {
+		sessionStorage.clear();
+		sessionStorage.timeline = JSON.stringify(data);
+	}, { "lab-0": project, "": chat });
+	await page.reload();
+	await button(/^Choose view · Tasks/).waitFor();
+	const open = async label => {
+		await button("Menu").tap();
+		await button(/^Inbox ·/).tap();
+		await button(/^Choose view · Needs you/).tap();
+		await button(label).tap();
+		await settle(page);
+	};
+	await open("Activity · 60+ unread");
+	await checkScan({ page, button, before, capture }, "project-activity");
+	await page.setViewportSize({ width: 351, height: 758 });
+	await page.evaluate(() => {
+		window.aoWindow = { scale: 1, ime: false };
+		window.dispatchEvent(new Event("ao-window"));
+	});
+	await settle(page);
+	if (!before) {
+		for (const agent of ["field", "survey"]) {
+			const row = button(new RegExp(shared + ".*" + agent));
+			assert.ok(await row.locator("strong").evaluate(el => el.clientHeight === 40 && el.scrollHeight > el.clientHeight));
+			assert.match(await row.locator("small").innerText(), new RegExp("Working · " + agent));
+		}
+	}
+	await button("Menu").tap();
+	await button("General Chat").tap();
+	await open("Activity · 1 unread");
+	await checkScan({ page, button, before, capture }, "chat-activity");
+	if (!before) {
+		const days = page.locator(".inbox-day");
+		assert.deepEqual(await days.allInnerTexts(), ["Today", "28 Nov", "27 Nov", "26 Nov"]);
+		const events = page.locator(".inbox-row");
+		for (let i = 1; i <= 5; i++) assert.match(await events.nth(i).innerText(), new RegExp("standalone-" + (7 - i)));
+		assert.equal(await events.locator(".unread").count(), 1);
+		assert.equal(await events.locator("svg:last-child").count(), 6);
+		await page.evaluate(() => {
+			window.aoWindow = { scale: 1, ime: false, hour24: true };
+			window.dispatchEvent(new Event("ao-window"));
+		});
+		await settle(page);
+		assert.equal(await events.first().locator("time").innerText(), "08:11");
+		await zone("Asia/Tokyo");
+		await page.evaluate(() => window.dispatchEvent(new Event("ao-window")));
+		await settle(page);
+		assert.equal(await events.first().locator("time").innerText(), "17:11");
+		assert.deepEqual(await days.allInnerTexts(), ["Today", "28 Nov", "27 Nov"]);
+		await page.setViewportSize({ width: 351, height: 758 });
+		await settle(page);
+		await page.evaluate(() => document.documentElement.dataset.theme = "light");
+		await capture("chat-activity-light");
+	}
+	await zone("");
+	await device.detach();
+	await page.clock.setSystemTime(new Date());
 }

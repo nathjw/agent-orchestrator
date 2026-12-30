@@ -514,15 +514,8 @@ select {
 	font-weight: 600;
 }
 .task-bucket span { font-size: .8125rem; font-weight: 400; color: var(--muted-foreground); }
-.master .inbox-row {
-	border-radius: 0;
-	min-height: max(48px, 3.875rem);
-	padding: .625rem 0;
-	gap: .5rem;
-}
 .task-copy { display: block; flex: 1; }
 .task-copy + .unread { width: .4375rem; height: .4375rem; align-self: start; margin-top: .375rem; }
-[data-density="compact"] .master .inbox-row { min-height: 48px; padding-block: .375rem; }
 .task-row.session-row { padding-block: calc(.8 * var(--pad)); }
 .task-row.session-row[aria-pressed="true"] { border-radius: 10px; }
 .session-row svg:first-child { height: 1.125rem; }
@@ -543,7 +536,6 @@ select {
 .chat-row .task-copy .task-status { color: inherit; }
 .task-copy .task-status { font-weight: 400; }
 .task-copy small { line-height: 1.125rem; }
-.consequence { display: block; }
 .other-projects summary { padding-block: .75rem; min-height: 48px; color: var(--blue); }
 @container (min-width: 37rem) {
 	.task-copy {
@@ -575,7 +567,65 @@ select {
 	.session-row strong { line-height: 1.2rem; }
 	.task-bucket { min-height: 40px; font-size: .9375rem; }
 }
-@container (max-width: 18rem) {
+/* Inbox keeps context under its subject. Only the clock moves to the edge. */
+.master > .reading > div:has(> .inbox-row) {
+	container-type: inline-size;
+	padding: 0 clamp(8px, 6vw - 13px, 19px) var(--pad);
+}
+.master > .reading > div:has(> .inbox-request) { padding-top: .75rem; }
+.dual:not(.vertical) .master > .reading > div:has(> .inbox-row) { padding-inline: 8px; }
+.inbox-day {
+	padding: .5rem 5px;
+	font-size: .8125rem;
+	font-weight: 400;
+	line-height: 1.125rem;
+	color: var(--muted-foreground);
+}
+.master .inbox-row {
+	display: flex;
+	align-items: center;
+	min-height: 48px;
+	padding: .40625rem 7px;
+	gap: 5px;
+	--inbox-tone: var(--amber);
+}
+.master .inbox-request { padding-block: .53125rem; }
+.inbox-row[data-tone="muted"] { --inbox-tone: var(--muted-foreground); }
+.inbox-row[data-tone="progress"] { --inbox-tone: var(--green); }
+.inbox-row[data-tone="automation"] { --inbox-tone: var(--blue); }
+.inbox-row[data-tone="failure"] { --inbox-tone: var(--red); }
+.inbox-row[data-tone="merged"] { --inbox-tone: var(--color-status-merged); }
+.inbox-row > svg:first-child { color: var(--inbox-tone); width: 16px; height: 16px; }
+.inbox-request > svg:first-child { align-self: start; margin-top: .125rem; }
+.inbox-row > svg:last-child { width: 14px; height: 14px; }
+.inbox-row .unread { width: 7px; height: 7px; margin-inline: 3.5px; }
+.inbox-copy { display: block; flex: 1; }
+.inbox-copy strong { font-weight: 600; line-height: 1.25rem; }
+.inbox-copy small { margin: 0; line-height: 1.125rem; }
+.inbox-copy .task-status { color: var(--inbox-tone); font-weight: 400; }
+.inbox-copy .consequence { display: block; }
+.inbox-copy time { white-space: nowrap; }
+.inbox-copy time::before { content: " · "; }
+@container (min-width: 32rem) {
+	.inbox-day { padding-block: .4375rem; }
+	.master .inbox-row { padding-inline: 12px; gap: 8px; }
+	.master .inbox-event { padding-block: .3125rem; }
+	.master .inbox-request { padding-block: .625rem; }
+	.inbox-row > svg:first-child { width: 18px; height: 18px; margin: 0; align-self: center; }
+	.inbox-event .inbox-copy {
+		display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .5rem;
+		font-size: .8125rem; font-weight: 400; line-height: 1.0625rem; color: var(--muted-foreground);
+	}
+	.inbox-event strong { font-size: .9375rem; color: var(--foreground); }
+	.inbox-event small { display: contents; line-height: inherit; }
+	.inbox-copy time { grid-area: 1 / 2 / 3; align-self: center; }
+	.inbox-copy time::before { content: none; }
+	.inbox-request small { display: flex; flex-wrap: wrap; column-gap: .375rem; }
+	.inbox-copy .consequence::before { content: "·  "; white-space: pre; }
+}
+.inbox-row strong.wrap { display: block; overflow: visible; }
+@container (max-width: 19rem) {
+	.inbox-copy time { white-space: normal; }
 	.inbox-row strong { display: block; overflow: visible; }
 }
 .inbox-other { color: var(--blue); width: 100%; }
