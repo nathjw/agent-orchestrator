@@ -84,15 +84,20 @@ export async function validateSelection(address: Address, files: FileEntry[]) {
 }
 
 export interface Submission extends Address {
-	chat?: Conversation; lead?: Session; reviewer?: Reviewer; quote?: DraftQuote; beforeDelivery?: () => Promise<void>; dispatched?: () => void;
-	files: FileEntry[]; prompt: string; requestId: string;
+	chat?: Conversation; lead?: Session; reviewer?: Reviewer; quote?: DraftQuote; beforeDelivery?: (paths: string[]) => Promise<void>; dispatched?: () => void;
+	files: FileEntry[]; prompt: string; requestId: string; retryPaths?: string[];
+}
+
+function validPaths(paths: string[], count: number) {
+	return Array.isArray(paths) && paths.length === count && new Set(paths).size === count &&
+		paths.every(p => typeof p === "string" && isStagedAttachmentPath(p));
 }
 
 // No operation starts from render or reconnect. Callers lock the reviewed
 // selection during submission. Recheck the owner and revision at the host.
 export async function submitFiles(api: PairedClient, input: Submission, staged: (entries: FileEntry[]) => void, signal: AbortSignal, checked: WriteGuard):
 	Promise<{ notice: string; queued?: boolean; turnId?: string }> {
-	const { files, scope, handle, prompt, requestId } = input;
+	const { files, scope, handle, prompt, requestId, retryPaths } = input;
 	const { owner: sessionId } = scope;
 	const stale = new HostError("files", 409);
 	if (!api.writable || checked.signal !== api.signal || handle !== api.scope.handle) throw stale;
@@ -101,8 +106,8 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 	if (selected.length !== files.length) throw stale;
 	if (scope.kind === "review") {
 		const { reviewer, chat, lead } = input;
-		if (!reviewer || !chat || !lead || input.quote || selected.some(f => f.staged)) throw stale;
-		await input.beforeDelivery?.();
+		if (!reviewer || !chat || !lead || input.quote || retryPaths || selected.some(f => f.staged)) throw stale;
+		await input.beforeDelivery?.([]);
 		return chatWrite(api, scope, lead, signal, checked, "sendReviewerConversationMessage", async guard => {
 			await validateSelection({ handle, scope }, selected);
 			const current = await checkDestination(api, { ...scope, reviewer }, signal, chat, lead);
@@ -116,6 +121,7 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		});
 	}
 	if (scope.kind !== "chat" || input.reviewer) throw stale;
+	if (retryPaths !== undefined && !validPaths(retryPaths, selected.length)) throw stale;
 	if (selected.some(file => file.staged && !isStagedAttachmentPath(file.staged))) throw new Error("STALE");
 	let expected = input.chat;
 	const quote = input.quote;
@@ -133,16 +139,15 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 	// A binding covers the prompt and the entire ordered footer. Even when
 	// adding to a legacy selection, never bind just the new suffix.
 	const bound = selected.some(f => f.bound);
-	if (selected.some(f => !f.staged || bound && f.bound !== requestId)) {
+	if (!retryPaths && selected.some(f => !f.staged || bound && f.bound !== requestId)) {
 		const result = await chatWrite(api, scope, input.lead, signal, checked, "stageSessionAttachments", async guard => {
 			if (!await verify()) return;
 			return api.write("stageSessionAttachments", { scope, retained: [], ids: selected.map(f => f.id), body: { clientMessageId: requestId, prompt } }, guard, signal);
 		});
 		if (!result) return confirmed;
 		const { body } = result;
-		if (body.sessionId !== sessionId || body.paths.length !== selected.length ||
-			(body.bound !== undefined && typeof body.bound !== "boolean") || (bound && !body.bound) ||
-			!body.paths.every(p => typeof p === "string" && isStagedAttachmentPath(p)) || new Set(body.paths).size !== body.paths.length)
+		if (body.sessionId !== sessionId || !validPaths(body.paths, selected.length) ||
+			(body.bound !== undefined && typeof body.bound !== "boolean") || (bound && !body.bound))
 			throw new HostError("stageSessionAttachments", 409);
 		let index = 0;
 		for (const file of selected) {
@@ -151,10 +156,11 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		}
 		staged(selected);
 	}
-	const text = withAttachmentReferences(prompt, selected.map(f => f.staged!));
+	const paths = retryPaths ?? selected.map(f => f.staged!);
+	const text = withAttachmentReferences(prompt, paths);
 	if (overLimit(text)) throw new Error("LENGTH");
 	if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-	await input.beforeDelivery?.();
+	await input.beforeDelivery?.(paths);
 	return chatWrite(api, scope, input.lead, signal, checked, "sendSessionConversationMessage", async guard => {
 		if (!await verify()) return confirmed;
 		const { body } = await api.write("sendSessionConversationMessage", {

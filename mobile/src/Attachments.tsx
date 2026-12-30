@@ -199,7 +199,7 @@ export async function digest(payload: string) {
 	return Array.from(new Uint8Array(bytes)).join("-");
 }
 
-type Intent = { id: string; hash: string; steer?: boolean };
+type Intent = { id: string; hash: string; paths?: string[]; steer?: boolean };
 
 interface Props {
 	opening?: {
@@ -314,10 +314,16 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const payload = JSON.stringify([scope, prompt, "", "planning", "", selection, ...(quote ? [quote] : [])]);
 	const current = useRef(payload);
 	current.current = payload;
+	// A text edit keeps the file selection. Once its send is confirmed,
+	// reverting that edit must start a new send, even after a restart.
+	function retireStage(id: string) {
+		if (currentFiles().some(f => local(f) && f.bound === id)) saveStage(undefined);
+	}
 	// History and explicit lookup confirm the same receipt. Only remove the
 	// matching phone copy, and never retire a separate send's request ID.
 	function confirmReceipt(receipt: Intent, hash: string) {
 		if (receipt.hash === hash && current.current === payload) clearDraft();
+		else retireStage(receipt.id);
 		if (receipt === savedGuidance) saveGuidance(undefined);
 		else save(undefined);
 	}
@@ -456,19 +462,23 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			const requestId = retry ? attempt.id : reuse ? bound : crypto.randomUUID();
 			const echo = { id: requestId, text: prompt || "Attached files", quote, queued: !!busy,
 				files: files.map(({ name, mimeType }) => ({ type: "file", name, mimeType })) };
-			const remember = async () => {
-				const staged = currentFiles().filter(local).flatMap(({ name, staged, mimeType }) =>
-					staged ? [{ name, path: staged, mimeType }] : []);
-				if (staged.length) rememberUploads([...uploads().filter(entry => entry.id !== requestId).slice(-11),
-					{ id: requestId, length: prompt.length, files: staged }]);
+			const remember = async (paths: string[]) => {
 				committed = { hash, id: requestId };
+				if (paths.length) {
+					// The preview cache is evictable. Keep the exact ordered footer
+					// with the intent even if a later edit replaces the draft paths.
+					committed.paths = paths;
+					const staged = files.map(({ name, mimeType }, i) => ({ name, path: paths[i], mimeType }));
+					rememberUploads([...uploads().filter(entry => entry.id !== requestId).slice(-11),
+						{ id: requestId, length: prompt.length, files: staged }]);
+				}
 				try { await commit(committed, controller.signal); }
 				catch { throw new PhoneSaveError("request ID"); }
 			};
 			controls?.echo({ ...echo, status: "Sending…" });
 			const result = await submitFiles(client, {
 				...address, files: structuredClone(files), prompt, chat: controls?.snapshot, lead: controls?.lead, reviewer: controls?.reviewer, quote,
-				beforeDelivery: remember, dispatched: () => { dispatched = true; }, requestId,
+				beforeDelivery: remember, dispatched: () => { dispatched = true; }, requestId, retryPaths: retry ? attempt.paths : undefined,
 			}, entries => {
 				if (controller.signal.aborted) return;
 				if (entries.every(f => local(f) && f.bound === requestId)) saveStage({ stagedHash: hash });
@@ -478,7 +488,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			if (current.current === payload) {
 				clearDraft();
 				expand(false);
-			}
+			} else retireStage(requestId);
 			if (currentAttempt() === (committed ?? attempt)) save(undefined);
 			controls?.echo({ ...echo, status: result.notice, queued: result.queued, turnId: result.turnId });
 		} catch (error) {
