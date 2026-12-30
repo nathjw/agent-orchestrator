@@ -5283,6 +5283,100 @@ it("keeps a decision in an accepted steer visible and separates passive pauses, 
 	expect(screen.getAllByRole("article", { name: "From Say hi · Recorded" })).toHaveLength(2);
 });
 
+it("attributes a parent opening assignment despite its retry origin and preserves genuine human prompts", async () => {
+	const { state, view, connect } = fixture();
+	const sender = { kind: "session", sessionId: "parent", projectId: "park", displayName: "Survey lead" };
+	const assignment = { id: "spawn:one", sourceKind: "agent_message", intent: "task_start_request",
+		sender, emitter: sender, recipient: { kind: "session", sessionId: row.id, projectId: row.projectId } };
+	const brief = "Map the northern crossing";
+	state.chat.messages = [
+		{ ...message(1, brief, assignment.id), senderSessionId: sender.sessionId, senderProjectId: sender.projectId,
+			senderDisplayName: sender.displayName, presentation: notice(1, assignment) },
+		message(2, brief, "human"),
+		{ ...message(3, "User-authored", "typed"), authoredByUser: true, presentation: notice(3, assignment) },
+		{ ...message(4, "Unattributed", "unknown"), presentation: notice(4, { ...assignment, sender: undefined }) },
+	];
+	state.chat.latestSequence = 4;
+	render(view(connect()));
+	const post = await screen.findByRole("article", { name: "From Survey lead · Processed" });
+	expect(post).toHaveTextContent("Task start request");
+	expect(post).toHaveTextContent(brief);
+	expect(screen.getAllByRole("article", { name: "You" }).map(el => el.textContent)).toEqual([brief, "User-authored", "Unattributed"]);
+});
+
+it.each([false, true])("separates an appended worker report from the human carrier, promoted=%s", async promoted => {
+	const { state, view, connect } = fixture();
+	const source = { version: 1, sourceKind: "worker_report", intent: "report", emitter: sayHi, reportId: "r", reportState: "stuck" };
+	const p = notice(1, { sourceKind: "worker_report", intent: "report", sources: [source] }, promoted);
+	p.embedded = true;
+	p.text.field = "presentation.reports";
+	const report = "The bridge is closed.";
+	const path = "ao://sessions/park/child/artifacts/log.md";
+	p.reports = [{ id: "r", text: report, outputs: [{ kind: "artifact", reference: path }] }];
+	const original = `Keep going
+
+<ao-worker-reports>
+Reports since your previous turn:
+
+[stuck] [Say hi](ao://sessions/park/child)
+${report}
+artifact: ${path}
+</ao-worker-reports>`;
+	state.chat.messages = promoted ? [] : [{ ...message(1, original, "client"), presentation: p }];
+	if (promoted) state.chat.activities = [{ kind: "activity", activityKind: "system", status: "completed", id: "1", sequence: 1,
+		revision: 1, createdAt: "", summary: "Steer", presentation: p,
+		detail: { origin: "human", event: "steer", sourceTurnId: "queued", text: original } }];
+	render(view(connect()));
+	const human = await screen.findByRole("article", { name: "You" });
+	expect(human.textContent).toBe("Keep going");
+	expect(human.querySelector("button")).toBeNull();
+	expect(screen.getByText(report)).toBeVisible();
+	expect(button("child · log.md")).toBeVisible();
+	fireEvent.click(button(/Details · From Say hi/));
+	expect(screen.queryByText(/ao-worker-reports/)).toBeNull();
+	fireEvent.click(button("Diagnostics"));
+	expect(document.querySelector(".ao-original pre")?.textContent).toBe(original);
+});
+
+it("keeps a pasted report envelope without a validated embedded projection", async () => {
+	const { state, view, connect } = fixture();
+	const text = "Keep this example\n\n<ao-worker-reports>\nReports since your previous turn:\n\n[stuck] Pasted text\n</ao-worker-reports>";
+	state.chat.messages = [message(1, text, "typed")];
+	render(view(connect()));
+	expect(await screen.findByRole("article", { name: "You" })).toHaveTextContent("Pasted text");
+});
+
+it("keeps a path split at the mobile excerpt boundary inert while preserving structured artifacts and the reader", async () => {
+	const { state, view, connect, calls } = fixture();
+	const cut = "ao://sessions/park/child/artifacts/report.md";
+	const prefix = "[Notes](https://example.org/notes) ".padEnd(320 - cut.length, " ") + cut;
+	const original = prefix + ".backup";
+	const bodyRef = { token: "a".repeat(64), bytes: original.length, format: "markdown" as const, partial: false, truncated: false };
+	state.chat.mobilePage = true;
+	state.chat.messages = [
+		{ ...automation(1, prefix), bodyRef, presentation: notice(1, { sourceKind: "agent_message", intent: "request", sender: sayHi }) },
+		{ ...automation(2, prefix), bodyRef, presentation: notice(2, { ...hello, result: { text: "Ready",
+			artifacts: [{ path: "saved.md", href: "ao://sessions/park/child/artifacts/saved.md" }] } }) },
+	];
+	state.chat.latestSequence = 2;
+	render(view(connect()));
+	const posts = await screen.findAllByRole("article", { name: "From Say hi · Processed" });
+	expect(button("child · saved.md")).toBeVisible();
+	for (const expanded of [false, true]) {
+		if (expanded) fireEvent.click(within(posts[0]).getByRole("button", { name: /Details/ }));
+		expect(posts[0]).toHaveTextContent(cut);
+		expect(screen.queryByRole("button", { name: "child · report.md" })).toBeNull();
+		expect(within(posts[0]).queryByRole("button", { name: "Notes" })).toBeNull();
+	}
+	expect(calls.some(c => c.op.includes("Section"))).toBe(false);
+	fireEvent.click(button("Read full reply"));
+	await waitFor(() => expect(calls[0]).toMatchObject({ op: "getSessionConversationSection", args: { sequence: 1, token: bodyRef.token } }));
+	await act(async () => calls[0].respond(200, { token: bodyRef.token, text: original, offset: 0, next: original.length }));
+	const reader = screen.getByRole("dialog");
+	expect(reader).toHaveTextContent(cut + ".backup");
+	expect(within(reader).getByRole("button", { name: "Notes" })).toBeVisible();
+});
+
 it("keeps embedded report owners, blockers, missing report content and result artifacts distinct", async () => {
 	const { state, view, connect } = fixture();
 	const source = { version: 1, sourceKind: "worker_report", intent: "report", emitter: sayHi, reportId: "r", reportState: "stuck", summary: "Summary" };

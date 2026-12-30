@@ -34,7 +34,7 @@ import { QueryState } from "./TaskList";
 import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./Workspace";
 import { queueScope, useCreations } from "./QueueEditor";
 import { queuedReplies, QueuedReplies } from "./QueuedReplies";
-import { Coordination, coordination } from "./Coordination";
+import { Coordination, coordination, humanCarrier } from "./Coordination";
 import { activityLabel, humanSteer, Steps, useTimeline } from "./Steps";
 import { compactLabel, compaction, currentWork, useManualCompact, WorkSignal } from "./ChatWork";
 import "./chat.css";
@@ -411,7 +411,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 			{item.kind === "message" && <ArtifactLinks reports={reports} handle={handle} open={open} />}
 		</>;
 		const embedded = projection && <Coordination item={item} projection={projection} clock={clock} handle={handle} visit={visit} preview={open} />;
-		if (item.kind === "message") return <>{embedded}<Bubble gallery={gallery} reports={reports} uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
+		if (item.kind === "message") return <>{embedded}<Bubble gallery={gallery} reports={reports} uploads={uploads} message={humanCarrier(item, projection)} name={name} stamp={stamp} clock={clock}
 			turn={turns.get(item.turnId ?? "")} open={visit} receipt={recordedId && recordedId === item.clientMessageId ? "Message recorded" : undefined}
 			capture={nav && !reviewer && row.kind === "orchestrator" && scope.project ? text => {
 				// Back can close the loading sheet before the editor mounts.
@@ -440,7 +440,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, availabili
 			const id = item.detail?.clientMessageId;
 			const message: Message = { ...item, kind: "message", text, role: "user", origin: "human",
 				streaming: false, editAvailable: false, clientMessageId: typeof id === "string" ? id : undefined };
-			return <>{embedded}<Bubble gallery={gallery} uploads={uploads} message={message} stamp={stamp} clock={clock} name={name}
+			return <>{embedded}<Bubble gallery={gallery} uploads={uploads} message={humanCarrier(message, projection)} stamp={stamp} clock={clock} name={name}
 				turn={turns.get(item.turnId ?? "")} open={visit} handle={handle} preview={open}
 				receipt={recordedId && recordedId === id ? "Message recorded" : undefined} /></>;
 		}

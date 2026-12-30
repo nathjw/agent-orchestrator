@@ -8,7 +8,7 @@ import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import type { Activity, Message } from "./conversation";
 import type { Clock } from "./ChatTime";
 import { ArtifactLinks, type ReportLink, type useEvidence } from "./Evidence";
-import { Markdown } from "./Markdown";
+import { createMarkdownRenderer, Markdown } from "./Markdown";
 import { ReadBody } from "./ReplyReader";
 import { string } from "./interaction";
 
@@ -51,7 +51,12 @@ export function coordination(item: Item): Projection | undefined {
 			p.text?.kind !== kind || p.text.id !== item.id ||
 			(p.text.field && p.text.field !== field) ||
 			!p.delivery || typeof p.delivery.state !== "string" ||
-			(p.embedded ? m.sourceKind !== "worker_report" || !human : human || !compactMessagePresentation(item))) return;
+			(p.embedded !== undefined && typeof p.embedded !== "boolean")) return;
+		// InitialChatPrompt uses human origin for retries. Only the incoming
+		// assignment's recorded session sender can override that origin.
+		const assignment = item.kind === "message" && m.sourceKind === "agent_message" && m.intent === "task_start_request" &&
+			m.sender?.kind === "session" && string(m.sender.sessionId) && (!item.senderSessionId || item.senderSessionId === m.sender.sessionId);
+		if (p.embedded ? m.sourceKind !== "worker_report" || !human : (human && !assignment) || !compactMessagePresentation(item)) return;
 		if (m.sources !== undefined && (!Array.isArray(m.sources) || m.sourceKind !== "worker_report" ||
 			!m.sources.every(s => validMetadata(s) && s.sourceKind === "worker_report" && string(s.reportId)))) return;
 		if (p.reports !== undefined && (!Array.isArray(p.reports) || !p.reports.every(r => typeof r?.text === "string" &&
@@ -68,6 +73,14 @@ export function coordination(item: Item): Projection | undefined {
 				sender: { kind: "session", sessionId: string(d.pauseLeadSessionId), projectId: string(d.pauseLeadProjectId) },
 				pause: { id: string(d.pauseId) ?? "", state: string(d.pauseState)!, checkpoint: string(d.checkpoint) ?? "", reason: string(d.pauseReason) ?? "" } } };
 	return undefined;
+}
+
+// PreparedBatch.AppendToUserMessage adds this suffix to the provider input.
+// Only split a validated embedded carrier. Diagnostics keeps the untouched row.
+export function humanCarrier(message: Message, projection?: Projection): Message {
+	if (!projection?.embedded || !message.text.endsWith("\n</ao-worker-reports>")) return message;
+	const start = message.text.lastIndexOf("\n\n<ao-worker-reports>\nReports since your previous turn:");
+	return start < 0 ? message : { ...message, text: message.text.slice(0, start) };
 }
 
 type Props = {
@@ -123,6 +136,10 @@ function Post({ item, projection: p, source, report, tools, clock, handle, visit
 	const questions = [...new Set(full.split(/\n+/).filter(line => /[?？]/.test(line) && !intent.text.includes(line)))];
 	const compact = [intent.text, ...questions].filter(Boolean).join("\n");
 	const body = expanded || (failed && source.intent !== "decision_request") ? full : compact;
+	// An excerpt can end inside an otherwise valid URL or artifact path.
+	// Independently projected artifacts and identity links remain actionable.
+	const excerpt = !!item.bodyRef;
+	const readable = body || (result ? "No response text was included in this notice." : "");
 	const more = !!(intent.label || report || item.bodyRef || item.metadataRef || text !== intent.text || text.length > 100 || text.includes("\n"));
 	const Icon = outgoing ? ArrowUpRight : ArrowDownLeft;
 	const owner = source.sender ?? source.emitter;
@@ -142,7 +159,7 @@ function Post({ item, projection: p, source, report, tools, clock, handle, visit
 		</div>
 		{missing && <small>Structured report details are unavailable.</small>}
 		<div className={!expanded && !urgent && !missing && !/[?？]/.test(body) && more ? "ao-preview" : undefined}>
-			<Markdown text={body || (result ? "No response text was included in this notice." : "")} open={visit} />
+			{excerpt ? createMarkdownRenderer()(readable) : <Markdown text={readable} open={visit} />}
 		</div>
 		{diagnostic && <p className="attention">{diagnostic.slice(0, 2000)}</p>}
 		{intent.diagnostic && <p className="attention">{intent.diagnostic}</p>}
@@ -150,7 +167,7 @@ function Post({ item, projection: p, source, report, tools, clock, handle, visit
 			<p className="attention" key={i}>Contributing request: {child.outcome || "Outcome unavailable"}</p>)}
 		{!!detail?.deliveredBeforeDelete && <small>Received before it could be deleted.</small>}
 		<ArtifactLinks handle={handle} open={preview} reports={links}
-			text={body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")} />
+			text={excerpt ? undefined : body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")} />
 		{more && <button className="ghost ao-toggle" {...action}>Details<ChevronDown aria-hidden /></button>}
 		{expanded && <>
 			{intent.explanation && <small>{intent.explanation}</small>}
@@ -165,7 +182,7 @@ function Post({ item, projection: p, source, report, tools, clock, handle, visit
 			<button className="ghost ao-toggle diagnostics" aria-expanded={raw} onClick={() => inspect(!raw)}>Diagnostics<ChevronDown aria-hidden /></button>
 			{raw && <div className="ao-original">
 				{times.map(([kind, at]) => <small key={kind}>{batch && "Report batch · "}{kind[0].toUpperCase() + kind.slice(1)} · {clock.exact(at) ?? "Time unavailable"}</small>)}
-				{!p.embedded && <pre>{original}</pre>}
+				<pre>{original}</pre>
 				{[intent.requestId, ...(intent.children ?? []).map(c => c.requestId)].map((id, i) => id && <pre key={i}>ao work result {id}</pre>)}
 				<pre>{JSON.stringify({ presentation: item.presentation ?? p, detail, content: item.content, tools }, null, 2)}</pre>
 			</div>}
