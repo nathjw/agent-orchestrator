@@ -45,3 +45,23 @@ func TestStopAgentsServiceDelegatesAndHidesRuntimeInternals(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAndroidGuardedOrchestratorReplacement(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	original := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator,
+		Mode: domain.SessionModeChat, Metadata: domain.SessionMetadata{ControllerGeneration: "first"}}
+	ctx := sessionmanager.WithAgentRevision(t.Context(), sessionmanager.AgentRevision(original))
+	replacement := original
+	replacement.Metadata.ControllerGeneration = "replacement"
+	st.sessions[original.ID] = replacement
+	fc := &fakeCommander{}
+	svc := &Service{manager: fc, store: st}
+	if _, err := svc.SpawnOrchestrator(ctx, "mer", true, "", ""); err == nil || fc.spawned || len(fc.retired)+len(fc.sent) != 0 {
+		t.Fatal("stale reset reached replacement", err)
+	}
+	st.sessions[original.ID] = original
+	if _, err := svc.SpawnOrchestrator(ctx, "mer", true, "", ""); err != nil || !fc.spawned || len(fc.retired) != 1 {
+		t.Fatal("reviewed replacement failed", err)
+	}
+}

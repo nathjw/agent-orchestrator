@@ -3324,6 +3324,9 @@ func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID)
 	if err != nil {
 		return fmt.Errorf("retire replacement %s: %w", id, err)
 	}
+	if err := checkAgentRevision(ctx, rec); err != nil {
+		return err
+	}
 	if !ok || rec.IsTerminated {
 		return nil
 	}
@@ -3627,6 +3630,9 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, allowExite
 	}
 	if rec.IsTerminated {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrTerminated)
+	}
+	if err := checkAgentRevision(ctx, rec); err != nil {
+		return domain.SessionRecord{}, err
 	}
 	if rec.Activity.State == domain.ActivityExited && !allowExited {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrAgentExited)

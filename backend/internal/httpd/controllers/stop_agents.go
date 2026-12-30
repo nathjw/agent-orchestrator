@@ -16,6 +16,10 @@ type StopAgentsRequest = sessionsvc.StopAgentsRequest
 type StopAgentsResponse = sessionsvc.StopAgentsResult
 
 func (c *SessionsController) stopAgents(w http.ResponseWriter, r *http.Request) {
+	r, valid := reviewedAgent(w, r)
+	if !valid {
+		return
+	}
 	service, ok := c.Svc.(interface {
 		StopAgents(context.Context, sessionsvc.StopAgentsRequest) (sessionsvc.StopAgentsResult, error)
 	})

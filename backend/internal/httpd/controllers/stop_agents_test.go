@@ -49,3 +49,17 @@ func TestStopAgentsHTTPReturnsScopedPartialResults(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestAndroidAgentRevisionQuery(t *testing.T) {
+	r := chi.NewRouter()
+	(&controllers.SessionsController{Svc: &stopSessionService{fakeSessionService: newFakeSessionService()}}).Register(r)
+	for _, path := range []string{"/sessions/stop-agents", "/sessions/lead/resume-agent", "/orchestrators"} {
+		for _, value := range []string{"", "malformed", strings.Repeat("a", 64) + "&expectedAgentRevision="} {
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path+"?expectedAgentRevision="+value, nil))
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "INVALID_AGENT_REVISION") {
+				t.Fatal(path, w.Code, w.Body.String())
+			}
+		}
+	}
+}

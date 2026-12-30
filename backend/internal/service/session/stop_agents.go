@@ -14,10 +14,11 @@ type StopAgentsRequest = sessionmanager.StopAgentsSelection
 
 // StoppedAgent is the safe result for one selected agent.
 type StoppedAgent struct {
-	SessionID domain.SessionID `json:"sessionId"`
-	State     string           `json:"state" enum:"stopped,already_stopped,failed"`
-	ErrorCode string           `json:"errorCode,omitempty"`
-	Error     string           `json:"error,omitempty"`
+	SessionID      domain.SessionID `json:"sessionId"`
+	State          string           `json:"state" enum:"stopped,already_stopped,failed"`
+	ReviewerFailed bool             `json:"reviewerFailed,omitempty"`
+	ErrorCode      string           `json:"errorCode,omitempty"`
+	Error          string           `json:"error,omitempty"`
 }
 
 // StopAgentsResult includes successful, already stopped and failed selections.
@@ -42,7 +43,7 @@ func (s *Service) StopAgents(ctx context.Context, selection StopAgentsRequest) (
 	}
 	out := StopAgentsResult{Agents: []StoppedAgent{}}
 	for _, result := range results {
-		a := StoppedAgent{SessionID: result.SessionID, State: "stopped"}
+		a := StoppedAgent{SessionID: result.SessionID, State: "stopped", ReviewerFailed: result.ReviewerFailed}
 		if result.AlreadyStopped {
 			a.State = "already_stopped"
 		}

@@ -1010,3 +1010,40 @@ func TestAndroidResumeRequiresOpenRevision(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, chat.HasLiveChatController(id))
 }
+
+func TestAndroidGuardedChatRestart(t *testing.T) {
+	for index, role := range []string{"lead", "member"} {
+		t.Run(role, func(t *testing.T) {
+			m, st, chat, ids, _ := archiveChatFixture(t)
+			close(st.proceed)
+			id := ids[index]
+			rec, err := m.getRecord(t.Context(), id)
+			require.NoError(t, err)
+			revision := AgentRevision(rec)
+			require.NotEmpty(t, revision)
+			ctx := WithAgentRevision(t.Context(), revision)
+			stop := StopAgentsSelection{Scope: "agent", SessionID: id}
+			results, err := m.StopAgents(ctx, stop)
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			require.NoError(t, results[0].Err)
+			require.False(t, chat.HasLiveChatController(id))
+			require.True(t, chat.HasLiveChatController(ids[1-index]))
+			exited, err := m.getRecord(ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, revision, AgentRevision(exited))
+			if index == 0 {
+				task, readErr := m.taskState(ctx, id)
+				require.NoError(t, readErr)
+				_, err = m.ResumeOpenTaskWithMode(ctx, id, task.Revision)
+			} else {
+				_, err = m.ResumeTaskWithMode(ctx, id)
+			}
+			require.NoError(t, err)
+			require.True(t, chat.HasLiveChatController(id))
+			_, err = m.StopAgents(ctx, stop)
+			require.ErrorIs(t, err, domain.ErrTaskChanged)
+			require.True(t, chat.HasLiveChatController(id))
+		})
+	}
+}

@@ -660,6 +660,7 @@ type SessionView struct {
 	// may deliberately reuse its terminal handle; clients must still discard the
 	// old attachment when this value changes.
 	TerminalGeneration string `json:"terminalGeneration,omitempty"`
+	AgentRevision      string `json:"agentRevision,omitempty" description:"Opaque process generation for guarded stop, resume and clean replacement."`
 	// Model is the agent model this session resolved to at spawn time. Empty
 	// means the agent's default model. Pulled from the json:"-" domain Metadata.
 	Model string `json:"model,omitempty"`
@@ -1325,6 +1326,11 @@ type ExitAgentResponse struct {
 	OK        bool             `json:"ok"`
 	SessionID domain.SessionID `json:"sessionId"`
 	Session   SessionView      `json:"session"`
+}
+
+// AgentRevisionQuery optionally binds a mutation to the reviewed controller.
+type AgentRevisionQuery struct {
+	ExpectedAgentRevision string `query:"expectedAgentRevision,omitempty" description:"Only act on the reviewed agent generation."`
 }
 
 // ResumeAgentQuery optionally restricts a human resume to an already-open revision.

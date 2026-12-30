@@ -7331,6 +7331,8 @@ export interface components {
         };
         ControllersSessionView: {
             activity: components["schemas"]["DomainActivity"];
+            /** @description Opaque process generation for guarded stop, resume and clean replacement. */
+            agentRevision?: string;
             artifactFiles?: components["schemas"]["SessionArtifact"][];
             autoInjectCI: boolean;
             autoInjectReview: boolean;
@@ -10728,6 +10730,7 @@ export interface components {
         StoppedAgent: {
             error?: string;
             errorCode?: string;
+            reviewerFailed?: boolean;
             sessionId: string;
             /** @enum {string} */
             state: "stopped" | "already_stopped" | "failed";
@@ -18267,7 +18270,10 @@ export interface operations {
     };
     spawnOrchestrator: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only act on the reviewed agent generation. */
+                expectedAgentRevision?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -18298,6 +18304,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -30175,6 +30190,8 @@ export interface operations {
             query?: {
                 /** @description Resume only this revision of an open task. Never reopen completed work or release queue holds. */
                 expectedOpenRevision?: number;
+                /** @description Only act on the reviewed agent generation. */
+                expectedAgentRevision?: string;
             };
             header?: never;
             path: {
@@ -33031,7 +33048,10 @@ export interface operations {
     };
     stopAgents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only act on the reviewed agent generation. */
+                expectedAgentRevision?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -33062,6 +33082,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

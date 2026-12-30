@@ -347,3 +347,66 @@ func TestGroupBudgetOnlyStopsTeamAndReviewers(t *testing.T) {
 		t.Fatal("review panel was not stopped")
 	}
 }
+
+func TestAndroidAgentRevision(t *testing.T) {
+	for _, tc := range []StopAgentsSelection{
+		{Scope: "agent", SessionID: "child"}, {Scope: "task", SessionID: "lead"},
+		{Scope: "project", ProjectID: "mer"},
+	} {
+		m, st, rt, _ := stopFixture(t)
+		id := tc.SessionID
+		if id == "" {
+			id = "orch"
+		}
+		rec := st.sessions[id]
+		ctx := WithAgentRevision(t.Context(), AgentRevision(rec))
+		rec.Metadata.RuntimeLaunchID += "-replacement"
+		st.sessions[id] = rec
+		if _, err := m.StopAgents(ctx, tc); !errors.Is(err, domain.ErrTaskChanged) || len(rt.destroyedIDs) != 0 {
+			t.Fatalf("stale %s stop: %v, destroyed %v", tc.Scope, err, rt.destroyedIDs)
+		}
+		ctx = WithAgentRevision(t.Context(), AgentRevision(rec))
+		results, err := m.StopAgents(ctx, tc)
+		if err != nil || len(results) == 0 || results[0].Err != nil || AgentRevision(rec) != AgentRevision(st.sessions[id]) {
+			t.Fatalf("%s stop: %+v, %v", tc.Scope, results, err)
+		}
+	}
+	m, st, _, _ := stopFixture(t)
+	child := st.sessions["child"]
+	child.Mode = domain.SessionModeChat
+	child.Metadata.RuntimeLaunchID = ""
+	child.Metadata.ControllerGeneration = "chat-1"
+	child.TaskLifecycle = domain.TaskOpen
+	ctx := WithAgentRevision(t.Context(), AgentRevision(child))
+	if err := m.checkOpenResume(ctx, child, nil); err != nil {
+		t.Fatal(err)
+	}
+	child.Metadata.ControllerGeneration = "chat-2"
+	if err := m.checkOpenResume(ctx, child, nil); !errors.Is(err, domain.ErrTaskChanged) {
+		t.Fatal(err)
+	}
+	ctx = WithAgentRevision(t.Context(), AgentRevision(child))
+	child.TaskLifecycle = domain.TaskCompleted
+	st.sessions[child.ID] = child
+	if _, err := m.ResumeTaskWithMode(ctx, child.ID); !errors.Is(err, domain.ErrTaskChanged) && !errors.Is(err, domain.ErrTaskAgentReadOnly) {
+		t.Fatal(err)
+	}
+	lead := st.sessions["lead"]
+	if err := m.checkOpenResume(WithAgentRevision(t.Context(), AgentRevision(lead)), lead, nil); !errors.Is(err, domain.ErrTaskChanged) {
+		t.Fatal("guarded worker omitted open revision", err)
+	}
+}
+
+func TestStopAgentsGuardedPartial(t *testing.T) {
+	m, st, rt, _ := stopFixture(t)
+	ctx := WithAgentRevision(t.Context(), AgentRevision(st.sessions["lead"]))
+	m.SetReviewerTerminator(&fakeReviewerTerminator{err: errors.New("reviewer busy")})
+	child := st.sessions["child"]
+	child.Metadata.RuntimeLaunchID = ""
+	st.sessions["child"] = child
+	results, err := m.StopAgents(ctx, StopAgentsSelection{Scope: "task", SessionID: "lead"})
+	if err != nil || len(results) != 2 || !results[0].ReviewerFailed || results[0].Err == nil ||
+		!errors.Is(results[1].Err, domain.ErrTaskChanged) || !reflect.DeepEqual(rt.destroyedIDs, []string{"lead"}) {
+		t.Fatalf("partial stop: %+v, %v, destroyed %v", results, err, rt.destroyedIDs)
+	}
+}
