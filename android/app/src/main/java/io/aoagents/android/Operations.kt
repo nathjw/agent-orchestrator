@@ -289,6 +289,13 @@ internal class Operation private constructor(
 ) {
     val jsonRead get() = daemonUpdate.isNullOrEmpty() && !stream && preview == null && attachment == null && original == null && !delete && upload == null && (post == null || readOnlyPost)
 
+    // Older queue controllers accept only the three review fields. Keep the
+    // same verified attachment and remove only the optional download flag.
+    fun legacyQueueRead(): Operation? {
+        if (attachment == null || url.queryParameter("original") != "true") return null
+        return Operation(url.newBuilder().removeAllQueryParameters("original").build(), attachment = attachment)
+    }
+
     companion object {
         private fun pin(args: Map<*, *>, saved: Boolean) = ArtifactPin(
             args.ownerProject(), args.identifier("sessionId"),

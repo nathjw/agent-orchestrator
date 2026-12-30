@@ -1234,3 +1234,19 @@ it("saves a large queue file with the exact empty MIME field and no preview", ()
 	}
 	expect(calls).toHaveLength(0);
 });
+
+it("explains when an older host cannot serve a large saved binary", () => {
+	const { sent, reply } = downloads();
+	const { client, calls } = paired(() => { throw new Error("Unexpected preview or write"); });
+	const file = { ...spec, name: "data.bin", mimeType: "application/octet-stream", bytes: 17 * 1048576 };
+	render(<Workspace handle={handle} port={checkpoint}>
+		<DownloadProvider client={client}><QueuePreview client={client} files={[file]} selected={file} /></DownloadProvider>
+	</Workspace>);
+	fireEvent.click(screen.getByRole("button", { name: "Download data.bin" }));
+	reply(sent[0].id, "UPDATE_HOST");
+	expect(screen.getByRole("status")).toHaveTextContent("Update AO on the host to download this file.");
+	expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Dismiss download status" }));
+	expect(screen.queryByRole("status")).toBeNull();
+	expect(calls).toHaveLength(0);
+});

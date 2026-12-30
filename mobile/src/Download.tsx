@@ -47,7 +47,7 @@ export function canDownload(source: DownloadSource) {
 }
 
 type Notice = {
-	source: Source; state: "saving" | "saved" | "error" | "interrupted" | "offline" | "stale" | "denied";
+	source: Source; state: "saving" | "saved" | "error" | "interrupted" | "offline" | "stale" | "denied" | "update";
 	progress?: number; name?: string;
 };
 // A modal makes the rest of the document inert. Keep status and Retry
@@ -128,6 +128,7 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 					case "CANCELLED": return finish();
 					case "DENIED": return finish({ source, state: "denied" });
 					case "STALE": onStale?.(); return finish({ source, state: "stale" });
+					case "UPDATE_HOST": return finish({ source, state: "update" });
 					case "OFFLINE": return finish({ source, state: "offline" });
 					case "ERROR": return finish({ source, state: "error" });
 					default: return finish({ source, state: "interrupted" });
@@ -172,6 +173,7 @@ function DownloadNotice({ notice, retry, close, dialog }: { dialog: HTMLDialogEl
 				</small>}
 				{state === "error" && <small>Choose another location.</small>}
 				{state === "interrupted" && <small>Transfer interrupted. Try again.</small>}
+				{state === "update" && <small>Update AO on the host to download this file.</small>}
 				{state === "offline" && <small>Check the host connection.</small>}
 				{state === "denied" && <small>Access denied. Check the pairing.</small>}
 				{state === "stale" && <small>{source.kind === "change" ?

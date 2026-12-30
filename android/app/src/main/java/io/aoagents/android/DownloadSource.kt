@@ -26,18 +26,30 @@ internal sealed interface DownloadSource {
 
 internal abstract class HostDownload(private val host: Host, private val work: Work) : DownloadSource {
     protected val url = destination(host.address, true)
+    private var legacyQueue = false
 
     protected fun request(op: Operation, file: RandomAccessFile? = null, progress: (Long) -> Unit = {}): Map<*, *> {
         work.check()
+        val read = if (legacyQueue) op.legacyQueueRead() ?: op else op
         val response = Daemon(url, work).use { daemon ->
-            daemon.execute(host, op, original = file) { progress(it.getValue("received") as Long) }
+            daemon.execute(host, read, original = file) { progress(it.getValue("received") as Long) }
         }
         val body = response["body"] as? Map<*, *>
         return when (response["status"]) {
             200 -> body ?: fail(Status.STALE)
+            400 -> when (body?.get("code")) {
+                "INVALID_ATTACHMENT_REVIEW" -> {
+                    // Negotiate once per save, including the post-picker read and ownership check.
+                    if (read.legacyQueueRead() == null) fail(Status.STALE)
+                    legacyQueue = true
+                    request(op, file, progress)
+                }
+                "WORK_QUEUE_ATTACHMENT_TOO_LARGE" -> fail(Status.INCOMPATIBLE)
+                else -> fail(Status.STALE)
+            }
             401 -> fail(if (body?.get("code") == "DEVICE_REVOKED") Status.REVOKED else Status.DENIED)
             403 -> fail(Status.DENIED)
-            400, 404, 409, 410 -> fail(Status.STALE)
+            404, 409, 410 -> fail(Status.STALE)
             else -> fail(Status.OFFLINE)
         }
     }

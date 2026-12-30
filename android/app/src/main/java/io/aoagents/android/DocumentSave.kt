@@ -148,6 +148,7 @@ internal class DocumentSave(private val context: Context, private val selected: 
                     Status.STALE, Status.IDENTITY -> "STALE"
                     Status.DENIED -> "DENIED"
                     Status.CANCELLED, Status.REVOKED -> "CANCELLED"
+                    Status.INCOMPATIBLE -> "UPDATE_HOST"
                     Status.OFFLINE -> "OFFLINE"
                     else -> if (job.destination) "ERROR" else "INTERRUPTED"
                 })
