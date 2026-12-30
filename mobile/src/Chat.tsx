@@ -65,6 +65,7 @@ function readOnlyStatus(row: Session, chat: Conversation, reason?: string) {
 	const thread = chat.threadState;
 	if (thread?.status === "closed" || thread?.archivedAt || thread?.closedAt) return <small>Read-only · Conversation closed</small>;
 	if (thread?.status === "system_error") return <small>Read-only · Conversation error</small>;
+	if (row.statusReadiness !== "ready") return <small>Read-only · {presentation(row).label}</small>;
 	if (chat.controller === "stopped" || row.status === "exited" || row.activity?.state === "exited") {
 		return <div className="chat-stopped">
 			<span><CircleStop aria-hidden />Agent stopped</span>

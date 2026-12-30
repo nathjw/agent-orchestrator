@@ -1,6 +1,6 @@
 import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
-import { coordinateTap, observeControl } from "./refresh.mjs";
+import { coordinateTap, dispatchTouch, observeControl } from "./refresh.mjs";
 import { checkJump, reach, settle } from "./screen-space.mjs";
 
 // Installed in an isolated browser frame, with no real native or network calls.
@@ -399,7 +399,20 @@ async function checkDelivery({ page, button, before, capture }) {
 	await button(/Survey creek/).tap();
 	const field = page.getByRole("textbox", { name: /^Message / });
 	await field.fill("Use the bridge.");
+	if (!before) await page.evaluate(() => window.holdNext("pick"));
 	await button("Attach files").tap();
+	if (!before) {
+		// Chromium can retarget the click to Queue when the picker returns under a finger.
+		await page.waitForFunction(() => window.held.has("pick"));
+		await observeControl(button("Cancel file preparation"));
+		await dispatchTouch(page, async () => {
+			await page.evaluate(() => window.held.get("pick")());
+			await page.locator(".reply .chat-arrow:enabled").waitFor();
+		});
+		assert.deepEqual(await page.evaluate(() => window.calls.filter(op =>
+			/^(stageSessionAttachments|sendSessionConversationMessage|interruptSessionConversationTurn)$/.test(op))), []);
+		assert.equal(await field.inputValue(), "Use the bridge.");
+	}
 	await page.locator(".reply .chat-arrow:enabled").waitFor();
 	await settle(page);
 	await observeControl(button("Queue message"));

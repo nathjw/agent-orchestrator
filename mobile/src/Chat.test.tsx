@@ -114,6 +114,8 @@ const running = { id: "live", state: "running" as const, requestedAt: "" };
 it.each([
 	[{}, "Agent stopped"],
 	[{ status: "exited" }, "Agent stopped"],
+	[{ statusReadiness: "checking" }, "Checking…"],
+	[{ statusReadiness: "unavailable" }, "Status unavailable"],
 	[{ needsResume: true }, "Resume from the task menu"],
 	[{ interactionState: "queue_hold" }, "Stopped by the queue"],
 	[{ taskAgentLocked: true }, "Agent locked"],
@@ -139,14 +141,19 @@ it("leaves the finished lead's read-only state in the header", async () => {
 	expect(screen.queryByRole("textbox")).toBeNull();
 });
 
-it("cancels only file preparation in the expanded reply and restores Queue", async () => {
-	const { state, calls, view, connect } = fixture();
-	state.chat.turns = [running];
-	state.chat.controller = "busy";
+function holdPicker() {
 	const picks: string[] = [];
 	const original = window.aoDocuments;
 	window.aoDocuments = { onmessage: null, postMessage: raw => picks.push(JSON.parse(raw).op) };
 	onTestFinished(() => { window.aoDocuments = original; });
+	return picks;
+}
+
+it("cancels only file preparation in the expanded reply and restores Queue", async () => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.turns = [running];
+	state.chat.controller = "busy";
+	const picks = holdPicker();
 	render(view(connect()));
 	await screen.findByText("Working…");
 	const grid = screen.getByTestId("lattice-loader");
@@ -586,6 +593,29 @@ async function upgraded(migrated = false, attached = false) {
 	f.state.chat.capabilities = ["steer"];
 	return f;
 }
+
+it("keeps guidance recovery out of an active file pick", async () => {
+	const { calls, view, connect } = await upgraded();
+	const picks = holdPicker();
+	render(view(connect()));
+	await screen.findByText("First reply");
+	fireEvent.click(button("Attach files"));
+	const check = button("Check guidance receipt");
+	fireEvent.click(check);
+	expect(check).toBeDisabled();
+	expect(button("Cancel file preparation")).toBeEnabled();
+	fireEvent.click(button("Cancel file preparation"));
+	await waitFor(() => expect(button("Check guidance receipt")).toBeEnabled());
+	expect(picks).toEqual(["pick", "cancel"]);
+	expect(calls).toHaveLength(0);
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Go north");
+	fireEvent.click(button("Check guidance receipt"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toMatchObject({ clientMessageId: "old", recoverOnly: true });
+	expect(button("Attach files")).toBeDisabled();
+	fireEvent.click(button("Cancel submission"));
+	await screen.findByText(/Previous attempt unconfirmed/);
+});
 
 const guardRefusals = [
 	{ status: 409, code: "TASK_AGENT_READ_ONLY" },
