@@ -76,26 +76,34 @@ function linkDestination(raw: string, opening: string | undefined) {
 	return raw.slice(0, end);
 }
 
-export function ArtifactLinks({ text = "", reports, handle, open, fallback }: {
-	text?: string; reports?: ReportLink[]; handle: string; open: (target: Artifact) => void; fallback?: ReactNode;
-}) {
+type LinkProps = { text?: string; reports?: ReportLink[]; handle: string; open: (target: Artifact) => void };
+
+export function ArtifactLinks(props: LinkProps) {
+	return artifactRows(props).list;
+}
+
+// Team interleaves labeled outputs with other references. Collect all destinations
+// before rendering, keeping each output's position even when a link repeats.
+export function artifactRows({ text = "", reports, handle, open }: LinkProps, outputs: (ReportLink | undefined)[] = []) {
 	const links = new Map<string, { href: string; target: Artifact; name: string; label: string }>();
 	const names = new Map<string, { projects: Set<string>; owners: Set<string>; paths: Set<string> }>();
-	function add(href: string, report = false) {
+	function add(href: string, source: "text" | "report" | "output" = "text") {
 		const target = artifactReference(handle, href);
-		if (!target || report && !isHtmlArtifact(target)) return;
+		if (!target || source !== "text" && !isHtmlArtifact(target)) return;
 		const { project, sessionId, path } = target;
 		const key = JSON.stringify([project, sessionId, path]);
-		if (links.has(key)) return;
+		if (source !== "output" && links.has(key)) return;
 		const full = sessionId + " · " + path;
-		const label = report ? "Preview HTML · " + full : full + (isHtmlArtifact(target) ? " · Preview HTML" : "");
+		const label = source !== "text" ? "Preview HTML · " + full : full + (isHtmlArtifact(target) ? " · Preview HTML" : "");
 		const name = path.slice(path.lastIndexOf("/") + 1);
-		links.set(key, { href, target, name, label });
+		const link = { href, target, name, label };
+		if (source !== "output") links.set(key, link);
 		const group = names.get(name) ?? { projects: new Set<string>(), owners: new Set<string>(), paths: new Set<string>() };
 		group.projects.add(project);
 		group.owners.add(sessionId);
 		group.paths.add(path);
 		names.set(name, group);
+		return link;
 	}
 	for (const match of text.matchAll(/ao:\/\/sessions\/[^\s<>"`]+/g)) {
 		add(linkDestination(match[0], text[match.index - 1]));
@@ -103,24 +111,29 @@ export function ArtifactLinks({ text = "", reports, handle, open, fallback }: {
 	}
 	// Only structured artifact outputs may resolve a relative path against
 	// the reporting session. Never infer a file from a name in the message.
-	for (const { reference, project, sessionId } of reports ?? []) {
-		if (typeof reference !== "string") continue;
-		if (reference.startsWith("ao://")) add(reference, true);
-		else if (sessionId && !reference.includes(":")) add(artifactLink(project || "__standalone__", sessionId, reference), true);
+	function addReport({ reference, project, sessionId }: ReportLink, source: "report" | "output") {
+		if (typeof reference !== "string") return;
+		if (reference.startsWith("ao://")) return add(reference, source);
+		if (!sessionId || reference.includes(":")) return;
+		return add(artifactLink(project || "__standalone__", sessionId, reference), source);
 	}
-	if (!links.size) return fallback;
-	return <div className="action-list" role="group" aria-label="Linked files">
-		{Array.from(links.values(), ({ href, target, name, label }) => {
-			const { projects, owners, paths } = names.get(name)!;
-			const project = projects.size > 1 ? target.project || "Standalone" : "";
-			const detail = [project, owners.size > 1 && target.sessionId, paths.size > 1 && target.path.slice(0, -name.length)]
-				.filter(Boolean).join(" · ");
-			return <ActionRow key={href} icon={<FileIcon path={target.path} />} data-destination={href}
-				aria-label={project ? label + " · " + project : label} onClick={() => open(target)}>
-				<bdi>{name}</bdi>{detail && <small>{detail}</small>}
-			</ActionRow>;
-		})}
-	</div>;
+	for (const report of reports ?? []) addReport(report, "report");
+	const grouped = Array.from(links.values());
+	const separate = outputs.map(output => output && addReport(output, "output"));
+	function row({ href, target, name, label }: typeof grouped[number]) {
+		const { projects, owners, paths } = names.get(name)!;
+		const project = projects.size > 1 ? target.project || "Standalone" : "";
+		const detail = [project, owners.size > 1 && target.sessionId, paths.size > 1 && target.path.slice(0, -name.length)]
+			.filter(Boolean).join(" · ");
+		return <ActionRow key={href} icon={<FileIcon path={target.path} />} data-destination={href}
+			aria-label={project ? label + " · " + project : label} onClick={() => open(target)}>
+			<bdi>{name}</bdi>{detail && <small>{detail}</small>}
+		</ActionRow>;
+	}
+	const list = grouped.length ? <div className="action-list" role="group" aria-label="Linked files">
+		{grouped.map(row)}
+	</div> : null;
+	return { list, outputs: separate.map(link => link && row(link)) };
 }
 
 export async function versions(api: PairedClient, target: Artifact, signal: AbortSignal) {

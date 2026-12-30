@@ -1,6 +1,6 @@
 import { ActionRow } from "./ActionRow";
 import { AgentActions } from "./AgentActions";
-import { ArtifactLinks, useEvidence } from "./Evidence";
+import { ArtifactLinks, artifactRows, useEvidence } from "./Evidence";
 import { BotIcon, ChevronIcon } from "../../packages/product-ui/src/icons";
 import type { Assignment, PairedClient, Report, Session } from "./client";
 import { readPage, restriction } from "./conversation";
@@ -60,15 +60,20 @@ function Member({ stale, handle, preview, lead, row, client, nav, work, reports 
 		</div>)}
 		{!!reports.length && <details>
 			<summary>Reports · {reports.length}</summary>
-			{reports.map(r => <div key={r.id}>
-				<small>Report{r.state && " · " + r.state} · {new Date(r.createdAt).toLocaleString()}</small>
-				{(r.note || r.message) && <><pre>{r.note || r.message}</pre><ArtifactLinks text={r.note || r.message || ""} handle={handle} open={preview} /></>}
-				{r.outputs?.map((output, index) => <div key={index}>
-					<strong>{output.label || output.kind.replaceAll("_", " ")}</strong>
-					{output.kind === "artifact" ? <ArtifactLinks handle={handle} open={preview} reports={[{ ...owner, reference: output.reference }]}
-						fallback={<pre>{output.reference}</pre>} /> : <pre>{output.reference}</pre>}
-				</div>)}
-			</div>)}
+			{reports.map(r => {
+				const text = r.note || r.message;
+				const files = artifactRows({ text, handle, open: preview }, r.outputs?.map(output =>
+					output.kind === "artifact" ? { ...owner, reference: output.reference } : undefined));
+				return <div key={r.id}>
+					<small>Report{r.state && " · " + r.state} · {new Date(r.createdAt).toLocaleString()}</small>
+					{text && <pre>{text}</pre>}
+					{files.list}
+					{r.outputs?.map((output, index) => <div key={index}>
+						<strong>{output.label || output.kind.replaceAll("_", " ")}</strong>
+						{files.outputs[index] ?? <pre>{output.reference}</pre>}
+					</div>)}
+				</div>;
+			})}
 		</details>}
 	</section>;
 }

@@ -23,6 +23,8 @@ export function teamHost() {
 		if (window.finished) Object.assign(lead, { taskLifecycle: "completed", status: "idle" });
 		const agent = { ...lead, id: "field", displayName: "Survey assistant", taskParentId: lead.id, status: permitted ? "idle" : "needs_input" };
 		const worker = { ...agent, id: "reader", displayName: "Survey assistant II", status: "idle", interactionState: "workflow" };
+		agent.artifactFiles = ["north/Map.html", "south/Map.html"].map(path =>
+			({ path, id: path, size: 1842, registered: true, sha256: "3".repeat(64) }));
 		const turn = { id: "survey-1", state: window.finished ? "completed" : "running", requestedAt: "2026-10-14T10:00:00Z" };
 		const question = { kind: "activity", activityKind: "user_input", sequence: 2, turnId: turn.id, revision: 1,
 			id: "input", requestId: "q1", status: answered ? "resolved" : "pending", summary: "Which crossing should I mark?",
@@ -44,7 +46,9 @@ export function teamHost() {
 			case "listReports": return { reports: [{ id: "r", state: "done", projectId: lead.projectId,
 				sessionId: agent.id, note: "Checked the northern approach.", createdAt: turn.requestedAt },
 				{ id: "refs", projectId: lead.projectId, sessionId: agent.id, createdAt: turn.requestedAt, outputs: [
+					{ kind: "artifact", reference: "north/Map.html" },
 					{ kind: "artifact", label: "Survey log", reference: "survey.md" },
+					{ kind: "artifact", reference: "south/Map.html" },
 					{ kind: "pr_created", label: "Crossings", reference: "https://example.invalid/pull/8" },
 				] }] };
 			case "listSessionConversationConfigOptions": return { options: [], approvalPolicy: {
@@ -259,6 +263,19 @@ export async function checkTeam(context) {
 	await page.getByText("Checked the northern approach.").waitFor();
 	for (const text of ["Survey log", "survey.md", "Crossings", "https://example.invalid/pull/8"])
 		await page.getByText(text, { exact: true }).waitFor();
+	const outputs = page.locator(".team-member details[open] > div").last();
+	const maps = outputs.getByRole("button", { name: /Map.html/ });
+	assert.deepEqual(await maps.locator("small:visible").allInnerTexts(), ["north/", "south/"]);
+	assert.deepEqual(await outputs.locator("strong, pre, button bdi").allInnerTexts(),
+		["artifact", "Map.html", "Survey log", "survey.md", "artifact", "Map.html", "Crossings", "https://example.invalid/pull/8"]);
+	for (const [i, path] of ["north/Map.html", "south/Map.html"].entries()) {
+		await maps.nth(i).tap();
+		await page.waitForFunction(() => !!window.report);
+		const args = await page.evaluate(() => window.report.args);
+		assert.deepEqual([args.sessionId, args.path, args.artifactId, args.version], ["field", path, path, 3]);
+		await page.evaluate(() => { window.finishReport(""); delete window.report; });
+		await page.getByRole("dialog").waitFor({ state: "detached" });
+	}
 	await page.getByText("Survey log", { exact: true }).evaluate(el => el.closest(".team-member").scrollIntoView({ block: "start" }));
 	await capture("team-compact");
 	await unfold();
