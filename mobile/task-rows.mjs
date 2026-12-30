@@ -32,9 +32,17 @@ export async function checkLayout(rows, wide, gutter) {
 		const title = row.querySelector("strong"), status = row.querySelector("small");
 		const children = [...row.children];
 		const button = box(row), first = box(title), last = box(status);
+		// On the cover an unread chat also fits its state on the title line.
+		// Allow the state up to 35% of the text grid across system fonts.
+		const inlineChat = row.matches(".chat-row") && last.left >= first.right;
+		const copy = row.querySelector(".task-copy");
+		const titleFits = inlineChat
+			? first.width >= box(copy).width * .65 - parseFloat(getComputedStyle(copy).columnGap) - 1 &&
+				title.scrollHeight <= title.clientHeight && title.scrollWidth <= title.clientWidth
+			: first.width > button.width / 2;
 		return {
 			y: button.top, gutter: button.left - box(row.closest(".master")).left,
-			height: button.height, width: button.width, title: first.width,
+			height: button.height, width: button.width, title: first.width, titleFits,
 			icons: children.filter(el => el.matches('svg[aria-hidden="true"]')).map(el => box(el).width),
 			aligned: last.left >= first.right && last.right >= button.right - button.width / 3,
 			stacked: last.top >= first.bottom && first.left === last.left,
@@ -45,7 +53,7 @@ export async function checkLayout(rows, wide, gutter) {
 	}));
 	assert.ok(report.length);
 	for (const r of report) {
-		assert.ok(r.fits && r.height >= 48 && r.title > r.width / 2 && (wide ? r.aligned : r.stacked), JSON.stringify(r));
+		assert.ok(r.fits && r.height >= 48 && r.titleFits && (wide ? r.aligned : r.stacked), JSON.stringify(r));
 		assert.equal(r.gutter, gutter);
 		assert.equal(r.icons.length, 2);
 	}
