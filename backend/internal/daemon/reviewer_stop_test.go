@@ -108,13 +108,20 @@ func TestHostStopSettlesReviewersIndependentlyOfWorkerState(t *testing.T) {
 		results, err := m.StopAgents(ctx, sessionmanager.StopAgentsSelection{Scope: "host"})
 		require.NoError(t, err)
 		require.Len(t, results, 3)
+		var sawArchived bool
 		for _, result := range results {
-			if result.SessionID == archived.ID && wantFailure {
-				require.ErrorContains(t, result.Err, "shutdown unconfirmed")
-			} else {
-				require.NoError(t, result.Err)
+			require.NoError(t, result.Err)
+			if result.SessionID == archived.ID {
+				sawArchived = true
+				require.True(t, result.AlreadyStopped)
+				if wantFailure {
+					require.ErrorContains(t, result.ReviewerErr, "shutdown unconfirmed")
+					continue
+				}
 			}
+			require.NoError(t, result.ReviewerErr)
 		}
+		require.True(t, sawArchived)
 		require.Equal(t, already, snapshot("released"))
 	}
 	stop(true)
