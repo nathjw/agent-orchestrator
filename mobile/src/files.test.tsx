@@ -471,10 +471,10 @@ it("drops stale replies on removal, host change, item change and revocation", as
 
 it("keeps oversized saved files out of the transport", () => {
 	const { client, calls } = paired(() => ({}));
-	const big = { ...spec, bytes: 16777217 };
+	const big = { ...spec, bytes: 52428801 };
 	render(<Workspace handle={handle} port={checkpoint}><QueuePreview client={client} files={[big]} selected={big} /></Workspace>);
 	fireEvent.click(screen.getByText("Read"));
-	expect(screen.getByRole("alert")).toHaveTextContent("16 MiB");
+	expect(screen.getByRole("alert")).toHaveTextContent("50 MiB");
 	expect(calls).toHaveLength(0);
 });
 
@@ -949,4 +949,45 @@ it("refuses a changed pin, cancels quietly and drops late saves after a pairing 
 	reply(sent[3].id, "SAVED", "wrong.bin");
 	expect(sent.map(s => s.op)).toEqual(["save", "save", "cancel", "save", "cancel"]);
 	expect(screen.queryByRole("status")).toBeNull();
+});
+
+it.each(["complete", "expired", "removed"])("binds saved continuation to the selected revision when %s", async state => {
+	const messages: { op: string; id: string; args: object }[] = [];
+	const port: NativePort = { onmessage: null, postMessage: raw => messages.push(JSON.parse(raw)) };
+	const client = new PairedClient(port, { handle, generation: "one" }, vi.fn());
+	const prefix = "a".repeat(98304);
+	const tail = "\r\n\r\n# Last crossing";
+	const selected = { ...spec, bytes: prefix.length + tail.length };
+	const view = (files: typeof spec[]) => <Workspace handle={handle} port={checkpoint}>
+		<QueuePreview client={client} files={files} selected={selected} />
+	</Workspace>;
+	const app = render(view([selected]));
+	fireEvent.click(screen.getByText("Read"));
+	const base = { kind: "text", size: selected.bytes, textSource: "saved-token" };
+	const respond = async (n: number, body: object, stale = false) => act(async () => {
+		port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...messages[n],
+			...stale ? { status: 0, failure: "STALE" } : { status: 200, body: { ...base, ...body } } }) }));
+	});
+	await respond(0, { text: prefix, offset: 0, next: prefix.length, truncated: true });
+	expect(screen.queryByRole("alert")).toBeNull();
+	for (let i = 0; i < 8 && messages.length === 1; i++) {
+		expect(screen.queryByText("End of file")).toBeNull();
+		await act(async () => fireEvent.click(screen.getByText("Load more")));
+	}
+	expect(messages[1]).toMatchObject({ op: "previewText", args: { textSource: "saved-token", offset: prefix.length } });
+	if (state === "removed") {
+		app.rerender(view([]));
+		expect(messages.slice(2).map(m => m.id).sort()).toEqual(messages.slice(0, 2).map(m => m.id).sort());
+	}
+	await respond(1, { offset: prefix.length, text: tail, next: selected.bytes, truncated: false }, state === "expired");
+	if (state === "complete") {
+		for (let i = 0; i < 2 && screen.queryByText("Load more"); i++)
+			await act(async () => fireEvent.click(screen.getByText("Load more")));
+		expect(screen.getAllByText("Last crossing")).toHaveLength(1);
+		expect(screen.getByText("End of file")).toBeVisible();
+	} else {
+		expect(screen.queryByText("End of file")).toBeNull();
+		expect(screen.queryByText("Last crossing")).toBeNull();
+		expect(screen.getByRole("alert")).toHaveTextContent(/expired|changed/);
+	}
 });

@@ -212,3 +212,52 @@ it("blocks Planning acceptance when the conclusion follows a projected response 
 	expect(check.error).toMatch(/incomplete.*Desktop/);
 	expect(check.owner).toEqual(lead);
 });
+
+it("verifies every pinned text window before acceptance and rejects mismatched or missing endings", async () => {
+	const prefix = "x".repeat(98304);
+	const size = prefix.length + 4;
+	const source = { kind: "text", textSource: "snapshot", size };
+	const start = { ...source, offset: 0, text: prefix, next: prefix.length, truncated: true };
+	const end = { ...source, offset: prefix.length, text: "🌉", next: size, truncated: false };
+	const checks = [{ file: { handle: "phone", sessionId: "reader", project: "lab", path: "file.md",
+		version: 2, fingerprint: "a".repeat(64), size } }];
+	const controller = new AbortController();
+	const other = { read: vi.fn(), scope: { handle: "other" } } as unknown as PairedClient;
+	expect(await verifyFiles(other, checks, controller.signal)).toMatch(/original host/);
+	expect(other.read).not.toHaveBeenCalled();
+	for (const patch of [{}, { textSource: "other" }, { offset: 0 }, { next: size - 1 }, { text: "" }, { truncated: true }]) {
+		const read = vi.fn().mockResolvedValueOnce({ body: start }).mockResolvedValueOnce({ body: { ...end, ...patch } });
+		const api = { read, scope: { handle: "phone" } } as unknown as PairedClient;
+		expect(!!await verifyFiles(api, checks, controller.signal)).toBe(!!Object.keys(patch).length);
+		expect(read.mock.calls[1][1]).toEqual({ textSource: "snapshot", offset: 98304 });
+		expect(read.mock.calls[0][2].aborted).toBe(true);
+	}
+	const read = vi.fn().mockResolvedValueOnce({ body: start }).mockImplementationOnce(() => {
+		controller.abort();
+		return { body: end };
+	});
+	await expect(verifyFiles({ read, scope: { handle: "phone" } } as unknown as PairedClient, checks, controller.signal)).rejects.toThrow();
+});
+
+it("pins the entire returned response including its token and refuses source truncation", async () => {
+	const ref: Reference = { kind: "response", reference: "m", sessionId: "lead", projectId: "lab",
+		conversationId: "original", turnId: "turn" };
+	const bodyRef = { token: "a".repeat(64), bytes: 8, format: "markdown", truncated: false, partial: false };
+	const chat = { sessionId: "lead", conversationId: "original", mode: "chat", mobilePage: true, activities: [],
+		turns: [{ id: "turn", state: "completed" }],
+		messages: [{ kind: "message", id: "m", turnId: "turn", role: "assistant", revision: 2, sequence: 1, text: "Read", bodyRef }] };
+	const read = vi.fn(async (op: string, { offset }: { offset: number }) => ({ body: op === "getSession" ? { session: lead } :
+		op === "getSessionConversation" ? chat : { token: bodyRef.token, offset, next: offset + 4, text: offset ? " end" : "Read" } }));
+	const api = { read, scope: { handle: "home" } } as unknown as PairedClient;
+	const signal = new AbortController().signal;
+	const inspect = () => inspectResults(api, lead, [{ ...result, references: [ref] }], undefined, signal);
+	const checks = await inspect();
+	expect(checks[0].response).toBeUndefined();
+	expect(await verifyFiles(api, checks, signal)).toBeUndefined();
+	expect(read.mock.calls.slice(-2).map(call => call[1].offset)).toEqual([0, 4]);
+	const key = reviewKey(lead, task, undefined, checks);
+	bodyRef.token = "b".repeat(64);
+	expect(reviewKey(lead, task, undefined, await inspect())).not.toBe(key);
+	bodyRef.truncated = true;
+	expect(await verifyFiles(api, await inspect(), signal)).toMatch(/truncated/);
+});

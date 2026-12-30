@@ -3,8 +3,8 @@ import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronRight, FileQuestion, Folder } from "lucide-react";
 import { MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { FileIcon } from "./ActionRow";
-import type { Archive, ArchiveEntry, MemberPreview } from "./client";
-import { MarkdownReader } from "./MarkdownReader";
+import type { Archive, ArchiveEntry } from "./client";
+import { MarkdownReader, type ReadingText } from "./MarkdownReader";
 import { Sheet } from "./Surface";
 import { ReadingPane, useView, type Scope } from "./Workspace";
 
@@ -116,7 +116,7 @@ function ArchiveList({ nav }: { nav: Navigation }) {
 export function ArchiveReader({ nav, pane, inline, markdownRef, subtitle, close, tools, showDialogs = true, toggle, details, warnings, expand, children, viewer, text, returnAnchor }: {
 	nav: Navigation; subtitle?: string; pane?: HTMLElement | null; inline?: boolean; markdownRef?: RefObject<HTMLDivElement | null>; close: () => void;
 	tools: boolean; showDialogs?: boolean; toggle: (value: boolean) => void; details: ReactNode; warnings?: ReactNode; expand?: ReactNode;
-	children: ReactNode; viewer?: ReactNode; text?: Extract<MemberPreview, { kind: "text" }>; returnAnchor?: string;
+	children: ReactNode; viewer?: ReactNode; text?: ReadingText; returnAnchor?: string;
 }) {
 	const { back, title, member, path, archiveName, scope } = nav;
 	const frame = useRef<HTMLDivElement>(null);

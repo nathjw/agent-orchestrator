@@ -3,6 +3,7 @@ package attachmentstore
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -43,4 +44,25 @@ func TestPreviewStream(t *testing.T) {
 	var sent bytes.Buffer
 	require.ErrorIs(t, p.Write(ctx, &sent), fs.ErrInvalid)
 	require.Equal(t, data[:blockSize], sent.Bytes())
+}
+
+func TestPreviewTextAcrossBlocks(t *testing.T) {
+	ctx := t.Context()
+	store := New(t.TempDir())
+	for i, test := range []struct {
+		tail  string
+		valid bool
+	}{
+		{"🌉", true}, {"a🌉", true}, {"ab🌉", true}, {"abc🌉", true},
+		{"abc\x00", false}, {"abcd\xff", false}, {"ab\xf0\x9f\x8c", false},
+	} {
+		data := append(bytes.Repeat([]byte("a"), blockSize-3), test.tail...)
+		name := fmt.Sprintf("attachment-%d.md", i)
+		saved := Uploaded(WorkspaceDir+"/"+name, "Survey.md", "text/markdown", ".md", data).Saved
+		require.NoError(t, store.PutCanonical(ctx, "lead", name, data))
+		p, err := store.OpenPreview(ctx, "lead", name, saved)
+		require.NoError(t, err)
+		p.Close()
+		require.Equal(t, test.valid, p.UTF8Text, "tail %q", test.tail)
+	}
 }

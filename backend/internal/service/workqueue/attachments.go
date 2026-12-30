@@ -139,7 +139,7 @@ type AttachmentSnapshot struct {
 	Fingerprint string
 }
 
-const maxAttachmentPreviewBytes = 16 << 20
+const maxBufferedAttachmentBytes = 16 << 20
 
 var savedAttachmentID = regexp.MustCompile(`^attachment-[0-9a-f]{64}\.[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$`)
 
@@ -199,7 +199,7 @@ func (s *Service) ReadAttachment(ctx context.Context, project domain.ProjectID, 
 		return cause
 	}
 	stale := apierr.Conflict("WORK_QUEUE_ATTACHMENT_CHANGED", "Saved attachment no longer matches the reviewed file", nil)
-	if file.Bytes > maxAttachmentPreviewBytes {
+	if file.Bytes > maxBufferedAttachmentBytes {
 		stream, err := s.d.Attachments.ForWorkQueue().OpenPreview(ctx, domain.SessionID(id), file.Path, file)
 		if errors.Is(err, fs.ErrInvalid) {
 			return empty, stale
@@ -215,12 +215,15 @@ func (s *Service) ReadAttachment(ctx context.Context, project domain.ProjectID, 
 			}
 			return empty, stale
 		}
+		if stream.UTF8Text {
+			return AttachmentSnapshot{Stream: stream, Fingerprint: stream.Fingerprint}, nil
+		}
 		switch stream.Type {
 		case "image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "application/zip":
 			return AttachmentSnapshot{Stream: stream, Fingerprint: stream.Fingerprint}, nil
 		default:
 			stream.Close()
-			return empty, apierr.Invalid("WORK_QUEUE_ATTACHMENT_TOO_LARGE", "Only supported media and ZIP files can exceed 16 MiB", nil)
+			return empty, apierr.Invalid("WORK_QUEUE_ATTACHMENT_TOO_LARGE", "Only supported UTF-8 text, media and ZIP files can exceed 16 MiB", nil)
 		}
 	}
 	f, info, err := s.d.Attachments.ForWorkQueue().Open(ctx, domain.SessionID(id), file.Path)

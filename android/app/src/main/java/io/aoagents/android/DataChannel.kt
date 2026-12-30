@@ -142,9 +142,13 @@ internal class DataChannel(
                         deliver(mapOf("status" to 200, "body" to body), true)
                         return@Runnable
                     }
-                    if (name == "imageRegion" || name == "pdfPage") {
+                    if (name == "imageRegion" || name == "pdfPage" || name == "previewText") {
                         val reader = requireNotNull(previews)
-                        val body = if (name == "pdfPage") reader.page(args, work) else reader.region(args, work)
+                        val body = when (name) {
+                            "previewText" -> reader.text(args, work)
+                            "pdfPage" -> reader.page(args, work)
+                            else -> reader.region(args, work)
+                        }
                         deliver(mapOf("status" to 200, "body" to body), true)
                         return@Runnable
                     }

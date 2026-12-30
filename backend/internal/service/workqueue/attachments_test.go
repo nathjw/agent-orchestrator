@@ -1,6 +1,7 @@
 package workqueue
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -168,6 +169,69 @@ func TestQueueAttachmentSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, out.Content, 16<<20)
 	refused(t, create(t, "over", make([]byte, (16<<20)+1)), "WORK_QUEUE_ATTACHMENT_TOO_LARGE")
+
+	t.Run("large saved Markdown", func(t *testing.T) {
+		// Split a scalar at both a verification block and the old size limit.
+		text := append(bytes.Repeat([]byte("a"), (16<<20)-1), "🌉 End"...)
+		files := []AttachmentInput{{Name: "survey.md", Content: text, MimeType: "text/markdown", Ext: ".md"}}
+		row, err := s.Create(ctx, "p", ItemInput{ClientRequestID: "markdown", Title: "Notes", LaneID: lane, Prompt: "Review", Attachments: &files})
+		require.NoError(t, err)
+		got, err := read(ctx, row)
+		require.NoError(t, err)
+		require.NotNil(t, got.Stream)
+		require.Empty(t, got.Content)
+		require.Equal(t, fmt.Sprintf("%x", sha256.Sum256(text)), got.Fingerprint)
+		var sent bytes.Buffer
+		err = got.Stream.Write(ctx, &sent)
+		got.Stream.Close()
+		require.NoError(t, err)
+		require.True(t, bytes.Equal(text, sent.Bytes()))
+
+		s.d.Store = attachmentMutationStore{Store: st, afterRead: func(ctx context.Context, item domain.WorkQueueItem) {
+			s.d.Store = st
+			_, err := s.Edit(ctx, "p", item.ID, ItemInput{Revision: item.Revision, LaneID: lane, Prompt: "Revised"})
+			require.NoError(t, err)
+		}}
+		refused(t, row, "WORK_QUEUE_CHANGED")
+		row, err = s.Item(ctx, "p", row.ID)
+		require.NoError(t, err)
+		owner := domain.SessionID(row.ID)
+		require.NoError(t, queue.RemoveSession(ctx, owner))
+		text[len(text)-1] = '!'
+		require.NoError(t, queue.PutCanonical(ctx, owner, row.Attachments[0].Path, text))
+		refused(t, row, "WORK_QUEUE_ATTACHMENT_CHANGED")
+	})
+
+	for _, test := range []struct {
+		name, ext, mime, prefix, tail string
+		valid                         bool
+	}{
+		{"commented-markdown", ".md", "text/markdown", "<!-- generated -->\n# Survey\n", "End", true},
+		{"csv-header", ".csv", "text/csv", "BMI,Age\n", "23,32", true},
+		{"html-after-comment", ".md", "text/markdown", "<!-- generated -->\n<!doctype html><html>", "</html>", false},
+		{"csv-nul", ".csv", "text/csv", "BMI,Age\n", "\x00", false},
+		{"invalid-utf8", ".md", "text/markdown", "<!-- generated -->\n# Survey\n", "\xff", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			data := bytes.Repeat([]byte("a"), 17<<20)
+			copy(data, test.prefix)
+			copy(data[len(data)-len(test.tail):], test.tail)
+			files := []AttachmentInput{{Name: "survey" + test.ext, Content: data, MimeType: test.mime, Ext: test.ext}}
+			row, err := s.Create(ctx, "p", ItemInput{ClientRequestID: test.name, Title: "Survey", LaneID: lane, Prompt: "Review", Attachments: &files})
+			require.NoError(t, err)
+			if !test.valid {
+				refused(t, row, "WORK_QUEUE_ATTACHMENT_TOO_LARGE")
+				return
+			}
+			got, err := read(ctx, row)
+			require.NoError(t, err)
+			require.NotNil(t, got.Stream)
+			defer got.Stream.Close()
+			hash := sha256.New()
+			require.NoError(t, got.Stream.Write(ctx, hash))
+			require.Equal(t, sha256.Sum256(data), [sha256.Size]byte(hash.Sum(nil)))
+		})
+	}
 
 	t.Run("read failure after partial data", func(t *testing.T) {
 		cause := errors.New("disk read failed")

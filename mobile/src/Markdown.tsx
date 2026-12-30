@@ -59,12 +59,12 @@ export function createMarkdownRenderer(open?: (href: string) => void, explicit =
 
 // Files use the same limits and allowlist, with semantic headings, scroll
 // targets and no destination handler. Keep chat and excerpts unchanged.
-export const FileMarkdown = memo(function FileMarkdown({ text }: { text: string }) {
+export const FileMarkdown = memo(function FileMarkdown({ text, anchor, columns }: { text: string; anchor?: string; columns?: number }) {
 	if (!text) return <p>Empty file</p>;
-	return boundedRenderer(undefined, false, true)(text);
+	return boundedRenderer(undefined, false, true, anchor, columns)(text);
 });
 
-function boundedRenderer(open: ((href: string) => void) | undefined, explicit: boolean, file: boolean) {
+function boundedRenderer(open: ((href: string) => void) | undefined, explicit: boolean, file: boolean, anchor = "line", columns?: number) {
 	const { charge, remaining } = nodeBudget();
 	function render(tokens: Token[], listAnchor?: string, root = false): ReactNode[] {
 		charge(tokens.length);
@@ -85,7 +85,7 @@ function boundedRenderer(open: ((href: string) => void) | undefined, explicit: b
 				case "del": return <del key={i}>{children()}</del>;
 				case "list": {
 					const List = token.ordered ? "ol" : "ul";
-					return <List key={i} start={token.start || undefined}>{render(token.items, root ? "line-" + i : undefined)}</List>;
+					return <List key={i} start={token.start || undefined}>{render(token.items, root ? anchor + "-" + i : undefined)}</List>;
 				}
 				case "list_item": return <li key={i} data-anchor={listAnchor && listAnchor + "-" + i}>
 					{token.task && (token.checked ? "☑ " : "☐ ")}{children()}
@@ -94,7 +94,7 @@ function boundedRenderer(open: ((href: string) => void) | undefined, explicit: b
 					// Each row and cell creates an element even without inline tokens.
 					charge((1 + token.rows.length) * (1 + token.header.length));
 					return <div key={i} className="table-scroll" tabIndex={open || file ? 0 : undefined}><table>
-						<thead><tr>{token.header.map((c, j) => <th key={j}>{render(c.tokens)}</th>)}</tr></thead>
+						{!(columns && root && !i) && <thead><tr>{token.header.map((c, j) => <th key={j}>{render(c.tokens)}</th>)}</tr></thead>}
 						<tbody>{token.rows.map((row, j) => <tr key={j}>{row.map((c, k) =>
 							<td key={k}>{render(c.tokens)}</td>)}</tr>)}</tbody>
 					</table></div>;
@@ -120,24 +120,28 @@ function boundedRenderer(open: ((href: string) => void) | undefined, explicit: b
 	}
 	return (text: string) => {
 		// Keep pathological markup selectable without building a huge element tree.
-		if (withinLimits(text, remaining()) && (!file || text.split("**", 1001).length <= 1000)) {
+		// Marked needs a delimiter to parse continued rows. The synthetic
+		// header is never rendered, including on literal fallback.
+		const input = columns ? "| ".repeat(columns) + "|\n" + "|-".repeat(columns) + "|\n" + text : text;
+		if (withinLimits(input, remaining()) && (!file || text.split("**", 1001).length <= 1000)) {
 			try {
-				const tokens = open || file ? marked.lexer(text) : excerptMarkdown.lexer(text);
-				if (!file) return render(tokens);
+				const tokens = open || file ? marked.lexer(input) : excerptMarkdown.lexer(input);
+				if (columns && tokens[0]?.type !== "table") throw new RangeError();
+				if (!file) return render(tokens, undefined, !!columns);
 				// Keep the ordered anchor set flat. Long lists reflow item by item.
 				charge(tokens.length);
 				return render(tokens, undefined, true).map((node, i) => node != null &&
-					<div data-anchor={tokens[i].type === "list" ? undefined : "line-" + i} key={i}>{node}</div>);
+					<div data-anchor={tokens[i].type === "list" ? undefined : anchor + "-" + i} key={i}>{node}</div>);
 			} catch { /* literal fallback */ }
 		}
-		return <p className="literal">{text}</p>;
+		return <p className="literal" data-anchor={file ? anchor : undefined}>{text}</p>;
 	};
 }
 
-export const Markdown = memo(function Markdown({ text, open, explicitLinks = false }: {
-	text: string; open: (href: string) => void; explicitLinks?: boolean;
+export const Markdown = memo(function Markdown({ text, open, explicitLinks = false, columns }: {
+	text: string; open: (href: string) => void; explicitLinks?: boolean; columns?: number;
 }) {
-	return createMarkdownRenderer(open, explicitLinks)(text);
+	return boundedRenderer(open, explicitLinks, false, undefined, columns)(text);
 });
 
 // Pending prompts and queued messages are plain text. Use the lexer only

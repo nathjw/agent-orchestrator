@@ -2225,7 +2225,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Download a verified saved file at the reviewed revision (16 MiB, or 50 MiB for supported media and ZIP) */
+        /** Download a verified saved file at the reviewed revision (16 MiB, or 50 MiB for supported UTF-8 text, media and ZIP) */
         get: operations["downloadWorkQueueAttachment"];
         put?: never;
         post?: never;

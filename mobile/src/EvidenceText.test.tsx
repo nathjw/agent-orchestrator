@@ -1,12 +1,12 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import type { Session } from "./client";
+import type { PairedClient, Session } from "./client";
 import { EvidenceText } from "./EvidenceText";
 import { ReviewerRow } from "./ReviewerRows";
 import type { Reviewer } from "./reviewers";
 import type { Navigation } from "./Shell";
-import { Workspace } from "./Workspace";
+import { ReadingPane, Workspace } from "./Workspace";
 
 const port = { onmessage: null, postMessage: vi.fn() };
 const lead = { projectId: "lab", id: "task", createdAt: "2026-12-01" } as Session;
@@ -60,12 +60,71 @@ it.each([
 	expect(container.querySelector("a, img, script")).toBeNull();
 });
 
-it("uses the bounded literal fallback without parsing or dropping oversized text", () => {
-	const text = "x".repeat(102401);
-	const { container } = render(view(text));
+it("reads oversized evidence in a bounded window and resets on a changed pin", async () => {
+	const text = "x".repeat(102401) + "\n\n## Distinctive conclusion";
+	const { container, rerender } = render(view(text));
 	expect(container.textContent).toBe("Read full response");
 	fireEvent.click(read());
-	expect(container.querySelector(".literal")?.textContent).toBe(text);
+	for (let i = 0; i < 10 && screen.queryByText("Load more"); i++) {
+		expect(screen.queryByText("End of response")).toBeNull();
+		expect(container.textContent!.length).toBeLessThan(66000);
+		await act(async () => fireEvent.click(screen.getByText("Load more")));
+	}
+	expect(screen.getByText("Distinctive conclusion").tagName).toBe("H3");
+	expect(screen.getByText("End of response")).toBeVisible();
+	await act(async () => fireEvent.click(screen.getByText("Load previous section")));
+	expect(screen.queryByText("End of response")).toBeNull();
+	rerender(view("Another record", "other"));
+	expect(screen.queryByText("Load previous section")).toBeNull();
+});
+
+it("restores only the expanded review whose pin owns the enclosing pane's section anchor", async () => {
+	const text = "x".repeat(130000);
+	let checkpoint = "";
+	const device = { onmessage: null, postMessage: (raw: string) => { checkpoint = JSON.parse(raw).workspace; } };
+	const reviews = () => <Workspace port={device} handle="home" initial={checkpoint}>
+		<ReadingPane scope={{ project: "lab", form: "Reviews" }} label="Task details">
+			{["first", "second"].map(pin => <EvidenceText key={pin} lead={lead} pin={pin} text={text} kind="review" description={pin} />)}
+		</ReadingPane>
+	</Workspace>;
+	const app = render(reviews());
+	for (const toggle of screen.getAllByText("Read full review")) fireEvent.click(toggle);
+	for (let i = 0; i < 7; i++) {
+		await act(async () => fireEvent.click(screen.getAllByText("Load more")[1]));
+	}
+	const pane = screen.getByRole("region", { name: "Task details" });
+	Object.defineProperty(pane, "clientHeight", { value: 600 });
+	const row = pane.querySelector<HTMLElement>('[data-anchor="second-4-256"]')!;
+	vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ top: -10, bottom: 50 } as DOMRect);
+	fireEvent.scroll(pane, { target: { scrollTop: 150 } });
+	expect(checkpoint).toContain("second-4-256");
+	app.unmount();
+	const { container } = render(reviews());
+	await screen.findByText("Load previous section");
+	expect(container.querySelector('[data-anchor="second-4-256"]')).toBeInTheDocument();
+	expect(container.querySelector('[data-anchor="second-0-0"]')).toBeNull();
+	expect(container.querySelector('[data-anchor="first-0-0"]')).toBeInTheDocument();
+});
+
+it("retries the same pinned response and cancels on collapse without marking truncated evidence complete", async () => {
+	const ref = { token: "a".repeat(64), format: "markdown" as const, bytes: 7, partial: false, truncated: true };
+	const sections = { owner: lead.id, handle: "home", sequence: 3, ref };
+	const request = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValueOnce({ body: {
+		text: "# Final", token: ref.token, offset: 0, next: 7,
+	} }).mockImplementation(() => new Promise(() => {}));
+	const client = { scope: { handle: "home" }, read: request } as unknown as PairedClient;
+	render(<Workspace port={port} handle="home"><EvidenceText {...{ lead, client, sections }} text="" pin="first"
+		description="Pinned" kind="response" /></Workspace>);
+	fireEvent.click(read());
+	fireEvent.click(await screen.findByText("Retry section"));
+	expect(await screen.findByText("Final")).toBeVisible();
+	expect(screen.getByText(/Truncated by host/)).toBeVisible();
+	expect(screen.queryByText("End of response")).toBeNull();
+	expect(request.mock.calls[0][1]).toEqual(request.mock.calls[1][1]);
+	fireEvent.click(screen.getByText("Collapse response"));
+	fireEvent.click(read());
+	fireEvent.click(screen.getByText("Collapse response"));
+	expect(request.mock.calls[2][2].aborted).toBe(true);
 });
 
 it.each(["Terminal only · Use Desktop", "Cancelled", "No recorded conversation"])(

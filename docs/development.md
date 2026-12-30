@@ -941,6 +941,14 @@ transfer, retries with a rename and compares Android Downloads byte for byte.
 See `mobile/src/Download.tsx` and the pinned Retry example in `files.test.tsx`
 when adding an entry point.
 
+The `--files` journey continues a long Markdown file after an interruption.
+Run `AO_TEXT_READER=1 bash android/emulator-smoke.sh media android/gradlew -p android assembleFixture assembleFixtureAndroidTest`
+for the paired reader at cover and unfolded sizes. Use the capture directory
+and optional baseline APK described below for matching dark and enlarged
+light views. Each open should fetch the original just once. Subsequent
+`previewText` reads address that snapshot by ID and byte offset. Planning
+rechecks all sections of pinned text and returned responses before submission.
+
 The `--files` journey also checks ZIP navigation, pagination, focus, member
 readers and archive version changes at cover and unfolded sizes. The
 `--saved` journey returns from a ZIP member to its queue attachment. Run
@@ -1034,8 +1042,8 @@ Draft, pending, admitted and historical items use the same read as long as
 the current item still references the file and the queue store retains it.
 
 A 200 response contains one complete `application/octet-stream` body of
-1 to 16,777,216 bytes (16 MiB), or up to 52,428,800 bytes (50 MiB) for
-supported images, PDFs and ZIPs. The daemon verifies the saved identity and
+1 to 52,428,800 bytes (50 MiB) for supported text, images, PDFs and ZIPs.
+The daemon verifies the saved identity and
 rechecks membership and revision before sending the snapshot. It sets
 `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`,
 `Cache-Control: no-store` and a sandboxed content security policy.

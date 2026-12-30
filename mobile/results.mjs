@@ -35,6 +35,7 @@ export function resultsHost(direct) {
 	const task = { taskId: id, epoch: 2, revision: 9, lifecycle: "open", outputReady: true, workflowRun: "run",
 		planningResults: [{ ...result, id: "report-1", epoch: 1, current: false, summary: "First survey", references: [file] }, result] };
 	const lab = window.resultLab = { task, proposal, origin, next, writes: [], previews: [], syncs: 0 };
+	const full = sessionStorage.longResponse;
 	const policy = lab.policy = { taskId: id, enabled: false, revision: 0, state: "off", reason: "Daemon Auto Merge is off", owner: "task" };
 	lab.convert = () => {
 		lab.implementation = true;
@@ -82,9 +83,15 @@ export function resultsHost(direct) {
 			case "getTaskCostLimit": body = { taskId: id, revision: 1, maxCostUsd: lab.limit, reached: false, stopPending: false }; break;
 			case "getWorkflowRun": body = { run: task.workflowRun, epoch: task.epoch, currentEpoch: true,
 				steps: lab.empty ? [{ name: "Reader", kind: "agent", received: true, receipt: "accepted", detail: JSON.stringify({ findings: [], gaps: ["No rural data"] }) }] : [] }; break;
-			case "getSessionConversation": body = { sessionId: id, mobilePage: !!lab.partial, controller: "ready", mode: "chat", conversationId: "one",
+			case "getSessionConversationSection": {
+				const text = full.slice(args.offset, args.offset + 16384);
+				body = { text, token: args.token, offset: args.offset, next: args.offset + text.length };
+				break;
+			}
+			case "getSessionConversation": body = { sessionId: id, mobilePage: !!full || !!lab.partial, controller: "ready", mode: "chat", conversationId: "one",
 				activities: [], turns: [{ id: "t1", state: "completed" }], messages: [{ kind: "message", role: "assistant",
-					bodyRef: lab.partial ? { token: "a".repeat(64), format: "markdown", bytes: 40960 } : undefined,
+					bodyRef: full ? { token: "b".repeat(64), format: "markdown", bytes: full.length, partial: false, truncated: false } :
+						lab.partial ? { token: "a".repeat(64), format: "markdown", bytes: 40960 } : undefined,
 					id: "m1", revision: lab.responseRevision ?? 1, turnId: "t1", sequence: 1, text: lab.response ?? "Regional pack · 42 MB for the trial route." }] }; break;
 			case "getProjectWorkQueue": body = { defaults, hasMore: false, queue: { projectId, running: true, revision: 3 },
 				lanes: [{ projectId, id: "research", name: "Research", paused: false, maxConcurrency: 1 }],
@@ -97,7 +104,8 @@ export function resultsHost(direct) {
 						src: "https://appassets.androidplatform.net/preview/" + "2".repeat(36) };
 					break;
 				}
-				body = { kind: "text", text: "Region,Size,Offline\nCedar Ridge,42 MB,Yes\nLake Trail,36 MB,Yes", truncated: false }; break;
+				body = { kind: "text", text: "Region,Size,Offline\nCedar Ridge,42 MB,Yes\nLake Trail,36 MB,Yes".padEnd(args.size),
+					size: args.size, offset: 0, next: args.size, truncated: false }; break;
 			case "getTaskAutoMerge": body = policy; break;
 			case "setSessionAutoReview":
 				lab.writes.push({ op, args });
@@ -135,6 +143,42 @@ export function resultsHost(direct) {
 		} else reply({ status: 200, body });
 		return true;
 	};
+}
+
+async function restoreResponse(page, button) {
+	await page.evaluate(() => {
+		sessionStorage.longResponse = Array.from({ length: 1000 }, (_, i) =>
+			("Regional pack " + i).padEnd(80, "x") + "\n\n").join("");
+	});
+	await page.reload();
+	await button("Read full response").click();
+	const article = page.locator(".result-response article");
+	await page.waitForFunction(() => {
+		const body = document.querySelector(".result-response article");
+		if (body.querySelector('[data-anchor$="-7"]')) return true;
+		body.querySelector(".text-load:last-child")?.scrollIntoView();
+	});
+	const section = article.locator('[data-anchor$="-4"]');
+	await section.evaluate(node => {
+		node.scrollIntoView();
+		node.closest(".reading").scrollTop += 85;
+	});
+	await settle(page);
+	const position = () => article.evaluate(body => {
+		const top = body.closest(".reading").getBoundingClientRect().top;
+		const node = [...body.querySelectorAll("[data-anchor]")].find(node => node.getBoundingClientRect().bottom > top + .5);
+		return [node.dataset.anchor, Math.round(node.getBoundingClientRect().top - top)];
+	});
+	const saved = await position();
+	assert.match(saved[0], /-4$/);
+	await page.waitForFunction(item => JSON.parse(sessionStorage.view).entries.some(([, anchor]) => anchor?.item === item), saved[0]);
+	await page.reload();
+	await button("Collapse response").waitFor();
+	await article.locator("[data-anchor]").first().waitFor();
+	await settle(page);
+	assert.deepEqual(await position(), saved);
+	await page.evaluate(() => delete sessionStorage.longResponse);
+	await page.reload();
 }
 
 export async function checkResults({ page, button, before, capture, back, cover, unfold }) {
@@ -189,6 +233,8 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await drawer(button);
 		await button(/^Inbox ·/).click();
 		await button(/Review Planning result/).click();
+		await evidence.waitFor();
+		await restoreResponse(page, button);
 		await evidence.waitFor();
 		await page.evaluate(() => {
 			window.resultLab.task.planningResults[1].references[0].supporting[0].reference = "coverage.md";

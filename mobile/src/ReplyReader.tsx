@@ -20,7 +20,16 @@ export function validBodyRef(ref: Target["ref"]) {
 		["markdown", "output", "details", "metadata"].includes(ref.format);
 }
 
-export async function readSection(api: PairedClient, scope: ChatScope, { sequence, ref }: Target, offset: number, signal: AbortSignal) {
+export type ResponsePin = { handle: string; owner: string; sequence: number; ref: Target["ref"] };
+
+export function responseSource(api: PairedClient, pin: ResponsePin) {
+	return { size: pin.ref.bytes, read(offset: number, signal: AbortSignal) {
+		if (api.scope.handle !== pin.handle) throw new HostError("section", 409);
+		return readSection(api, pin, pin, offset, signal);
+	} };
+}
+
+export async function readSection(api: PairedClient, scope: Pick<ChatScope, "owner" | "reviewer">, { sequence, ref }: Target, offset: number, signal: AbortSignal) {
 	const args = { sequence, offset, token: ref.token, ...(ref.pageLimit !== undefined && {
 		pageLimit: ref.pageLimit, beforeSequence: ref.beforeSequence, afterSequence: ref.afterSequence,
 	}) };

@@ -207,14 +207,17 @@ before opening the output and before cleaning up an unopened placeholder.
 A changed placeholder is left alone. Only fresh empty documents with provider
 deletion support qualify for cleanup.
 
-Saved previews verify the exact version, size and SHA-256. Supported images, PDFs
-and ZIPs use the 50 MiB file limit. Large prompt images download only on
-explicit selection. Automatic thumbnails and text retain the 16 MiB limit.
+Saved previews verify the exact version, size and SHA-256. Supported text, images,
+PDFs and ZIPs use the 50 MiB file limit. Large prompt images download only on
+explicit selection. Automatic thumbnails retain the 16 MiB limit.
 Android streams to an unlinked file and passes only a read-only source
 descriptor to the decoder. A random identifier bound to this reader selects
 subsequent PDF pages or image regions until cancellation or disconnection.
-Registered HTML uses the host’s exact version length. UTF-8 text is limited to 96 KiB with explicit
-truncation. React renders a text-only Markdown subset. Raster and PDF decoders run in an isolated
+Registered HTML uses the host’s exact version length. UTF-8 text crosses
+the bridge in windows of at most 96 KiB. A reader can request only byte
+offsets issued for its random snapshot ID. Closing the reader, its parent
+archive or the pairing releases the descriptor. React renders a bounded
+text-only Markdown subset. Raster and PDF decoders run in an isolated
 service with no app permissions. Only a bounded rasterized PNG is served once
 to an image element from a random same-origin path.
 

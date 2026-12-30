@@ -1050,7 +1050,7 @@ internal class Operation private constructor(
                         filename.none { it.isISOControl() || it == '/' || it == '\\' })
                     require(mime.toByteArray().size <= 255 && mime.none { it.isISOControl() })
                     val size = args.positive("bytes")
-                    if (size > FILE_LIMIT || size > PREVIEW_LIMIT && mime.startsWith("text/", true)) fail(Status.LIMIT)
+                    if (size > FILE_LIMIT) fail(Status.LIMIT)
                     val page = args.positive("page")
                     require(page <= 2000)
                     val url = route("${item()}/attachment").newBuilder()

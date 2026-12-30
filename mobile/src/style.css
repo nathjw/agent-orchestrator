@@ -1003,3 +1003,16 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 	.download-notice { gap: 8px; padding-inline-start: 12px; }
 }
 .download-notice button.dismiss-error { color: var(--amber); margin-inline: -12px; }
+
+.markdown-body:has(.text-end, .text-load) > div + div { margin-top: .625rem; }
+.markdown-body:has(.text-end, .text-load) > div + div:has(> :is(h1,h2,h3,h4,h5,h6)) { margin-top: 1.125rem; }
+@media (max-width: 599px) {
+	.markdown-reader .reading > div:has(.text-end) { padding-bottom: 5rem; }
+}
+.text-run { white-space: pre-wrap; overflow-wrap: anywhere; }
+.text-load { display: flex; min-height: 48px; min-width: 48px; margin: .5rem auto; }
+.text-end {
+	display: flex; gap: .45rem; align-items: center; margin-top: 1.5rem; padding-block: .75rem;
+	border-top: 1px solid var(--border); color: var(--muted-foreground); font: .8125rem/1.4 var(--font-family-base);
+}
+.text-end svg { width: 1.125rem; height: 1.125rem; }

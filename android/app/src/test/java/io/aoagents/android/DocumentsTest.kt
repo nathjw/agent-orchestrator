@@ -70,8 +70,8 @@ class DocumentsTest {
         assertFalse(png("IDAT"))
     }
 
-    @Test fun oversizedTextStopsAtTheSignatureBeforeAllocatingStorage() {
-        val size = 45 * 1024 * 1024
+    @Test fun oversizedTextStopsBeforeAllocatingStorage() {
+        val size = FILE_LIMIT + 1
         val text = stream(size, 'x'.code.toByte())
         val spec = Preview("notes.md", 0, "a".repeat(64), size)
         val reader = Previews(Documents(temp.root)) { _, _, _, _, _ -> error("unexpected render") }
@@ -79,11 +79,63 @@ class DocumentsTest {
             val failure = assertThrows(Failure::class.java) {
                 reader.download(spec, source, Work(), Headers.headersOf())
             }
-            assertTrue("Read ${size - text.remaining} bytes", size - text.remaining in 12..8192)
+            assertEquals(size, text.remaining)
             assertEquals(Status.LIMIT, failure.status)
             assertEquals('x'.code.toByte(), source.readByte())
         }
         assertTrue(temp.root.listFiles()!!.isEmpty())
+    }
+
+    @Test fun textWindowsAreSequentialExactAndScoped() {
+        val reader = Previews(Documents(temp.root)) { _, _, _, _, _ -> error("unexpected render") }
+        val prefix = "a".repeat(TEXT_LIMIT - 1)
+        fun open(text: String, id: String = "file", name: String = "field.md"): Map<String, Any> {
+            val bytes = text.encodeUtf8()
+            val spec = Preview(name, 0, bytes.sha256().hex(), bytes.size)
+            return reader.download(spec, Buffer().write(bytes), Work(id), Headers.headersOf())
+        }
+        fun args(body: Map<String, Any>) = mapOf("textSource" to body["textSource"], "offset" to (body["next"] as Int).toDouble())
+        fun rejects(status: Status, block: () -> Unit) {
+            assertEquals(status, assertThrows(Failure::class.java, block).status)
+        }
+        try {
+            for (text in listOf(prefix, prefix + "x", prefix + "xx", prefix + "🌉河", prefix + "\r\nEnd",
+                prefix + "é" + "x".repeat(PREVIEW_LIMIT) + "Final marker")) {
+                var frame = open(text)
+                val size = text.toByteArray().size
+                assertEquals(size > TEXT_LIMIT, frame["truncated"])
+                assertEquals(size, frame["size"])
+                val all = StringBuilder()
+                var offset = 0
+                while (true) {
+                    val value = frame["text"] as String
+                    assertEquals(offset, frame["offset"])
+                    assertTrue(value.toByteArray().size in 1..TEXT_LIMIT)
+                    assertFalse(value.endsWith("\r"))
+                    all.append(value)
+                    offset += value.toByteArray().size
+                    assertEquals(offset, frame["next"])
+                    if (frame["truncated"] == false) break
+                    frame = reader.text(args(frame), Work("more"))
+                }
+                assertEquals(size, offset)
+                assertTrue(text.contentEquals(all))
+                reader.clear("file")
+            }
+            val args = args(open(prefix + "🌉Last"))
+            for (bad in listOf(0.0, -1.0, 0.5, TEXT_LIMIT.toDouble(), 999999.0))
+                rejects(Status.DENIED) { reader.text(args + ("offset" to bad), Work()) }
+            rejects(Status.DENIED) { reader.text(args + ("path" to "x"), Work()) }
+            rejects(Status.CANCELLED) { reader.text(args, Work().apply { cancel() }) }
+            repeat(2) { assertEquals("🌉Last", reader.text(args, Work())["text"]) }
+            reader.clear("file")
+            open(prefix + "🌉Other", "new")
+            rejects(Status.STALE) { reader.text(args, Work()) }
+            val bad = args(open(prefix + "a\u0000"))
+            rejects(Status.DENIED) { reader.text(bad, Work()) }
+            rejects(Status.DENIED) { open("<!-- report -->\n<!DOCTYPE html>") }
+            rejects(Status.DENIED) { open("report", name = "survey.HTML") }
+        } finally { reader.clear() }
     }
 
     @Test fun largeMediaStillVerifiesTheEntireBodyBeforeRendering() {

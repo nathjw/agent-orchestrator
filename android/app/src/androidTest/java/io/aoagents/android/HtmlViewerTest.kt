@@ -362,6 +362,66 @@ class HtmlViewerTest {
         }
     }
 
+    @Test fun largeText() = with(Display()) {
+        val baseline = InstrumentationRegistry.getArguments().getString("baseline") == "true"
+        fun js(expression: String): Boolean {
+            val result = LinkedBlockingQueue<String>()
+            test.runOnMainSync { shell.evaluateJavascript("Boolean($expression)") { result.offer(it) } }
+            return result.poll(3, TimeUnit.SECONDS) == "true"
+        }
+        fun await(expression: String) {
+            check(device.wait(Condition<UiDevice, Boolean> { js(expression) }, 15000)) { expression }
+        }
+        fun click(label: String) {
+            val button = "Array.from(document.querySelectorAll('button')).find(b => b.offsetWidth && b.innerText.includes('$label'))"
+            await(button)
+            js("$button.click()")
+        }
+        val pane = "document.querySelector('.reader .reading')"
+        fun compare(theme: String) {
+            resize(351, 758)
+            js("Object.assign(document.documentElement.dataset,{theme:'$theme',density:'compact'})")
+            click("field-notes.md")
+            await("$pane?.innerText.includes('Cover display')")
+            if (baseline) await("document.querySelector('.partial')")
+            else {
+                check(!js("$pane.innerText.includes('End of file')"))
+                js("""(function scroll() {
+                    const el = $pane;
+                    if (!el || el.querySelector('.text-end')) return;
+                    el.scrollTop = el.scrollHeight;
+                    requestAnimationFrame(scroll);
+                })()""")
+                await("$pane.innerText.includes('End of file')")
+                await("$pane.innerText.split('Ready for review.').length === 2")
+            }
+            fun position() {
+                if (baseline) return
+                js("$pane.scrollTop = $pane.scrollHeight")
+                await("$pane.scrollTop + $pane.clientHeight >= $pane.scrollHeight - 2")
+            }
+            position()
+            capture("$theme-text-cover")
+            resize(692, 716)
+            await("$pane.clientWidth > 0 && window.innerWidth === 692")
+            if (!baseline) await("$pane.innerText.includes('Ready for review.')")
+            position()
+            capture("$theme-text-wide")
+            device.pressBack()
+            await("!$pane")
+        }
+        try {
+            compare("dark")
+            device.executeShellCommand("settings put system font_scale 1.3")
+            await("window.aoWindow.scale > 1.2")
+            compare("light")
+        } finally {
+            device.executeShellCommand("settings put system font_scale 1")
+            device.executeShellCommand("wm size reset")
+            device.executeShellCommand("wm density reset")
+        }
+    }
+
     @Test fun largeMedia() = with(Display()) {
         val baseline = InstrumentationRegistry.getArguments().getString("baseline") == "true"
         fun js(expression: String): Boolean {

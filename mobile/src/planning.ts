@@ -1,6 +1,8 @@
 import type { components } from "../../frontend/src/api/schema";
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { HostError, type PairedClient, type Session, type Workflow } from "./client";
+import { responseSource, validBodyRef, type ResponsePin } from "./ReplyReader";
+import { fileSource, type TextSource } from "./textWindows";
 import { canQuote, readPage } from "./conversation";
 import { archived, instance, valid } from "./discovery";
 import { versions, type Artifact } from "./Evidence";
@@ -104,6 +106,7 @@ export interface EvidenceCheck {
 	response?: string;
 	proposal?: ReturnType<typeof proposalFacts>;
 	responseRevision?: number;
+	sections?: ResponsePin;
 }
 
 export function fileTarget(ref: Reference, handle: string): Artifact | undefined {
@@ -164,10 +167,16 @@ async function inspect(api: PairedClient, lead: Session, ref: Reference, queue: 
 			if (page.conversationId !== ref.conversationId) break;
 			const reply = page.messages.find(m => m.id === ref.reference && m.turnId === ref.turnId);
 			if (reply && canQuote(reply, page.turns.find(t => t.id === ref.turnId))) {
-				// Keep the verified Chat destination, but never pass a preview
-				// to the evidence reader or the final acceptance check.
-				if (reply.bodyRef) return { owner: session, responseRevision: reply.revision,
-					error: "Response evidence is incomplete. Read it in Chat and accept on Desktop." };
+				if (reply.bodyRef) {
+					const { bodyRef, sequence } = reply;
+					const facts = { owner: session, responseRevision: reply.revision };
+					if (!validBodyRef(bodyRef) || bodyRef.format !== "markdown" || !Number.isSafeInteger(sequence) || sequence < 1 ||
+						typeof bodyRef.partial !== "boolean" || typeof bodyRef.truncated !== "boolean")
+						return { ...facts, error: "Response evidence is incomplete. Refresh or check the original on Desktop." };
+					const sections = { handle: api.scope.handle, owner: sessionId, sequence, ref: bodyRef };
+					return { ...facts, sections, error: bodyRef.truncated ? "The host truncated this response. Request the missing evidence." :
+						bodyRef.partial ? "The host received only partial evidence. Request a complete response." : undefined };
+				}
 				if (reply.text.trim()) return { owner: session, response: reply.text, responseRevision: reply.revision };
 			}
 			if (!page.hasMoreBefore) break;
@@ -184,16 +193,42 @@ function evidenceError(error: unknown) {
 		"Original evidence unavailable. Refresh or review on Desktop.";
 }
 
+// Verification never depends on a visible excerpt or a previous reader.
+// Each frame validates its pin, exact byte count and forward progress.
+async function verifyText(source: TextSource, signal: AbortSignal) {
+	let offset = source.first?.next ?? 0;
+	let nonblank = !!source.first?.text.trim();
+	while (offset < source.size) {
+		signal.throwIfAborted();
+		const frame = await source.read(offset, signal);
+		offset = frame.next;
+		nonblank ||= !!frame.text.trim();
+	}
+	signal.throwIfAborted();
+	return nonblank;
+}
+
 // Version metadata can outlive the archived bytes. Kotlin checks length
 // and SHA-256. Keep these slow reads outside the final live state check.
 export async function verifyFiles(api: PairedClient, checks: EvidenceCheck[], signal: AbortSignal) {
-	for (const { file, owner } of checks) {
+	for (const { file, owner, sections, error } of checks) {
+		if (error) return error;
+		if (sections) {
+			try {
+				if (owner?.id !== sections.owner || sections.ref.partial !== false || sections.ref.truncated !== false ||
+					!await verifyText(responseSource(api, sections), signal)) return "Incomplete response evidence.";
+			} catch (error) {
+				signal.throwIfAborted();
+				return evidenceError(error);
+			}
+		}
 		if (!file) continue;
 		signal.throwIfAborted();
+		if (file.handle !== api.scope.handle) return "Reconnect to the original host to verify this file.";
 		const { sessionId, path, version, fingerprint, size } = file;
 		try {
 			if (file.html || isHtmlArtifact(file)) {
-				if (!file.artifactId || !owner || file.handle !== api.scope.handle || instance(owner) !== file.instance)
+				if (!file.artifactId || !owner || instance(owner) !== file.instance)
 					return "Original report unavailable.";
 				const { body } = await api.read("openHtmlArtifact", { sessionId, projectId: file.project, createdAt: owner.createdAt,
 					artifactId: file.artifactId, path, version, fingerprint, size, light: false, saved: true, verifyOnly: true }, signal);
@@ -207,7 +242,10 @@ export async function verifyFiles(api: PairedClient, checks: EvidenceCheck[], si
 			try {
 				const { body } = await api.read("previewVersion", { sessionId, path, page: 1, version, fingerprint, size }, preview.signal);
 				signal.throwIfAborted();
-				if (body.kind === "text" ? body.truncated : !["pdf", "image"].includes(body.kind))
+				if (body.kind === "text") {
+					if (body.size === undefined) return "Only partial evidence is available. Reopen the saved version.";
+					await verifyText(fileSource(api, body, size), preview.signal);
+				} else if (!["pdf", "image"].includes(body.kind))
 					return "Only partial evidence is available. Review on Desktop.";
 			} finally {
 				preview.abort();
@@ -237,5 +275,5 @@ export async function inspectResults(api: PairedClient, lead: Session, results: 
 
 export function reviewKey(lead: Session, task: Workflow, queue: Queue | undefined, checks: EvidenceCheck[]) {
 	return JSON.stringify([lead.projectId, instance(lead), !!lead.queueOwned, task.executor, task.revision, task.epoch, task.workflowRun, current(task),
-		impact(task, queue), checks.map(c => [c.error, c.file, c.owner && instance(c.owner), c.response, c.responseRevision, c.proposal])]);
+		impact(task, queue), checks.map(c => [c.error, c.file, c.owner && instance(c.owner), c.response, c.sections, c.responseRevision, c.proposal])]);
 }
