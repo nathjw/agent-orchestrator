@@ -195,6 +195,16 @@ Activity with the same scope checks. After process death, saved metadata
 requires a fresh selection. Only handles cross into upload requests.
 Kotlin streams the endpoint-specific JSON body to the verified connection.
 
+Results downloads use a separate trusted-frame listener. The active pairing
+and foreground generation authorize a registered artifact pin. Only the
+[system Save picker](https://developer.android.com/training/data-storage/shared/documents-files#create-file)
+can supply the native destination. The job retains the original pairing
+while the picker backgrounds the reader. Kotlin stages the raw version in
+an unlinked file, verifies its tag, length and SHA-256, then checks ownership
+and version again before copying to the provider. No URI, bytes, credentials
+or persistent grants cross the bridge. Failed writes request deletion only
+for fresh empty documents with provider deletion support.
+
 Saved previews verify the exact version, size and SHA-256. The media and
 text readers limit downloads to 16 MiB. Registered HTML uses the host’s
 exact version length instead. UTF-8 text is limited to 96 KiB with explicit

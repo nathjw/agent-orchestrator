@@ -85,7 +85,7 @@ class HtmlViewerTest {
         }
         test.addMonitor(monitor)
         fun choose(name: String) {
-            val control = text("Download $name")
+            val control = checkNotNull(device.wait(Until.findObject(By.text("Download $name").enabled(true)), 15000))
             val minimum = 48 * activity.resources.displayMetrics.density
             check(control.visibleBounds.width() >= minimum && control.visibleBounds.height() >= minimum)
             control.click()
@@ -105,6 +105,9 @@ class HtmlViewerTest {
         }
         choose("Design.bin")
         device.waitForIdle()
+        // DocumentsUI publishes its accessibility tree before the window
+        // transition finishes. Capture the system surface after it settles.
+        android.os.SystemClock.sleep(750)
         check(device.takeScreenshot(File(activity.cacheDir, "picker.png")))
         device.pressBack()
         text("Task files")
@@ -122,7 +125,7 @@ class HtmlViewerTest {
         // original pin into the same folder and accept a user-edited name.
         choose("Notes.txt")
         confirm()
-        text("Retry").click()
+        checkNotNull(device.wait(Until.findObject(By.text("Retry").enabled(true)), 15000)).click()
         checkNotNull(intents.poll(10, TimeUnit.SECONDS))
         checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text("Notes.txt")), 10000))
             .text = "Field.txt"

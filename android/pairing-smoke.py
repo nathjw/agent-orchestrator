@@ -692,9 +692,11 @@ def check_adaptive(port):
         report = b"<p>Survey</p>"
         report_versions = {1: report}
         online.set()
-    for phase in ("HtmlViewerTest#saveOriginals",) if downloads else ("LauncherIconTest#keyCrew", "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
+    phases = ("HtmlViewerTest#saveOriginals",) if downloads else (
+                  "LauncherIconTest#keyCrew", "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
                   "AdaptiveTest#isolatedFilePreviews", "AdaptiveTest#imageGestures", "WorkdayTest#cover", "WorkdayTest#expanded",
-                  "HtmlViewerTest#interactiveReport", "HtmlViewerTest#reclaimAfterRestart", "HtmlViewerTest#largeReports"):
+                  "HtmlViewerTest#interactiveReport", "HtmlViewerTest#reclaimAfterRestart", "HtmlViewerTest#largeReports")
+    for phase in phases:
         if phase == "HtmlViewerTest#largeReports":
             mib = 1024 * 1024
             sizes = [round(20.8 * mib), 50 * mib - 1, 16 * mib + 1, 16 * mib - 1, 4 * mib + 1, 4 * mib - 1]
@@ -748,13 +750,18 @@ def check_adaptive(port):
             (Path(directory) / "picker.png").write_bytes(image)
         if "Notes.txt" in adb("shell", "ls", "/sdcard/Download"):
             raise RuntimeError("Partial output survived")
+        metadata = adb("shell", "content", "query", "--uri", "content://media/external/file",
+                       "--projection", "_display_name:mime_type:_size")
         for name, original in artifacts.items():
             if name == "Notes.txt":
                 name = "Field.txt"
             saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + name], timeout=30)
             if saved != original:
                 raise RuntimeError("Downloaded bytes differ")
-            print("Verified", name, len(saved), "bytes", hashlib.sha256(saved).hexdigest())
+            mime = "text/plain" if name.endswith(".txt") else "application/octet-stream"
+            if f"_display_name={name}, mime_type={mime}, _size={len(saved)}" not in metadata:
+                raise RuntimeError("Unexpected provider metadata for " + name)
+            print("Verified", name, mime, len(saved), "bytes", hashlib.sha256(saved).hexdigest())
         return
     if registrations != 1 or health_checks != 3 or leak.is_set() or artifact_reads != list(artifacts):
         raise RuntimeError("Unexpected report network access")

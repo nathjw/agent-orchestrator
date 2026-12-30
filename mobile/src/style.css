@@ -967,10 +967,17 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 	font-size: .875rem; line-height: 1.35;
 }
 .download-notice > svg { color: var(--amber); }
-.download-notice.saving > svg { color: var(--blue); }
+.download-notice.saving > .busy-icon { color: var(--blue); }
 .download-notice.saved > svg { color: var(--green); }
 .download-notice div { flex: 1; }
+.download-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .download-notice small { display: block; font-size: .8125rem; }
 .download-notice button { flex: none; padding: .5rem; }
 .download-notice button[aria-label] { color: var(--muted-foreground); }
-.download-notice progress { display: block; width: 100%; height: 4px; margin-top: 3px; accent-color: var(--blue); }
+.download-notice progress { appearance: none; display: block; width: 100%; height: 4px; margin-top: 3px; accent-color: var(--blue); }
+.download-notice progress::-webkit-progress-value { background: var(--blue); }
+.download-notice progress::-webkit-progress-bar { background: var(--border); }
+@media (max-width: 380px) {
+	.download-notice { gap: 8px; padding-inline-start: 12px; }
+}
+.download-notice button.dismiss-error { color: var(--amber); margin-inline: -12px; }

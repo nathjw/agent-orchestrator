@@ -1,7 +1,8 @@
-import { CircleAlert, CircleCheck, Download as DownloadIcon, X } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleX, Download as DownloadIcon, X } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { NativePort } from "./bridge";
-import type { PairedClient } from "./client";
+import { HostError, type PairedClient } from "./client";
+import { BusyIcon } from "./BusyIcon";
 import { useWindow } from "./window";
 
 declare global {
@@ -25,7 +26,7 @@ let sequence = 0;
 export function Download({ source }: { source: DownloadSource }) {
 	const start = useContext(Downloads);
 	return <button type="button" className="ghost download" aria-label={"Download " + source.path}
-		onClick={() => start?.(source)}><DownloadIcon aria-hidden /></button>;
+		disabled={!start} onClick={() => start?.(source)}><DownloadIcon aria-hidden /></button>;
 }
 
 // Lives at pairing scope. A foreground client is needed to start, but its
@@ -55,7 +56,7 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 		}
 		job.signal.addEventListener("abort", () => {
 			finish();
-			port.postMessage(JSON.stringify({ v: 1, id, handle, op: "cancel" }));
+			try { port.postMessage(JSON.stringify({ v: 1, id, handle, op: "cancel" })); } catch { /* detached */ }
 		});
 		show({ source, state: "saving" });
 		try {
@@ -76,6 +77,8 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 				let reply;
 				try { reply = JSON.parse(data); } catch { return; }
 				if (reply?.v !== 1 || reply.id !== id || reply.handle !== handle) return;
+				if (reply.status === "SAVED" && typeof reply.name !== "string" ||
+					reply.status === "SAVING" && (!Number.isInteger(reply.progress) || reply.progress < 0 || reply.progress > 100)) return;
 				switch (reply.status) {
 					case "SAVING": return show({ source, state: "saving", progress: reply.progress });
 					case "SAVED": return finish({ source, state: "saved", name: reply.name });
@@ -87,19 +90,20 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 			};
 			const { handle: _, ...pin } = source;
 			port.postMessage(JSON.stringify({ v: 1, id, ...client.scope, op: "save", source: pin }));
-		} catch {
-			finish({ source, state: "offline" });
+		} catch (error) {
+			const stale = error instanceof HostError && (error.status === 404 || error.failure === "STALE");
+			finish({ source, state: stale ? "stale" : "offline" });
 		}
 	}
 
-	return <Downloads.Provider value={start}>
+	return <Downloads.Provider value={client ? start : undefined}>
 		{children}
-		{notice && <DownloadNotice notice={notice} retry={() => start(notice.source)}
+		{notice && <DownloadNotice notice={notice} retry={client ? () => start(notice.source) : undefined}
 			close={() => { active.current?.abort(); show(undefined); }} />}
 	</Downloads.Provider>;
 }
 
-function DownloadNotice({ notice, retry, close }: { notice: Notice; retry: () => void; close: () => void }) {
+function DownloadNotice({ notice, retry, close }: { notice: Notice; retry?: () => void; close: () => void }) {
 	const { safe } = useWindow();
 	const { source, state, progress } = notice;
 	const saving = state === "saving";
@@ -107,16 +111,20 @@ function DownloadNotice({ notice, retry, close }: { notice: Notice; retry: () =>
 	const name = state === "saved" ? notice.name : source.path.split("/").at(-1);
 	return <div className="download-layer" style={safe}>
 		<div className={"download-notice " + state}>
-			{saving ? <DownloadIcon aria-hidden /> : state === "saved" ? <CircleCheck aria-hidden /> : <CircleAlert aria-hidden />}
+			{retryable ? <button className="ghost dismiss-error" onClick={close} aria-label="Dismiss download error">
+				<CircleX aria-hidden />
+			</button> : saving ? <BusyIcon /> : state === "saved" ? <CircleCheck aria-hidden /> : <CircleAlert aria-hidden />}
 			<div role="status" aria-atomic="true">
-				{saving ? "Saving " : state === "saved" ? "Saved " : state === "stale" ? "Version unavailable · " : "Couldn’t save "}
-				<bdi>{name || "file"}</bdi>{saving && "…"}
+				<span className="download-label">
+					{saving ? "Saving " : state === "saved" ? "Saved " : state === "stale" ? "Version unavailable · " : "Couldn’t save "}
+					<bdi>{name || "file"}</bdi>{saving && "…"}
+				</span>
 				{state === "error" && <small>Choose another location.</small>}
 				{state === "offline" && <small>Check the host connection.</small>}
 				{state === "stale" && <small>Select the file again.</small>}
 				{saving && progress !== undefined && <progress aria-label="Save progress" value={progress} max={100} />}
 			</div>
-			{retryable ? <button className="ghost" onClick={retry}>Retry</button> :
+			{retryable ? <button className="ghost" disabled={!retry} onClick={retry}>Retry</button> :
 				<button className="ghost" aria-label={saving ? "Cancel download of " + name : "Dismiss download status"}
 					onClick={close}><X aria-hidden /></button>}
 		</div>

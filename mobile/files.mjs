@@ -471,4 +471,23 @@ export async function checkDownloads({ page, button, before, capture }) {
 			await page.evaluate(() => delete window.downloadReply);
 		}
 	}
+	if (before) return;
+	const binary = button("Download Design.bin");
+	await binary.scrollIntoViewIfNeeded();
+	const scroll = () => binary.evaluate(el => el.closest(".reading").scrollTop);
+	const reading = await scroll();
+	assert.ok(reading > 0);
+	await binary.tap();
+	await page.waitForFunction(() => !!window.downloadReply);
+	await page.evaluate(() => dispatchEvent(new Event("ao-background")));
+	await page.setViewportSize({ width: 351, height: 758 });
+	await page.evaluate(() => {
+		window.downloadReply("CANCELLED");
+		dispatchEvent(new Event("ao-network"));
+	});
+	await page.setViewportSize({ width: 692, height: 716 });
+	await page.waitForFunction(() => document.querySelector(".download:enabled"));
+	await page.locator(".download-notice").waitFor({ state: "detached" });
+	await page.waitForFunction(() => document.querySelector('[aria-label="Download Design.bin"]')?.closest(".reading").scrollTop > 0);
+	assert.ok(Math.abs(await scroll() - reading) <= 1);
 }
