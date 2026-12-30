@@ -8,6 +8,10 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path"
+	"regexp"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -50,6 +54,46 @@ func (p *Preview) Write(ctx context.Context, w io.Writer) error {
 	return nil
 }
 
+// Match the Android reader's document check after any leading comments.
+// The HTTP sniffer alone treats a Markdown comment as HTML and "BMI" as BMP.
+var htmlDocument = regexp.MustCompile(`(?i)^<(?:!doctype\s+html|html|head|body|script|iframe|object|embed|frameset|meta|title|link|style)\b`)
+
+func textCandidate(saved domain.WorkQueueAttachment, prefix []byte, detected string) bool {
+	mime, _, _ := strings.Cut(strings.ToLower(saved.MimeType), ";")
+	mime = strings.TrimSpace(mime)
+	ext := strings.ToLower(path.Ext(saved.Name))
+	switch ext {
+	case ".html", ".htm", ".mhtml", ".xhtml", ".svg", ".svgz":
+		return false
+	}
+	if mime == "text/html" || mime == "application/xhtml+xml" || mime == "image/svg+xml" {
+		return false
+	}
+	for {
+		prefix = bytes.TrimLeftFunc(prefix, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
+		switch {
+		case bytes.HasPrefix(prefix, []byte("<!--")):
+			_, rest, closed := bytes.Cut(prefix[4:], []byte("-->"))
+			if !closed {
+				return false
+			}
+			prefix = rest
+		case len(prefix) >= 5 && bytes.EqualFold(prefix[:5], []byte("<?xml")):
+			_, rest, closed := bytes.Cut(prefix[5:], []byte("?>"))
+			if !closed {
+				return false
+			}
+			prefix = rest
+		default:
+			if htmlDocument.Match(prefix) || strings.HasPrefix(http.DetectContentType(prefix), "text/html") {
+				return false
+			}
+			return strings.HasPrefix(mime, "text/") || ext == ".md" || ext == ".markdown" || ext == ".csv" ||
+				detected == "text/plain; charset=utf-8" || detected == "text/xml; charset=utf-8"
+		}
+	}
+}
+
 func (s *Store) OpenPreview(ctx context.Context, id domain.SessionID, name string, saved domain.WorkQueueAttachment) (*Preview, error) {
 	if saved.Bytes <= 0 || saved.Bytes > MaxFileBytes {
 		return nil, fs.ErrInvalid
@@ -86,7 +130,7 @@ func (s *Store) OpenPreview(ctx context.Context, id domain.SessionID, name strin
 			if bytes.HasPrefix(block, []byte("PK\x05\x06")) {
 				p.Type = "application/zip"
 			}
-			p.UTF8Text = p.Type == "text/plain; charset=utf-8" || p.Type == "text/xml; charset=utf-8"
+			p.UTF8Text = textCandidate(saved, block, p.Type)
 		}
 		if p.UTF8Text {
 			text := buf[utf8.UTFMax-carry : utf8.UTFMax+len(block)]

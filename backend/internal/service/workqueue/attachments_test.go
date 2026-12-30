@@ -202,6 +202,37 @@ func TestQueueAttachmentSnapshot(t *testing.T) {
 		refused(t, row, "WORK_QUEUE_ATTACHMENT_CHANGED")
 	})
 
+	for _, test := range []struct {
+		name, ext, mime, prefix, tail string
+		valid                         bool
+	}{
+		{"commented-markdown", ".md", "text/markdown", "<!-- generated -->\n# Survey\n", "End", true},
+		{"csv-header", ".csv", "text/csv", "BMI,Age\n", "23,32", true},
+		{"html-after-comment", ".md", "text/markdown", "<!-- generated -->\n<!doctype html><html>", "</html>", false},
+		{"csv-nul", ".csv", "text/csv", "BMI,Age\n", "\x00", false},
+		{"invalid-utf8", ".md", "text/markdown", "<!-- generated -->\n# Survey\n", "\xff", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			data := bytes.Repeat([]byte("a"), 17<<20)
+			copy(data, test.prefix)
+			copy(data[len(data)-len(test.tail):], test.tail)
+			files := []AttachmentInput{{Name: "survey" + test.ext, Content: data, MimeType: test.mime, Ext: test.ext}}
+			row, err := s.Create(ctx, "p", ItemInput{ClientRequestID: test.name, Title: "Survey", LaneID: lane, Prompt: "Review", Attachments: &files})
+			require.NoError(t, err)
+			if !test.valid {
+				refused(t, row, "WORK_QUEUE_ATTACHMENT_TOO_LARGE")
+				return
+			}
+			got, err := read(ctx, row)
+			require.NoError(t, err)
+			require.NotNil(t, got.Stream)
+			defer got.Stream.Close()
+			hash := sha256.New()
+			require.NoError(t, got.Stream.Write(ctx, hash))
+			require.Equal(t, sha256.Sum256(data), [sha256.Size]byte(hash.Sum(nil)))
+		})
+	}
+
 	t.Run("read failure after partial data", func(t *testing.T) {
 		cause := errors.New("disk read failed")
 		r := io.MultiReader(strings.NewReader("part"), iotest.ErrReader(cause))
