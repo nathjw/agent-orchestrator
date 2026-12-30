@@ -7,7 +7,6 @@ import okio.Buffer
 import okio.BufferedSource
 import okio.ByteString.Companion.encodeUtf8
 import okio.ForwardingSource
-import okio.blackholeSink
 import okio.buffer
 import java.util.concurrent.TimeUnit
 
@@ -71,13 +70,33 @@ private fun readErrorValue(input: JsonReader, retain: Boolean = false): String? 
             input.endArray()
         }
         JsonReader.Token.STRING -> input.nextSource().use { value ->
-            if (value.request(ERROR_FIELD_BYTES + 1)) value.readAll(blackholeSink())
+            if (value.request(ERROR_FIELD_BYTES + 1)) validateDiscardedString(value)
             else if (retain) return JsonReader.of(value).nextString()
             else JsonReader.of(value).skipValue()
         }
         else -> input.skipValue()
     }
     return null
+}
+
+// nextSource delimits the quoted string, but it skips the byte following
+// each backslash without validating the escape. Check it in a bounded pass
+// before an error code elsewhere in the response can revoke the pairing.
+private fun validateDiscardedString(value: BufferedSource) {
+    fun next() = (value.readByte().toInt() and 0xff).toChar()
+    fun invalid(): Nothing = throw JsonDataException("Invalid JSON error string")
+    if (next() != '"') invalid()
+    while (true) {
+        when (next()) {
+            '"' -> return
+            in '\u0000'..'\u001f' -> invalid()
+            '\\' -> when (next()) {
+                '"', '\\', '/', 'b', 'f', 'n', 'r', 't' -> Unit
+                'u' -> repeat(4) { if (next().digitToIntOrNull(16) == null) invalid() }
+                else -> invalid()
+            }
+        }
+    }
 }
 
 // Only the terminal frame publishes a result. Earlier frames carry pieces of

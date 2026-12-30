@@ -161,9 +161,10 @@ checks still decode successful objects before delivery. For JSON read errors
 over 512 KiB, Kotlin walks the envelope and discards diagnostics incrementally.
 It retains the HTTP status and only the `error`, `code`, `message` and
 `requestId` strings that fit in 8 KiB each on the wire. Missing or oversized
-request IDs fall back to the request's own ID. A 401 with `DEVICE_REVOKED`
-still revokes the pairing before delivery, without waiting for WebView
-acknowledgement of an error body.
+request IDs fall back to the request's own ID. Kotlin checks JSON escapes
+even in discarded strings. An invalid escape keeps the binding intact.
+A valid 401 with `DEVICE_REVOKED` revokes the pairing before delivery,
+without waiting for WebView acknowledgement of an error body.
 
 If encoding alone exceeds the bridge target, Kotlin splits that reply too.
 The trusted frame acknowledges each numbered chunk of up to

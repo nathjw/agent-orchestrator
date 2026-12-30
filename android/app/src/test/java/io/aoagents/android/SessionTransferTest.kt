@@ -188,14 +188,31 @@ class SessionTransferTest {
         val escaped = "\\u0061" + host.token.drop(1)
         request("3", MockResponse().setResponseCode(403).setBody(start + """},"message":"$escaped"}"""))
         assertEquals("IDENTITY", next("3")["failure"])
+
+        val binding = channel.generation
+        fun revocation(ending: String) =
+            """{"message":"${ending.padStart(600000, 'x')}","code":"DEVICE_REVOKED"}"""
+        for ((index, invalid) in listOf("\\q", "\\u12g4", "\\u123", "\n").withIndex()) {
+            val id = (index + 4).toString()
+            request(id, MockResponse().setResponseCode(401).setBody(revocation(invalid)))
+            assertNoRevocation(id)
+            assertEquals(binding, channel.generation)
+        }
+        // A valid discarded message, including a literal backslash before q,
+        // must still allow native revocation when the code follows it.
+        val valid = """\\q\"\/\b\f\n\r\t\u00e9"""
+        request("8", MockResponse().setResponseCode(401).setChunkedBody(revocation(valid), 4093))
+        assertEquals(401.0, next("8")["status"])
+        assertSame(host, revoked)
+        assertEquals("", channel.generation)
     }
 
     private fun assertNoRevocation(id: String) {
         val reply = next(id)
         assertEquals(401.0, reply["status"])
-        assertTrue((reply["body"] as Map<*, *>).isEmpty())
         assertNull(revoked)
         assertNotEquals("", channel.generation)
+        assertTrue((reply["body"] as Map<*, *>).isEmpty())
     }
 
     @Test fun rejectsReflectedSecretsAndBadJsonWithoutMaskingAccessErrors() {
