@@ -50,7 +50,7 @@ export function Disclosure({ children, open, toggle, technical, anchor, scrollOn
 	}, [open, scrollOnOpen]);
 	const Icon = technical ? CodeXml : ListTree;
 	return <div className="execution-details">
-		<button ref={trigger} data-anchor={anchor} aria-controls={id} aria-expanded={open} onClick={event => toggle(event.currentTarget)}>
+		<button className="inline-action" ref={trigger} data-anchor={anchor} aria-controls={id} aria-expanded={open} onClick={event => toggle(event.currentTarget)}>
 			<Icon aria-hidden />{technical ? "Technical details" : "Execution details"}<ChevronDown aria-hidden />
 		</button>
 		<div id={id} hidden={!open}>{children}</div>

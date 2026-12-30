@@ -23,6 +23,7 @@
 .empty-lanes > div + div { box-shadow: inset 0 1px var(--border); }
 .queue-groups { display: grid; column-gap: 18px; align-items: start; }
 .queue-lane { gap: 0; padding-bottom: .5rem; }
+.queue-bar + .inline-action { padding-block: 0 1.125rem; }
 .queue-lane:last-child { padding-bottom: 0; }
 .queue-bar button:first-child {
 	color: inherit; padding: 0; font-size: 1rem; justify-content: start; gap: .125rem .5rem;

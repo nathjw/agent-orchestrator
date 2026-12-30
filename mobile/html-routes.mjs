@@ -1,4 +1,5 @@
-import { drawer } from "./screen-space.mjs";
+import { actionLayout } from "./action-layout.mjs";
+import { drawer, reach } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 
 // Production shell, synthetic paired port. The AVD checks the actual document
@@ -8,26 +9,37 @@ export function htmlHost() {
 	const file = { path, name: "Bridge #1.HtM", kind: "file", registered: true, id: "chart", sha256: "2".repeat(64), size: 200002 };
 	const url = "ao://sessions/lab-0/river-200/artifacts/survey/Bridge%20%231.HtM";
 	const first = "1".repeat(64);
+	const reports = ["North.html", "South.html", "East.html", "West.html", "Creek.html", "Ridge.html"];
+	const long = "Crossing-" + "accessibility".repeat(8) + ".html";
 	const versions = [2, 1].map(version => ({ version, size: 200000 + version, fileFingerprint: String(version).repeat(64) }));
 	const saved = { kind: "artifact", sessionId: "child", projectId: "lab-0", reference: path, artifactId: file.id, version: 1, fingerprint: first };
 	window.htmlReply = (op, args, tasks, reply) => {
-		const lead = { ...tasks[0], status: "idle", taskLifecycle: "open", artifactFiles: [file] };
+		const lead = { ...tasks[0], status: "idle", taskLifecycle: "open", artifactFiles: [file,
+			{ ...file, path: "Pending.html", id: "pending", registered: false },
+			...reports.map(path => ({ ...file, path, id: path }))] };
 		const child = { ...lead, id: "child", taskParentId: lead.id, displayName: "Survey assistant", createdAt: "2026-11-02T08:00:00Z" };
 		const ok = body => { reply({ status: 200, body }); return true; };
 		switch (op) {
 			case "getSession": return ok({ session: args.sessionId === child.id ? child : lead });
 			case "listTaskAgents": return ok({ agents: [child] });
-			case "listSessionArtifactVersions": return ok({ path, versions });
+			case "listSessionArtifactVersions": return ok({ path: args.path, versions });
 			case "getSessionConversation": return ok({
 				sessionId: args.sessionId, controller: "ready", mode: "chat", conversationId: "survey",
-				turns: [{ id: "done", state: "completed", artifacts: { files: [{ path, status: "added" }] } }],
+				turns: [{ id: "done", state: "completed", artifacts: { files: [{ path, status: "added" }] } },
+					{ id: "bundle", state: "completed", artifacts: { files: reports.map(path => ({ path, status: "added" })) } },
+					{ id: "names", state: "completed", artifacts: { files: ["a/Map.html", "b/Map.html", long].map(path => ({ path, status: "added" })) } }],
 				messages: [url, "[Saved survey](" + url + ")", "Keep the draft while comparing these routes."].map((text, i) =>
 					({ kind: "message", id: "m" + i, role: "assistant", sequence: i + 1, revision: 1, text,
 						...(i === 2 && { turnId: "done", presentation: {
 							metadata: { sources: [{ reportId: "r", sender: { projectId: "lab-0", sessionId: "child" } }] },
 							reports: [{ id: "r", outputs: [{ kind: "artifact", reference: path }] }],
 						} }),
-					})),
+					})).concat([
+						{ kind: "message", role: "assistant", id: "names", turnId: "names", sequence: 6, revision: 1,
+							text: "Compare the two maps. Mentioning trail.html does not attach it." },
+						{ kind: "message", role: "assistant", id: "bundle", turnId: "bundle", sequence: 7, revision: 1,
+							text: "The six route reports are ready for review. Each includes the surveyed crossings and proposed detours.\n\n**Verified.** All six open offline. The bridge at the northern crossing is still closed." },
+					]),
 				activities: [{ event: "artifact", artifact: { path, name: "Presentation", savedVersion: 1, fingerprint: first,
 					artifactId: file.id, url: "/api/v1/sessions/river-200/artifact-files/survey/Bridge%20%231.HtM" } },
 				{ event: "render", render: { id: "r", path: "/api/v1/sessions/child/renders/r", title: "Chart", height: 400,
@@ -53,6 +65,43 @@ export async function checkHtmlRoutes({ page, button, before, capture }) {
 	await button(/River Atlas/).press("Enter");
 	await button(/Survey creek/).tap();
 	const draft = page.getByRole("textbox", { name: /^Message / });
+	const bundle = button(/^Preview HTML · river-200 · (North|South|East|West|Creek|Ridge)\.html$/);
+	await actionLayout({ page, capture, before }, "files", bundle, 6);
+	if (!before) {
+		const names = ["North.html", "South.html", "East.html", "West.html", "Creek.html", "Ridge.html"];
+		assert.deepEqual(await bundle.allTextContents(), names);
+		await bundle.last().scrollIntoViewIfNeeded();
+		await reach(...await bundle.all());
+		assert.ok(await bundle.evaluateAll(rows => rows.every((el, i) =>
+			el.querySelectorAll(":scope > svg").length === 2 && (!i || getComputedStyle(el).borderTopWidth === "1px"))));
+		assert.equal(await page.locator('[data-anchor="bundle"] .action-list').count(), 1);
+		await bundle.first().focus();
+		for (const [index, name] of names.entries()) {
+			if (index) await page.keyboard.press("Tab");
+			assert.ok(await bundle.nth(index).evaluate((el, path) => el === document.activeElement &&
+				el.dataset.destination === "ao://sessions/lab-0/river-200/artifacts/" + path, name));
+		}
+		assert.equal(await page.evaluate(() => window.calls.includes("listSessionArtifactVersions")), false);
+		await bundle.last().press("Enter");
+		await page.waitForFunction(() => !!window.report);
+		const selected = await page.evaluate(() => {
+			const args = window.report.args;
+			delete window.report;
+			window.finishReport("");
+			return args;
+		});
+		assert.deepEqual([selected.sessionId, selected.path, selected.version], ["river-200", "Ridge.html", 2]);
+		await page.getByRole("dialog").waitFor({ state: "detached" });
+		assert.ok(await bundle.last().evaluate(el => el === document.activeElement));
+		const mixed = page.locator('[data-anchor="names"] .action-row');
+		await actionLayout({ page, capture, before }, "names", mixed, 3);
+		assert.deepEqual(await mixed.locator("small").allTextContents(), ["a/", "b/"]);
+		assert.equal(await mixed.last().locator("bdi").textContent(), "Crossing-" + "accessibility".repeat(8) + ".html");
+		assert.equal(await button(/trail.html/).count(), 0);
+		const single = button(/river-200 · survey.*Preview HTML/);
+		await actionLayout({ page, capture, before }, "single", single, 1);
+		assert.ok(await single.evaluate(el => el.matches(":only-child")));
+	}
 	await draft.fill("Compare the bridge");
 	await draft.press("ArrowLeft");
 	await draft.press("Shift+ArrowLeft");
@@ -88,7 +137,6 @@ export async function checkHtmlRoutes({ page, button, before, capture }) {
 	};
 	const lead = "river-200";
 	assert.ok(await link.evaluate(el => el.offsetWidth >= 48 && el.offsetHeight >= 48));
-	assert.equal(await page.evaluate(() => window.calls.includes("listSessionArtifactVersions")), false);
 	await link.tap();
 	await request(lead, 2);
 	await finish(true);
@@ -101,19 +149,20 @@ export async function checkHtmlRoutes({ page, button, before, capture }) {
 	await page.setViewportSize({ width: 692, height: 716 });
 	await page.setViewportSize({ width: 351, height: 395 });
 	await page.waitForFunction(() => sessionStorage.view.includes("1111111111111111"));
-	assert.equal(await page.evaluate(() => window.calls.filter(op => op === "openHtmlArtifact").length), 2);
+	assert.equal(await page.evaluate(() => window.calls.filter(op => op === "openHtmlArtifact").length), 3);
 	await page.reload();
 	await request(lead, 1);
 	await finish();
 	assert.deepEqual(await draft.evaluate(el => [el.value, el.selectionStart, el.selectionEnd]), ["Compare the bridge", 16, 17]);
 	await page.setViewportSize({ width: 692, height: 716 });
 	await open(button(/river-200 · survey.*Preview HTML/), lead, 2);
-	await open(button(/^Preview HTML · river-200/), lead, 2);
+	await open(button(/^Preview HTML · river-200 · survey/), lead, 2);
 	await open(button(/^Preview HTML · child/), "child", 2);
 	await open(button(/Presentation.*Preview HTML/), lead, 1);
 	await open(button(/^survey.*Preview HTML/), "child", 1);
 	const tab = async name => { await button(/^Choose view/).tap(); await button(name).tap(); };
 	await tab("Results");
+	assert.ok(await button(/Pending.html.*Register this report/).isDisabled());
 	await open(button(/Delivery 2.*Preview HTML/), "child", 1);
 	await button("Inspect evidence").tap();
 	await open(button(/Delivery 1.*Preview HTML/), "child", 1);

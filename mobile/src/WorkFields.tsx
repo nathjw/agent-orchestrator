@@ -1,3 +1,4 @@
+import { RotateCcw } from "lucide-react";
 import { effectiveWorkflow, implementationLabel, implementationRef, workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
@@ -181,7 +182,7 @@ function LaunchReviewFields({ settings: s, options, change }: Controls) {
 					"This task · " + onOff(autoReview) + " · Project default · " + onOff(defaults.autoReview)}
 				disabled={!published || !reviewKey || !autoReview && eligibility?.implementationReview === false}
 				change={autoReview => change({ ...s, autoReview })} />
-			{!inherited && <button className="secondary" onClick={() => change({ ...s, autoReview: undefined })}>Use project default</button>}
+			{!inherited && <button className="inline-action" onClick={() => change({ ...s, autoReview: undefined })}><RotateCcw />Use project default</button>}
 			<ReviewerInfo options={options} autoReview={autoReview} />
 		</section>
 		<section>

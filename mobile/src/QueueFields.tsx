@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import { workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useState } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
@@ -130,7 +131,7 @@ export function Prerequisites({ scope, view, item, form, change }: Fields & { sc
 						<span>{dependencyLabel(view, row.id)}<small>{row.id}{reason && " · " + reason}</small></span>
 					</label>;
 				})}
-				{rows.length > limit && <button className="secondary" onClick={() => more(limit + 30)}>Show more</button>}
+				{rows.length > limit && <button className="inline-action" onClick={() => more(limit + 30)}><ChevronDown />Show more</button>}
 			</section>
 		</Sheet>}
 	</section>;
@@ -188,7 +189,7 @@ export function ReviewFields({ form, change, options, client }: Fields & { optio
 				additionalReviewers: extra.filter((_, n) => n + 1 !== i),
 			}, sources.filter((_, n) => n !== i))}>Remove reviewer {i}</button>}
 		</section>)}
-		{q.autoReview && extra.length < 8 && <button className="secondary" onClick={() => patch({
+		{q.autoReview && extra.length < 8 && <button className="inline-action" onClick={() => patch({
 			additionalReviewers: [...extra, { harness: "" }],
 		}, [...sources, { original: null }])}>
 			<PlusIcon />Add supporting reviewer</button>}

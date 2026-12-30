@@ -30,7 +30,8 @@
 }
 .byline .ghost { flex: none; }
 .activity-line { display: flex; align-items: center; gap: .5rem; }
-.activity-line > :is(button.secondary, details) { flex: 1; }
+.message-content > .action-list { margin-top: var(--pad); }
+.activity-line > :is(.action-row, details) { flex: 1; }
 .chat-time.day { display: block; text-align: center; }
 @container (width < 23rem) {
 	.byline { flex-wrap: wrap; row-gap: 0; }

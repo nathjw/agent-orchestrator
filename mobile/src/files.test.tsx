@@ -285,6 +285,23 @@ it.each([
 	expect(open).toHaveBeenCalledWith({ handle, project: "p", sessionId: "s", path });
 });
 
+it("groups explicit links and reports by destination, qualifying only duplicate filenames", () => {
+	const open = vi.fn();
+	const href = artifactLink("lab", "lead", "notes/Map.html");
+	render(<ArtifactLinks handle={handle} open={open} text={href + " and example.html"}
+		reports={[{ reference: href }, { project: "lab", sessionId: "archived", reference: "notes/Map.html" },
+			{ reference: artifactLink("second", "lead", "notes/Map.html") },
+			{ reference: artifactLink("lab", "lead", "docs/Survey.html") },
+			{ reference: "missing-owner.html" }, { reference: "https://example.invalid/file.html" }]} />);
+	const rows = screen.getAllByRole("button");
+	expect(rows.map(row => row.querySelector("bdi")?.textContent)).toEqual(["Map.html", "Map.html", "Map.html", "Survey.html"]);
+	expect(rows.map(row => row.querySelector("small")?.textContent)).toEqual(["lab · lead", "lab · archived", "second · lead", undefined]);
+	expect(rows[1]).toHaveAccessibleName("Preview HTML · archived · notes/Map.html · lab");
+	expect(rows[3]).toHaveAccessibleName("Preview HTML · lead · docs/Survey.html");
+	fireEvent.click(rows[1]);
+	expect(open).toHaveBeenCalledWith({ handle, project: "lab", sessionId: "archived", path: "notes/Map.html" });
+});
+
 const link = "ao://sessions/lab/archived/artifacts/docs/a%20%23%252F.md";
 function View({ client, target }: { client: PairedClient; target: Artifact }) {
 	const { open, viewer } = useEvidence({ project: "lab" }, client);

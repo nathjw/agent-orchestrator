@@ -1,3 +1,4 @@
+import { ActionRow, FileIcon } from "./ActionRow";
 import { Connection } from "./Header";
 import { createPortal } from "react-dom";
 import { HtmlPreview } from "./HtmlPreview";
@@ -6,7 +7,7 @@ import { useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNod
 import { CopyPreview, LiteralText, MarkdownReader, PartialPreview } from "./MarkdownReader";
 import { ImageViewer } from "./ImageViewer";
 import { WorkspaceIcon } from "./WorkspaceIcon";
-import { CheckIcon, FileTextIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { CheckIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { artifactAtPath, isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { artifactLink, parseArtifactLink } from "../../packages/shared/artifacts/links";
 import type { components } from "../../frontend/src/api/schema";
@@ -52,20 +53,7 @@ export function artifactReference(handle: string, link: string, version?: number
 		sessionId: parsed.sessionId, path: parsed.path, version };
 }
 
-// Only structured artifact outputs may resolve a relative path against
-// the reporting session. Never promote a workspace path or a generic attachment.
-export function ReportChip({ handle, reference, project, sessionId, open, fallback }: {
-	handle: string; reference: string; project?: string; sessionId?: string; open: (target: Artifact) => void; fallback?: ReactNode;
-}) {
-	if (typeof reference !== "string") return fallback;
-	const href = reference.startsWith("ao://") ? reference :
-		sessionId && !reference.includes(":") ? artifactLink(project || "__standalone__", sessionId, reference) : "";
-	const target = artifactReference(handle, href);
-	if (!target || !isHtmlArtifact(target)) return fallback;
-	return <button className="secondary" data-destination={href} onClick={() => open(target)}>
-		<FileTextIcon />Preview HTML · {target.sessionId} · {target.path}
-	</button>;
-}
+export type ReportLink = { reference: string; project?: string; sessionId?: string };
 
 export function sizeLabel(bytes: number) {
 	return bytes < 1024 ? bytes + " B" : bytes < 1048576 ? (bytes / 1024).toFixed(1) + " KiB" :
@@ -88,17 +76,51 @@ function linkDestination(raw: string, opening: string | undefined) {
 	return raw.slice(0, end);
 }
 
-export function ArtifactLinks({ text, handle, open }: { text: string; handle: string; open: (target: Artifact) => void }) {
-	const links = new Map<string, Artifact>();
+export function ArtifactLinks({ text = "", reports, handle, open, fallback }: {
+	text?: string; reports?: ReportLink[]; handle: string; open: (target: Artifact) => void; fallback?: ReactNode;
+}) {
+	const links = new Map<string, { href: string; target: Artifact; name: string; label: string }>();
+	const names = new Map<string, { projects: Set<string>; owners: Set<string>; paths: Set<string> }>();
+	function add(href: string, report = false) {
+		const target = artifactReference(handle, href);
+		if (!target || report && !isHtmlArtifact(target)) return;
+		const { project, sessionId, path } = target;
+		const key = JSON.stringify([project, sessionId, path]);
+		if (links.has(key)) return;
+		const full = sessionId + " · " + path;
+		const label = report ? "Preview HTML · " + full : full + (isHtmlArtifact(target) ? " · Preview HTML" : "");
+		const name = path.slice(path.lastIndexOf("/") + 1);
+		links.set(key, { href, target, name, label });
+		const group = names.get(name) ?? { projects: new Set<string>(), owners: new Set<string>(), paths: new Set<string>() };
+		group.projects.add(project);
+		group.owners.add(sessionId);
+		group.paths.add(path);
+		names.set(name, group);
+	}
 	for (const match of text.matchAll(/ao:\/\/sessions\/[^\s<>"`]+/g)) {
-		const link = linkDestination(match[0], text[match.index - 1]);
-		const target = artifactReference(handle, link);
-		if (target) links.set(link, target);
+		add(linkDestination(match[0], text[match.index - 1]));
 		if (links.size >= 16) break;
 	}
-	return Array.from(links, ([link, target]) => <button className="secondary" key={link} data-destination={link} onClick={() => open(target)}>
-		<FileTextIcon />{target.sessionId} · {target.path}{isHtmlArtifact(target) && " · Preview HTML"}
-	</button>);
+	// Only structured artifact outputs may resolve a relative path against
+	// the reporting session. Never infer a file from a name in the message.
+	for (const { reference, project, sessionId } of reports ?? []) {
+		if (typeof reference !== "string") continue;
+		if (reference.startsWith("ao://")) add(reference, true);
+		else if (sessionId && !reference.includes(":")) add(artifactLink(project || "__standalone__", sessionId, reference), true);
+	}
+	if (!links.size) return fallback;
+	return <div className="action-list" role="group" aria-label="Linked files">
+		{Array.from(links.values(), ({ href, target, name, label }) => {
+			const { projects, owners, paths } = names.get(name)!;
+			const project = projects.size > 1 ? target.project || "Standalone" : "";
+			const detail = [project, owners.size > 1 && target.sessionId, paths.size > 1 && target.path.slice(0, -name.length)]
+				.filter(Boolean).join(" · ");
+			return <ActionRow key={href} icon={<FileIcon path={target.path} />} data-destination={href}
+				aria-label={project ? label + " · " + project : label} onClick={() => open(target)}>
+				<bdi>{name}</bdi>{detail && <small>{detail}</small>}
+			</ActionRow>;
+		})}
+	</div>;
 }
 
 export async function versions(api: PairedClient, target: Artifact, signal: AbortSignal) {

@@ -7,10 +7,10 @@
 .run-gate h2 { font-size: 1.125rem; line-height: 1.35; }
 .run-gate + .run-gate { border-top: 1px solid var(--border); padding-top: var(--pad); }
 .run-choices { display: grid; }
-.run-choices button, .compare-file { text-align: left; padding: .5rem .75rem; justify-content: start; }
+.run-choices button { text-align: left; padding: .5rem .75rem; justify-content: start; }
 .run-choices button { display: grid; gap: .125rem; justify-content: stretch; }
 .run-choices button[aria-pressed=true] { border-color: var(--blue); background: var(--selected); }
-.run-choices small, .compare-file small { display: block; font-weight: 400; }
+.run-choices small { display: block; font-weight: 400; }
 .run-view summary, .run-reader summary, .companion summary { cursor: pointer; min-height: 48px; padding-block: .75rem; }
 .run-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .375rem; }
 .run-tools button:not(.compare-file), .run-tools select { flex: 1 0 8rem; padding: .375rem; margin: 0; font-size: .9375rem; }

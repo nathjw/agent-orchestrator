@@ -2,7 +2,8 @@ import { useChatRequest, type RequestInbox, type RequestSearch } from "./ChatReq
 import { Pull } from "./Pull";
 import { createPortal } from "react-dom";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
+import { ActionRow, FileIcon } from "./ActionRow";
+import { BotIcon } from "../../packages/product-ui/src/icons";
 import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../frontend/src/renderer/lib/render-frame";
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
@@ -21,7 +22,7 @@ import { ReviewCopies } from "./ReviewerRows";
 import { reviewTarget, type Reviewer } from "./reviewers";
 import { crossesGap, reviewInstance, reviewerLive, type ChatScope, type ThreadSnapshot, acceptsMessages, activeTurn, canQuote, canReply, liveChatSession, chatWrite, checkDestination, reviewWriteTarget, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
-import { ArtifactLinks, artifactReference, ReportChip, useEvidence } from "./Evidence";
+import { ArtifactLinks, artifactReference, type ReportLink, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
 import { ApprovalMenu } from "./ApprovalPolicy";
 import { ModelEffortMenu } from "./ModelEffort";
@@ -62,7 +63,8 @@ function visibleActivity(item: Activity) {
 	return item.activityKind !== "system" || item.detail?.event !== "goal.updated";
 }
 
-function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture }: {
+function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture, reports }: {
+	reports?: ReportLink[];
 	message: Message; uploads: Uploads[]; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
 	handle: string; preview: ReturnType<typeof useEvidence>["open"];
 }) {
@@ -73,8 +75,11 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 	const author = human ? "You" : message.senderDisplayName || (assistant ? name : message.origin);
 	const time = useMemo(() => stamp && <TimeButton stamp={stamp} clock={clock} turn={turn} />, [stamp, clock, turn]);
 	const feedback = useMemo(() => pullRequestEvent(message, open), [message, open]);
-	if (feedback) return <article data-anchor={message.id} data-sequence={message.sequence}>{feedback}</article>;
+	if (feedback) return <article data-anchor={message.id} data-sequence={message.sequence}>{feedback}
+		<ArtifactLinks reports={reports} handle={handle} open={preview} /></article>;
 	const { body, content: parts } = promptParts(message.text, message.content, message.clientMessageId, uploads);
+	// Markdown already renders inline destinations. Only collect the remaining explicit links.
+	const links = !message.bodyRef && body.includes("ao://sessions/") ? body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "") : "";
 	function selected() {
 		const selection = window.getSelection();
 		if (selection?.rangeCount && content.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) {
@@ -110,8 +115,7 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 			<div ref={content} className="message-text">{message.bodyRef ?
 				<ReplyExcerpt item={message} author={[author, stamp?.short].filter(Boolean).join(" · ")} /> :
 				<Markdown text={body} open={open} />}</div>
-			{!message.bodyRef && body.includes("ao://sessions/") && <ArtifactLinks text={body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")}
-				handle={handle} open={preview} />}
+			{(links || reports?.length) ? <ArtifactLinks reports={reports} text={links} handle={handle} open={preview} /> : null}
 		</div>
 		{human && time}
 	</article>;
@@ -338,11 +342,11 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 		(row.needsResume ? "Resume from the task menu" : chat.threadState?.status === "closed" || chat.threadState?.archivedAt ||
 			chat.threadState?.closedAt ? "Conversation closed" : presentation(row).label + " · " + chat.controller));
 
-	function entry(item: typeof rows[number]) {
+	function entry(item: typeof rows[number], reports: ReportLink[]) {
 		if (Array.isArray(item)) return <Steps rows={item} scope={view} visit={visit}
 			runs={runs} save={save} />;
 		const stamp = times.get(item.id);
-		if (item.kind === "message") return <Bubble uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
+		if (item.kind === "message") return <Bubble reports={reports} uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
 			turn={turns.get(item.turnId ?? "")} open={visit} receipt={recordedId && recordedId === item.clientMessageId ? "Message recorded" : undefined}
 			capture={nav && row.kind === "orchestrator" && scope.project ? text => {
 				// Back can close the loading sheet before the editor mounts.
@@ -397,12 +401,14 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 			const version = saved?.savedVersion ?? (rendered?.version || undefined);
 			const sessionId = saved ? renderResourceOwner(saved.url) : rendered?.sessionId;
 			if (file && sessionId) return <article className="activity-line" data-anchor={item.id} data-sequence={item.sequence}>
-				<button className="secondary" onClick={() => open({ handle, project: rendered?.projectId ?? scope.project, sessionId,
-					path: file.path, artifactId: file.artifactId, version,
-					fingerprint: saved?.fingerprint ?? (typeof rendered?.fingerprint === "string" ? rendered.fingerprint : undefined) })}>
-					<FileTextIcon /><span>{saved?.name || file.path}</span>
-					{isHtmlArtifact(file) && <small> · Preview HTML{version && " · v" + version}</small>}
-				</button>
+				<ActionRow icon={<FileIcon path={file.path} />}
+					aria-label={[saved?.name || file.path, isHtmlArtifact(file) && "Preview HTML", version && "v" + version].filter(Boolean).join(" · ")}
+					onClick={() => open({ handle, project: rendered?.projectId ?? scope.project, sessionId,
+						path: file.path, artifactId: file.artifactId, version,
+						fingerprint: saved?.fingerprint ?? (typeof rendered?.fingerprint === "string" ? rendered.fingerprint : undefined) })}>
+					<bdi>{saved?.name || file.path}</bdi>
+					{version && " · v" + version}
+				</ActionRow>
 			</article>;
 		}
 		// Inbox can confirm a Desktop resolution before this page catches up.
@@ -442,6 +448,17 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 					const id = first.id;
 					const presentation = !Array.isArray(item) ? item.presentation : undefined;
 					const metadata = presentation?.metadata ?? (!Array.isArray(item) && item.kind === "message" ? item.messageMetadata : undefined);
+					const reports: ReportLink[] = (turnFiles.get(id) ?? []).map(reference =>
+						({ reference, project: scope.project, sessionId: row.id }));
+					for (const source of metadata?.sources?.length ? metadata.sources : metadata ? [metadata] : []) {
+						const report = presentation?.reports?.find(r => r.id === source.reportId);
+						const owner = source.sender ?? source.emitter;
+						for (const a of source.result?.artifacts ?? []) reports.push({ reference: a.href });
+						for (const output of report?.outputs ?? []) {
+							if (output.kind === "artifact") reports.push({ reference: output.reference,
+								sessionId: owner?.sessionId, project: owner?.projectId });
+						}
+					}
 					return <Fragment key={id}>{gap && <div>
 						<small>Some messages between these entries are unloaded.</small>
 						<button className="ghost" onClick={() => {
@@ -450,20 +467,9 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 							jump.current?.();
 							if (!messageId) recent();
 						}}>Return to recent history</button>
-					</div>}<Day stamp={times.get(id)} />{entry(item)}
+					</div>}<Day stamp={times.get(id)} />{entry(item, reports)}
 						{!Array.isArray(item) && item.desktopDetails && item.kind === "message" && <small>Additional message details are available on Desktop.</small>}
-						{turnFiles.get(id)?.map(path => <ReportChip key={path} reference={path}
-							handle={handle} project={scope.project} sessionId={row.id} open={open} />)}
-						{metadata && (metadata.sources?.length ? metadata.sources : [metadata]).map((source, index) => {
-							const report = presentation?.reports?.find(r => r.id === source.reportId);
-							const owner = source.sender ?? source.emitter;
-							return <Fragment key={index}>
-								{source.result?.artifacts?.map(a => <ReportChip key={a.href} reference={a.href} handle={handle} open={open} />)}
-								{report?.outputs?.map((output, i) => output.kind === "artifact" &&
-									<ReportChip key={i} handle={handle} reference={output.reference} sessionId={owner?.sessionId}
-										project={owner?.projectId} open={open} />)}
-							</Fragment>;
-						})}
+						{first.kind !== "message" && !!reports.length && <ArtifactLinks reports={reports} handle={handle} open={open} />}
 					</Fragment>;
 				})}
 				{chat.desktopDetails && <small>Additional conversation details are available on Desktop.</small>}

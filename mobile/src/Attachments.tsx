@@ -2,7 +2,8 @@ import { Maximize2 } from "lucide-react";
 import type { Reviewer } from "./reviewers";
 import type { Uploads } from "./PromptFiles";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from "react";
-import { ChevronIcon, FileTextIcon, PaperclipIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { ActionRow, FileIcon } from "./ActionRow";
+import { ChevronIcon, PaperclipIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { ChatArrow } from "./ChatArrow";
 import { conversationPageLimit, HostError, StaleWrite, type Session, type Conversation, type Excerpt, type FileScope, type PairedClient } from "./client";
 import { checkLimits, documents, local, submitFiles, tooLong, validateSelection, type Address, type FileEntry, type Saved } from "./files";
@@ -104,25 +105,25 @@ export function AttachmentRows<T extends FileEntry>({ files, preview, remove, di
 	files: T[]; preview: (file: T) => void; remove?: (file: T) => void;
 	disabled?: boolean; checking?: boolean; expired?: boolean;
 }) {
-	return files.map((file, i) => {
+	const rows = files.map((file, i) => {
 		const label = file.name + " · " + (i + 1) + " of " + files.length + " · " + sizeLabel(file.bytes);
 		const detail = local(file) ? checking ? "Checking access…" : expired ? "Check access" :
 			file.staged ? "Staged on host" : "Ready" : "Saved on host";
 		const id = local(file) ? file.id : file.path;
-		return <div className="row file-chip" key={id} data-anchor={local(file) ? undefined : id}>
-			<button className="ghost" aria-label={"Preview " + label + " · " + detail}
+		return <div className="file-chip" key={id} data-anchor={local(file) ? undefined : id}>
+			<ActionRow icon={<FileIcon path={file.name} />} aria-label={"Preview " + label + " · " + detail}
 				disabled={disabled || local(file) && (checking || expired)}
 				onClick={event => {
 					event.currentTarget.focus({ preventScroll: true });
 					preview(file);
 				}}>
-				<FileTextIcon /><span><bdi>{file.name}</bdi><small>{sizeLabel(file.bytes)} · {detail}</small></span>
-				{!local(file) && <ChevronIcon direction="right" />}
-			</button>
+				<bdi>{file.name}</bdi><small>{sizeLabel(file.bytes)} · {detail}</small>
+			</ActionRow>
 			{remove && <button className="ghost" disabled={disabled} aria-label={"Remove " + label}
 				onClick={() => remove(file)}><XIcon /></button>}
 		</div>;
 	});
+	return remove ? rows : <div className="action-list">{rows}</div>;
 }
 
 function usePicker(address: Address, files: FileEntry[], change: (files: FileEntry[]) => void, status: (value: boolean) => void) {

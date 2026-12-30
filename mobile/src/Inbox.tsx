@@ -1,4 +1,4 @@
-import { Bell, History } from "lucide-react";
+import { Bell, ChevronDown, ChevronUp, History } from "lucide-react";
 import { HeaderOptions, ScreenHeader } from "./Header";
 import { useEffect, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
@@ -116,11 +116,11 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 					{activity && unread(e) ? <span className="unread" role="img" aria-label="Unread" /> : detail && <ChevronIcon direction="right" />}
 				</button>;
 			})}
-			{query.previous && <button className="secondary" data-destination={JSON.stringify(["previous", project, activity, query.value?.pages])}
-				disabled={!query.verified || query.paging} aria-busy={query.paging} onClick={query.previous}>Earlier pages</button>}
-			{query.value?.more && <button className="secondary" data-destination={JSON.stringify(["more", project, activity, query.value?.pages])}
+			{query.previous && <button className="inline-action" data-destination={JSON.stringify(["previous", project, activity, query.value?.pages])}
+				disabled={!query.verified || query.paging} aria-busy={query.paging} onClick={query.previous}><ChevronUp />Earlier pages</button>}
+			{query.value?.more && <button className="inline-action" data-destination={JSON.stringify(["more", project, activity, query.value?.pages])}
 				disabled={!query.verified || query.paging} aria-busy={query.paging} onClick={query.more}>
-				Partial count · Load more {activity ? "activity" : "requests"}</button>}
+				<ChevronDown />Partial count · Load more {activity ? "activity" : "requests"}</button>}
 			{!activity && (other.length === 1 ? links("list") : other.length > 1 &&
 				<details className="other-projects"><summary>{other.length} other projects need you</summary>{links("list")}</details>)}
 		</ReadingPane>

@@ -1,12 +1,13 @@
+import { ActionRow } from "./ActionRow";
 import { AgentActions } from "./AgentActions";
-import { ArtifactLinks, ReportChip, useEvidence } from "./Evidence";
+import { ArtifactLinks, useEvidence } from "./Evidence";
 import { BotIcon, ChevronIcon } from "../../packages/product-ui/src/icons";
 import type { Assignment, PairedClient, Report, Session } from "./client";
 import { readPage, restriction } from "./conversation";
 import { agent, archived, instance, presentation, taskRoute, title, useLive } from "./discovery";
 import type { Navigation } from "./Shell";
 import { useRefreshRead } from "./Pull";
-import { History } from "lucide-react";
+import { History, MessageSquare } from "lucide-react";
 import { ReviewerRow } from "./ReviewerRows";
 import { isWorkflowPass, type Reviewer, type useReviews } from "./reviewers";
 import { useView } from "./Workspace";
@@ -20,13 +21,13 @@ function PendingRequests({ client, row, open }: { client?: PairedClient; row: Se
 	const links = pending.value?.activities.filter(a => a.status === "pending" && ["approval", "user_input"].includes(a.activityKind));
 	return <>
 		<QueryState query={pending} name="pending requests" />
-		{links?.map(item => <button key={item.id} className="secondary" onClick={() => open(item.id, pending.value!.conversationId)}>
-			{item.activityKind === "approval" ? "Review permission" : "Answer question"} · {item.summary}</button>)}
+		{links?.map(item => <ActionRow key={item.id} icon={<MessageSquare />} onClick={() => open(item.id, pending.value!.conversationId)}>
+			{item.activityKind === "approval" ? "Review permission" : "Answer question"} · {item.summary}</ActionRow>)}
 	</>;
 }
 
 function Member({ stale, handle, preview, lead, row, client, nav, work, reports }: Props & { preview: ReturnType<typeof useEvidence>["open"]; row: Session; work: Assignment[]; reports: Report[] }) {
-	const chip = { handle, project: row.projectId, sessionId: row.id, open: preview };
+	const owner = { project: row.projectId, sessionId: row.id };
 	const chat = row.mode === "chat";
 	const blocked = restriction(row) || restriction(lead);
 	function open(turnId?: string, messageId?: string, conversationId?: string) {
@@ -52,8 +53,9 @@ function Member({ stale, handle, preview, lead, row, client, nav, work, reports 
 		{work.map(w => <div key={w.id}>
 			<small>{w.operation} · {w.phase}{w.outcome && " · " + w.outcome}</small>
 			{w.turnId && chat && <button className="ghost" onClick={() => open(w.turnId)}>Assigned turn · {w.turnId}</button>}
-			{w.resultExcerpt && <><pre>{w.resultExcerpt}</pre><ArtifactLinks text={w.resultExcerpt} handle={handle} open={preview} /></>}
-			{w.artifacts?.map(a => <ReportChip key={a.href} {...chip} reference={a.href} />)}
+			{w.resultExcerpt && <pre>{w.resultExcerpt}</pre>}
+			<ArtifactLinks text={w.resultExcerpt} handle={handle} open={preview}
+				reports={w.artifacts?.map(a => ({ ...owner, reference: a.href }))} />
 			{(w.blockedReason || w.errorMessage) && <p>{w.blockedReason || w.errorMessage}</p>}
 		</div>)}
 		{!!reports.length && <details>
@@ -63,7 +65,7 @@ function Member({ stale, handle, preview, lead, row, client, nav, work, reports 
 				{(r.note || r.message) && <><pre>{r.note || r.message}</pre><ArtifactLinks text={r.note || r.message || ""} handle={handle} open={preview} /></>}
 				{r.outputs?.map((output, index) => <div key={index}>
 					<strong>{output.label || output.kind.replaceAll("_", " ")}</strong>
-					{output.kind === "artifact" ? <ReportChip {...chip} reference={output.reference}
+					{output.kind === "artifact" ? <ArtifactLinks handle={handle} open={preview} reports={[{ ...owner, reference: output.reference }]}
 						fallback={<pre>{output.reference}</pre>} /> : <pre>{output.reference}</pre>}
 				</div>)}
 			</div>)}
