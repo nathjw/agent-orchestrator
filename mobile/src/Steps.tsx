@@ -274,7 +274,8 @@ const partKey = (row: Activity, part: Part) => JSON.stringify(["part", row.id, p
 function Disclosure({ scope, row, part }: { scope: Scope; row: Activity; part: Part }) {
 	const [open, set] = useView(scope, partKey(row, part), false);
 	const output = part.name === "Output";
-	const name = output && !part.note ? (open ? "Hide full output" : "Read full output") : part.name;
+	const name = output && truncationNote(part.value) ? "Output unavailable" :
+		output && !part.note ? (open ? "Hide full output" : "Read full output") : part.name;
 	return <>
 		<button className="step-part" aria-label={part.shortNote ? name + " · " + part.note : undefined}
 			aria-expanded={open} onClick={() => set(open ? undefined : true)}>
@@ -326,7 +327,7 @@ function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
 		</button> : <div className="step-title">{heading}</div>}
 		{expanded && <div className="step-body" role="group" aria-label={short}>
 			{command && <pre tabIndex={0} aria-label="Command">{command}</pre>}
-			{row.bodyRef && <ReadBody item={row} author={short} visit={visit} />}
+			{row.bodyRef && <ReadBody item={row} author={short} step />}
 			{summary && <div>
 				<Markdown text={summary} open={visit} />
 				{!!d?.textTruncated && <small>This thinking text is longer than Orchestrator stores, so it stops early.</small>}

@@ -177,6 +177,9 @@ export async function checkActivity({ page, button, before, capture, back }) {
 		await record("compacting");
 		return;
 	}
+	await size(320, 680);
+	assert.ok((await pane.boundingBox()).height >= 680 * .8);
+	await reach(field, button("Queue message"));
 	await line.evaluate(el => {
 		window.statusSlot = el;
 		window.changes = 0;
@@ -344,6 +347,24 @@ async function checkRequests({ page, button, before, capture, back, size, sizes,
 				} else await reach(cue);
 			}
 			await record("latest", width);
+		}
+		if (!before && scene === "approval") {
+			await size(280, 680, 2);
+			const bounds = await cue.evaluate(el => {
+				const range = document.createRange();
+				range.selectNodeContents(el.childNodes[1]);
+				const label = range.getBoundingClientRect();
+				const button = el.getBoundingClientRect();
+				return { top: label.top, bottom: label.bottom, height: button.height,
+					start: button.top, end: button.bottom };
+			});
+			const viewport = await pane.boundingBox();
+			const composer = await page.locator(".reply").boundingBox();
+			await record("large-text", 280);
+			assert.ok(bounds.height >= 48 && bounds.start <= bounds.top && bounds.bottom <= bounds.end, JSON.stringify(bounds));
+			assert.ok(viewport.y + viewport.height <= bounds.start && bounds.end <= composer.y);
+			await reach(cue);
+			await size(...sizes[0]);
 		}
 		if (scene === "unknown") continue;
 		if (before) {

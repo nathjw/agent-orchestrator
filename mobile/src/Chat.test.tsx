@@ -1901,6 +1901,65 @@ it("keeps the open result after an earlier step fails and respects an explicit c
 	expect(screen.getByText("Result 3")).toBeVisible();
 });
 
+it("keeps a paginated result and its pending read when an earlier step fails", async () => {
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	const ref = { ...bodyRef, format: "output" as const };
+	state.chat.mobilePage = true;
+	state.chat.activities = commands(4);
+	state.chat.activities[1].status = "running";
+	state.chat.activities[3].bodyRef = ref;
+	state.chat.latestSequence = 5;
+	render(view(client));
+	fireEvent.click(await screen.findByText("4 steps"));
+	fireEvent.click(button(/^Read file-3/));
+	fireEvent.click(button("Read full output"));
+	const dialog = screen.getByRole("dialog", { name: "Command output" });
+	const deliver = (index: number, text: string) => act(async () => calls[index].respond(200,
+		{ token: ref.token, offset: index * 4, next: index * 4 + 4, text }));
+	await deliver(0, "One ");
+	fireEvent.click(button("Load more"));
+	await deliver(1, "Two ");
+	fireEvent.click(button("Load more"));
+	state.chat.activities[1] = { ...state.chat.activities[1], status: "failed", revision: 2 };
+	act(() => client.invalidate());
+	await screen.findByText("Failed");
+	expect(screen.getByRole("dialog")).toBe(dialog);
+	expect(dialog).toHaveTextContent("One Two");
+	await deliver(2, "More");
+	expect(dialog).toHaveTextContent("One Two More");
+	expect(calls).toHaveLength(3);
+	fireEvent.click(button("Return to conversation"));
+	expect(button("Read full output")).toHaveFocus();
+	fireEvent.click(button("Read full output"));
+	fireEvent.click(button(/^2 steps/));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	fireEvent.click(button(/^2 steps/));
+	fireEvent.click(button("Read full output"));
+	state.chat.activities = state.chat.activities.slice(0, 3);
+	state.chat.messages.push(message(5, "Replaced the call"));
+	act(() => client.invalidate());
+	await screen.findByText("Replaced the call");
+	expect(screen.queryByRole("dialog")).toBeNull();
+	client.close();
+});
+
+it("identifies a discarded MCP command result without offering full output", async () => {
+	const { state, view, connect, calls } = fixture();
+	state.chat.activities = [{ ...commands(1)[0], activityKind: "mcp_tool", summary: "Called lab/shell",
+		detail: { arguments: { cmd: "npm test" }, result: { truncated: true, bytes: 9216,
+			note: "payload exceeded the daemon's tool payload cap and was not stored" } } }];
+	state.chat.latestSequence = 2;
+	render(view(connect()));
+	fireEvent.click(await screen.findByText("1 step"));
+	fireEvent.click(within(document.querySelector<HTMLElement>(".step")!).getByRole("button"));
+	expect(screen.getByLabelText("Command")).toHaveTextContent("npm test");
+	expect(screen.queryByText("Read full output")).toBeNull();
+	fireEvent.click(button("Output unavailable"));
+	expect(screen.getByText(/9 KB.*not kept/)).toBeVisible();
+	expect(calls).toHaveLength(0);
+});
+
 it("reclaims old disclosure choices for a send receipt after cycling through steps", async () => {
 	const { state, view, connect, calls } = fixture();
 	const entries: [string, unknown][] = [];

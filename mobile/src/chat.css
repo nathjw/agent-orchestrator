@@ -331,16 +331,18 @@
 .chat-work svg { width: 1rem; height: 1rem; }
 .chat-work .lucide-loader-circle { animation: work-spin 1.2s linear infinite; }
 @keyframes work-spin { to { transform: rotate(360deg); } }
-.chat-work:has(.request-link) { padding: 0; }
+.chat-work:has(.request-link) { height: auto; min-height: var(--work-height); padding: 0; }
 .chat-work .request-link {
-	display: flex; align-items: center; gap: 9px; justify-content: flex-start; height: 100%; min-height: 0;
+	display: flex; align-items: center; gap: 9px; justify-content: flex-start; min-height: var(--work-height);
 	background: transparent; color: var(--amber); outline-offset: -3px; font: inherit; padding: 0 clamp(17px, 4vw, 1.375rem);
 }
 .compact-event { min-height: 20px; color: var(--muted-foreground); font-size: .8125rem; }
 .compact-event svg { width: .9375rem; height: .9375rem; }
 /* On a short IME resize, let a long draft scroll before it crowds out
    the reading pane. Keep the queue and the jump target in normal reach. */
-.chat:has(> .chat-work) { --work-height: max(29px, 1.375rem); }
+/* Leave 80% of the viewport for chat after the bar and single-line reply.
+   Keep at least one scaled line when the window is shorter. */
+.chat:has(> .chat-work) { --work-height: clamp(1.375rem, 20dvh - var(--bar) - 60px, 29px); }
 .ime .chat:has(> .chat-work) { --work-height: max(23px, 1.375rem); }
 .chat:has(> .chat-work .request-link) { --work-height: max(48px, 1.27rem); }
 .chat:has(> .chat-work) > .reply { max-height: min(75%, 100% - 48px - var(--work-height)); }

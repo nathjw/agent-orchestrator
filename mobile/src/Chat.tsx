@@ -7,13 +7,13 @@ import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../front
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { PromptFiles, promptParts, type Uploads } from "./PromptFiles";
-import { excerptQuote, OpenReply, ReadBody, ReaderSource, ReplyExcerpt, ReplyReader } from "./ReplyReader";
+import { excerptQuote, OpenReply, ReadBody, ReplyExcerpt, ReplyReader } from "./ReplyReader";
 import { ChevronUp, CircleCheck, CloudAlert, History, Quote, RotateCw, Square } from "lucide-react";
 import { FileComposer, type Echo } from "./Attachments";
 import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
 import { string } from "./interaction";
-import { pullRequestEvent } from "./PullRequestEvent";
+import { FeedbackSource, pullRequestEvent } from "./PullRequestEvent";
 import { copyMessage, sourceSelection } from "./ChatText";
 import { Markdown, PlainPrompt } from "./Markdown";
 import { conversationPageLimit, HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
@@ -154,6 +154,13 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 	const [recordedId, markRecorded] = useState<string>();
 	const [link, inspect] = useState("");
 	const [reading, read] = useState<Parameters<typeof ReplyReader>[0]["target"]>();
+	// During a group split React detaches and reattaches the same call's
+	// button in one commit. Only close if the owner is still absent afterwards.
+	const [owner, setOwner] = useState<HTMLButtonElement | null>(null);
+	useLayoutEffect(() => {
+		if (reading?.stepId && !owner) read(undefined);
+		if (!reading && owner?.isConnected) owner.focus({ preventScroll: true });
+	}, [reading, owner]);
 	const [problem, report] = useState("");
 	const [confirm, ask] = useState<{ turn: string; provider?: string; client: PairedClient }>();
 	const [stopping, stop] = useView<string | undefined>(view, "interruptPending", undefined);
@@ -415,12 +422,12 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 			</>}
 		</article>;
 	}
-	return <OpenReply.Provider value={read}>
+	return <OpenReply.Provider value={{ open: read, reading, setOwner }}>
 		{(!reviewer || chat.reviewId === reviewer.reviewId) && <ChatContext usage={chat.usage} />}
 		{!closedLead && <ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{!closedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{reason && <small>Read-only · {reason}</small>}
-		<ReaderSource.Provider value={{ client, scope, refreshEntry }}><div className="thread document" onCopy={copyMessage}>
+		<FeedbackSource.Provider value={{ client, scope, refreshEntry }}><div className="thread document" onCopy={copyMessage}>
 			<ReadingPane jumpRef={jump} scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={request.pin ?? messageId}>
 				{request.boundary ? <div className="earlier">
 					<button className="ghost" onPointerDown={event => event.preventDefault()} onClick={request.reveal}>
@@ -468,7 +475,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 					<small role="status">You · {echo.status}</small>{echo.quote && <blockquote>{echo.quote.text}</blockquote>}<PlainPrompt text={echo.text} />
 				</article>)}
 			</ReadingPane>
-		</div></ReaderSource.Provider>
+		</div></FeedbackSource.Provider>
 		{closed && problem && <p role="alert">{problem}</p>}
 		{reviewer ? <ReviewCopies lead={lead} member={reviewer} excludeVersion={scope.version} /> :
 			<EarlierDraft scope={{ ...view, version: "1" }} />}

@@ -1,4 +1,4 @@
-import { memo, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Info } from "lucide-react";
 import { GitPullRequestIcon } from "../../packages/product-ui/src/icons";
 import {
@@ -10,13 +10,14 @@ import type { Activity, Message } from "./conversation";
 import { Evidence } from "./Evidence";
 import { copyMessage } from "./ChatText";
 import { createMarkdownRenderer, markdownPreview } from "./Markdown";
-import { readSection, ReaderSource, ReplyReader, validBodyRef } from "./ReplyReader";
+import { readSection, ReplyReader, validBodyRef } from "./ReplyReader";
 import { Sheet } from "./Surface";
 
 type FileTarget = Parameters<typeof Evidence>[0]["target"];
 type Open = (href: string, display?: (file: FileTarget) => void) => void;
 type Source = Pick<Parameters<typeof ReplyReader>[0], "client" | "scope" | "refreshEntry">;
 type Target = Parameters<typeof ReplyReader>[0]["target"];
+export const FeedbackSource = createContext<Source | null>(null);
 
 function Reference({ url, open, children, label }: { url?: string; open: Open; children: ReactNode; label?: string }) {
 	const href = forgeURL(url);
@@ -134,7 +135,7 @@ function findingsPage(items: Finding[], start: number, preview: boolean, open: O
 
 function Findings({ items, heading, open }: { items: Finding[]; heading: string; open: Open }) {
 	const [start, move] = useState<number>();
-	const source = useContext(ReaderSource);
+	const source = useContext(FeedbackSource);
 	const [file, select] = useState<FileTarget>();
 	// Keep the normal link and owner checks, but open files above the
 	// reader. The companion pane is inert while this sheet is modal.
@@ -241,7 +242,7 @@ function Projected({ source, target, prefix, open }: { source: Source; target: T
 }
 
 function ProjectedEvent({ target, prefix, open }: { target: Target; prefix: string; open: Open }) {
-	const source = useContext(ReaderSource);
+	const source = useContext(FeedbackSource);
 	if (!source) return <Original text={prefix} target={target} open={open} />;
 	const { scope, client } = source;
 	const key = JSON.stringify([client?.key(), scope.instance, scope.owner, scope.kind, scope.version]);
