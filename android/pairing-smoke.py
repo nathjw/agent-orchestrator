@@ -812,7 +812,8 @@ def check_adaptive(port):
         report_versions = {1: report}
         online.set()
     phases = ("HtmlViewerTest#saveOriginals", "HtmlViewerTest#reportDownloads") if downloads else (
-                  "LauncherIconTest#keyCrew", "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
+                  "LauncherIconTest#keyCrew", "LaunchSurfaceTest#lateLightHintRecoloursVisibleError",
+                  "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
                   "AdaptiveTest#isolatedFilePreviews", "AdaptiveTest#imageGestures", "WorkdayTest#cover", "WorkdayTest#expanded",
                   "HtmlViewerTest#interactiveReport", "HtmlViewerTest#reclaimAfterRestart", "HtmlViewerTest#largeReports",
                   "HtmlViewerTest#attachedReply")
@@ -871,7 +872,7 @@ def check_adaptive(port):
         ], text=True, timeout=180 if downloads or html_only else 110)
         if "OK (1 test)" not in result or "FAILURES" in result:
             # Only print test locations. Runner diagnostics can contain input values.
-            for location in re.findall(r"(?:LauncherIconTest|AdaptiveTest|WorkdayTest|HtmlViewerTest|ImageDetail)[.]kt:[0-9]+", result):
+            for location in re.findall(r"(?:LauncherIconTest|LaunchSurfaceTest|AdaptiveTest|WorkdayTest|HtmlViewerTest|ImageDetail)[.]kt:[0-9]+", result):
                 print(phase, location)
             if phase.startswith("WorkdayTest#") and os.getenv("AO_CAPTURE"):
                 image = subprocess.run(["adb", "exec-out", "run-as", package, "cat", "cache/workday.png"],

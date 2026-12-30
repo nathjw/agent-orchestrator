@@ -22,6 +22,7 @@ function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[]
 	const data = { ...scope, synced: 1, projects: ["same", "other"].map(id => ({ id, name: id })) as Projects["projects"] };
 	const calls: string[] = [];
 	const feed = { beforePage: (_page: number) => {}, snapshot: undefined as string | undefined, status: 200 };
+	const paging = { hold: false, release: () => {} };
 	const attention = { hasMore: false, status: 200, hold: false, release: () => {} };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const request = JSON.parse(raw);
@@ -29,15 +30,18 @@ function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[]
 		if (op === "cancel") return;
 		calls.push(op);
 		if (op === "getInbox" && args.view === "activity") feed.beforePage(args.page);
+		const page = !paging.hold ? { sessions } : args.cursor ?
+			{ sessions: sessions.slice(1) } : { sessions: sessions.slice(0, 1), nextCursor: "older" };
 		const body = op === "getInbox" ? args.view === "activity" ?
 			{ activitySnapshot: feed.snapshot, entries: activity.slice((args.page - 1) * 60, args.page * 60), hasMore: activity.length > args.page * 60 } :
 			{ entries, hasMore: attention.hasMore } :
 			op === "getProjectWorkQueue" ? { queue: { projectId: "same", running: true, revision: 1 }, items: [], lanes: [], hasMore: false } :
-			op === "listSessions" ? { sessions } : { groups: [] };
+			op === "listSessions" ? page : { groups: [] };
 		const status = op !== "getInbox" ? 200 : args.view === "attention" ? attention.status : feed.status;
 		const data = JSON.stringify({ ...request, status, body });
 		const send = () => port.onmessage?.(new MessageEvent("message", { data }));
 		if (op === "getInbox" && args.view === "attention" && attention.hold) attention.release = send;
+		else if (op === "listSessions" && paging.hold && args.cursor) paging.release = send;
 		else queueMicrotask(send);
 	} };
 	const writes = { hold: false, refused: false, release: () => {} };
@@ -58,7 +62,7 @@ function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[]
 	const view = (cold = true) => <Workspace handle={handle} initial={saved} port={registry}>
 		<ProjectHome {...{ data, host, client, cold }} warning="" manage={vi.fn()} reconnect={vi.fn()} />
 	</Workspace>;
-	return { attention, feed, writes, registry, calls, view, client, data, saved: () => saved };
+	return { paging, attention, feed, writes, registry, calls, view, client, data, saved: () => saved };
 }
 
 it("keeps colliding task and project IDs isolated by pairing and restores Activity on recreation", async () => {
@@ -113,6 +117,46 @@ it("keeps a warm search through attention updates and clears it on cold launch",
 	expect(restarted.calls.sort()).toEqual(["getInbox", "listSessions", "listTaskGroups"]);
 	home.client.close();
 	restarted.client.close();
+});
+
+it("opens the first Active row without fetching saved pages and keeps later pages on warm return", async () => {
+	const key = (form: string, name: string, project = "same") => JSON.stringify([project, null, null, form, null, name]);
+	const anchor = { item: JSON.stringify(["old", time]), offset: 0, top: 3400 };
+	const saved = JSON.stringify({ v: 1, handle: "Home", entries: [
+		[key("current", "pages"), 3], [key("current", "anchor"), anchor],
+		[key("tasks", "filters"), { status: "Completed", search: "old" }],
+		[key("current", "pages", "other"), 3], [key("archive", "anchor"), anchor],
+	] });
+	const row = { projectId: "same", kind: "worker", statusReadiness: "ready", status: "idle", prs: [], createdAt: time, updatedAt: time };
+	const rows = [{ ...row, id: "new", displayName: "Survey" },
+		{ ...row, id: "old", displayName: "Old survey", taskLifecycle: "completed" }];
+	const home = fixture("Home", [], saved, [], rows);
+	home.paging.hold = true;
+	const app = render(home.view());
+	const first = await screen.findByText("Survey");
+	expect(first).toBeVisible();
+	expect(home.calls.filter(op => op === "listSessions")).toHaveLength(1);
+	const entries = new Map(JSON.parse(home.saved()).entries);
+	expect(entries.has(key("current", "pages"))).toBe(false);
+	expect(entries.has(key("current", "anchor"))).toBe(false);
+	expect(entries.get(key("current", "pages", "other"))).toBe(3);
+	expect(entries.get(key("archive", "anchor"))).toEqual(anchor);
+	fireEvent.click(button("Load more"));
+	expect(home.calls.filter(op => op === "listSessions")).toHaveLength(2);
+	expect(first).toBeVisible();
+	expect(screen.queryByText("Old survey")).toBeNull();
+	await act(async () => home.paging.release());
+	expect(await screen.findByText("Old survey")).toBeVisible();
+	app.unmount();
+	home.client.close();
+
+	const warm = fixture("Home", [], home.saved(), [], rows);
+	warm.paging.hold = true;
+	render(warm.view(false));
+	await waitFor(() => expect(warm.calls.filter(op => op === "listSessions")).toHaveLength(2));
+	await act(async () => warm.paging.release());
+	expect(await screen.findByText("Old survey")).toBeVisible();
+	warm.client.close();
 });
 
 it.each([

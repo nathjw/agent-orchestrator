@@ -30,6 +30,24 @@ class BootstrapTest {
         }
     }
 
+    @Test fun entryOnlyReceivesAllowlistedLocalDisplayValues() {
+        val html = """<html lang="en" data-theme="dark" data-density="compact">"""
+        val key = """["",null,null,null,null,"theme"]"""
+        fun entry(theme: Any, scope: String = key): String {
+            val view = json.toJson(mapOf("v" to 1, "handle" to "selected", "entries" to listOf(
+                listOf("draft", "private text"), listOf(scope, theme),
+            )))
+            return Appearance.from("selected", view).entry(html)
+        }
+        assertEquals(html.replace("dark", "light"), entry("light"))
+        assertEquals(html, entry("light", key.replace("\"\"", "\"other\"")))
+        assertEquals(html, entry("light\" onload=\""))
+        assertEquals(html, entry(true))
+        assertEquals(html, Appearance.from("selected", "{").entry(html))
+        send(boot.replace("}", ""","theme":"light"}"""))
+        assertEquals("""{"v":1,"error":"invalid"}""", replies.single())
+    }
+
     @Test fun rejectsUntrustedSendersWithoutAReply() {
         send(boot, main = false)
         send(boot, "$ORIGIN.evil")

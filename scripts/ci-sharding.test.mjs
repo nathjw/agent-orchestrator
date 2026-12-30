@@ -199,7 +199,7 @@ test('Android builds overlap the emulator and a failed build stops before device
     `], { cwd: sdk, env: { ...process.env, ANDROID_HOME: sdk }, encoding: 'utf8', timeout: 5000 });
     assert.equal(result.status, status, result.stderr);
     assert.equal(result.stdout, status ? 'building\n' :
-      'building\nready\nidle\n120 bash smoke.sh --offline-only\n420 python3 -u pairing-smoke.py --adaptive\n');
+      'building\nready\nidle\n120 bash smoke.sh --offline-only\n600 python3 -u pairing-smoke.py --adaptive\n');
     const avd = readFileSync(join(sdk, 'avd'), 'utf8').trim();
     assert.throws(() => readFileSync(avd), { code: 'ENOENT' });
   }

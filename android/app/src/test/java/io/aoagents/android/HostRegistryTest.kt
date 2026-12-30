@@ -6,6 +6,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
 import kotlin.concurrent.thread
@@ -236,6 +237,103 @@ class HostRegistryTest {
         run(Command("reconnect", handle), "IDENTITY")
         assertEquals(before + 1, authenticated)
         assertEquals(0, redirected)
+    }
+
+    private fun lightWorkspace(handle: String) = json.toJson(mapOf("v" to 1, "handle" to handle, "entries" to listOf(
+        listOf("""["",null,null,null,null,"theme"]""", "light"),
+        listOf("""["",null,null,null,null,"compact"]""", false),
+    )))
+
+    @Test fun heldRegistryReadCannotBlockLaunchOrLaunchTwice() = checkLaunch(deadlineFirst = true)
+
+    @Test fun promptRegistryReadUsesSavedAppearanceBeforeDeadline() = checkLaunch(deadlineFirst = false)
+
+    private fun checkLaunch(deadlineFirst: Boolean) {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val held = object : HostStore by store {
+            override fun read(): RegistryState {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                return store.read()
+            }
+        }
+        val main = LinkedBlockingQueue<Runnable>()
+        var deadline: Runnable? = null
+        val launches = mutableListOf<Appearance>()
+        var hint = Appearance()
+        val handle = run(pair)["active"] as String
+        run(Command("checkpoint", handle, workspace = lightWorkspace(handle)))
+        RegistryWorker().use { worker ->
+            worker.loadAppearance({ main.add(it) }, { task, delay ->
+                assertEquals(2_000L, delay)
+                deadline = task
+            }, read = { HostRegistry(held) { hint = checkNotNull(it) } }) { launches.add(hint) }
+            try {
+                assertTrue(entered.await(3, TimeUnit.SECONDS))
+                assertTrue(launches.isEmpty())
+                if (deadlineFirst) {
+                    checkNotNull(deadline).run()
+                    assertEquals(listOf(Appearance()), launches)
+                }
+            } finally {
+                release.countDown()
+            }
+            checkNotNull(main.poll(3, TimeUnit.SECONDS)).run()
+            assertEquals(Appearance(light = true, compact = false), hint)
+            val expected = if (deadlineFirst) Appearance() else hint
+            assertEquals(listOf(expected), launches)
+            if (!deadlineFirst) checkNotNull(deadline).run()
+            assertEquals(listOf(expected), launches)
+        }
+    }
+
+    @Test fun renameCommitsDefaultHintAfterFailedRevocation() {
+        val handle = run(pair)["active"] as String
+        run(Command("checkpoint", handle, workspace = lightWorkspace(handle)))
+        val hints = mutableListOf<Appearance?>()
+        registry = HostRegistry(store) { hints.add(it) }
+        val saved = Appearance(light = true, compact = false)
+        failWrite = true
+        revoked = true
+        run(Command("reconnect", handle), "STORAGE")
+        assertEquals(Status.REVOKED, registry.selected()?.status)
+        assertEquals(listOf(saved, null, saved), hints)
+
+        failWrite = false
+        run(Command("save", handle, "Retired", address))
+        assertEquals(Status.REVOKED, store.read().hosts.single().status)
+        assertEquals(listOf(saved, null, saved, null, Appearance()), hints)
+    }
+
+    @Test fun launchHintFollowsOnlyTheCommittedActivePairing() {
+        val first = run(pair)["active"] as String
+        val workspace = lightWorkspace(first)
+        run(Command("checkpoint", first, workspace = workspace))
+        val hints = mutableListOf<Appearance?>()
+        registry = HostRegistry(store) { hints.add(it) }
+        val saved = Appearance(light = true, compact = false)
+        assertEquals(saved, hints.single())
+        failWrite = true
+        run(Command("checkpoint", first, workspace = ""), "STORAGE")
+        failWrite = false
+        assertEquals(listOf(saved, null, saved), hints)
+
+        identity = "h_other"
+        val alias = address.replace("127.0.0.1", "localhost")
+        val second = run(Command("pair", label = "Other", address = alias, trusted = true))["active"] as String
+        assertEquals(Appearance(), hints.last())
+        run(Command("checkpoint", second, workspace = workspace))
+        assertEquals(Appearance(), hints.last())
+        identity = "h_fixture"
+        run(Command("select", first))
+        assertEquals(saved, hints.last())
+        run(Command("forget", first))
+        assertEquals(Appearance(), hints.last())
+        run(Command("commitCheckpoint", second, workspace = workspace.replace(first, second)))
+        assertEquals(saved, hints.last())
+        registry.revoke(registry.selected()!!)
+        assertEquals(Appearance(), hints.last())
     }
 
     @Test fun anotherHostHasAnIndependentHandleAndSelection() {

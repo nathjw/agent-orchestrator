@@ -23,7 +23,10 @@ it.each([false, true])("requires the bundled stylesheet before bootstrap (loaded
 	window.aoBootstrap = { postMessage, onmessage: null };
 	await act(async () => {
 		await import("./main");
-		window.dispatchEvent(new Event("load"));
+		document.dispatchEvent(new Event("DOMContentLoaded"));
+		expect(document.querySelectorAll('[role="status"] img')).toHaveLength(loaded ? 1 : 0);
 	});
+	expect(postMessage).toHaveBeenCalledTimes(loaded ? 1 : 0);
+	act(() => { window.dispatchEvent(new Event("load")); });
 	expect(postMessage).toHaveBeenCalledTimes(loaded ? 1 : 0);
 });

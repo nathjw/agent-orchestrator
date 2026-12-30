@@ -79,7 +79,9 @@ if [[ $suite == upgrade || ( $suite == all && -n ${AO_ANDROID_CANDIDATES:-} ) ]]
   phase upgrade 300 python3 -u pairing-smoke.py --upgrade "$AO_ANDROID_CANDIDATES"
 fi
 if [[ $suite == all || $suite == adaptive ]]; then
-  phase adaptive 420 python3 -u pairing-smoke.py --adaptive
+  # Slow runners can take 350s to reach the final two WebView tests.
+  # Leave room for both 110s instrumentation deadlines and fixture setup.
+  phase adaptive 600 python3 -u pairing-smoke.py --adaptive
 fi
 if [[ $suite == downloads ]]; then
   phase downloads 300 python3 -u pairing-smoke.py --downloads
