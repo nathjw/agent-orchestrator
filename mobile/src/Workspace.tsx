@@ -26,6 +26,7 @@ function cacheKind(name: string) {
 	if (!name.startsWith("[")) return;
 	const [, , , form, version, field] = JSON.parse(name);
 	if (form === "inbox" && field === "seen") return "marks";
+	if (form === "Details" && field === "anchor") return "position";
 	if (form === "Details" && field === "technical") return "disclosure";
 	if (form === "evidence-text" || form === "questions" && field === "answerOpen") return "disclosure";
 	if ((form === "chat/reply" || form === "review/reply") && (field === "sentFiles" || field === "expandedSteps" || field === "expandedRuns" || /^\["(?:step|part)",/.test(field))) return "disclosure";
@@ -575,8 +576,9 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 	const ref = useRef<HTMLDivElement>(null);
 	const store = useStore();
 	const id = key(scope, "anchor");
-	const trackFocus = ordered === "groups" || scope.form === "Details";
-	const trackTrigger = scope.form === "Reviews" || scope.form === "Results" || scope.form === "Details";
+	const details = scope.form === "Details";
+	const trackFocus = ordered === "groups" || details;
+	const trackTrigger = scope.form === "Reviews" || scope.form === "Results" || details;
 	const [away, setAway] = useState(false);
 	const { missing, ...tap } = useNavigationTap();
 	function jump() {
@@ -678,8 +680,10 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 				const box = row.getBoundingClientRect();
 				// A hinge can shorten the pane below a focused card. Keep its
 				// original offset for unfolding and respect partially scrolled rows.
+				// Leave room for the focus outline on Details links.
+				const bottom = height - box.height - (details ? 6 : 0);
 				const offset = (ordered === "groups" || trackTrigger) && row.contains(document.activeElement)
-					? Math.min(saved.offset, Math.max(0, height - box.height)) : saved.offset;
+					? Math.min(saved.offset, Math.max(0, bottom)) : saved.offset;
 				pane.scrollTop += box.top - top() - offset;
 				// Save the nearby row with the request so it survives Back.
 				// Recompute after a fold or prepend, including on a later visit.
@@ -794,17 +798,29 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		mutations.observe(pane, { childList: true, subtree: true, characterData: true,
 			...(follow && { attributeFilter: ["data-anchor"] }),
 			...(ordered === "groups" && { attributeFilter: ["style"] }) });
-		if (trackFocus) pane.addEventListener("focusin", remember);
+		function onFocus(event: FocusEvent) {
+			// Shell returns focus after the initial restore. Reapply the saved
+			// offset with the link focused so a shorter pane clamps it without
+			// replacing the anchor with the first visible row.
+			const button = event.target;
+			if (details && button instanceof HTMLButtonElement && button.dataset.destination &&
+				button.dataset.anchor === (store.get(id) as Anchor | undefined)?.item) {
+				restore();
+				return;
+			}
+			remember();
+		}
+		if (trackFocus) pane.addEventListener("focusin", onFocus);
 		pane.addEventListener("scroll", save);
 		return () => {
 			observer?.disconnect();
 			mutations.disconnect();
-			pane.removeEventListener("focusin", remember);
+			pane.removeEventListener("focusin", onFocus);
 			pane.removeEventListener("scroll", save);
 			pane.removeEventListener("click", hold, true);
 			document.removeEventListener("selectionchange", hold);
 		};
-	}, [store, id, follow, messageId, ordered, trackTrigger, trackFocus]);
+	}, [store, id, follow, messageId, ordered, details, trackTrigger, trackFocus]);
 	return <>
 		<div className="reading" ref={ref} role="region" aria-label={label} tabIndex={0} {...tap}>
 			{refresh ? <Pull scope={id} name={refreshLabel ?? label} read={refresh}><div>{children}</div></Pull> : <div>{children}</div>}

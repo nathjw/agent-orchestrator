@@ -73,8 +73,21 @@ export async function checkDetails({ page, button, before, capture, back, metric
 			const run = button("Workflow run · ao.implementation@1");
 			await run.press("Enter");
 			await page.getByRole("region", { name: "Workflow run" }).waitFor();
+			// The original trigger offset no longer fits when Back restores Details.
+			await page.setViewportSize({ width: 351, height: 420 });
+			await settle(page);
 			await back();
-			assert.ok(await run.evaluate(focused));
+			async function checkReturn() {
+				await settle(page);
+				assert.ok(await run.evaluate(focused));
+				const link = await run.boundingBox();
+				const view = await pane.boundingBox();
+				assert.ok(link.y >= view.y && link.y + link.height <= view.y + view.height, JSON.stringify({ link, view }));
+			}
+			await checkReturn();
+			await shot("folded-return");
+			await page.setViewportSize({ width: 692, height: 716 });
+			await checkReturn();
 			await button("More").click();
 			await button("Show list").click();
 			await page.locator(".dual .master").waitFor();
@@ -112,8 +125,7 @@ export async function checkDetails({ page, button, before, capture, back, metric
 			await run.press("Enter");
 			await back();
 			await fit();
-			assert.ok(await run.evaluate(focused));
-			assert.ok((await run.boundingBox()).y < 680);
+			await checkReturn();
 			await page.reload();
 			await run.waitFor();
 			assert.equal(await technical.getAttribute("aria-expanded"), "true");

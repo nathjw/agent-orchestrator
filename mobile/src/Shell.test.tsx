@@ -7,6 +7,7 @@ import { Fixture, lab } from "./test/Fixture";
 import { DraftField, ReadingPane, useView, Workspace, type Scope } from "./Workspace";
 import { measure } from "./window";
 import type { NativePort } from "./bridge";
+import { workspaceLimit } from "./hosts";
 
 function device() {
 	const sent: { op: string; workspace: string }[] = [];
@@ -165,6 +166,30 @@ it("pops evidence when returning to Chat so a single Back opens the list after r
 	back();
 	expect(screen.queryByLabelText("Reply to lead")).toBeNull();
 	back(false);
+});
+
+it("bounds Details checkpoints when focusing Technical details across many agents without scrolling", () => {
+	let saved = "";
+	const port: NativePort = { onmessage: null, postMessage: raw => { saved = JSON.parse(raw).workspace; } };
+	const view = (index: number) => <Workspace port={port} handle={lab.handle} initial={saved}>
+		<ReadingPane label="Details" scope={{ project: "atlas", form: "Details",
+			instance: JSON.stringify(["lead", "2026-01-01T00:00:00Z"]),
+			agent: JSON.stringify(["child-" + index, "2026-01-01T00:00:00Z"]) }}>
+			<button key={index} data-anchor="technical">Technical details</button>
+		</ReadingPane>
+	</Workspace>;
+	for (const start of [0, 425]) {
+		const app = render(view(start));
+		for (let i = start; i < start + 425; i++) {
+			app.rerender(view(i));
+			act(() => app.container.querySelector("button")!.focus());
+		}
+		expect(screen.queryByRole("alert")).toBeNull();
+		app.unmount();
+	}
+	expect(saved.length).toBeLessThan(workspaceLimit / 2);
+	expect(saved).toContain("child-849");
+	expect(saved).not.toContain("child-0");
 });
 
 it("restores the lead draft and recent diff position after scrolling hundreds of files", () => {
