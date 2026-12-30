@@ -266,6 +266,7 @@ internal class Operation private constructor(
     val put: Boolean = false,
     val delete: Boolean = false,
     val largeRead: Boolean = false,
+    private val readOnlyPost: Boolean = false,
     val stream: Boolean = false,
     val taskLifecycle: Boolean = false,
     val standaloneLaunch: Boolean = false,
@@ -275,6 +276,8 @@ internal class Operation private constructor(
     val edit: Boolean = false,
     val preview: Preview? = null,
 ) {
+    val jsonRead get() = !stream && preview == null && !delete && upload == null && (post == null || readOnlyPost)
+
     companion object {
         fun from(origin: HttpUrl, name: String, args: Map<*, *>, host: String = "", files: Documents? = null): Operation {
             fun route(path: String) = origin.newBuilder().addPathSegments("api/v1/$path").build()
@@ -314,7 +317,7 @@ internal class Operation private constructor(
                     fields("agentIds")
                     val ids = args["agentIds"] as List<*>
                     require(ids.size in 1..chatAgents.size && ids.distinct() == ids && ids.all { it in chatAgents })
-                    Operation(route("agents/readiness/ensure"), json.toJson(args + ("purpose" to "launch")))
+                    Operation(route("agents/readiness/ensure"), json.toJson(args + ("purpose" to "launch")), readOnlyPost = true)
                 }
                 "listChatPermissionModes" -> {
                     fields("agents")
@@ -388,7 +391,7 @@ internal class Operation private constructor(
                         "draft" to (queue?.get("draft") ?: false) as Boolean)
                     val body = mapOf("operation" to "preview", "definition" to mapOf("ref" to args.workflowRef()),
                         "review" to review, "launch" to launch)
-                    Operation(route("projects/${args.identifier("projectId")}/workflows"), json.toJson(body))
+                    Operation(route("projects/${args.identifier("projectId")}/workflows"), json.toJson(body), readOnlyPost = true)
                 }
                 "getInbox" -> {
                     fields("view", "project", "page")
@@ -437,6 +440,10 @@ internal class Operation private constructor(
                         url.addQueryParameter("sort", "tasks")
                     }
                     if (project.isNotEmpty()) url.addQueryParameter("project", project)
+                    if (kind == "worker") {
+                        url.addQueryParameter("compact", "true")
+                        if (project.isEmpty()) url.addQueryParameter("standaloneChat", "true")
+                    }
                     if (cursor.isNotEmpty()) url.addQueryParameter("cursor", cursor)
                     Operation(url.build())
                 }
@@ -744,7 +751,7 @@ internal class Operation private constructor(
                     val body = mapOf("commitShas" to emptyList<String>(), "prNumber" to args.positive("prNumber"),
                         "sourceUrl" to args.text("sourceUrl").also { require(it.length in 1..2048) })
                     Operation(route("sessions/${args.identifier("sessionId")}/workspace/history/selection"),
-                        post = json.toJson(body), largeRead = true)
+                        post = json.toJson(body), largeRead = true, readOnlyPost = true)
                 }
                 "getSessionWorkspaceFile" -> {
                     val path = args.text("path")

@@ -433,12 +433,17 @@ class OperationTest {
         assertEquals("/api/v1/sessions", url.encodedPath)
         assertEquals("false", url.queryParameter("active"))
         assertEquals("page_2", url.queryParameter("cursor"))
-        assertNull(operation("listSessions", list.replace("lab", "")).url.queryParameter("project"))
+        assertEquals("true", url.queryParameter("compact"))
+        assertNull(url.queryParameter("standaloneChat"))
+        val standalone = operation("listSessions", list.replace("lab", "")).url
+        assertNull(standalone.queryParameter("project"))
+        assertEquals("true", standalone.queryParameter("compact"))
+        assertEquals("true", standalone.queryParameter("standaloneChat"))
         val ordered = list.replace("false", "true").replaceFirst("{", """{"sort":"tasks",""")
         assertEquals("tasks", operation("listSessions", ordered).url.queryParameter("sort"))
         for (invalid in listOf(ordered.replace("tasks", "other"), ordered.replace("true", "false"),
             ordered.replace("worker", "orchestrator"), ordered.replace("lab", ""),
-            list.replace("40", "51"), list.replace("false", "1"),
+            list.replace("40", "51"), list.replace("false", "1"), list.replaceFirst("{", """{"standaloneChat":true,"""),
             list.replace("worker", "all"), list.replace("lab", "../"), list.replace("page_2", "&x=1"))) {
             assertThrows(Exception::class.java) { operation("listSessions", invalid) }
         }
@@ -943,7 +948,7 @@ class OperationTest {
             val oversized = assertThrows(Failure::class.java) {
                 invoke(MockResponse().setChunkedBody("x".repeat(3 * 1024 * 1024 + 1), 8192), queue = true)
             }
-            assertEquals(Status.LIMIT, oversized.status)
+            assertEquals(Status.MALFORMED, oversized.status)
         }
     }
 

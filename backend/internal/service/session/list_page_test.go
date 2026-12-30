@@ -15,7 +15,51 @@ import (
 // recordingStore notes which sessions a list read loaded PR facts for.
 type recordingStore struct {
 	*fakeStore
-	prFactIDs []domain.SessionID
+	prFactIDs     []domain.SessionID
+	artifactReads int
+}
+
+func (r *recordingStore) ListSessionArtifactsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.SessionArtifactRecord, error) {
+	r.artifactReads++
+	return r.fakeStore.ListSessionArtifactsForSessions(ctx, ids)
+}
+
+func TestListPageStandaloneChatBeforePaging(t *testing.T) {
+	st := &recordingStore{fakeStore: newFakeStore()}
+	for i := range 80 {
+		id := domain.SessionID(fmt.Sprintf("p-%d", i))
+		st.sessions[id] = domain.SessionRecord{ID: id, ProjectID: "p", Mode: domain.SessionModeChat, Kind: domain.KindWorker, IsPinned: true}
+	}
+	st.sessions["terminal"] = domain.SessionRecord{ID: "terminal", Kind: domain.KindWorker, Mode: domain.SessionModeTUI, IsPinned: true}
+	st.sessions["other"] = archivedRecord("other", "p", time.Now())
+	for _, id := range []domain.SessionID{"a", "b", "old"} {
+		st.sessions[id] = domain.SessionRecord{ID: id, Kind: domain.KindWorker, Mode: domain.SessionModeChat,
+			OutputType: domain.SessionOutputArtifact, IsTerminated: id == "old"}
+	}
+	svc := &Service{store: st}
+	f := ListFilter{StandaloneChat: true, Compact: true, Kind: domain.KindWorker, Active: boolPtr(true), Limit: 1}
+	for _, id := range []string{"b", "a", "old"} {
+		if id == "old" {
+			f.Active = boolPtr(false)
+		}
+		page, err := svc.ListPage(t.Context(), f)
+		if err != nil || !reflect.DeepEqual(pageIDs(page), []string{id}) || (page.NextCursor != "") != (id == "b") {
+			t.Fatalf("want %s, got %v, cursor %q, err %v", id, pageIDs(page), page.NextCursor, err)
+		}
+		if *f.Active && (page.Archived == nil || page.Archived.Total != 1 || page.Archived.ByProject[""] != 1) {
+			t.Fatalf("archive = %+v", page.Archived)
+		}
+		if page.Sessions[0].OutputType != domain.SessionOutputArtifact || st.artifactReads != 0 {
+			t.Fatal("compact list inspected or reclassified artifacts")
+		}
+		f.Cursor = page.NextCursor
+	}
+	if !reflect.DeepEqual(st.prFactIDs, []domain.SessionID{"b", "a", "old"}) {
+		t.Fatalf("unexpected fact reads %v", st.prFactIDs)
+	}
+	if _, err := svc.ListPage(t.Context(), ListFilter{Kind: domain.KindWorker}); err != nil || st.artifactReads != 1 {
+		t.Fatalf("ordinary list artifact reads = %d, err %v", st.artifactReads, err)
+	}
 }
 
 func (r *recordingStore) ListPRFactsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.PRFacts, error) {

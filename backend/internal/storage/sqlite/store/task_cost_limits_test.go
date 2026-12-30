@@ -369,6 +369,19 @@ func TestTaskCostLimitBusyTaskDoesNotBlockOtherBudgets(t *testing.T) {
 	}
 }
 
+type taskCostReceiptStore struct {
+	taskbudget.Store
+	confirmed chan domain.SessionID
+}
+
+func (s taskCostReceiptStore) ConfirmTaskCostStop(ctx context.Context, b domain.TaskCostLimit) error {
+	if err := s.Store.ConfirmTaskCostStop(ctx, b); err != nil {
+		return err
+	}
+	s.confirmed <- b.TaskID
+	return nil
+}
+
 func TestTaskCostSlowShutdownDoesNotBlockOtherStopsOrNewBreaches(t *testing.T) {
 	s := newTestStore(t)
 	seedProject(t, s, "budget-slow")
@@ -401,7 +414,8 @@ func TestTaskCostSlowShutdownDoesNotBlockOtherStopsOrNewBreaches(t *testing.T) {
 	releaseA := func() { releaseOnce.Do(func() { close(release) }) }
 	defer releaseA()
 	stopped := make(chan domain.SessionID, 4)
-	svc := &taskbudget.Service{Store: s, Stop: func(_ context.Context, id domain.SessionID) error {
+	store := taskCostReceiptStore{Store: s, confirmed: make(chan domain.SessionID, 4)}
+	svc := &taskbudget.Service{Store: store, Stop: func(_ context.Context, id domain.SessionID) error {
 		if id == a.ID {
 			entered <- struct{}{}
 			<-release
@@ -425,14 +439,32 @@ func TestTaskCostSlowShutdownDoesNotBlockOtherStopsOrNewBreaches(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("A never entered Stop")
 	}
-	select {
-	case id := <-stopped:
-		if id != b.ID {
-			t.Fatalf("stopped %s, want B", id)
+	// Wait for the real receipt write before issuing more queries. Polling the
+	// full cost report competes with the write's 100 ms deadline under -race.
+	checkStop := func(want domain.SessionID) {
+		t.Helper()
+		select {
+		case id := <-stopped:
+			if id != want {
+				t.Fatalf("stopped %s, want %s", id, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("A shutdown blocked stop for %s", want)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("A shutdown blocked B stop")
+		select {
+		case id := <-store.confirmed:
+			if id != want {
+				t.Fatalf("confirmed %s, want %s", id, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("stop receipt blocked for %s", want)
+		}
+		budget, err := s.ShutdownBudget(t.Context(), want)
+		if err != nil || !budget.Reached || budget.StopPending {
+			t.Fatalf("stop receipt for %s: %+v %v", want, budget, err)
+		}
 	}
+	checkStop(b.ID)
 	select {
 	case err := <-scan:
 		if err != nil {
@@ -448,14 +480,7 @@ func TestTaskCostSlowShutdownDoesNotBlockOtherStopsOrNewBreaches(t *testing.T) {
 	if err = svc.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case id := <-stopped:
-		if id != c.ID {
-			t.Fatalf("stopped %s, want C", id)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("A shutdown blocked C enforcement")
-	}
+	checkStop(c.ID)
 	rec, _, err := s.GetSession(t.Context(), c.ID)
 	if err != nil || !rec.ExecutionBlocked() {
 		t.Fatalf("C was not fenced: %+v %v", rec, err)
@@ -464,29 +489,6 @@ func TestTaskCostSlowShutdownDoesNotBlockOtherStopsOrNewBreaches(t *testing.T) {
 	case <-entered:
 		t.Fatal("duplicate A shutdown dispatched")
 	default:
-	}
-	// Confirm the healthy tasks finish their durable stop receipts while A is
-	// still blocked, rather than merely entering their stop callbacks.
-	for _, id := range []domain.SessionID{b.ID, c.ID} {
-		deadline := time.After(time.Second)
-		ticker := time.NewTicker(time.Millisecond)
-		for {
-			budget, err := s.TaskCostLimit(t.Context(), id)
-			if err != nil {
-				ticker.Stop()
-				t.Fatal(err)
-			}
-			if !budget.StopPending {
-				break
-			}
-			select {
-			case <-ticker.C:
-			case <-deadline:
-				ticker.Stop()
-				t.Fatalf("stop receipt blocked for %s", id)
-			}
-		}
-		ticker.Stop()
 	}
 	cancel()
 	if err := svc.Wait(ctx); !errors.Is(err, context.Canceled) {

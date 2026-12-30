@@ -334,7 +334,7 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{
-		Sessions:   sessionViews(r, page.Sessions),
+		Sessions:   sessionViews(r, page.Sessions, filter.Compact),
 		NextCursor: page.NextCursor,
 		TaskCounts: page.TaskCounts,
 		Archived:   archiveSummaryView(page.Archived),
@@ -2239,7 +2239,7 @@ func (c *SessionsController) listOrchestrators(w http.ResponseWriter, r *http.Re
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{Sessions: sessionViews(r, sessions)})
+	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{Sessions: sessionViews(r, sessions, false)})
 }
 
 func (c *SessionsController) getOrchestrator(w http.ResponseWriter, r *http.Request) {
@@ -2297,6 +2297,18 @@ func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 		filter.Kind = kind
 	default:
 		return sessionsvc.ListFilter{}, errors.New("kind must be worker or orchestrator")
+	}
+	for key, target := range map[string]*bool{"compact": &filter.Compact, "standaloneChat": &filter.StandaloneChat} {
+		if q.Has(key) {
+			value, err := strconv.ParseBool(q.Get(key))
+			if err != nil || len(q[key]) != 1 {
+				return sessionsvc.ListFilter{}, fmt.Errorf("%s must be a boolean", key)
+			}
+			*target = value
+		}
+	}
+	if filter.StandaloneChat && (filter.ProjectID != "" || filter.OrchestratorOnly || filter.Kind == domain.KindOrchestrator) {
+		return sessionsvc.ListFilter{}, errors.New("standaloneChat requires projectless workers")
 	}
 	if raw := q.Get("limit"); raw != "" {
 		limit, err := strconv.Atoi(raw)
@@ -2397,9 +2409,15 @@ func sessionView(r *http.Request, s domain.Session) SessionView {
 	return view
 }
 
-func sessionViews(r *http.Request, sessions []domain.Session) []SessionView {
+func sessionViews(r *http.Request, sessions []domain.Session, compact bool) []SessionView {
 	out := make([]SessionView, 0, len(sessions))
 	for _, s := range sessions {
+		if compact {
+			s.ArtifactFiles = nil
+			s.ProvisionSteps = nil
+			s.ProvisionError = ""
+			s.BranchState = nil
+		}
 		out = append(out, sessionView(r, s))
 	}
 	return out

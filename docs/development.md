@@ -311,6 +311,18 @@ its agents and a missing session. Its private control pipe advances the catalog 
 while disconnected, checks unsubscribe and revokes the test phone. No SDK
 device, Desktop or existing daemon is needed for this check.
 
+For JSON read regressions run `SessionTransferTest`, `ConversationSizeTest`
+and `OperationTest` with the same Gradle task. They cover gzip, slow and
+chunked HTTP, expansion during JSON encoding, compressed errors including
+revocation, cancellation and rebinding. The mobile `projects.test.tsx`
+fixtures check that a malformed snapshot keeps the last good data and
+waits for **Reconnect** instead of starting another download.
+The debug pairing journey uses a synthetic older host with 1,380 artifact
+entries. It opens both Tasks and General Chat, including the chat behind a
+project page. The transport uses [bounded bridge messages](security.md#foreground-android-data)
+and a final count for large results. Keep the same request ID and cursor
+throughout a transfer.
+
 1. Start with the generated operation in `frontend/src/api/schema.ts`. Add
    the narrow arguments in `mobile/src/client.ts`. Keep the operation name
    identical where possible. Use a distinct name for a limited subset such
@@ -328,7 +340,10 @@ device, Desktop or existing daemon is needed for this check.
    An absent change means invalidate the whole scope. Replace subscriptions
    with the client. The shared foreground feed opens at the current cursor,
    coalesces changes, refreshes on gaps and checks for quiet changes every
-   90 seconds. No delivery is promised while backgrounded.
+   90 seconds. If a periodic check overlaps the project catalogue or
+   another live query, that reader waits a full interval after the read
+   settles. Explicit refreshes and live changes still take priority.
+   No delivery is promised while backgrounded.
 4. Gate submission on `useHosts().writable` and current feature eligibility.
    Keep one `WriteAttempt` per reviewed intent and call `submit(client)`
    only from a user action. Generate a creation ID once with
@@ -356,12 +371,19 @@ Planning results open their review views. Opening a row never starts or
 resumes an agent. The local unread dot uses the session update time since the
 first task list visit on this pairing or the last explicit row selection.
 
-The host pages workers by project and termination state. Title, ID, type,
-group and lifecycle filters run on loaded pages. Empty results search ahead
-up to five pages at a time. Use **Load more** to continue. General Chat uses
-the unscoped worker query and retains only projectless Chat sessions. The
-production browser check uses an isolated native port fixture with 60 projects,
-163 tasks, live reordering, an archived PR and a cold reload. The default
+The phone requests 40 workers per page by project and termination state.
+`compact=true` skips artifact discovery, provisioning details and branch
+state. The list uses the persisted output type and keeps status and PR cues.
+Opening a row fetches the full session and checks its project and creation
+time. General Chat adds `standaloneChat=true` to select projectless Chat
+workers before paging and archive counts. Older hosts ignore these parameters.
+The phone validates full rows, releases file inventories and follows distinct
+cursors past unrelated workers. Chat counts remain partial while a cursor
+exists. Title, ID, type, group and lifecycle filters run on loaded pages.
+Empty filtered results search ahead up to five pages at a time.
+Use **Load more** to continue. The production browser check uses an
+isolated native port fixture with 60 projects, 163 tasks, live reordering,
+an archived PR and a cold reload. The default
 and `--inbox` journeys measure the first row and visible buttons at 351 × 758
 and 692 × 716, then scroll at 160% text scale without additional host reads.
 Use `AO_CAPTURE` for screenshots and `--baseline` with a base bundle in

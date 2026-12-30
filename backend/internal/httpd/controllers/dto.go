@@ -443,6 +443,8 @@ type SessionInterfaceTransitionIDParam struct {
 
 // ListSessionsQuery is the query string accepted by GET /api/v1/sessions.
 type ListSessionsQuery struct {
+	Compact          bool   `query:"compact,omitempty" description:"Skip artifact discovery, provisioning details and branch state. Read the session by ID for details."`
+	StandaloneChat   bool   `query:"standaloneChat,omitempty" description:"Limit workers to projectless Chat sessions before counting and paging. Cannot be combined with a project or orchestrator filter."`
 	Sort             string `query:"sort,omitempty" enum:"tasks" description:"Use tasks for active project worker pages to prioritize live work, then waiting, other open, held and completed tasks."`
 	Project          string `query:"project,omitempty" description:"Project id filter."`
 	Active           *bool  `query:"active,omitempty" description:"When true, return non-terminated sessions; when false, return terminated sessions."`

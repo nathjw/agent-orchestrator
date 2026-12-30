@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
 import android.provider.MediaStore
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import android.graphics.Bitmap
@@ -205,6 +206,15 @@ class AdaptiveTest {
         tasks()
         button("Open fixture image").click()
         await("document.querySelector('.image-stage img')?.naturalWidth > 0")
+        // Decoded dimensions can precede the first frame with the viewer's
+        // touch target. Synchronize with WebView before injecting both fingers.
+        val ready = CountDownLatch(1)
+        test.runOnMainSync {
+            web.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) = ready.countDown()
+            })
+        }
+        check(ready.await(5, TimeUnit.SECONDS))
         drag(true)
         await("$stable && $matrix.a > 2 && Math.abs($matrix.e) < 5")
         drag(false)

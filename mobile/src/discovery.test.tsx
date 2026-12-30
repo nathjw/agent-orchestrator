@@ -5,6 +5,8 @@ import { delayed, full, phone } from "./test/setup";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PairedClient, type Session } from "./client";
+import { foreground } from "./foreground";
+import type { NativePort } from "./bridge";
 import type { Summary } from "./queue";
 import { useInbox } from "./inboxModel";
 import { ProjectHome } from "./ProjectHome";
@@ -38,11 +40,13 @@ function paired(label = "Home", editor = false, saved = "") {
 	const data = { ...scope, projects: [project], synced: 100 };
 	const inbox = { manual: false };
 	const modes = ["default", "accept-edits", "auto"];
-	const calls: { op: string; args: Record<string, string>; reply: (body: object, status?: number, failure?: string) => void }[] = [];
+	const calls: { id: string; op: string; args: Record<string, string>; reply: (body: object, status?: number, failure?: string) => void }[] = [];
+	const acks = new Map<string, number>();
 	const port = { onmessage: null, postMessage(raw: string) {
 		const request = JSON.parse(raw);
 		if (request.op === "checkpoint") { saved = request.workspace; return; }
 		if (request.op === "cancel") return;
+		if (request.op === "ack") { acks.set(request.id, request.args.index); return; }
 		if (request.op === "getInbox" && !inbox.manual) {
 			queueMicrotask(() => clientPort.onmessage?.(new MessageEvent("message", { data: JSON.stringify({
 				...request, status: 200, body: { entries: [], hasMore: false },
@@ -80,6 +84,25 @@ function paired(label = "Home", editor = false, saved = "") {
 		expect(request, op).toBeDefined();
 		await act(async () => request!.reply(body, status));
 	}
+	// Pause after the first native frame to exercise interaction during a read.
+	function transfer(op: string, body: object) {
+		const { id } = calls.findLast(call => call.op === op)!;
+		const send = (frame: object) => clientPort.onmessage?.(new MessageEvent("message", {
+			data: JSON.stringify({ v: 1, ...scope, id, ...frame }),
+		}));
+		const text = JSON.stringify({ status: 200, requestId: "test", body });
+		expect(new TextEncoder().encode(text).length).toBeGreaterThan(524288);
+		send({ index: 0, chunk: text.slice(0, 32768) });
+		return () => act(async () => {
+			let index = 1;
+			for (let offset = 32768; offset < text.length; offset += 32768) {
+				expect(acks.get(id)).toBe(index - 1);
+				send({ index: index++, chunk: text.slice(offset, offset + 32768) });
+			}
+			expect(acks.get(id)).toBe(index - 1);
+			send({ chunks: index });
+		});
+	}
 	const storage: import("./bridge").NativePort = { onmessage: null, postMessage(raw) {
 		const { id, op, workspace } = JSON.parse(raw);
 		saved = workspace;
@@ -92,7 +115,7 @@ function paired(label = "Home", editor = false, saved = "") {
 			<ProjectHome host={host} data={{ ...data, projects }} warning="" client={online ? client : undefined}
 				manage={vi.fn()} reconnect={vi.fn()} />
 		</Workspace>;
-	return { view, client, host, port, respond, calls, inbox, modes, saved: () => saved };
+	return { view, client, host, port, respond, transfer, calls, inbox, modes, saved: () => saved };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -388,6 +411,122 @@ it.each(["same Chat", "different instance", "Details"])("returns through the rig
 });
 
 const chat: Session = { ...task, projectId: undefined, taskType: "implementation", displayName: "Hi" };
+
+it.each(["Tasks", "General Chat"])("opens every row of oversized legacy %s pages and keeps the loaded list usable", async name => {
+	const { view, respond, transfer, calls, client } = paired();
+	const general = name === "General Chat";
+	const artifactFiles = Array.from({ length: 1380 }, (_, i) => ({
+		id: "file-" + i, name: "survey.html", path: "reports/" + i + "/survey.html", kind: "html", registered: true,
+		sha256: "a".repeat(64), size: i, updatedAt: task.updatedAt, rawUrl: "https://example.invalid/" + "route/".repeat(36) + i,
+	}));
+	const first = { ...(general ? chat : task), id: "lead", displayName: "Morning", artifactFiles };
+	const second = { ...first, id: "later", displayName: "Evening", taskLifecycle: "completed" };
+	render(view(general ? [] : [project]));
+	fireEvent.click(button(general ? "General Chat" : /Atlas/));
+	if (!general) await respond("listTaskGroups", { groups: [] });
+	const cursors = () => calls.filter(c => c.op === "listSessions").map(c => c.args.cursor);
+	if (general) {
+		// The first chat may be beyond the usual five-page sparse-filter lookahead.
+		for (let i = 0; i < 6; i++) {
+			await transfer("listSessions", { sessions: [{ ...task, artifactFiles }], nextCursor: "skip" + i })();
+			expect(screen.queryByText("Start a conversation")).toBeNull();
+		}
+	}
+	const finish = transfer("listSessions", { sessions: [first], nextCursor: "rest",
+		taskCounts: { active: 1, onHold: 0, completed: 1 } });
+	expect(screen.queryByText("Morning")).toBeNull();
+	await finish();
+	expect(screen.getByRole("heading", { name: general ? "Active 1+" : "Active 1" })).toBeVisible();
+	const row = button(/^Morning/);
+	fireEvent.click(button("Load more"));
+	const later = transfer("listSessions", { sessions: [first, second] });
+	expect(row).toBeEnabled();
+	expect(button("Load more")).toBeDisabled();
+	fireEvent.click(row);
+	await later();
+	for (const lead of [first, second]) {
+		if (lead === second) fireEvent.click(button(/^Evening/));
+		expect(calls.findLast(c => c.op === "getSession")?.args.sessionId).toBe(lead.id);
+		await transfer("getSession", { session: lead })();
+		await respond("listTaskAgents", { agents: [] });
+		expect(button(new RegExp("^Choose view · " + lead.displayName + " · Chat"))).toBeVisible();
+		back();
+		expect(button(new RegExp("^" + lead.displayName))).toHaveFocus();
+	}
+	expect(button(/^Morning/)).toBe(row);
+	expect(screen.queryByText("Load more")).toBeNull();
+	expect(document.querySelectorAll(".task-row")).toHaveLength(2);
+	expect(screen.getByRole("heading", { name: "Completed 1" })).toBeVisible();
+	expect(cursors()).toEqual(general ? ["", "skip0", "skip1", "skip2", "skip3", "skip4", "skip5", "rest"] : ["", "rest"]);
+	expect(screen.queryByText("Retry")).toBeNull();
+	choose("Archived");
+	await transfer("listSessions", { sessions: [{ ...first, displayName: "Archived survey", isTerminated: true }] })();
+	expect(button(/^Archived survey/)).toBeVisible();
+	expect(cursors().at(-1)).toBe("");
+	client.close();
+});
+
+it("waits a full interval after a slow legacy General Chat scan but still follows live changes", async () => {
+	vi.useFakeTimers();
+	const reads: { id: string; args: { cursor: string } }[] = [];
+	const scope = { handle: "Lab", generation: "1" };
+	let stream: string;
+	function send(id: string, reply: object) {
+		port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ v: 1, ...scope, id, ...reply }) }));
+	}
+	const port: NativePort = { onmessage: null, postMessage(raw) {
+		const request = JSON.parse(raw);
+		if (request.op === "events") stream = request.id;
+		if (request.op === "listSessions") reads.push(request);
+		if (request.op === "listProjects") queueMicrotask(() => send(request.id, { status: 200, body: { projects: [project] } }));
+	} };
+	const lost = vi.fn();
+	const client = foreground(port, scope, vi.fn(), lost);
+	send(stream!, { event: { type: "cursor", seq: "0" } });
+	await vi.advanceTimersByTimeAsync(500);
+	const hook = renderHook(() => useLive(client, "", "current", (api, signal) => sessions(api, signal, "", false, 1)));
+	async function advance(ms: number) {
+		send(stream, { event: { type: "heartbeat" } });
+		await act(() => vi.advanceTimersByTimeAsync(ms));
+	}
+	async function page(rows: Session[], nextCursor = "") {
+		await act(async () => send(reads.at(-1)!.id, { status: 200, body: { sessions: rows, nextCursor } }));
+	}
+	// Four distinct project-only pages take 100s, crossing the 90s foreground tick.
+	for (const cursor of ["a", "b", "c", ""]) {
+		await advance(25000);
+		await page([task], cursor);
+	}
+	expect(hook.result.current.value?.rows).toEqual([]);
+	for (let i = 0; i < 3; i++) await advance(30000);
+	expect(reads.map(read => read.args.cursor)).toEqual(["", "a", "b", "c"]);
+	await advance(600);
+	expect(reads).toHaveLength(5);
+	expect(reads[4].args.cursor).toBe("");
+	await page([task], "deep");
+	expect(reads.at(-1)?.args.cursor).toBe("deep");
+	send(stream!, { event: { type: "session_updated", projectId: "", sessionId: chat.id, seq: "1" } });
+	await page([chat]);
+	expect(hook.result.current.value?.rows).toEqual([chat]);
+	await advance(600);
+	expect(reads).toHaveLength(7);
+	expect(reads.at(-1)?.args.cursor).toBe("");
+	expect(lost).not.toHaveBeenCalled();
+	hook.unmount();
+	client.close();
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+it("rejects a looping legacy chat cursor without publishing a partial count or retrying", async () => {
+	const { view, respond, calls, client } = paired();
+	render(view([]));
+	fireEvent.click(button("General Chat"));
+	for (const nextCursor of ["a", "b", "a"]) await respond("listSessions", { sessions: [task], nextCursor });
+	expect(screen.getByRole("alert")).toHaveTextContent("invalid data");
+	expect(screen.queryByText("Start a conversation")).toBeNull();
+	expect(calls.filter(c => c.op === "listSessions")).toHaveLength(3);
+	client.close();
+});
 
 it("opens one standalone chat from the whole row and keeps its read state on Back", async () => {
 	const { view, respond, client, calls } = paired();

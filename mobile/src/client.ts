@@ -36,6 +36,7 @@ export type Group = Schema["TaskGroup"];
 export type Projects = Output<"listProjects">;
 export type Scope = Readonly<{ handle: string; generation: string }>;
 export type Change = { type: string; seq: string; projectId: string; sessionId: string };
+type Listener = (change?: Change, reason?: "periodic") => void;
 type Attachment = Required<Pick<Schema["WorkQueueAttachmentInput"], "name" | "mimeType" | "data">>;
 type Draft = Required<Pick<Input<"createWorkQueueItem">, "laneId" | "title" | "prompt" | "clientRequestId">> &
 	{ draft: true; attachments?: [Attachment] };
@@ -285,7 +286,7 @@ export class PairedClient {
 	};
 	private readonly controller = new AbortController();
 	readonly signal = this.controller.signal;
-	private readonly listeners = new Set<(change?: Change) => void>();
+	private readonly listeners = new Set<Listener>();
 	private readonly missing = new Set<string>();
 	private ready = false;
 	private readonly readiness = new Set<() => void>();
@@ -315,15 +316,18 @@ export class PairedClient {
 	}
 
 	key(...parts: string[]) { return [this.scope.handle, this.scope.generation, ...parts] as const; }
-	subscribe(listener: (change?: Change) => void) {
+	subscribe(listener: Listener) {
 		this.listeners.add(listener);
 		return () => { this.listeners.delete(listener); };
 	}
 	// Cache dirtiness never revokes trust. Only a snapshot started after
 	// the last gap can establish (or restore) continuity.
-	invalidate(change?: Change) {
+	invalidate(change?: Change | "periodic") {
 		this.revision++;
-		for (const listener of this.listeners) listener(change);
+		for (const listener of this.listeners) {
+			if (change === "periodic") listener(undefined, change);
+			else listener(change);
+		}
 	}
 	get cacheVersion() { return this.revision; }
 	get continuity() { return this.epoch; }
@@ -395,9 +399,13 @@ export class PairedClient {
 			const envelope = { v: 1, id, ...this.scope };
 			const payload = JSON.stringify({ ...envelope, op, args });
 			if (payload.length > 262144) return reject(new HostError(op, 413));
+			const jsonRead = !checked && !consume &&
+				!["openPullRequest", "openHtmlArtifact", "previewLocal", "previewVersion", "downloadWorkQueueAttachment", "imageRegion"].includes(op);
+			const chunks: string[] = [];
 			let timer: ReturnType<typeof setTimeout>;
 			const finish = () => {
 				clearTimeout(timer);
+				chunks.length = 0;
 				this.waiting.delete(start);
 				if (this.pending.delete(id) && !consume) {
 					this.active--;
@@ -421,9 +429,14 @@ export class PairedClient {
 				timer = setTimeout(() => {
 					cancel();
 					this.lost(new HostError(op, 0, undefined, undefined, "OFFLINE"));
-				}, consume ? 40000 : op === "openHtmlArtifact" ? 18 * 60000 :
+				}, consume ? 40000 : jsonRead ? 90000 : op === "openHtmlArtifact" ? 18 * 60000 :
 					["stopAgents", "spawnOrchestrator", "resumeMember", "resumeOrchestrator", "resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(op) ? 690000 :
 					["sendReviewerConversationMessage", "previewVersion", "downloadWorkQueueAttachment", "stageSessionAttachments", "spawnStandalone", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
+			};
+			const malformed = () => {
+				finish();
+				release();
+				reject(new HostError(op, 0, undefined, undefined, "MALFORMED"));
 			};
 			const receive = (reply: Record<string, unknown>) => {
 				if (consume && reply.event) {
@@ -431,6 +444,25 @@ export class PairedClient {
 					try { consume(reply.event as Frame); } catch { cancel(); }
 					return;
 				}
+				// Chunks belong only to this pending call on this generation.
+				// Acknowledge one at a time and publish only a complete result.
+				if (jsonRead && reply.progress === true) return arm();
+				if ("chunk" in reply) {
+					const { index, chunk } = reply;
+					if (!jsonRead || index !== chunks.length || typeof chunk !== "string" || !chunk.length || chunk.length > 32768)
+						return malformed();
+					chunks.push(chunk);
+					arm();
+					try { this.port.postMessage(JSON.stringify({ ...envelope, op: "ack", args: { index } })); }
+					catch { cancel(); }
+					return;
+				}
+				if ("chunks" in reply) {
+					if (!jsonRead || !chunks.length || reply.chunks !== chunks.length) return malformed();
+					try { reply = JSON.parse(chunks.join("")); } catch { return malformed(); }
+					if (!Number.isInteger(reply?.status) || !reply.body || typeof reply.body !== "object" || Array.isArray(reply.body))
+						return malformed();
+				} else if (chunks.length && !reply.failure) return malformed();
 				const status = typeof reply.status === "number" ? reply.status : 0;
 				const requestId = typeof reply.requestId === "string" ? reply.requestId : undefined;
 				if (!consume && status >= 200 && status < 300 && reply.body && typeof reply.body === "object") {

@@ -2,6 +2,7 @@ package io.aoagents.android
 
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.ThreadPoolExecutor
@@ -10,12 +11,13 @@ import java.util.concurrent.TimeUnit
 private val largeReplies = setOf("getProjectWorkQueue", "listSessionPRs", "listReviews", "getReviewerConversation",
     "getSessionWorkspaceManifest", "getSessionWorkspaceCommitSelection", "getSessionWorkspaceFile")
 
-internal fun bridgeReply(name: String, token: String, envelope: Map<String, Any>, message: Map<String, Any>): String {
+internal fun bridgeReply(name: String, token: String, envelope: Map<String, Any>, message: Map<String, Any>,
+    transfer: JsonTransfer? = null): String {
     val encoded = json.toJson(envelope + message)
     return when {
         encoded.contains(token) -> json.toJson(envelope + ("failure" to "IDENTITY"))
         encoded.length > (if (name in largeReplies) 3500000 else 1100000) ->
-            json.toJson(envelope + ("failure" to "LIMIT"))
+            json.toJson(envelope + (transfer?.encoded(encoded) ?: mapOf("failure" to "LIMIT")))
         else -> encoded
     }
 }
@@ -45,6 +47,8 @@ internal class DataChannel(
         allowCoreThreadTimeOut(true)
     }
     private val jobs = mutableMapOf<String, Work>()
+    private class Receipt(val index: Int, val ack: CountDownLatch)
+    private val receipts = mutableMapOf<String, Receipt>()
     private var html: Work? = null
     private var stream: Work? = null
     private var bound: Host? = null
@@ -54,6 +58,8 @@ internal class DataChannel(
     fun bind(host: Host?) {
         jobs.values.forEach { it.cancel() }
         jobs.clear()
+        receipts.values.forEach { it.ack.countDown() }
+        receipts.clear()
         regions.queue.clear()
         html = null
         viewer?.close()
@@ -74,9 +80,15 @@ internal class DataChannel(
         if (msg.keys != envelope.keys + setOf("op", "args")) return reject()
         val name = msg["op"] as? String ?: return reject()
         val args = msg["args"] as? Map<*, *> ?: return reject()
+        if (name == "ack") {
+            val receipt = receipts[id] ?: return
+            if (args.size == 1 && args["index"] == receipt.index.toDouble()) receipts.remove(id)?.ack?.countDown()
+            return
+        }
         if (name == "cancel" && args.isEmpty()) {
             val old = jobs.remove(id)
             old?.cancel()
+            receipts.remove(id)?.ack?.countDown()
             regions.queue.removeIf { it is RegionTask && it.work === old }
             previews?.clear(id)
             if (html != null && html === old) {
@@ -105,13 +117,14 @@ internal class DataChannel(
         jobs[id] = work
         if (events) stream = work
         val slots = Semaphore(16) // Bound frames posted but not delivered on the UI thread.
-        fun deliver(message: Map<String, Any>, terminal: Boolean, revoked: Boolean = false) {
-            val safe = bridgeReply(name, host.token, envelope, message)
+        fun deliver(message: Map<String, Any>, terminal: Boolean, revoked: Boolean = false, transfer: JsonTransfer? = null) {
+            val safe = bridgeReply(name, host.token, envelope, message, transfer)
             enqueue {
                 if (!terminal) slots.release()
                 if (jobs[id] !== work) return@enqueue
                 if (terminal) {
                     jobs.remove(id)
+                    receipts.remove(id)
                     if (html === work) html = null
                     if (stream === work) stream = null
                 }
@@ -144,6 +157,22 @@ internal class DataChannel(
                     }
                     val operation = try { Operation.from(url, name, args, host.handle, files) }
                         catch (e: Failure) { throw e } catch (_: Exception) { fail(Status.CANCELLED) }
+                    // One frame outstanding per read, all the way through the
+                    // WebView queue. Only this call's worker waits for the ack.
+                    val transfer = if (!operation.jsonRead) null else JsonTransfer { frame ->
+                        work.check()
+                        val encoded = json.toJson(envelope + frame)
+                        val receipt = (frame["index"] as? Int)?.let { Receipt(it, CountDownLatch(1)) }
+                        enqueue {
+                            if (jobs[id] !== work) receipt?.ack?.countDown()
+                            else {
+                                if (receipt != null) receipts[id] = receipt
+                                reply(encoded)
+                            }
+                        }
+                        if (receipt != null && !receipt.ack.await(60, TimeUnit.SECONDS)) fail(Status.OFFLINE)
+                        work.check()
+                    }
                     val response = if (operation.preview?.html != null) {
                         val result = HtmlDocument.load(requireNotNull(files).dir, url, host, work, operation,
                             requireNotNull(previews)) { page ->
@@ -166,7 +195,7 @@ internal class DataChannel(
                         if (result["status"] == 200) return@Runnable
                         result
                     } else Daemon(url, work).use { daemon ->
-                        daemon.execute(host, operation, previews) { frame ->
+                        daemon.execute(host, operation, previews, transfer = transfer) { frame ->
                             if (!slots.tryAcquire(1, TimeUnit.SECONDS)) fail(Status.OFFLINE)
                             work.check()
                             deliver(mapOf("event" to frame), false)
@@ -174,7 +203,7 @@ internal class DataChannel(
                     }
                     val revoked = response["status"] == 401 && (response["body"] as? Map<*, *>)?.get("code") == "DEVICE_REVOKED"
                     if (revoked) revoke(host)
-                    deliver(response, true, revoked)
+                    deliver(response, true, revoked, transfer)
                 } catch (error: Exception) {
                     val reason = (error as? Failure)?.status ?: Status.OFFLINE
                     deliver(mapOf("failure" to reason.name), true, reason == Status.STORAGE)

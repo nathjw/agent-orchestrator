@@ -167,6 +167,41 @@ it("recovers from a first feed that never sends a cursor", async () => {
 	expect(screen.getByRole("button", { name: "Reconnect" })).toBeEnabled();
 });
 
+it("leaves a malformed project snapshot for manual reconnect and shows the reason", async () => {
+	const { initial, port, api, probes, respond, connected, operations } = setup();
+	await respond(port, { id: probes()[0].id, generation: "1".repeat(36), result: { ...initial, error: "" } });
+	await respond(api, { ...operations.at(-1), event: { type: "cursor", seq: "0" } });
+	await act(() => vi.advanceTimersByTimeAsync(500));
+	expect(operations.at(-1)?.op).toBe("listProjects");
+	await respond(api, { ...operations.at(-1), failure: "MALFORMED" });
+	expect(api.onmessage).toBeNull();
+	await act(() => vi.advanceTimersByTimeAsync(120000));
+	expect(probes()).toHaveLength(1);
+	fireEvent(window, new Event("ao-network"));
+	expect(probes()).toHaveLength(1);
+	expect(screen.getByText("The host returned invalid data.")).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+	expect(probes()).toHaveLength(2);
+	await connected("Recovered");
+	expect(screen.getByText("Recovered")).toBeVisible();
+	expect(screen.queryByText(/invalid data/)).toBeNull();
+});
+
+it("keeps the last good projects visible with the malformed refresh reason", async () => {
+	const { api, probes, respond, connected, operations } = setup();
+	await connected("First");
+	await respond(api, { ...operations.find(op => op.op === "events"),
+		event: { type: "project_updated", seq: "1", projectId: "same", sessionId: "" } });
+	await act(() => vi.advanceTimersByTimeAsync(500));
+	await respond(api, { ...operations.findLast(op => op.op === "listProjects"), failure: "MALFORMED" });
+	await act(() => vi.advanceTimersByTimeAsync(120000));
+	expect(probes()).toHaveLength(1);
+	expect(screen.getByText("First")).toBeVisible();
+	expect(screen.getByText("The host returned invalid data.")).toBeVisible();
+	expect(screen.getByText(/Last synced/)).toBeVisible();
+	expect(screen.getByRole("button", { name: "Reconnect" })).toBeEnabled();
+});
+
 it.each([{ failure: "IDENTITY" }, { status: 421, body: {} }])("keeps live identity failure %j in host settings", async failure => {
 	const { host, api, respond, connected, operations } = setup();
 	const other = { ...host, label: "Office", address: "https://office.invalid", handle: "b".repeat(36) };

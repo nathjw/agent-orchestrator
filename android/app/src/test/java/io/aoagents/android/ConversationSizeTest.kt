@@ -21,33 +21,47 @@ class ConversationSizeTest {
         }
     }
 
-    @Test fun decodedBodyAndSerializedEnvelopeHaveIndependentLimits() {
+    @Test fun decodedBodyAndSerializedEnvelopeFallBackIndependently() {
         MockWebServer().use { server ->
             server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
             val origin = server.url("/")
             val host = Host("a", "Lab", origin.toString(), "lab", "aod_" + "a".repeat(64), Status.ONLINE)
             val envelope = mapOf("id" to "1", "generation" to "mock", "handle" to "a", "v" to 1)
-            fun read(reviewer: Boolean, text: String): String {
+            fun read(reviewer: Boolean, text: String, stream: Boolean, split: Boolean) {
                 val name = if (reviewer) "getReviewerConversation" else "getSessionConversation"
                 val owner = if (reviewer) "reviewId" else "sessionId"
                 val op = Operation.from(origin, name, mapOf(owner to "task", "limit" to 1.0))
-                val raw = """{"messages":[{"text":"$text"}]}"""
+                val raw = """{"messages":[{"text":"$text"}],"requestId":"test"}"""
                 server.enqueue(MockResponse().setBody("""{"hostId":"lab","apiVersion":1}"""))
                 server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":"BAD_PASSWORD"}"""))
                 server.enqueue(MockResponse().setChunkedBody(raw, 8192))
-                val response = Daemon(origin, Work()).use { it.execute(host, op) {} }
-                val encoded = json.toJson(envelope + response)
-                val result = bridgeReply(name, host.token, envelope, response)
-                val type = if ("failure" in (json.fromJson(result) as Map<*, *>)) "LIMIT" else "body"
-                println("$name decoded=${raw.toByteArray().size} envelope=${encoded.length} result=$type")
-                return type
+                val parts = mutableListOf<String>()
+                val transfer = JsonTransfer {
+                    if ("chunk" in it) {
+                        assertEquals(parts.size, it["index"])
+                        parts.add(it["chunk"] as String)
+                        assertTrue(parts.last().length in 1..32768)
+                    }
+                }
+                val response = Daemon(origin, Work()).use { it.execute(host, op, transfer = transfer) {} }
+                assertEquals(stream, parts.isNotEmpty())
+                val reply = bridgeReply(name, host.token, envelope, response, transfer)
+                val terminal = json.fromJson(reply) as Map<*, *>
+                assertEquals(split, parts.isNotEmpty())
+                if (split) assertEquals(parts.size.toDouble(), terminal["chunks"])
+                val encoded = if (split) parts.joinToString("") else reply
+                val result = json.fromJson(encoded) as Map<*, *>
+                assertEquals("test", result["requestId"])
+                assertEquals(200.0, result["status"])
+                assertTrue(json.fromJson(raw) == result["body"])
+                println("$name decoded=${raw.toByteArray().size} encoded=${encoded.length} chunks=${parts.size}")
             }
-            for (review in listOf(false, true)) {
-                val cap = if (review) 3 * 1024 * 1024 else 524288
-                assertEquals(Status.LIMIT, assertThrows(Failure::class.java) { read(review, "x".repeat(cap)) }.status)
-                assertEquals("body", read(review, "\u2028".repeat(60000)))
-            }
-            assertEquals("LIMIT", read(true, "\u2028".repeat(600000)))
+            read(false, "ordinary", stream = false, split = false)
+            read(false, "🌊".repeat(140000), stream = true, split = true)
+            read(true, "x".repeat(3 * 1024 * 1024 + 1), stream = true, split = true)
+            // 1.8 MB raw, but JSON-escaping each line separator doubles it beyond the larger bridge budget.
+            read(true, "\u2028".repeat(600000), stream = false, split = true)
+            assertEquals(12, server.requestCount)
         }
     }
 }

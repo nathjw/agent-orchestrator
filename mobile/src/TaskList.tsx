@@ -23,6 +23,7 @@ type Filters = typeof defaults;
 export function QueryState({ query, name }: { query: Query<unknown>; name: string }) {
 	const { error, loading, synced } = query;
 	if (error) return <p role="alert">{error.unsupported ? "Update AO on the host to load " + name + "." :
+		error.failure === "MALFORMED" ? "The host returned invalid data." :
 		error.failure === "LIMIT" ? "This response is too large for the phone." :
 		error.status === 403 ? "Access denied." : "Couldn’t load " + name + "."}
 		{synced && " Last synced " + new Date(synced).toLocaleString()}</p>;
@@ -88,7 +89,7 @@ function chatLabel(label: string) {
 	return label;
 }
 
-// The standalone query spans the host. Rank only the loaded chat leads,
+// Older hosts may also return project workers. Rank only loaded chat leads,
 // after joining live requests, preserving discovery order within each tier.
 function chatRank({ row, status, entry }: { row: Session; status: ReturnType<typeof presentation>; entry?: Entry }) {
 	if (section(row) === "completed") return 4;

@@ -398,9 +398,13 @@ it("makes old projects' read marks expendable while keeping the current window, 
 
 it("separates late notices from cold landing and keeps revisions, projects and replacement work items distinct", async () => {
 	const old = fixture("Old", [notice], "", [notice]);
+	old.attention.hold = true;
 	const app = render(old.view());
-	await screen.findByLabelText("Task list");
-	expect(button("Menu")).toHaveAttribute("aria-description", expect.stringContaining("0 open"));
+	expect(await screen.findByLabelText("Task list")).toBeVisible();
+	expect(button("Menu")).toHaveAccessibleDescription("Inbox · count unavailable");
+	old.attention.hold = false;
+	await act(async () => old.attention.release());
+	expect(button("Menu")).toHaveAccessibleDescription("Inbox · 0 open in same");
 	menu(/^Inbox/);
 	header(/^Choose view/);
 	fireEvent.click(await screen.findByRole("button", { name: /^Activity/ }));

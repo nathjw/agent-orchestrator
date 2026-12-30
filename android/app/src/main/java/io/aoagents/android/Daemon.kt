@@ -1,5 +1,8 @@
 package io.aoagents.android
 
+import com.squareup.moshi.JsonDataException
+import com.squareup.moshi.JsonEncodingException
+import com.squareup.moshi.JsonReader
 import com.squareup.moshi.Moshi
 import okhttp3.Call
 import okhttp3.Connection
@@ -10,6 +13,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.EOFException
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.net.Proxy
@@ -18,7 +22,7 @@ import javax.net.ssl.SSLException
 
 internal enum class Status {
     STALE, ONLINE, OFFLINE, IDENTITY, INCOMPATIBLE, DENIED, LOCKED, REVOKED, INVALID_CODE,
-    LIMIT, DUPLICATE, ADDRESS, TRUST, STORAGE, CANCELLED, UNCERTAIN, TLS
+    LIMIT, DUPLICATE, ADDRESS, TRUST, STORAGE, CANCELLED, UNCERTAIN, TLS, MALFORMED
 }
 
 internal class Failure(val status: Status) : IOException()
@@ -122,7 +126,7 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
     }
 
     fun execute(host: Host, operation: Operation, previews: Previews? = null,
-        html: RandomAccessFile? = null, emit: (Map<String, Any>) -> Unit): Map<String, Any> {
+        html: RandomAccessFile? = null, transfer: JsonTransfer? = null, emit: (Map<String, Any>) -> Unit): Map<String, Any> {
         if (operation.url.newBuilder().encodedPath("/").query(null).build() != url) fail(Status.IDENTITY)
         val approval = operation.approval
         val project = approval?.project
@@ -160,6 +164,10 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
         }
         val transport = if (operation.stream) client.newBuilder()
             .callTimeout(0, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS).build()
+        // Bound inactivity, not total download time. Identity probes still
+        // have their own short deadlines, and no request is replayed.
+        else if (operation.jsonRead) client.newBuilder()
+            .callTimeout(0, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
         // Native history restore can take ten minutes. Hold drains agents sequentially.
         // Keep this below the bridge deadline, with room for the identity probes.
         else if (operation.taskLifecycle) client.newBuilder()
@@ -192,18 +200,29 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
                 } else requireNotNull(previews).download(operation.preview, source, work, response.headers)
                 return mapOf("status" to status, "body" to body, "requestId" to requestId)
             }
-            // Bound decompressed bytes, including chunked responses without Content-Length.
-            // Queue lists, review evidence and single-file snapshots have a larger bounded reply.
+            // Decide from decompressed bytes on this connection, including for
+            // chunked HTTP. request() leaves the prefix available to the reader.
             val limit = if (operation.largeRead && response.isSuccessful) 3L * 1024 * 1024 else 524288L
-            if (source.request(limit + 1)) fail(Status.LIMIT)
-            val raw = source.readUtf8()
-            if (raw.contains(host.token)) fail(Status.IDENTITY)
+            val checked = checkedSource(source, host.token, work) { transfer?.progress() }
+            val large = checked.request(limit + 1)
+            if (large && !operation.jsonRead) fail(Status.LIMIT)
+            val reader = JsonReader.of(checked)
             val body = try {
-                json.fromJson(raw) as? Map<*, *>
-            } catch (_: Exception) {
+                // Native policy checks and HTML ownership need the full result.
+                // Revocation only needs the code in the error envelope.
+                if (large && transfer != null && response.isSuccessful && operation.launchAgent == null && approval == null)
+                    return transfer.stream(reader, host.token, status, requestId)
+                val value = if (large && !response.isSuccessful) readErrorEnvelope(reader)
+                    else json.fromJson(reader) as? Map<*, *>
+                if (reader.peek() == JsonReader.Token.END_DOCUMENT) value else null
+            } catch (_: JsonDataException) {
+                null
+            } catch (_: JsonEncodingException) {
+                null
+            } catch (_: EOFException) {
                 null
             }
-            if (body == null && response.isSuccessful) fail(Status.INCOMPATIBLE)
+            if (body == null && response.isSuccessful) fail(if (operation.jsonRead) Status.MALFORMED else Status.INCOMPATIBLE)
             if (project != null) return mapOf("status" to status, "body" to project.receipt(status, body), "requestId" to requestId)
             if (response.isSuccessful && operation.launchAgent != null)
                 checkLaunchModes(operation.launchAgent, requireNotNull(body))

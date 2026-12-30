@@ -28,6 +28,75 @@ function fixture() {
 }
 afterEach(() => vi.useRealTimers());
 
+it("waits for a complete read across slow chunks and acknowledges each one on its own call", async () => {
+	vi.useFakeTimers();
+	const f = fixture(), lost = vi.fn();
+	const client = new PairedClient(f.port, a, lost);
+	const read = client.read("listProjects", {});
+	const request = f.sent[0];
+	const encoded = JSON.stringify({ status: 200, requestId: "trace", body: projects("Atlas") });
+	await vi.advanceTimersByTimeAsync(60000);
+	f.deliver({ progress: true }, request);
+	for (const [index, chunk] of [encoded.slice(0, 19), encoded.slice(19)].entries()) {
+		await vi.advanceTimersByTimeAsync(60000);
+		f.deliver({ index, chunk }, request);
+		expect(f.sent.at(-1)).toMatchObject({ op: "ack", id: request.id, ...a, args: { index } });
+	}
+	f.deliver({ chunks: 2 }, request);
+	expect(await read).toEqual({ status: 200, requestId: "trace", body: projects("Atlas") });
+	expect(f.ops()).toEqual(["listProjects", "ack", "ack"]);
+	expect(lost).not.toHaveBeenCalled();
+	expect(vi.getTimerCount()).toBe(0);
+	client.close();
+});
+
+it("discards a partial download on cancellation or pairing change, even with colliding project IDs", async () => {
+	const f = fixture();
+	const old = new PairedClient(f.port, a, vi.fn());
+	const signal = new AbortController();
+	const cancelled = old.read("listProjects", {}, signal.signal);
+	f.deliver({ chunk: "{", index: 0 });
+	signal.abort();
+	await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+	const pending = old.read("listProjects", {});
+	const previous = f.sent.at(-1)!;
+	f.deliver({ chunk: "{", index: 0 });
+	old.close();
+	await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+	const current = new PairedClient(f.port, b, vi.fn());
+	const read = current.read("listProjects", {});
+	f.deliver({ chunk: "}", index: 1 }, previous);
+	f.deliver({ chunks: 2 }, previous);
+	f.reply(projects("Office"));
+	expect((await read).body).toEqual(projects("Office"));
+	expect(f.ops()).toEqual(["listProjects", "ack", "cancel", "listProjects", "ack", "cancel", "listProjects"]);
+	current.close();
+});
+
+it("rejects gaps, malformed transfers and native errors without replaying requests", async () => {
+	const f = fixture(), lost = vi.fn();
+	const client = new PairedClient(f.port, a, lost);
+	for (const last of [{ index: 0, chunk: "duplicate" }, { chunks: 2 }, { chunks: 1 }, { status: 200, body: {} }]) {
+		const read = client.read("listProjects", {});
+		const request = f.sent.at(-1)!;
+		f.deliver({ index: 0, chunk: "{" });
+		f.deliver(last, request);
+		await expect(read).rejects.toMatchObject({ failure: "MALFORMED" });
+	}
+	const read = client.read("listProjects", {});
+	const request = f.sent.at(-1)!;
+	f.deliver({ index: 0, chunk: "{" });
+	f.deliver({ failure: "OFFLINE" }, request);
+	await expect(read).rejects.toMatchObject({ failure: "OFFLINE" });
+	expect(lost).toHaveBeenCalledOnce();
+	client.reconciled(0);
+	const write = client.write("createDraft", draft(), client.guard("same"));
+	f.deliver({ failure: "LIMIT" });
+	await expect(write).rejects.toMatchObject({ failure: "LIMIT" });
+	expect(f.ops().filter(op => op === "createDraft")).toHaveLength(1);
+	client.close();
+});
+
 it("uses the generated operation response, preserves errors, cancels requests and caches only missing capabilities", async () => {
 	const f = fixture();
 	const client = new PairedClient(f.port, a, vi.fn());
@@ -103,6 +172,54 @@ it("deduplicates events, reconciles gaps, coalesces bursts and discards late eve
 	second.close();
 	await vi.runAllTimersAsync();
 	expect(lost).not.toHaveBeenCalled();
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+it("defers periodic project reads after a slow snapshot while coalescing live changes promptly", async () => {
+	vi.useFakeTimers();
+	const f = fixture(), update = vi.fn(), lost = vi.fn();
+	const client = foreground(f.port, a, update, lost);
+	const stream = f.sent[0];
+	f.deliver({ event: { type: "cursor", seq: "0" } }, stream);
+	await vi.advanceTimersByTimeAsync(500);
+	const reads = () => f.sent.filter(request => request.op === "listProjects");
+	async function advance(seconds: number, reading = false) {
+		for (let i = 0; i < seconds; i += 30) {
+			f.deliver({ event: { type: "heartbeat" } }, stream);
+			if (reading) f.deliver({ progress: true }, reads().at(-1)!);
+			await vi.advanceTimersByTimeAsync(30000);
+		}
+	}
+	await advance(120, true);
+	f.reply(projects("First"));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(update).toHaveBeenLastCalledWith(expect.objectContaining(projects("First")));
+	await advance(90);
+	expect(reads()).toHaveLength(1);
+	await vi.advanceTimersByTimeAsync(500);
+	expect(reads()).toHaveLength(2);
+
+	// A real change followed by a periodic tick still gets a prompt follow-up.
+	f.event("1");
+	await advance(120, true);
+	f.reply(projects("Second"));
+	await vi.advanceTimersByTimeAsync(500);
+	expect(reads()).toHaveLength(3);
+	expect(update).toHaveBeenLastCalledWith(expect.objectContaining(projects("Second")));
+	await advance(120, true);
+	f.reply(projects("Third"));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(update).toHaveBeenCalledTimes(3);
+	// A live change also preempts an already deferred poll.
+	f.event("2");
+	await vi.advanceTimersByTimeAsync(500);
+	expect(reads()).toHaveLength(4);
+	await advance(120, true);
+	f.reply(projects("Fourth"));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(update).toHaveBeenCalledTimes(4);
+	expect(lost).not.toHaveBeenCalled();
+	client.close();
 	expect(vi.getTimerCount()).toBe(0);
 });
 
