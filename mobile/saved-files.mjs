@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 // owns the saved bytes, even when the user later picks a same-name file.
 export const savedSpec = { filename: "Field report.md", pin: "attachment-" + "a".repeat(64) + ".md" };
 
+const zip = { name: "comparisons.zip", path: "attachment-" + "b".repeat(64) + ".zip", mimeType: "application/zip", bytes: 1842 };
+
 export function savedHost({ filename, pin }) {
 	window.savedGeneration = crypto.randomUUID();
 	window.addEventListener("DOMContentLoaded", () => {
@@ -96,6 +98,30 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 		await saved.tap();
 		await page.getByRole("heading", { name: "Field survey", exact: true }).waitFor();
 	};
+	if (!before) {
+		await saved.waitFor();
+		await page.evaluate(zip => {
+			window.editorLab.proposal.attachments.push(zip);
+			window.change();
+		}, zip);
+		const archive = button(/Preview comparisons.zip.*Saved on host/);
+		await archive.tap();
+		await button(/^Review.md/).tap();
+		await page.getByRole("heading", { name: "Review notes" }).waitFor();
+		await resize(...sizes[1]);
+		await back();
+		await button(/^Review.md/).waitFor();
+		await returnTo(archive);
+		const calls = await page.evaluate(() => window.archiveCalls);
+		assert.equal(calls.length, 2);
+		assert.deepEqual(calls[0], { projectId: "lab-0", itemId: "contrast", revision: 3, createdAt: "2026-01-01T00:00:00Z",
+			attachmentId: zip.path, name: zip.name, bytes: zip.bytes, mimeType: zip.mimeType, page: 1 });
+		await page.evaluate(() => {
+			window.editorLab.proposal.attachments.pop();
+			window.change();
+		});
+		await archive.waitFor({ state: "hidden" });
+	}
 	for (const [width, height] of sizes) {
 		await resize(width, height);
 		await center(before ? page.locator(".hint").filter({ hasText: filename }) : saved);

@@ -201,6 +201,21 @@ a text-only Markdown subset. Raster and PDF decoders run in an isolated
 service with no app permissions. Only a bounded rasterized PNG is served once
 to an image element from a random same-origin path.
 
+ZIP previews keep the verified archive in an unlinked descriptor. Android
+indexes at most 2,048 records and 3,072 nodes including implicit folders.
+It checks local headers, directory boundaries, names, file modes and data
+descriptors before listing. Paths are limited to 16 levels and 1,024 UTF-8
+bytes. The aggregate uncompressed limit is 128 MiB. Each selected member
+must fit 16 MiB and a 200-fold expansion limit. Indexing and decompression
+each have a five-second budget. Stored and deflated data must match the
+declared lengths and CRC before reaching the existing readers.
+
+The WebView receives names and metadata with random identifiers. A member
+request takes the archive ID, entry ID and page. No file is extracted by
+name. Closing the reader or losing the binding releases the snapshot and
+derived raster tickets. Nested archives, encrypted files and HTML members
+remain unavailable. A ZIP member has no independent report registration.
+
 Registered HTML artifacts open on explicit request from Chat, Files, Team,
 Results and workflow evidence. Live links resolve to an exact saved revision.
 Kotlin checks the paired generation, session creation time, project, registration,

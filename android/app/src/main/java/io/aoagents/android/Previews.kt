@@ -107,20 +107,27 @@ internal class Previews(private val files: Documents,
     private val raster: (RandomAccessFile, RandomAccessFile, Int, Boolean, ImageRegion?) -> RasterResult) {
     // A random capability owns exactly one verified snapshot. It lives until
     // the originating preview is released, independent of the one-use PNGs.
-    private class Source(val owner: String, val file: RandomAccessFile, val size: RasterResult)
-    private class Output(val owner: String, val source: Source?, val file: RandomAccessFile, var taken: Boolean = false)
+    private class Source(val owner: String, val file: RandomAccessFile, val size: RasterResult, val archive: ZipArchive?)
+    private class Output(val owner: String, val source: Source?, val file: RandomAccessFile,
+        val archive: ZipArchive?, var taken: Boolean = false)
+    private val archives = mutableMapOf<String, ZipArchive>()
     private val sources = mutableMapOf<String, Source>()
     private val outputs = mutableMapOf<String, Output>()
     private val decoder = Any()
 
     @Synchronized fun clear(id: String? = null) {
+        archives.values.removeAll {
+            val remove = id == null || it.owner == id
+            if (remove) it.close()
+            remove
+        }
         outputs.values.removeAll {
-            val remove = id == null || it.owner == id || it.source?.owner == id
+            val remove = id == null || it.owner == id || it.source?.owner == id || it.archive?.owner == id
             if (remove) it.file.close()
             remove
         }
         sources.values.removeAll {
-            val remove = id == null || it.owner == id
+            val remove = id == null || it.owner == id || it.archive?.owner == id
             if (remove) it.file.close()
             remove
         }
@@ -151,7 +158,7 @@ internal class Previews(private val files: Documents,
         try {
             verify(file, spec, source, work, headers)
             val body = preview(file, spec.name, spec.page, work, spec.queue?.mime, downloaded = true)
-            retained = "detail" in body
+            retained = "detail" in body || "archive" in body
             return body
         } finally {
             if (!retained) file.close()
@@ -182,17 +189,68 @@ internal class Previews(private val files: Documents,
     fun render(file: RandomAccessFile, name: String, page: Int, work: Work) =
         preview(file, name, page, work)
 
+    private fun listArchive(file: RandomAccessFile, downloaded: Boolean, work: Work): Map<String, Any> {
+        val snapshot = if (downloaded) file else copy(file, work)
+        try {
+            val archive = ZipArchive(work.id, snapshot, work)
+            val body = archive.listing()
+            synchronized(this) {
+                work.check()
+                if (archives.size >= 2) fail(Status.LIMIT)
+                archives[archive.id] = archive
+            }
+            return body
+        } catch (e: Throwable) {
+            if (!downloaded) snapshot.close()
+            throw e
+        }
+    }
+
+    fun member(args: Map<*, *>, work: Work): Map<String, Any> {
+        if (args.keys != setOf("archive", "entry", "page")) fail(Status.DENIED)
+        val page = args["page"] as? Double ?: fail(Status.DENIED)
+        if (page !in 1.0..2000.0 || page % 1 != 0.0) fail(Status.DENIED)
+        val archive = synchronized(this) { archives[args["archive"] as? String] } ?: fail(Status.STALE)
+        val entry = args["entry"] as? String ?: fail(Status.DENIED)
+        work.check()
+        val file = scratch(files.dir)
+        var retained = false
+        try {
+            val name = archive.read(entry, file, work)
+            val body = preview(file, name, page.toInt() - 1, work, downloaded = true, archive = archive)
+            retained = "detail" in body
+            synchronized(this) {
+                work.check()
+                if (archives[archive.id] !== archive) fail(Status.STALE)
+            }
+            return body
+        } finally {
+            if (!retained) file.close()
+        }
+    }
+
     private fun preview(file: RandomAccessFile, name: String, page: Int, work: Work,
-        declared: String? = null, downloaded: Boolean = false): Map<String, Any> {
+        declared: String? = null, downloaded: Boolean = false, archive: ZipArchive? = null): Map<String, Any> {
         work.check()
         val length = file.length()
         if (length > PREVIEW_LIMIT) fail(Status.LIMIT)
-        val bytes = ByteArray(minOf(length, TEXT_LIMIT.toLong()).toInt())
-        val prefix = ByteBuffer.wrap(bytes)
-        while (prefix.hasRemaining()) {
-            work.check()
-            if (file.channel.read(prefix, prefix.position().toLong()) <= 0) fail(Status.STALE)
+        fun prefix(count: Int): ByteArray {
+            val buffer = ByteBuffer.allocate(minOf(length, count.toLong()).toInt())
+            while (buffer.hasRemaining()) {
+                work.check()
+                if (file.channel.read(buffer, buffer.position().toLong()) <= 0) fail(Status.STALE)
+            }
+            return buffer.array()
         }
+        val signature = prefix(4)
+        val zip = zipSignature(signature)
+        if (zip || name.endsWith(".zip", true)) {
+            if (archive != null || page != 0) fail(Status.DENIED)
+            if (!zip) fail(Status.MALFORMED)
+            if (declared != null) checkedMime(name, declared, signature)
+            return listArchive(file, downloaded, work)
+        }
+        val bytes = prefix(TEXT_LIMIT)
         if (declared != null) {
             // The saved key binds the original MIME. Only the content check
             // uses the canonical name for the host's JPEG alias.
@@ -200,12 +258,13 @@ internal class Previews(private val files: Documents,
             checkedMime(name, if (type.equals("image/jpg", ignoreCase = true)) "image/jpeg" else type, bytes)
         }
         val mime = mediaType(bytes)
+        if (archive != null) checkMemberType(name, mime, bytes)
         if (mime == null) {
             if (page != 0 || name.substringAfterLast('.').lowercase() in
                 setOf("png", "jpg", "jpeg", "gif", "webp", "pdf")) fail(Status.DENIED)
             return textPreview(bytes, length > bytes.size)
         }
-        return renderPng(file, work, page, mime, needsStillWarning(mime, bytes), downloaded)
+        return renderPng(file, work, page, mime, needsStillWarning(mime, bytes), downloaded, archive = archive)
     }
 
     fun region(args: Map<*, *>, work: Work): Map<String, Any> {
@@ -242,7 +301,7 @@ internal class Previews(private val files: Documents,
 
     private fun renderPng(file: RandomAccessFile, work: Work, page: Int = 0, mime: String? = null,
         warning: Boolean = false, downloaded: Boolean = false, source: Source? = null,
-        crop: ImageRegion? = null): Map<String, Any> = synchronized(decoder) {
+        crop: ImageRegion? = null, archive: ZipArchive? = source?.archive): Map<String, Any> = synchronized(decoder) {
         work.check()
         val pdf = mime == "application/pdf"
         val canRefine = crop == null && !pdf && mime != "image/gif"
@@ -269,6 +328,7 @@ internal class Previews(private val files: Documents,
             }
             synchronized(this) {
                 work.check()
+                if (archive != null && archives[archive.id] !== archive) fail(Status.STALE)
                 if (source != null && source !in sources.values) fail(Status.STALE)
                 require(outputs.size < 4)
                 val ticket = "$ORIGIN/preview/" + UUID.randomUUID()
@@ -281,10 +341,10 @@ internal class Previews(private val files: Documents,
                 retained?.let {
                     require(sources.size < 4)
                     val token = UUID.randomUUID().toString()
-                    sources[token] = Source(work.id, it, result)
+                    sources[token] = Source(work.id, it, result, archive)
                     body["detail"] = mapOf("source" to token, "width" to result.width, "height" to result.height)
                 }
-                outputs[ticket] = Output(work.id, source, output)
+                outputs[ticket] = Output(work.id, source, output, archive)
                 published = true
                 body
             }

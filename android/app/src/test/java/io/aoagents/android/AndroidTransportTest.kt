@@ -1,6 +1,9 @@
 package io.aoagents.android
 
 import okio.ByteString.Companion.encodeUtf8
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -252,6 +255,38 @@ class AndroidTransportTest {
                 queue("deleteWorkQueueItem", second + ("revision" to revision(second)))
                 queue("deleteWorkQueueItem", first + ("revision" to revision(first)))
                 queue(download, read, 404)
+
+                // Real staging, saved identity and verified read through the
+                // secondary. Only the archive and entry IDs cross back in.
+                val bytes = ByteArrayOutputStream()
+                ZipOutputStream(bytes).use { zip ->
+                    zip.putNextEntry(ZipEntry("測定/guide.md"))
+                    zip.write("# Saved field notes".toByteArray())
+                    zip.closeEntry()
+                }
+                val bundle = documents.import(file.scope, "notes.zip", "application/zip",
+                    bytes.toByteArray().inputStream(), Work())
+                send("711", "createFileDraft", mapOf("scope" to queueScope, "ids" to listOf(bundle.id),
+                    "retained" to emptyList<Any>(), "body" to payload + ("clientRequestId" to "notes")))
+                val item = (next("711")["body"] as Map<*, *>)["item"] as Map<*, *>
+                documents.remove(bundle.scope, bundle.id)
+                val attachment = (item["attachments"] as List<*>).single() as Map<*, *>
+                val pin = mapOf("itemId" to item["id"]!!, "revision" to item["revision"]!!)
+                send("712", download, pin + mapOf("projectId" to "lab", "createdAt" to item["createdAt"]!!,
+                    "attachmentId" to attachment["path"]!!, "name" to attachment["name"]!!,
+                    "mimeType" to attachment["mimeType"]!!, "bytes" to attachment["bytes"]!!, "page" to 1))
+                val archive = next("712")["body"] as Map<*, *>
+                assertEquals("archive", archive["kind"])
+                val zipRows = (archive["entries"] as List<*>).filterIsInstance<Map<*, *>>()
+                val entry = zipRows.single { it["name"] == "guide.md" }
+                assertEquals(zipRows.single { it["name"] == "測定" }["id"], entry["parent"])
+                val member = mapOf("archive" to archive["archive"]!!, "entry" to entry["id"]!!, "page" to 1)
+                send("713", "previewMember", member)
+                assertEquals("# Saved field notes", (next("713")["body"] as Map<*, *>)["text"])
+                send("712", "cancel")
+                send("714", "previewMember", member)
+                assertEquals("STALE", next("714")["failure"])
+                queue("deleteWorkQueueItem", pin)
                 pause(false)
                 queue("deleteWorkQueueLane", lane)
                 assertEquals(1, (view()["lanes"] as List<*>).size)

@@ -69,6 +69,12 @@ internal fun mediaType(bytes: ByteArray): String? {
     }
 }
 
+internal fun zipSignature(bytes: ByteArray): Boolean {
+    if (bytes.size < 4) return false
+    val tag = ByteBuffer.wrap(bytes).int
+    return tag == 0x504b0304 || tag == 0x504b0506
+}
+
 internal fun checkedMime(name: String, declared: String?, prefix: ByteArray): String {
     val mime = declared.orEmpty().lowercase().substringBefore(';').trim()
     val ext = name.substringAfterLast('.', "").lowercase()
@@ -80,13 +86,16 @@ internal fun checkedMime(name: String, declared: String?, prefix: ByteArray): St
         else -> null
     }
     val actual = mediaType(prefix)
-    val text = prefix.toString(Charsets.UTF_8)
+    // Stored ZIP members may contain SVG markup. Only inspect that content
+    // when a member is selected, never as the outer document's MIME.
+    val zip = zipSignature(prefix)
+    val text = if (zip) "" else prefix.toString(Charsets.UTF_8)
     if (mime == "image/svg+xml" || Regex("(?i)<svg[\\s/>]").containsMatchIn(text) ||
         expected != null && expected != actual ||
         (mime.startsWith("image/") || mime == "application/pdf") && mime != actual ||
-        mime.startsWith("text/") && (actual != null || 0.toByte() in prefix)) fail(Status.DENIED)
+        mime.startsWith("text/") && (zip || actual != null || 0.toByte() in prefix)) fail(Status.DENIED)
     return actual ?: when {
-        0.toByte() in prefix -> "application/octet-stream"
+        zip || 0.toByte() in prefix -> "application/octet-stream"
         ext in setOf("md", "markdown") -> "text/markdown"
         ext == "csv" -> "text/csv"
         ext == "json" -> "application/json"

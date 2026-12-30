@@ -73,4 +73,30 @@ internal fun checkImageDetail(web: WebView) {
         device.pressBack()
         await("!$overview")
     }
+
+    // Exercise the paired version route and native Back on the same verified
+    // ZIP. The fixture counts exactly one download across all these selections.
+    fun open(label: String) {
+        val button = "Array.from(document.querySelectorAll('button')).find(b => b.innerText.includes('$label'))"
+        await(button)
+        test.runOnMainSync { web.evaluateJavascript("$button.click()", null) }
+    }
+    val list = "document.querySelector('[aria-label=\"Archive contents\"]')"
+    open("Survey.zip")
+    await(list)
+    open("Screens")
+    open("overview.png")
+    await("$overview?.naturalWidth === 1124")
+    device.pressBack()
+    await("$list && document.activeElement.innerText.includes('overview.png')")
+    device.pressBack()
+    await("$list && document.activeElement.innerText.includes('Screens')")
+    open("Report.html")
+    await("$list?.innerText.includes('separately registered') && !document.body.innerText.includes('throw 1')")
+    open("Review.md")
+    await("document.querySelector('.markdown-body h1')?.innerText === 'Archive review'")
+    device.pressBack()
+    await(list)
+    device.pressBack()
+    await("!$list && !document.querySelector('.archive-reader')")
 }

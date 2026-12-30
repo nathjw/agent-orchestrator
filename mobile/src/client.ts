@@ -49,8 +49,14 @@ export type QueueDownload = Path<"downloadWorkQueueAttachment"> & operations["do
 export interface ImageSource { source: string; width: number; height: number }
 export interface ImageRegion { left: number; top: number; right: number; bottom: number; sample: number }
 export const rasterUrl = (src: string) => /^https:\/\/appassets\.androidplatform\.net\/preview\/[a-f0-9-]{36}$/.test(src);
-export type Preview = { kind: "text"; text: string; truncated: boolean } |
+export interface ArchiveEntry {
+	id: string; parent?: string | null; name: string; bytes: number;
+	kind: "folder" | "image" | "pdf" | "text" | "markdown" | "encrypted" | "unsupported" | "limit" | "html" | "nested";
+}
+export interface Archive { kind: "archive"; archive: string; entries: ArchiveEntry[] }
+export type MemberPreview = { kind: "text"; text: string; truncated: boolean } |
 	{ kind: "pdf" | "image"; src: string; pages: number; frameOnly: boolean; detail?: ImageSource };
+export type Preview = MemberPreview | Archive;
 interface Upload {
 	scope: FileScope;
 	ids: string[];
@@ -197,6 +203,7 @@ interface Reads {
 	};
 	previewVersion: Path<"getSessionArtifactVersion"> & { path: string; fingerprint: string; size: number; page: number };
 	downloadWorkQueueAttachment: QueueDownload & { page: number };
+	previewMember: { archive: string; entry: string; page: number };
 	imageRegion: ImageRegion & { source: string };
 	previewLocal: { scope: FileScope; file: string; page: number };
 	listSessions: Required<Pick<SessionQuery, "project" | "kind" | "limit" | "cursor">> & Pick<SessionQuery, "sort"> & { active: boolean };
@@ -219,6 +226,7 @@ type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openP
 	K extends "resumeMember" | "resumeOrchestrator" ? Output<"resumeAgent"> :
 	K extends "spawnStandalone" ? Output<"spawnSession"> :
 	K extends "openHtmlArtifact" ? { closed: true } | { versions: true } | { verified: true } :
+	K extends "previewMember" ? MemberPreview :
 	K extends "imageRegion" ? { src: string } :
 	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
 	K extends "previewVersion" | "previewLocal" | "downloadWorkQueueAttachment" ? Preview :
@@ -400,7 +408,7 @@ export class PairedClient {
 			const payload = JSON.stringify({ ...envelope, op, args });
 			if (payload.length > 262144) return reject(new HostError(op, 413));
 			const jsonRead = !checked && !consume &&
-				!["openPullRequest", "openHtmlArtifact", "previewLocal", "previewVersion", "downloadWorkQueueAttachment", "imageRegion"].includes(op);
+				!["openPullRequest", "openHtmlArtifact", "previewLocal", "previewVersion", "downloadWorkQueueAttachment", "previewMember", "imageRegion"].includes(op);
 			const chunks: string[] = [];
 			let timer: ReturnType<typeof setTimeout>;
 			const finish = () => {
@@ -466,9 +474,9 @@ export class PairedClient {
 				const status = typeof reply.status === "number" ? reply.status : 0;
 				const requestId = typeof reply.requestId === "string" ? reply.requestId : undefined;
 				if (!consume && status >= 200 && status < 300 && reply.body && typeof reply.body === "object") {
-					// The native raster may still be waiting for its single image request.
-					if (["downloadWorkQueueAttachment", "previewLocal", "previewVersion", "imageRegion"].includes(op) &&
-						"src" in reply.body)
+					// Keep native snapshots and one-use rasters tied to the reader after delivery.
+					if (["downloadWorkQueueAttachment", "previewLocal", "previewVersion", "previewMember", "imageRegion"].includes(op) &&
+						("src" in reply.body || "archive" in reply.body))
 						signal?.addEventListener("abort", release, { once: true });
 					// Let the snapshot consumer see removals or access loss before
 					// the next queued write takes this operation's slot.

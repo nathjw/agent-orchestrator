@@ -926,6 +926,15 @@ checks a versioned download, bad fingerprint and pruned version. The emulator
 also exercises the picker contract, one disposable MediaStore URI and the
 isolated PNG/PDF renderer.
 
+The `--files` journey also checks ZIP navigation, pagination, focus, member
+readers and archive version changes at cover and unfolded sizes. The
+`--saved` journey returns from a ZIP member to its queue attachment. Run
+`ZipArchiveTest` for generated valid and malformed archives and
+`AndroidTransportTest` with the secondary fixture for a real queue upload,
+download and member read. The adaptive AVD reads a ZIP from a Chat link,
+opens a nested PNG and Markdown, checks the HTML restriction and uses Android
+Back. The fixture expects one download for the whole archive.
+
 Run `node mobile/discovery.mjs --html` for task-file focus return, cancellation,
 unsupported viewers and expiry on cover and inner displays. Use
 `--html-routes` for Chat links, turn files, delivery history, Team outputs,

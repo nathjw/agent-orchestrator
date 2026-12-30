@@ -30,18 +30,18 @@ export function CopyPreview({ content, close }: { content: TextPreview; close: (
 type Menu = "File actions" | "Saved versions" | "File details" | "Copy";
 type Choice = { label: string; size: string; selected: boolean; choose?: () => void };
 
-export function MarkdownReader({ ref, scope, name, content, close, details, status, versions, action, inline, pane, single, returnAnchor, children }: {
-	scope: Scope; name: string; content?: TextPreview; close: () => void; details: ReactNode;
-	status?: string; versions?: Choice[]; action?: ReactNode; inline?: boolean; pane?: HTMLElement | null; single?: boolean;
+export function MarkdownReader({ ref, scope, name, content, close, back, details, status, versions, action, inline, pane, single, expandable, returnAnchor, children }: {
+	scope: Scope; name: string; content?: TextPreview; close: () => void; back?: ReactNode; details: ReactNode;
+	status?: string; versions?: Choice[]; action?: ReactNode; inline?: boolean; pane?: HTMLElement | null; single?: boolean; expandable?: boolean;
 	ref?: RefObject<HTMLDivElement | null>; returnAnchor?: string; children?: ReactNode;
 }) {
 	const [source, showSource] = useView(scope, "source", false);
-	const canExpand = !!(pane || inline);
+	const canExpand = expandable ?? !!(pane || inline);
 	const [expanded, expand] = useState(false);
 	const [selectedMenu, show] = useState<Menu>();
 	// A fold can replace a pane with a modal while a menu is open. Child
 	// layout effects run first, so mount the menu after the reader's showModal.
-	const modal = expanded || !canExpand;
+	const modal = expanded || !(pane || inline);
 	const [sheetReady, setSheetReady] = useState(modal);
 	useLayoutEffect(() => setSheetReady(modal), [modal]);
 	const menu = modal && !sheetReady ? undefined : selectedMenu;
@@ -63,6 +63,7 @@ export function MarkdownReader({ ref, scope, name, content, close, details, stat
 	const reader = <div ref={ref} className="beside-reader markdown-reader" role={single && !expanded ? "dialog" : undefined}
 		aria-label={single && !expanded ? title : undefined}>
 		<div ref={bar} className="bar file-heading markdown-heading">
+			{back}
 			<h2 aria-label={title} tabIndex={-1} title={title}>
 				<bdi>{title.slice(0, title.length - suffix.length)}</bdi>{suffix}
 			</h2>

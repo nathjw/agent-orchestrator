@@ -1,3 +1,4 @@
+import { archiveHost } from "./archive.mjs";
 import { checkDetails, detailsHost } from "./details.mjs";
 import { agentHost, checkAgents } from "./agents.mjs";
 import { activityHost, checkActivity } from "./activity.mjs";
@@ -124,6 +125,7 @@ try {
 		await page.addInitScript(htmlHost);
 	}
 	const gestures = process.argv.includes("--gestures");
+	if (mode === "--files" || saved) await page.addInitScript(archiveHost);
 	const files = details || agents || gestures || routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (navigation || run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost, screens);
@@ -220,7 +222,8 @@ try {
 			tasks[0].artifactFiles.push({ path: "survey-inner.png", size: 1842, sha256: "3".repeat(64) });
 			tasks[5].displayName = "Improve contour labels on high contrast walking maps";
 		}
-		if (map) tasks[0].artifactFiles.push({ path: "Map.pdf", size: 1842, sha256: "3".repeat(64) },
+		if (map) tasks[0].artifactFiles.push({ path: "comparisons.zip", size: 1842, sha256: "3".repeat(64) },
+			{ path: "Map.pdf", size: 1842, sha256: "3".repeat(64) },
 			{ path: "reports/northern-footbridge-survey-notes.md", size: 1842, sha256: "3".repeat(64) });
 		const selection = [
 			{ name: "Field report.md", id: "one", mimeType: "text/markdown", bytes: 1842 },
@@ -312,6 +315,7 @@ try {
 				}
 				return reply({ status: 200, body: { hasMore: busy && args.page < 5 && !(extra && args.page === 2), entries } });
 			}
+			if (window.archiveReply?.(op, args, reply)) return;
 			if (window.detailsReply?.(op, args, reply)) return;
 			if (window.agentReply?.(request, reply)) return;
 			if (window.feedbackReply?.(op, args, reply)) return;
@@ -356,7 +360,8 @@ try {
 					gestures ? [{ kind: "message", id: "m1", role: "assistant", text:
 					"The survey is ready for review.\n\n- The northern footbridge is open.\n- The lower ford was underwater.\n\n**Screenshots**\n\n[Unfolded](ao://sessions/lab-0/river-200/artifacts/survey-inner.png)" }] :
 					map ? Array.from({ length: 20 }, (_, i) => ({ kind: "message", id: "note" + i, role: "assistant",
-						text: i === 18 ? "[Read the field report](ao://sessions/lab-0/river-200/artifacts/reports/northern-footbridge-survey-notes.md)" :
+						text: i === 19 ? "[Compare layouts](ao://sessions/lab-0/river-200/artifacts/comparisons.zip)" :
+							i === 18 ? "[Read the field report](ao://sessions/lab-0/river-200/artifacts/reports/northern-footbridge-survey-notes.md)" :
 							"Survey note " + (i + 1) + " · Check the crossing and record any signs of flooding." })) :
 					files ? [{ kind: "message", id: "m1", role: "assistant", text: "I found two crossings to check. Do you have the latest field notes?" }] : [] };
 			else if (op === "getProjectWorkQueue") body = { queue: { projectId: "lab-0", running: false, revision: 1 }, defaults: { mode: "chat", autoReview: false, reviewer: { harness: "codex" }, taskAgents: [],

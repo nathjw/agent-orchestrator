@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.client import HTTPConnection, RemoteDisconnected
 from tempfile import TemporaryDirectory
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import secrets
 import subprocess
 import sys
 import threading
+import zipfile
 from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree
 
@@ -118,8 +120,8 @@ compacted = threading.Event()
 # dataset exercises the pinned binary route well past either JSON/text limit.
 report = b""
 saved_report = b""
-charts = {}
-chart_reads = []
+artifacts = {}
+artifact_reads = []
 leak = threading.Event()
 
 
@@ -250,16 +252,16 @@ class Listener(BaseHTTPRequestHandler):
             fingerprint = hashlib.sha256(report).hexdigest()
             task["artifactFiles"] = [dict(path=path, name=path, kind="html", registered=True, id="crossings",
                                           sha256=fingerprint, size=len(report))]
-            for name, data in charts.items():
+            for name, data in artifacts.items():
                 digest = hashlib.sha256(data).hexdigest()
                 task["artifactFiles"].append(dict(path=name, name=name, kind="file", registered=True, id=name,
                                                   sha256=digest, size=len(data)))
                 if self.path == f"/api/v1/sessions/lab-1/artifact-versions?path={name}":
                     return self.reply(200, path=name, versions=[dict(version=1, size=len(data), fileFingerprint=digest)])
                 if self.path == f"/api/v1/sessions/lab-1/preview/files/{name}?source=artifact&raw=true&artifactVersion=1":
-                    chart_reads.append(name)
+                    artifact_reads.append(name)
                     self.send_response(200)
-                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Type", "application/zip" if name.endswith(".zip") else "image/png")
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
                     return self.wfile.write(data)
@@ -332,7 +334,7 @@ class Listener(BaseHTTPRequestHandler):
                               usage=dict(contextUsed=8000 if compacted.is_set() else 32000, contextWindow=128000),
                               messages=[dict(kind="message", id="report", sequence=1, revision=1, role="assistant",
                                   text="[Saved survey](ao://sessions/lab/lab-1/artifacts/Crossings.html)" +
-                                       "".join(f"\n\n[{name}](ao://sessions/lab/lab-1/artifacts/{name})" for name in charts))] if report else [large],
+                                       "".join(f"\n\n[{name}](ao://sessions/lab/lab-1/artifacts/{name})" for name in artifacts))] if report else [large],
                               turns=[], activities=[], hasMoreBefore=False)
         if self.path in ("/api/v1/sessions/lab-1/task-agents", "/api/v1/sessions/lab-2/task-agents"):
             return self.reply(200, agents=[])
@@ -645,7 +647,13 @@ def check_adaptive(port):
             if registrations != 1 or health_checks != 1:
                 raise RuntimeError("Unexpected network action on layout change")
             for name in ("chart-2248.png", "chart-3600.png"):
-                charts[name] = (Path("../mobile/.cache") / name).read_bytes()
+                artifacts[name] = (Path("../mobile/.cache") / name).read_bytes()
+            archive = io.BytesIO()
+            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+                bundle.writestr("Screens/overview.png", artifacts["chart-2248.png"])
+                bundle.writestr("Review.md", "# Archive review\n\nSaved crossing notes")
+                bundle.writestr("Report.html", "<script>throw 1</script>")
+            artifacts["Survey.zip"] = archive.getvalue()
             report = interactive_report(port)
             saved_report = report.replace(b"North bridge open", b"Bridge checks underway").replace(
                 b"'Crossings ' + samples.length + ' count '", b"'Saved count '")
@@ -672,7 +680,7 @@ def check_adaptive(port):
                 raise RuntimeError("Missing synthetic report capture")
             (Path(os.environ["AO_CAPTURE"]) / "report.png").write_bytes(image)
         print(phase, "passed")
-    if registrations != 1 or health_checks != 2 or leak.is_set() or chart_reads != list(charts):
+    if registrations != 1 or health_checks != 2 or leak.is_set() or artifact_reads != list(artifacts):
         raise RuntimeError("Unexpected report network access")
     print("Adaptive comparison, typing, font scale, process restart and Android Back passed")
 
