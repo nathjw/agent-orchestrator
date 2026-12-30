@@ -19,7 +19,6 @@ export async function reviewLayout({ page, before, capture }, name, content) {
 				overflow: pane.scrollWidth > pane.clientWidth };
 		});
 		console.log(phase, name, width, height, report);
-		if (before && name === "results") console.log("Returned response", width, (await page.locator(".delivery blockquote").boundingBox()).height);
 		await capture([phase, name, width].join("-"));
 		if (!before) {
 			assert.ok(report.visible && !report.overflow);
