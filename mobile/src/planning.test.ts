@@ -101,7 +101,8 @@ it("never substitutes a live path, different fingerprint, archived owner or trun
 	expect(reviewed.file).toMatchObject({ handle: "phone", version: 2, artifactId: "saved", pinned: true });
 	expect(await verifyFiles(api, [reviewed], signal)).toMatch(/partial/);
 	expect(read).toHaveBeenCalledWith("previewVersion", { sessionId: "reader", path: "renamed.md",
-		version: 2, size: 42, fingerprint: file.fingerprint, page: 1 }, signal);
+		version: 2, size: 42, fingerprint: file.fingerprint, page: 1 }, expect.objectContaining({ aborted: true }));
+	expect(signal.aborted).toBe(false);
 	expect((await check({ ...file, fingerprint: "b".repeat(64) })).error).toBeTruthy();
 	reader.taskParentId = "other";
 	expect((await check(file)).error).toBeTruthy();

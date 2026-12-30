@@ -199,9 +199,18 @@ export async function verifyFiles(api: PairedClient, checks: EvidenceCheck[], si
 				if (!("verified" in body && body.verified)) return "Report verification failed.";
 				continue;
 			}
-			const { body } = await api.read("previewVersion", { sessionId, path, page: 1, version, fingerprint, size }, signal);
-			if (body.kind === "text" ? body.truncated : !["pdf", "image"].includes(body.kind))
-				return "Only partial evidence is available. Review on Desktop.";
+			// Verification has no reader to own a delivered archive or raster.
+			// Release each preview before checking the next file or returning.
+			const preview = new AbortController();
+			signal.addEventListener("abort", () => preview.abort(), { signal: preview.signal });
+			try {
+				const { body } = await api.read("previewVersion", { sessionId, path, page: 1, version, fingerprint, size }, preview.signal);
+				signal.throwIfAborted();
+				if (body.kind === "text" ? body.truncated : !["pdf", "image"].includes(body.kind))
+					return "Only partial evidence is available. Review on Desktop.";
+			} finally {
+				preview.abort();
+			}
 		} catch (error) {
 			signal.throwIfAborted();
 			return evidenceError(error);
