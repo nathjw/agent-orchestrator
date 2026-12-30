@@ -148,6 +148,8 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 		history([{ page: "Tasks" }]);
 		clear({ project: initial, form: "Tasks" }, "searching");
 		clear({ project: initial, form: "tasks" }, "filters");
+		clear({ project: initial, form: "current" }, "pages");
+		clear({ project: initial, form: "current" }, "anchor");
 		closeProjects();
 		save({ id: initial });
 		launching(false);
