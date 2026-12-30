@@ -121,6 +121,17 @@ class HtmlViewerTest {
         choose("Survey.txt")
         save("Survey.txt")
         device.waitForIdle()
+        // The fixture writes unrelated bytes after AO inspects the empty
+        // destination, once with a successful read and once with early EOF.
+        for (name in listOf("Outside.txt", "Edited.txt")) {
+            choose("Notes.txt")
+            device.findObject(By.clazz("android.widget.EditText").text("Notes.txt")).text = name
+            confirm()
+            check(device.wait(Until.hasObject(By.text("Retry")), 15000))
+            check(device.executeShellCommand("cat /sdcard/Download/$name") == "external")
+            text("Dismiss download error").click()
+            device.waitForIdle()
+        }
         // An interrupted response must not leave an empty file. Retry the
         // original pin into the same folder and accept a user-edited name.
         choose("Notes.txt")

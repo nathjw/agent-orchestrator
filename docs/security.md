@@ -202,8 +202,10 @@ can supply the native destination. The job retains the original pairing
 while the picker backgrounds the reader. Kotlin stages the raw version in
 an unlinked file, verifies its tag, length and SHA-256, then checks ownership
 and version again before copying to the provider. No URI, bytes, credentials
-or persistent grants cross the bridge. Failed writes request deletion only
-for fresh empty documents with provider deletion support.
+or persistent grants cross the bridge. Android rechecks destination metadata
+before opening the output and before cleaning up an unopened placeholder.
+A changed placeholder is left alone. Only fresh empty documents with provider
+deletion support qualify for cleanup.
 
 Saved previews verify the exact version, size and SHA-256. The media and
 text readers limit downloads to 16 MiB. Registered HTML uses the host’s

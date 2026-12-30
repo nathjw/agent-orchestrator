@@ -279,13 +279,11 @@ class MainActivity : Activity() {
             }
             data = operations
             val downloads = DocumentSave(applicationContext, { registry(applicationContext).selected() }, { host ->
-                try { registry(applicationContext).revoke(host) }
-                finally {
-                    runOnUiThread {
-                        if (data === operations && registry(applicationContext).selected()?.handle == host.handle) {
-                            docs.retain(null)
-                            notifyFrame("ao-network")
-                        }
+                val event = registry(applicationContext).revokeDownload(host)
+                runOnUiThread {
+                    if (data === operations && registry(applicationContext).selected()?.handle == host.handle) {
+                        docs.retain(null)
+                        notifyFrame(event)
                     }
                 }
             }) { intent, code ->

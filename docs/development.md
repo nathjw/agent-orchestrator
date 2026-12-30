@@ -932,9 +932,10 @@ progress, confirmation and Retry at both phone sizes. The browser supplies
 synthetic replies. For real provider verification run
 `bash android/emulator-smoke.sh downloads android/gradlew -p android assembleFixture assembleFixtureAndroidTest`.
 It uses a fresh offline API 35 AVD, checks Save intent types, cancels, rotates,
-interrupts a transfer, retries with a rename and compares the files in Android
-Downloads byte for byte. See `mobile/src/Download.tsx` and the pinned Retry
-example in `files.test.tsx` when adding an entry point.
+checks that another writer’s bytes survive both a complete and an interrupted
+transfer, retries with a rename and compares Android Downloads byte for byte.
+See `mobile/src/Download.tsx` and the pinned Retry example in `files.test.tsx`
+when adding an entry point.
 
 The `--files` journey also checks ZIP navigation, pagination, focus, member
 readers and archive version changes at cover and unfolded sizes. The

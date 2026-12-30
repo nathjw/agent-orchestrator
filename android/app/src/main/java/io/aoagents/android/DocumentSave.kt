@@ -25,6 +25,14 @@ internal fun createDocument(name: String) = Intent(Intent.ACTION_CREATE_DOCUMENT
     putExtra(Intent.EXTRA_TITLE, name)
 }
 
+internal fun HostRegistry.revokeDownload(host: Host): String = try {
+    revoke(host)
+    "ao-network"
+} catch (e: Failure) {
+    if (e.status != Status.STORAGE) throw e
+    "ao-revocation-storage-failure"
+}
+
 // One result slot per launch. A cancelled chooser never donates its callback
 // to a new request or to the import picker (901).
 internal class DocumentSave(private val context: Context, private val selected: () -> Host?,
@@ -35,6 +43,7 @@ internal class DocumentSave(private val context: Context, private val selected: 
     private class Job(val host: Host, val work: Work, val source: DownloadSource, val send: (String, String, Int) -> Unit) {
         val signal = CancellationSignal()
         @Volatile var descriptor: ParcelFileDescriptor? = null
+        var destination = false
         var launchedAt = 0L
         var code = -1
     }
@@ -95,13 +104,13 @@ internal class DocumentSave(private val context: Context, private val selected: 
             action()
         } catch (e: Exception) {
             val status = (e as? Failure)?.status
-            if (status == Status.REVOKED) runCatching { revoke(job.host) }
+            if (status == Status.REVOKED) revoke(job.host)
             main.post {
                 finish(job, when (status) {
                     Status.STALE, Status.DENIED, Status.IDENTITY -> "STALE"
                     Status.CANCELLED, Status.REVOKED -> "CANCELLED"
                     Status.OFFLINE -> "OFFLINE"
-                    else -> "ERROR"
+                    else -> if (job.destination) "ERROR" else "INTERRUPTED"
                 })
             }
         }
@@ -116,12 +125,21 @@ internal class DocumentSave(private val context: Context, private val selected: 
             data.clipData != null) return finish(job, "ERROR")
         job.send("SAVING", "", 0)
         run(job) {
-            val created = freshDocument(uri, job)
+            job.destination = true
+            val initial = metadata(uri, job.signal)
+            if ((initial?.size ?: 0) > 0) fail(Status.FILE_STORAGE)
+            job.destination = false
             var complete = false
             try {
                 saveOriginal(context.cacheDir, job.source, { checkActive(job) }, { percent ->
                     main.post { if (pending === job) job.send("SAVING", "", percent) }
                 }) {
+                    // The picker grant can outlive a slow transfer. Another
+                    // writer may have filled the placeholder in the meantime.
+                    job.destination = true
+                    val current = metadata(uri, job.signal)
+                    if ((current?.size ?: 0) > 0 || initial != null && current != initial) fail(Status.FILE_STORAGE)
+                    checkActive(job)
                     val descriptor = resolver.openFileDescriptor(uri, "w", job.signal) ?: fail(Status.FILE_STORAGE)
                     job.descriptor = descriptor
                     object : ParcelFileDescriptor.AutoCloseOutputStream(descriptor) {
@@ -134,8 +152,12 @@ internal class DocumentSave(private val context: Context, private val selected: 
                 }
                 complete = true
             } finally {
+                val opened = job.descriptor != null
                 job.descriptor = null
-                if (!complete && created) runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+                if (!complete && initial?.createdSince(job.launchedAt) == true) runCatching {
+                    // A cancelled job's signal cannot be used to check ownership.
+                    if (opened || metadata(uri, null) == initial) DocumentsContract.deleteDocument(resolver, uri)
+                }
             }
             val name = runCatching {
                 resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null, job.signal)?.use {
@@ -149,18 +171,30 @@ internal class DocumentSave(private val context: Context, private val selected: 
     }
 
     // Some providers cannot establish ownership. Leave those destinations alone.
-    private fun freshDocument(uri: Uri, job: Job): Boolean {
-        if (!DocumentsContract.isDocumentUri(context, uri)) return false
+    private data class Metadata(val size: Long?, val modified: Long?, val flags: Int) {
+        fun createdSince(launch: Long) = size == 0L && (modified ?: 0) >= launch &&
+            flags and Document.FLAG_SUPPORTS_DELETE != 0
+    }
+
+    private fun metadata(uri: Uri, signal: CancellationSignal?): Metadata? {
+        if (!DocumentsContract.isDocumentUri(context, uri)) return null
         val columns = arrayOf(Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS)
         val metadata = runCatching {
-            resolver.query(uri, columns, null, null, null, job.signal)?.use {
-                if (!it.moveToFirst()) return@use null
-                columns.map { key -> it.getColumnIndex(key).takeIf { i -> i >= 0 && !it.isNull(i) }?.let(it::getLong) }
+            resolver.query(uri, columns, null, null, null, signal)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                fun value(key: String) = cursor.getColumnIndex(key)
+                    .takeIf { it >= 0 && !cursor.isNull(it) }?.let(cursor::getLong)
+                Metadata(value(Document.COLUMN_SIZE), value(Document.COLUMN_LAST_MODIFIED),
+                    value(Document.COLUMN_FLAGS)?.toInt() ?: 0)
             }
-        }.getOrNull() ?: return false
-        if ((metadata[0] ?: 0) > 0L) fail(Status.FILE_STORAGE)
-        return metadata[0] == 0L && (metadata[1] ?: 0) >= job.launchedAt &&
-            (metadata[2]?.toInt() ?: 0) and Document.FLAG_SUPPORTS_DELETE != 0
+        }.getOrNull()
+        // Downloads can still report a cached zero after another process
+        // writes to the file. Stat a read-only descriptor without truncating it.
+        val length = runCatching {
+            resolver.openFileDescriptor(uri, "r", signal)?.use { it.statSize }
+        }.getOrNull()
+        if (length != null && length > 0) fail(Status.FILE_STORAGE)
+        return metadata
     }
 
     private fun finish(job: Job, status: String, name: String = "") {

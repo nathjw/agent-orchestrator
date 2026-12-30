@@ -81,6 +81,27 @@ class DownloadTest {
         }
     }
 
+    @Test fun warnsWhenRevokedDownloadCannotBePersisted() {
+        MockWebServer().use { server ->
+            val host = server.host().updated(workspace = "saved draft")
+            val disk = RegistryState(listOf(host), host.handle)
+            val registry = HostRegistry(object : HostStore {
+                override fun read() = disk
+                override fun write(state: RegistryState) = error("Storage full")
+            })
+            server.response(MockResponse().setResponseCode(401).setBody("""{"code":"DEVICE_REVOKED"}"""))
+            val source = ArtifactDownload(host, Work(), fields)
+            assertEquals(Status.REVOKED, assertThrows(Failure::class.java) {
+                saveOriginal(temp.root, source, {}, {}) { error("Revoked") }
+            }.status)
+            assertEquals("ao-revocation-storage-failure", registry.revokeDownload(host))
+            assertEquals("", registry.selected()!!.token)
+            assertEquals("", registry.selected()!!.workspace)
+            assertTrue(disk.hosts.single().token.isNotEmpty())
+            assertEquals("saved draft", disk.hosts.single().workspace)
+        }
+    }
+
     @Test fun errorsAndCancellationNeverReportACompleteWrite() {
         MockWebServer().use { server ->
             for (fault in listOf("eof", "open", "write", "close", "cancel", "success")) {

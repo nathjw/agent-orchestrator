@@ -294,9 +294,17 @@ class Listener(BaseHTTPRequestHandler):
                     self.send_header("Content-Type", mime.get(Path(name).suffix, "application/octet-stream"))
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
-                    if name == "Notes.txt" and artifact_reads.count(name) == 1:
-                        self.close_connection = True
-                        return self.wfile.write(data[:3])
+                    if downloads and name == "Notes.txt":
+                        attempt = artifact_reads.count(name)
+                        if attempt <= 2:
+                            # The raw request arrives after the empty document was inspected.
+                            target = ("Outside.txt", "Edited.txt")[attempt - 1]
+                            path = "/sdcard/Download/" + target
+                            if adb("shell", f"test -f {path} && printf external > {path} && cat {path}") != "external":
+                                raise RuntimeError("Could not update the placeholder")
+                        if attempt in (2, 3):
+                            self.close_connection = True
+                            return self.wfile.write(data[:3])
                     return self.wfile.write(data)
             if self.path == "/api/v1/sessions/lab-1/artifact-versions?path=Crossings.html":
                 return self.reply(200, path=path, versions=[dict(version=v, size=len(data), fileFingerprint=report_hashes[v])
@@ -725,7 +733,7 @@ def check_adaptive(port):
             "adb", "shell", "am", "instrument", "-w", "-e", "class",
             "io.aoagents.android." + phase,
             package + ".test/androidx.test.runner.AndroidJUnitRunner",
-        ], text=True, timeout=110)
+        ], text=True, timeout=180 if downloads else 110)
         if "OK (1 test)" not in result or "FAILURES" in result:
             # Only print test locations. Runner diagnostics can contain input values.
             for location in re.findall(r"(?:LauncherIconTest|AdaptiveTest|WorkdayTest|HtmlViewerTest|ImageDetail)[.]kt:[0-9]+", result):
@@ -743,7 +751,7 @@ def check_adaptive(port):
             (Path(os.environ["AO_CAPTURE"]) / "report.png").write_bytes(image)
         print(phase, "passed")
     if downloads:
-        if artifact_reads != [*artifacts, "Notes.txt"] or leak.is_set():
+        if artifact_reads != [*artifacts, "Notes.txt", "Notes.txt", "Notes.txt"] or leak.is_set():
             raise RuntimeError("Unexpected file transfers")
         if directory := os.getenv("AO_CAPTURE"):
             image = subprocess.check_output(["adb", "exec-out", "run-as", package, "cat", "cache/picker.png"], timeout=10)
