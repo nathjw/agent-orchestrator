@@ -211,7 +211,7 @@ async function journey(ref) {
 	await click("Move to lane or position");
 	await fill("dialog select", "lane-1");
 	await click("Move item");
-	await content("Moved to Research");
+	await content("Item moved");
 	await click("More");
 	await click("Review");
 	await click("Mark pending");

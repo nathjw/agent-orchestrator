@@ -21,7 +21,7 @@ export async function withQueueGuard<T>(client: PairedClient, project: string, s
 }
 
 export type RemoveItem = { kind: "remove"; item: Item; view: Queue };
-export type DeletedItem = Pick<Item, "projectId" | "id" | "createdAt" | "revision">;
+export type DeletedItem = Pick<Item, "projectId" | "id" | "createdAt" | "revision"> & { continuity: number };
 
 export type ItemChange =
 	| { kind: "retry"; item: Item; view: Queue }
@@ -111,6 +111,7 @@ export interface Outcome {
 	message: string;
 	unsupported?: string;
 	createdLane?: Lane;
+	movedTo?: Lane;
 	removed?: DeletedItem;
 	laneReview?: { uncertain: boolean; edit: LaneEdit };
 }
@@ -144,7 +145,7 @@ async function updateLane(client: PairedClient, lane: Lane, edit: LaneEdit,
 		}, guard, signal);
 		if (body.ok !== true) throw new Error();
 		return { ok: true, message: "paused" in edit ?
-			(edit.paused ? "Lane paused. Active work continues." : "Lane resumed.") : "Lane changes saved." };
+			(edit.paused ? "Lane paused" : "Lane resumed") : "Lane changes saved" };
 	} catch (error) {
 		if (error instanceof StaleWrite) throw error;
 		if (error instanceof HostError && error.unsupported)
@@ -190,23 +191,23 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 			if (change.kind === "retry") {
 				if (!eligibility(item).retry) throw new Changed();
 				step = "Retry";
-				if (!(await client.write("retryWorkQueueItem", { ...path, body: { revision } }, guard, signal)).body.ok) throw new Error();
-				return { ok: true, message: "Retry requested. Check the host status." };
+				if ((await client.write("retryWorkQueueItem", { ...path, body: { revision } }, guard, signal)).body.ok !== true) throw new Error();
+				return { ok: true, message: "Retry requested" };
 			}
 			if (change.kind === "cancel") {
 				if (item.state === "completed") {
 					if (!canCancelFollowup(item, view)) throw new Changed();
 				} else if (item.state !== "in_progress" || item.cancelRequested) throw new Changed();
 				step = "Cancellation";
-				if (!(await client.write("cancelWorkQueueItem", { ...path, body: { revision } }, guard, signal)).body.ok) throw new Error();
-				return { ok: true, message: "Cancellation requested. Check the host for confirmation." };
+				if ((await client.write("cancelWorkQueueItem", { ...path, body: { revision } }, guard, signal)).body.ok !== true) throw new Error();
+				return { ok: true, message: "Cancellation requested" };
 			}
 			if (!eligibility(item).editable) throw new Changed();
 			if (change.kind === "remove") {
 				step = "Deletion";
 				if ((await client.write("deleteWorkQueueItem", { ...path, revision }, guard, signal)).body.ok !== true) throw new Error();
 				return { ok: true, message: "Work item deleted.",
-					removed: { projectId, id: itemId, createdAt: item.createdAt, revision } };
+					removed: { projectId, id: itemId, createdAt: item.createdAt, revision, continuity: guard.continuity } };
 			}
 			if (change.kind === "draft") {
 				if (item.draft) throw new Changed();
@@ -215,8 +216,9 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 				const { body } = await client.write("returnWorkQueueDraft", { ...path, body: {
 					revision, draft: true, title: item.title ?? "", prompt: item.prompt, laneId: item.laneId,
 				} }, guard, signal);
-				if (body.item?.id !== itemId || !body.item.draft || body.item.revision <= revision) throw new Error();
-				return { ok: true, message: "Returned to draft." };
+				if (body.item?.id !== itemId || body.item.projectId !== projectId || body.item.createdAt !== item.createdAt ||
+					body.item.draft !== true || !Number.isSafeInteger(body.item.revision) || body.item.revision <= revision) throw new Error();
+				return { ok: true, message: "Returned to draft" };
 			}
 			const { laneId, beforeId, afterId } = change;
 			const target = placement(view, item, laneId);
@@ -227,9 +229,9 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 				beforeId && !target.pending.some(i => i.id === beforeId && i.id !== itemId))
 				throw new Changed("The lane or order changed. Choose a position again.");
 			step = "Move";
-			if (!(await client.write("moveWorkQueueItem", { ...path, body: { laneId, revision, beforeId, afterId } }, guard, signal)).body.ok)
+			if ((await client.write("moveWorkQueueItem", { ...path, body: { laneId, revision, beforeId, afterId } }, guard, signal)).body.ok !== true)
 				throw new Error();
-			return { ok: true, message: "Moved to " + target.lane.name + "." };
+			return { ok: true, message: "Item moved", movedTo: target.lane };
 		}
 		const view = await readQueue(client, projectId, signal);
 		if (change.kind === "pause" || change.kind === "save") {
@@ -262,8 +264,8 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 			const reason = deletionBlock(view, lane);
 			if (reason) throw new Changed(reason);
 			step = "Lane deletion";
-			if (!(await client.write("deleteWorkQueueLane", { projectId, laneId: lane.id }, guard, signal)).body.ok) throw new Error();
-			return { ok: true, message: "Lane deleted. History retained." };
+			if ((await client.write("deleteWorkQueueLane", { projectId, laneId: lane.id }, guard, signal)).body.ok !== true) throw new Error();
+			return { ok: true, message: "Lane deleted" };
 		}
 		const { name, limit } = change;
 		const maxConcurrency = Number(limit);
@@ -271,8 +273,8 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 		if (error) throw new Changed(error);
 		step = "Lane creation";
 		const { body } = await client.write("createWorkQueueLane", { projectId, body: { name, maxConcurrency } }, guard, signal);
-		if (body.lane?.projectId !== projectId || body.lane.name !== name || body.lane.maxConcurrency !== maxConcurrency)
+		if (body.lane?.projectId !== projectId || !body.lane.id || !body.lane.createdAt || body.lane.name !== name || body.lane.maxConcurrency !== maxConcurrency)
 			throw new Error();
-		return { ok: true, createdLane: body.lane, message: "Created " + name + " · Max " + maxConcurrency };
+		return { ok: true, createdLane: body.lane, message: "Lane created" };
 	}
 }

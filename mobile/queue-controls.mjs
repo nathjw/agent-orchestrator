@@ -31,6 +31,10 @@ export async function checkQueueControls({ page, button, before, capture, back, 
 		await page.getByText(action === "Start" ? "Running" : "Stopped", { exact: true }).waitFor();
 	};
 	await page.addInitScript(() => sessionStorage.clear());
+	if (!before || process.argv.includes("--notices")) {
+		await checkNotices({ page, button, before, shot, resize, tap, more, row, back, metrics });
+		if (before) return;
+	}
 	for (const [width, height] of [[351, 758], [692, 716]]) {
 		await resize(width, height);
 		await page.reload();
@@ -151,6 +155,19 @@ export async function checkQueueControls({ page, button, before, capture, back, 
 	await reach(button("More"), button("Work item"), button("Search"), button("Lane 1 lane options"));
 	assert.ok(await status.locator("span").evaluate(el => el.clientWidth >= el.scrollWidth));
 	await shot("large-short");
+	await tap("Lane 1 lane options");
+	await tap("Edit lane");
+	const longName = "Verification of trail markers and offline navigation maps";
+	await page.getByLabel("Lane name", { exact: true }).fill(longName);
+	await tap("Save changes");
+	const saved = page.getByText("Lane changes saved", { exact: true });
+	await saved.waitFor();
+	await reach(button(longName + " lane options"));
+	assert.ok(await saved.evaluate(el => {
+		const box = el.getBoundingClientRect();
+		return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && el.clientWidth >= el.scrollWidth;
+	}));
+	await shot("large-notice");
 	await tap("More");
 	await reach(button("Add lane"), button("Stop queue"));
 	await back();
@@ -183,4 +200,97 @@ export async function checkQueueControls({ page, button, before, capture, back, 
 	assert.equal(await page.locator(".work-item").count(), 0);
 	assert.equal(await page.evaluate(() => window.editorLab.actions.length), 1);
 	console.log("Queue state, disclosure, lane limit, notification during tap and deletion across folds passed");
+}
+
+async function checkNotices({ page, button, before, shot, resize, tap, more, row, back, metrics }) {
+	const notice = page.locator(".queue-notice");
+	const lane = button("Focus Mobile");
+	const brief = page.locator(".work-item article");
+	const top = async locator => (await locator.boundingBox()).y;
+	const check = async text => {
+		await notice.waitFor();
+		assert.equal(await notice.innerText(), text);
+		assert.equal(await notice.getAttribute("role"), "status");
+		assert.equal(await page.locator(".item-feedback, .queue-notice button").count(), 0);
+		const { width, height } = page.viewportSize();
+		const box = await notice.boundingBox();
+		assert.ok(Math.abs(box.x * 2 + box.width - width) < 1);
+		assert.equal(height - box.y - box.height, 22);
+		assert.equal(await notice.evaluate(el => getComputedStyle(el).pointerEvents), "none");
+		assert.equal(await page.evaluate(text => sessionStorage.getItem("view")?.includes(text), text), false);
+	};
+	for (const [width, height] of [[351, 758], [692, 716]]) {
+		await resize(width, height);
+		await page.reload();
+		await page.evaluate(() => {
+			const { lanes, items } = window.editorLab;
+			lanes.forEach((lane, i) => Object.assign(lane, { name: ["Mobile", "Map data", "Other"][i], maxConcurrency: 2, paused: false }));
+			const [, tiles, permits, contrast, labels] = items;
+			Object.assign(tiles, { position: 3, parallelisable: true,
+				prompt: "Save the visible map tiles before the next trip. Keep the last good copy if coverage drops." });
+			Object.assign(contrast, { position: 2, dependencies: [] });
+			Object.assign(labels, { title: "Review trail labels", draft: true, dependencies: [] });
+			Object.assign(permits, { title: "Check access permits", position: 2, dependencies: [] });
+		});
+		await tap(/River Atlas/);
+		await tap("Menu");
+		await tap("Queue");
+		await row.waitFor();
+		const start = await top(lane);
+		await tap("Mobile lane options");
+		await tap("Edit lane");
+		await tap("Pause lane");
+		await lane.getByText("Paused").waitFor();
+		await row.getByText("Lane paused").waitFor();
+		await shot("paused");
+		if (!before) {
+			await check("Lane paused");
+			assert.equal(await page.locator(".queue-list > [role=status]").count(), 0);
+			assert.equal(await top(lane), start);
+			await page.locator('[data-anchor="crossings"]').getByText("Working").waitFor();
+		}
+		await page.evaluate(() => {
+			window.editorLab.lanes[0].paused = false;
+			window.ordered("lab-0");
+		});
+		await lane.getByText("1/2 active").waitFor();
+		await row.getByText("Awaiting host admission").waitFor();
+		await shot("resumed");
+		if (!before) {
+			assert.equal(await top(lane), start);
+			assert.equal(await page.getByText(/Lane paused/).count(), 0);
+			assert.equal(await notice.count(), 0);
+		}
+		await row.tap();
+		await brief.waitFor();
+		const original = await top(brief);
+		await more("Return to draft");
+		await tap("Return to draft");
+		await page.locator(".work-item").getByText("Draft", { exact: true }).waitFor();
+		await shot("draft");
+		if (before) continue;
+		await check("Returned to draft");
+		assert.equal(await top(brief), original);
+		if (width === 692) {
+			await more("Show list");
+			await page.locator(".dual").waitFor();
+			assert.equal(await page.getByText("Returned to draft").count(), 1);
+			assert.equal(await row.getAttribute("aria-pressed"), "true");
+			await resize(920, 716);
+			await metrics(false, { vertical: true, start: 410, end: 438 });
+			assert.ok((await notice.boundingBox()).x > 438);
+			await metrics(false);
+			await resize(351, 758);
+			await check("Returned to draft");
+			await resize(width, height);
+			await more("Hide list");
+		}
+		await notice.waitFor({ state: "detached", timeout: 4000 });
+		await shot("cleared");
+		assert.equal(await top(brief), original);
+		assert.deepEqual(await page.evaluate(() => [window.editorLab.actions.length, window.editorLab.laneWrites.length]), [1, 1]);
+		await back();
+		await row.tap();
+		assert.equal(await notice.count(), 0);
+	}
 }
