@@ -1,3 +1,4 @@
+import { Connection } from "./Header";
 import { createPortal } from "react-dom";
 import { HtmlPreview } from "./HtmlPreview";
 import { Companion } from "./Shell";
@@ -259,6 +260,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	alongside?: boolean; inline?: boolean; action?: ReactNode;
 }) {
 	const [tools, showTools] = useState(false);
+	const checking = useContext(Connection).phase === "checking";
 	const api = client?.scope.handle === target.handle && !client.signal.aborted ? client : undefined;
 	const file = "file" in target ? undefined : target;
 	const connection = useRef(client?.scope);
@@ -325,7 +327,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 		refresh={() => reload(n => n + 1)} select={select} />;
 	const name = "file" in target ? target.name : record?.path ?? target.path;
 	const warnings = <>
-		{!api && <p role="status">Offline · Reconnect to the original host to check this file.</p>}
+		{!api && !(checking && !modal) && <p role="status">Offline · Reconnect to the original host to check this file.</p>}
 		{history.error && <><p role="alert">{errorLabel(history.error)}</p><button disabled={!api} onClick={history.refresh}>Retry</button></>}
 		{api && file && !record && !history.error && <p role="status">Checking saved versions…</p>}
 		{file && record && !pinned && <p role="alert">{file.version ? "Version " + file.version : "This revision"} is unavailable.

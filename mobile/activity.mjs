@@ -289,7 +289,7 @@ export async function checkActivity({ page, button, before, capture, back }) {
 	await reach(field, button("Attach files"), button("Queue message"));
 	await capture("light-regular-large");
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
-	await page.getByText(/Last known data/).waitFor();
+	await page.getByText(before ? /Last known data/ : /Reconnecting · Drafts only/).waitFor();
 	assert.equal(await icon.count(), 0);
 	assert.equal(await line.count(), 0);
 	console.log("Chat activity passed across revisions, hidden steps, streaming, host loss, folds and reduced motion");

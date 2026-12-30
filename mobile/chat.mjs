@@ -520,7 +520,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	const initialReads = await previewReads();
 	await editor.evaluate(el => el.setSelectionRange(2, 9));
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
-	await page.getByText(/Last known data/).waitFor();
+	await page.getByText(before ? /Last known data/ : /Reconnecting · Drafts only/).waitFor();
 	await cover();
 	await button("Back to evidence").waitFor();
 	assert.deepEqual(await editor.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 2, 9]);

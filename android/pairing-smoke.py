@@ -84,11 +84,21 @@ def key(name):
     adb("shell", "input", "keyevent", name)
 
 
+def background():
+    key("HOME")
+    launcher = adb("exec-out", "uiautomator", "dump", "/dev/tty")
+    if 'package="' + package + '"' in launcher:
+        raise RuntimeError("App still foreground")
+
+
 code = secrets.token_hex(4)
 token = "aod_" + secrets.token_hex(32)
 registrations = 0
 health_checks = 0
 online = threading.Event()
+check_health = threading.Event()
+check_health.set()
+identity_changed = threading.Event()
 changed = threading.Event()
 ready = threading.Event()
 conversation_read = threading.Event()
@@ -171,7 +181,7 @@ class Listener(BaseHTTPRequestHandler):
             return self.reply(403)
         bearer = self.headers.get("Authorization")
         if self.path == "/api/v1/identity" and not bearer:
-            return self.reply(200, hostId="isolated", apiVersion=1)
+            return self.reply(200, hostId="replacement" if identity_changed.is_set() else "isolated", apiVersion=1)
         if self.path == "/healthz" and not bearer:
             return self.reply(401, code="BAD_PASSWORD")
         if bearer != "Bearer " + token or self.headers.get("X-AO-Expected-Host-ID") != "isolated":
@@ -297,6 +307,7 @@ class Listener(BaseHTTPRequestHandler):
         if self.path != "/healthz":
             return self.reply(404)
         health_checks += 1
+        check_health.wait(15)
         if not online.is_set():
             # Keep adaptive setup independent of automatic network retries.
             return self.reply(403 if adaptive else 503)
@@ -467,10 +478,7 @@ def secondary(emulator):
                 destination("Inbox")
                 text("Needs you · 1")
                 text("Workflow decision")
-                key("HOME")
-                find_launcher = adb("exec-out", "uiautomator", "dump", "/dev/tty")
-                if 'package="' + package + '"' in find_launcher:
-                    raise RuntimeError("App still foreground")
+                background()
             else:
                 phone = register("pairing", "android")
                 if phone == desktop or len(api(phone, inbox)["entries"]) != 1:
@@ -717,8 +725,8 @@ def check_upgrade():
     text("Verified")
     text("Changed project")
     tap(control("Tasks"))
-    tap(control("Search"))
-    check_filter("restored")
+    # A true cold open after the update clears temporary task filters.
+    text("Compare trail maps")
     phone_brief(True)
     text("Survey creek crossings")
     open_settings("1.2.3")
@@ -727,7 +735,7 @@ def check_upgrade():
         raise RuntimeError(f"Regular spacing was lost on update ({regular=} {compact=} {restored=})")
     if registrations != 1 or health_checks <= before:
         raise RuntimeError("Upgrade did not reuse the original pairing")
-    print("Release upgrade retained authenticated pairing, regular spacing, project filter and unsent brief")
+    print("Release upgrade retained authenticated pairing, regular spacing and unsent brief, and reset task filters")
 
 
 # Exercise app Back with the AVD hardware keyboard, without an IME consuming it first.
@@ -758,6 +766,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         adb("shell", "am", "force-stop", package)
         online.set()
         adb("shell", "am", "start", "-W", "-n", component)
+        text("Choose view · Tasks")
+        if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+            raise RuntimeError("Keyboard opened on cold launch")
         tap(control("Menu"))
         text("Verified")
         text("First project")
@@ -767,6 +778,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         if registrations != 1 or health_checks < 2:
             raise RuntimeError("Unexpected registration or health check count")
         print("Independent pairing survived failed health and cold restart")
+        text("Survey creek crossings")
+        destination("Inbox")
         text("Needs you · 1")
         if upgrade:
             check_upgrade()
@@ -854,9 +867,27 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         # WebView may still report the pre-IME bounds of the send arrow.
         key("BACK")
         find("retained command", lambda n: field(n) and bounds(n)[3] >= bounds(initial)[1], text="/compact")
-        send = control("Compact conversation")
-        if send["enabled"] != "true":
-            raise RuntimeError("Compaction unavailable after pick")
+        # Hold the real authenticated probe across a warm return. A failed
+        # probe must keep the draft without dispatching the pending command.
+        background()
+        check_health.clear()
+        online.clear()
+        adb("shell", "am", "start", "-W", "-n", component)
+        text("Reconnecting · Drafts only")
+        find("draft during probe", field, text="/compact")
+        check_health.set()
+        text("Offline · Drafts only")
+        find("draft while offline", field, text="/compact")
+        retry = find("offline retry", lambda n: n["class"] == "android.widget.Button" and
+                     "Reconnect" in (n["text"], n["content-desc"]) and n["enabled"] == "true")
+        online.set()
+        tap(retry)
+        find("draft on return", field, text="/compact")
+        if compacted.is_set():
+            raise RuntimeError("Reconnect dispatched the draft")
+        print("WebView delayed return, offline draft and reconnect passed")
+        send = find("compaction after reconnect", lambda n: n["class"] == "android.widget.Button" and
+                    "Compact conversation" in (n["text"], n["content-desc"]) and n["enabled"] == "true")
         tap(send)
         if not compacted.wait(10):
             raise RuntimeError("Missing authenticated bodyless compact")
@@ -877,6 +908,15 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         text("Archived")
         key("BACK")
         key("BACK")
+        control("Manage hosts")
+        background()
+        identity_changed.set()
+        adb("shell", "am", "start", "-W", "-n", component)
+        text("Host identity couldn’t be verified")
+        if "Changed project" in adb("exec-out", "uiautomator", "dump", "/dev/tty"):
+            raise RuntimeError("Cached project visible after identity change")
+        identity_changed.clear()
+        tap(control("Reconnect"))
         tap(control("Manage hosts"))
         tap(text("Pair another host"))
         text("Pair a host")

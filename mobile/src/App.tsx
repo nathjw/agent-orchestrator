@@ -1,3 +1,4 @@
+import { Startup } from "./Startup";
 import { useEffect, useState } from "react";
 import { useWindow } from "./window";
 import { request, type NativePort } from "./bridge";
@@ -23,17 +24,15 @@ export function App({ port }: { port?: NativePort }) {
 		return () => controller.abort();
 	}, [port, attempt]);
 
+	if (initial && port) return <HostScreen port={port} initial={initial.snapshot} view={initial.view} coldLaunch={initial.coldLaunch} />;
+	if (!failed) return <Startup stage="Starting…" />;
 	return (
-		initial && port ? <HostScreen port={port} initial={initial.snapshot} view={initial.view} coldLaunch={initial.coldLaunch} /> :
 		<main className="startup" style={size.safe}>
-			{failed ? (
-				<section role="alert">
-					<h1>Couldn’t start AO</h1>
-					<p>Unlock this phone and check that Android System WebView is up to date.</p>
-					<button onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>Try again</button>
-				</section>
-			) :
-				<p role="status">Starting…</p>}
+			<section role="alert">
+				<h1>Couldn’t start AO</h1>
+				<p>Unlock this phone and check that Android System WebView is up to date.</p>
+				<button onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>Try again</button>
+			</section>
 		</main>
 	);
 }

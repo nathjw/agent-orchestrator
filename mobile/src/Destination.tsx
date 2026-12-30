@@ -127,6 +127,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 			</>}
 			{edit && <QueueEditor key={version + "/" + reload} reviewOnOpen={review === item?.revision && !!review}
 				host={context.host} latest={latest} stale={!verified || !!latest && !latest.createdAt}
+				itemFailed={!!query.error || !!latest && !latest.createdAt}
 				address={{ handle: context.host.handle, scope: { project, kind: "queue", owner: target.item,
 					instance: editing?.instance ?? owner, draft: "edit", version } }}
 				close={() => {

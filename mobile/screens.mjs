@@ -37,6 +37,33 @@ export async function checkScreens({ page, button, capture, back, before }) {
 		}
 	};
 	const rows = page.locator(".master .task-row");
+	await page.waitForFunction(() => window.held.has("listProjects"));
+	if (before) {
+		for (const [width, height] of sizes) {
+			await resize(width, height);
+			await capture("before-startup-" + width);
+		}
+		await page.evaluate(() => window.held.get("listProjects")());
+		await page.waitForFunction(() => window.held.has("getInbox"));
+		await page.evaluate(() => { delete window.launchFrames; window.held.get("getInbox")(); });
+	} else {
+		for (const [width, height] of sizes) {
+			await resize(width, height);
+			await capture("startup-" + width);
+			assert.equal(await page.locator(".startup img").count(), 1);
+			assert.equal(await page.locator("header").count(), 0);
+		}
+		await page.evaluate(() => window.held.get("listProjects")());
+		await rows.first().waitFor();
+		await settle(page);
+		await button(/^Choose view · Tasks/).waitFor();
+		await page.evaluate(() => window.held.get("getInbox")());
+		await page.locator('header [aria-description^="Inbox · 1 open"]').waitFor();
+		await settle(page);
+		const frames = await page.evaluate(() => { const result = window.launchFrames; delete window.launchFrames; return result; });
+		assert.ok(frames.length > 2 && frames.every(([bar, input, wrong]) => (!bar || bar.includes("Tasks")) && !input && !wrong));
+		console.log("Cold launch through held Inbox", frames.length, "frames");
+	}
 	await rows.first().waitFor();
 	const legacy = before && await page.locator(".frame > nav").count() > 0;
 	const go = async name => {
@@ -54,13 +81,17 @@ export async function checkScreens({ page, button, capture, back, before }) {
 		await button("Needs you · 1").waitFor();
 		await back();
 	};
+	if (!before) {
+		await record("Tasks", rows.first(), "strong");
+		await go("Inbox · 1 open in River Atlas");
+	}
 	await record("Inbox", rows.first(), "strong");
 	if (!before) {
 		await pending();
 		assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
 	}
 	await go("Tasks");
-	await record("Tasks", rows.first(), "strong");
+	if (before) await record("Tasks", rows.first(), "strong");
 	const task = rows.filter({ hasText: "Survey creek crossings" });
 	const source = await task.getAttribute("data-anchor");
 	await open(task);
@@ -81,12 +112,49 @@ export async function checkScreens({ page, button, capture, back, before }) {
 	}
 	await resize(...sizes[0]);
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
-	await page.getByText(/Last known data/).waitFor();
+	await page.getByText(before ? /Last known data/ : /Reconnecting · Drafts only/).waitFor();
 	await record("Reconnecting", pane, '[data-anchor="m179"] p', [sizes[0]]);
 	assert.equal(await field.inputValue(), draft);
 	assert.ok(await send.isDisabled());
+	if (!before) {
+		await field.focus();
+		await field.evaluate(el => el.setSelectionRange(2, 6, "backward"));
+		await pane.evaluate(el => { el.scrollTop -= 300; });
+		await settle(page);
+		await field.evaluate(el => {
+			const reader = document.querySelector('[aria-label="Conversation"]');
+			const anchor = [...reader.querySelectorAll("[data-anchor]")].find(node => node.getBoundingClientRect().top >= 54);
+			const y = anchor.getBoundingClientRect().top;
+			const send = document.querySelector('[aria-label="Queue message"]');
+			const log = window.returnFrames = [];
+			requestAnimationFrame(function sample() {
+				if (!window.returnFrames) return;
+				log.push([el === document.activeElement, el.selectionStart, el.selectionEnd, el.selectionDirection,
+					anchor.isConnected && Math.abs(anchor.getBoundingClientRect().top - y) < 2,
+					!!document.querySelector(".offline,.hosts,.catalog"), !send.disabled && !!document.querySelector(".connection-spinner")]);
+				requestAnimationFrame(sample);
+			});
+			window.holdNext("listProjects");
+		});
+	}
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-network")));
+	if (!before) {
+		await page.waitForFunction(() => window.held.has("listProjects"));
+		await field.press("Control+Enter");
+		assert.ok(await send.isDisabled());
+		await page.evaluate(() => window.held.get("listProjects")());
+	}
 	await send.click({ trial: true });
+	if (!before) {
+		await settle(page);
+		const frames = await page.evaluate(() => { const result = window.returnFrames; delete window.returnFrames; return result; });
+		assert.equal(await page.evaluate(() => sessionStorage.sent), undefined);
+		assert.ok(frames.length > 2);
+		for (const frame of frames) assert.deepEqual(frame, [true, 2, 6, "backward", true, false, false]);
+		console.log("Chat return through settled connection", frames.length, "frames");
+		await pane.evaluate(el => { el.scrollTop = el.scrollHeight; });
+		await field.press("End");
+	}
 	await resize(320, 275, 1.4);
 	await capture(prefix + "-keyboard");
 	if (!before) {
@@ -266,7 +334,7 @@ async function continuity({ page, button, field, draft, send, resize, capture })
 	await capture("report-and-reply");
 	await page.waitForFunction(() => window.savedRange?.[0] === 5 && window.savedRange[1] === 8);
 	await page.evaluate(() => { sessionStorage.offline = "1"; window.disconnect(); });
-	await page.getByText(/Last known data/).waitFor();
+	await page.getByText("Offline · Drafts only", { exact: true }).waitFor();
 	await resize(351, 758);
 	await button("Back to evidence").waitFor();
 	assert.deepEqual(await selected(), [draft, 5, 8]);

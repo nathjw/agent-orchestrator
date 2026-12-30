@@ -28,6 +28,56 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 		await capture("navigation-" + (before ? "before-" : "after-") + name + "-" + width + "-" + height);
 	};
 	const sizes = [[351, 758], [692, 716]];
+	const checking = page.getByText(before ? /Last known data/ : /Reconnecting · Drafts only/);
+	const retry = button("Reconnect");
+	const projects = page.getByRole("region", { name: "Projects", exact: true });
+	const top = () => projects.evaluate(el => el.getBoundingClientRect().top);
+	await resize(...sizes[0]);
+	const original = await top();
+	await page.evaluate(() => {
+		window.dispatchEvent(new Event("ao-background"));
+		window.holdNext("listProjects");
+		window.savedGeneration = "e".repeat(36);
+		window.dispatchEvent(new Event("ao-network"));
+	});
+	await page.waitForFunction(() => window.held.has("listProjects"));
+	await checking.waitFor();
+	for (const size of sizes) {
+		await resize(...size);
+		if (!before) {
+			assert.equal(await top(), original);
+			assert.equal(await retry.count(), 0);
+			assert.equal(await page.locator("header .connection-spinner").count(), 1);
+		}
+		await screenshot("checking");
+	}
+	await page.evaluate(() => window.held.get("listProjects")());
+	await checking.waitFor({ state: "hidden" });
+	await page.evaluate(() => { sessionStorage.offline = "1"; window.disconnect(); });
+	await retry.waitFor();
+	for (const size of sizes) {
+		await resize(...size);
+		assert.ok((await retry.boundingBox()).height >= 48);
+		await screenshot("offline");
+	}
+	if (!before) {
+		await resize(320, 680, 1.6);
+		await page.emulateMedia({ reducedMotion: "reduce" });
+		await page.evaluate(() => document.documentElement.dataset.theme = "light");
+		await screenshot("offline-large");
+		assert.ok(await page.locator(".offline").evaluate(el => el.scrollWidth <= el.clientWidth && !!el.querySelector("time[aria-label]")));
+		const offset = await top();
+		await page.evaluate(() => { delete sessionStorage.offline; window.holdNext("listProjects"); });
+		await retry.tap();
+		await page.waitForFunction(() => window.held.has("listProjects"));
+		assert.equal(await retry.count(), 1);
+		assert.ok(await retry.isDisabled());
+		assert.equal(await top(), offset);
+		await page.evaluate(() => window.held.get("listProjects")());
+		await page.evaluate(() => document.documentElement.dataset.theme = "dark");
+		await page.emulateMedia({ reducedMotion: "no-preference" });
+	} else await page.evaluate(() => { delete sessionStorage.offline; window.dispatchEvent(new Event("ao-network")); });
+	await retry.waitFor({ state: "hidden" });
 	await button(/River Atlas/).click();
 	const task = page.locator(".master .task-row").first();
 	await task.waitFor();
@@ -69,13 +119,13 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 	}
 	await resize(351, 758);
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
-	await page.getByText(/Last known data/).waitFor();
+	await page.getByText(before ? /Last known data/ : /Reconnecting · Drafts only/).waitFor();
 	assert.equal(await input.inputValue(), "Use the footbridge.");
 	assert.ok(await button("Queue message").isDisabled());
 	await measure("Reconnecting", chat, before);
 	await screenshot("reconnecting");
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-network")));
-	await page.getByText(/Last known data/).waitFor({ state: "hidden" });
+	await page.getByText(before ? /Last known data/ : /Reconnecting · Drafts only/).waitFor({ state: "hidden" });
 	await button("Queue message").click({ trial: true });
 	assert.equal(await input.inputValue(), "Use the footbridge.");
 	await input.focus();

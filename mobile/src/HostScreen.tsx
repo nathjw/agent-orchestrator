@@ -1,3 +1,4 @@
+import { Startup } from "./Startup";
 import { PlusIcon } from "../../packages/product-ui/src/icons";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { UnpairedHostView } from "@aoagents/product-ui/UnpairedHostView";
@@ -82,10 +83,12 @@ type Props = { port: NativePort; initial: Snapshot; view?: string; coldLaunch?: 
 export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	const guard = useRef<LeaveGuard | null>(null);
 	const firstHost = useRef(coldLaunch && !initial.editor ? initial.active : undefined);
+	const [opening, setOpening] = useState(!!initial.active && !!window.aoData);
 	const size = useWindow();
 	const [draftsUnavailable, unavailable] = useState(false);
 	const origin = useRef<{ handle: string; opener: string; restore?: () => void } | undefined>(undefined);
-	const [managing, manage] = useState(!!initial.editor);
+	// Only the Activity's transient view remembers deliberate host management.
+	const [managing, manage] = useState(!!initial.editor || !!view && !coldLaunch);
 	const [discard, setDiscard] = useState(false);
 	const [main, setMain] = useState<HTMLElement | null>(null);
 	const [snapshot, setSnapshot] = useState(initial);
@@ -131,9 +134,12 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		setNotice("");
 	}
 
-	const feed = useProjects(selected, busy, () => {
+	function refreshActive() {
+		needsRefresh.current = false;
 		if (active && selected?.status !== "REVOKED") void run({ op: "reconnect", handle: active }, "refresh");
-	}, storageFailed => void run({ op: "hosts" }, storageFailed ? "revocationStorageFailure" : "refresh"));
+	}
+	const feed = useProjects(selected, busy, refreshActive,
+		storageFailed => void run({ op: "hosts" }, storageFailed ? "revocationStorageFailure" : "refresh"));
 
 	async function run(command: Command, refresh?: "refresh" | "revocationStorageFailure") {
 		if (guard.current && (command.op === "select" || command.op === "pair" || command.op === "forget" || command.op === "save")) {
@@ -160,10 +166,15 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		try {
 			const result = await request(port, command, controller.signal);
 			if (controller.signal.aborted) return;
-			feed.bind(result.generation);
 			const next = result.snapshot;
+			// Native can reject a label or stop pairing before the registry runs.
+			// Keep the paused workspace and let the form display any field error.
+			const notSubmitted = (command.op === "pair" || command.op === "save") && result.error === "LABEL" ||
+				command.op === "pair" && ["ADDRESS", "TRUST", "CANCELLED"].includes(result.error);
+			if (next || !notSubmitted) feed.bind(result.generation, next?.hosts.find(h => h.handle === next.active));
 			if (next) {
 				if (next.active !== active || command.op === "select" && !result.error) {
+					firstHost.current = undefined;
 					origin.current = undefined;
 					unavailable(false);
 				}
@@ -217,12 +228,14 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	}, [initial, scopes]);
 
 	useEffect(() => {
-		if (needsRefresh.current && document.visibilityState === "visible") {
-			needsRefresh.current = false;
-			if (active && selected?.status !== "REVOKED") void run({ op: "reconnect", handle: active }, "refresh");
-		}
+		if (needsRefresh.current && document.visibilityState === "visible") refreshActive();
 	}, [active, selected?.status, showing]);
 
+	// Cover only initial discovery. Once the picker is needed for recovery,
+	// a retry must leave the host controls and any edits in place.
+	const starting = opening && !!selected && selected.status !== "REVOKED" && !error && !feed.failure &&
+		!showing && !managing && !draftsUnavailable && !feed.data && (needsRefresh.current || feed.checking);
+	useLayoutEffect(() => { if (!starting) setOpening(false); }, [starting]);
 	const browse = !draftsUnavailable && !!feed.data && !showing && !managing && !!selected;
 	function back() {
 		if (busy === "forget") return true;
@@ -267,7 +280,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		first.current = false;
 		const input = start.field && document.getElementById(start.field);
 		if (input instanceof HTMLInputElement && input.type === "text") {
-			input.focus({ preventScroll: true });
+			if (!coldLaunch) input.focus({ preventScroll: true });
 			input.setSelectionRange(start.start ?? 0, start.end ?? 0);
 		}
 	}, [draft.page, draft.confirm, start, main]);
@@ -284,7 +297,11 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	}, [draft.page, draft.confirm, showing, spansFold, active, browse, main]);
 
 	useLayoutEffect(() => {
-		if (browse || draft.confirm || !main?.isConnected) return;
+		if (browse) {
+			remember(port, "");
+			return;
+		}
+		if (draft.confirm || !main?.isConnected) return;
 		const current = position.current;
 		const save = () => {
 			// Closing a dialog can return focus while the old form is retiring.
@@ -297,7 +314,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 			}
 			// Allowlist the editable fields. Pairing and trust never enter the registry.
 			const view = JSON.stringify({ page: draft.page, label: draft.label, address: recoverableAddress(draft.address), ...current });
-			remember(port, view);
+			remember(port, managing || showing ? view : "");
 			if (editing && editing.status !== "REVOKED") {
 				const next = dirty ? view : "";
 				if (savedEditor.current !== next) {
@@ -323,7 +340,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 			document.removeEventListener("focusin", save);
 			main.removeEventListener("scroll", onScroll, true);
 		};
-	}, [draft, dirty, editing, showing, spansFold, port, active, browse, main]);
+	}, [draft, dirty, editing, showing, managing, spansFold, port, active, browse, main]);
 
 	useLayoutEffect(() => {
 		if (!browse || !origin.current) return;
@@ -427,14 +444,15 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		{/* Keep the picker usable without binding a writable workspace to an unreadable pairing. */}
 		<Workspace guard={guard} handle={draftsUnavailable || selected?.status === "REVOKED" ? "" : active}
 			port={port} initial={snapshot.workspace} onOpenError={() => unavailable(true)}>
-			{browse && displayed && feed.data ? <ProjectHome cold={firstHost.current === active} started={() => { firstHost.current = undefined; }} host={displayed} data={feed.data}
-				client={feed.client} manage={(source, restore) => {
+			{starting ? <Startup stage={feed.client ? "Loading projects…" : "Checking host…"} /> :
+			browse && displayed && feed.data ? <ProjectHome cold={firstHost.current === active} started={() => { firstHost.current = undefined; }} host={displayed} data={feed.data}
+				client={feed.client} checking={feed.checking} offline={feed.offline} manage={(source, restore) => {
 					const opener = source === "settings" ? ".preferences .manage-hosts" : 'header [aria-label="Manage hosts"]' ;
 					origin.current = { handle: active, opener, restore };
 					manage(true);
 				}}
 				reconnect={() => run({ op: "reconnect", handle: active })}
-				warning={error || (feed.failure ? "Live updates unavailable." : "")} /> :
+				warning={(error !== messages.OFFLINE && error) || feed.warning || ""} /> :
 			<Frame host={frameHost} dual={wide} editor={showing && !!hosts.length}
 				back={showing && hosts.length ? { label: "Close", run: back } :
 					!draftsUnavailable && managing && feed.data ? { label: "Return to workspace", run: back } : undefined}>

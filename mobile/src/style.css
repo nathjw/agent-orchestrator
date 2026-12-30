@@ -101,6 +101,15 @@ bdi { color: var(--foreground); }
 [hidden] { display: none !important; }
 body { overflow: hidden; }
 .startup, .frame { position: absolute; top: 0; left: 0; width: 100%; height: 100dvh; }
+.startup-progress { max-width: none; align-items: center; }
+.startup-progress > div { display: grid; justify-items: center; gap: 20px; }
+.connection-spinner { color: var(--blue); width: 22px; height: 22px; stroke-width: 1.6; }
+.connection-title { display: flex; align-items: center; gap: .125rem; }
+.connection-title svg { height: 1em; }
+header .context .connection-spinner, .editor .bar .connection-spinner, .search-connection svg { color: var(--blue); width: 13px; height: 13px; vertical-align: -2px; margin-right: 5px; }
+@media (prefers-reduced-motion: no-preference) {
+	.connection-spinner { animation: refresh 1s linear infinite; }
+}
 .frame {
 	--bar: max(54px, 3.25rem);
 	display: grid;
@@ -332,7 +341,6 @@ button.setting-switch.ghost { color: inherit; justify-content: space-between; wi
 .catalog .reading > div { padding: 0 var(--pad) var(--pad); }
 .catalog .projects { gap: 0; }
 .catalog .projects > p { padding-block: var(--pad); }
-.offline button { flex-shrink: 0; }
 .project-tools { border-top: 1px solid var(--border); margin-top: 5px; padding-top: 5px; }
 .preferences, .sheet-body:has(> .theme-options) { width: min(100%, 36rem); margin-inline: auto; }
 .preferences { gap: .5rem; width: min(100%, 42rem); }
@@ -390,8 +398,15 @@ select {
 	background: var(--card); border: 1px solid var(--muted-foreground); border-radius: var(--radius);
 	padding: .625rem; margin-top: .375rem;
 }
-.offline { display: flex; align-items: center; padding-inline: var(--pad); color: var(--amber); font-size: .8125rem; }
-.workspace .offline { max-height: 30%; overflow-y: auto; justify-content: space-between; }
+.offline {
+	display: flex; align-items: center; flex-wrap: wrap; gap: 0 .625rem; flex: none; padding: 5px 5px 5px var(--list-gutter);
+	background: var(--card); border-bottom: 1px solid var(--border); font-size: .875rem;
+	max-height: max(64px, 35%); overflow-y: auto;
+}
+.offline > svg { width: 18px; height: 18px; color: var(--amber); }
+.offline > div { flex: 1 1 10rem; }
+.offline small { display: block; font-size: .8125rem; }
+.offline button { flex: none; max-width: 100%; margin-left: auto; padding-inline: 12px; }
 
 .composer fieldset { display: grid; gap: .625rem; margin: 0; padding: var(--pad); }
 .composer legend { font-weight: 650; }
@@ -606,7 +621,7 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 @media (min-width: 660px) {
 	.frame:has(> .preview-bar) { --bar: max(55px, 3.25rem); }
 }
-.preview-bar .context small { display: none; }
+.preview-bar .context small:not(:has(.connection-spinner)) { display: none; }
 @media (min-width: 660px) {
 	.preview-bar { padding-inline: 6px; }
 	.preview-bar .context { padding-inline-start: 10px; }

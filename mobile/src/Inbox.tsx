@@ -84,7 +84,6 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 		<ReadingPane ordered refreshLabel="Inbox" refresh={() => Promise.all([attention.refreshIfIdle(), updates.refreshIfIdle()])}
 			key={String(activity)} scope={{ ...scope, form: activity ? "activity" : "attention" }} label={activity ? "Activity" : "Needs you"}>
 			<QueryState query={query} name={activity ? "recent activity" : "human requests"} />
-			{!client && <p>Offline · Reconnect to check what’s still open.</p>}
 			{query.error && client && !query.error.unsupported && <button className="ghost" onClick={query.refreshIfIdle}>Retry</button>}
 			{!rows.length && query.value?.more && <p>No matches on these pages. Load more to check further.</p>}
 			{receipt && <p role="status">Receipt unconfirmed. Check the task on this phone.</p>}

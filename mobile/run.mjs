@@ -362,7 +362,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 				window.runLab.offline = true;
 				window.disconnect();
 			});
-			await page.getByText(/Last known data/).waitFor();
+			await page.getByText("Offline · Drafts only", { exact: true }).waitFor();
 		}
 		await cover();
 		await page.waitForFunction(() => !document.querySelector(".dual"));

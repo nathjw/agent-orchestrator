@@ -278,7 +278,6 @@ export function TaskList({ project, client, nav, attention }: Props) {
 
 		<ReadingPane key={JSON.stringify(filters)} scope={listScope} label={project ? "Task list" : "Chat list"} refreshLabel={plural} refresh={refresh} ordered>
 			<QueryState query={query} name={plural} />
-			{!client && <p>{query.value ? "Offline · Reconnect to update these " + plural + "." : "Reconnect to load this list."}</p>}
 			{client && query.error && !query.error.unsupported && <button className="ghost" onClick={refresh}>Retry</button>}
 			{needsQueue && queue && <QueryState query={queue.query} name="queue alerts" />}
 			{needsQueue && queue?.view?.queue.error && <p role="alert">Queue · {queue.view.queue.error}</p>}

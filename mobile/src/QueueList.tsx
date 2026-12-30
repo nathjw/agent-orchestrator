@@ -1,5 +1,5 @@
 import { Bell, Check, CircleAlert, CirclePlay, CircleStop, Clock, History, Kanban, Layers, ListPlus, Pencil } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronIcon, MoreHorizontalIcon, PlusIcon } from "../../packages/product-ui/src/icons";
 import { useCreations } from "./QueueEditor";
 import { useQueueEdits } from "./FileScreens";
@@ -7,7 +7,7 @@ import { LaneSheets, QueueFeedback, useLaneEditor } from "./LaneEditor";
 import { Confirmation, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
 import { ReadingPane, useView, type Anchor } from "./Workspace";
-import { HeaderOptions, ScreenHeader } from "./Header";
+import { Connection, HeaderOptions, ScreenHeader } from "./Header";
 import type { Detail, Navigation } from "./Shell";
 import { impact } from "./queueActions";
 import { itemRoute, QueueRow } from "./QueueRow";
@@ -114,6 +114,7 @@ function arrangeLanes(container: HTMLElement) {
 }
 
 export function QueueList({ nav }: { nav: Navigation }) {
+	const checking = useContext(Connection).phase === "checking";
 	const { project, client, query, state, view, busy, ready, switching, incompatible, epoch } = useQueue(true)!;
 	const { edit } = useLaneEditor();
 	const full = view && view.lanes.length >= 16;
@@ -328,7 +329,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 		<ReadingPane scope={scope} ordered={browsing ? "groups" : true} label="Queue briefs" refreshLabel="queue" refresh={() => !busy && query.refreshIfIdle()}>
 			<section className="queue-list">
 				<QueryState query={query} name="the work queue" />
-				{!client && !view && <p>Reconnect to load the work queue.</p>}
+				{!checking && !client && !view && <p>Reconnect to load the work queue.</p>}
 				<QueueFeedback />
 				{view && <QueueControl view={view} />}
 				<PhoneCopies nav={nav} listed={listed} pin={pin} />

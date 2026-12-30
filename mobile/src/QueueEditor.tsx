@@ -29,6 +29,7 @@ interface Props {
 	latest?: Item | null;
 	reviewOnOpen?: boolean;
 	stale?: boolean;
+	itemFailed?: boolean;
 	lane?: string;
 	close: () => void;
 	saved: (item: Item) => void;
@@ -125,7 +126,7 @@ function PhoneCopy({ address, scope, close, lane, deleted }: Pick<Props, "addres
 	</Sheet>;
 }
 
-function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved, reload, scope, form, store, view }: Props & {
+function Editor({ host, address, latest, lane, stale, itemFailed, reviewOnOpen, close, saved, reload, scope, form, store, view }: Props & {
 	scope: Scope; form: QueueForm; store: (form?: QueueForm) => void; view: Queue;
 }) {
 	const { project, version, instance } = address.scope;
@@ -381,13 +382,12 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		</section>}
 		{item?.settings?.workflowPublisher && <p>Publisher · @{item.settings.workflowPublisher.login}. Confirm the current publisher again at Review.</p>}
 		{form.copy && <p>Separate unapproved draft. Files saved on the original stay there.</p>}
-		{!client && <p role="status">Offline. Edits stay on this phone. Reconnect to save.</p>}
 		<QueryState query={query} name="the queue" />
 		{guidance && <p role="status">{guidance}</p>}
 		{config.error?.operation === "getWorkflowCatalogue" && config.error.unsupported ?
 			<p role="alert">Update AO on the host and reconnect to check workflows.</p> :
 			<QueryState query={config} name="agent and workflow choices" />}
-		{(config.error || query.error || receipt.error || stale || error) && <button className="secondary" onClick={refresh}>Retry</button>}
+		{(config.error || query.error || receipt.error || itemFailed || error) && <button className="secondary" onClick={refresh}>Retry</button>}
 		{retired && <>
 			<p role="alert">The previous draft was deleted on the host. Your phone copy is still here.</p>
 			<button className="secondary" onClick={() => ask("copy")}>Prepare separate draft</button>

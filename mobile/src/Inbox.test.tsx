@@ -42,13 +42,14 @@ function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[]
 	const view = (cold = true) => <Workspace handle={handle} initial={saved} port={port}>
 		<ProjectHome {...{ data, host, client, cold }} warning="" manage={vi.fn()} reconnect={vi.fn()} />
 	</Workspace>;
-	return { attention, calls, view, client, saved: () => saved };
+	return { attention, calls, view, client, data, saved: () => saved };
 }
 
 it("keeps colliding task and project IDs isolated by pairing and restores Activity on recreation", async () => {
 	const one = fixture("Home", [gate, gate, { ...result, project: "other" }]);
 	const two = fixture("Office", [result]);
 	const app = render(one.view());
+	menu(/^Inbox ·/);
 	expect(await screen.findByText("Check design")).toBeVisible();
 	header(/^Choose view/);
 	expect(button("Needs you · 1")).toBeVisible();
@@ -56,6 +57,7 @@ it("keeps colliding task and project IDs isolated by pairing and restores Activi
 	fireEvent.click(button(/^Activity ·/));
 	await screen.findByText("No recent activity");
 	app.rerender(two.view());
+	menu(/^Inbox ·/);
 	expect(await screen.findByText("Review report")).toBeVisible();
 	expect(screen.queryByText("Check design")).toBeNull();
 	header("Menu");
@@ -67,12 +69,12 @@ it("keeps colliding task and project IDs isolated by pairing and restores Activi
 	await act(async () => one.client.invalidate());
 	await waitFor(() => expect(one.calls.filter(op => op === "getInbox")).toHaveLength(6));
 	expect(button(/^Activity ·/)).toHaveAttribute("aria-pressed", "true");
-	expect(one.calls.every(op => op === "getInbox")).toBe(true);
+	expect(one.calls.filter(op => op !== "getInbox")).toEqual(["listTaskGroups", "listSessions"]);
 	one.client.close();
 	two.client.close();
 });
 
-it("lands in Tasks when clear, keeps a warm search and starts a fresh launch at the new requirement", async () => {
+it("keeps a warm search through attention updates and clears it on cold launch", async () => {
 	const entries: Entry[] = [];
 	const home = fixture("Home", entries);
 	const app = render(home.view());
@@ -88,10 +90,91 @@ it("lands in Tasks when clear, keeps a warm search and starts a fresh launch at 
 	app.unmount();
 	const restarted = fixture("Home", entries, home.saved());
 	render(restarted.view());
-	expect(await screen.findByText("Review report")).toBeVisible();
-	expect(restarted.calls).toEqual(["getInbox", "getInbox"]);
+	expect(await screen.findByText(/No tasks/)).toBeVisible();
+	expect(screen.queryByRole("searchbox")).toBeNull();
+	expect(screen.queryByLabelText("Clear filters")).toBeNull();
+	expect(button("Menu")).toHaveTextContent("1");
+	expect(restarted.calls.sort()).toEqual(["getInbox", "listSessions", "listTaskGroups"]);
 	home.client.close();
 	restarted.client.close();
+});
+
+it.each([
+	{ id: "other", expected: "other" },
+	{ id: "", from: "other", expected: "other" },
+	{ id: "removed", expected: "same" },
+	{ id: "", from: "archived", expected: "same" },
+])("opens All tasks for $expected from '$id' before a partial Inbox replies", async ({ id, from, expected }) => {
+	const key = (project: string, form: string | null, field: string) => JSON.stringify([project, null, null, form, null, field]);
+	const other = expected === "same" ? "other" : "same";
+	const saved = JSON.stringify({ v: 1, handle: "Home", entries: [
+		[key("", null, "destination"), { id, from }],
+		[key("", null, "switch-project"), true],
+		[key("", "projects", "searching"), true],
+		[key(expected, null, "history"), [{ page: "Inbox", detail: { kind: "settings", page: "preferences" } }]],
+		[key(expected, "Tasks", "searching"), true],
+		[key(expected, "tasks", "filters"), { status: "Archived", search: "hidden" }],
+		[key(other, "tasks", "filters"), { status: "Active", search: "retained" }],
+	] });
+	const home = fixture("Home", [{ ...gate, project: other }], saved, [], [{ id: "lead", projectId: expected,
+		kind: "worker", displayName: "Survey", statusReadiness: "ready", status: "idle", prs: [], createdAt: time, updatedAt: time }]);
+	home.attention.hold = home.attention.hasMore = true;
+	render(home.view());
+	const row = await screen.findByText("Survey");
+	expect(row).toBeVisible();
+	expect(screen.queryByRole("searchbox")).toBeNull();
+	expect(button(/^Choose view · Tasks/)).toBeVisible();
+	expect(home.saved()).toContain("retained");
+	header("Search");
+	const search = screen.getByLabelText("Search tasks");
+	await act(async () => home.attention.release());
+	expect(search).toHaveFocus();
+	expect(row).toBeVisible();
+	expect(button("Menu")).toHaveAccessibleDescription(/1.*other projects/);
+	expect(home.calls.filter(op => op === "getInbox")).toHaveLength(1);
+	home.client.close();
+});
+
+it.each([
+	{ general: false, removed: false },
+	{ general: false, removed: true },
+	{ general: true, removed: false },
+	{ general: true, removed: true },
+])("restores the last project after Back to the chooser (General Chat $general, removed $removed)", async ({ general, removed }) => {
+	const home = fixture("Home", []);
+	const app = render(home.view());
+	await screen.findByText(/No tasks/);
+	menu("Projects & hosts");
+	fireEvent.click(button("other"));
+	expect(button("Choose view · Tasks")).toBeVisible();
+	act(() => { expect(window.aoBack?.()).toBe(true); });
+	expect(screen.getByText("Projects & hosts")).toBeVisible();
+	if (general) {
+		fireEvent.click(button("General Chat"));
+		expect(button("New chat")).toBeVisible();
+	}
+	app.unmount();
+	home.client.close();
+
+	const restarted = fixture("Home", [gate], home.saved());
+	if (removed) restarted.data.projects.pop();
+	render(restarted.view());
+	await screen.findByText(/No tasks/);
+	expect(button("Choose view · Tasks")).toBeVisible();
+	header("Menu");
+	expect(button(/^Switch project or host/)).toHaveTextContent(removed ? "same" : "other");
+	restarted.client.close();
+});
+
+it("falls back to General Chat with no active projects and an unavailable Inbox", async () => {
+	const home = fixture("Home", [gate]);
+	home.data.projects = [];
+	home.attention.status = 503;
+	render(home.view());
+	expect(await screen.findByRole("button", { name: "New chat" })).toBeVisible();
+	expect(screen.queryByRole("searchbox")).toBeNull();
+	expect(home.calls).toEqual(["getInbox", "listSessions"]);
+	home.client.close();
 });
 
 it("keeps partial project counts, then shows other projects when this one clears", async () => {
@@ -99,6 +182,7 @@ it("keeps partial project counts, then shows other projects when this one clears
 	const home = fixture("Home", entries);
 	home.attention.hasMore = true;
 	render(home.view());
+	menu(/^Inbox ·/);
 	await screen.findByText("Check design");
 	expect(button("Menu")).toHaveTextContent("1+");
 	expect(button(/^Choose view/)).toHaveTextContent("Needs you · 1+");
@@ -125,6 +209,7 @@ it("keeps manual PR feedback in Needs you and routine jobs in Activity across dr
 		{ ...review, kind: "automation", ref: "auto", status: "unread", updated: time, chat: true, prUrl: undefined }];
 	const home = fixture("Home", [review], "", activity);
 	render(home.view());
+	menu(/^Inbox ·/);
 	await screen.findByText("Improve map contrast");
 	expect(button(/Review PR feedback/)).toHaveTextContent("PR #32");
 	expect(destination(review)).toMatchObject({ tab: "Changes", pr: { url: review.prUrl, number: 32, checks: false } });
@@ -139,6 +224,18 @@ it("keeps manual PR feedback in Needs you and routine jobs in Activity across dr
 	await screen.findByText("Review PR feedback");
 	header(/^Choose view/);
 	expect(await screen.findByRole("button", { name: "Activity · 2 unread" })).toBeVisible();
+	home.client.close();
+});
+
+it("opens Tasks even when the first attention request fails", async () => {
+	const home = fixture("Home", [gate]);
+	home.attention.status = 503;
+	render(home.view());
+	expect(await screen.findByText(/No tasks/)).toBeVisible();
+	expect(button(/^Choose view · Tasks/)).toBeVisible();
+	expect(button("Menu")).toHaveTextContent("?");
+	expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+	expect(home.calls.filter(op => op === "getInbox")).toHaveLength(1);
 	home.client.close();
 });
 
@@ -161,6 +258,7 @@ it("distinguishes same-named queue blockers and budget stops by visible item or 
 		kind: "group_cost", ref: group, group }));
 	const home = fixture("Home", [...items, ...groups]);
 	render(home.view());
+	menu(/^Inbox ·/);
 	await screen.findAllByText("Retry downloads");
 	for (const entry of items) {
 		const row = button(new RegExp(entry.title + ".*" + entry.ref));
@@ -198,6 +296,7 @@ it("keeps a failure seen as the item changes, while targeting its new revision a
 	const activity: Entry[] = [failure];
 	const one = fixture("Home", [gate], "", activity);
 	const app = render(one.view());
+	menu(/^Inbox ·/);
 	fireEvent.click(await screen.findByRole("button", { name: /^Choose view/ }));
 	fireEvent.click(await screen.findByRole("button", { name: "Activity · 1 unread" }));
 	fireEvent.click(screen.getByText(notice.title));
@@ -219,6 +318,7 @@ it("keeps all three Activity pages seen through refresh", async () => {
 	const activity = Array.from({ length: 180 }, (_, i) => ({ ...notice, ref: "n" + i, title: "Notice " + i }));
 	const home = fixture("Home", [gate], "", activity);
 	render(home.view());
+	menu(/^Inbox ·/);
 	fireEvent.click(await screen.findByRole("button", { name: /^Choose view/ }));
 	fireEvent.click(await screen.findByRole("button", { name: "Activity · 60+ unread" }));
 	for (const total of [120, 180]) {
@@ -309,6 +409,7 @@ it("separates late notices from cold landing and keeps revisions, projects and r
 	const mixed = fixture("Mixed", [notice, item, { ...item, revision: 1, title: "Old" }, { ...item, project: "other" },
 		{ ...item, created: "2026-01-02T00:00:00Z", title: "Replacement" }, gate, result]);
 	app.rerender(mixed.view());
+	menu(/^Inbox ·/);
 	await screen.findByText("Replacement");
 	expect(button(/^Choose view/)).toHaveTextContent("Needs you · 4");
 	expect(button(/Latest/)).toHaveTextContent("r3");
@@ -319,15 +420,16 @@ it("separates late notices from cold landing and keeps revisions, projects and r
 });
 
 it("holds the same empty Inbox through refresh, then retires it on failure, partial data or a new request", async () => {
-	const entries = [{ ...gate, project: "other" }];
+	const entries = [{ ...gate }];
 	const home = fixture("Home", entries);
 	render(home.view());
+	menu(/^Inbox ·/);
 	await screen.findByText("Check design");
 	// Move the request out of the current project, retaining the project link.
-	entries[0].project = "same";
+	entries[0].project = "other";
 	pull("Inbox");
 	const empty = await screen.findByText("All caught up");
-	const link = button("same · 1 open");
+	const link = button("other · 1 open");
 	link.focus();
 	home.attention.hold = true;
 	const start = home.calls.length;
@@ -351,7 +453,7 @@ it("holds the same empty Inbox through refresh, then retires it on failure, part
 	await act(async () => home.attention.release());
 	expect(screen.queryByText("All caught up")).toBeNull();
 	home.attention.hasMore = false;
-	entries.push({ ...gate, project: "other" });
+	entries.push(gate);
 	fireEvent.click(button(/Load more requests/));
 	await act(async () => home.attention.release());
 	await act(async () => home.attention.release());
