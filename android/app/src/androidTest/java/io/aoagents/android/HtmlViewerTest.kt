@@ -1,9 +1,11 @@
 package io.aoagents.android
 
 import android.app.Instrumentation
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.provider.MediaStore
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -65,6 +67,45 @@ class HtmlViewerTest {
         text("Review Planning result")
         text("Survey creek crossings").click()
         return activity
+    }
+
+    // Only substitute the DocumentsUI choice. The paired WebView imports the
+    // JPEG, stages it, saves the binding through DraftChannel and sends it.
+    @Test fun attachedReply() {
+        val activity = survey()
+        val editor = checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10000))
+        editor.text = "Review this screenshot"
+        val name = "Screenshot_2026-12-30-22-21-32-65_fc7dae0525afffca7c529b7395a95e62.jpg"
+        val resolver = activity.contentResolver
+        val uri = requireNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }))
+        val picker = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent) = if (intent.action == Intent.ACTION_OPEN_DOCUMENT)
+                Instrumentation.ActivityResult(android.app.Activity.RESULT_OK, Intent().setData(uri)) else null
+        }
+        test.addMonitor(picker)
+        try {
+            test.runOnMainSync {
+                val view = requireNotNull(visibleBrowser(activity.window.decorView))
+                val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                view.draw(Canvas(bitmap))
+                requireNotNull(resolver.openOutputStream(uri)).use {
+                    check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it))
+                }
+                bitmap.recycle()
+            }
+            text("Attach files").click()
+            text(name)
+            checkNotNull(device.wait(Until.findObject(By.text("Send message").enabled(true)), 10000)).click()
+            text("Message accepted")
+            check(editor.text.isNullOrEmpty())
+        } finally {
+            test.removeMonitor(picker)
+            resolver.delete(uri, null, null)
+        }
     }
 
     // Use real DocumentsUI on a fresh offline AVD. pairing-smoke reads both

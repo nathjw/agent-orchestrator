@@ -130,20 +130,22 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		return true;
 	}
 	const confirmed = { notice: "Message recorded" };
-	// A changed draft has a new idempotency key and needs a fresh receipt.
-	const fresh = selected.some(f => f.bound && f.bound !== requestId) ? selected : selected.filter(f => !f.staged);
-	if (fresh.length) {
+	// A binding covers the prompt and the entire ordered footer. Even when
+	// adding to a legacy selection, never bind just the new suffix.
+	const bound = selected.some(f => f.bound);
+	if (selected.some(f => !f.staged || bound && f.bound !== requestId)) {
 		const result = await chatWrite(api, scope, input.lead, signal, checked, "stageSessionAttachments", async guard => {
 			if (!await verify()) return;
-			return api.write("stageSessionAttachments", { scope, retained: [], ids: fresh.map(f => f.id), body: { clientMessageId: requestId, prompt } }, guard, signal);
+			return api.write("stageSessionAttachments", { scope, retained: [], ids: selected.map(f => f.id), body: { clientMessageId: requestId, prompt } }, guard, signal);
 		});
 		if (!result) return confirmed;
 		const { body } = result;
-		if (body.sessionId !== sessionId || body.paths.length !== fresh.length ||
+		if (body.sessionId !== sessionId || body.paths.length !== selected.length ||
+			(body.bound !== undefined && typeof body.bound !== "boolean") || (bound && !body.bound) ||
 			!body.paths.every(p => typeof p === "string" && isStagedAttachmentPath(p)) || new Set(body.paths).size !== body.paths.length)
 			throw new HostError("stageSessionAttachments", 409);
 		let index = 0;
-		for (const file of fresh) {
+		for (const file of selected) {
 			file.staged = body.paths[index++];
 			if (body.bound) file.bound = requestId;
 		}

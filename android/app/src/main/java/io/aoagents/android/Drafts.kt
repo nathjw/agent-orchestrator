@@ -71,9 +71,33 @@ internal fun draftError(raw: String): String {
 }
 
 private val referenceKeys = setOf("id", "name", "mimeType", "bytes", "path", "staged")
+private val boundKeys = referenceKeys - "path" + "bound"
+// Same direct workspace references as isStagedAttachmentPath in the composer.
+private val stagedPath = Regex("""\.ao/attachments/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*""")
+
+private fun reference(entry: Any?, parts: List<*>): Boolean {
+    if (entry !is Map<*, *> || entry["bytes"] !is Number) return false
+    if ("bound" !in entry) {
+        return (entry["id"] is String || entry["path"] is String) &&
+            entry.all { (key, value) -> key in referenceKeys && (key == "bytes" || value is String) }
+    }
+    // Only an existing conversation stages local documents. General Chat
+    // uses the same reply scope with an empty project.
+    if (parts[3] != "chat/reply" || entry.keys != boundKeys ||
+        listOf(1, 2, 4).any { (parts[it] as? String).isNullOrBlank() }) return false
+    val bytes = (entry["bytes"] as Number).toDouble()
+    return creationId.matches(entry["bound"] as? String ?: return false) &&
+        creationId.matches(entry["id"] as? String ?: return false) &&
+        stagedPath.matches(entry["staged"] as? String ?: return false) &&
+        !(entry["name"] as? String).isNullOrBlank() && !(entry["mimeType"] as? String).isNullOrBlank() &&
+        bytes in 1.0..FILE_LIMIT.toDouble() && bytes % 1 == 0.0
+}
+
 private fun field(name: String, value: String): Boolean {
     val parts = json.fromJson(name) as? List<*> ?: return false
-    val form = parts.getOrNull(3) as? String
+    if (parts.size != 6 || parts.first() !is String || parts.any { it != null && it !is String } ||
+        parts.last() !in fields) return false
+    val form = parts[3] as? String
     if (parts.lastOrNull() == "settings" && value.isNotEmpty() &&
         (form == "standalone/first" || form?.startsWith("launch/") == true)) {
         val settings = json.fromJson(value) as? Map<*, *> ?: return false
@@ -90,15 +114,9 @@ private fun field(name: String, value: String): Boolean {
     }
     if (parts.lastOrNull() == "files" && value.isNotEmpty()) {
         val entries = json.fromJson(value) as? List<*> ?: return false
-        if (entries.size > 8 || entries.any { entry ->
-            entry !is Map<*, *> || entry.any { (name, value) ->
-                    name !in referenceKeys || (name != "bytes" && value !is String)
-                } ||
-                (entry["id"] !is String && entry["path"] !is String) || entry["bytes"] !is Number
-        }) return false
+        if (entries.size > 8 || entries.any { !reference(it, parts) }) return false
     }
-    return parts.size == 6 && parts.first() is String && parts.all { it == null || it is String } &&
-        parts.last() in fields
+    return true
 }
 
 // Confined to the registry worker. Only the latest opened frame may mutate

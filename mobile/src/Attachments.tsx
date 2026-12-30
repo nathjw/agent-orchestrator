@@ -226,6 +226,9 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const [draft, setDraft, currentDraft] = useDraft(view);
 	const [, rememberUploads, uploads] = useView<Uploads[]>(view, "sentFiles", []);
 	const [files, change, currentFiles] = useView<FileEntry[]>(view, "files", []);
+	// Save the reviewed payload hash in the same draft patch as the staged
+	// files. This is not an attempt until the separate intent checkpoint.
+	const [stage, saveStage] = useView<{ stagedHash: string } | undefined>(view, "form", undefined);
 	const [attempt, save, currentAttempt] = useView<Intent | undefined>(view, "intentId", undefined);
 	const [savedGuidance, saveGuidance] = useView<Intent | undefined>(view, "guidanceReceipt", undefined);
 	const guidance = attempt?.steer ? attempt : savedGuidance;
@@ -247,7 +250,11 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		}
 	}, [expanded]);
 	const [reviewing, review] = useState(false);
-	const picker = usePicker(address, files, next => { change(next); report(""); }, picking);
+	function replaceSelection(next: FileEntry[] | undefined) {
+		if (scope.kind === "chat") saveStage(undefined);
+		change(next);
+	}
+	const picker = usePicker(address, files, next => { replaceSelection(next); report(""); }, picking);
 	useEffect(() => {
 		if (!files.length && !controls?.quote && !closed) review(false);
 		if (closed) expand(false);
@@ -298,7 +305,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const label = command ? "Compact conversation" : opening?.retry ? "Retry first message" : busy ? "Queue message" : "Send message";
 	function clearDraft() {
 		dispose(address, files);
-		change(undefined);
+		replaceSelection(undefined);
 		setDraft(undefined);
 		controls?.removeQuote();
 	}
@@ -444,7 +451,9 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 				report("Edit the message to send a separate reply. Earlier guidance is still unconfirmed.");
 				return;
 			}
-			const requestId = retry ? attempt.id : crypto.randomUUID();
+			const bound = files.length && local(files[0]) ? files[0].bound : undefined;
+			const reuse = bound && stage?.stagedHash === hash && files.every(f => local(f) && f.bound === bound && f.staged);
+			const requestId = retry ? attempt.id : reuse ? bound : crypto.randomUUID();
 			const echo = { id: requestId, text: prompt || "Attached files", quote, queued: !!busy,
 				files: files.map(({ name, mimeType }) => ({ type: "file", name, mimeType })) };
 			const remember = async () => {
@@ -461,7 +470,9 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 				...address, files: structuredClone(files), prompt, chat: controls?.snapshot, lead: controls?.lead, reviewer: controls?.reviewer, quote,
 				beforeDelivery: remember, dispatched: () => { dispatched = true; }, requestId,
 			}, entries => {
-				if (!controller.signal.aborted) change(entries);
+				if (controller.signal.aborted) return;
+				if (entries.every(f => local(f) && f.bound === requestId)) saveStage({ stagedHash: hash });
+				change(entries);
 			}, controller.signal, guard);
 			if (controller.signal.aborted) return;
 			if (current.current === payload) {
@@ -510,7 +521,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		<AttachmentRows files={files} preview={file => {
 			if (local(file)) open({ ...address, file: file.id, name: file.name, bytes: file.bytes, mimeType: file.mimeType });
 		}} disabled={sending || pending} checking={state === "checking"} expired={state === "expired"} remove={opening?.locked ? undefined : file => {
-			change(files.filter(f => f !== file));
+			replaceSelection(files.filter(f => f !== file));
 			dispose(address, [file]);
 			report("");
 		}} />

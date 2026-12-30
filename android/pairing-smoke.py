@@ -120,6 +120,8 @@ photo = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQV
 photo_hash = hashlib.sha256(photo).hexdigest()
 photo_key = hashlib.sha256(f"{photo_hash}:Map.png:image/png".encode()).hexdigest()
 compacted = threading.Event()
+reply_writes = []
+reply_path = ".ao/attachments/attachment-1.jpg"
 
 
 # Only the paired adaptive test serves this report. Script after the complete
@@ -408,6 +410,34 @@ class Listener(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global registrations, current_revision
+        if adaptive and self.path in ("/api/v1/sessions/lab-1/attachments", "/api/v1/sessions/lab-1/conversation/messages"):
+            if (self.headers.get("Authorization") != "Bearer " + token or
+                    self.headers.get("X-AO-Expected-Host-ID") != "isolated"):
+                return self.reply(403)
+            # OkHttp streams Upload without a Content-Length.
+            if self.headers.get("Transfer-Encoding") == "chunked":
+                data = bytearray()
+                while size := int(self.rfile.readline(), 16):
+                    data.extend(self.rfile.read(size))
+                    self.rfile.read(2)
+                self.rfile.readline()
+            else:
+                data = self.rfile.read(int(self.headers["Content-Length"]))
+            body = json.loads(data)
+            message_id = body.get("clientMessageId")
+            reply_writes.append(message_id)
+            prompt = "Review this screenshot"
+            if self.path.endswith("/attachments"):
+                image, = body["attachments"]
+                if (len(reply_writes) != 1 or not message_id or body["prompt"] != prompt or
+                        body["names"] != ["Screenshot_2026-12-30-22-21-32-65_fc7dae0525afffca7c529b7395a95e62.jpg"] or
+                        image["mimeType"] != "image/jpeg" or not base64.b64decode(image["data"]).startswith(b"\xff\xd8\xff")):
+                    return self.reply(409)
+                return self.reply(201, sessionId="lab-1", paths=[reply_path], bound=True)
+            expected = prompt + "\n\nAttached files (read these files in the workspace):\n- " + reply_path
+            if reply_writes != [message_id, message_id] or body["text"] != expected:
+                return self.reply(409)
+            return self.reply(202, duplicate=False, state="running", turnId="reply")
         stop = "/api/v1/sessions/stop-agents?expectedAgentRevision=" + agent_revision
         if self.path.startswith("/api/v1/sessions/lab-3/") or self.path == stop:
             if (self.headers.get("Authorization") != "Bearer " + token or
@@ -740,7 +770,8 @@ def check_adaptive(port):
     phases = ("HtmlViewerTest#saveOriginals",) if downloads else (
                   "LauncherIconTest#keyCrew", "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
                   "AdaptiveTest#isolatedFilePreviews", "AdaptiveTest#imageGestures", "WorkdayTest#cover", "WorkdayTest#expanded",
-                  "HtmlViewerTest#interactiveReport", "HtmlViewerTest#reclaimAfterRestart", "HtmlViewerTest#largeReports")
+                  "HtmlViewerTest#interactiveReport", "HtmlViewerTest#reclaimAfterRestart", "HtmlViewerTest#largeReports",
+                  "HtmlViewerTest#attachedReply")
     for phase in phases:
         if phase == "HtmlViewerTest#largeReports":
             mib = 1024 * 1024
@@ -808,7 +839,9 @@ def check_adaptive(port):
                 raise RuntimeError("Unexpected provider metadata for " + name)
             print("Verified", name, mime, len(saved), "bytes", hashlib.sha256(saved).hexdigest())
         return
-    if registrations != 1 or health_checks != 3 or leak.is_set() or artifact_reads != list(artifacts):
+    if len(reply_writes) != 2:
+        raise RuntimeError("Expected one upload and one attached reply")
+    if registrations != 1 or health_checks != 4 or leak.is_set() or artifact_reads != list(artifacts):
         raise RuntimeError("Unexpected report network access")
     print("Adaptive comparison, typing, font scale, process restart and Android Back passed")
 

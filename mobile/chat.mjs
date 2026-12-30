@@ -124,8 +124,10 @@ export function chatHost(screens) {
 				oldestSequence: page[0].sequence, latestSequence: messages.length,
 				hasMoreBefore: page[0].sequence > 1 };
 		}
-		if (op === "stageSessionAttachments")
-			return { sessionId: args.scope.owner, paths: args.ids.map(id => ".ao/attachments/attachment-" + id + ".md") };
+		if (op === "stageSessionAttachments") {
+			window.stagedReply = args.body;
+			return { sessionId: args.scope.owner, paths: args.ids.map(id => ".ao/attachments/attachment-" + id + ".md"), bound: true };
+		}
 		writes.push({ op, args });
 		if (op === "sendSessionConversationMessage") {
 			if (screens || window.queueLab || window.testBranch) {
@@ -446,6 +448,8 @@ async function checkDelivery({ page, button, before, capture }) {
 		assert.equal(writes[0].op, "sendSessionConversationMessage");
 		assert.equal(writes[0].args.sessionId, "river-200");
 		assert.ok(writes[0].args.clientMessageId);
+		assert.deepEqual(await page.evaluate(() => window.stagedReply),
+			{ prompt: "Use the bridge.", clientMessageId: writes[0].args.clientMessageId });
 		assert.match(writes[0].args.text, /^Use the bridge\.[\s\S]*attachment-one.md[\s\S]*attachment-two.md/);
 		assert.equal(await page.getByText(/Use the bridge\./).count(), 1);
 		assert.equal(await page.locator(".reply [role=alert]").count(), 0);
