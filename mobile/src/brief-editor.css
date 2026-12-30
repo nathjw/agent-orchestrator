@@ -79,6 +79,18 @@
 .setting-summary small { display: block; font-size: .8125rem; line-height: 1.125rem; font-weight: 400; }
 .setting-summary svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
 .setting-summary svg:first-child { width: 1.25rem; height: 1.25rem; color: var(--blue); stroke-width: 1.6; }
+.setting-summary:has(.reviewer-summary) > svg { align-self: start; margin-top: .125rem; }
+.reviewer-summary {
+	/* The rows can use the space below the chevron. */
+	display: grid; gap: .625rem; margin: .625rem -1rem 0 0; padding-top: .625rem;
+	border-top: 1px solid var(--border); container-type: inline-size;
+}
+.reviewer-slot { display: grid; gap: .125rem; }
+.reviewer-slot > span:first-child { color: var(--blue); }
+.reviewer-model { display: block; color: var(--foreground); font-size: .875rem; line-height: 1.25rem; }
+@container (min-width: 24rem) {
+	.reviewer-slot { grid-template-columns: 7.125rem 1fr; gap: .75rem; align-items: baseline; }
+}
 .setting-fields { display: grid; padding: .8125rem; gap: .875rem; }
 .editor-notices:not(:empty) {
 	display: grid; gap: .5rem; max-height: 40%; overflow: auto; padding: .375rem var(--pad); flex: none;

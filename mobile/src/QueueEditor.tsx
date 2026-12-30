@@ -14,7 +14,7 @@ import { eligibility, readItem, type Item, type Queue } from "./queue";
 import { itemContent, withQueueGuard } from "./queueActions";
 import { approvalIssue, consequence, formFor, queueFieldIssue, queueProblem, reviewDifference, reviewedBody, reviewerSources, reviewQueue, updateFields, workFields,
 	writeQueueItem, type QueueForm, type QueueReview } from "./queueItemForm";
-import { queueSections } from "./QueueFields";
+import { queueSections, useReviewerModels } from "./QueueFields";
 import { Confirmation, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
 import { useQueue } from "./useQueue";
@@ -171,6 +171,7 @@ function Editor({ host, address, latest, lane, stale, itemFailed, reviewOnOpen, 
 	const config = useLive(client, project, "queue-options/" + settings.worker,
 		async (api, signal) => ({ options: await workOptions(api, project, settings.worker, signal), mutation }), { epoch });
 	const options = config.value?.options;
+	const reviewerModels = useReviewerModels(options);
 	const retired = creating && attempt?.retired;
 	const receipt = useLive(creating && attempt && !retired && !busy ? client : undefined, project, attempt?.id ?? "",
 		(api, signal) => readItem(api, project, "wq-" + attempt!.id, signal), { epoch });
@@ -410,7 +411,7 @@ function Editor({ host, address, latest, lane, stale, itemFailed, reviewOnOpen, 
 		attachments={<AttachmentList stack files={files} address={address} preview={open} saved={openSaved}
 			change={next => { select(next); mark(true); report(""); }} disabled={busy}
 			checking={access === "checking"} expired={expired} pending={picking} status={pick} />}
-		sections={queueSections({ form, view, scope, item, change, options, client, switchTask })}
+		sections={queueSections({ form, view, scope, item, change, options, client, switchTask, reviewerModels })}
 		more={hide => <>
 			<button className="ghost danger" disabled={busy || picking} onClick={() => { hide(); ask("discard"); }}>Discard</button>
 			<strong>{host.label} · {project}</strong>

@@ -57,8 +57,7 @@ export function Disclosure({ children, open, toggle, technical, anchor, scrollOn
 	</div>;
 }
 
-export function roleLabel(harness?: string, config?: Schema["AgentConfig"], current?: Schema["WorkflowPanelAgent"]) {
-	if (!harness) return "Not configured";
+export function roleDetails(config?: Schema["AgentConfig"], current?: Schema["WorkflowPanelAgent"]) {
 	const model = current?.model || config?.model;
 	const effort = current?.effort || config?.effort;
 	// An empty role configuration defers to the provider. A missing historical
@@ -67,6 +66,12 @@ export function roleLabel(harness?: string, config?: Schema["AgentConfig"], curr
 	const modelLabel = model === "default" ? "Provider default" : model || (inherited ? "Provider default" : "Model unavailable");
 	const effortLabel = effort === "xhigh" ? "Extra high" : effort === "default" ? "Default effort" :
 		effort ? capitalise(effort) : inherited ? "Default effort" : "Effort unavailable";
+	return { modelLabel, effortLabel };
+}
+
+export function roleLabel(harness?: string, config?: Schema["AgentConfig"], current?: Schema["WorkflowPanelAgent"]) {
+	if (!harness) return "Not configured";
+	const { modelLabel, effortLabel } = roleDetails(config, current);
 	return join(agentName(harness), config?.mode, modelLabel, effortLabel);
 }
 
@@ -76,6 +81,10 @@ export function AgentFacts({ agents }: { agents?: Schema["AgentPreset"][] }) {
 			a.useMemories && "Memories requested")}>
 		{roleLabel(a.harness, a.agentConfig)}
 	</Fact>);
+}
+
+export function reviewersActive(planning: boolean, autoReview: boolean, workersRequestReview?: boolean) {
+	return !planning && (autoReview || !!workersRequestReview);
 }
 
 export function ReviewerFacts({ reviewers, inactive, panel, agents }: {
