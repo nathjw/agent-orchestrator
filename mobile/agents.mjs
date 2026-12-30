@@ -193,7 +193,7 @@ export async function checkAgents({ page, button, capture, back, before }) {
 		await button("Restart agent").click();
 		await record("one");
 		await dialog.locator(".actions button").last().evaluate(b => { b.click(); b.click(); });
-		await page.getByText(/Agent restarted/).waitFor();
+		await page.locator(".header-success").filter({ hasText: /Agent restarted/ }).waitFor();
 		assert.deepEqual(await writes(), [stop("task", "chat"), stop("agent", "field"), write("resumeMember", { sessionId: "field" })]);
 		await button(/Map reviewer.*Open conversation/).click();
 		await more();
@@ -280,9 +280,9 @@ export async function checkAgents({ page, button, capture, back, before }) {
 	await more();
 	await stopOnly.click();
 	await stopOnly.evaluate(b => { b.click(); b.click(); });
-	await dialog.getByText("Stopped", { exact: true }).waitFor();
-	await record("orchestrator-results");
-	await button("Done").click();
+	await page.locator(".header-success").filter({ hasText: "Orchestrator stopped" }).waitFor();
+	assert.equal(await dialog.count(), 0);
+	assert.equal(await page.locator("header .context").getByText("River Atlas").count(), 1);
 	await page.getByText("Original instructions").waitFor();
 	await page.getByText("Agent stopped").waitFor();
 	await page.getByText("Read-only", { exact: true }).waitFor();
@@ -300,7 +300,7 @@ export async function checkAgents({ page, button, capture, back, before }) {
 	assert.deepEqual(await writes(), [stop("agent", "orch")]);
 	await button("Resume agent").click();
 	await confirm();
-	await page.getByText(/Agent resumed/).waitFor();
+	await page.locator(".header-success").filter({ hasText: /Agent resumed/ }).waitFor();
 	assert.equal(await page.locator(".reply textarea").inputValue(), "Keep this draft");
 	assert.deepEqual(await writes(), [stop("agent", "orch"), write("resumeOrchestrator", { sessionId: "orch" })]);
 	for (const failure of ["lost", "mismatch", "contradictory", "unsupported", "missing", "refuse"]) {
@@ -319,10 +319,6 @@ export async function checkAgents({ page, button, capture, back, before }) {
 			await more();
 			assert.equal(await stopOnly.count(), 0);
 		} else {
-			if (failure === "mismatch" || failure === "contradictory") {
-				await dialog.getByText("Stop unconfirmed").waitFor();
-				await button("Done").click();
-			}
 			await button("More").click();
 			await button("Resume agent").waitFor();
 			assert.ok(await button("Resume agent").isDisabled());
@@ -339,21 +335,21 @@ export async function checkAgents({ page, button, capture, back, before }) {
 	await more();
 	await button("Restart agent").click();
 	await confirm();
-	await page.getByText(/Agent restarted/).waitFor();
+	await page.locator(".header-success").filter({ hasText: /Agent restarted/ }).waitFor();
 	assert.deepEqual(await writes(), [stop("agent", "orch"), write("resumeOrchestrator", { sessionId: "orch" })]);
 	await open("chat");
 	await team();
 	await button("Actions for Map reviewer").click();
 	await button("Stop agent").click();
 	await confirm();
-	await button("View team").waitFor();
+	await page.locator(".header-success").filter({ hasText: "Agent stopped" }).waitFor();
 	assert.deepEqual(await writes(), [stop("agent", "field")]);
 	await open("chat");
 	await page.evaluate(() => { window.agents.offline = true; });
 	await more();
 	await button("Restart agent").click();
 	await confirm();
-	await button("Check state").click();
+	await button("Check status").click();
 	await button("Retry start").waitFor();
 	assert.equal((await writes()).length, 2);
 	await open("chat");
@@ -365,7 +361,7 @@ export async function checkAgents({ page, button, capture, back, before }) {
 	await page.evaluate(() => { window.agents.refuse = false; });
 	await button("Retry start").click();
 	await confirm();
-	await page.getByText(/Agent resumed/).waitFor();
+	await page.locator(".header-success").filter({ hasText: /Agent resumed/ }).waitFor();
 	const resume = write("resumeAgent", { sessionId: "chat", expectedOpenRevision: 4 });
 	assert.deepEqual(await writes(), [stop("agent", "chat"), resume, resume]);
 	for (const agentState of ["stopped", "failed"]) {

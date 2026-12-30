@@ -580,7 +580,7 @@ async function checkLifecycle({ page, button, before, capture, back, resize, tar
 	await button("Complete chat").tap();
 	await page.getByText(/Unsent replies stay/).waitFor();
 	await button("Complete chat").tap();
-	await page.getByText("Chat marked complete").waitFor();
+	await page.locator(".header-success").filter({ hasText: "Chat marked complete" }).waitFor();
 	await reply.waitFor({ state: "hidden" });
 	await back();
 	await page.getByRole("heading", { name: "Completed 1" }).waitFor();
@@ -591,7 +591,7 @@ async function checkLifecycle({ page, button, before, capture, back, resize, tar
 	await button("Resume chat").waitFor();
 	await button("Archive chat").tap();
 	await button("Archive chat").tap();
-	await page.getByText("Chat archived").waitFor();
+	await page.locator(".header-success").filter({ hasText: "Chat archived" }).waitFor();
 	await page.getByText("No matching chats.").waitFor();
 	assert.equal(await button("Clear filters").innerText(), "Completed");
 	await button(/^Choose view/).tap();
@@ -617,7 +617,7 @@ async function checkLifecycle({ page, button, before, capture, back, resize, tar
 		await more();
 		await button(stop ? "Archive chat" : "Complete chat").tap();
 		await button(stop ? "Stop and archive" : "Complete chat").tap();
-		const check = button("Check task state");
+		const check = button("Check status");
 		await check.tap({ trial: true });
 		await page.evaluate(() => window.holdNext("getTaskWorkflow"));
 		await check.tap();
@@ -634,7 +634,7 @@ async function checkLifecycle({ page, button, before, capture, back, resize, tar
 	await more();
 	await button("Archive chat").tap();
 	await button("Stop and archive").tap();
-	await page.getByText("Chat archived").waitFor();
+	await page.locator(".header-success").filter({ hasText: "Chat archived" }).waitFor();
 	const calls = await writes();
 	assert.deepEqual(calls[6], calls[5]);
 	assert.equal(new Set(calls.map(w => w.args.requestId)).size, 6);

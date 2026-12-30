@@ -95,6 +95,29 @@ function fixture(initial?: string) {
 	return { calls, reply, snapshot, client, writes };
 }
 
+it("delays a cold queue, reports a failed read and keeps cached work through refresh", async () => {
+	vi.useFakeTimers();
+	try {
+		const { reply } = fixture();
+		expect(screen.queryByText(/Loading the work queue/)).toBeNull();
+		await act(() => vi.advanceTimersByTimeAsync(250));
+		expect(screen.getByText("Loading the work queue…")).toHaveClass("pane-state");
+		expect(button("Search")).toBeEnabled();
+		await reply({}, 503);
+		expect(screen.getByText(/Couldn’t load the work queue/)).toBeVisible();
+		expect(screen.queryByText(/No work|Loading the work queue/)).toBeNull();
+		pull("queue");
+		await reply();
+		pull("queue");
+		await act(() => vi.advanceTimersByTimeAsync(300));
+		expect(button(/Collect samples/)).toBeVisible();
+		expect(screen.queryByText(/Loading the work queue/)).toBeNull();
+		await reply({}, 503);
+		expect(button(/Collect samples/)).toBeVisible();
+		expect(screen.getByText(/Last synced/)).toBeVisible();
+	} finally { vi.useRealTimers(); }
+});
+
 it("keeps incomplete counts honest, including empty lanes, and exposes the first dependency in order", async () => {
 	const { snapshot, reply, writes } = fixture();
 	snapshot.hasMore = true;

@@ -333,6 +333,8 @@ it("distinguishes empty, stale, removed and access-denied data and follows a ren
 	expect(screen.getByText(/No active projects/)).toBeVisible();
 	app.rerender(view());
 	fireEvent.click(button(/Atlas/));
+	expect(screen.queryByText("Loading tasks…")).toBeNull();
+	await act(() => vi.advanceTimersByTimeAsync(220));
 	expect(screen.getByText("Loading tasks…")).toBeVisible();
 	await respond("listSessions", { sessions: [] });
 	expect(screen.getByText(/No tasks/)).toBeVisible();
@@ -2316,7 +2318,9 @@ it("removes answered request links when the roster becomes idle before the conve
 	await act(async () => reads[1].reply(pending));
 	expect(screen.queryByText(/Answer question/)).toBeNull();
 	app.rerender(view(agent));
+	await act(() => vi.advanceTimersByTimeAsync(220));
 	expect(screen.getByText(/Loading pending requests/)).toBeVisible();
+	expect(screen.getByText(/Loading pending requests/)).not.toHaveClass("pane-state");
 	expect(screen.queryByText(/Answer question/)).toBeNull();
 });
 

@@ -1,7 +1,8 @@
+import { ReadState } from "./Status";
 import { BusyIcon } from "./BusyIcon";
 import { Fragment, useEffect, useState } from "react";
 import { Archive, ChevronDown, ChevronUp, CircleAlert, CircleCheck, CirclePause, CirclePlay, CircleX, Clock, FileText,
-	GitMerge, GitPullRequest, MessageCircle, MessageCircleQuestionMark } from "lucide-react";
+	GitMerge, GitPullRequest, ListChecks, MessageCircle, MessageCircleQuestionMark } from "lucide-react";
 import { CheckIcon, ChevronIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { toSessionStatus } from "../../packages/product-ui/src/session-models";
 import { type PairedClient, type Session } from "./client";
@@ -21,14 +22,14 @@ const statuses = ["All", "Needs you", "Active", "On hold", "Completed", "Archive
 const defaults = { status: "All", type: "", group: "", search: "" };
 type Filters = typeof defaults;
 
-export function QueryState({ query, name }: { query: Query<unknown>; name: string }) {
+export function QueryState({ query, name, pane }: { query: Query<unknown>; name: string; pane?: boolean }) {
 	const { error, loading, synced } = query;
 	if (error) return <p role="alert">{error.unsupported ? "Update AO on the host to load " + name + "." :
 		error.failure === "MALFORMED" ? "The host returned invalid data." :
 		error.failure === "LIMIT" ? "This response is too large for the phone." :
 		error.status === 403 ? "Access denied." : "Couldn’t load " + name + "."}
 		{synced && " Last synced " + new Date(synced).toLocaleString()}</p>;
-	return !synced && loading ? <p role="status">Loading {name}…</p> : null;
+	return !synced && loading ? <ReadState pane={pane} label={"Loading " + name + "…"} /> : null;
 }
 
 export function TaskStatus({ row }: { row: Session }) {
@@ -279,7 +280,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 			<XIcon /><span>{summary}</span></button>}
 
 		<ReadingPane key={JSON.stringify(filters)} scope={listScope} label={project ? "Task list" : "Chat list"} refreshLabel={plural} refresh={refresh} ordered>
-			<QueryState query={query} name={plural} />
+			<QueryState query={query} pane={!needs} name={plural} />
 			{client && query.error && !query.error.unsupported && <button className="ghost" onClick={refresh}>Retry</button>}
 			{needsQueue && queue && <QueryState query={queue.query} name="queue alerts" />}
 			{needsQueue && queue?.view?.queue.error && <p role="alert">Queue · {queue.view.queue.error}</p>}
@@ -311,8 +312,9 @@ export function TaskList({ project, client, nav, attention }: Props) {
 					<h2>Start a conversation</h2>
 					<p>Chat directly on this host without a project.</p>
 					<button className="ghost" onClick={newChat}><span><PlusIcon />New chat</span></button>
-				</section> : <p role="status">{more ? "No matches in these pages." : active ? "No matching " + plural + "." :
-					"No tasks in this project. Use New task to get started."}</p>)}
+				</section> : more ? <p role="status">No matches in these pages.</p> :
+					<ReadState pane icon={ListChecks} label={active ? "No matching " + plural + "." :
+						"No tasks in this project. Use New task to get started."} />)}
 			{visible.map(({ row, id, status, entry }, index) => {
 				const bucket = section(row);
 				const start = grouped && (!index || section(visible[index - 1].row) !== bucket);

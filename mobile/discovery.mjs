@@ -1,3 +1,4 @@
+import { checkStates } from "./states.mjs";
 import { checkRename, renameHost } from "./rename.mjs";
 import { updateHost, checkUpdates } from "./daemon-updates.mjs";
 import { archiveHost } from "./archive.mjs";
@@ -71,7 +72,8 @@ try {
 	if (updates) await page.addInitScript(updateHost);
 	const details = mode === "--details";
 	if (details) await page.addInitScript(detailsHost);
-	const agents = mode === "--agents";
+	const states = mode === "--states";
+	const agents = states || mode === "--agents";
 	if (agents) await page.addInitScript(agentHost);
 	const reviewers = mode === "--reviewers";
 	if (reviewers) await page.addInitScript(reviewerHost);
@@ -121,7 +123,7 @@ try {
 	const drafts = process.argv.includes("--drafts");
 	const saved = process.argv.includes("--saved");
 	if (saved) await page.addInitScript(savedHost, savedSpec);
-	const editor = mode === "--editor-controls" || screens || menus || saved || drafts || management || process.argv.includes("--editor");
+	const editor = states || mode === "--editor-controls" || screens || menus || saved || drafts || management || process.argv.includes("--editor");
 	const taskRows = mode === "--task-rows";
 	if (taskRows) await page.addInitScript(taskRowsHost);
 	const queue = taskRows || navigation || budget || editor || process.argv.includes("--queue");
@@ -181,6 +183,7 @@ try {
 			queueMicrotask(() => this.onmessage({ data }));
 		} };
 		const projects = Array.from({ length: 60 }, (_, i) => ({ id: "lab-" + i, name: i === 0 ? "River Atlas" : "Project " + i }));
+		if (sessionStorage.longProject) projects[0].name = "River Atlas · Winter access survey";
 		if (sessionStorage.projects) projects[1].name = projects[2].name = "Trailhead";
 		const titles = ["Survey creek crossings", "Add elevation profiles", "Review offline storage limits",
 			"Fix route export on older phones", "Check trail access rules", "Improve contour labels"];
@@ -489,6 +492,9 @@ try {
 		assert.deepEqual(errors, []);
 	} else if (details) {
 		await checkDetails({ page, button, before, capture, back, metrics });
+		assert.deepEqual(errors, []);
+	} else if (states) {
+		await checkStates({ page, button, before, capture, back, metrics });
 		assert.deepEqual(errors, []);
 	} else if (agents) {
 		await checkAgents({ page, button, before, capture, back });

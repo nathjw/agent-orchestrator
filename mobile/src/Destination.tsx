@@ -42,6 +42,7 @@ import { entryKey, type InboxQuery } from "./inboxModel";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { HeaderOptions, ScreenHeader, Views, connection, useChatMenu } from "./Header";
+import { ReadState } from "./Status";
 import { TaskFeedback, type Detail, type Navigation, type TaskTab } from "./Shell";
 import { QueryState, TaskStatus } from "./TaskList";
 import { itemScope, ReadingPane, useAppearance, useView, type Scope } from "./Workspace";
@@ -342,7 +343,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 	if (!row) return <ReadingPane scope={scope} label="Task details" refreshLabel={results ? "results" : "details"}
 		refresh={() => Promise.all([query.refreshIfIdle(), results && history.refreshIfIdle(), queue?.query.refreshIfIdle()])}>
 		<ScreenHeader title={target.agent} state={target.tab} />
-		{query.loading || client && !query.error ? <p role="status">Loading task…</p> : <>
+		{client && !query.error ? <ReadState pane label={target.tab === "Chat" ? "Connecting…" : "Loading task…"} /> : <>
 			<Reference {...context} target={target} reason={query.error?.status === 404 ?
 				"This task or agent is no longer available here. Go back to choose another." :
 				"Can’t open this task. Check access on the selected host."} />

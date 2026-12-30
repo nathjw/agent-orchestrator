@@ -9,6 +9,7 @@ import { restriction } from "./conversation";
 import { instance, title, useWriteState } from "./discovery";
 import { readControls, stopped } from "./taskState";
 import { useTaskFinish, type FinishContext } from "./TaskFinish";
+import { ReadState, RequestNotice } from "./Status";
 import { TaskFeedback } from "./Shell";
 import { Confirmation, sheetPortal } from "./Surface";
 import { QueryState } from "./TaskList";
@@ -57,7 +58,7 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 	const [pending, setPending] = useState(false);
 	const [error, fail] = useState("");
 	const [checking, setChecking] = useState(false);
-	const [uncertain, setUncertain] = useView<boolean>({ project, instance: instance(lead), form: "task-controls" }, "uncertain", false);
+	const [uncertain, setUncertain] = useView<Command | boolean>({ project, instance: instance(lead), form: "task-controls" }, "uncertain", false);
 	const [reviewing, review] = useState(false);
 	const api = reviewing || details || moreOpen || confirm || pending || uncertain || error ? client : undefined;
 	const state = useTaskRead(api, project, instance(lead), (api, signal) => readControls(api, signal, lead));
@@ -65,7 +66,7 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 	const active = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => active.current?.abort(), []);
 	// The receipt keeps the reader active even after More closes. Retire it
-	// only once the read requested by Check task state has been verified.
+	// only once the read requested by Check status has been verified.
 	useEffect(() => {
 		if (checking && state.verified) {
 			setChecking(false);
@@ -106,8 +107,9 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 		fail("");
 		const sessionId = lead.id;
 		const requestId = crypto.randomUUID();
+		const continuity = client.continuity;
 		let sent = false;
-		const dispatched = () => { sent = true; setUncertain(true); };
+		const dispatched = () => { sent = true; setUncertain(action); };
 		try {
 			await check(controller.signal, [sessionId], async guard => {
 				const fresh = await readControls(client, controller.signal, lead);
@@ -127,6 +129,8 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 					if (body.task.taskId !== sessionId || body.task.epoch !== data.task.epoch) throw new Error();
 				}
 				setUncertain(undefined);
+				if (!controller.signal.aborted && client.writable && client.continuity === continuity) finish?.nav.confirmed(
+					action === "resume" ? "Agent resumed" : action === "hold" ? "Task on hold" : "Hold released");
 			});
 		} catch (e) {
 			if (e instanceof HostError && e.unsupported && !e.failure) {
@@ -151,11 +155,11 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 			{action && !(action === "resume" && (lead.agentRevision || data.lead.agentRevision)) && <button className="ghost" disabled={!enabled} onClick={() => client && ask({ key: data.key, client })}>
 				{action === "hold" ? <Pause /> : <Play />}{label}</button>}
 			{ending.actions}
-			{!details && state.error && <button className="ghost" onClick={state.refreshIfIdle}>Retry task state
+			{!details && !uncertain && state.error && <button className="ghost" onClick={state.refreshIfIdle}>Retry task state
 				{state.error.unsupported && <small>Update AO on the host.</small>}</button>}
 		</HeaderOptions>
 		{ending.feedback}
-		{details && <QueryState query={state} name="task controls and budget" />}
+		{details && !uncertain && <QueryState query={state} name="task controls and budget" />}
 		{details && data && <>
 			{data.lead.interactionState === "queue_hold" && <small>Release the stop in the work queue.</small>}
 			{data.task.waitReason && <WorkflowSummary task={data.task} showLifecycle={false} />}
@@ -171,12 +175,12 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 			{action === "release_hold" && <p>Releasing a hold does not resume the agent.</p>}
 		</>}
 		<TaskFeedback>
-			{pending && <p role="status">Waiting for the host…</p>}
-			{uncertain && !pending && <>
-				<p role="alert">Receipt unconfirmed. {state.error ? "Couldn’t verify task state." : "Check task state before acting."}</p>
-				<button disabled={!client || state.loading && !state.verified} className="secondary"
-					onClick={() => { state.afterAttempt(); setChecking(true); }}>Check task state</button>
-			</>}
+			{pending && <ReadState label="Waiting for the host…" />}
+			{uncertain && !pending && <RequestNotice disabled={!client || !!state.loading && !state.verified}
+				check={() => { state.afterAttempt(); setChecking(true); }}>
+				{typeof uncertain === "string" ? labels[uncertain] : title(lead)}. {!client ? "Host unavailable. Reconnect to check." :
+					state.error ? "Couldn’t verify task state." : "Check before trying again."}
+			</RequestNotice>}
 			{error && <p role="alert">{error}</p>}
 			{!uncertain && (details && state.error || error) && <button className="secondary" disabled={!client || pending}
 				onClick={state.refreshIfIdle}>Retry task state</button>}

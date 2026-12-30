@@ -85,6 +85,7 @@ function PhoneCopies({ nav, listed, pin }: {
 			Open phone copy · {e.item} · Revision {e.revision}</ActionRow>)}
 	</div>;
 	const copiesCount = creations.length + missing.length;
+	if (!copiesCount && !view) return null;
 	return copiesCount > 1 ? <details className="queue-copies" data-anchor-group="">
 		<summary data-anchor="phone-copies" onClick={event => pin(event.currentTarget)}>
 			Phone copies ({copiesCount})
@@ -129,7 +130,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 	const current = options && view?.lanes.find(l => l.id === options.id && l.createdAt === options.createdAt);
 	const scope = { project, form: "queue-" + tab, instance: focus?.id, version: focus?.createdAt };
 	const browsing = tab === "Lanes";
-	const title = focus ? focused?.name ?? "Lane unavailable" : browsing ? "Work queue" : tab;
+	const title = focus ? focused?.name ?? (query.verified ? "Lane unavailable" : "Work queue") : browsing ? "Work queue" : tab;
 	function choose(next: string, lane?: Lane) {
 		focusLane(lane);
 		select(next);
@@ -305,7 +306,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 				aria-label={lane.name + " lane options"} onClick={() => openOptions(lane)}><MoreHorizontalIcon /></button>
 		</div>;
 	}
-	const label = state?.shutdown ? state.label : switching ?? state?.label;
+	const label = state?.shutdown ? state.label : switching ?? (query.verified ? state?.label : undefined);
 	return <>
 		<ScreenHeader title={title} state={label} indicator={label && <QueueStatus label={label} />} info={state &&
 			<small>{partial && "Listed only · "}{state.active.length} active · {state.pending} pending · {state.drafts} draft</small>}
@@ -329,8 +330,9 @@ export function QueueList({ nav }: { nav: Navigation }) {
 		{search && <button className="ghost clear" onClick={() => filter("")}><span>Clear search · {search}</span></button>}
 		<ReadingPane scope={scope} ordered={browsing ? "groups" : true} label="Queue briefs" refreshLabel="queue" refresh={() => !busy && query.refreshIfIdle()}>
 			<section className="queue-list">
-				<QueryState query={query} name="the work queue" />
-				{!checking && !client && !view && <p>Reconnect to load the work queue.</p>}
+				{(client || query.error) && <QueryState query={query} pane name="the work queue" />}
+				{view && client && !checking && !query.verified && !query.error && <small role="status">Last known queue</small>}
+				{!checking && !client && !view && !query.error && <p>Reconnect to load the work queue.</p>}
 				<QueueFeedback />
 				{view && <QueueControl view={view} />}
 				<PhoneCopies nav={nav} listed={listed} pin={pin} />
@@ -343,14 +345,14 @@ export function QueueList({ nav }: { nav: Navigation }) {
 							{groups.length > 0 && <div className="queue-groups" ref={container}>
 								{groups.map(({ lane, visible, active }) => <section className="queue-lane" key={lane.id} data-anchor-group="">
 									{laneHeader(lane, active.length)}
-									{visible.length ? rows(visible, lane.id) : term ? <p>No matches.</p> :
+									{visible.length ? rows(visible, lane.id) : term ? query.verified && <p>No matches.</p> :
 										<button className="inline-action" disabled={incompatible} data-anchor={"draft-" + lane.id}
 											data-created={lane.createdAt} onClick={event => create(lane.id, event.currentTarget)}>
 											<PlusIcon />New draft
 										</button>}
 								</section>)}
 							</div>}
-							{!groups.length && (focus ? <button className="ghost" onClick={() => focusLane()}>Lane unavailable · Show all work</button> :
+							{query.verified && !groups.length && (focus ? <button className="ghost" onClick={() => focusLane()}>Lane unavailable · Show all work</button> :
 								term ? !empty.length && <p>No matches.</p> :
 									<p className="queue-empty">{partial ? "No active or pending work listed." : "No work in these lanes."}</p>)}
 							{!focus && !!empty.length && <div data-anchor-group="">
@@ -363,7 +365,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 									{empty.map(({ lane }) => <div key={lane.id}>{laneHeader(lane, 0)}</div>)}
 								</div>}
 							</div>}
-						</> : filtered.length ? rows(filtered, tab) :
+						</> : filtered.length ? rows(filtered, tab) : query.verified &&
 							<p>{term ? "No matches." : tab === "History" ? "No completed or cancelled items." : "No item alerts."}</p>}
 					</section>
 				</>}

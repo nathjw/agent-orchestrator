@@ -117,6 +117,7 @@
 .brief-files.launch-files {
 	grid-template-columns: 40px minmax(48px, 1fr) auto; column-gap: 4px; border-top: 1px solid var(--border); padding-top: 10px;
 }
+.writing-column:has(.draft textarea:focus) .launch-files { border-top-color: var(--field-focus); }
 .launch-files .attachments > button { margin-left: -8px; font-size: 0; gap: 0; min-width: 48px; }
 .launch-files .attachments > button svg { height: 1.25rem; width: 1.25rem; }
 .launch-files .attachments > :is(p, .row, .attachment-stack) { grid-column: 1 / -1; }
