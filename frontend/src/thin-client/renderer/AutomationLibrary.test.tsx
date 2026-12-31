@@ -1392,6 +1392,85 @@ it("requires a new account choice if a named default appears after a draft began
 	expect(writes).toHaveLength(0);
 });
 
+it.each(["switch agent", "replace pinned account", "interrupted save"])("blocks a new CLI choice if reconnect changes the default login during an edit (%s)", async scenario => {
+	const pinned = scenario === "replace pinned account";
+	const interrupted = scenario === "interrupted save";
+	const personal = { ...account, id: "personal", email: "personal@example.test", default: false };
+	const { user, server, disconnect, reconnect, previews, writes } = await authoring(pinned
+		? { ...standalone, harness: "codex", accountId: personal.id, approvalMode: "default" }
+		: standalone, { ...capabilities, agents: [deepseek, codex] });
+	server.accounts.mockImplementation(() => json({ accounts: [cliLogin, personal] }));
+	await user.click(button("Edit"));
+	input("Instructions", "Keep this edit");
+	await screen.findByText(pinned ? "Codex · " + personal.email : "DeepSeek · Default login");
+	await user.click(button(picker));
+	await user.click(await screen.findByRole("menuitem", { name: pinned ? /Account/ : /Agent.*DeepSeek/ }));
+	fireEvent.click(await screen.findByRole("menuitemradio", { name: pinned ? /Codex CLI login/ : "Codex" }));
+	await user.keyboard("{Escape}");
+	await screen.findByText(/Codex · .*Codex CLI login/);
+	await waitFor(() => expect(button(policy)).toBeEnabled());
+	await user.click(button(policy));
+	await user.click(await screen.findByRole("menuitem", { name: /Full access/ }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(previews.at(-1)).toMatchObject({ harness: "codex", accountId: "", approvalMode: "default" });
+	if (interrupted) {
+		server.save.mockRejectedValueOnce(new TypeError("lost receipt"));
+		await user.click(button("Save changes"));
+		await screen.findByText(/Save unconfirmed/);
+	}
+	await disconnect();
+	const before = previews.length;
+	server.accounts.mockImplementation(() => json({ accounts: [account, personal] }));
+	await reconnect();
+	await screen.findByText(/Codex · .*work@example.test/);
+	await screen.findByText(/default login changed/);
+	expect(button(interrupted ? "Check save" : "Save changes")).toBeDisabled();
+	expect(screen.getByLabelText("Instructions")).toHaveValue("Keep this edit");
+	expect(previews).toHaveLength(before);
+	expect(writes).toHaveLength(interrupted ? 1 : 0);
+	if (interrupted) {
+		server.accounts.mockImplementation(() => json({ accounts: [cliLogin, personal] }));
+		await user.click(button("Refresh"));
+		await waitFor(() => expect(button("Check save")).toBeEnabled());
+		await user.click(button("Check save"));
+		await screen.findByText("Next run");
+		expect(writes[1]).toEqual(writes[0]);
+		return;
+	}
+	await user.click(button(picker));
+	await user.click(await screen.findByRole("menuitem", { name: /Account/ }));
+	fireEvent.click(await screen.findByRole("menuitemradio", { name: account.email }));
+	await user.keyboard("{Escape}");
+	expect(button(policy)).toHaveTextContent("Choose a policy");
+	expect(button("Save changes")).toBeDisabled();
+	await waitFor(() => expect(button(policy)).toBeEnabled());
+	await user.click(button(policy));
+	await user.click(await screen.findByRole("menuitem", { name: /Full access/ }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toMatchObject({ harness: "codex", accountId: account.id, approvalMode: "default" });
+});
+
+it("keeps following the saved default login when editing the same agent", async () => {
+	const { user, server, disconnect, reconnect, previews, writes } = await authoring({
+		...standalone, harness: "codex", approvalMode: "default",
+	}, { ...capabilities, agents: [codex] });
+	server.accounts.mockImplementation(() => json({ accounts: [cliLogin] }));
+	await user.click(button("Edit"));
+	input("Instructions", "Keep this edit");
+	await screen.findByText(/Codex · .*Codex CLI login/);
+	await disconnect();
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	await reconnect();
+	await screen.findByText(/Codex · .*work@example.test/);
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(previews.at(-1)).toMatchObject({ harness: "codex", accountId: "" });
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toEqual({ requestId: expect.any(String), expectedRevision: 1, prompt: "Keep this edit" });
+});
+
 it("resumes with a logged-in default CLI device that cannot be pinned as a subscription", async () => {
 	const { user, server, previews, writes } = await authoring({
 		...standalone, enabled: false, harness: "codex", approvalMode: "default",

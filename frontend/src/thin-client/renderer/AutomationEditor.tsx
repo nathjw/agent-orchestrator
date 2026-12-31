@@ -74,9 +74,10 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 	const options = caps ?? edit.capabilities;
 	const pausing = toggle && !draft.enabled;
 	const selection = useAutomationAgent(host, pausing ? undefined : caps, draft, edit.selecting, edit.logins);
-	// A draft started with no account row must not acquire a billable
-	// login through a later refresh. Let the operator pin it explicitly.
-	const loginChanged = !base && !edit.selecting && !draft.accountId && !!selection.defaultAccountId;
+	// Only an existing default binding for this agent can follow a new
+	// named login. A fresh CLI choice must not silently switch billing.
+	const followsDefault = base?.harness === draft.harness && !base.accountId;
+	const loginChanged = !followsDefault && !edit.selecting && !draft.accountId && !!selection.defaultAccountId;
 	const initial = selection.initial;
 	useEffect(() => {
 		if (!initial || checkingCapabilities || pending || sending.current) return;
@@ -146,7 +147,8 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 	const action = busy ? "Saving…" : pending ? "Check save" : toggle ? draft.enabled ? "Resume" : "Pause"
 		: base ? "Save changes" : "Create automation";
 	const problem = !online ? "Host offline. Reconnect to continue." : !available ? "Editing is unavailable on this host."
-		: loginChanged ? "The default login changed. Choose an account before saving."
+		: loginChanged && pending ? "The default login changed. Restore the previous default and refresh before checking this save."
+		: loginChanged ? "The default login changed. Choose an account and review the approval policy before saving."
 		: pending ? error || (!pausing && selection.problem) : stale ? "Automation changed. Your edits have been kept."
 		: current.error?.message ?? (error || (!pausing && selection.problem));
 	const feedback = <>
