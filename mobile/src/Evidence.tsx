@@ -369,14 +369,14 @@ function usePreview({ api, target, version, onConflict, actions, menuAnchor }: {
 		{page > 1 && <button disabled={!api} onClick={() => turn(1)}>Return to page 1</button>}
 		{!loaded.permanent && <button disabled={!api} onClick={retry}>Retry preview</button>}
 	</>;
-	const body = !loaded ? api && <ReadState label="Loading preview…" /> :
+	const body = !loaded ? null :
 		!content ? loaded.error && <>
 			<p role="alert">{loaded.error}</p>
 			{recovery}
 		</> :
 		markdown || member?.kind === "markdown" ? null : <PreviewContents key={member?.id} scope={archive?.scope ?? scope}
 			{...{ content, open, full }} tools={archive?.reading} name={member?.name ?? name} page={page} turn={turn} offline={!api} />;
-	return { scope, archive, markdown, memberReady: !!content || !!inner.loaded?.fallback,
+	return { scope, archive, markdown, loading: !!api && !loaded, memberReady: !!content || !!inner.loaded?.fallback,
 		verified: !!source || !!outer.loaded?.unavailable, fallback: outer.loaded?.fallback,
 		renderBody: (download?: Original) => outer.loaded?.unavailable && download ?
 			<UnavailablePreview download={download}>{page > 1 && recovery}</UnavailablePreview> : body,
@@ -496,10 +496,12 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	if (html && file) return <HtmlPreview api={api} file={file} record={record} error={history.error}
 		refresh={() => reload(n => n + 1)} select={select} />;
 	const name = "prompt" in target ? target.prompt.name : "file" in target ? target.name : record?.path ?? target.path;
+	// Keep the same delayed indicator while selecting the pin and fetching its bytes.
+	const resolving = api && file && !history.error && (!record || pinned && !ready);
 	const warnings = <>
 		{!api && !(checking && !modal) && <p role="status">Offline · Reconnect to the original host to check this file.</p>}
 		{history.error && <><p role="alert">{errorLabel(history.error)}</p><button disabled={!api} onClick={history.refresh}>Retry</button></>}
-		{api && file && !record && !history.error && <ReadState label="Loading preview…" />}
+		{(resolving || preview.loading) && <ReadState label="Loading preview…" />}
 		{file && record && !pinned && <p role="alert">{file.version ? "Version " + file.version : "This revision"} is unavailable.
 			No other version was substituted.</p>}
 		{!preview.image && pinned && rows[0] !== pinned && <small>A newer saved version is available. Still showing v{pinned.version}.</small>}
@@ -614,7 +616,7 @@ function QueueReader({ client, target, queue, select }: {
 		null;
 	const source = { kind: "queue" as const, handle: target.handle, ...d };
 	const download = ready && preview.verified && canDownload(source) ? source : undefined;
-	const body = warning ?? preview.renderBody(download);
+	const body = warning ?? (preview.loading ? <ReadState label="Loading preview…" /> : preview.renderBody(download));
 	const details = <><bdi>{d.name}</bdi><small>Item revision {d.revision} · {sizeLabel(d.bytes)}</small>
 		<small>Saved on host · {d.mimeType || "Unknown type"}</small>
 		<bdi>{d.projectId} / {d.itemId} / {d.attachmentId}</bdi></>;

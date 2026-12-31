@@ -352,6 +352,38 @@ function viewer(host: string, versions: number[], version = 2) {
 	return { client, calls, view: <Workspace handle={host} port={checkpoint}><View client={client} target={target} /></Workspace> };
 }
 
+it.each([100, 300])("shares one loading delay across a %i ms version lookup and preview download", async lookup => {
+	vi.useFakeTimers();
+	try {
+		const { client, view } = viewer(handle, [2]);
+		const read = client.read.bind(client);
+		let versions: (() => void) | undefined;
+		let preview: (() => void) | undefined;
+		vi.spyOn(client, "read").mockImplementation(async (...args) => {
+			if (args[0] === "listSessionArtifactVersions" && !versions)
+				await new Promise<void>(resolve => { versions = resolve; });
+			if (args[0] === "previewVersion")
+				await new Promise<void>(resolve => { preview = resolve; });
+			return read(...args);
+		});
+		const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+		render(view);
+		fireEvent.click(screen.getByText("Read"));
+		await tick(lookup);
+		const status = screen.queryByText("Loading preview…");
+		if (lookup < 200) expect(status).toBeNull();
+		else expect(status).toBeVisible();
+		await act(async () => versions!());
+		expect(preview).toBeDefined();
+		expect(screen.queryByText("Loading preview…")).toBe(status);
+		if (lookup < 200) await tick(200 - lookup);
+		expect(screen.getByText("Loading preview…")).toBeVisible();
+		await act(async () => preview!());
+		expect(screen.queryByText("Loading preview…")).toBeNull();
+		expect(screen.getByText("home v2")).toBeVisible();
+	} finally { vi.useRealTimers(); }
+});
+
 it("decodes once, keeps archived ownership, renders inert partial source and never reuses another host's bytes", async () => {
 	expect(artifactReference(handle, link)?.path).toBe("docs/a #%2F.md");
 	expect(artifactReference(handle, link + "/%2E%2E")).toBeUndefined();
