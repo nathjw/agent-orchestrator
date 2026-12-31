@@ -57,7 +57,13 @@ func TestAutomationInvocationSignedRequests(t *testing.T) {
 		status, _ := doCall(t, worker, "POST", path, `{"paths":["out.txt"]}`)
 		require.Equal(t, 403, status, path)
 	}
-	for _, body := range []string{`{"paths":["../lead/private"]}`, `{"paths":["out"],"results":[{"sessionId":"lead"}]}`, `{"paths":["out"],"projectId":"p"}`} {
+	for _, body := range []string{
+		`{"paths":["../lead/private"]}`,
+		`{"paths":["out"],"results":[{"sessionId":"lead"}]}`,
+		`{"paths":["out"],"projectId":"p"}`,
+		`{"paths":["out"],"show":true}`,
+		`{"paths":["out"],"show":false,"results":[{"sessionId":"lead"}]}`,
+	} {
 		status, _ := doCall(t, worker, "POST", own, body)
 		require.Equal(t, 403, status, body)
 	}

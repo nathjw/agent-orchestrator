@@ -1,8 +1,11 @@
 package sqlite
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,12 +69,18 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 		t.Cleanup(func() { _ = st.Close() })
 		return st, sessionmanager.New(sessionmanager.Deps{Store: st, DataDir: root, Clock: time.Now})
 	}
+	// The previous worker saved a turn with no workspace override when
+	// its final database write failed. Only the ownership fields matter.
+	recovery := filepath.Join(root, fmt.Sprintf("automation-recovery-%x.json", sha256.Sum256([]byte(run))))
+	const validTurn = `{"SessionID":"owned","RunID":"live","WorkspacePath":"","Turn":{"id":"live","sessionId":"owned","answer":"uncommitted"}}`
+	require.NoError(t, os.WriteFile(recovery, []byte(validTurn), 0600))
 	st, mgr := open()
 	forkCount(t, db, "SELECT count(*) FROM automation_runs", 0)
 	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 3)
 	err = mgr.ReconcileWorkspaceCleanup(ctx)
 	require.ErrorIs(t, err, gitworktree.ErrUnsafePath)
 	require.DirExists(t, checkout)
+	require.FileExists(t, recovery)
 	require.NoDirExists(t, partial)
 	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 1)
 	require.NoError(t, mgr.DeleteSession(ctx, "partial", false))
@@ -85,10 +94,24 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 	require.NoError(t, st.Close())
 	require.NoError(t, os.WriteFile(marker, []byte("checkout"), 0600))
 	st, mgr = open()
+	for _, bad := range []string{
+		strings.Replace(validTurn, `"RunID":"live"`, `"RunID":"other"`, 1),
+		strings.Replace(validTurn, `"SessionID":"owned"`, `"SessionID":"foreign"`, 1),
+		strings.Replace(validTurn, `"id":"live"`, `"id":"other"`, 1),
+		strings.Replace(validTurn, `"sessionId":"owned"`, `"sessionId":"foreign"`, 1),
+		strings.Replace(validTurn, `"WorkspacePath":""`, `"WorkspacePath":"override"`, 1),
+	} {
+		require.NoError(t, os.WriteFile(recovery, []byte(bad), 0600))
+		require.ErrorIs(t, mgr.ReconcileWorkspaceCleanup(ctx), domain.ErrSessionChanged)
+		require.DirExists(t, checkout)
+		require.FileExists(t, recovery)
+	}
+	require.NoError(t, os.WriteFile(recovery, []byte(validTurn), 0600))
 	// Simulate losing the final receipt deletion after the facts committed.
 	forkExec(t, db, `CREATE TRIGGER lose_release BEFORE DELETE ON invocation_cleanup BEGIN SELECT RAISE(ABORT,'lost release'); END`)
 	require.ErrorContains(t, mgr.ReconcileWorkspaceCleanup(ctx), "lost release")
 	require.NoDirExists(t, owner)
+	require.NoFileExists(t, recovery)
 	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 1)
 	forkExec(t, db, "DROP TRIGGER lose_release")
 	require.NoError(t, mgr.ReconcileWorkspaceCleanup(ctx))

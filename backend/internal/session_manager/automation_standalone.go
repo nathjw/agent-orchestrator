@@ -3,7 +3,6 @@ package sessionmanager
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
@@ -37,7 +36,11 @@ func (m *Manager) ReclaimAutomation(ctx context.Context, id domain.SessionID, ru
 		!rec.IsTerminated || !rec.AutomationInvocation || rec.ProjectID != run.WorktreeProjectID || rec.AutomationRunID == nil || *rec.AutomationRunID != runID {
 		return domain.ErrSessionChanged
 	}
-	return m.reclaimInvocationWorkspace(ctx, rec, run.Repositories)
+	pending, err := m.invocationRecovery(rec, runID)
+	if err != nil {
+		return err
+	}
+	return m.reclaimInvocationWorkspace(ctx, rec, run.Repositories, pending)
 }
 
 type invocationCleanupStore interface {
@@ -71,36 +74,31 @@ func (m *Manager) reclaimDetachedInvocation(ctx context.Context, id domain.Sessi
 	if err != nil || runID == "" {
 		return err
 	}
+	pending, err := m.invocationRecovery(rec, runID)
+	if err != nil {
+		return err
+	}
 	facts, found, err := m.store.GetSessionCleanupFacts(ctx, id)
 	if err != nil {
 		return err
 	}
 	if !found || facts.SessionGeneration != rec.CleanupGeneration || facts.WorkspaceDisposition != domain.DispositionRemoved {
 		rec.AutomationRunID = &runID
-		if err := m.reclaimInvocationWorkspace(ctx, rec, pins); err != nil {
+		if err := m.reclaimInvocationWorkspace(ctx, rec, pins, pending); err != nil {
 			return err
 		}
+	} else if err := m.retireInvocationRecovery(pending); err != nil {
+		return err
 	}
 	return st.FinishInvocationCleanup(ctx, id, runID)
 }
 
-func (m *Manager) reclaimInvocationWorkspace(ctx context.Context, rec domain.SessionRecord, pins []domain.AutomationRepository) error {
-	id, runID := rec.ID, *rec.AutomationRunID
-	pending, err := m.invocationRecovery(id, runID)
-	if err != nil {
-		return err
-	}
+func (m *Manager) reclaimInvocationWorkspace(ctx context.Context, rec domain.SessionRecord, pins []domain.AutomationRepository, pending invocationRecovery) error {
 	path := rec.Metadata.WorkspacePath
 	if pending.WorkspacePath != "" {
-		if path != "" && path != pending.WorkspacePath {
-			return domain.ErrSessionChanged
-		}
 		path = pending.WorkspacePath
 	}
 	if rec.ProjectID != "" {
-		if pending.WorkspacePath != "" {
-			return domain.ErrSessionChanged
-		}
 		if err := gitworktree.ReclaimAutomation(ctx, m.automationWorktreeBase(), rec, pins); err != nil {
 			return err
 		}
@@ -109,14 +107,12 @@ func (m *Manager) reclaimInvocationWorkspace(ctx context.Context, rec domain.Ses
 		if err != nil {
 			return err
 		}
-		if err := workspace.DestroyInvocation(ctx, ports.WorkspaceInfo{SessionID: id, Path: path}); err != nil {
+		if err := workspace.DestroyInvocation(ctx, ports.WorkspaceInfo{SessionID: rec.ID, Path: path}); err != nil {
 			return err
 		}
 	}
-	if _, inMemory := m.unwrittenInvocations.LoadAndDelete(runID); pending.RunID != "" && !inMemory {
-		if err := os.Remove(m.recoveryPath(runID)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
+	if err := m.retireInvocationRecovery(pending); err != nil {
+		return err
 	}
 	// Failed writes retain cleanup ownership for another pass. The adapters
 	// verify absence on retry, even after an interrupted removal.

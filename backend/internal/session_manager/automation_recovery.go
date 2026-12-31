@@ -39,34 +39,64 @@ func (m *Manager) retainInvocation(pending invocationRecovery) error {
 	return err
 }
 
-func (m *Manager) invocationRecovery(id domain.SessionID, run domain.AutomationRunID) (invocationRecovery, error) {
-	var pending invocationRecovery
+func (m *Manager) invocationRecovery(rec domain.SessionRecord, run domain.AutomationRunID) (invocationRecovery, error) {
+	// Before the upgrade a failed capture could leave a turn instead
+	// of an unpublished workspace. Only detached cleanup can consume it.
+	// Decode just the owner fields. Never replay the answer or artifacts.
+	var file struct {
+		invocationRecovery
+		Turn *struct {
+			ID        domain.AutomationRunID
+			SessionID domain.SessionID
+		}
+	}
 	if value, ok := m.unwrittenInvocations.Load(run); ok {
-		pending = value.(invocationRecovery)
+		file.invocationRecovery = value.(invocationRecovery)
 	} else {
 		path := m.recoveryPath(run)
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
-			return pending, nil
+			return invocationRecovery{}, nil
 		}
 		if err != nil {
-			return pending, err
+			return invocationRecovery{}, err
 		}
 		if !info.Mode().IsRegular() {
-			return pending, domain.ErrSessionChanged
+			return invocationRecovery{}, domain.ErrSessionChanged
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return pending, err
+			return invocationRecovery{}, err
 		}
-		if err = json.Unmarshal(data, &pending); err != nil {
-			return pending, err
+		if err = json.Unmarshal(data, &file); err != nil {
+			return invocationRecovery{}, err
 		}
 	}
-	if pending.SessionID != id || pending.RunID != run || pending.WorkspacePath == "" {
+	pending := file.invocationRecovery
+	if pending.SessionID != rec.ID || pending.RunID != run {
+		return invocationRecovery{}, domain.ErrSessionChanged
+	}
+	if file.Turn != nil {
+		if rec.AutomationRunID != nil || pending.WorkspacePath != "" || file.Turn.ID != run || file.Turn.SessionID != rec.ID {
+			return invocationRecovery{}, domain.ErrSessionChanged
+		}
+	} else if pending.WorkspacePath == "" || rec.ProjectID != "" ||
+		(rec.Metadata.WorkspacePath != "" && rec.Metadata.WorkspacePath != pending.WorkspacePath) {
 		return invocationRecovery{}, domain.ErrSessionChanged
 	}
 	return pending, nil
+}
+
+func (m *Manager) retireInvocationRecovery(pending invocationRecovery) error {
+	if pending.RunID == "" {
+		return nil
+	}
+	if _, inMemory := m.unwrittenInvocations.LoadAndDelete(pending.RunID); !inMemory {
+		if err := os.Remove(m.recoveryPath(pending.RunID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // Read only the opening turn acknowledged by this session. A live controller

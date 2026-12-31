@@ -351,9 +351,10 @@ func authorizeAutomation(actor domain.SessionRecord, p Principal, in request) er
 	}
 	var body struct {
 		Paths     []string `json:"paths"`
+		Show      bool     `json:"show"`
 		RequestID string   `json:"requestId"`
 	}
-	if readJSON(in.Body, &body) != nil || len(body.Paths) == 0 || len(body.Paths) > domain.MaxArtifactRegistrationPaths {
+	if readJSON(in.Body, &body) != nil || body.Show || len(body.Paths) == 0 || len(body.Paths) > domain.MaxArtifactRegistrationPaths {
 		return denied
 	}
 	for _, name := range body.Paths {

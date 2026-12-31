@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -40,7 +41,9 @@ func TestAutomationSignedArtifactCommands(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "report.txt"), []byte("saved result"), 0600))
 	svc := session.NewWithDeps(session.Deps{Store: st, DataDir: root})
 	router := chi.NewRouter()
-	router.Route("/api/v1", (&controllers.SessionsController{Svc: svc, DataDir: root}).Register)
+	sessions := &controllers.SessionsController{Svc: svc, DataDir: root}
+	router.Use(caller.Middleware, sessions.TaskAgentMutationGuard)
+	router.Route("/api/v1", sessions.Register)
 	broker, err := agentcli.New(root, st)
 	require.NoError(t, err)
 	done := make(chan struct{})
@@ -55,13 +58,29 @@ func TestAutomationSignedArtifactCommands(t *testing.T) {
 	for key, value := range env {
 		t.Setenv(key, value)
 	}
+	t.Run("add", func(t *testing.T) {
+		out, stderr, err := executeCLI(t, Deps{}, "artifact", "add", "report.txt")
+		require.NoError(t, err, stderr)
+		require.Contains(t, out, "report.txt")
+		rows, err := st.ListSessionArtifacts(ctx, rec.ID)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Equal(t, "report.txt", rows[0].Path)
+		require.NotNil(t, rows[0].RegisteredAt)
+		_, _, err = executeCLI(t, Deps{}, "artifact", "add", "report.txt", "--show")
+		require.ErrorContains(t, err, "AGENT_CLI_SCOPE")
+	})
+	const spaced = "daily résumé.txt"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, spaced), []byte("daily result"), 0600))
 	for _, tc := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"list"}, "report.txt"}, {[]string{"read", "report.txt"}, "saved result"},
+		{[]string{"list"}, "report.txt"},
+		{[]string{"read", "report.txt"}, "saved result"},
+		{[]string{"read", spaced}, "daily result"},
 	} {
-		t.Run(tc.args[0], func(t *testing.T) {
+		t.Run(tc.args[len(tc.args)-1], func(t *testing.T) {
 			out, stderr, err := executeCLI(t, Deps{}, append([]string{"artifact"}, tc.args...)...)
 			require.NoError(t, err, stderr)
 			require.Contains(t, out, tc.want)
@@ -69,6 +88,14 @@ func TestAutomationSignedArtifactCommands(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+	require.NoError(t, st.CaptureAutomationTurn(ctx, domain.AutomationTurn{ID: run.ID, SessionID: rec.ID, StartedAt: now, FinishedAt: time.Now(), Outcome: "completed"}))
+	saved, found, err := st.GetAutomationRun(ctx, run.ID)
+	require.NoError(t, err)
+	require.True(t, found)
+	var turn domain.AutomationTurn
+	require.NoError(t, json.Unmarshal([]byte(saved.TurnResult), &turn))
+	require.Len(t, turn.Artifacts, 1)
+	require.Equal(t, "report.txt", turn.Artifacts[0].Path)
 	signed := caller.WithAutomationIdentity(ctx, string(rec.ID), "", rec.CreatedAt.UTC().Format(time.RFC3339Nano), string(run.ID))
 	_, err = svc.Get(signed, "other")
 	require.ErrorContains(t, err, "outside the scheduled session")
