@@ -181,9 +181,11 @@ WHERE NOT stop_requested AND NOT standalone AND worktree_project_id='' AND statu
 
 -- name: ReleaseAutomationRun :execrows
 UPDATE automation_runs
-SET status = 'pending', claimed_at = NULL, lease_expires_at = NULL,
+SET status = 'pending', held = held OR hold_on_release, hold_on_release = FALSE,
+    claimed_at = NULL, lease_expires_at = NULL,
     error_message = ?, updated_at = ?
-WHERE id = ? AND NOT stop_requested AND status = 'spawning' AND NOT standalone AND worktree_project_id='';
+WHERE automation_runs.id = ? AND NOT stop_requested AND status = 'spawning' AND NOT standalone AND worktree_project_id=''
+  AND NOT EXISTS (SELECT 1 FROM sessions WHERE automation_run_id=automation_runs.id);
 
 -- name: GetAutomationReceipt :one
 SELECT * FROM automation_requests WHERE request_id=?;
@@ -219,7 +221,8 @@ WHERE automation_runs.id=sqlc.arg(id) AND (standalone OR worktree_project_id<>''
           (SELECT 1 FROM sessions s WHERE s.automation_run_id=automation_runs.id)));
 
 -- name: RecoverInvocationClaim :execrows
-UPDATE automation_runs SET status='pending', claimed_at=NULL, lease_expires_at=NULL, updated_at=?
+UPDATE automation_runs SET status='pending', held=held OR hold_on_release, hold_on_release=FALSE,
+    claimed_at=NULL, lease_expires_at=NULL, updated_at=?
 WHERE automation_runs.id=? AND (standalone OR worktree_project_id<>'') AND status='spawning' AND NOT stop_requested AND attempt_count=?
   AND session_id IS NULL AND turn_result='' AND repository_pins='' AND NOT EXISTS
   (SELECT 1 FROM sessions WHERE automation_run_id=automation_runs.id);
@@ -255,7 +258,7 @@ ON CONFLICT(retry_of) DO NOTHING
 RETURNING *;
 
 -- name: ReleaseHeldAutomation :one
-UPDATE automation_runs SET held=FALSE, released_from=COALESCE(released_from,revision), revision=sqlc.arg(current_revision),
+UPDATE automation_runs SET held=FALSE, hold_on_release=FALSE, released_from=COALESCE(released_from,revision), revision=sqlc.arg(current_revision),
     retry_context=sqlc.arg(retry_context),
     stage='released', updated_at=sqlc.arg(updated_at)
 WHERE id=sqlc.arg(id) AND held AND status='pending'

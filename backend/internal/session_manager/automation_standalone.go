@@ -56,6 +56,23 @@ func (m *Manager) spawnInvocation(ctx context.Context, cfg ports.SpawnConfig, dr
 			finish()
 		}
 	}()
+	// Stop can terminate the committed seed and reclaim its workspace before
+	// launch registration. Re-read both sides of the reservation now that a
+	// concurrent stop must drain us before it can finish cleanup.
+	rec, err = m.getRecord(turnCtx, rec.ID)
+	if err != nil {
+		return empty, 0, 0, err
+	}
+	run, found, err := store.GetAutomationRun(turnCtx, *cfg.AutomationRunID)
+	if err != nil {
+		return empty, 0, 0, err
+	}
+	if !found || run.StopRequested || run.Status != domain.AutomationRunSpawning || run.TurnResult != "" ||
+		rec.IsTerminated || !rec.AutomationWorker || rec.ProvisionState != domain.SessionProvisionProvisioning ||
+		rec.AutomationRunID == nil || *rec.AutomationRunID != run.ID || rec.ProjectID != run.WorktreeProjectID ||
+		run.SessionID != nil && *run.SessionID != rec.ID {
+		return empty, 0, 0, domain.ErrSessionChanged
+	}
 	var path string
 	if cfg.AutomationWorktree {
 		path, err = m.provisionAutomationWorktree(turnCtx, rec, &cfg)

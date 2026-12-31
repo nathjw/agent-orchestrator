@@ -335,3 +335,50 @@ func TestWorktreeAutomationReleaseRetry(t *testing.T) {
 	require.Equal(t, domain.AutomationRunCompleted, after.Run.Status)
 	require.Equal(t, detail.Run.Repositories, after.Run.Repositories)
 }
+
+func TestWorktreeAutomationStopBeforeLaunchRegistration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	base := filepath.Join(root, "automation-worktrees")
+	require.NoError(t, os.Mkdir(base, 0700))
+	human := filepath.Join(t.TempDir(), "human")
+	worktreeRemote(t, human)
+	st := &workerStore{Store: sqlitetest.MustOpen(t)}
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: human, RegisteredAt: time.Now()}))
+	var calls atomic.Int32
+	driver := isolatedDriver{generate: func(context.Context, ports.ChatStartConfig, string) (string, error) {
+		calls.Add(1)
+		return "unexpected", nil
+	}}
+	runtime := chat.New(chat.Options{Drivers: workerRegistry{driver: driver}, Sessions: st.Store})
+	mgr := sessionmanager.New(sessionmanager.Deps{DataDir: root, Store: st, Chat: chatLauncher{svc: runtime}})
+	svc := automation.New(automation.Deps{Store: st.Store, Spawner: session.New(mgr, st.Store), Profiles: standaloneProfiles})
+	input := standaloneInput()
+	input.ProjectID, input.Target = "p", domain.AutomationWorktree
+	a, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	var stopped bool
+	// Block the return from the committed reservation until Stop has
+	// confirmed termination and reclaimed the still-absent directory.
+	st.afterInsert = func(id domain.SessionID) {
+		require.False(t, mgr.LaunchInFlight(id))
+		rec, found, err := st.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.True(t, found)
+		stop, err := svc.Control(ctx, "stop", domain.AutomationControl{Action: domain.AutomationStop, AutomationID: a.ID, ExpectedRevision: a.Revision, RunID: *rec.AutomationRunID, ExpectedAttempt: new(int64(1))})
+		require.NoError(t, err)
+		require.Equal(t, domain.AutomationRunCancelled, stop.Run.Status)
+		facts, found, err := st.GetSessionCleanupFacts(ctx, id)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, domain.DispositionRemoved, facts.WorkspaceDisposition)
+		stopped = true
+	}
+	require.Error(t, svc.Tick(ctx, a.NextRunAt))
+	require.True(t, stopped)
+	require.Zero(t, calls.Load())
+	entries, err := os.ReadDir(base)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}

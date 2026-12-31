@@ -317,3 +317,67 @@ func TestAutomationStopAfterOwnerDeletion(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, queued, next.ID)
 }
+
+func TestAutomationArchiveHoldsRolledBackReservation(t *testing.T) {
+	for _, scenario := range []string{"transient failure", "expired lease after restore"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, now := t.Context(), time.Now().UTC()
+			svc, st, _ := revisionFixture(t, &now)
+			input := intentInput()
+			input.Kind = domain.KindOrchestrator
+			a, err := svc.Create(ctx, input)
+			require.NoError(t, err)
+			manual, err := svc.Control(ctx, "manual", domain.AutomationControl{Action: domain.AutomationRunNow, AutomationID: a.ID, ExpectedRevision: a.Revision})
+			require.NoError(t, err)
+			claim, ok, err := st.ClaimNextAutomationRun(ctx, now, now.Add(spawnLease))
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, manual.Run.ID, claim.ID)
+			seed, fresh, err := st.CreateAutomationSession(ctx, domain.SessionRecord{
+				ProjectID: a.ProjectID, Kind: a.Kind, Mode: domain.SessionModeTUI, Harness: domain.HarnessCodex, AutomationRunID: &claim.ID,
+				CreatedAt: now, UpdatedAt: now,
+			})
+			require.NoError(t, err)
+			require.True(t, fresh)
+			archived, err := svc.Control(ctx, "archive", domain.AutomationControl{Action: domain.AutomationArchive, AutomationID: a.ID, ExpectedRevision: a.Revision})
+			require.NoError(t, err)
+			applied, err := st.ReleaseAutomationRun(ctx, claim.ID, "still reserved", now)
+			require.NoError(t, err)
+			require.False(t, applied)
+			deleted, err := st.DeleteSession(ctx, seed.ID)
+			require.NoError(t, err)
+			require.True(t, deleted)
+			if scenario == "transient failure" {
+				applied, err := st.ReleaseAutomationRun(ctx, claim.ID, "workspace unavailable", now)
+				require.NoError(t, err)
+				require.True(t, applied)
+			}
+			restored, err := svc.Control(ctx, "restore", domain.AutomationControl{Action: domain.AutomationRestore, AutomationID: a.ID, ExpectedRevision: archived.Automation.Revision})
+			require.NoError(t, err)
+			require.False(t, restored.Automation.Enabled)
+			now = now.Add(spawnLease)
+			restarted := New(Deps{Store: st, Clock: func() time.Time { return now }})
+			require.NoError(t, restarted.Reconcile(ctx))
+			_, ok, err = st.ClaimNextAutomationRun(ctx, now, now.Add(spawnLease))
+			require.NoError(t, err)
+			require.False(t, ok, "restoring a definition must not reauthorize an old request")
+			held, _, err := st.GetAutomationRun(ctx, claim.ID)
+			require.NoError(t, err)
+			require.True(t, held.Held)
+			require.Equal(t, domain.AutomationRunPending, held.Status)
+			_, err = restarted.Control(ctx, "release", selectedControl(*restored.Automation, held, domain.AutomationRelease))
+			require.NoError(t, err)
+			next, ok, err := st.ClaimNextAutomationRun(ctx, now, now.Add(spawnLease))
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, claim.ID, next.ID)
+			require.Equal(t, restored.Automation.Revision, *next.Revision)
+			applied, err = st.ReleaseAutomationRun(ctx, next.ID, "temporary failure", now)
+			require.NoError(t, err)
+			require.True(t, applied)
+			requeued, _, err := st.GetAutomationRun(ctx, next.ID)
+			require.NoError(t, err)
+			require.False(t, requeued.Held, "explicit release consumes the archive hold")
+		})
+	}
+}

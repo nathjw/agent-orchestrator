@@ -183,6 +183,7 @@ type AutomationRun struct {
 	RetryContext      string
 	ReleasedFrom      sql.NullInt64
 	StopRequested     bool
+	HoldOnRelease     bool
 }
 
 type AutomationVersion struct {
