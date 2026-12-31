@@ -200,6 +200,17 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	design.Ref = "team.design-first@2"
 	design.Source = caller.Canonical()
 	publish(design)
+	mobile := httptest.NewRecorder()
+	router.ServeHTTP(mobile, httptest.NewRequest("GET", "/projects/demo/workflows?launchOnly=true", nil))
+	var choices controllers.WorkflowCatalogue
+	require.NoError(t, json.Unmarshal(mobile.Body.Bytes(), &choices))
+	panels := map[string]bool{}
+	for _, entry := range choices.Definitions {
+		panels[entry.Ref] = entry.ReviewPanel
+	}
+	require.True(t, panels[design.Ref])
+	require.False(t, panels[domain.ImplementationWorkflow])
+	require.False(t, panels["team.design-first@1"])
 	selection := flow.Selection{Ref: design.Ref, Harness: "codex", Queued: true, Merge: true}
 	if _, err = db.ResolveWorkflow(ctx, "demo", selection); err == nil {
 		t.Fatal("unconfigured profile accepted")
@@ -268,13 +279,27 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	}
 	db.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) { calls++; return account, nil })
 	for _, queued := range []bool{false, true} {
-		selection.Queued = queued
+		launch := selection
+		launch.Queued = queued
+		if !queued {
+			review := *selection.Review
+			review.Launch = &flow.LaunchCheck{Task: domain.TaskImplementation, Merge: launch.Merge, PromptProvided: true}
+			preview, err := db.EditWorkflowFor(ctx, "demo", "preview", "", design, &review)
+			require.NoError(t, err)
+			require.Empty(t, preview.Issues)
+			require.NotEmpty(t, preview.ReaderKey)
+			require.NotNil(t, preview.Panel)
+			require.True(t, preview.Panel.Matches)
+			require.NotEmpty(t, preview.Panel.Key)
+			launch.ReviewedAutomation = true
+			launch.ReaderKey, launch.PanelKey, launch.Publisher = preview.ReaderKey, preview.Panel.Key, preview.WorkflowPublisher
+		}
 		account.ID = 2
-		if _, err = db.ResolveWorkflow(ctx, "demo", selection); !errors.Is(err, domain.ErrPublisherChanged) {
+		if _, err = db.ResolveWorkflow(ctx, "demo", launch); !errors.Is(err, domain.ErrPublisherChanged) {
 			t.Fatal("accepted changed account", err)
 		}
 		account.ID = 1
-		selected, err := db.ResolveWorkflow(ctx, "demo", selection)
+		selected, err := db.ResolveWorkflow(ctx, "demo", launch)
 		if err != nil {
 			t.Fatal(err)
 		}

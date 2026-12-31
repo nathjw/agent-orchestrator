@@ -69,6 +69,11 @@ func TestReviewedAutomationBeforeDispatch(t *testing.T) {
 	require.Error(t, spawn())
 	require.Equal(t, "claude-code", readiness.agentID)
 	require.Zero(t, cmd.spawnCalls)
+	cfg.TaskReviewers = []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}
+	require.Error(t, spawn())
+	require.Equal(t, "codex", readiness.agentID)
+	require.Zero(t, cmd.spawnCalls)
+	cfg.TaskReviewers = nil
 	cfg.WorkflowPanelKey = "panel"
 	require.Error(t, spawn())
 	cfg.WorkflowPublisher = &domain.WorkflowPublisher{ID: 1, Login: "operator"}
@@ -88,5 +93,5 @@ func TestReviewedAutomationBeforeDispatch(t *testing.T) {
 	require.NoError(t, spawn())
 	require.False(t, *cmd.spawnedCfg.AutoReviewOverride)
 	require.Equal(t, 2, cmd.spawnCalls)
-	require.Equal(t, 1, readiness.calls)
+	require.Equal(t, 2, readiness.calls)
 }

@@ -161,6 +161,28 @@ class OperationTest {
         }
     }
 
+    @Test fun reviewerSettingsPreserveIdentityAndRequireAnEnabledPrimary() {
+        val session = """{"sessionId":"lead"}"""
+        val primary = """{"id":"primary","harness":"codex","disabled":false,"agentConfig":{"model":"atlas","effort":"high","useMemories":true}}"""
+        val second = """{"id":"additional-1","harness":"codex","disabled":true,"agentConfig":{"permissions":"auto"}}"""
+        val save = """{"sessionId":"lead","reviewers":[$primary,$second]}"""
+        val get = operation("getTaskReviewerSettings", session)
+        assertNull(get.post)
+        assertEquals("/api/v1/sessions/lead/reviews/settings", get.url.encodedPath)
+        val put = operation("setTaskReviewerSettings", save)
+        assertTrue(put.put)
+        assertEquals(get.url, put.url)
+        assertEquals("""{"reviewers":[$primary,$second]}""", put.post)
+        assertThrows(Exception::class.java) { operation("getTaskReviewerSettings", save) }
+        for (bad in listOf(session, save.replace("lead", "../other"), save.replace("false", "true"),
+            save.replace("additional-1", "primary"), save.replace("additional-1", ""),
+            save.replace("disabled", "remove"), save.replace("auto", "unknown"), save.replace("codex", ""),
+            save.replace("useMemories", "account"), save.replace("[$primary,$second]", "[]"),
+            save.replace(second, (1..9).joinToString(",") { second.replace("additional-1", "extra-$it") }))) {
+            assertThrows(Exception::class.java) { operation("setTaskReviewerSettings", bad) }
+        }
+    }
+
     @Test fun taskSettingsOnlyAllowExplicitPolicyChanges() {
         val session = """{"sessionId":"child"}"""
         val review = """{"sessionId":"child","enabled":false}"""
@@ -622,6 +644,21 @@ class OperationTest {
             assertFalse("review" in sent)
         }
         val off = """{"autoReview":false,"autoMerge":false}"""
+        val reviewer = """{"harness":"codex","agentConfig":{"model":"atlas","effort":"high","permissions":"default"}}"""
+        val roster = """{"autoReview":true,"autoMerge":false,"reviewers":[$reviewer,{"harness":"claude-code"}]}"""
+        val post = json.fromJson(operation("previewWorkflow", preview.replace("POLICY", roster)).post!!) as Map<*, *>
+        val sink = Buffer()
+        operation("spawnSession", request(roster)).upload!!.writeTo(sink)
+        val sent = json.fromJson(sink.readUtf8()) as Map<*, *>
+        assertEquals((json.fromJson(roster) as Map<*, *>)["reviewers"], sent["reviewers"])
+        assertEquals(sent["reviewers"], (post["review"] as Map<*, *>)["reviewers"])
+        assertEquals(false, (post["launch"] as Map<*, *>)["queued"])
+        for (bad in listOf(roster.replace("model", "token"), roster.replace("codex", ""),
+            roster.replace("agentConfig", "disabled"), roster.replace("default", "unsupported"),
+            roster.replace(reviewer, List(9) { reviewer }.joinToString(",")))) {
+            assertThrows(Exception::class.java) { operation("previewWorkflow", preview.replace("POLICY", bad)) }
+            assertThrows(Exception::class.java) { operation("spawnSession", request(bad)) }
+        }
         val direct = preview.replace("POLICY", off)
         for (bad in listOf("null", "1", "[]", """"false"""")) {
             for (field in listOf("autoReview", "autoMerge")) {

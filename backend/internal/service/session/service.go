@@ -503,7 +503,11 @@ func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, pr
 		automatic = reviewedAutomation && *cfg.AutoReviewOverride
 	}
 	if reviewedAutomation && automatic && cfg.WorkflowPanelKey == "" {
-		if err := s.checkLaunchReviewers(ctx, checkedDefaults.Reviewers); err != nil {
+		reviewers := checkedDefaults.Reviewers
+		if cfg.TaskReviewers != nil {
+			reviewers = cfg.TaskReviewers
+		}
+		if err := s.checkLaunchReviewers(ctx, reviewers); err != nil {
 			return domain.SessionRecord{}, 0, 0, err
 		}
 	}
@@ -1350,6 +1354,9 @@ func (s *Service) SetReviewerHarness(ctx context.Context, id domain.SessionID, h
 		return domain.Session{}, apierr.Invalid("INVALID_REVIEWER_CONFIG", "Invalid reviewer config", map[string]any{"detail": err.Error()})
 	}
 	updated, err := s.store.SetSessionReviewerConfig(ctx, id, harness, config, time.Now().UTC())
+	if errors.Is(err, domain.ErrWorkflowReviewRunning) {
+		return domain.Session{}, apierr.Conflict("REVIEW_ALREADY_RUNNING", err.Error(), nil)
+	}
 	if err != nil {
 		return domain.Session{}, fmt.Errorf("set reviewer config %s: %w", id, err)
 	}

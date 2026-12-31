@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
@@ -12,6 +13,17 @@ import (
 // migration 0013). It lets the review engine fall back to the recorded run
 // instead of surfacing a raw storage error after a reviewer may have launched.
 var ErrDuplicateReviewRun = errors.New("domain: review run already exists for session and target sha")
+
+// ErrWorkflowReviewRunning prevents changes to the roster reserved by a workflow pass.
+var ErrWorkflowReviewRunning = errors.New("A workflow review is running. Wait for it to finish before changing reviewers.")
+
+const WorkflowReviewPrefix = "workflow-"
+
+// ReservesReviewerSettings distinguishes a workflow's frozen batch from a
+// native review, where edits can take effect on the next attempt.
+func (r ReviewRun) ReservesReviewerSettings() bool {
+	return r.ParentRunID == "" && r.Status == ReviewRunRunning && strings.HasPrefix(r.ID, WorkflowReviewPrefix)
+}
 
 // Review is the per-worker, per-reviewer-harness code-review record. A repeat
 // trigger for the same harness reuses this row; the per-pass facts live on

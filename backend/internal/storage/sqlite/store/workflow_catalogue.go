@@ -187,6 +187,9 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 					return nil
 				}
 				roster, source := panelRoster(project.Config, review)
+				if launch != nil && !launch.Queued && review.Reviewers != nil {
+					source = "Task reviewers"
+				}
 				current = roster
 				setup = s.comparePanel(ctx, id, p, roster, source, agents)
 				if e = s.panelRepository(ctx, id, project); e != nil {
@@ -247,12 +250,12 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 					v.Bindings = append(v.Bindings, agent.Role+" · Shares the task worktree · "+cfg.AccountID)
 				}
 				if launch != nil && len(agents) == len(v.Readers) {
-					v.ReaderKey = readerKey(id, d.Ref, agents)
+					v.ReaderKey = readerKey(id, d.Ref, agents, launch.Queued, review)
 				}
 				if setup != nil && setup.Active {
 					if setup.Blocker == "" && len(agents) == len(v.Readers) {
-						// A queue save submits the filled fields. A direct launch
-						// derives the proposal again from the inherited selection.
+						// An explicit roster must match the filled fields. An
+						// inherited launch derives the proposal again on the host.
 						if review.Reviewers != nil {
 							current = setup.Reviewers
 						}
@@ -477,9 +480,13 @@ type workflowSelectionError struct{ error }
 
 func (e workflowSelectionError) Unwrap() error { return e.error }
 
-// Bind the exact settings that WithAgents will persist. Unlike a panel key
-// this also covers Planning workflows and manual review.
-func readerKey(id domain.ProjectID, ref string, agents map[string]flow.TaskAgentSettings) string {
+// Bind explicit direct reviewers even with native or manual review. Hosts
+// that ignore the new spawn field cannot accept this preview's key. Leave
+// inherited launches and work item previews byte-compatible.
+func readerKey(id domain.ProjectID, ref string, agents map[string]flow.TaskAgentSettings, queued bool, review *flow.ReviewerSelection) string {
+	if !queued && review != nil && review.Reviewers != nil {
+		return flow.Identity("task-reviewers-v1", id, ref, agents, review.Reviewers)
+	}
 	return flow.Identity(id, ref, agents)
 }
 
@@ -522,6 +529,16 @@ func (s *Store) resolveWorkflow(ctx context.Context, id domain.ProjectID, select
 	}
 	agents := map[string]flow.TaskAgentSettings{}
 	var chosen *domain.TaskReviewerSettings
+	// A proposal derived below must not replace the reviewed input when
+	// checking the reader key.
+	requested := selection.Review
+	explicit := !selection.Queued && requested != nil && requested.Reviewers != nil
+	if explicit {
+		if !selection.ReviewedAutomation || len(requested.Reviewers) == 0 || requested.Override != nil {
+			return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPanelChanged}
+		}
+		chosen = &domain.TaskReviewerSettings{Reviewers: panelMembers(requested.Reviewers)}
+	}
 	var before, after []domain.ReviewerConfig
 	if selection.PanelKey != "" {
 		if !panel || !automatic || selection.Fork || selection.Task.WithDefault() != domain.TaskImplementation || selection.Review.Override != nil {
@@ -531,13 +548,13 @@ func (s *Store) resolveWorkflow(ctx context.Context, id domain.ProjectID, select
 		if e != nil {
 			return domain.WorkflowLaunch{}, e
 		}
-		if !ok || !selection.Queued && (selection.Review.Reviewers != nil || !project.Config.AutoReview && !selection.ReviewedAutomation) {
+		if !ok || !selection.Queued && !project.Config.AutoReview && !selection.ReviewedAutomation {
 			return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPanelChanged}
 		}
 		var source string
 		before, source = panelRoster(project.Config, selection.Review)
 		proposal := s.comparePanel(ctx, id, plan, before, source, agents)
-		if proposal.Blocker != "" || len(agents) != len(plan.PanelRoles()) || selection.Queued && !proposal.Matches {
+		if proposal.Blocker != "" || len(agents) != len(plan.PanelRoles()) || (selection.Queued || explicit) && !proposal.Matches {
 			return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPanelChanged}
 		}
 		after = proposal.Reviewers
@@ -564,7 +581,10 @@ func (s *Store) resolveWorkflow(ctx context.Context, id domain.ProjectID, select
 		}
 		agents[reader.Key()] = cfg
 	}
-	if selection.ReaderKey != "" && selection.ReaderKey != readerKey(id, selection.Ref, agents) {
+	if selection.ReaderKey != "" && selection.ReaderKey != readerKey(id, selection.Ref, agents, selection.Queued, requested) {
+		if selection.PanelKey != "" && explicit {
+			return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPanelChanged}
+		}
 		return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrTaskChanged}
 	}
 	if selection.PanelKey != "" && selection.PanelKey != plan.PanelKey(id, selection.Harness, before, after, agents) {
@@ -587,7 +607,10 @@ func (s *Store) resolveWorkflow(ctx context.Context, id domain.ProjectID, select
 	if err != nil {
 		return domain.WorkflowLaunch{}, err
 	}
-	return domain.WorkflowLaunch{Reviewers: chosen, Snapshot: bound.Digest(), Graph: bound.Snapshot(), Publisher: publisher, ManualPanelFork: manualFork}, nil
+	return domain.WorkflowLaunch{
+		Reviewers: chosen, NativeReviewers: explicit && !(panel && automatic),
+		Snapshot: bound.Digest(), Graph: bound.Snapshot(), Publisher: publisher, ManualPanelFork: manualFork,
+	}, nil
 }
 
 func (s *Store) panelAutomatic(ctx context.Context, id domain.ProjectID, review *flow.ReviewerSelection) (bool, error) {

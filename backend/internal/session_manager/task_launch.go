@@ -29,6 +29,9 @@ func (d TaskLaunchDefaults) AutomationKey(review *bool, merge bool) string {
 // and reports whether the operator reviewed a specific policy.
 // A bare defaults key is valid only for clients inheriting project review.
 func CheckLaunchDefaults(project domain.ProjectRecord, cfg ports.SpawnConfig) (TaskLaunchDefaults, bool, error) {
+	if cfg.TaskReviewers != nil && (!cfg.PairedTaskLaunch || cfg.ExpectedLaunchKey == "" || cfg.WorkflowReaderKey == "" || cfg.ReviewerOverride != nil) {
+		return TaskLaunchDefaults{}, false, domain.ErrTaskChanged
+	}
 	if cfg.ExpectedLaunchKey == "" {
 		return TaskLaunchDefaults{}, false, nil
 	}
@@ -36,7 +39,7 @@ func CheckLaunchDefaults(project domain.ProjectRecord, cfg ports.SpawnConfig) (T
 		return TaskLaunchDefaults{}, false, domain.ErrTaskChanged
 	}
 	defaults := LaunchDefaults(project, cfg.Harness)
-	if cfg.AutoReviewOverride == nil && cfg.ExpectedLaunchKey == defaults.Key {
+	if cfg.AutoReviewOverride == nil && cfg.TaskReviewers == nil && cfg.ExpectedLaunchKey == defaults.Key {
 		return defaults, false, nil
 	}
 	if !cfg.PairedTaskLaunch || cfg.ExpectedLaunchKey != defaults.AutomationKey(cfg.AutoReviewOverride, cfg.AutoMergeEnabled) {

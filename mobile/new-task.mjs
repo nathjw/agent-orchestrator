@@ -16,6 +16,7 @@ export function launchHost() {
 	}));
 	// The workday fixture pins this panel to the revision from the Go inspection.
 	const design = workflows.find(w => w.ref === "field.design@2");
+	design.reviewPanel = true;
 	workflows.push({ ...workflows[1], ref: "lab.research-brief@3", family: { name: "Research brief" },
 		requirements: { question: { type: "Text", nonBlank: true }, documents: { type: "Artifact[]", minItems: 2 } } });
 	workflows.push({ taskType: "implementation", ref: "ao.implementation@1", published: true, revision: 1,
@@ -26,7 +27,7 @@ export function launchHost() {
 	const automation = [undefined, false, true].flatMap((autoReview, i) => [false, true].map(autoMerge => ({
 		autoReview, autoMerge, key: String(2 + i * 2 + Number(autoMerge)).repeat(64),
 	})));
-	window.launchLab = { autoReview: true, automation, workflows, design, reviewers, login: "field-review", worker: "codex",
+	window.launchLab = { autoReview: true, automation, workflows, design, reviewers, agents, login: "field-review", worker: "codex",
 		memories: { status: "available", source: "host", key: "c".repeat(64) }, writes: [], checks: [], fail: "" };
 	window.launchReply = (op, args, tasks, reply) => {
 		const lab = window.launchLab;
@@ -35,7 +36,8 @@ export function launchHost() {
 		if (op === "getTaskTypes") return finish({ types: ["planning", "implementation", "pr_review"].map(type => ({ type })) });
 		if (op === "getAgentReadiness" || op === "ensureAgentReadiness") return finish({ agents });
 		if (op === "getStandaloneLaunch") return finish({ worker: args.worker, chatHarnesses: ["codex"], memories: lab.memories });
-		if (op === "getTaskLaunch") return finish({ automation: lab.automation, chatHarnesses: agents.map(a => a.id), outputs: ["plan", "artifact"],
+		if (op === "getTaskLaunch") return finish({ automation: lab.automation, chatHarnesses: agents.map(a => a.id),
+			reviewerHarnesses: agents.map(a => a.id), outputs: ["plan", "artifact"],
 			defaults: { worker: args.worker || lab.worker, defaultWorker: lab.worker, projectId: args.projectId, key: lab.worker.repeat(8),
 				memories: (args.worker || lab.worker) === "claude-code" ? { status: "unsupported" } : lab.memories,
 				config: { permissions: lab.permissions ?? "auto", model: lab.alias }, reviewers, autoReview: lab.autoReview } });
@@ -54,7 +56,8 @@ export function launchHost() {
 			const active = args.direct?.autoReview ?? args.queue?.autoReview ?? lab.autoReview;
 			const definition = workflows.find(w => w.ref === args.workflowRef);
 			return finish({ definition, actions: lab.workflowActions, readerKey: lab.readerKey ?? "b".repeat(64), digest: definition.ref, readers: [{ role: "Reader", harness: "codex", model: "Atlas" }],
-				maxTurns: 4, ...(definition === design && { panel: { active, matches: true, key: lab.panelKey ?? "panel", reviewers },
+				maxTurns: 4, ...(definition === design && { panel: { active, matches: true, key: lab.panelKey ?? "panel",
+					reviewers: args.queue?.reviewers ?? args.direct?.reviewers ?? reviewers },
 					workflowPublisher: active ? { id: 14, login: lab.login } : undefined, humanSteps: ["approve-design"] }) });
 		}
 		if (op === "getTaskAutoMerge" && sessionStorage.created && args.sessionId === tasks[0].id) {
@@ -445,11 +448,17 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await brief.fill("Design and implement a crossing alert.");
 	await settings.tap();
 	await button(/^Review Auto Review/).tap();
+	await page.getByText(/project worker permissions/).waitFor();
+	await button(/^Primary reviewer/).tap();
+	assert.equal(await page.getByRole("switch", { name: "Use memories" }).count(), 0);
+	assert.equal(await button(/^Approval policy · Primary reviewer/).count(), 0);
+	await capture("task-workflow-reviewers");
 	await page.getByRole("switch", { name: "Auto Merge PRs" }).tap();
 	await back();
 	await tapDuringRefresh(page, submit, ["getTaskLaunch"]);
 	const consent = page.getByRole("checkbox");
 	await consent.waitFor();
+	await page.getByText(/project worker permissions/).waitFor();
 	assert.ok(await start.isDisabled());
 	await consent.check();
 	await page.evaluate(() => window.launchLab.reviewers.reverse());
@@ -731,6 +740,13 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 			} else await toggle.tap();
 			if (m) await page.getByRole("switch", { name: "Auto Merge PRs" }).tap();
 			await both(r, m);
+			if (r && m) {
+				await sheet.getByRole("button", { name: /^Primary reviewer/ }).tap();
+				const model = sheet.getByLabel("Primary reviewer model", { exact: true });
+				await model.selectOption("stream");
+				await sheet.getByLabel("Primary reviewer effort", { exact: true }).selectOption("medium");
+				await captureBoth("reviewers", model);
+			}
 		}
 		if (!r && m) await captureBoth("review", review);
 		await back();
@@ -801,7 +817,11 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 		assert.equal(sent.body.autoMerge, m);
 		assert.equal(choice.autoReview, r);
 		assert.equal(choice.autoMerge, m);
-		assert.deepEqual(preview.direct, { autoReview: r, autoMerge: m });
+		const reviewers = r && m ? [
+			{ harness: "codex", agentConfig: { model: "stream", effort: "medium" } }, { harness: "claude-code", agentConfig: {} },
+		] : undefined;
+		assert.deepEqual(sent.body.reviewers, reviewers);
+		assert.deepEqual(preview.direct, { autoReview: r, autoMerge: m, ...(reviewers && { reviewers }) });
 		assert.ok(!("queue" in preview));
 		if (!r && m) assert.deepEqual(sent.ids, ["one", "two"]);
 		await button("More").tap();

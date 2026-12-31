@@ -2957,10 +2957,10 @@ func reviewOperations() []operation {
 		},
 		{
 			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/reviews/settings", id: "setTaskReviewerSettings", tag: "reviews",
-			summary:    "Save or append task reviewers for future reviews; preserve existing identities and skip optional waiting members",
+			summary:    "Save task reviewers, preserving pinned workflow roles and active reservations. Optional native reviewers can be skipped.",
 			pathParams: []any{controllers.SessionIDParam{}},
 			reqBody:    controllers.SetTaskReviewerSettingsRequest{},
-			resps:      []respUnit{{http.StatusOK, controllers.TaskReviewerSettingsResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusUnprocessableEntity, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+			resps:      []respUnit{{http.StatusOK, domain.TaskReviewerSettings{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusUnprocessableEntity, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/reviews/switch", id: "switchReviewSession", tag: "reviews",
@@ -2970,6 +2970,7 @@ func reviewOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListReviewsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusUnprocessableEntity, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
@@ -3225,7 +3226,7 @@ func sessionOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions", id: "spawnSession", tag: "sessions",
-			summary: "Spawn a session with optional memories (task agents default on when configured)",
+			summary: "Spawn a session with optional task reviewers and memories (task agent memories default on when configured)",
 			reqBody: controllers.SpawnSessionRequest{},
 			resps: []respUnit{
 				{http.StatusCreated, controllers.SpawnSessionResponse{}},
@@ -3800,6 +3801,7 @@ func sessionOperations() []operation {
 				{http.StatusOK, controllers.SessionResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusUnprocessableEntity, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},

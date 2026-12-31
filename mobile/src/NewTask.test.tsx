@@ -28,6 +28,7 @@ function fixture(initial?: string) {
 	const session = { id: "lab-9", projectId: "lab", kind: "worker", mode: "chat", prs: [], createdAt: "1", updatedAt: "2" };
 	const catalog = { agentId: agent.id, customModelEntry: "none", models: [{ id: "survey", label: "Survey", efforts: ["low"] }] };
 	const state = { modes: ["default", "auto", "accept-edits", "bypass-permissions"], modeStatus: 200,
+		reviewerHarnesses: undefined as string[] | undefined,
 		automation: undefined as typeof policies | undefined, merge: false, eligibility: { implementationReview: true, autoMerge: true },
 		capabilities: { launchInputs: true, launchChecks: true }, agent, defaults, panel, catalog, session, noReceipt: false, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false, timeout: false,
 		hold: "", release: undefined as (() => void) | undefined,
@@ -48,10 +49,10 @@ function fixture(initial?: string) {
 		};
 		if (op === "listProjects") return reply({ projects: [{ id: "lab", folderMissing: state.missing }] });
 		if (op === "getTaskLaunch") return state.legacy ? reply({}, 501) :
-			reply({ defaults, automation: state.automation, chatHarnesses: ["codex"], outputs: ["plan", "exploration"] });
+			reply({ defaults, automation: state.automation, chatHarnesses: ["codex"], reviewerHarnesses: state.reviewerHarnesses, outputs: ["plan", "exploration"] });
 		if (op === "getTaskTypes") return reply({ types: [{ type: "implementation", eligibility: state.eligibility }, { type: "planning" }, { type: "pr_review" }] });
 		if (op === "getWorkflowCatalogue") return reply({ ...state.capabilities, definitions: [
-			{ ...definition, ref:"ao.implementation@1" }, ...state.retired ? [] : [definition], { ...definition, ref: "lab.design@3" },
+			{ ...definition, ref:"ao.implementation@1" }, ...state.retired ? [] : [{ ...definition, reviewPanel: true }], { ...definition, ref: "lab.design@3" },
 			{ ...definition, published: false }, { ...definition, taskType: undefined }, { ...definition, family: { archived: true } },
 		], examples: [definition], templates: [definition] });
 		if (op === "getAgentReadiness" || op === "ensureAgentReadiness") return reply({ agents: [agent, { ...agent, id: "claude-code" }] });
@@ -377,20 +378,32 @@ it("requires a new receipt after dispatching a retry with the same launch ID", a
 	expect(writes()).toHaveLength(2);
 });
 
-it("keeps a newer brief through a late receipt without another start", async () => {
+it.each([false, true])("keeps a newer brief through a late receipt and clears only used reviewer grants (edited %s)", async edited => {
 	const { view, state, writes, replace, client } = fixture();
 	state.incompatible = true;
 	state.automation = policies;
+	state.reviewerHarnesses = ["codex"];
 	state.hold = "getTaskReceipt";
 	render(view);
 	await automationSettings();
 	fireEvent.click(mergeSwitch());
+	fireEvent.click(sheet().getByRole("button", { name: /^Primary reviewer/ }));
+	fireEvent.click(sheet().getByRole("button", { name: /^Approval policy · Primary reviewer/ }));
+	fireEvent.click(await screen.findByRole("radio", { name: /^Bypass permissions/ }));
 	fireEvent.click(button("Close Settings"));
 	await prepare();
 	fireEvent.click(button("Start task"));
 	await waitFor(() => expect(state.release).toBeDefined());
 	fireEvent.change(brief(), { target: { value: "My next task" } });
 	expect(button("Review retry").disabled).toBe(true);
+	if (edited) {
+		fireEvent.click(taskSettings());
+		fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+		fireEvent.click(sheet().getByRole("button", { name: /^Primary reviewer/ }));
+		fireEvent.click(sheet().getByRole("button", { name: /^Approval policy · Primary reviewer/ }));
+		fireEvent.click(await screen.findByRole("radio", { name: /^Auto/ }));
+		fireEvent.click(button("Close Settings"));
+	}
 	act(() => {
 		client.invalidate({ projectId: "lab", sessionId: "other", type: "session_updated", seq: "1" });
 		state.release!();
@@ -399,9 +412,12 @@ it("keeps a newer brief through a late receipt without another start", async () 
 	expect(brief().value).toBe("My next task");
 	expect(writes()).toHaveLength(1);
 	expect(writes()[0].args.body).toHaveProperty("autoMerge", true);
+	expect(writes()[0].args.body).toHaveProperty("reviewers.0.agentConfig.permissions", "bypass-permissions");
 	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 	expect(mergeSwitch()).toHaveAttribute("aria-checked", "false");
+	expect(sheet().getByRole("button", { name: /^Primary reviewer/ })).toHaveTextContent(edited ? "Auto" : "Read-only (default)");
+	expect(!!sheet().queryByRole("button", { name: "Use project reviewers" })).toBe(edited);
 });
 
 it("requires fresh publisher consent after losing write access", async () => {
@@ -931,6 +947,106 @@ async function automationSettings() {
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 }
 
+it("shows workflow panel access instead of native reviewer overrides during editing and confirmation", async () => {
+	const { view, state, writes } = fixture();
+	state.automation = policies;
+	state.reviewerHarnesses = ["codex"];
+	Object.assign(state.defaults, { memories: available });
+	Object.assign(state.defaults.config, { permissions: "bypass-permissions" });
+	Object.assign(state.defaults.reviewers[0], { agentConfig: { permissions: "default", useMemories: false } });
+	render(view);
+	fireEvent.change(brief(), { target: { value: "Compare routes" } });
+	await waitFor(() => expect(button("Review & start")).toBeEnabled());
+	fireEvent.click(taskSettings());
+	fireEvent.change(screen.getByLabelText("Workflow"), { target: { value: "lab.design@2" } });
+	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+	fireEvent.click(sheet().getByRole("button", { name: /^Primary reviewer/ }));
+	expect(sheet().queryByRole("button", { name: /^Approval policy · Primary reviewer/ })).toBeNull();
+	expect(sheet().queryByRole("switch", { name: "Use memories" })).toBeNull();
+	expect(sheet().getByText(/project worker permissions/i)).toHaveTextContent(/Bypass permissions.*configured memories/);
+	expect(sheet().getByLabelText("Primary reviewer model")).toBeEnabled();
+	fireEvent.click(reviewSwitch());
+	expect(sheet().getByRole("button", { name: /^Approval policy · Primary reviewer/ })).toBeVisible();
+	expect(sheet().getByRole("switch", { name: "Use memories" })).toBeVisible();
+	await sheet().findByRole("option", { name: "Survey" });
+	fireEvent.change(sheet().getByLabelText("Primary reviewer model"), { target: { value: "survey" } });
+	fireEvent.click(reviewSwitch());
+	fireEvent.click(button("Close Settings"));
+	fireEvent.click(button("Review & start"));
+	await screen.findByRole("checkbox");
+	const confirm = screen.getByRole("dialog", { name: "Start this task?" });
+	expect(confirm).toHaveTextContent(/project worker permissions.*Bypass permissions.*configured memories/i);
+	expect(confirm).not.toHaveTextContent("Read-only (default)");
+	fireEvent.click(screen.getByRole("checkbox"));
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(writes()).toHaveLength(1));
+	const reviewers = [{ harness: "codex", agentConfig: { model: "survey" } }];
+	expect(state.requests.find(r => r.op === "previewWorkflow")?.args.direct).toEqual({ autoReview: true, autoMerge: false, reviewers });
+	expect((writes()[0].args.body as { reviewers: unknown }).reviewers).toEqual(reviewers);
+});
+
+it.each([true, false])("previews and starts with task-specific reviewers when Auto Review is %s", async autoReview => {
+	const { view, state, writes, replace } = fixture();
+	state.automation = policies;
+	state.reviewerHarnesses = ["codex", "claude-code"];
+	Object.assign(state.defaults, { autoReview, memories: available });
+	render(view);
+	await automationSettings();
+	fireEvent.click(sheet().getByRole("button", { name: /^Primary reviewer/ }));
+	await sheet().findByRole("option", { name: "Survey" });
+	fireEvent.change(sheet().getByLabelText("Primary reviewer model"), { target: { value: "survey" } });
+	fireEvent.change(sheet().getByLabelText("Primary reviewer effort"), { target: { value: "low" } });
+	await waitFor(() => expect(sheet().getByRole("switch", { name: "Use memories" })).toBeEnabled());
+	fireEvent.click(sheet().getByRole("switch", { name: "Use memories" }));
+	fireEvent.click(sheet().getByRole("button", { name: /^Approval policy · Primary reviewer/ }));
+	fireEvent.click(await screen.findByRole("radio", { name: /^Auto/ }));
+	fireEvent.click(button("Add supporting reviewer"));
+	fireEvent.change(sheet().getByLabelText("Supporting reviewer 1"), { target: { value: "claude-code" } });
+	expect(sheet().getByText(/Fixed by Claude Code/)).toBeVisible();
+	fireEvent.click(button("Close Settings"));
+	await prepare();
+	const reviewers = [
+		{ harness: "codex", agentConfig: { model: "survey", effort: "low", permissions: "auto", useMemories: true } },
+		{ harness: "claude-code", agentConfig: {} },
+	];
+	expect(within(document.querySelector<HTMLElement>(".execution-facts")!).getByText("Supporting reviewer 1")).toBeVisible();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()).toHaveLength(1);
+	expect(writes()[0].args.body).toMatchObject({ reviewers, autoMerge: false });
+	expect(state.requests.find(r => r.op === "ensureAgentReadiness")?.args.agentIds)
+		.toEqual(autoReview ? ["codex", "claude-code"] : ["codex"]);
+	expect(state.requests.find(r => r.op === "previewWorkflow")?.args.direct).toEqual({ autoReview, autoMerge: false, reviewers });
+	expect(state.requests.some(r => r.op.startsWith("set"))).toBe(false);
+	expect(state.defaults.reviewers).toEqual([{ harness: "codex" }]);
+});
+
+it("restores a reviewer draft on an older host and requires explicit reset to project reviewers", async () => {
+	const first = fixture();
+	first.state.automation = policies;
+	first.state.reviewerHarnesses = ["codex"];
+	const { unmount } = render(first.view);
+	await automationSettings();
+	fireEvent.click(button("Add supporting reviewer"));
+	fireEvent.click(button("Remove supporting reviewer 1"));
+	expect(screen.queryByText("Supporting reviewer 1")).toBeNull();
+	fireEvent.click(button("Add supporting reviewer"));
+	fireEvent.click(button("Close Settings"));
+	await waitFor(() => expect(phone.get("home")?.[legacyKey("settings")]).toContain('"reviewers"'));
+	unmount();
+	const { view, state, writes, replace } = fixture(first.state.saved);
+	state.automation = policies;
+	render(view);
+	fireEvent.click(await screen.findByRole("button", { name: /^Fix .*use project reviewers/ }));
+	expect(sheet().getByText(/Supporting reviewer 1/)).toBeVisible();
+	fireEvent.click(button("Use project reviewers"));
+	fireEvent.click(button("Close Settings"));
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()[0].args.body).not.toHaveProperty("reviewers");
+});
+
 it.each([true, false])("shows the manual review instruction only when effective Auto Review is off (toggled to %s)", async enabled => {
 	const { view, state } = fixture();
 	state.automation = policies;
@@ -1363,7 +1479,21 @@ it("replays a pre-policy version 2 attempt byte-for-byte through two empty-recei
 	expect(JSON.parse(saved).entries.find(([key]: [string]) => key.includes("intentId"))[1]).toEqual(intent);
 });
 
-it("reviews each ordered current slot, keeps permissions and memory local, and submits only the confirmed launch", async () => {
+it("describes approval and memory settings on native reviewers", async () => {
+	const { view, state } = fixture();
+	Object.assign(state.defaults, { reviewers: [
+		{ harness: "codex", agentConfig: { permissions: "auto", useMemories: true } },
+		{ harness: "codex", agentConfig: {} }, { harness: "claude-code" },
+	] });
+	render(view);
+	await prepare();
+	const summary = within(document.querySelector<HTMLElement>(".execution-facts")!);
+	expect(summary.getByText("Auto · Memories requested")).toBeVisible();
+	expect(summary.getByText("Read-only (default)")).toBeVisible();
+	expect(summary.getByText("Read-only · Fixed by Claude Code")).toBeVisible();
+});
+
+it("reviews each ordered workflow slot with worker access and submits only the confirmed launch", async () => {
 	const { view, state, writes } = fixture();
 	const reviewers = [
 		{ harness: "codex", agentConfig: { model: "old", effort: "low", permissions: "auto", useMemories: true } },
@@ -1383,18 +1513,15 @@ it("reviews each ordered current slot, keeps permissions and memory local, and s
 	await screen.findByRole("checkbox");
 	const dialog = screen.getByRole("dialog", { name: "Start this task?" });
 	const summary = within(dialog.querySelector<HTMLElement>(".execution-facts")!);
-	for (const [index, [model, policy]] of [
-		["Codex · resolved · High", "Auto · Memories requested"],
-		["Codex · second · Extra high", "Read-only (default)"],
-		["Claude Code · third · Medium", "Read-only · Fixed by Claude Code"],
-		["Codex · Provider default · Default effort", "Read-only (default)"],
-		["Codex · Model unavailable · Effort unavailable", "Read-only (default)"],
+	for (const [index, model] of [
+		"Codex · resolved · High", "Codex · second · Extra high", "Claude Code · third · Medium",
+		"Codex · Provider default · Default effort", "Codex · Model unavailable · Effort unavailable",
 	].entries()) {
 		const row = summary.getByText(index ? "Supporting reviewer " + index : "Primary reviewer").parentElement!;
 		expect(within(row).getByText(model)).toBeVisible();
-		expect(within(row).getByText(policy)).toBeVisible();
 	}
-	expect(dialog).not.toHaveTextContent(/wrong-harness|old · Low/);
+	expect(summary.getByText(/project worker permissions/)).toBeVisible();
+	expect(dialog).not.toHaveTextContent(/wrong-harness|old · Low|Read-only|Memories requested/);
 	expect(button("Start task")).toBeDisabled();
 	fireEvent.click(button("Execution details"));
 	expect(screen.getByText(/review-login/)).toBeVisible();

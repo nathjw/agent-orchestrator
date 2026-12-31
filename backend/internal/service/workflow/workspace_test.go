@@ -16,9 +16,11 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -344,6 +346,90 @@ func reserveWorkspacePanel(h *harness, w *reviewWorkspace) (*Implementation, dom
 	h.dispatch(a)
 	require.Len(t, h.view().Commands, 4)
 	return a, pr
+}
+
+func TestWorkflowReservationRefusedAfterPrimaryEditDuringFeedback(t *testing.T) {
+	h := fixture(t, implementation, false)
+	h.now = h.now.Add(2 * time.Minute)
+	ctx, cancel := context.WithTimeout(h.ctx, 10*time.Second)
+	defer cancel()
+	id := h.id.Root
+	_, err := h.Store.SetSessionAutoReview(ctx, id, true, h.now)
+	must(t, err)
+	pr := domain.PullRequest{SessionID: id, Number: 1, URL: "https://github.com/org/repo/pull/1", HeadSHA: "A", BaseSHA: "base", ReviewObservedAt: h.now, UpdatedAt: h.now}
+	must(t, h.Store.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+
+	sessions := session.NewWithDeps(session.Deps{Store: h.Store})
+	a := bindPanelStore(h, nil, h.Store, func(context.Context, domain.PullRequest) error {
+		// Pause the provider response until a separate request edits the primary.
+		edited := make(chan error, 1)
+		go func() {
+			_, err := sessions.SetReviewerHarness(ctx, id, domain.ReviewerClaudeCode, domain.AgentConfig{Model: "changed"})
+			edited <- err
+		}()
+		select {
+		case err := <-edited:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	approved, err := a.Review.TaskReviewerSettings(ctx, id)
+	must(t, err)
+	approved.Reviewers[0].Harness = domain.ReviewerCodex
+	approved.Reviewers = append(approved.Reviewers, domain.TaskReviewer{ID: "intent", Harness: domain.ReviewerClaudeCode})
+	_, err = a.Review.SaveTaskReviewerSettings(ctx, id, approved)
+	must(t, err)
+
+	result, err := a.Review.ReserveWorkflowPass(ctx, id, "pass", "batch", pr.URL, pr.HeadSHA, pr.BaseSHA, approved)
+	require.ErrorIs(t, err, reviews.ErrInvalid)
+	require.True(t, result.NotAccepted)
+	runs, err := h.Store.ListReviewRunsBySession(ctx, id)
+	must(t, err)
+	require.Empty(t, runs)
+	current, err := a.Review.TaskReviewerSettings(ctx, id)
+	must(t, err)
+	require.Equal(t, domain.ReviewerClaudeCode, current.Reviewers[0].Harness)
+	require.Equal(t, "changed", current.Reviewers[0].AgentConfig.Model)
+	require.Equal(t, approved.Reviewers[1:], current.Reviewers[1:])
+
+	// No orphaned reservation should prevent restoring the approved roster.
+	_, err = a.Review.SaveTaskReviewerSettings(ctx, id, approved)
+	must(t, err)
+}
+
+func TestWorkflowReservationProtectsReviewerSettings(t *testing.T) {
+	h := fixture(t, implementation, false)
+	a, _ := reserveWorkspacePanel(h, workspaceFixture(h))
+	roster, err := a.Review.TaskReviewerSettings(h.ctx, h.id.Root)
+	must(t, err)
+	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+	must(t, err)
+	require.Len(t, runs, 1)
+	require.Equal(t, domain.ReviewRunRunning, runs[0].Status)
+	// A policy-only change still changes reservation.batch. Withdrawing
+	// Auto Review does not release an outstanding publication receipt.
+	_, err = h.Store.SetSessionAutoReview(h.ctx, h.id.Root, false, h.now)
+	must(t, err)
+	mode, err := a.Review.TaskReviewerMode(h.ctx, h.id.Root)
+	must(t, err)
+	require.Equal(t, "reserved", mode)
+	roster.Reviewers[1].AgentConfig.UseMemories = new(false)
+	require.NoError(t, a.Plan.CheckReviewers(roster.Reviewers))
+	_, err = a.Review.SaveTaskReviewerSettings(h.ctx, h.id.Root, roster)
+	require.ErrorIs(t, err, reviews.ErrReviewAlreadyRunning)
+	// Older clients can still set the primary without sending a full roster.
+	_, err = a.Review.SwitchReviewer(h.ctx, h.id.Root, domain.ReviewerCodex, domain.AgentConfig{Model: "other"})
+	require.ErrorIs(t, err, reviews.ErrReviewAlreadyRunning)
+	sessions := session.NewWithDeps(session.Deps{Store: h.Store})
+	_, err = sessions.SetReviewerHarness(h.ctx, h.id.Root, "", domain.AgentConfig{})
+	var conflict *apierr.Error
+	require.ErrorAs(t, err, &conflict)
+	require.Equal(t, apierr.KindConflict, conflict.Kind)
+	require.Equal(t, "REVIEW_ALREADY_RUNNING", conflict.Code)
+	got, err := a.Review.TaskReviewerSettings(h.ctx, h.id.Root)
+	must(t, err)
+	require.Equal(t, a.Panel.Roster.Reviewers, got.Reviewers)
 }
 
 func TestWorkflowPublisherChangesBeforePost(t *testing.T) {
@@ -1217,6 +1303,44 @@ func TestWorkflowPanelReplacementInheritsCompatibleEffort(t *testing.T) {
 	require.Equal(t, "high", compatible.Panel.Rows[4].Required.Effort)
 }
 
+func TestWorkflowPinnedReviewerEdits(t *testing.T) {
+	h, _, def, _, _ := setupDesignPanel(t, false, false)
+	review := &flow.ReviewerSelection{Worker: "codex"}
+	v, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", def, review)
+	must(t, err)
+	require.True(t, v.Definition.ReviewPanel)
+	l, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{
+		PanelKey: v.Panel.Key, Ref: def.Ref, Harness: "codex", Review: review, Publisher: v.WorkflowPublisher,
+	})
+	must(t, err)
+	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: def.Ref, WorkflowLaunch: l,
+		ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true,
+		CreatedAt: h.now, UpdatedAt: h.now})
+	must(t, err)
+	service := bindPanel(h, nil).Review
+	mode, err := service.TaskReviewerMode(h.ctx, rec.ID)
+	must(t, err)
+	require.Equal(t, "panel", mode)
+	for _, change := range []func(*domain.TaskReviewerSettings){
+		func(r *domain.TaskReviewerSettings) { r.Reviewers[1].Disabled = true },
+		func(r *domain.TaskReviewerSettings) { r.Reviewers[2].AgentConfig.Model = "other" },
+		func(r *domain.TaskReviewerSettings) { r.Reviewers[0].Harness = domain.ReviewerDeepSeek },
+	} {
+		r, err := service.TaskReviewerSettings(h.ctx, rec.ID)
+		must(t, err)
+		require.Len(t, r.Reviewers, 4)
+		change(&r)
+		_, err = service.SaveTaskReviewerSettings(h.ctx, rec.ID, r)
+		require.ErrorIs(t, err, domain.ErrPanelChanged)
+	}
+	got, err := service.TaskReviewerSettings(h.ctx, rec.ID)
+	must(t, err)
+	require.Equal(t, l.Reviewers.Reviewers, got.Reviewers)
+	// An unchanged set of pinned roles still passes the host's binding checks.
+	_, err = service.SaveTaskReviewerSettings(h.ctx, rec.ID, got)
+	must(t, err)
+}
+
 func TestWorkflowDirectAutomationPanel(t *testing.T) {
 	h, project, def, _, _ := setupDesignPanel(t, false, false)
 	publisher := testPublisher
@@ -1238,6 +1362,30 @@ func TestWorkflowDirectAutomationPanel(t *testing.T) {
 	require.NotEmpty(t, choice.PanelKey)
 	require.Equal(t, "Project reviewers", active.Panel.Source)
 	require.Equal(t, &publisher, choice.Publisher)
+	t.Run("explicit reviewers must match the approved panel", func(t *testing.T) {
+		review := *choice.Review
+		review.Reviewers = active.Panel.Reviewers
+		review.Launch = &flow.LaunchCheck{Task: domain.TaskImplementation, Merge: true, PromptProvided: true}
+		v, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", def, &review)
+		must(t, err)
+		require.Equal(t, "Task reviewers", v.Panel.Source)
+		require.True(t, v.Panel.Matches)
+		require.NotEqual(t, choice.ReaderKey, v.ReaderKey)
+		explicit := choice
+		review.Launch = nil
+		explicit.Review, explicit.ReaderKey, explicit.PanelKey = &review, v.ReaderKey, v.Panel.Key
+		launch, err := h.Store.ResolveWorkflow(h.ctx, "project", explicit)
+		must(t, err)
+		require.Len(t, launch.Reviewers.Reviewers, len(review.Reviewers))
+		require.Equal(t, publisher, launch.Publisher)
+		explicit.Publisher = nil
+		_, err = h.Store.ResolveWorkflow(h.ctx, "project", explicit)
+		require.ErrorIs(t, err, domain.ErrPublisherMissing)
+		explicit.Publisher = &publisher
+		review.Reviewers = project.Reviewers
+		_, err = h.Store.ResolveWorkflow(h.ctx, "project", explicit)
+		require.ErrorIs(t, err, domain.ErrPanelChanged)
+	})
 	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", choice)
 	must(t, err)
 	require.NotNil(t, launch.Reviewers)

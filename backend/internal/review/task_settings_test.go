@@ -67,6 +67,9 @@ func TestTaskReviewerSettingsEditActivePanelAndSkipWait(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		t.Run(map[bool]string{false: "new", true: "existing-panel"}[legacy], func(t *testing.T) {
 			e, st, launcher, result := panelFixture(t, 2)
+			if mode, err := e.TaskReviewerMode(t.Context(), "mer-1"); err != nil || mode != "native" {
+				t.Fatalf("active native reviewers should remain editable: mode=%q error=%v", mode, err)
+			}
 			if legacy {
 				run, _, _ := st.GetReviewRun(t.Context(), result.Run.ID)
 				var snapshot panelSnapshot

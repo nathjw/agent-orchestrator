@@ -5,6 +5,10 @@ import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { useFieldFocus, useView, type Scope } from "./Workspace";
 import type { SettingSection } from "./BriefEditor";
 import { types } from "./discovery";
+import { Choice } from "./Choice";
+import { ReviewerEditor } from "./ReviewerFields";
+import { panelAccess } from "./WorkFacts";
+import type { PairedClient } from "./client";
 import { reviewerName } from "./queuePolicy";
 import { LaunchApproval } from "./LaunchApproval";
 import type { LaunchPolicy } from "./launchPolicy";
@@ -13,6 +17,8 @@ import { mergeHelp, SettingSwitch } from "./SettingSwitch";
 import { automationKey, launchAutomation, outputs, purpose, requirements, selection, workflowName, type Definition,
 	type Preview, type WorkOptions, type WorkSettings } from "./workSettings";
 
+export { Choice };
+
 export function WorkflowInfo({ definition }: { definition: Definition }) {
 	return <section className="workflow-info">
 		<strong>{workflowName(definition)}</strong>
@@ -20,17 +26,6 @@ export function WorkflowInfo({ definition }: { definition: Definition }) {
 		<p>{purpose(definition)}</p>
 		<small>{requirements(definition)}</small>
 	</section>;
-}
-
-export function Choice({ label, value, change, rows, wide }: {
-	label: string; value: string; change: (value: string) => void; rows: [string, string, boolean?][]; wide?: boolean;
-}) {
-	return <label className={wide ? "wide-choice" : undefined} data-anchor={label}>{label}
-		<select aria-label={label} value={value} onChange={e => change(e.target.value)}>
-			{!rows.some(([key]) => key === value) && <option value={value} disabled>{value} · Unavailable</option>}
-			{rows.map(([key, name, disabled]) => <option key={key} value={key} disabled={disabled}>{name}</option>)}
-		</select>
-	</label>;
 }
 
 function useTextSelection<T extends HTMLInputElement | HTMLTextAreaElement>(scope: Scope, label: string) {
@@ -64,6 +59,7 @@ const label = (id: string) => id ? getAgentIdentity(id).label : "Not configured"
 
 interface Controls {
 	mode: "direct" | "queue";
+	client?: PairedClient;
 	scope: Scope;
 	settings: WorkSettings;
 	options?: WorkOptions;
@@ -166,12 +162,16 @@ function automationSummary({ autoReview, autoMerge }: { autoReview: boolean; aut
 	return <span className="automation-summary">Auto Review {onOff(autoReview)} · Auto Merge PRs {onOff(autoMerge)}</span>;
 }
 
-function LaunchReviewFields({ settings: s, options, change }: Controls) {
+function LaunchReviewFields({ settings: s, options, client, change }: Controls) {
 	if (s.taskType === "planning") return planningReview;
 	if (!options) return <small>Connect to check project settings.</small>;
 	const { defaults, eligibility } = options;
-	const { autoReview, autoMerge } = launchAutomation(s, options);
-	const published = !!selection(s, options).workflow;
+	const { autoReview, autoMerge, choiceKey } = launchAutomation(s, options);
+	const agents = choiceKey && eligibility?.implementationReview !== false ? options.reviewerAgents : undefined;
+	const rows = s.reviewers ?? defaults.reviewers;
+	const { workflow } = selection(s, options);
+	const published = !!workflow;
+	const panel = autoReview && workflow?.reviewPanel;
 	const reviewKey = automationKey(options, !autoReview, autoMerge);
 	const mergeKey = automationKey(options, s.autoReview, !autoMerge);
 	const inherited = s.autoReview === undefined;
@@ -183,7 +183,17 @@ function LaunchReviewFields({ settings: s, options, change }: Controls) {
 				disabled={!published || !reviewKey || !autoReview && eligibility?.implementationReview === false}
 				change={autoReview => change({ ...s, autoReview })} />
 			{!inherited && <button className="inline-action" onClick={() => change({ ...s, autoReview: undefined })}><RotateCcw />Use project default</button>}
-			<ReviewerInfo options={options} autoReview={autoReview} />
+			{!autoReview && defaults.workersRequestReview && <p>The lead is instructed to request PR reviews.</p>}
+			{panel && <p>{panelAccess(defaults)}</p>}
+			{agents?.length && rows.length ? <ReviewerEditor panel={panel} rows={rows} agents={agents} project={options.project}
+				client={client} change={reviewers => change({ ...s, reviewers })} /> : <>
+				{(autoReview || defaults.workersRequestReview || s.reviewers) && rows.map((r, i) =>
+					r.harness && <p key={i}>{[reviewerName(i), label(r.harness), r.agentConfig?.model,
+						r.agentConfig?.effort, options.agents.find(a => a.id === r.harness)?.authentication.account?.email].filter(Boolean).join(" · ")}</p>)}
+				{!options.reviewerAgents && <small>Update AO on the host to edit reviewers at launch.</small>}
+			</>}
+			{s.reviewers && <button className="inline-action" onClick={() => change({ ...s, reviewers: undefined })}>
+				<RotateCcw />Use project reviewers</button>}
 		</section>
 		<section>
 			<SettingSwitch label="Auto Merge PRs" enabled={autoMerge} help={mergeHelp}
@@ -217,16 +227,6 @@ export function launchSections(props: Controls): SettingSection[] {
 			detail: !implementation ? "Planning acceptance" : !options ? "Project settings" : automationSummary(launchAutomation(s, options)),
 			fields: <LaunchReviewFields {...props} /> },
 	];
-}
-
-function ReviewerInfo({ options, autoReview }: { options: WorkOptions; autoReview: boolean }) {
-	const { defaults } = options;
-	return <>
-		{!autoReview && defaults.workersRequestReview && <p>The lead is instructed to request PR reviews.</p>}
-		{(autoReview || defaults.workersRequestReview) && defaults.reviewers.map((r, i) =>
-			r.harness && <p key={i}>{[reviewerName(i), label(r.harness), r.agentConfig?.model,
-				r.agentConfig?.effort, options.agents.find(a => a.id === r.harness)?.authentication.account?.email].filter(Boolean).join(" · ")}</p>)}
-	</>;
 }
 
 export function WorkReadiness({ issues, preview, checked, consent, disabled }: {

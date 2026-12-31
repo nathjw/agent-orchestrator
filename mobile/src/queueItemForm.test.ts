@@ -31,7 +31,8 @@ const view = { defaults: settings, queue: { running: true, projectId: "p", revis
 	{ id: "last", laneId: "a", dependencies: [{ id: "next" }] }] } as unknown as Queue;
 const address: Address = { handle: "phone", scope: { kind: "queue", project: "p", instance: JSON.stringify(["base", "start"]),
 	owner: "base", draft: "edit", version: "7" } };
-const options = { groups: [{ id: "one", revision: 3 }, { id: "two", revision: 9 }],
+const options = { workflows: [{ ref: "lab.review@2", taskType: "implementation", published: true, revision: 2, source: "" }],
+	groups: [{ id: "one", revision: 3 }, { id: "two", revision: 9 }],
 	defaults: { worker: "codex", config: { model: "different" } } } as WorkOptions;
 const signal = new AbortController().signal;
 const guard: WriteGuard = { signal, continuity: 0, current: () => true, dispose: () => {} };
@@ -244,6 +245,35 @@ it("rechecks the selected host once per harness and never substitutes an offered
 		expect(settings.lead.agentConfig?.permissions).toBe("accept-edits");
 	}
 	expect(read).toHaveBeenCalledTimes(3);
+});
+
+it.each([true, false])("checks and submits only workflow panel choices without losing native policies (draft %s)", async draft => {
+	const panel = { ...options, workflows: [{ ...options.workflows[0], reviewPanel: true }] };
+	const changed = structuredClone(form);
+	changed.draft = draft;
+	changed.settings.reviewer = { harness: "deepseek-harness", agentConfig: {
+		model: "peak", effort: "high", permissions: "bypass-permissions", useMemories: true,
+	} };
+	changed.reviewerSources = [{ original: 0, policyFor: "codex" }, { original: 1 }];
+	const native = structuredClone(changed);
+	expect(approvalIssue(changed, options)?.field).toBe("Primary reviewer approval policy");
+	expect(approvalIssue(changed, panel)).toBeUndefined();
+	const request = bodyFor(changed, brief, panel, item);
+	expect(request.draft).toBe(draft);
+	expect(request.settings.reviewer).toEqual({ harness: "deepseek-harness", agentConfig: { model: "peak", effort: "high" } });
+	expect(request.settings.additionalReviewers).toEqual([{ harness: "claude-code", agentConfig: { model: "review" } }]);
+	expect(request.settings.lead).toEqual(settings.lead);
+	expect(request.settings.taskAgents).toEqual(settings.taskAgents);
+	const read = vi.fn().mockResolvedValue({ body: { agents: [{ agent: "codex", modes: ["accept-edits"] }] } });
+	const api = { read } as unknown as PairedClient;
+	expect(await checkOffers(api, request.settings, signal, settings, draft, changed.reviewerSources)).toBeUndefined();
+	expect(read).toHaveBeenCalledTimes(draft ? 0 : 1);
+	expect(changed).toEqual(native);
+	changed.leadPolicyFor = "claude-code";
+	expect(approvalIssue(changed, panel)?.field).toBe("Lead approval policy");
+	delete changed.leadPolicyFor;
+	changed.settings.autoReview = false;
+	expect(approvalIssue(changed, panel)?.field).toBe("Primary reviewer approval policy");
 });
 
 it("keeps dormant settings independent of readiness but rechecks edits even with Auto Review off", async () => {

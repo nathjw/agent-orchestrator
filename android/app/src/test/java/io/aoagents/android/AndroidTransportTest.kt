@@ -460,7 +460,10 @@ class AndroidTransportTest {
                     send("930", "getTaskLaunch", project)
                     val defaults = next("930")["body"] as Map<*, *>
                     assertEquals(true, (defaults["defaults"] as Map<*, *>)["autoReview"])
-                    val policy = mapOf("autoReview" to false, "autoMerge" to true)
+                    assertTrue("codex" in (defaults["reviewerHarnesses"] as List<*>))
+                    val primary = mapOf("harness" to "codex", "agentConfig" to mapOf("model" to "ridge", "effort" to "high"))
+                    val second = mapOf("harness" to "claude-code", "agentConfig" to emptyMap<String, Any>())
+                    val policy = mapOf("autoReview" to false, "autoMerge" to true, "reviewers" to listOf(primary, second))
                     val choice = (defaults["automation"] as List<*>).filterIsInstance<Map<*, *>>()
                         .single { it["autoReview"] == false && it["autoMerge"] == true }
                     val workflow = mapOf("workflowRef" to "ao.implementation@1", "taskType" to "implementation")
@@ -486,6 +489,18 @@ class AndroidTransportTest {
                     assertEquals(created["sessionId"], initialMerge["taskId"])
                     assertEquals(true, initialMerge["enabled"])
                     assertEquals("task", initialMerge["owner"])
+                    fun reviewers(id: String) = (next(id)["body"] as Map<*, *>)["reviewers"]
+                    send("940", "getTaskReviewerSettings", created)
+                    val one = primary + mapOf("id" to "primary", "disabled" to false)
+                    val two = second + mapOf("id" to "additional-1", "disabled" to false)
+                    val settings = next("940")["body"] as Map<*, *>
+                    assertEquals("native", settings["mode"])
+                    assertEquals(listOf(one, two), settings["reviewers"])
+                    val changes = listOf(one + ("agentConfig" to mapOf("model" to "island")), two + ("disabled" to true))
+                    send("941", "setTaskReviewerSettings", created + ("reviewers" to changes))
+                    assertEquals(changes, reviewers("941"))
+                    send("942", "getTaskReviewerSettings", created)
+                    assertEquals(changes, reviewers("942"))
                     send("936", "getTaskLaunch", project)
                     assertEquals(defaults, next("936")["body"])
                 }

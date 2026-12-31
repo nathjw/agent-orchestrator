@@ -41,6 +41,13 @@
 
 .automation-summary { display: block; text-wrap: balance; }
 .memory-choice { grid-column: 1 / -1; }
+.task-reviewers { display: grid; gap: .5rem; }
+.task-reviewers > div { border-radius: var(--radius); border: 1px solid var(--border); overflow: clip; }
+.task-reviewers .setting-summary.ghost { padding: .625rem .75rem; gap: .5rem; }
+.task-reviewers .setting-summary small { margin-top: .125rem; overflow-wrap: anywhere; }
+.task-reviewers > .inline-action { justify-self: start; }
+.reviewer-settings { margin: 0; padding: 0; border: 0; min-width: 0; }
+.reviewer-settings small { display: block; }
 
 .setting-fields .work-grid {
 	grid-template-columns: repeat(auto-fit, minmax(min(100%, max(8.5rem, 40%)), 1fr));

@@ -263,6 +263,9 @@ You can ask a project agent to mark a draft pending on your behalf. A running qu
 ## Review and merge
 
 In the inspector’s **Reviews** tab, choose a primary reviewer and up to eight supporting reviewers.
+On Android, open **New task → Settings → Review** for an Implementation task, or **More → Task settings → Reviewers** in the lead’s conversation.
+Tap a reviewer to choose an agent, model, effort, approval policy and memories where supported. Changes affect only this task, including when Auto Review is off.
+Retries and future reviews use the saved settings. Attempts already running keep their settings.
 New reviewers join the next pass. The primary waits for required reports before publishing a combined review.
 Skipping a report releases that wait without granting approval.
 

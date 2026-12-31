@@ -413,6 +413,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await page.locator("dialog.editor").getByRole("button", { name: "More" }).click();
 	await button("Discard").click();
 	await page.getByRole("dialog", { name: "Discard phone copy?" }).getByText("Discard", { exact: true }).click();
+	await page.evaluate(() => window.launchLab.agents.push({ ...window.launchLab.agents[0], id: "deepseek-harness" }));
 	await button("Work item").click();
 	assert.equal(await field("Title").inputValue(), "");
 	// A local refusal after the recovery checkpoint must compare the exact
@@ -420,6 +421,26 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await field("Title").fill("Prepare design");
 	await brief.fill("Keep the draft on this phone.");
 	await button("Settings").click();
+	await section(/^Reviewers/);
+	await section(/^Approval policy.*Primary reviewer/);
+	await page.getByRole("radio", { name: /^Accept edits/ }).click();
+	await field("Primary reviewer").selectOption("deepseek-harness");
+	await button(/^Approval policy.*Primary reviewer.*Choose again/).waitFor();
+	await section(/^Implementation/);
+	await field("Workflow").selectOption("field.design@2");
+	await section(/^Reviewers/);
+	await page.getByText(/project worker permissions/).waitFor();
+	assert.equal(await button(/^Approval policy.*Primary reviewer/).count(), 0);
+	await back();
+	assert.ok(await button("Save draft").isEnabled(), "A hidden native approval must not block a workflow panel");
+	await button("Settings").click();
+	await section(/^Implementation/);
+	await field("Workflow").selectOption("ao.implementation@1");
+	await section(/^Reviewers/);
+	await button(/^Approval policy.*Primary reviewer.*Choose again/).waitFor();
+	await field("Primary reviewer").selectOption("codex");
+	await button(/^Approval policy.*Primary reviewer.*Accept edits/).waitFor();
+	await field("Primary reviewer").selectOption("deepseek-harness");
 	await section(/^Implementation/);
 	await field("Workflow").selectOption("field.design@2");
 	await back();
@@ -446,6 +467,9 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await button(/^Choose view · Work item .*Revision 1/).waitFor();
 	const [lost, resent] = await page.evaluate(() => window.editorLab.writes.slice(-2));
 	assert.equal(lost.body.settings.workflowPanelKey, "replacement-panel");
+	const reviewer = { harness: "deepseek-harness", agentConfig: {} };
+	assert.deepEqual(await page.evaluate(() => window.launchLab.checks.at(-1).queue.reviewers), [reviewer]);
+	assert.deepEqual(lost.body.settings.reviewer, reviewer);
 	assert.equal(resent.body.clientRequestId, lost.body.clientRequestId);
 	assert.deepEqual(resent.body, lost.body);
 	console.log("Changed draft panel, 0 stale creates, unchanged retry reused the checkpointed request ID");

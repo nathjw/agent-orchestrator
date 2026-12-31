@@ -9,7 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-const WorkflowPrefix = "workflow-"
+const WorkflowPrefix = domain.WorkflowReviewPrefix
 
 // ErrWorkflowTargetUnavailable is returned before a pass is inserted.
 var ErrWorkflowTargetUnavailable = errors.New("review target unavailable")
@@ -67,6 +67,21 @@ func (e *Engine) ReserveWorkflowPass(ctx context.Context, id domain.SessionID, k
 		}
 		if err := e.feedbackCheck(ctx, pr); err != nil {
 			return refused, err
+		}
+		// The session's primary-only setter can run during the provider check.
+		// Hold its task mutation gate from the final roster read until the
+		// running row protects the reservation.
+		ctx, release, err := e.store.TryAcquireTaskMutation(ctx, id)
+		if err != nil {
+			return refused, err
+		}
+		defer release()
+		current, err := e.TaskReviewerSettings(ctx, id)
+		if err != nil {
+			return refused, err
+		}
+		if !reflect.DeepEqual(current.Reviewers, approved.Reviewers) {
+			return refused, ErrInvalid
 		}
 		row, found, err := e.store.GetReviewBySessionAndHarness(ctx, id, harness)
 		if err != nil {

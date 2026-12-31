@@ -766,6 +766,7 @@ type SpawnSessionRequest struct {
 	WorkflowRef        string                  `json:"workflowRef,omitempty" description:"Published workflow ID@VERSION. Implementation roots default to ao.implementation@1. Task agents inherit their root."`
 	UseMemories        *bool                   `json:"useMemories,omitempty" description:"Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off."`
 	Review             *domain.ReviewLaunch    `json:"review,omitempty"`
+	Reviewers          []domain.ReviewerConfig `json:"reviewers,omitempty" minItems:"1" maxItems:"9" description:"Paired direct Implementation launch only. Primary then supporting reviewers for this task. Preview the same list for workflowReaderKey. Omit to inherit project reviewers."`
 	TaskType           domain.TaskType         `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
 	AutoReview         *bool                   `json:"autoReview,omitempty" description:"Paired direct project Implementation workers only. Omit to inherit. Send the matching task-launch automation key as expectedLaunchKey and the preview workflowReaderKey."`
 	AutoMerge          bool                    `json:"autoMerge,omitempty" description:"Opt in to daemon Auto Merge for tracked PRs. Defaults to false independently of Auto Review."`
@@ -4861,8 +4862,11 @@ type RecoverTaskOperationRequest struct {
 	OperationID string `json:"operationId" minLength:"1"`
 }
 
-// TaskReviewerSettingsResponse is the editable, resolved roster for a task.
-type TaskReviewerSettingsResponse = domain.TaskReviewerSettings
+// TaskReviewerSettingsResponse describes how the task uses the resolved roster.
+type TaskReviewerSettingsResponse struct {
+	Reviewers []domain.TaskReviewer `json:"reviewers"`
+	Mode      string                `json:"mode" enum:"native,panel,reserved" description:"Native reviewers support skips. Workflow panels require pinned roles. A reserved workflow pass freezes all settings."`
+}
 
 // SetTaskReviewerSettingsRequest preserves existing roster identities and order,
 // and permits appending up to eight supporting reviewers. Primary cannot be disabled.

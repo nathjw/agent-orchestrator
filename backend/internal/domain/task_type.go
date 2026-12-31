@@ -205,6 +205,8 @@ func (p WorkflowPublisher) Check(current WorkflowPublisher) error {
 // WorkflowLaunch is daemon-only. The public request selects a revision,
 // never a graph, queue binding or assignment flag.
 type WorkflowLaunch struct {
+	// NativeReviewers marks a checked direct selection outside an active workflow panel.
+	NativeReviewers                         bool
 	Reviewers                               *TaskReviewerSettings
 	Publisher                               WorkflowPublisher
 	ReserveChatOpening                      bool

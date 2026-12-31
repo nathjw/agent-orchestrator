@@ -3066,7 +3066,7 @@ export interface paths {
         /** List sessions with optional compact rows, standalone Chat scope and project task ordering */
         get: operations["listSessions"];
         put?: never;
-        /** Spawn a session with optional memories (task agents default on when configured) */
+        /** Spawn a session with optional task reviewers and memories (task agent memories default on when configured) */
         post: operations["spawnSession"];
         delete?: never;
         options?: never;
@@ -4745,7 +4745,7 @@ export interface paths {
         };
         /** Get the task reviewer roster, including before a PR exists */
         get: operations["getTaskReviewerSettings"];
-        /** Save or append task reviewers for future reviews; preserve existing identities and skip optional waiting members */
+        /** Save task reviewers, preserving pinned workflow roles and active reservations. Optional native reviewers can be skipped. */
         put: operations["setTaskReviewerSettings"];
         post?: never;
         delete?: never;
@@ -7522,12 +7522,22 @@ export interface components {
             chatHarnesses: string[];
             defaults: components["schemas"]["SessionManagerTaskLaunchDefaults"];
             outputs: string[];
+            /** @description Supported task reviewer overrides for a paired Implementation launch. Omit reviewers when absent. */
+            reviewerHarnesses?: string[];
         };
         ControllersTaskReceiptResponse: {
             clientRequestId: string;
             projectId: string;
             /** @description Empty if no task has been recorded for this request. */
             sessionId: string;
+        };
+        ControllersTaskReviewerSettingsResponse: {
+            /**
+             * @description Native reviewers support skips. Workflow panels require pinned roles. A reserved workflow pass freezes all settings.
+             * @enum {string}
+             */
+            mode: "native" | "panel" | "reserved";
+            reviewers: components["schemas"]["TaskReviewer"][];
         };
         ControllersTaskTypesResponse: {
             types: components["schemas"]["DomainTaskTypeOption"][];
@@ -10671,6 +10681,8 @@ export interface components {
             /** @enum {string} */
             requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
             review?: components["schemas"]["DomainReviewLaunch"];
+            /** @description Paired direct Implementation launch only. Primary then supporting reviewers for this task. Preview the same list for workflowReaderKey. Omit to inherit project reviewers. */
+            reviewers?: components["schemas"]["DomainReviewerConfig"][];
             taskGroup?: components["schemas"]["TaskGroupLaunch"];
             taskParentId?: string;
             /** @enum {string} */
@@ -11703,6 +11715,8 @@ export interface components {
             requirements?: {
                 [key: string]: components["schemas"]["WorkflowInputRequirement"];
             };
+            /** @description Automatic review uses workflow task agents with project worker permissions and configured memories. */
+            reviewPanel?: boolean;
             /** Format: int64 */
             revision: number;
             source: string;
@@ -30536,6 +30550,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Unprocessable Entity */
             422: {
                 headers: {
@@ -30900,7 +30923,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TaskReviewerSettings"];
+                    "application/json": components["schemas"]["ControllersTaskReviewerSettingsResponse"];
                 };
             };
             /** @description Not Found */
@@ -30959,6 +30982,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -31085,6 +31117,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

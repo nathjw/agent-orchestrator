@@ -41,6 +41,7 @@ var (
 // Manager is the reviews surface the HTTP controller depends on.
 type Manager interface {
 	TaskReviewerSettings(context.Context, domain.SessionID) (domain.TaskReviewerSettings, error)
+	TaskReviewerMode(context.Context, domain.SessionID) (string, error)
 	SaveTaskReviewerSettings(context.Context, domain.SessionID, domain.TaskReviewerSettings) (domain.TaskReviewerSettings, error)
 	RecoverChatReviewers(ctx context.Context) error
 	TriggerRequested(ctx context.Context, workerID domain.SessionID, req TriggerRequest) (TriggerOutcome, error)
@@ -1091,6 +1092,11 @@ func (s *Service) ReconcileReviewPanels(ctx context.Context) error {
 // TaskReviewerSettings returns the task's effective reviewer roster.
 func (s *Service) TaskReviewerSettings(ctx context.Context, id domain.SessionID) (domain.TaskReviewerSettings, error) {
 	return s.engine.TaskReviewerSettings(ctx, id)
+}
+
+// TaskReviewerMode identifies native, pinned and reserved workflow rosters.
+func (s *Service) TaskReviewerMode(ctx context.Context, id domain.SessionID) (string, error) {
+	return s.engine.TaskReviewerMode(ctx, id)
 }
 
 // SaveTaskReviewerSettings validates and saves the task-local reviewer roster.

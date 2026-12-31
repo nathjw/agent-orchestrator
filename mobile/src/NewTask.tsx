@@ -16,6 +16,7 @@ import { DelayedNotice, ReadState, TaskWarning } from "./Status";
 import { Confirmation, Sheet } from "./Surface";
 import { launchPolicy, useLaunchModes } from "./launchPolicy";
 import { useTaskReview } from "./taskReview";
+import { rosterKey } from "./reviewerSettings";
 import { checkTask, needsReceipt, launchBody, problem, receipt, reviewLaunch, reviewSettings } from "./taskLaunch";
 import { useReviewOpening, WorkSummary } from "./WorkReview";
 import { launchSections, WorkReadiness, WorkTitle } from "./WorkFields";
@@ -86,7 +87,10 @@ export function PublishedWorkflows({ project, client, nav }: Props) {
 interface Automation { autoReview: boolean; autoMerge: boolean }
 // Version 2 uploads always include useMemories. The native bridge cannot
 // reproduce the omitted field of an unversioned request, even for Off.
-interface Attempt { id: string; hash: string; draft?: string; version?: 2; automation?: Automation; approval?: WorkSettings["approval"]; policy?: string }
+interface Attempt {
+	id: string; hash: string; draft?: string; version?: 2; automation?: Automation;
+	approval?: WorkSettings["approval"]; policy?: string; reviewerKey?: string;
+}
 
 // A committed launch is final even when policy readback fails or another
 // operator has since changed the task. Never treat that as a failed spawn.
@@ -224,13 +228,15 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 
 	function complete(row: Session, matchedKey?: string) {
 		if (latest.current === matchedKey) clearDraft();
-		// A late receipt can leave an edited brief for another task. Require
-		// a new merge opt-in if the recovered request already used this one.
+		// A late receipt can leave an edited brief for another task. Retire
+		// the submitted choices while preserving any edits made since then.
 		else if (attempt) {
 			const used = settings.approval && settings.approval.harness === attempt.approval?.harness &&
 				settings.approval.mode === attempt.approval.mode;
-			if (used || settings.autoMerge && attempt.automation?.autoMerge)
+			const usedReviewers = settings.reviewers && rosterKey(settings.reviewers) === attempt.reviewerKey;
+			if (used || usedReviewers || settings.autoMerge && attempt.automation?.autoMerge)
 				change({ ...settings, autoMerge: attempt.automation?.autoMerge ? undefined : settings.autoMerge,
+					reviewers: usedReviewers ? undefined : settings.reviewers,
 					approval: used ? undefined : settings.approval });
 		}
 		remember(undefined);
@@ -279,7 +285,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 		setAside(false);
 		try {
 			// The checkpoint waits for draft writes before retiring the receipt.
-			change({ ...settings, autoReview: undefined, autoMerge: undefined, approval: undefined });
+			change({ ...settings, autoReview: undefined, autoMerge: undefined, reviewers: undefined, approval: undefined });
 			await commitAttempt(undefined, controller.signal);
 			report("");
 		} catch {
@@ -354,7 +360,8 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 				if (signal.aborted || client.signal.aborted) return;
 				try {
 					// Retries must retain the original wire version and omitted fields.
-					if (!saved) await commitAttempt(attempt ?? { id, hash, draft: original, version: 2, automation, approval: settings.approval, policy }, signal);
+					if (!saved) await commitAttempt(attempt ?? { id, hash, draft: original, version: 2, automation,
+						approval: settings.approval, policy, reviewerKey: body.reviewers && settings.reviewers && rosterKey(settings.reviewers) }, signal);
 					saved = true;
 				} catch {
 					confirm("");
@@ -425,7 +432,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 			expired={access === "expired"} preview={open} pending={picking} status={pick}
 			change={next => { setFiles(next); report(""); }} />}
 		settingsSummary={taskSummary + " · Memories " + (settings.useMemories === true ? "On" : "Off")}
-		sections={launchSections({ mode: "direct", scope, settings, options, memory, policy, refresh, change: next => { change(next); report(""); } })}
+		sections={launchSections({ mode: "direct", scope, settings, options, client, memory, policy, refresh, change: next => { change(next); report(""); } })}
 		edited={() => report("")}
 		issue={!settingsError && (invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget) ? invalid : undefined}
 		more={hide => <>

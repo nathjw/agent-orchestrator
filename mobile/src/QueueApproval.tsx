@@ -15,6 +15,7 @@ interface Props {
 	model?: string;
 	value?: string;
 	reviewer?: boolean;
+	task?: boolean;
 	inherited?: boolean;
 	reselect?: boolean;
 	change: (value: ApprovalMode) => void;
@@ -35,7 +36,7 @@ export function QueueApproval(props: Props) {
 }
 
 // Scope discovery to the open role, even in a catalogue of 100 presets.
-function RoleOptions({ inherited, client, project, harness, model, value, reviewer, reselect, change, policy }: Props & {
+function RoleOptions({ inherited, client, project, harness, model, value, reviewer, task, reselect, change, policy }: Props & {
 	policy: ReturnType<typeof rolePolicy>;
 }) {
 	const { offer, refresh } = useLaunchModes(client, project, harness, undefined, model);
@@ -57,6 +58,6 @@ function RoleOptions({ inherited, client, project, harness, model, value, review
 			choices={policy.choices.map(choice => available.includes(choice.mode) ? choice :
 				{ ...choice, disabled: "Unavailable for this agent on this host" })}
 			choose={choice => change(choice.mode)} />
-		<small>Only this role on this item. Save to apply.</small>
+		<small>{task ? "Only this reviewer on this task." : "Only this role on this item. Save to apply."}</small>
 	</>;
 }

@@ -26,10 +26,11 @@ type TaskLaunchAutomation struct {
 }
 
 type TaskLaunchResponse struct {
-	Automation    []TaskLaunchAutomation            `json:"automation,omitempty" description:"Reviewed direct Implementation policies for a paired operator. Without a matching entry do not submit an Auto Review override."`
-	ChatHarnesses []domain.AgentHarness             `json:"chatHarnesses"`
-	Defaults      sessionmanager.TaskLaunchDefaults `json:"defaults"`
-	Outputs       []domain.RequestedOutput          `json:"outputs"`
+	ReviewerHarnesses []domain.ReviewerHarness          `json:"reviewerHarnesses,omitempty" description:"Supported task reviewer overrides for a paired Implementation launch. Omit reviewers when absent."`
+	Automation        []TaskLaunchAutomation            `json:"automation,omitempty" description:"Reviewed direct Implementation policies for a paired operator. Without a matching entry do not submit an Auto Review override."`
+	ChatHarnesses     []domain.AgentHarness             `json:"chatHarnesses"`
+	Defaults          sessionmanager.TaskLaunchDefaults `json:"defaults"`
+	Outputs           []domain.RequestedOutput          `json:"outputs"`
 }
 type StandaloneLaunchResponse struct {
 	ChatHarnesses []domain.AgentHarness         `json:"chatHarnesses"`
@@ -149,6 +150,7 @@ func (c *SessionsController) taskLaunch(w http.ResponseWriter, r *http.Request) 
 	}
 	response := TaskLaunchResponse{ChatHarnesses: c.chatHarnesses(), Defaults: defaults, Outputs: []domain.RequestedOutput{"plan", "exploration", domain.RequestedOutputArtifact, "work_proposals"}}
 	if pairedDevice(ctx) && defaults.Worker.IsKnown() {
+		response.ReviewerHarnesses = domain.AllReviewerHarnesses
 		for _, review := range []*bool{nil, new(false), new(true)} {
 			for _, merge := range []bool{false, true} {
 				response.Automation = append(response.Automation, TaskLaunchAutomation{AutoReview: review, AutoMerge: merge, Key: defaults.AutomationKey(review, merge)})
