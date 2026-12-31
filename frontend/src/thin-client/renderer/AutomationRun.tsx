@@ -20,6 +20,7 @@ import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { useArchivedProjects } from "./Archive";
 import { runDetailOptions, terminal, type Automation, type HistoryRun, type Run, type RunDetail } from "./automation-queries";
 import { Loading, ReadError, rowClass, schedule, time, timestamp } from "./AutomationShared";
+import { memoryLabel, policyLabel } from "./automation-draft";
 import { SavedSettings } from "./AutomationVersions";
 import { InspectionMarkdown } from "./inspection-content";
 import { RemoteHomeContext } from "./RemoteHome";
@@ -33,11 +34,14 @@ type Props = {
 
 export function outcome(run: Run, detail?: RunDetail) {
 	if (run.held) return "Held";
-	if (run.status === "failed") return detail?.turn?.outcome === "cancelled" ? "Cancelled" : "Failed";
+	if (run.status === "skipped") return "Skipped";
+	if (detail?.turn?.outcome === "failed") return "Failed";
+	if (run.status === "cancelled" || detail?.turn?.outcome === "cancelled") return "Cancelled";
+	if (run.status === "failed") return "Failed";
 	if (run.status === "completed") {
-		return detail?.turn?.outcome === "completed" && detail.turn.answer?.trim() ? "Succeeded" : "Completed";
+		return detail?.turn?.outcome === "completed" && detail.turn.turnId && detail.turn.answer?.trim() ? "Succeeded" : "Completed";
 	}
-	if (run.status === "pending") return "Waiting";
+	if (run.status === "pending") return "Queued";
 	return run.status === "spawning" ? "Launching" : "Running";
 }
 
@@ -54,12 +58,13 @@ export function launchFailed(run: Run) {
 function summary(run: Run, detail?: RunDetail) {
 	if (launchFailed(run)) return run.stage === "provision" ? "Worker setup failed. No agent start was confirmed." : "Launch failed. The agent did not start.";
 	switch (outcome(run, detail)) {
-		case "Cancelled": return "The assigned turn was cancelled. No successful result was recorded.";
-		case "Failed": return run.errorMessage || detail?.turn?.error
-			? "The run failed. See diagnostics for the recorded error." : "The run failed. No reason was recorded.";
+		case "Skipped": return "This occurrence was skipped.";
+		case "Cancelled": return detail?.turn ? "The assigned turn was cancelled. No successful result was recorded." : "The run was cancelled.";
+		case "Failed": return detail?.turn?.error || (run.errorMessage
+			? "The run failed. See diagnostics for the recorded error." : "The run failed. No reason was recorded.");
 		case "Completed": return "The session ended. The task outcome is unavailable.";
-		case "Held": return "This run will stay on hold after the schedule resumes.";
-		case "Waiting": return "Waiting for the host to launch this run.";
+		case "Held": return "Release or skip this run before resuming the schedule.";
+		case "Queued": return "Queued for launch on the host.";
 		case "Launching": return "The host is preparing the session.";
 		case "Running": return run.stage ? stages[run.stage] ?? run.stage : "The run is in progress.";
 		case "Succeeded": return detail?.turn?.answer?.split("\n").find(line => line.trim())?.replace(/^#+\s*/, "").slice(0, 140);
@@ -72,7 +77,7 @@ export function RunButton({ run, detail, inspect, overview }: {
 	const label = outcome(run, detail);
 	const Icon = label === "Succeeded" ? CircleCheck : label === "Failed" ? CircleAlert : label === "Cancelled" ? CircleStop : Clock;
 	const duration = timestamp(run.finishedAt) - timestamp(run.startedAt);
-	const title = overview && detail?.turn?.answer ? "View run" : summary(run, detail);
+	const title = overview && label === "Succeeded" ? "View run" : summary(run, detail);
 	return <Pressable data-row={"run-" + run.id} className={rowClass} onClick={() => inspect(run)}>
 		<Icon className={cn("size-4 shrink-0", label === "Succeeded" ? "text-success" : label === "Failed" ? "text-destructive" : "text-muted-foreground")} />
 		<span className="min-w-0 flex-1">
@@ -103,11 +108,17 @@ function FrozenBrief({ detail }: { detail: RunDetail }) {
 					<summary className="cursor-pointer font-medium">Frozen brief and trigger</summary>
 					<pre className="select-text text-xs whitespace-pre-wrap">{brief}</pre>
 				</details> : <p>Frozen brief unavailable.</p>}
+				{turnPolicy(detail)}
 				{settings && <SavedSettings version={settings} />}
 			</div>
 			<div className={settingsDialogFooterClass}><DialogClose asChild><Button>Done</Button></DialogClose></div>
 		</DialogContent>
 	</Dialog>;
+}
+
+function turnPolicy(detail: RunDetail) {
+	const mode = detail.turn?.effectiveApprovalMode;
+	return mode && <p>Effective policy · {policyLabel(detail.settings?.harness, mode)}</p>;
 }
 
 function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
@@ -116,6 +127,7 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 	const when = (value?: string | null) => time(value ?? "", settings?.timezone || "UTC", true);
 	const failedLaunch = launchFailed(run);
 	const agent = settings?.harness && agentLabel(settings.harness);
+	const scheduled = settings?.target === "standalone" || settings?.target === "worktree";
 	return <aside className="min-w-0 space-y-4 border-t pt-5 @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-6">
 		<h2 className="font-semibold">What happened</h2>
 		<ol className="space-y-4 text-xs text-muted-foreground [&_li]:flex [&_li]:gap-2 [&_strong]:block [&_strong]:text-sm [&_strong]:text-foreground [&_svg]:size-4 [&_svg]:shrink-0">
@@ -131,13 +143,18 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 			<li><Bot /><div>
 				<strong>{failedLaunch || !Number.isFinite(timestamp(run.startedAt)) ? "Configured agent" : "Effective agent"}</strong>
 				{settings ? <>
-					<p>{agent || "Harness unavailable"} · {settings.model || "Model unavailable"}</p>
-					<p>Effort · {settings.effort || "Unavailable"}</p>
-					<p>Account · {settings.accountId || "Unavailable"}</p>
+					<p>{agent || "Agent unavailable"} · {settings.model || "Default model"}</p>
+					{scheduled && <p>{settings.projectId || "No repository"} · New conversation</p>}
+					<p>Effort · {settings.effort || "Agent default"}</p>
+					<p>Account · {settings.accountId || "Default login"}</p>
+				{settings.approvalMode && <p>Saved policy · {policyLabel(settings.harness, settings.approvalMode)}</p>}
+					{scheduled && <p>{memoryLabel(settings)}</p>}
 				</> : "Unavailable"}
 			</div></li>
 			{turn && !failedLaunch && <li><MessageSquare /><div>
 				<strong>Assigned turn · {turn.outcome}</strong>
+				{turn.turnId && <p className="select-text">{turn.turnId}</p>}
+				{detail && turnPolicy(detail)}
 				{when(turn.startedAt)} – {when(turn.finishedAt)}
 			</div></li>}
 			<li><Clock /><div>
@@ -200,6 +217,7 @@ export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: Histo
 			{!online && !detail && <p>Reconnect to read run details.</p>}
 			{online && query.isPending && <Loading label="run details" />}
 			{!inspect && label !== "Succeeded" && <p>{summary(run, detail)}</p>}
+			{label === "Failed" && turn?.error?.includes("human approval or input") && <p className="text-xs text-muted-foreground">No approval is pending. Earlier actions may have completed. Review the instructions and policy before running again.</p>}
 			{turn?.answer && <div className={inspect ? "max-h-52 overflow-y-auto" : undefined}>
 				<InspectionMarkdown value={turn.answer} />
 			</div>}
@@ -208,11 +226,11 @@ export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: Histo
 			{files.map(file => !run.sessionId
 				? <p key={file.id} className="text-warning">{file.path} is unavailable on this host.</p>
 				: online && <RunArtifact key={file.id} {...props} run={run} sessionId={run.sessionId} file={file} />)}
-			{!inspect && detail && (!run.sessionId ? <p>No linked session recorded.</p> : online &&
+			{detail && (!run.sessionId ? !inspect && <p>No linked session recorded.</p> : online &&
 				<LinkedSession host={host} item={item} sessionId={run.sessionId} open={() => linked(item, run)} />)}
-			{!inspect && (run.errorMessage || turn?.error) && <details className="space-y-2 border-t pt-3">
+			{!inspect && run.errorMessage && run.errorMessage !== turn?.error && <details className="space-y-2 border-t pt-3">
 				<summary className="cursor-pointer font-medium">Show diagnostics</summary>
-				<pre className="select-text text-xs whitespace-pre-wrap">{[...new Set([run.errorMessage, turn?.error].filter(Boolean))].join("\n")}</pre>
+				<pre className="select-text text-xs whitespace-pre-wrap">{run.errorMessage}</pre>
 			</details>}
 		</div>
 		{!inspect && <Timeline run={run} detail={detail} />}

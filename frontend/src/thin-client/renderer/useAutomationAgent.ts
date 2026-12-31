@@ -1,0 +1,101 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { agentAccountsQueryKeyFor, agentAccountLabel, agentAccountProviderFor, fetchAgentAccounts, withoutSameLogins } from "../../renderer/hooks/useAgentAccounts";
+import { agentModelsQueryOptions, isRefreshingCatalog } from "../../renderer/hooks/useAgentModelsQuery";
+import { agentReadinessQueryKeyForHost, fetchAgentReadiness } from "../../renderer/hooks/useAgentReadinessQuery";
+import { useSettings } from "../../renderer/hooks/useSettings";
+import { isConcreteModelID, isModelSelectable, offeredCatalogModels } from "../../renderer/lib/agent-model-choices";
+import { buildRankedAgentOptions, DEFAULT_AGENT_PRIORITY_RANK, isLaunchableAgent } from "../../renderer/lib/agent-select-options";
+import type { RemoteHost } from "../../renderer/lib/remote-hosts";
+import { policies, policyError, type Agent } from "./automation-draft";
+import type { Capabilities } from "./automation-queries";
+import { useSessionDefaults } from "./session-preferences";
+import { defaultSwitchPick } from "./switch-defaults";
+
+// The chat picker can display cached suggestions. Only fresh reads for this
+// connection and selection can authorize a recurring launch.
+export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefined, agent: Partial<Agent> = {}, selecting = false, previousLogin?: string) {
+	const { hostId, revision, url } = host;
+	const client = useQueryClient();
+	const connection = [url, revision];
+	const enabled = Array.isArray(caps?.agents) && host.status === "connected";
+	const defaults = useSessionDefaults(hostId);
+	const settings = useSettings(hostId, enabled, revision);
+	const readiness = useQuery({
+		queryKey: [...agentReadinessQueryKeyForHost(hostId), ...connection], queryFn: () => fetchAgentReadiness(hostId),
+		enabled, retry: false, refetchInterval: 30_000,
+	});
+	const agents = buildRankedAgentOptions({
+		agents: readiness.data?.agents, fallbackAgents: [], priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
+		filter: row => isLaunchableAgent(row) && !!caps?.agents?.some(a => a.harness === row.id),
+	});
+	const eligible = agents.filter(row => caps?.agents?.some(a => a.harness === row.id && !a.unavailable && policies(a).length));
+	const first = eligible.find(row => row.id === defaults?.harness) ?? eligible[0] ?? agents[0];
+	const harness = agent.harness || first?.id || "";
+	const choice = caps?.agents?.find(a => a.harness === harness);
+	const provider = agentAccountProviderFor(harness);
+	const accounts = useQuery({
+		queryKey: [...agentAccountsQueryKeyFor(hostId), ...connection], queryFn: () => fetchAgentAccounts(false, hostId),
+		enabled: enabled && !!provider, retry: false, refetchInterval: 30_000,
+	});
+	const rows = accounts.data?.filter(row => row.provider === provider) ?? [];
+	const login = rows.find(row => row.default);
+	// Pin the actual login when one is advertised. An empty ID on an existing
+	// definition means follow the host default, never silently bind a replacement.
+	const accountId = selecting ? previousLogin ?? login?.id ?? "" : agent.accountId ?? "";
+	const account = accountId ? rows.find(row => row.id === accountId) : login;
+	const visible = withoutSameLogins(rows, accountId || login?.id);
+	const accountLabel = account ? (accountId ? "" : "Default login · ") + agentAccountLabel(account, visible)
+		: accountId || "Default login";
+	const options = visible.map(row => ({ id: row.id, label: agentAccountLabel(row, visible), disabled: !row.signedIn }));
+	if (provider && accounts.isSuccess && (!login || !accountId)) {
+		options.unshift({ id: "", label: accountId ? "Default login" : accountLabel, disabled: !!login && !login.signedIn });
+	}
+	const catalog = useQuery({
+		...agentModelsQueryOptions(harness, hostId, true),
+		queryKey: ["agent-models", hostId, harness, "automation", url, revision, accountId],
+		initialData: undefined, staleTime: 0, retry: false,
+		enabled: enabled && !!harness && (!provider || accounts.isSuccess),
+		refetchInterval: query => isRefreshingCatalog(query.state.data) ? 3000 : 30_000,
+	});
+	const catalogData = catalog.data?.agentId === harness && Array.isArray(catalog.data.models) ? catalog.data : undefined;
+	const disabled = settings.settings?.harnessDefaults?.[harness]?.disabledModels ?? [];
+	const models = offeredCatalogModels(catalogData, disabled).filter(m => isConcreteModelID(m.id) && !disabled.includes(m.id));
+	const model = models.find(m => agent.model ? m.id === agent.model : m.isDefault);
+	const loading = readiness.isPending || settings.isLoading || (!!provider && accounts.isPending) ||
+		(!!harness && catalog.isPending && !accounts.error);
+	const checking = loading || readiness.isFetching || accounts.isFetching || catalog.isFetching || settings.isFetching;
+	const lookupError = readiness.error ? "Could not check available Chat agents."
+		: settings.error ? "Could not check host settings."
+		: provider && accounts.error ? "Could not check accounts. Your login selection has been kept."
+		: harness && (catalog.error || (catalog.isSuccess && !catalogData)) ? "Could not check models for this agent." : undefined;
+	const available = agents.some(row => row.id === harness);
+	const hasModels = catalogData?.models.some(m => isConcreteModelID(m.id));
+	const problem = lookupError || (loading ? undefined : (
+		!agents.length ? "No Chat agents are ready. Set up an agent in Host settings, then refresh."
+		: !available ? "This agent is unavailable. Choose another agent or check its sign-in."
+		: (accountId && !account) || (account && !account.signedIn) ? "This account is unavailable. Sign in again or choose another account."
+		: agent.model && (!model || !isModelSelectable(model)) ? "This model is unavailable. Choose another model and review its effort."
+		: !agent.model && hasModels && !models.some(isModelSelectable) ? "No enabled model is available. Check the agent’s model settings."
+		: agent.effort && !model?.efforts?.includes(agent.effort) ? "The saved effort is unavailable. Choose another effort or reset it."
+		: policyError(choice, agent)
+	));
+	let initial: Agent | undefined;
+	if (selecting && enabled && !lookupError && !checking && available && choice) {
+		const pick = defaultSwitchPick(harness, catalogData, disabled, undefined, undefined, defaults);
+		initial = { harness, accountId, useMemories: false, memoryScope: "",
+			model: agent.model || pick.model || "", effort: agent.model ? agent.effort ?? "" : pick.effort ?? "",
+			approvalMode: policies(choice).includes("auto") ? "auto" : "" };
+	}
+	const valid = enabled && !!agent.harness && !!agent.approvalMode && !selecting && !problem && !loading;
+	return {
+		agents, choice, models, model, accountLabel, options, login, problem, initial, loading, harness,
+		valid, ready: valid && !checking,
+		refreshCapabilities: () => client.invalidateQueries({ queryKey: ["automations", hostId, ...connection, { capabilities: true }] }),
+		refresh: () => {
+			void settings.refetch();
+			void readiness.refetch();
+			if (provider) void accounts.refetch();
+			if (harness) void catalog.refetch();
+		},
+	};
+}

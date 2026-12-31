@@ -8,12 +8,15 @@ import { Pressable } from "../../renderer/components/ui/pressable";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { cn } from "../../renderer/lib/utils";
 import { useAutomationVersions, type Automation, type Version } from "./automation-queries";
+import { agentLabel } from "../../renderer/lib/agent-options";
+import { policyLabel } from "./automation-draft";
 import { Loading, ReadError, rowClass, time } from "./AutomationShared";
 
 const fields = {
 	displayName: "Name", enabled: "Status", rrule: "Schedule", timezone: "Time zone",
 	target: "Workspace", projectId: "Project", kind: "Agent type", mode: "Mode",
-	harness: "Harness", accountId: "Account", model: "Model", effort: "Reasoning effort",
+	harness: "Agent", accountId: "Account", model: "Model", effort: "Reasoning effort",
+	approvalMode: "Approval policy", useMemories: "AO memories", memoryScope: "Memory source",
 	templateId: "Template", useCase: "Use case", prompt: "Instructions",
 };
 type Field = keyof typeof fields;
@@ -21,13 +24,21 @@ const keys = Object.keys(fields) as Field[];
 
 function value(version: Version, field: Field) {
 	if (field === "enabled") return version.enabled ? "Active" : "Paused";
-	if (field === "projectId" && version.target === "standalone") return "No project";
+	if (field === "target" && version.target === "standalone") return "No repository";
+	if (field === "target" && version.target === "worktree") return "Private worktree";
+	if (field === "approvalMode" && version.approvalMode) return policyLabel(version.harness, version.approvalMode);
+	if (field === "harness" && version.harness) return agentLabel(version.harness);
+	if (field === "accountId") return version.accountId || "Default login";
+	if (field === "effort") return version.effort || "Agent default";
+	if (field === "model") return version.model || "Default model";
+	if (field === "useMemories") return version.useMemories ? "On" : "Off";
+	if (field === "memoryScope") return version.memoryScope || "None";
 	return version[field] || "Unavailable";
 }
 
 export function SavedSettings({ version }: { version: Version }) {
 	return <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-		{keys.filter(key => key !== "prompt").map(field => <div key={field} className="contents">
+		{keys.filter(key => key !== "prompt" && !(key === "projectId" && version.target === "standalone") && !(key === "mode" && !version.mode)).map(field => <div key={field} className="contents">
 			<dt className="text-muted-foreground">{fields[field]}</dt>
 			<dd className="min-w-0 select-text whitespace-pre-wrap">{value(version, field)}</dd>
 		</div>)}

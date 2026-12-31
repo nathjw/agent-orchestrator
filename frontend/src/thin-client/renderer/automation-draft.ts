@@ -1,7 +1,9 @@
+import { approvalCopyFor, approvalOrder } from "../../../../packages/product-ui/src/approval";
+import { agentLabel } from "../../renderer/lib/agent-options";
 import type { Automation, Capabilities, Preview, PreviewInput, Write } from "./automation-queries";
 
-export type Profile = Capabilities["agents"][number];
-export type Agent = Required<Pick<Automation, "accountId" | "harness" | "model" | "effort" | "approvalMode">>;
+export type ScheduledAgent = Capabilities["agents"][number];
+export type Agent = Required<Pick<Automation, "accountId" | "harness" | "model" | "effort" | "approvalMode" | "useMemories" | "memoryScope">>;
 export const repeats = ["Daily", "Weekdays", "Selected days", "Interval", "Cron", "RRULE"] as const;
 type Repeat = typeof repeats[number];
 export const days = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
@@ -27,6 +29,9 @@ export type Editing = {
 	draft: Draft;
 	toggle?: boolean;
 	pending?: Write;
+	// Resolve defaults once for a new selection. Never repair a saved choice on refresh.
+	selecting?: boolean;
+	logins?: Record<string, string>;
 };
 
 export function supported(caps?: Capabilities) {
@@ -35,7 +40,8 @@ export function supported(caps?: Capabilities) {
 }
 
 export function editable(item: Automation) {
-	return item.target === "standalone" && item.kind === "worker" && !item.projectId && !item.mode &&
+	return ((item.target === "standalone" && !item.projectId) || (item.target === "worktree" && !!item.projectId)) &&
+		item.kind === "worker" && !item.mode && !item.archivedAt &&
 		Number.isSafeInteger(item.revision) && item.revision > 0;
 }
 
@@ -50,13 +56,36 @@ export function offers(caps: Capabilities, repeat: Repeat) {
 	}
 }
 
-export function agentFor(profile?: Profile): Agent {
-	return { harness: profile?.harness ?? "", accountId: "", model: "", effort: "",
-		approvalMode: profile?.approvalModes.includes("auto") ? "auto" : "" };
+// The daemon decides availability. Never interpret an inherited or hybrid
+// Chat policy as unattended, even if it appears in an agent's list.
+export function policies(agent?: ScheduledAgent) {
+	return approvalOrder.filter(mode => agent?.approvalModes.includes(mode) && (
+		mode === "default" && agent.harness === "codex" ||
+		mode === "auto" && agent.harness === "deepseek-harness" ||
+		mode === "bypass-permissions" && agent.harness !== "codex"
+	));
 }
 
-export function matchingProfile(profiles: Profile[], agent: Partial<Agent>) {
-	return profiles.find(p => p.harness === agent.harness && p.approvalModes.includes(agent.approvalMode ?? ""));
+export function policyLabel(harness?: string, mode?: string) {
+	const known = approvalOrder.find(m => m === mode);
+	return known ? approvalCopyFor(harness)[known].label : mode || "Choose a policy";
+}
+
+export function memoryLabel(agent: Partial<Agent>) {
+	if (!agent.useMemories) return "AO memories off";
+	return agent.memoryScope === "host" ? "Host memories" : agent.memoryScope === "project" ? "Project memories" : "Memory source unavailable";
+}
+
+export function policyError(choice: ScheduledAgent | undefined, agent: Partial<Agent>) {
+	if (!choice) return "This Chat agent is unavailable. Choose another agent or refresh settings.";
+	const modes = policies(choice);
+	if (!modes.length) return "No approval policy can run without asking a person. Choose another agent.";
+	if (choice.unavailable) return choice.unavailable;
+	if (!agent.approvalMode) return undefined;
+	if (!modes.some(mode => mode === agent.approvalMode)) return "The saved approval policy is unavailable. Choose a supported policy.";
+	if (agent.useMemories && (choice.memoryStatus !== "available" || !["host", "project"].includes(choice.memoryScope ?? "") ||
+		agent.memoryScope !== choice.memoryScope)) return "The memory source changed or is unavailable. Turn memories off or select the new source.";
+	return undefined;
 }
 
 // Recognize only the exact presets we can edit losslessly. DTSTART and all
@@ -80,14 +109,15 @@ export function startEditing(caps: Capabilities, base?: Automation, toggle = fal
 		displayName: "", prompt: "", enabled: true, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
 		repeat: offers(caps, "Weekdays") ? "Weekdays" : repeats.find(value => offers(caps, value)) ?? "RRULE",
 		at: "08:30", selected: weekdays, minutes: "60", cron: "30 8 * * 1-5", rrule: "",
-		...agentFor(caps.agents.find(p => p.approvalModes.includes("auto"))),
+		harness: "", accountId: "", model: "", effort: "", approvalMode: "", useMemories: false, memoryScope: "",
 		...(base && {
 			displayName: base.displayName, prompt: base.prompt, enabled: base.enabled, timezone: base.timezone,
+			useMemories: !!base.useMemories, memoryScope: base.memoryScope ?? "",
 			approvalMode: base.approvalMode ?? "", harness: base.harness ?? "", accountId: base.accountId ?? "", model: base.model ?? "", effort: base.effort ?? "",
 			rrule: base.rrule, ...preset(base.rrule),
 		}),
 	};
-	return { base, capabilities: caps, initial: draft, draft: toggle ? { ...draft, enabled: !draft.enabled } : draft, toggle };
+	return { base, selecting: !base, capabilities: caps, initial: draft, draft: toggle ? { ...draft, enabled: !draft.enabled } : draft, toggle };
 }
 
 export function plain(repeat: Repeat) {
@@ -115,7 +145,8 @@ function ruleChanged({ draft, initial, base }: Editing) {
 }
 
 function agentChanged({ draft, initial }: Editing) {
-	return draft.approvalMode !== initial.approvalMode || draft.accountId !== initial.accountId || draft.harness !== initial.harness ||
+	return draft.useMemories !== initial.useMemories || draft.memoryScope !== initial.memoryScope ||
+		draft.approvalMode !== initial.approvalMode || draft.accountId !== initial.accountId || draft.harness !== initial.harness ||
 		draft.model !== initial.model || draft.effort !== initial.effort;
 }
 
@@ -131,21 +162,21 @@ export function scheduleError(draft: Draft, caps: Capabilities) {
 	return undefined;
 }
 
-function agentFields({ harness, accountId, model, effort, approvalMode }: Agent) {
-	return { harness, accountId, model, effort, approvalMode };
+function agentFields({ harness, accountId, model, effort, approvalMode, useMemories, memoryScope }: Agent) {
+	return { harness, accountId, model, effort, approvalMode, useMemories, memoryScope };
 }
 
 export function previewInput(edit: Editing, caps: Capabilities): PreviewInput {
 	const { draft, base } = edit;
 	return {
-		target: "standalone", automationId: base?.id, ...agentFields(draft),
+		target: base?.target ?? "standalone", projectId: base?.projectId || undefined, automationId: base?.id, ...agentFields(draft),
 		count: draft.repeat !== "Interval" && caps.maxPreviewCount >= 7 ? 7 : 3,
 		...(!base || ruleChanged(edit) ? ruleInput(draft, base?.rrule) : {}),
 		...(!base || draft.timezone !== base.timezone ? { timezone: draft.timezone.trim() } : {}),
 	};
 }
 
-const fields = { displayName: "Name", prompt: "Instructions", harness: "Harness", accountId: "Account", model: "Model", effort: "Effort", timezone: "Time zone", enabled: "Status" };
+const fields = { displayName: "Name", prompt: "Instructions", timezone: "Time zone", enabled: "Status" };
 export function changes(edit: Editing) {
 	const { draft, initial } = edit;
 	const show = (value: string | boolean) => typeof value === "boolean" ? value ? "Active" : "Paused" : value;
@@ -154,6 +185,13 @@ export function changes(edit: Editing) {
 		if (draft[key] === initial[key]) continue;
 		lines.push(key === "prompt" ? "Instructions updated" : `${fields[key]} · ${show(initial[key])} → ${show(draft[key])}`);
 	}
+	if (draft.harness !== initial.harness) lines.push(`Agent · ${agentLabel(initial.harness)} → ${agentLabel(draft.harness)}`);
+	for (const [key, label] of [["accountId", "Account"], ["model", "Model"], ["effort", "Effort"]] as const) {
+		if (draft[key] !== initial[key]) lines.push(`${label} · ${initial[key] || "Default"} → ${draft[key] || "Default"}`);
+	}
+	if (draft.approvalMode !== initial.approvalMode || draft.harness !== initial.harness)
+		lines.push(`Approval policy · ${policyLabel(initial.harness, initial.approvalMode)} → ${policyLabel(draft.harness, draft.approvalMode)}`);
+	if (memoryLabel(draft) !== memoryLabel(initial)) lines.push(`Memories · ${memoryLabel(initial)} → ${memoryLabel(draft)}`);
 	if (ruleChanged(edit)) lines.push(`Schedule · ${describe(initial)} → ${describe(draft)}`);
 	return lines;
 }

@@ -105,6 +105,7 @@ export interface AgentSwitchProps {
 	agents?: Array<{ id: string; label: string }>;
 	/** Which agents settings "Manage agents" opens: a Cloud session's are the Cloud ones. */
 	account?: AccountChoice;
+	pickerLabel?: string;
 }
 
 export interface AccountChoice {
@@ -383,8 +384,8 @@ export function AgentModelPicker({
 				disabled={disabled && agentSwitch.disabled}
 				onPointerEnter={warmCatalogs}
 				onFocus={warmCatalogs}
-				aria-label={confirmSwitch ? "Switch to another agent" : terminal ? "Agent running in this terminal" : "Agent, model and reasoning effort for the next message"}
-				title={title ?? (terminal ? "Switch to another agent" : "Agent, model and reasoning effort for the next message")}
+				aria-label={agentSwitch.pickerLabel ?? (confirmSwitch ? "Switch to another agent" : terminal ? "Agent running in this terminal" : "Agent, model and reasoning effort for the next message")}
+				title={title ?? agentSwitch.pickerLabel ?? (terminal ? "Switch to another agent" : "Agent, model and reasoning effort for the next message")}
 				className={cn(TRIGGER_CLASS, terminal ? "w-full justify-start" : undefined)}
 				showCaret={false}
 				data-shortcut-target={terminal ? undefined : "model-picker"}

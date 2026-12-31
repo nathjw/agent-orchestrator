@@ -9,18 +9,21 @@ import { useSettings } from "../hooks/useSettings";
 import { clientForHost, clientForSessionHost } from "../lib/host-clients";
 import { apiErrorMessage } from "../lib/api-client";
 
-export function MemoryOptIn({ value, onChange, directory, harness, disabled }: {
+export function MemoryOptIn({ value, onChange, directory, harness, disabled, source }: {
 	value: boolean;
 	onChange: (value: boolean) => void;
 	directory?: string;
+	source?: "host" | "project";
 	harness: string;
 	disabled?: boolean;
 }) {
 	if (harness === "claude-code") return null;
-	const help = directory ? `Load memory guidance and MEMORY.md from ${directory}. File access uses the agent’s permissions.` : "The memory directory needs to be configured in this host’s Session defaults or project settings.";
+	const help = source ? `Load AO memory guidance and MEMORY.md from the ${source} memory folder in each new conversation. File access uses the agent’s permissions.`
+		: directory ? `Load memory guidance and MEMORY.md from ${directory}. File access uses the agent’s permissions.`
+		: "The memory directory needs to be configured in this host’s Session defaults or project settings.";
 	return <div className="flex items-center gap-1 text-xs">
 		<label className="flex items-center gap-2 whitespace-nowrap has-disabled:text-muted-foreground">
-			<input type="checkbox" checked={value} disabled={disabled || (!directory && !value)} onChange={event => onChange(event.target.checked)} />
+			<input type="checkbox" checked={value} disabled={disabled || (!directory && !source && !value)} onChange={event => onChange(event.target.checked)} />
 			Use memories
 		</label>
 		<Popover>
