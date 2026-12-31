@@ -13,6 +13,7 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 import zipfile
 import zlib
 from urllib.parse import parse_qs, urlsplit
@@ -37,8 +38,10 @@ def has_text(node, value):
     return value.lower() in (node["text"] + node["content-desc"]).lower()
 
 
-def find(description, predicate, *, index=0, visible=(), attempts=6, **expected):
-    for _ in range(attempts):
+def find(description, predicate, *, index=0, visible=(), attempts=6, interval=0, **expected):
+    for attempt in range(attempts):
+        if attempt and interval:
+            time.sleep(interval)
         xml = adb("exec-out", "uiautomator", "dump", "/dev/tty")
         if "</hierarchy>" not in xml:
             continue
@@ -52,7 +55,7 @@ def find(description, predicate, *, index=0, visible=(), attempts=6, **expected)
         if len(matches) > index and all(matches[index].get(k) == v for k, v in expected.items()):
             return matches[index]
     # Fixed accessibility markers only. Never print the tree or form values.
-    for marker in ("Pair a host", "No host paired.", "Couldn’t start", "Try again", "com.android.systemui",
+    for marker in (package, "android.webkit.WebView", "Pair a host", "No host paired.", "Couldn’t start", "Try again", "com.android.systemui",
                    "Paired hosts", "Discard changes?", "Host settings", "Starting…",
                    "Needs you · 0?", "Needs you · 0+", "Needs you · 0", "Needs you · 1", "Last known", "Workflow decision", "Activity ·",
                    "Lab 0", "Manage hosts", "Offline", "Verified", "Refresh Inbox", "Tasks", "Queue"):
@@ -61,8 +64,8 @@ def find(description, predicate, *, index=0, visible=(), attempts=6, **expected)
     raise RuntimeError("Missing " + " with ".join((description, *visible)))
 
 
-def text(value, *, visible=(), attempts=6):
-    return find(value, lambda node: has_text(node, value), visible=visible, attempts=attempts)
+def text(value, *, visible=(), attempts=6, interval=0):
+    return find(value, lambda node: has_text(node, value), visible=visible, attempts=attempts, interval=interval)
 
 
 def control(label, *, visible=()):
@@ -1148,7 +1151,9 @@ def launch_candidate(name):
     version = "1.2.3" if name == "new" else "1.2.3-rc.1"
     if "versionName=" + version not in adb("shell", "dumpsys", "package", package).split():
         raise RuntimeError("Unexpected installed candidate version")
-    adb("shell", "am", "start", "-W", "-S", "-n", component)
+    launch = adb("shell", "am", "start", "-W", "-S", "-n", component)
+    if "Status: ok" not in launch.splitlines():
+        raise RuntimeError("Candidate activity did not start")
 
 
 def open_settings(version):
@@ -1241,8 +1246,9 @@ if upgrade:
         raise RuntimeError("Cold install requires an empty AVD")
     launch_candidate("old")
     # am start -W can finish before the first WebView accessibility tree.
-    # Match smoke.sh's cold-start allowance and require both markers together.
-    text("Pair a host", visible=("No host paired.",), attempts=12)
+    # As in smoke.sh, leave a second between UI Automator sessions on cold
+    # start. Both markers must be present in one dump from this candidate.
+    text("Pair a host", visible=("No host paired.",), attempts=12, interval=1)
     print("Cold release install rendered offline React pairing")
 if adaptive:
     adb("install", "-r", os.environ.get("AO_MEDIA_BASE_APK", "app/build/outputs/apk/fixture/app-fixture.apk") if media_only else "app/build/outputs/apk/fixture/app-fixture.apk")
