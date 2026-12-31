@@ -408,8 +408,11 @@ func upsertPRWithIdentity(ctx context.Context, q *gen.Queries, pr domain.PullReq
 	return nil
 }
 
-// Return only an alias that can safely be persisted. A reused repository path
-// must neither move a different PR nor hide it behind the new URL.
+func conflictingPRIDs(stored, incoming string) bool {
+	return stored != "" && incoming != "" && stored != incoming
+}
+
+// findPRIdentityCandidates returns matching rows and the alias safe to persist.
 func findPRIdentityCandidates(ctx context.Context, q *gen.Queries, pr domain.PullRequest) (map[string]gen.PR, string, error) {
 	candidates := map[string]gen.PR{}
 	addCandidate := func(row gen.PR, err error) error {
@@ -424,6 +427,11 @@ func findPRIdentityCandidates(ctx context.Context, q *gen.Queries, pr domain.Pul
 	}
 	if err := addCandidate(q.GetPR(ctx, pr.URL)); err != nil {
 		return nil, "", err
+	}
+	// Both the ownership update and PR upsert write directly to this URL.
+	// Reject a collision before either can overwrite the existing PR.
+	if destination, ok := candidates[pr.URL]; ok && conflictingPRIDs(destination.ProviderID, pr.ProviderID) {
+		return nil, "", ports.ErrPRIdentityConflict
 	}
 	alias := pr.URLAlias
 	for _, previous := range []string{pr.URLAlias, pr.ClaimOriginURL} {
@@ -441,7 +449,7 @@ func findPRIdentityCandidates(ctx context.Context, q *gen.Queries, pr domain.Pul
 		}
 		for _, url := range urls {
 			row, err := lookup(ctx, url)
-			if err == nil && row.ProviderID != "" && pr.ProviderID != "" && row.ProviderID != pr.ProviderID {
+			if err == nil && conflictingPRIDs(row.ProviderID, pr.ProviderID) {
 				if previous == alias {
 					alias = ""
 				}

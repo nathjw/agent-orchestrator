@@ -2357,6 +2357,8 @@ func writeSessionPRError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PR_NOT_FOUND", "Unknown PR", nil)
 	case errors.Is(err, sessionsvc.ErrPRNotOpen):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "PR_NOT_OPEN", "PR is not open", nil)
+	case errors.Is(err, ports.ErrPRIdentityConflict):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "PR_IDENTITY_CONFLICT", "This URL is already tracked with a different PR ID. Takeover cannot replace it.", nil)
 	case errors.As(err, &claimed):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "PR_CLAIMED_BY_ACTIVE_SESSION", "PR is already claimed by active session "+string(claimed.Owner)+" (omit --no-takeover to steal)", map[string]any{"ownerSessionId": string(claimed.Owner)})
 	case errors.Is(err, sessionsvc.ErrSessionNotClaimable):

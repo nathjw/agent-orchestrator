@@ -39,6 +39,10 @@ type PRClaimer interface {
 	ClaimPR(ctx context.Context, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ReviewWriteMode, allowActiveTakeover bool) (ClaimOutcome, error)
 }
 
+// ErrPRIdentityConflict means the canonical URL already belongs to a different
+// provider PR. Transferring ownership cannot resolve this conflict.
+var ErrPRIdentityConflict = errors.New("PR URL already belongs to a different PR ID")
+
 // ErrPRClaimedByActiveSession is returned by PRClaimer.ClaimPR when takeover is
 // explicitly disallowed and the existing owner is still alive.
 var ErrPRClaimedByActiveSession = errors.New("pr claimed by active session")

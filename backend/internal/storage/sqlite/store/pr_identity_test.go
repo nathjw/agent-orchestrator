@@ -143,6 +143,65 @@ func TestClaimPRChecksStableIdentityOwnerBeforeReconciliation(t *testing.T) {
 	}
 }
 
+func TestClaimPRRejectsConflictingDestinationIdentity(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	seedProject(t, s, "repo")
+	claimant, err := s.CreateSession(ctx, sampleRecord("repo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateSession(ctx, sampleRecord("repo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	source := domain.PullRequest{
+		URL: "https://github.com/acme/web/pull/7", SessionID: claimant.ID, Number: 7, Provider: "github", Host: "github.com",
+		Repo: "acme/web", ProviderID: "PR_web_7", HeadSHA: "open-head", UpdatedAt: now,
+	}
+	destination := domain.PullRequest{
+		URL: "https://github.com/new/web/pull/7", SessionID: other.ID, Number: 7, Provider: "github", Host: "github.com",
+		Repo: "new/web", ProviderID: "PR_other", HeadSHA: "merged-head", Merged: true, UpdatedAt: now,
+	}
+	for _, pr := range []domain.PullRequest{source, destination} {
+		if err := s.WriteSCMObservation(ctx, pr,
+			[]domain.PullRequestCheck{{Name: "build", CommitHash: pr.HeadSHA, Status: domain.PRCheckPassed, CreatedAt: now}},
+			[]domain.PullRequestReview{{ID: pr.ProviderID, Author: "alice", State: domain.ReviewApproved, SubmittedAt: now}},
+			nil, nil, ports.ReviewWriteReplace); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	incoming := source
+	incoming.URL, incoming.Repo, incoming.ClaimOriginURL = destination.URL, destination.Repo, source.URL
+	incoming.UpdatedAt = now.Add(time.Minute)
+	_, err = s.ClaimPR(ctx, incoming, nil, nil, nil, nil, ports.ReviewWritePreserve, true)
+	if !errors.Is(err, ports.ErrPRIdentityConflict) {
+		t.Errorf("takeover error = %v, want PR identity conflict", err)
+	}
+	// An observer refresh through the old URL must respect the same boundary.
+	incoming.ClaimOriginURL, incoming.URLAlias = "", source.URL
+	if err := s.WriteSCMObservation(ctx, incoming, nil, nil, nil, nil, ports.ReviewWritePreserve); !errors.Is(err, ports.ErrPRIdentityConflict) {
+		t.Errorf("observation error = %v, want PR identity conflict", err)
+	}
+	for _, want := range []domain.PullRequest{source, destination} {
+		got, found, err := s.GetPR(ctx, want.URL)
+		if err != nil || !found || got.URL != want.URL || got.SessionID != want.SessionID ||
+			got.ProviderID != want.ProviderID || got.Merged != want.Merged || got.HeadSHA != want.HeadSHA || !got.UpdatedAt.Equal(want.UpdatedAt) {
+			t.Errorf("PR at %s = %+v, found=%t, err=%v", want.URL, got, found, err)
+		}
+		checks, err := s.ListChecks(ctx, want.URL)
+		if err != nil || len(checks) != 1 || checks[0].CommitHash != want.HeadSHA {
+			t.Errorf("checks at %s = %+v, err=%v", want.URL, checks, err)
+		}
+		reviews, err := s.ListPRReviews(ctx, want.URL)
+		if err != nil || len(reviews) != 1 || reviews[0].ID != want.ProviderID {
+			t.Errorf("reviews at %s = %+v, err=%v", want.URL, reviews, err)
+		}
+	}
+}
+
 func TestWriteSCMObservationReconcilesByStableIdentityWithoutURLAlias(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
