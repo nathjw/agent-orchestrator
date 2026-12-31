@@ -1,0 +1,444 @@
+import { useQuery } from "@tanstack/react-query";
+import { useRouterState } from "@tanstack/react-router";
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+	AlertTriangle, ArrowLeft, Bot, CalendarClock, ChevronDown, CircleAlert, Clock, History,
+	LoaderCircle, MessageSquare, Pause, Search, Server, Zap,
+} from "../../renderer/components/app-icons";
+import { noDragStyle, PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
+import { formatDuration } from "../../renderer/components/SessionMemoryPanel";
+import { Button } from "../../renderer/components/ui/button";
+import {
+	Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger,
+	settingsDialogBodyClass, settingsDialogContentClass, settingsDialogFooterClass, settingsDialogHeaderClass,
+} from "../../renderer/components/ui/dialog";
+import { Input } from "../../renderer/components/ui/input";
+import { Pressable } from "../../renderer/components/ui/pressable";
+import { Skeleton } from "../../renderer/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../renderer/components/ui/tabs";
+import { useHostConnection } from "../../renderer/hooks/useHostConnection";
+import { agentLabel } from "../../renderer/lib/agent-options";
+import { useBackNavigation } from "../../renderer/lib/back-navigation";
+import { remoteHostStatus, type RemoteHost } from "../../renderer/lib/remote-hosts";
+import { useShell } from "../../renderer/lib/shell-context";
+import { referenceOwnerQuery } from "../../renderer/lib/use-artifact-reference";
+import { cn } from "../../renderer/lib/utils";
+import {
+	MissingAutomation, UnsupportedRead, useAutomation, useAutomationRejected, useAutomationRuns, useAutomations, type Automation, type Run,
+} from "./automation-queries";
+import { useArchivedProjects } from "./Archive";
+import { RemoteHomeContext } from "./RemoteHome";
+
+const rowClass = "flex w-full min-w-0 items-center gap-2.5 rounded-md p-2.5 hover:bg-interactive-hover focus-visible:bg-interactive-hover";
+const emptyClass = "flex min-h-64 flex-col items-center justify-center gap-3 text-center text-muted-foreground";
+const status = (item: Automation) => item.enabled ? "Active" : "Paused";
+const result = (run: Run) => run.status === "completed" ? "Completed · Session ended"
+	: run.status.slice(0, 1).toUpperCase() + run.status.slice(1);
+
+function timestamp(value?: string | null) {
+	return value && !value.startsWith("0001-") ? Date.parse(value) : NaN;
+}
+
+function time(value: string, zone: string) {
+	if (!Number.isFinite(timestamp(value))) return "Time unavailable";
+	try {
+		if (!zone) return value;
+		return new Date(value).toLocaleString("en-AU", { timeZone: zone, dateStyle: "medium", timeStyle: "short" });
+	} catch {
+		return value;
+	}
+}
+
+// Only abbreviate the exact daily/weekly forms saved by the daemon's cron converter.
+function schedule(rule: string) {
+	const days: Record<string, string> = {
+		MO: "Mondays", TU: "Tuesdays", WE: "Wednesdays", TH: "Thursdays", FR: "Fridays",
+		SA: "Saturdays", SU: "Sundays", "MO,TU,WE,TH,FR": "Weekdays",
+	};
+	const match = /^(?:DTSTART[^\n]*\n)?(?:RRULE:)?FREQ=(?:DAILY|WEEKLY;BYDAY=([A-Z,]+));BYHOUR=(\d+);BYMINUTE=(\d+);BYSECOND=0$/.exec(rule);
+	if (!match || (match[1] && !days[match[1]])) return rule;
+	return `${match[1] ? days[match[1]] : "Daily"} · ${match[2].padStart(2, "0")}:${match[3].padStart(2, "0")}`;
+}
+
+function Loading({ label }: { label: string }) {
+	return <div role="status" className="space-y-3">
+		<span className="flex items-center gap-2 text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />Loading {label}…</span>
+		{[1, 2, 3].map(i => <Skeleton key={i} className="h-14 motion-reduce:animate-none" />)}
+	</div>;
+}
+
+function ReadError({ error, retry, cached }: { error: Error; retry: () => void; cached?: boolean }) {
+	const unsupported = error instanceof UnsupportedRead;
+	return <div role="alert" className={cached ? "mb-4 flex flex-wrap items-center gap-2 rounded-lg bg-warning/10 p-3 text-warning" : emptyClass}>
+		{unsupported ? <Server /> : <AlertTriangle />}
+		{unsupported && <strong>Automations unavailable</strong>}
+		<span>{error.message} {cached && "Showing last known data."}</span>
+		<Button variant="secondary" onClick={retry}>Try again</Button>
+	</div>;
+}
+
+function Filters<T extends string>({ choices, value, change }: { choices: T[]; value: T; change: (v: T) => void }) {
+	return <div className="flex flex-wrap gap-1.5">
+		{choices.map(choice => <Button key={choice} variant="outline" aria-pressed={choice === value}
+			className="aria-pressed:border-ring aria-pressed:bg-interactive-active" onClick={() => change(choice)}>{choice}</Button>)}
+	</div>;
+}
+
+type View = {
+	search: string;
+	filter: "All" | "Active" | "Paused";
+	id?: string;
+	tab: string;
+	pages: number;
+	runs: "All" | "Completed" | "Failed";
+};
+type RunTarget = Pick<Run, "id" | "scheduledFor">;
+type Position = { top: number; focus?: string; run?: RunTarget };
+type Snapshot = { view: View; list: Position; detail: Position; rail: number };
+
+// One lightweight snapshot per browser history slot. Verify the entry key
+// because a new navigation can reuse an index after Back.
+export type AutomationViews = Map<number, { key: string; snapshot: Snapshot }>;
+
+export function AutomationLibrary({ hostId, views }: { hostId: string; views: AutomationViews }) {
+	const { remoteHosts, retryRemoteHosts } = useShell();
+	const host = remoteHosts?.find(h => h.hostId === hostId);
+	const home = useContext(RemoteHomeContext);
+	const rejected = useAutomationRejected(host);
+	const entry = useRouterState({ select: state => state.location.state });
+	if (!host || !home) return <p role="status" className="p-6">Host unavailable.</p>;
+	if (rejected) {
+		return <ReadError error={new Error("Password rejected. Pair this device again to view automations.")} retry={() => retryRemoteHosts?.()} />;
+	}
+	if (host.failureReason === "incompatible") {
+		return <ReadError error={new UnsupportedRead("This host is incompatible. Reconnect after updating the daemon.")} retry={() => retryRemoteHosts?.()} />;
+	}
+	const projects = new Map(home.workspaces.filter(w => w.hostId === hostId).map(w => [w.id, w.name]));
+	const key = JSON.stringify([hostId, host.url, entry.__TSR_key]);
+	const saved = views.get(entry.__TSR_index);
+	return <Library key={key} host={host} initial={saved?.key === key ? saved.snapshot : undefined}
+		save={snapshot => views.set(entry.__TSR_index, { key, snapshot })}
+		project={item => projects.get(item.projectId) ?? item.projectId} reconnect={retryRemoteHosts}
+		openSession={home.onSession} />;
+}
+
+type LibraryProps = {
+	host: RemoteHost;
+	initial?: Snapshot;
+	save: (snapshot: Snapshot) => void;
+	project: (item: Automation) => string;
+	reconnect?: () => void;
+	openSession: (projectId: string, sessionId: string, hostId: string) => void;
+};
+
+function Library({ host, initial: saved, save, project, reconnect, openSession }: LibraryProps) {
+	const query = useAutomations(host);
+	const [waitingForRuns, setWaitingForRuns] = useState(!!saved?.view.id && saved.view.tab === "Runs");
+	const [view, setView] = useState<View>(saved?.view ?? { search: "", filter: "All", tab: "Overview", runs: "All", pages: 1 });
+	const list = useRef<Position>({ top: 0, ...saved?.list });
+	const detail = useRef<Position>({ top: 0, ...saved?.detail });
+	const pane = useRef<HTMLDivElement>(null);
+	const rail = useRef<HTMLElement>(null);
+	const search = useRef<HTMLInputElement>(null);
+	const back = useRef<HTMLButtonElement>(null);
+	const update = (patch: Partial<View>) => {
+		setWaitingForRuns(false);
+		setView(current => ({ ...current, ...patch }));
+	};
+	const leave = () => update({ id: undefined });
+	useBackNavigation(!!view.id, leave);
+	const select = (id: string, fromRail: boolean) => {
+		if (id === view.id) return;
+		if (!view.id) list.current = { top: pane.current?.scrollTop ?? 0, focus: (fromRail ? "rail-" : "list-") + id };
+		detail.current = { top: 0 };
+		update({ id, tab: "Overview", runs: "All", pages: 1 });
+	};
+	const linked = (item: Automation, run: Run) => {
+		if (!run.sessionId) return;
+		detail.current.run = { id: run.id, scheduledFor: run.scheduledFor };
+		openSession(item.projectId, run.sessionId, host.hostId);
+	};
+	const remember = useEffectEvent(() => {
+		const position = view.id ? detail.current : list.current;
+		position.top = pane.current?.scrollTop ?? 0;
+		save({ view, list: list.current, detail: detail.current, rail: rail.current?.scrollTop ?? 0 });
+	});
+	useLayoutEffect(() => () => remember(), []);
+	const waitingForList = !!saved && query.isPending && host.status === "connected";
+	useLayoutEffect(() => {
+		if (!waitingForList && rail.current) rail.current.scrollTop = saved?.rail ?? 0;
+	}, [saved, waitingForList]);
+	useLayoutEffect(() => {
+		if (waitingForList || waitingForRuns) return;
+		const position = view.id ? detail.current : list.current;
+		if (pane.current) pane.current.scrollTop = position.top;
+		const frame = requestAnimationFrame(() => {
+			const root = position.focus?.startsWith("rail-") ? rail.current : pane.current;
+			const focus = position.run ? "run-" + position.run.id : position.focus;
+			const row = focus && Array.from(root?.querySelectorAll<HTMLElement>("[data-row]") ?? [])
+				.find(node => node.dataset.row === focus);
+			(row || (view.id ? back.current : search.current))?.focus({ preventScroll: true });
+			if (row && position.run) row.scrollIntoView({ block: "nearest" });
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [view.id, waitingForList, waitingForRuns]);
+
+	const term = view.search.trim().toLocaleLowerCase();
+	const connected = host.status === "connected";
+	const unsupported = connected && query.error instanceof UnsupportedRead;
+	const rows = unsupported ? [] : (query.data ?? []).filter(item => (view.filter === "All" || status(item) === view.filter) &&
+		[item.displayName, item.projectId, project(item)].some(text => text.toLocaleLowerCase().includes(term)));
+	const selected = query.data?.find(item => item.id === view.id);
+	return <>
+		<PageTopbar lead={<>
+			{view.id && <Button ref={back} style={noDragStyle} variant="quiet" size="icon-sm" aria-label="Back to automations" onClick={leave}><ArrowLeft /></Button>}
+			<PageTopbarTitle icon={<Zap className="size-4" />}>Automations</PageTopbarTitle>
+			<span className="truncate text-xs text-muted-foreground">/ {host.label}</span>
+		</>} />
+		<div className="@container flex min-h-0 flex-1 text-sm">
+			<div className="flex min-h-0 w-full flex-col @2xl:flex-row">
+				<div className={cn("flex min-h-0 shrink-0 flex-col border-b bg-sidebar p-3 @2xl:w-56 @2xl:border-r @2xl:border-b-0",
+					view.id && "@max-2xl:hidden")}>
+					<label className="relative">
+						<Search className="absolute top-2 left-2 size-4 text-muted-foreground" />
+						<Input ref={search} type="search" className="pl-8" placeholder="Find automations" aria-label="Find automations by name or project"
+							value={view.search} onChange={e => update({ search: e.target.value })} />
+					</label>
+					<nav ref={rail} aria-label="Automation schedules" className="hidden min-h-0 overflow-y-auto @2xl:block">
+						{(["Active", "Paused"] as const).map(group => {
+							const items = rows.filter(item => status(item) === group);
+							return items.length > 0 && <section key={group}>
+								<h2 className="mt-5 mb-1 px-2 text-xs text-muted-foreground">{group}</h2>
+								{items.map(item => <ScheduleRow key={item.id} item={item} active={view.id === item.id} onClick={() => select(item.id, true)} />)}
+							</section>;
+						})}
+					</nav>
+				</div>
+				<div ref={pane} className="min-w-0 flex-1 space-y-4 overflow-y-auto p-5 @2xl:p-6 [overflow-wrap:anywhere]">
+					{!connected && <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg bg-warning/10 p-3 text-warning">
+						<AlertTriangle className="size-4" />
+						{host.status === "connecting" ? "Connecting…" : host.failureReason ? remoteHostStatus(host) : "Host offline."}
+						{query.data && " Showing last known data. Times may have changed."}
+						{host.status === "offline" && <Button variant="quiet" onClick={reconnect}>Reconnect</Button>}
+					</div>}
+					{connected && query.error && <ReadError error={query.error} retry={() => void query.refetch()} cached={!!query.data && !unsupported} />}
+					{!unsupported && (view.id ? <Detail key={view.id} host={host} id={view.id} fallback={selected}
+						project={project} view={view} update={update} linked={linked} target={waitingForRuns ? saved?.detail.run : undefined} runsReady={pages => {
+							setWaitingForRuns(false);
+							if (pages > view.pages) update({ pages });
+						}} /> : <>
+						<h1 className="border-b pb-2 text-xl font-semibold">Automations</h1>
+						{connected && query.isPending && <Loading label="automations" />}
+						{query.data && (query.data.length === 0 ? <div className={emptyClass}>
+							<CalendarClock /><strong className="text-foreground">No automations yet</strong>
+							Schedules created on this host will appear here.
+						</div> : <>
+							<Filters choices={["All", "Active", "Paused"]} value={view.filter} change={filter => update({ filter })} />
+							{rows.length ? <section aria-label="Automation list">
+								<h2 className="mb-2 font-semibold">{rows.length} automation{rows.length === 1 ? "" : "s"}</h2>
+								<div className="divide-y">{rows.map(item => <ScheduleRow key={item.id} item={item}
+									project={project(item)} onClick={() => select(item.id, false)} />)}</div>
+							</section> : <div className={emptyClass}>
+								<Search /><strong className="text-foreground">No matches</strong>Try another name or clear the filters.
+								<Button onClick={() => { update({ search: "", filter: "All" }); search.current?.focus(); }}>Clear filters</Button>
+							</div>}
+						</>)}
+					</>)}
+				</div>
+			</div>
+		</div>
+	</>;
+}
+
+function ScheduleRow({ item, project, active, onClick }: {
+	item: Automation; project?: string; active?: boolean; onClick: () => void;
+}) {
+	const Icon = item.enabled ? CalendarClock : Pause;
+	return <Pressable data-row={(project ? "list-" : "rail-") + item.id} className={cn(rowClass, active && "bg-interactive-active")}
+		aria-current={active ? "page" : undefined} onClick={onClick}>
+		<Icon className="size-4 shrink-0 text-muted-foreground" />
+		<span className="min-w-0 flex-1">
+			<span className="block truncate font-medium">{item.displayName}</span>
+			<span className="block truncate text-xs text-muted-foreground">{project && project + " · "}{schedule(item.rrule)}</span>
+		</span>
+		{project && <span className="text-xs text-muted-foreground">{status(item)}</span>}
+	</Pressable>;
+}
+
+type DetailProps = {
+	host: RemoteHost;
+	id: string;
+	fallback?: Automation;
+	project: LibraryProps["project"];
+	view: View;
+	update: (patch: Partial<View>) => void;
+	linked: (item: Automation, run: Run) => void;
+	target?: RunTarget;
+	runsReady: (pages: number) => void;
+};
+
+function Detail({ host, id, fallback, project, view, update, linked, target, runsReady }: DetailProps) {
+	const query = useAutomation(host, id);
+	const connected = host.status === "connected";
+	const item = query.data ?? fallback;
+	if (connected && query.error && (!item || query.error instanceof UnsupportedRead || query.error instanceof MissingAutomation)) {
+		return <ReadError error={query.error} retry={() => void query.refetch()} />;
+	}
+	if (!item) return connected ? <Loading label="automation" /> : <p>Reconnect to see this automation.</p>;
+	const runProps = { host, item, linked };
+	return <>
+		{connected && query.error && <ReadError error={query.error} retry={() => void query.refetch()} cached />}
+		<div>
+			<h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold">
+				{item.displayName}
+				<span className={cn("rounded-full px-2 py-1 text-xs font-medium", item.enabled ? "bg-success/10 text-success" : "bg-muted text-muted-foreground")}>
+					{status(item)}
+				</span>
+			</h1>
+			<p className="mt-1 text-xs text-muted-foreground">{project(item)} · {host.label}</p>
+		</div>
+		<Tabs value={view.tab} onValueChange={tab => update({ tab })}>
+			<div className="mb-5 border-b">
+				<TabsList aria-label="Automation details" className="gap-4 rounded-none bg-transparent p-0">
+					{["Overview", "Runs"].map(tab => <TabsTrigger key={tab} value={tab}
+						className="rounded-none border-0 border-b-2 px-0 data-[state=active]:border-foreground data-[state=active]:bg-transparent dark:data-[state=active]:border-foreground dark:data-[state=active]:bg-transparent">{tab}</TabsTrigger>)}
+				</TabsList>
+			</div>
+			<div className="grid gap-6 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+				<div className="min-w-0">
+					<TabsContent value="Overview" className="space-y-4">
+						<div className="space-y-2 rounded-xl border bg-muted/50 p-4">
+							<span className="flex items-center gap-2">{item.enabled ? <><CalendarClock className="size-4" />Next run</> : <><Pause className="size-4" />Paused</>}</span>
+							<p className="text-xl font-semibold">{item.enabled ? time(item.nextRunAt, item.timezone) : "No upcoming runs"}</p>
+							<p className="text-xs text-muted-foreground">{item.timezone}</p>
+						</div>
+						<h2 className="font-semibold">Latest run</h2>
+						{item.latestRun ? <RunRow key={item.latestRun.id} {...runProps} run={item.latestRun} /> : <p className="text-muted-foreground">No runs recorded.</p>}
+						<Button variant="quiet" onClick={() => update({ tab: "Runs" })}><History />View run history</Button>
+					</TabsContent>
+					<TabsContent value="Runs">
+						<HistoryList {...runProps} view={view} update={update} target={target} runsReady={runsReady} />
+					</TabsContent>
+				</div>
+				<aside className="min-w-0 space-y-4 border-t pt-5 @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-6">
+					<h2 className="font-semibold">Agent instructions</h2>
+					<p className="select-text border-b pb-4 whitespace-pre-wrap">{item.prompt}</p>
+					<div className="flex items-start gap-2"><Bot className="size-4 shrink-0" />
+						<div>
+							<p className="font-medium">{[item.harness && agentLabel(item.harness), item.model, item.effort, item.mode].filter(Boolean).join(" · ") || "Project defaults"}</p>
+							<p className="text-xs text-muted-foreground">{item.kind === "worker" ? "Project worker" : "Orchestrator"}</p>
+						</div>
+					</div>
+					<div className="flex items-start gap-2"><CalendarClock className="size-4 shrink-0" />
+						<div>
+							<p className="select-text whitespace-pre-wrap">{schedule(item.rrule)}</p>
+							<p className="text-xs text-muted-foreground">{item.timezone}</p>
+						</div>
+					</div>
+				</aside>
+			</div>
+		</Tabs>
+	</>;
+}
+
+type RunProps = { host: RemoteHost; item: Automation; linked: DetailProps["linked"] };
+
+function HistoryList({ view, update, target, runsReady, ...props }: RunProps & Pick<DetailProps, "view" | "update" | "target" | "runsReady">) {
+	const query = useAutomationRuns(props.host, props.item.id);
+	const online = props.host.status === "connected";
+	const filter = view.runs;
+	const records = query.data?.pages.flatMap(page => page.runs) ?? [];
+	const pages = query.data?.pages.length ?? 0;
+	// New occurrences can push the selected run past the old offset. Follow fresh
+	// cursors until its ID appears or the newest-first history passes its time.
+	const oldest = records.at(-1);
+	const seeking = target && oldest && !records.some(run => run.id === target.id)
+		&& !(timestamp(oldest.scheduledFor) < timestamp(target.scheduledFor));
+	const more = query.hasNextPage && (pages < view.pages || seeking);
+	const { fetchNextPage, isFetching, isPending, isError } = query;
+	const ready = useEffectEvent(runsReady);
+	useEffect(() => {
+		if (online && !isError && (isPending || more || (target && isFetching))) {
+			if (more && !isFetching) void fetchNextPage();
+			return;
+		}
+		ready(pages);
+	}, [online, isError, isPending, pages, more, target, isFetching, fetchNextPage]);
+	const runs = [...new Map(records.map(run => [run.id, run])).values()]
+		.filter(run => filter === "All" || filter.toLowerCase() === run.status);
+	return <div className="space-y-3">
+		<Filters choices={["All", "Completed", "Failed"]} value={filter} change={runs => update({ runs })} />
+		{online && query.isPending && <Loading label="runs" />}
+		{!online && !query.data && <p>Reconnect to see run history.</p>}
+		{query.data && !runs.length && <p className="text-muted-foreground">{records.length ? "No matches in loaded runs." : "No runs recorded."}</p>}
+		<div className="divide-y">{runs.map(run => <RunRow key={run.id} {...props} run={run} />)}</div>
+		{online && query.error && <ReadError error={query.error} cached={!!query.data}
+			retry={() => query.isFetchNextPageError ? void query.fetchNextPage() : void query.refetch()} />}
+		{online && query.hasNextPage && !query.error && <Button variant="quiet" disabled={query.isFetching}
+			onClick={() => update({ pages: pages + 1 })}><ChevronDown />{query.isFetchingNextPage ? "Loading…" : "Load older runs"}</Button>}
+	</div>;
+}
+
+function RunRow({ run, ...props }: RunProps & { run: Run }) {
+	const [open, setOpen] = useState(false);
+	const duration = timestamp(run.finishedAt) - timestamp(run.startedAt);
+	const failed = run.status === "failed";
+	const Icon = failed ? CircleAlert : Clock;
+	return <Dialog open={open} onOpenChange={setOpen}>
+		<DialogTrigger asChild>
+			<Pressable data-row={"run-" + run.id} className={rowClass}>
+				<Icon className={cn("size-4 shrink-0", failed ? "text-destructive" : "text-muted-foreground")} />
+				<span className="min-w-0 flex-1">
+					<span className="block font-medium">{time(run.scheduledFor, props.item.timezone)}</span>
+					<span className="block truncate text-xs text-muted-foreground">{result(run)}{run.errorMessage && " · " + run.errorMessage}</span>
+				</span>
+				{duration >= 0 && <span className="text-xs text-muted-foreground">{formatDuration(duration)}</span>}
+			</Pressable>
+		</DialogTrigger>
+		{open && <DialogContent className={settingsDialogContentClass} showCloseButton={false}>
+			<DialogTitle className={cn(settingsDialogHeaderClass, "break-all")}>Run {run.id}</DialogTitle>
+			<div className={cn(settingsDialogBodyClass, "[overflow-wrap:anywhere]")}>
+				<DialogDescription>{result(run)}</DialogDescription>
+				<strong>{props.item.displayName}</strong>
+				<p>Scheduled for {time(run.scheduledFor, props.item.timezone)} · {props.item.timezone}</p>
+				{run.startedAt && Number.isFinite(timestamp(run.startedAt)) && <p>Started {time(run.startedAt, props.item.timezone)}</p>}
+				{run.finishedAt && Number.isFinite(timestamp(run.finishedAt)) && <p>Ended {time(run.finishedAt, props.item.timezone)}</p>}
+				{run.errorMessage && <p className="text-destructive">{run.errorMessage}</p>}
+				{run.status === "completed" && <p className="rounded-lg bg-muted p-3">
+					This host recorded the session ending. The task outcome and original settings are unavailable.
+				</p>}
+				{!run.sessionId ? <p>No linked session recorded.</p> : props.host.status !== "connected"
+					? <p>Reconnect to open the linked session.</p>
+					: <LinkedSession {...props} sessionId={run.sessionId} open={() => props.linked(props.item, run)} />}
+			</div>
+			<div className={settingsDialogFooterClass}><DialogClose asChild><Button>Done</Button></DialogClose></div>
+		</DialogContent>}
+	</Dialog>;
+}
+
+function LinkedSession({ host, item, sessionId, open }: Pick<RunProps, "host" | "item"> & { sessionId: string; open: () => void }) {
+	const connection = useHostConnection(host.hostId);
+	const home = useContext(RemoteHomeContext);
+	const active = home?.workspaces.some(w => w.hostId === host.hostId && w.id === item.projectId);
+	const query = useQuery({
+		...referenceOwnerQuery({ hostId: host.hostId, projectId: item.projectId, sessionId }, connection.baseUrl, host.revision),
+		enabled: !!connection.baseUrl,
+		staleTime: 0,
+	});
+	const archived = useArchivedProjects(host.hostId, !!connection.baseUrl && !!query.data && !active);
+	if (!connection.baseUrl) return <p>Reconnect to open the linked session.</p>;
+	if (query.isFetching) return <p role="status">Checking linked session…</p>;
+	if (query.error) return <div role="alert" className="flex items-center gap-2">
+		Could not check the linked session.
+		<Button variant="secondary" onClick={() => void query.refetch()}>Try again</Button>
+	</div>;
+	if (!query.data) return <p className="text-warning">The linked session is no longer available on this host. The run record is still here.</p>;
+	if (!active) {
+		if (archived.isFetching) return <p role="status">Checking project…</p>;
+		if (!archived.isError && archived.data?.some(project => project.id === item.projectId)) {
+			return <p className="text-warning">Restore the archived project before opening its linked session.</p>;
+		}
+		return <p className="text-warning">The linked project is unavailable on this host.</p>;
+	}
+	return <Button variant="ghost" className="justify-start" onClick={open}><MessageSquare />Open linked session</Button>;
+}

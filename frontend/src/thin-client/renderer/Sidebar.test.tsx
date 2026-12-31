@@ -48,6 +48,7 @@ function setup(overrides: Partial<ComponentProps<typeof ThinSidebar>> = {}) {
 		onHome: vi.fn(),
 		onSelectHost: vi.fn(),
 		onPanel: vi.fn(),
+		onAutomations: vi.fn(),
 		settingsOpen: false,
 		onSettings: vi.fn(),
 		onProject: vi.fn(),
@@ -180,11 +181,18 @@ it.each([
 	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host A" }), { key: "Enter" });
 	const menu = await screen.findByRole("menu");
 	expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-		"New project", "Host settings", "Manage memories", "Workflows", "Archive",
+		"New project", "Host settings", "Manage memories", "Workflows", "Automations", "Archive",
 	]);
 	fireEvent.click(within(menu).getByRole("menuitem", { name: label }));
 	expect(props.onPanel).toHaveBeenCalledWith(panel, "a");
 	expect(props.onSelectHost).not.toHaveBeenCalled();
+});
+
+it("opens cached automations for the menu's offline host", async () => {
+	const props = setup({ hosts: [{ hostId: "a", label: "Host A", url: "https://a.test", status: "offline" }] });
+	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host A" }), { key: "Enter" });
+	fireEvent.click(await screen.findByRole("menuitem", { name: "Automations" }));
+	expect(props.onAutomations).toHaveBeenCalledWith("a");
 });
 
 it("keeps a collapsed offline host's settings menu available", async () => {

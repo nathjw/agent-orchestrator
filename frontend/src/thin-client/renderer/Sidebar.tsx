@@ -11,6 +11,7 @@ import { ProjectSessions } from "./project-sessions";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
 	BookOpen,
+	Check,
 	Archive,
 	Columns2,
 	ChevronRight,
@@ -21,6 +22,7 @@ import {
 	Search,
 	Server,
 	Workflow,
+	Zap,
 	Settings,
 	Square,
 } from "../../renderer/components/app-icons";
@@ -83,6 +85,8 @@ type Props = {
 	activeGroup?: string;
 	activeQueue?: string;
 	onQueue?: (projectId: string, hostId: string) => void;
+	activeAutomations?: boolean;
+	onAutomations: (hostId: string) => void;
 	activeArtifacts?: string;
 	onArtifacts?: (projectId: string, hostId: string) => void;
 	onSession: (projectId: string, sessionId: string, hostId: string) => void;
@@ -476,6 +480,14 @@ export function ThinSidebar(props: Props) {
 													props.onPanel("workflows", item.hostId);
 												}}>
 													<Workflow aria-hidden="true" />Workflows
+												</DropdownMenuItem>
+												<DropdownMenuItem aria-current={props.activeAutomations && activeHostId === item.hostId ? "page" : undefined}
+													onSelect={() => {
+														setOpenMobile(false);
+														props.onAutomations(item.hostId);
+													}}>
+													<Zap aria-hidden="true" />Automations
+													{props.activeAutomations && activeHostId === item.hostId && <Check className="ml-auto" aria-hidden="true" />}
 												</DropdownMenuItem>
 												<DropdownMenuItem onSelect={() => props.onPanel("archive", item.hostId)}>
 													<Archive aria-hidden="true" />Archive
