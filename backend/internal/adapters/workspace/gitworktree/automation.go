@@ -163,15 +163,35 @@ func invocationIdentity(rec domain.SessionRecord) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%d", rec.ProjectID, rec.ID, *rec.AutomationRunID, rec.CreatedAt.UnixNano()))))
 }
 
+// EvalSymlinks also expands Windows short names and restores on-disk case.
+// Accept a spelling change only if no component redirects the managed path.
+func automationBase(base string) (string, error) {
+	if !filepath.IsAbs(base) || filepath.Clean(base) != base {
+		return "", ErrUnsafePath
+	}
+	physical, err := filepath.EvalSymlinks(base)
+	if err != nil || physical == base {
+		return physical, err
+	}
+	for dir := base; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() {
+			return "", ErrUnsafePath
+		}
+	}
+	return physical, nil
+}
+
 func ReserveAutomation(base string, rec domain.SessionRecord) (string, error) {
-	owner := invocationIdentity(rec)
-	root := filepath.Join(base, owner)
 	if err := os.MkdirAll(base, 0700); err != nil {
 		return "", err
 	}
-	if physical, err := filepath.EvalSymlinks(base); err != nil || physical != base {
-		return "", ErrUnsafePath
+	physical, err := automationBase(base)
+	if err != nil {
+		return "", err
 	}
+	owner := invocationIdentity(rec)
+	root := filepath.Join(physical, owner)
 	for _, suffix := range []string{".removing", ".removing.owner"} {
 		if _, err := os.Lstat(root + suffix); !errors.Is(err, os.ErrNotExist) {
 			return "", ErrUnsafePath
@@ -191,18 +211,18 @@ func ReclaimAutomation(ctx context.Context, base string, rec domain.SessionRecor
 		rec.Metadata.RuntimeHandleID != "" || rec.Metadata.RuntimeLaunchID != "" || rec.Metadata.ProviderConversationID != "" {
 		return ErrUnsafePath
 	}
-	owner := invocationIdentity(rec)
-	if path := rec.Metadata.WorkspacePath; path != "" && path != filepath.Join(base, owner, "checkout") {
-		return ErrUnsafePath
-	}
-	physical, err := filepath.EvalSymlinks(base)
+	physical, err := automationBase(base)
 	if errors.Is(err, os.ErrNotExist) && rec.Metadata.WorkspacePath == "" {
 		return nil
 	}
-	if err != nil || physical != base {
+	if err != nil {
+		return err
+	}
+	owner := invocationIdentity(rec)
+	if path := rec.Metadata.WorkspacePath; path != "" && path != filepath.Join(physical, owner, "checkout") {
 		return ErrUnsafePath
 	}
-	managed, err := os.OpenRoot(base)
+	managed, err := os.OpenRoot(physical)
 	if err != nil {
 		return err
 	}
@@ -255,7 +275,7 @@ func verifiedAutomationCheckout(managed *os.Root, owner string, i int, rel strin
 			return false
 		}
 	}
-	entries, err := fs.ReadDir(managed.FS(), registrations)
+	entries, err := fs.ReadDir(managed.FS(), filepath.ToSlash(registrations))
 	if err != nil || len(entries) != 1 || !entries[0].IsDir() {
 		return false
 	}

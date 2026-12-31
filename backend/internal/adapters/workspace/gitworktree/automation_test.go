@@ -104,3 +104,28 @@ func TestAutomationRetryFinalUnlink(t *testing.T) {
 	require.NoDirExists(t, pending)
 	require.NoFileExists(t, pending+".owner")
 }
+
+func TestAutomationBaseOwnership(t *testing.T) {
+	run := domain.AutomationRunID("occurrence")
+	rec := domain.SessionRecord{ID: "s", ProjectID: "p", AutomationWorker: true, AutomationRunID: &run, IsTerminated: true}
+	parent := t.TempDir()
+	base := filepath.Join(parent, "Managed")
+	root, err := ReserveAutomation(base, rec)
+	require.NoError(t, err)
+	resolved, err := filepath.EvalSymlinks(base)
+	require.NoError(t, err)
+	require.Equal(t, resolved, filepath.Dir(root))
+
+	t.Run("redirected parent", func(t *testing.T) {
+		link := filepath.Join(t.TempDir(), "redirect")
+		if err := os.Symlink(parent, link); err != nil {
+			t.Skipf("symlink creation unavailable: %v", err)
+		}
+		redirected := filepath.Join(link, "Managed")
+		_, err := ReserveAutomation(redirected, rec)
+		require.ErrorIs(t, err, ErrUnsafePath)
+		require.ErrorIs(t, ReclaimAutomation(t.Context(), redirected, rec, nil), ErrUnsafePath)
+		require.DirExists(t, root)
+	})
+	require.NoError(t, ReclaimAutomation(t.Context(), base, rec, nil))
+}

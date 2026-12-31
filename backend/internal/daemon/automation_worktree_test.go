@@ -53,6 +53,10 @@ func TestWorktreeAutomationFreshMain(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Minute)
 	st := sqlitetest.MustOpen(t)
 	root := t.TempDir()
+	// Windows EvalSymlinks normalizes drive letters even without a redirect.
+	if drive := filepath.VolumeName(root); len(drive) == 2 {
+		root = strings.ToLower(drive) + root[len(drive):]
+	}
 	human := filepath.Join(t.TempDir(), "human")
 	_, writer := worktreeRemote(t, human)
 	automationGit(t, human, "switch", "-c", "old")
@@ -108,6 +112,9 @@ func TestWorktreeAutomationFreshMain(t *testing.T) {
 		require.NotContains(t, launch.input, human)
 		require.NotEqual(t, previous, c.WorkspacePath)
 		previous = c.WorkspacePath
+		physical, err := filepath.EvalSymlinks(previous)
+		require.NoError(t, err)
+		require.Equal(t, physical, previous)
 		require.Equal(t, sha, automationGit(t, previous, "rev-parse", "HEAD"))
 		require.Empty(t, automationGit(t, previous, "branch", "--show-current"))
 		require.Empty(t, automationGit(t, previous, "remote"))
