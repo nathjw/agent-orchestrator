@@ -23,9 +23,10 @@ import (
 
 type invocationFaults struct {
 	*sqlite.Store
-	capture func(context.Context, domain.AutomationTurn) error
-	publish func(string) (bool, error)
-	calls   atomic.Int32
+	capture     func(context.Context, domain.AutomationTurn) error
+	publish     func(string) (bool, error)
+	calls       atomic.Int32
+	failRelease bool
 }
 
 func (s *invocationFaults) CaptureAutomationTurn(ctx context.Context, turn domain.AutomationTurn) error {
@@ -207,4 +208,51 @@ func TestStandaloneAutomationWorkspacePublication(t *testing.T) {
 			require.NoDirExists(t, path)
 		})
 	}
+}
+
+func (s *invocationFaults) UpsertSessionCleanupFacts(ctx context.Context, facts domain.SessionCleanupRecord) error {
+	if s.failRelease && facts.WorkspaceDisposition == domain.DispositionRemoved {
+		return errors.New("cleanup facts unavailable")
+	}
+	return s.Store.UpsertSessionCleanupFacts(ctx, facts)
+}
+
+func TestWorktreeAutomationReleaseRetry(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	human := filepath.Join(t.TempDir(), "human")
+	worktreeRemote(t, human)
+	st := &invocationFaults{Store: sqlitetest.MustOpen(t), failRelease: true}
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: human, RegisteredAt: time.Now()}))
+	svc, mgr := st.worker(root, time.Now)
+	input := standaloneInput()
+	input.ProjectID, input.Target = "p", domain.AutomationWorktree
+	a, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	require.NoError(t, svc.Tick(ctx, a.NextRunAt))
+	rows, err := st.ListAllSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	rec := rows[0]
+	require.Eventually(t, func() bool { return !mgr.LaunchInFlight(rec.ID) }, 3*time.Second, time.Millisecond)
+	require.ErrorContains(t, svc.Reconcile(ctx), "cleanup facts unavailable")
+	require.NoDirExists(t, rec.Metadata.WorkspacePath)
+	detail, err := svc.Detail(ctx, a.ID, *rec.AutomationRunID)
+	require.NoError(t, err)
+	require.Equal(t, "cleanup", detail.Run.Stage)
+	require.Equal(t, domain.AutomationRunRunning, detail.Run.Status)
+	st.failRelease = false
+	restarted, manager := st.worker(root, time.Now)
+	require.NoError(t, restarted.Reconcile(ctx))
+	facts, ok, err := st.GetSessionCleanupFacts(ctx, rec.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, rec.CleanupGeneration, facts.SessionGeneration)
+	require.Equal(t, domain.DispositionRemoved, facts.WorkspaceDisposition)
+	require.EqualValues(t, 1, st.calls.Load())
+	require.NoError(t, manager.DeleteSession(ctx, rec.ID, false))
+	after, err := restarted.Detail(ctx, a.ID, *rec.AutomationRunID)
+	require.NoError(t, err)
+	require.Equal(t, domain.AutomationRunCompleted, after.Run.Status)
+	require.Equal(t, detail.Run.Repositories, after.Run.Repositories)
 }

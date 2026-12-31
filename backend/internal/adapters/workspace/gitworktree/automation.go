@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,7 +81,7 @@ func PlanAutomation(ctx context.Context, store AutomationRegistry, id domain.Pro
 		if err != nil || filepath.Clean(strings.TrimSpace(string(top))) != path {
 			return empty, fmt.Errorf("invalid registered checkout %q", r.Name)
 		}
-		target, url, err := resolver.LiveBranch(ctx, path, r.Branch)
+		target, url, err := resolver.LiveBranch(ctx, path, r.Branch, i != 0)
 		if err != nil {
 			return empty, fmt.Errorf("cannot resolve live default branch for %q", r.Name)
 		}
@@ -94,6 +95,8 @@ func PlanAutomation(ctx context.Context, store AutomationRegistry, id domain.Pro
 // project filters. The transport is daemon-only. Never echo URLs/stderr.
 func automationGit(ctx context.Context, binary string, args ...string) ([]byte, error) {
 	cmd := aoprocess.CommandContext(ctx, binary, append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "submodule.recurse=false"}, args...)...)
+	aoprocess.ConfigureTreeCancellation(cmd)
+	cmd.WaitDelay = time.Second
 	// In particular, ls-remote must not discover Git settings from the
 	// daemon's current working directory.
 	cmd.Dir = filepath.VolumeName(os.TempDir()) + string(filepath.Separator)
@@ -141,6 +144,15 @@ func (p AutomationPlan) Materialize(ctx context.Context, root string, pin func([
 		if _, err := automationGit(ctx, "git", "-C", bare(i), "worktree", "add", "--detach", "--", path, r.SHA); err != nil {
 			return fmt.Errorf("cannot create private worktree for %q", r.Name)
 		}
+		// Git chooses the registration basename, which can differ from
+		// the checkout's basename. Keep it outside the published checkout.
+		entries, err := os.ReadDir(filepath.Join(bare(i), "worktrees"))
+		if err != nil || len(entries) != 1 || !entries[0].IsDir() {
+			return ErrUnsafePath
+		}
+		if err := os.WriteFile(filepath.Join(bare(i), "ao-registration"), []byte(entries[0].Name()), 0600); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -159,6 +171,11 @@ func ReserveAutomation(base string, rec domain.SessionRecord) (string, error) {
 	}
 	if physical, err := filepath.EvalSymlinks(base); err != nil || physical != base {
 		return "", ErrUnsafePath
+	}
+	for _, suffix := range []string{".removing", ".removing.owner"} {
+		if _, err := os.Lstat(root + suffix); !errors.Is(err, os.ErrNotExist) {
+			return "", ErrUnsafePath
+		}
 	}
 	if err := os.Mkdir(root, 0700); err != nil {
 		return "", err
@@ -190,50 +207,124 @@ func ReclaimAutomation(ctx context.Context, base string, rec domain.SessionRecor
 		return err
 	}
 	defer managed.Close()
-	info, err := managed.Lstat(owner)
+	pending := owner + ".removing"
+	if info, err := managed.Lstat(owner); err == nil {
+		if !info.IsDir() || !automationFileMatches(managed, filepath.Join(owner, "owner"), owner) {
+			return ErrUnsafePath
+		}
+		for _, name := range []string{pending, pending + ".owner"} {
+			if _, err := managed.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+				return ErrUnsafePath
+			}
+		}
+		if rec.Metadata.WorkspacePath != "" {
+			if len(pins) == 0 || pins[0].RelativePath != "." {
+				return ErrUnsafePath
+			}
+			for i, pin := range pins {
+				if !verifiedAutomationCheckout(managed, owner, i, pin.RelativePath) {
+					return ErrUnsafePath
+				}
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Only a validated run is moved into the removal namespace. A
+		// replacement at the old path must never be swept up on retry.
+		if err := managed.Rename(owner, pending); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return drainAutomation(ctx, managed, owner, pending)
+}
+
+// Inspect each component before reading either end of a Git link. Do not
+// run Git in, or follow a gitdir supplied by, a stopped worker's checkout.
+func verifiedAutomationCheckout(managed *os.Root, owner string, i int, rel string) bool {
+	if i != 0 && (!filepath.IsLocal(rel) || validatePathComponent("child", rel) != nil) {
+		return false
+	}
+	checkout := filepath.Join(owner, "checkout", rel)
+	repo := filepath.Join(owner, fmt.Sprintf("git-%d", i))
+	registrations := filepath.Join(repo, "worktrees")
+	for _, dir := range []string{checkout, repo, registrations} {
+		if info, err := managed.Lstat(dir); err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	entries, err := fs.ReadDir(managed.FS(), registrations)
+	if err != nil || len(entries) != 1 || !entries[0].IsDir() {
+		return false
+	}
+	name := entries[0].Name()
+	registration := filepath.Join(registrations, name)
+	gitfile := filepath.Join(checkout, ".git")
+	return automationFileMatches(managed, filepath.Join(repo, "ao-registration"), name) &&
+		automationFileMatches(managed, gitfile, "gitdir: "+filepath.ToSlash(filepath.Join(managed.Name(), registration))+"\n") &&
+		automationFileMatches(managed, filepath.Join(registration, "gitdir"), filepath.ToSlash(filepath.Join(managed.Name(), gitfile))+"\n")
+}
+
+func automationFileMatches(managed *os.Root, name, want string) bool {
+	info, err := managed.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(want)) {
+		return false
+	}
+	data, err := managed.ReadFile(name)
+	return err == nil && string(data) == want
+}
+
+// Keep the owner marker outside every recursive removal. The final rename
+// leaves proof even if interrupted between unlinking the empty directory
+// and retiring the marker. No recursive removal is allowed in that state.
+func drainAutomation(ctx context.Context, managed *os.Root, owner, pending string) error {
+	receipt := pending + ".owner"
+	_, err := managed.Lstat(receipt)
+	finalizing := err == nil
+	if finalizing && !automationFileMatches(managed, receipt, owner) {
+		return ErrUnsafePath
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	info, err := managed.Lstat(pending)
 	if errors.Is(err, os.ErrNotExist) {
+		if finalizing {
+			return managed.Remove(receipt)
+		}
 		return nil
 	}
 	if err != nil || !info.IsDir() {
 		return ErrUnsafePath
 	}
-	marker := filepath.Join(owner, "owner")
-	meta, err := managed.Lstat(marker)
-	if err != nil || !meta.Mode().IsRegular() || meta.Size() != int64(len(owner)) {
-		return ErrUnsafePath
-	}
-	data, err := managed.ReadFile(marker)
-	if err != nil || string(data) != owner {
-		return ErrUnsafePath
-	}
-	// An interrupted setup can be incomplete. A published checkout must
-	// still point at this invocation's private Git directories. Never follow
-	// a replacement .git link or ask Git to clean a foreign registration.
-	if rec.Metadata.WorkspacePath != "" {
-		if len(pins) == 0 || pins[0].RelativePath != "." {
+	if !finalizing {
+		marker := filepath.Join(pending, "owner")
+		if !automationFileMatches(managed, marker, owner) {
 			return ErrUnsafePath
 		}
-		for i, pin := range pins {
-			checkout := filepath.Join(owner, "checkout", pin.RelativePath)
-			info, err := managed.Lstat(checkout)
-			if err != nil || !info.IsDir() {
-				return ErrUnsafePath
+		entries, err := fs.ReadDir(managed.FS(), pending)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if entry.Name() == "owner" {
+				continue
 			}
-			link := filepath.Join(checkout, ".git")
-			meta, err := managed.Lstat(link)
-			if err != nil || !meta.Mode().IsRegular() || meta.Size() > 16384 {
-				return ErrUnsafePath
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			content, err := managed.ReadFile(link)
-			path, ok := strings.CutPrefix(strings.TrimSuffix(string(content), "\n"), "gitdir: ")
-			want := filepath.Join(base, owner, fmt.Sprintf("git-%d", i), "worktrees")
-			if err != nil || !ok || filepath.Dir(filepath.FromSlash(path)) != want {
-				return ErrUnsafePath
+			if err := managed.RemoveAll(filepath.Join(pending, entry.Name())); err != nil {
+				return err
 			}
 		}
+		if err := managed.Rename(marker, receipt); err != nil {
+			return err
+		}
 	}
-	if err := ctx.Err(); err != nil {
+	if err := managed.Remove(pending); err != nil {
 		return err
 	}
-	return managed.RemoveAll(owner)
+	return managed.Remove(receipt)
 }

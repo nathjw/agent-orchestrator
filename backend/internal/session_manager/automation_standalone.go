@@ -142,6 +142,11 @@ func (m *Manager) ReclaimAutomation(ctx context.Context, id domain.SessionID, ru
 		if err := gitworktree.ReclaimAutomation(ctx, m.automationWorktreeBase(), rec, run.Repositories); err != nil {
 			return err
 		}
+		// Keep the run active on a failed facts write. The next pass can
+		// safely retry after the private directory has already gone.
+		if err := m.recordWorkspaceCleanup(ctx, rec, domain.DispositionRemoved, "", false); err != nil {
+			return err
+		}
 	} else if path != "" {
 		workspace, err := m.invocationWorkspace()
 		if err != nil {

@@ -126,6 +126,10 @@ func TestWorktreeAutomationFreshMain(t *testing.T) {
 		}
 		require.NoError(t, svc.Reconcile(ctx))
 		require.NoDirExists(t, previous)
+		released, err := st.ListReleasedArchivedSessions(ctx)
+		require.NoError(t, err)
+		require.Len(t, released, i+1)
+		require.Equal(t, rec.ID, released[i].ID)
 		detail, err := svc.Detail(ctx, a.ID, *rec.AutomationRunID)
 		require.NoError(t, err)
 		require.Equal(t, domain.AutomationRunCompleted, detail.Run.Status)
@@ -142,7 +146,7 @@ func TestWorktreeAutomationFreshMain(t *testing.T) {
 }
 
 func TestWorktreeAutomationWorkspace(t *testing.T) {
-	for _, scenario := range []string{"success", "offline", "partial", "archived", "unsupported", "owner changed", "checkout changed", "unready"} {
+	for _, scenario := range []string{"success", "offline", "partial", "archived", "unsupported", "owner changed", "checkout changed", "backlink changed", "primary remote", "unready"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			now := time.Now().UTC().Truncate(time.Minute)
@@ -158,6 +162,17 @@ func TestWorktreeAutomationWorkspace(t *testing.T) {
 			automationGit(t, childWriter, "push", "origin", "HEAD:refs/heads/release/next")
 			project := domain.ProjectRecord{ID: "p", Kind: domain.ProjectKindWorkspace, Path: human, RegisteredAt: now}
 			children := []domain.WorkspaceRepoRecord{{Name: "child", RelativePath: "child", DefaultBranch: "upstream/release/next", RegisteredAt: now}}
+			expectedBranch := "release/next"
+			var expectedSHA string
+			if scenario == "primary remote" {
+				fork, _ := worktreeRemote(t, filepath.Join(t.TempDir(), "fork"))
+				automationGit(t, child, "remote", "add", "origin", fork)
+				automationGit(t, child, "config", "checkout.defaultRemote", "upstream")
+				expectedSHA = advanceAutomationMain(t, childWriter, "selected upstream")
+				require.NotEqual(t, expectedSHA, automationGit(t, fork, "rev-parse", "main"))
+				expectedBranch = "main"
+				children[0].DefaultBranch = expectedBranch
+			}
 			require.NoError(t, st.UpsertWorkspaceProject(ctx, project, children))
 			calls := make(chan ports.ChatStartConfig, 1)
 			d := isolatedDriver{generate: func(_ context.Context, c ports.ChatStartConfig, _ string) (string, error) {
@@ -178,7 +193,7 @@ func TestWorktreeAutomationWorkspace(t *testing.T) {
 			require.Len(t, preview.Repositories, 2)
 			require.Equal(t, "main", preview.Repositories[0].Branch)
 			require.Equal(t, "upstream", preview.Repositories[1].Remote)
-			require.Equal(t, "release/next", preview.Repositories[1].Branch)
+			require.Equal(t, expectedBranch, preview.Repositories[1].Branch)
 			require.Empty(t, preview.Repositories[1].SHA)
 			switch scenario {
 			case "offline":
@@ -205,9 +220,13 @@ func TestWorktreeAutomationWorkspace(t *testing.T) {
 			}
 			require.Len(t, page.Items, 1)
 			run := page.Items[0]
-			if scenario == "success" || scenario == "owner changed" || scenario == "checkout changed" {
+			changed := strings.HasSuffix(scenario, " changed")
+			if scenario == "success" || scenario == "primary remote" || changed {
 				require.NoError(t, tickErr)
 				require.Len(t, run.Repositories, 2)
+				if expectedSHA != "" {
+					require.Equal(t, expectedSHA, run.Repositories[1].SHA)
+				}
 				var c ports.ChatStartConfig
 				select {
 				case c = <-calls:
@@ -218,12 +237,21 @@ func TestWorktreeAutomationWorkspace(t *testing.T) {
 				for _, repo := range run.Repositories {
 					require.Equal(t, repo.SHA, automationGit(t, filepath.Join(c.WorkspacePath, repo.RelativePath), "rev-parse", "HEAD"))
 				}
-				if scenario == "owner changed" || scenario == "checkout changed" {
+				if changed {
 					target := filepath.Join(filepath.Dir(c.WorkspacePath), "owner")
-					if scenario == "checkout changed" {
+					replacement := "other"
+					if scenario != "owner changed" {
 						target = filepath.Join(c.WorkspacePath, "child", ".git")
+						link, err := os.ReadFile(target)
+						require.NoError(t, err)
+						gitdir := strings.TrimPrefix(strings.TrimSpace(string(link)), "gitdir: ")
+						if scenario == "backlink changed" {
+							target = filepath.Join(gitdir, "gitdir")
+						} else {
+							replacement = "gitdir: " + filepath.Join(filepath.Dir(gitdir), "other") + "\n"
+						}
 					}
-					require.NoError(t, os.WriteFile(target, []byte("other"), 0600))
+					require.NoError(t, os.WriteFile(target, []byte(replacement), 0600))
 					require.Error(t, svc.Tick(ctx, now.Add(time.Minute)))
 					detail, err := svc.Detail(ctx, a.ID, run.ID)
 					require.NoError(t, err)

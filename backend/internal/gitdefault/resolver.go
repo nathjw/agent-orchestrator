@@ -383,15 +383,9 @@ func ConfiguredBaseRefCandidates(defaultBranch string) []string {
 // LiveBranch resolves a single transport URL for both the live HEAD probe
 // and the subsequent private fetch. No Git transport runs in the human repo.
 // Callers must keep the URL out of logs, settings and return values to clients.
-func (r *Resolver) LiveBranch(ctx context.Context, repo, configured string) (Resolution, string, error) {
-	remote, branch := "origin", strings.TrimSpace(configured)
-	if branch == "" {
-		selected, _, err := r.selectRemote(ctx, repo)
-		if err != nil || selected == "" {
-			return Resolution{}, "", ErrUnresolved
-		}
-		remote = selected
-	} else if prefix, rest, ok := strings.Cut(branch, "/"); ok {
+func (r *Resolver) LiveBranch(ctx context.Context, repo, configured string, workspaceChild bool) (Resolution, string, error) {
+	remote, branch := "", strings.TrimSpace(configured)
+	if prefix, rest, ok := strings.Cut(branch, "/"); ok {
 		out, err := r.run(ctx, r.binary, "-C", repo, "remote")
 		if err != nil {
 			return Resolution{}, "", ErrUnresolved
@@ -401,6 +395,19 @@ func (r *Resolver) LiveBranch(ctx context.Context, repo, configured string) (Res
 			if branch == "" {
 				return Resolution{}, "", ErrUnresolved
 			}
+		}
+	}
+	if remote == "" {
+		// A project override without a qualifier means origin. Registration
+		// stores only the branch from Inspect for a workspace child, so repeat
+		// its primary-remote selection even when the branch is already known.
+		remote = "origin"
+		if branch == "" || workspaceChild {
+			selected, _, err := r.selectRemote(ctx, repo)
+			if err != nil || selected == "" {
+				return Resolution{}, "", ErrUnresolved
+			}
+			remote = selected
 		}
 	}
 	out, err := r.run(ctx, r.binary, "-C", repo, "remote", "get-url", "--", remote)
