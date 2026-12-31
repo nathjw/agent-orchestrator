@@ -73,10 +73,10 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 	const available = online && supported(caps) && (base?.target !== "worktree" || !!caps?.worktree);
 	const options = caps ?? edit.capabilities;
 	const pausing = toggle && !draft.enabled;
-	const selection = useAutomationAgent(host, pausing ? undefined : caps, draft, edit.selecting, edit.logins?.[draft.harness]);
+	const selection = useAutomationAgent(host, pausing ? undefined : caps, draft, edit.selecting, edit.logins);
 	// A draft started with no account row must not acquire a billable
 	// login through a later refresh. Let the operator pin it explicitly.
-	const loginChanged = !base && !edit.selecting && !draft.accountId && !!selection.login;
+	const loginChanged = !base && !edit.selecting && !draft.accountId && !!selection.defaultAccountId;
 	const initial = selection.initial;
 	useEffect(() => {
 		if (!initial || checkingCapabilities || pending || sending.current) return;
@@ -96,7 +96,10 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 	const change = (patch: Partial<Draft>) => {
 		if (sending.current || pending) return;
 		setError("");
-		setEdit({ ...edit, draft: { ...draft, ...patch } });
+		// An account pick can race the capabilities read that applies defaults.
+		// Remember it immediately, including an explicit empty (CLI) selection.
+		const logins = patch.accountId === undefined ? edit.logins : { ...edit.logins, [selection.harness]: patch.accountId };
+		setEdit({ ...edit, logins, draft: { ...draft, ...patch } });
 	};
 	const submit = async () => {
 		if (!ready || sending.current) return;

@@ -13,7 +13,7 @@ import { defaultSwitchPick } from "./switch-defaults";
 
 // The chat picker can display cached suggestions. Only fresh reads for this
 // connection and selection can authorize a recurring launch.
-export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefined, agent: Partial<Agent> = {}, selecting = false, previousLogin?: string) {
+export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefined, agent: Partial<Agent> = {}, selecting = false, logins?: Record<string, string>) {
 	const { hostId, revision, url } = host;
 	const client = useQueryClient();
 	const connection = [url, revision];
@@ -39,16 +39,21 @@ export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefi
 	});
 	const rows = accounts.data?.filter(row => row.provider === provider) ?? [];
 	const login = rows.find(row => row.default);
-	// Pin the actual login when one is advertised. An empty ID on an existing
-	// definition means follow the host default, never silently bind a replacement.
-	const accountId = selecting ? previousLogin ?? login?.id ?? "" : agent.accountId ?? "";
+	// A logged-in CLI without a subscription works through the host default
+	// only. Explicit IDs always require a signed-in account, even for a device.
+	const cliDefault = login?.device && login.loggedIn && !login.signedIn;
+	const defaultAccountId = cliDefault ? "" : login?.id ?? "";
+	const accountId = selecting ? logins?.[harness] ?? defaultAccountId : agent.accountId ?? "";
 	const account = accountId ? rows.find(row => row.id === accountId) : login;
+	const defaultUnavailable = !!login && !login.signedIn && !cliDefault;
+	const accountUnavailable = accountId ? !account?.signedIn : defaultUnavailable;
 	const visible = withoutSameLogins(rows, accountId || login?.id);
-	const accountLabel = account ? (accountId ? "" : "Default login · ") + agentAccountLabel(account, visible)
-		: accountId || "Default login";
-	const options = visible.map(row => ({ id: row.id, label: agentAccountLabel(row, visible), disabled: !row.signedIn }));
-	if (provider && accounts.isSuccess && (!login || !accountId)) {
-		options.unshift({ id: "", label: accountId ? "Default login" : accountLabel, disabled: !!login && !login.signedIn });
+	const defaultLabel = login ? "Default login · " + agentAccountLabel(login, visible) : "Default login";
+	const accountLabel = !accountId ? defaultLabel : account ? agentAccountLabel(account, visible) : accountId;
+	const options = visible.filter(row => !cliDefault || row !== login)
+		.map(row => ({ id: row.id, label: agentAccountLabel(row, visible), disabled: !row.signedIn }));
+	if (provider && accounts.isSuccess && (!defaultAccountId || !accountId)) {
+		options.unshift({ id: "", label: defaultLabel, disabled: defaultUnavailable });
 	}
 	const catalog = useQuery({
 		...agentModelsQueryOptions(harness, hostId, true),
@@ -61,7 +66,10 @@ export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefi
 	const disabled = settings.settings?.harnessDefaults?.[harness]?.disabledModels ?? [];
 	const models = offeredCatalogModels(catalogData, disabled).filter(m => isConcreteModelID(m.id) && !disabled.includes(m.id));
 	const model = models.find(m => agent.model ? m.id === agent.model : m.isDefault);
-	const loading = readiness.isPending || settings.isLoading || (!!provider && accounts.isPending) ||
+	// The first discovery can return an empty placeholder before the
+	// background lookup completes. A settled empty catalog is valid.
+	const discovering = catalogData?.models.length === 0 && isRefreshingCatalog(catalogData);
+	const loading = discovering || readiness.isPending || settings.isLoading || (!!provider && accounts.isPending) ||
 		(!!harness && catalog.isPending && !accounts.error);
 	const checking = loading || readiness.isFetching || accounts.isFetching || catalog.isFetching || settings.isFetching;
 	const lookupError = readiness.error ? "Could not check available Chat agents."
@@ -73,7 +81,7 @@ export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefi
 	const problem = lookupError || (loading ? undefined : (
 		!agents.length ? "No Chat agents are ready. Set up an agent in Host settings, then refresh."
 		: !available ? "This agent is unavailable. Choose another agent or check its sign-in."
-		: (accountId && !account) || (account && !account.signedIn) ? "This account is unavailable. Sign in again or choose another account."
+		: accountUnavailable ? "This account is unavailable. Sign in again or choose another account."
 		: agent.model && (!model || !isModelSelectable(model)) ? "This model is unavailable. Choose another model and review its effort."
 		: !agent.model && hasModels && !models.some(isModelSelectable) ? "No enabled model is available. Check the agent’s model settings."
 		: agent.effort && !model?.efforts?.includes(agent.effort) ? "The saved effort is unavailable. Choose another effort or reset it."
@@ -88,7 +96,7 @@ export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefi
 	}
 	const valid = enabled && !!agent.harness && !!agent.approvalMode && !selecting && !problem && !loading;
 	return {
-		agents, choice, models, model, accountLabel, options, login, problem, initial, loading, harness,
+		agents, choice, models, model, accountLabel, accountId, options, defaultAccountId, problem, initial, loading, harness, selecting,
 		valid, ready: valid && !checking,
 		refreshCapabilities: () => client.invalidateQueries({ queryKey: ["automations", hostId, ...connection, { capabilities: true }] }),
 		refresh: () => {

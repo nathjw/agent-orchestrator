@@ -25,8 +25,8 @@ export function AgentFields({ hostId, projectId, agent, selection, change, switc
 	switchAgent: (harness: string, model?: string, effort?: string) => void;
 	disabled: boolean;
 }) {
-	const { model, effort, accountId, approvalMode, useMemories } = agent;
-	const { harness, agents, choice, models, options, loading, accountLabel } = selection;
+	const { model, effort, approvalMode, useMemories } = agent;
+	const { harness, agents, choice, models, options, loading, accountLabel, accountId } = selection;
 	const modes = policies(choice);
 	const selected = modes.find(mode => mode === approvalMode);
 	const source = choice?.memoryStatus === "available" && (choice.memoryScope === "host" || choice.memoryScope === "project")
@@ -72,13 +72,13 @@ export function AgentFields({ hostId, projectId, agent, selection, change, switc
 			<Button variant="quiet" onClick={() => change({ effort: "" })}>Reset effort</Button>}
 		<div className={field}>Approval policy
 			<SessionApprovalPicker harness={harness} triggerClassName={control} value={selected} modes={modes}
-				disabled={disabled || !agent.harness || loading} onChange={mode => change({ approvalMode: mode })}
+				disabled={disabled || selection.selecting || loading} onChange={mode => change({ approvalMode: mode })}
 				placeholder={approvalMode ? "Saved policy unavailable" : modes.length ? "Choose a policy" : "None available"} />
 			<p className="text-xs font-normal text-muted-foreground">{selected ? approvalCopyFor(harness)[selected].description + "." :
 				"Only policies that run without human approval are available."} Work-item permissions are separate.</p>
 		</div>
 		<div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-			{!unsupported && <MemoryOptIn harness={harness} value={useMemories} disabled={disabled || !agent.harness || loading} onChange={memory} source={source} />}
+			{!unsupported && <MemoryOptIn harness={harness} value={useMemories} disabled={disabled || selection.selecting || loading} onChange={memory} source={source} />}
 			{unsupported && useMemories && <Button variant="quiet" onClick={() => memory(false)}>Turn off AO memories</Button>}
 			<span>{harness === "claude-code" ? "Claude Code uses its own memories. AO memories are unavailable."
 				: unsupported ? "This agent does not support AO memories."

@@ -52,7 +52,7 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
-async function setup(read: (url: URL, request: Request) => Response | Promise<Response>, capabilities?: () => Response) {
+async function setup(read: (url: URL, request: Request) => Response | Promise<Response>, capabilities?: () => Response | Promise<Response>) {
 	const calls: string[] = [];
 	vi.stubGlobal("fetch", async (input: Request | string) => {
 		const request = typeof input === "string" ? new Request(input) : input;
@@ -462,6 +462,7 @@ async function authoring(initial?: Automation, caps = capabilities) {
 	const previews: Record<string, unknown>[] = [];
 	const server = {
 		item: initial, caps,
+		capabilitiesPending: undefined as Promise<void> | undefined,
 		accounts: vi.fn(() => json({ accounts: [] })),
 		models: vi.fn(async (agentId: string) => json({ agentId, models: [
 			{ id: "demo", label: "Demo", isDefault: true, efforts: ["medium", "high"], defaultEffort: "medium" },
@@ -498,7 +499,7 @@ async function authoring(initial?: Automation, caps = capabilities) {
 		});
 		if (url.pathname.endsWith("/runs")) return json({ runs: server.item?.latestRun ? [{ ...server.item.latestRun, automationId: server.item.id }] : [] });
 		return json({ automation: server.item });
-	}, () => json(server.caps));
+	}, async () => { await server.capabilitiesPending; return json(server.caps); });
 	await screen.findByText(initial ? "1 automation" : "No automations yet");
 	if (initial) await actions.user.click(row(/Morning/));
 	return { ...actions, server, writes, previews };
@@ -1123,19 +1124,21 @@ it("keeps a cached pending summary separate from the unavailable last finished r
 
 const picker = "Agent, model, effort and account";
 const policy = "Approval policy";
+const cliLogin = { id: "device-codex", provider: "codex", device: true, default: true, loggedIn: true, signedIn: false };
 const account = { id: "work", email: "work@example.test", signedIn: true, provider: "codex", default: true };
 
-it("requires explicit Codex Full access on the default login, with no key or saved account, and ignores obsolete local state", async () => {
+it("requires explicit Codex Full access on the default CLI login without a subscription and ignores obsolete local state", async () => {
 	const old = JSON.stringify({ draft: { prompt: "Deleted schedule" }, pending: { body: { requestId: "deleted" } } });
 	localStorage.setItem("ao.automation.draft", old);
 	sessionStorage.setItem("ao.automation.pending", old);
 	try {
-		const { user, writes, previews } = await authoring(undefined, { ...capabilities, agents: [codex] });
+		const { user, server, writes, previews } = await authoring(undefined, { ...capabilities, agents: [codex] });
+		server.accounts.mockImplementation(() => json({ accounts: [cliLogin] }));
 		await user.click(button("New automation"));
 		expect(screen.getByLabelText("Instructions")).toHaveValue("");
 		input("Name", "Digest");
 		input("Instructions", "Keep the report");
-		await screen.findByText("Codex · Default login");
+		await screen.findByText(/Codex · .*Codex CLI login/);
 		expect(button("Create automation")).toBeDisabled();
 		expect(screen.getByLabelText("Use memories")).not.toBeChecked();
 		expect(previews).toHaveLength(0);
@@ -1387,4 +1390,123 @@ it("requires a new account choice if a named default appears after a draft began
 	expect(button(policy)).toHaveTextContent("Choose a policy");
 	expect(screen.getByLabelText("Instructions")).toHaveValue("Keep this draft");
 	expect(writes).toHaveLength(0);
+});
+
+it("resumes with a logged-in default CLI device that cannot be pinned as a subscription", async () => {
+	const { user, server, previews, writes } = await authoring({
+		...standalone, enabled: false, harness: "codex", approvalMode: "default",
+	}, { ...capabilities, agents: [codex] });
+	server.accounts.mockImplementation(() => json({ accounts: [cliLogin] }));
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["agent-accounts"] }); });
+	await screen.findByText(/Codex · .*Codex CLI login/);
+	await waitFor(() => expect(button("Resume")).toBeEnabled());
+	await user.click(button("Resume"));
+	const resume = within(screen.getByRole("dialog")).getByRole("button", { name: "Resume" });
+	await waitFor(() => expect(resume).toBeEnabled());
+	expect(previews.at(-1)).toMatchObject({ accountId: "", harness: "codex" });
+	await user.click(resume);
+	await screen.findByText("Next run");
+	expect(writes[0]).toEqual({ requestId: expect.any(String), expectedRevision: 1, enabled: true });
+});
+
+it("does not convert a pinned device account to the default CLI login when its subscription disappears", async () => {
+	const { user, server, previews } = await authoring({
+		...standalone, enabled: false, harness: "codex", accountId: cliLogin.id, approvalMode: "default",
+	}, { ...capabilities, agents: [codex] });
+	server.accounts.mockImplementation(() => json({ accounts: [cliLogin] }));
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["agent-accounts"] }); });
+	await screen.findByText(/This account is unavailable/);
+	expect(button("Resume")).toBeDisabled();
+	await user.click(button("Edit"));
+	await screen.findByText(/This account is unavailable/);
+	expect(button("Save changes")).toBeDisabled();
+	expect(previews).toHaveLength(0);
+});
+
+it("preserves the explicit account during a delayed capabilities refresh when switching agents", async () => {
+	const { user, server, previews, writes } = await authoring(standalone, { ...capabilities, agents: [deepseek, codex] });
+	const personal = { ...account, id: "personal", email: "personal@example.test", default: false };
+	server.accounts.mockImplementation(() => json({ accounts: [account, personal] }));
+	await user.click(button("Edit"));
+	await screen.findByText("DeepSeek · Default login");
+	await waitFor(() => expect(button(policy)).toBeEnabled());
+	const delayed = Promise.withResolvers<void>();
+	server.capabilitiesPending = delayed.promise;
+	await user.click(button(picker));
+	await user.click(await screen.findByRole("menuitem", { name: /Agent.*DeepSeek/ }));
+	fireEvent.click(await screen.findByRole("menuitemradio", { name: "Codex" }));
+	await user.keyboard("{Escape}");
+	await screen.findByText("Codex · " + account.email);
+	await user.click(button(picker));
+	await user.click(await screen.findByRole("menuitem", { name: /Account/ }));
+	fireEvent.click(await screen.findByRole("menuitemradio", { name: personal.email }));
+	await user.keyboard("{Escape}");
+	await screen.findByText("Codex · " + personal.email);
+	expect(button(policy)).toBeDisabled();
+	expect(button("Save changes")).toBeDisabled();
+	server.capabilitiesPending = undefined;
+	await act(async () => delayed.resolve());
+	await waitFor(() => expect(button(policy)).toBeEnabled());
+	await user.click(button(policy));
+	await user.click(await screen.findByRole("menuitem", { name: /Full access/ }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(previews.at(-1)).toMatchObject({ harness: "codex", accountId: personal.id });
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toMatchObject({ harness: "codex", accountId: personal.id });
+});
+
+it("waits for the initial model catalog and applies the preferred model and effort once available", async () => {
+	const { user, server, previews, writes } = await authoring();
+	localStorage.setItem("ao.thin.session-defaults.a", JSON.stringify({
+		harness: deepseek.harness, model: "preferred", effort: "high", mode: "", approvalMode: "auto",
+	}));
+	try {
+		server.models.mockImplementationOnce(async agentId => json({ agentId, models: [], refreshState: "refreshing" }));
+		await user.click(button("New automation"));
+		input("Name", "Digest");
+		input("Instructions", "Keep my choices");
+		await waitFor(() => expect(cache.getQueriesData({ queryKey: ["agent-models", "a", deepseek.harness, "automation"] })[0]?.[1])
+			.toMatchObject({ refreshState: "refreshing" }));
+		await screen.findByText("Checking agent settings…");
+		expect(button("Create automation")).toBeDisabled();
+		expect(previews).toHaveLength(0);
+		server.models.mockImplementation(async agentId => json({ agentId, models: [
+			{ id: "demo", label: "Demo", isDefault: true },
+			{ id: "preferred", label: "Preferred", efforts: ["medium", "high"], defaultEffort: "medium" },
+		] }));
+		await act(async () => { await cache.invalidateQueries({ queryKey: ["agent-models", "a", deepseek.harness, "automation"] }); });
+		await waitFor(() => expect(button("Create automation")).toBeEnabled());
+		expect(previews.at(-1)).toMatchObject({ model: "preferred", effort: "high" });
+		await user.click(button("Create automation"));
+		await screen.findByText("Next run");
+		expect(writes[0]).toMatchObject({ model: "preferred", effort: "high" });
+	} finally {
+		localStorage.removeItem("ao.thin.session-defaults.a");
+	}
+});
+
+it.each(["failed", "cancelled"] as const)("keeps a run live while cleaning up a %s assigned turn", async outcome => {
+	const error = "Recorded turn reason";
+	const { user } = await historyPage([{
+		...finished, run: { ...finished.run, status: "running", stage: "cleanup", finishedAt: undefined },
+		turn: { ...finished.turn!, outcome, error, answer: undefined },
+	}]);
+	await user.click(await screen.findByRole("button", { name: /Workspace cleanup.*Running/ }));
+	await screen.findByText("Assigned turn · " + outcome);
+	expect(screen.getByText("Running")).toBeVisible();
+	expect(screen.getByText(error)).toBeVisible();
+	expect(screen.queryByText(/^(Failed|Cancelled)$/)).toBeNull();
+});
+
+it.each(["provision", "cancelled"])("keeps the recorded reason in diagnostics for %s when absent from the summary", async scenario => {
+	const error = "Original reason from the host";
+	const provision = scenario === "provision";
+	const { user } = await historyPage([{
+		...finished, run: { ...finished.run, status: "failed", stage: provision ? "provision" : "turn", errorMessage: provision ? error : undefined },
+		turn: { ...finished.turn!, outcome: provision ? "failed" : "cancelled", error, answer: undefined },
+	}]);
+	await user.click(await screen.findByRole("button", { name: provision ? /Worker setup failed/ : /assigned turn was cancelled/ }));
+	await user.click(await screen.findByText("Show diagnostics"));
+	expect(screen.getByText(error)).toBeVisible();
 });

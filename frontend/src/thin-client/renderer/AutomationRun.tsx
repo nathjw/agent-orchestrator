@@ -34,15 +34,14 @@ type Props = {
 
 export function outcome(run: Run, detail?: RunDetail) {
 	if (run.held) return "Held";
+	// Turn evidence can arrive while the worker is still being stopped or
+	// its workspace reclaimed. Only the daemon can finish the run.
+	if (!terminal(run)) return run.status === "pending" ? "Queued" : run.status === "spawning" ? "Launching" : "Running";
 	if (run.status === "skipped") return "Skipped";
 	if (detail?.turn?.outcome === "failed") return "Failed";
 	if (run.status === "cancelled" || detail?.turn?.outcome === "cancelled") return "Cancelled";
 	if (run.status === "failed") return "Failed";
-	if (run.status === "completed") {
-		return detail?.turn?.outcome === "completed" && detail.turn.turnId && detail.turn.answer?.trim() ? "Succeeded" : "Completed";
-	}
-	if (run.status === "pending") return "Queued";
-	return run.status === "spawning" ? "Launching" : "Running";
+	return detail?.turn?.outcome === "completed" && detail.turn.turnId && detail.turn.answer?.trim() ? "Succeeded" : "Completed";
 }
 
 const stages: Record<string, string> = {
@@ -147,12 +146,13 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 					{scheduled && <p>{settings.projectId || "No repository"} · New conversation</p>}
 					<p>Effort · {settings.effort || "Agent default"}</p>
 					<p>Account · {settings.accountId || "Default login"}</p>
-				{settings.approvalMode && <p>Saved policy · {policyLabel(settings.harness, settings.approvalMode)}</p>}
+					{settings.approvalMode && <p>Saved policy · {policyLabel(settings.harness, settings.approvalMode)}</p>}
 					{scheduled && <p>{memoryLabel(settings)}</p>}
 				</> : "Unavailable"}
 			</div></li>
 			{turn && !failedLaunch && <li><MessageSquare /><div>
 				<strong>Assigned turn · {turn.outcome}</strong>
+				{!terminal(run) && turn.error && <p className="select-text whitespace-pre-wrap">{turn.error}</p>}
 				{turn.turnId && <p className="select-text">{turn.turnId}</p>}
 				{detail && turnPolicy(detail)}
 				{when(turn.startedAt)} – {when(turn.finishedAt)}
@@ -205,6 +205,10 @@ export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: Histo
 	const run = detail?.run ?? props.run;
 	const turn = detail?.turn;
 	const label = outcome(run, detail);
+	const description = label === "Succeeded" ? undefined : summary(run, detail);
+	const liveTurnError = !terminal(run) && turn?.error;
+	const diagnostics = [...new Set([run.errorMessage, turn?.error])]
+		.filter(message => message && message !== description && message !== liveTurnError);
 	const files = turn?.artifacts.filter(file => file.id && file.path) ?? [];
 	const online = host.status === "connected";
 	return <div className={cn("min-w-0", !inspect && "grid gap-6 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]")}>
@@ -216,7 +220,7 @@ export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: Histo
 			{online && query.error && <ReadError error={query.error} cached={!!detail} retry={() => void query.refetch()} />}
 			{!online && !detail && <p>Reconnect to read run details.</p>}
 			{online && query.isPending && <Loading label="run details" />}
-			{!inspect && label !== "Succeeded" && <p>{summary(run, detail)}</p>}
+			{!inspect && description && <p>{description}</p>}
 			{label === "Failed" && turn?.error?.includes("human approval or input") && <p className="text-xs text-muted-foreground">No approval is pending. Earlier actions may have completed. Review the instructions and policy before running again.</p>}
 			{turn?.answer && <div className={inspect ? "max-h-52 overflow-y-auto" : undefined}>
 				<InspectionMarkdown value={turn.answer} />
@@ -228,9 +232,9 @@ export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: Histo
 				: online && <RunArtifact key={file.id} {...props} run={run} sessionId={run.sessionId} file={file} />)}
 			{detail && (!run.sessionId ? !inspect && <p>No linked session recorded.</p> : online &&
 				<LinkedSession host={host} item={item} sessionId={run.sessionId} open={() => linked(item, run)} />)}
-			{!inspect && run.errorMessage && run.errorMessage !== turn?.error && <details className="space-y-2 border-t pt-3">
+			{!inspect && diagnostics.length > 0 && <details className="space-y-2 border-t pt-3">
 				<summary className="cursor-pointer font-medium">Show diagnostics</summary>
-				<pre className="select-text text-xs whitespace-pre-wrap">{run.errorMessage}</pre>
+				<pre className="select-text text-xs whitespace-pre-wrap">{diagnostics.join("\n")}</pre>
 			</details>}
 		</div>
 		{!inspect && <Timeline run={run} detail={detail} />}
