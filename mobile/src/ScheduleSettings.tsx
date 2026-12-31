@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { CalendarClock, Clock, Layers, ShieldCheck } from "lucide-react";
-import type { AutomationCapabilities, AutomationPreview, WorkerProfile } from "./client";
+import type { AutomationCapabilities, AutomationPreview, ScheduleSelection } from "./client";
 import { Choice, ProviderFields } from "./WorkFields";
 import { LaunchApproval } from "./LaunchApproval";
 import { MemorySwitch } from "./LaunchMemories";
@@ -20,7 +20,7 @@ function AgentSettings({ draft, agent, change, refresh }: Settings) {
 	const p = draft.profile;
 	const { harness, accountId, model, effort } = p;
 	const { agents, options, current, policy, memory, issue } = agent;
-	const update = (profile: WorkerProfile, resolved = draft.resolved) => change({ ...draft, profile, resolved });
+	const update = (profile: ScheduleSelection, resolved = draft.resolved) => change({ ...draft, profile, resolved });
 	const rows = agents.map(a => [a.id, a.label || agentName(a.id)] as [string, string, boolean?]);
 	const installed = agents.some(a => a.id === harness);
 	if (!installed) rows.unshift([harness, harness ? agent.name + " · Unavailable" : "Choose an agent", true]);
@@ -127,7 +127,7 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 }
 
 export function AgentBrief({ prompt, preview, enabled, close, profile, agent }: {
-	prompt: string; enabled: boolean; preview: AutomationPreview; close: () => void; profile: WorkerProfile; agent: ScheduledAgent;
+	prompt: string; enabled: boolean; preview: AutomationPreview; close: () => void; profile: ScheduleSelection; agent: ScheduledAgent;
 }) {
 	return <Sheet title="Agent brief" close={close} actions={<button onClick={close}>Done</button>}>
 		<span className="automation-instant"><CalendarClock />{join(!enabled && "Paused · Schedule while active", scheduleClock(preview.timezone)(preview.nextRuns[0]), preview.timezone)}</span>

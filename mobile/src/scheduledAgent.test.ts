@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { PairedClient, type AutomationCapabilities, type WorkerProfile } from "./client";
+import { PairedClient, type AutomationCapabilities, type ScheduleSelection } from "./client";
 import type { NativePort } from "./bridge";
 import { newAgent } from "./schedule";
 import { useScheduledAgent } from "./scheduledAgent";
@@ -38,7 +38,7 @@ function host(handle: string) {
 	return { client, state };
 }
 
-function launch(client: PairedClient, p: WorkerProfile) {
+function launch(client: PairedClient, p: ScheduleSelection) {
 	return renderHook(({ api, settings }) =>
 		useScheduledAgent(api, capabilities, settings), { initialProps: { api: client, settings: p } });
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { approvalCopyFor, approvalOrder, type ApprovalMode } from "../../packages/product-ui/src/approval";
+import { approvalCopyFor, approvalOrder, unattendedPolicy, type ApprovalMode } from "../../packages/product-ui/src/approval";
 import { HostError, type LaunchBody, type PairedClient } from "./client";
 import { useLive } from "./discovery";
 import { known } from "./workSettings";
@@ -91,14 +91,11 @@ export function launchPolicy(harness: string, pick: ApprovalPick | undefined, of
 
 export type LaunchPolicy = ReturnType<typeof launchPolicy>;
 
-// Intersect the paired Chat offer with R01. Fail closed if a stale host
+// Intersect the paired Chat offer with the host's unattended modes. Fail closed if a stale host
 // advertises an interactive policy (including Codex auto) as unattended.
 export function scheduledPolicy(harness: string, saved: string, allowed: string[], offer?: Offer): LaunchPolicy {
-	const modes = offer?.guarded ? offer.modes.filter(mode => allowed.includes(mode) && (
-		harness === "codex" && mode === "default" ||
-		harness === "deepseek-harness" && (mode === "auto" || mode === "bypass-permissions") ||
-		harness === "claude-code" && mode === "bypass-permissions"
-	)) : [];
+	const modes = offer?.guarded && offer.harness === harness ?
+		offer.modes.filter(mode => allowed.includes(mode) && unattendedPolicy(harness, mode)) : [];
 	const pick = mapped(saved) ? { harness, mode: saved } : undefined;
 	const policy = launchPolicy(harness, pick, offer && { ...offer, modes });
 	const effective = pick && policy.effective;

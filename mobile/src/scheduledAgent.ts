@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import type { AutomationCapabilities, PairedClient, WorkerProfile } from "./client";
+import type { AutomationCapabilities, PairedClient, ScheduleSelection } from "./client";
 import { useLive } from "./discovery";
 import { readLaunchModes, scheduledPolicy, useLaunchModes } from "./launchPolicy";
 import { chatAgents, chatOptions, chatSelection, checkReadiness, type ChatSettings } from "./standalone";
@@ -11,7 +11,7 @@ import { effortLabel } from "./ModelEffort";
 type Options = Awaited<ReturnType<typeof chatOptions>>;
 type Agent = AutomationCapabilities["agents"][number];
 
-function selection(p: WorkerProfile, options: Options) {
+function selection(p: ScheduleSelection, options: Options) {
 	const settings: ChatSettings = { worker: known(p.harness) ? p.harness : "", account: p.accountId,
 		model: p.model, effort: p.effort, useMemories: p.useMemories };
 	const { login, selected, issue } = chatSelection(settings, options);
@@ -33,7 +33,7 @@ function memoryFor(agent: Agent | undefined, options?: Options) {
 export type DraftReview = { memory?: string; device?: string };
 
 export function useScheduledAgent(client: PairedClient | undefined, c: AutomationCapabilities | undefined,
-	p: WorkerProfile, review?: DraftReview & { resolved?: string }) {
+	p: ScheduleSelection, review?: DraftReview & { resolved?: string }) {
 	const { harness, accountId, model, useMemories, approvalMode } = p;
 	const roster = useLive(client, "", "schedule-agents", chatAgents, { projectEventsOnly: true });
 	const agents = roster.verified ? roster.value ?? [] : [];
@@ -92,7 +92,7 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 	}
 	// A model or effort edit can update a verified selection, but cannot
 	// reset the login or silently accept an unrelated change to defaults.
-	function resolveModel(next: WorkerProfile) {
+	function resolveModel(next: ScheduleSelection) {
 		if (!options || !review?.resolved || current?.resolved !== review.resolved) return review?.resolved;
 		return selection(next, options).resolved;
 	}

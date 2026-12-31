@@ -5,7 +5,7 @@ const fields = new Set(["draft", "title", "files", "form", "settings", "changed"
 
 // The old editor saved the title, prompt, selection and retry ID separately.
 // Drop the entire namespace, including partial writes, before reading any value.
-export function retiredEditor(name: string) {
+export function purgeV1Field(name: string) {
 	return name.startsWith("[") && JSON.parse(name)[3] === "automation/editor";
 }
 
@@ -32,10 +32,10 @@ export class DraftStore {
 	warning?: { leave?: () => void };
 
 	constructor(private session: DraftSession, private snapshot: () => string, private notify: () => void,
-		private settled?: () => void) {
+		private settled?: () => void, schema = 1) {
 		for (const [key, value] of Object.entries(session.entries)) {
 			if (!draftField(key)) throw new Error("Invalid field");
-			if (retiredEditor(key)) this.set(key, undefined);
+			if (schema === 1 && purgeV1Field(key)) this.set(key, undefined);
 			else this.values.set(key, JSON.parse(value));
 		}
 	}
