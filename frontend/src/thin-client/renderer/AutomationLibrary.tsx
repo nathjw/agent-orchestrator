@@ -420,6 +420,8 @@ type RunProps = { host: RemoteHost; item: Automation; linked: DetailProps["linke
 function OverviewRuns(props: RunProps & Pick<DetailProps, "target" | "runsReady" | "seekHistory" | "loadingCaps">) {
 	const { host, item, inspect } = props;
 	const history = useAutomationRuns(host, item.id);
+	const unavailable = !history.data && (host.status !== "connected" || history.isError);
+	const fallback = unavailable ? item.latestRun : undefined;
 	const records = history.data?.pages.flatMap(page => page.runs) ?? [];
 	const runs = [...new Map(records.map(run => [run.id, run])).values()];
 	const finished = runs.find(terminal);
@@ -449,7 +451,8 @@ function OverviewRuns(props: RunProps & Pick<DetailProps, "target" | "runsReady"
 	const row = (run: HistoryRun) => inspect ? <RunButton key={run.id} run={run} inspect={inspect} />
 		: <RunRow key={run.id} {...props} run={run} />;
 	return <>
-		{host.status === "connected" && history.error && <ReadError error={history.error} cached={!!history.data} retry={() => void history.refetch()} />}
+		{host.status === "connected" && history.error && <ReadError error={history.error} cached={!!history.data || !!fallback} retry={() => void history.refetch()} />}
+		{fallback && !terminal(fallback) && row(fallback)}
 		{current.map(row)}
 		{waiting.length > 0 && <details>
 			<summary className="cursor-pointer font-semibold">{waiting.length} waiting</summary>
@@ -462,6 +465,8 @@ function OverviewRuns(props: RunProps & Pick<DetailProps, "target" | "runsReady"
 		</details>}
 		<h2 className="border-t pt-4 font-semibold">Last finished</h2>
 		{finished ? inspect ? <RunRecord key={finished.id} {...props} run={finished} /> : row(finished)
+			: fallback && terminal(fallback) ? row(fallback)
+			: unavailable ? <p className="text-muted-foreground">Last finished run unavailable.</p>
 			: history.data && !hasNextPage ? <p className="text-muted-foreground">{runs.length ? "No finished runs yet." : "No runs recorded."}</p>
 			: isFetching && <p role="status">Checking run history…</p>}
 	</>;

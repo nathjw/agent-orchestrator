@@ -1084,3 +1084,43 @@ it("shows the recorded timeline and diagnostics offline before a run has been in
 	expect(screen.queryByText(/Exact settings|original-model|Today's prompt/)).toBeNull();
 	expect(calls.some(call => call.endsWith("/runs/old"))).toBe(false);
 });
+
+it.each(["offline", "history error"])("keeps the list's latest failure inspectable without any history page (%s)", async scenario => {
+	const latestRun: Run = {
+		id: "blocked", revision: 1, stage: "spawn", status: "failed", scheduledFor: completed.scheduledFor,
+		finishedAt: failed.run.finishedAt, errorMessage: "Account rejected at launch",
+	};
+	const item = { ...edited, latestRun };
+	const { user, calls, disconnect } = await setup(url => {
+		if (url.pathname === path) return json({ automations: [item] });
+		if (url.pathname.endsWith("/runs")) return json({ message: "History read failed" }, 500);
+		if (url.pathname.endsWith("/runs/blocked")) return json({ message: "Detail unavailable" }, 500);
+		return json({ automation: item });
+	}, () => json(capabilities));
+	await screen.findByText("1 automation");
+	if (scenario === "offline") await disconnect();
+	await user.click(row(/Morning/));
+	if (scenario === "history error") await screen.findByText(/History read failed/);
+	const failure = await screen.findByRole("button", { name: /agent did not start/ });
+	expect(screen.getByText("Last finished")).toBeVisible();
+	await user.click(failure);
+	expect(screen.getByText("Attempts · Unavailable")).toBeVisible();
+	expect(screen.getByText(/Finished · .*3:33:00/)).toBeVisible();
+	await user.click(screen.getByText("Show diagnostics"));
+	expect(screen.getByText(latestRun.errorMessage!)).toBeVisible();
+	expect(screen.queryByText(edited.prompt)).toBeNull();
+	back();
+	await waitFor(() => expect(screen.getByRole("button", { name: /agent did not start/ })).toHaveFocus());
+	if (scenario === "offline") expect(calls.some(call => call.includes("/runs"))).toBe(false);
+});
+
+it("keeps a cached pending summary separate from the unavailable last finished result", async () => {
+	const latestRun: Run = { id: "queued", revision: 2, status: "pending", scheduledFor: completed.scheduledFor };
+	const { user, disconnect } = await setup(() => json({ automations: [{ ...edited, latestRun }] }), () => json(capabilities));
+	await screen.findByText("1 automation");
+	await disconnect();
+	await user.click(row(/Morning/));
+	expect(await screen.findByRole("button", { name: /Waiting for the host/ })).toBeVisible();
+	expect(screen.getByText("Last finished run unavailable.")).toBeVisible();
+	expect(screen.queryByText(/No finished runs yet|No runs recorded/)).toBeNull();
+});

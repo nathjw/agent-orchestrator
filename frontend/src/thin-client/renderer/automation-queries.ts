@@ -9,7 +9,8 @@ import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 export type Automation = components["schemas"]["AutomationResponse"];
 export type Run = components["schemas"]["AutomationRunSummaryResponse"];
 
-export type HistoryRun = components["schemas"]["AutomationRunResponse"];
+// Overview can open a list summary before a full history row is available.
+export type HistoryRun = Run & Partial<Pick<components["schemas"]["AutomationRunResponse"], "attemptCount" | "claimedAt" | "updatedAt">>;
 export type RunDetail = components["schemas"]["AutomationRunDetailResponse"];
 export type Version = components["schemas"]["AutomationVersionResponse"];
 
