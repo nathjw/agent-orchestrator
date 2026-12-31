@@ -975,7 +975,17 @@ opens a nested PNG and Markdown, checks the HTML restriction and uses Android
 Back. The fixture expects one download for the whole archive.
 
 Run `node mobile/discovery.mjs --chat-images` for ordered prompt files,
-lazy thumbnails and explicit large opens. Build `assembleFixture` and
+lazy thumbnails, original downloads and explicit large opens. Use
+`--originals-base` with `--chat-images` or `--saved` to capture the same
+screens from a baseline bundle in `mobile/.cache/base`. The downloads
+AVD also compares the saved prompt document and large image in Downloads.
+For session and reviewer mobile pages, request `promptFiles=true`. Use only
+a projected token with its sequence and owner. The session
+`conversation/attachment` route rechecks the current message or steer,
+including the review ID for a reviewer image. The `conversation/image`
+route remains raster-only. Never turn a display label into a read.
+
+Build `assembleFixture` and
 `assembleFixtureAndroidTest`, then run `bash android/emulator-smoke.sh media`
 for the paired reader on a disposable API 35 emulator. Set `AO_CAPTURE` to
 an existing absolute directory for synthetic viewer captures, shell process
@@ -1051,15 +1061,18 @@ GET /api/v1/projects/{projectId}/work-queue/items/{itemId}/attachment?createdAt=
 Use the project and item IDs from the full item. URL-encode each query
 value once. Preserve the exact RFC 3339 `createdAt` string including fractional
 seconds, the positive **item** revision and the selected attachment’s opaque
-`path` as `attachmentId`. Send each once with no other fields or body.
+`path` as `attachmentId`. Send each once. The only optional field is the
+boolean query parameter `original`. Send no body.
 The path is a saved identifier that binds bytes, name and normalized MIME
 type. It cannot be used as a filesystem location or as a byte fingerprint.
 Draft, pending, admitted and historical items use the same read as long as
 the current item still references the file and the queue store retains it.
 
 A 200 response contains one complete `application/octet-stream` body of
-1 to 52,428,800 bytes (50 MiB) for supported text, images, PDFs and ZIPs.
-The daemon verifies the saved identity and
+1 to 52,428,800 bytes (50 MiB). Above 16 MiB, previews require supported
+UTF-8 text, media or ZIP files. For original downloads above that threshold,
+Android adds `original=true` to the same reviewed request so files without
+a preview can also be saved. The daemon verifies the saved identity and
 rechecks membership and revision before sending the snapshot. It sets
 `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`,
 `Cache-Control: no-store` and a sandboxed content security policy.
@@ -1071,7 +1084,7 @@ responses whose pairing or reviewed selection has changed.
 
 | Status | Handling |
 | --- | --- |
-| 400 | `INVALID_ATTACHMENT_REVIEW` for invalid inputs or `WORK_QUEUE_ATTACHMENT_TOO_LARGE` above the preview limit. |
+| 400 | `INVALID_ATTACHMENT_REVIEW` for invalid inputs or `WORK_QUEUE_ATTACHMENT_TOO_LARGE` above the host file limit or outside preview limits without `original=true`. |
 | 401 / 403 | Keep the normal secondary authentication and origin checks. |
 | 404 | Project, item, reference or stored bytes unavailable. Never search by name or try another owner. |
 | 409 | `WORK_QUEUE_CHANGED` for a different creation time or revision, even if the file survived an edit. `WORK_QUEUE_ATTACHMENT_CHANGED` for a failed size or identity check. Refresh the item and require an explicit new selection. |

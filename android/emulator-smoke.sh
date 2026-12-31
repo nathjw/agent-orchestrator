@@ -85,7 +85,7 @@ if [[ $suite == all || $suite == adaptive ]]; then
   phase adaptive 600 python3 -u pairing-smoke.py --adaptive
 fi
 if [[ $suite == downloads ]]; then
-  phase downloads 300 python3 -u pairing-smoke.py --downloads
+  phase downloads 360 python3 -u pairing-smoke.py --downloads
 fi
 if [[ $suite == media ]]; then
   phase media 300 python3 -u pairing-smoke.py --media

@@ -54,7 +54,7 @@ interface SheetProps {
 	dirty?: boolean;
 	discard?: () => void;
 	small?: boolean;
-	panel?: "reply-reader" | "drawer" | "options" | "editor" | "work-review" | "media" | "image" | "files" | "markdown";
+	panel?: "reply-reader" | "drawer" | "options" | "editor" | "work-review" | "queued-messages" | "media" | "image" | "files" | "markdown";
 	titlePane?: CSSProperties;
 	headerRef?: RefObject<HTMLDivElement | null>;
 	anchorBar?: RefObject<HTMLElement | null>;
@@ -78,6 +78,7 @@ export function Sheet({ title, closeLabel, descriptionId, icon, subtitle, return
 	const navigation = panel === "drawer" || panel === "options" || panel === "files";
 	const downloadDialog = useContext(DownloadDialog);
 	const fileReader = !!headerRef || panel === "markdown" || panel === "image";
+	const downloadTarget = fileReader || panel === "editor" || panel === "work-review" || panel === "queued-messages";
 	const header = !navigation && panel !== "markdown";
 	const [confirm, setConfirm] = useState(false);
 	const { safe, drawerSafe } = useWindow();
@@ -102,16 +103,16 @@ export function Sheet({ title, closeLabel, descriptionId, icon, subtitle, return
 		const release = portal?.present?.();
 		window.dispatchEvent(new Event("ao-navigate"));
 		dialog.showModal();
-		// Keep the notice in the reader through folding and expansion. Other
-		// sheets (including the navigation drawer) must keep their controls clear.
-		if (fileReader) downloadDialog?.(dialog);
+		// Keep download controls in the active modal, including when a reader
+		// opens over a queue and then returns to it.
+		if (downloadTarget) downloadDialog?.(dialog);
 		focused?.focus({ preventScroll: true });
 		return () => {
 			// Nested dialogs are removed outside-in. Release the inner modal
 			// first so the original opener is no longer inert when focused.
 			for (const nested of dialog.querySelectorAll<HTMLDialogElement>("dialog[open]")) nested.close();
 			dialog.close();
-			if (fileReader) downloadDialog?.(Array.from(document.querySelectorAll<HTMLDialogElement>("dialog[open][data-file-reader]")).at(-1) ?? null);
+			if (downloadTarget) downloadDialog?.(Array.from(document.querySelectorAll<HTMLDialogElement>("dialog[open][data-download-target]")).at(-1) ?? null);
 			release?.();
 			if (previous instanceof HTMLElement && previous.isConnected) {
 				previous.focus({ preventScroll: true });
@@ -142,7 +143,7 @@ export function Sheet({ title, closeLabel, descriptionId, icon, subtitle, return
 		return () => observer?.disconnect();
 	}, [anchorBar, safe]);
 	const exit = <button className="ghost" aria-label={closeLabel ?? (panel === "reply-reader" ? "Return to conversation" : done ? "Done" : "Close " + title)} disabled={dismissDisabled} onClick={dismiss}>{panel === "reply-reader" ? <ArrowLeft /> : done ? "Done" : <XIcon />}</button>;
-	const dialog = <dialog ref={ref} data-file-reader={fileReader || undefined} data-title-menu={titlePane && ""}
+	const dialog = <dialog ref={ref} data-download-target={downloadTarget || undefined} data-file-reader={fileReader || undefined} data-title-menu={titlePane && ""}
 		style={titlePane ?? (panel === "drawer" ? drawerSafe : safe)} aria-label={header ? undefined : title}
 		aria-labelledby={header ? titleId : undefined} aria-describedby={descriptionId ?? (panel === "editor" && subtitle ? titleId + "-state" : undefined)}
 		aria-modal="true" className={"sheet" + (small ? " small" : panel === "image" ? " media image" : panel ? " " + panel : "") + (anchorBar ? " anchored" : "")}

@@ -1,4 +1,4 @@
-import { Download, DownloadProvider, type DownloadSource } from "./Download";
+import { canDownload, Download, DownloadProvider, type DownloadSource } from "./Download";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -418,8 +418,8 @@ function QueuePreview({ client, files = [spec], revision = 3, selected = spec, r
 	client?: PairedClient; files?: typeof spec[]; revision?: number; selected?: typeof spec; refresh?: () => void;
 }) {
 	const item = { id: "plan", projectId: "lab", revision, createdAt: "2026-01-01T00:00:00.000001Z", attachments: [selected] };
-	const { openSaved, viewer } = useEvidence({ project: "lab" }, client, false, { handle, revision, item, files, refresh });
-	return <><button onClick={() => openSaved(selected)}>Read</button>{viewer}</>;
+	const { openSaved, downloadSaved, viewer } = useEvidence({ project: "lab" }, client, false, { handle, revision, item, files, refresh });
+	return <><button onClick={() => openSaved(selected)}>Read</button>{downloadSaved(selected)}{viewer}</>;
 }
 
 it.each([
@@ -1182,4 +1182,71 @@ it.each(["artifact", "queue"])("restores a nested %s ZIP folder against fresh en
 	fireEvent.click(screen.getByLabelText("Back to Inner"));
 	fireEvent.click(screen.getByLabelText("Back to Outer"));
 	expect(screen.getByLabelText("Back to sample.zip")).toBeVisible();
+});
+
+it("keeps a saved queue pin through offline picker return and refuses a changed revision", () => {
+	const { sent, reply } = downloads();
+	const { client, calls } = paired(() => { throw new Error("Unexpected preview or write"); });
+	const refresh = vi.fn();
+	const view = (api?: PairedClient, revision = 3) => <Workspace handle={handle} port={checkpoint}>
+		<DownloadProvider client={api}><QueuePreview client={api} revision={revision} refresh={refresh} /></DownloadProvider>
+	</Workspace>;
+	const app = render(view(client));
+	fireEvent.click(screen.getByRole("button", { name: "Download Field report.md" }));
+	const pin = { kind: "queue", projectId: "lab", itemId: "plan", createdAt: "2026-01-01T00:00:00.000001Z",
+		revision: 3, attachmentId: spec.path, name: spec.name, bytes: spec.bytes, mimeType: spec.mimeType };
+	expect(sent[0].source).toEqual(pin);
+	app.rerender(view());
+	reply(sent[0].id, "OFFLINE");
+	expect(screen.getByText("Retry")).toBeDisabled();
+	app.rerender(view(client, 4));
+	fireEvent.click(screen.getByText("Retry"));
+	expect(sent[1].source).toEqual(pin);
+	reply(sent[1].id, "STALE");
+	expect(screen.getByText(/review the latest saved files/)).toBeVisible();
+	expect(refresh).toHaveBeenCalledTimes(1);
+	expect(calls).toHaveLength(0);
+	expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("never sends an original pin to a different host", () => {
+	const { sent } = downloads();
+	const { client } = paired(() => { throw new Error("Unexpected host read"); });
+	render(<DownloadProvider client={client}><Download source={{ kind: "prompt", handle: "other",
+		sessionId: "one", sequence: 1, token: "d".repeat(64), identity: spec.path, name: spec.name,
+		bytes: spec.bytes, mimeType: spec.mimeType }} /></DownloadProvider>);
+	fireEvent.click(screen.getByRole("button", { name: /^Download/ }));
+	expect(screen.getByText("Check the host connection.")).toBeVisible();
+	expect(sent).toHaveLength(0);
+});
+
+it("saves a large queue file with the exact empty MIME field and no preview", () => {
+	const { sent } = downloads();
+	const { client, calls } = paired(() => { throw new Error("Unexpected preview or write"); });
+	const file = { ...spec, name: "large.txt", mimeType: "", bytes: 16 * 1048576 + 1 };
+	render(<Workspace handle={handle} port={checkpoint}>
+		<DownloadProvider client={client}><QueuePreview client={client} files={[file]} selected={file} /></DownloadProvider>
+	</Workspace>);
+	fireEvent.click(screen.getByRole("button", { name: "Download large.txt" }));
+	expect(sent[0].source).toMatchObject({ kind: "queue", mimeType: "", name: file.name, bytes: file.bytes });
+	for (const mimeType of [undefined, null, 0]) {
+		expect(canDownload({ ...sent[0].source, mimeType } as unknown as DownloadSource)).toBe(false);
+	}
+	expect(calls).toHaveLength(0);
+});
+
+it("explains when an older host cannot serve a large saved binary", () => {
+	const { sent, reply } = downloads();
+	const { client, calls } = paired(() => { throw new Error("Unexpected preview or write"); });
+	const file = { ...spec, name: "data.bin", mimeType: "application/octet-stream", bytes: 17 * 1048576 };
+	render(<Workspace handle={handle} port={checkpoint}>
+		<DownloadProvider client={client}><QueuePreview client={client} files={[file]} selected={file} /></DownloadProvider>
+	</Workspace>);
+	fireEvent.click(screen.getByRole("button", { name: "Download data.bin" }));
+	reply(sent[0].id, "UPDATE_HOST");
+	expect(screen.getByRole("status")).toHaveTextContent("Update AO on the host to download this file.");
+	expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Dismiss download status" }));
+	expect(screen.queryByRole("status")).toBeNull();
+	expect(calls).toHaveLength(0);
 });

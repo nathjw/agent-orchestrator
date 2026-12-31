@@ -22,7 +22,7 @@ import javax.net.ssl.SSLException
 
 internal enum class Status {
     STALE, ONLINE, OFFLINE, IDENTITY, INCOMPATIBLE, DENIED, LOCKED, REVOKED, INVALID_CODE,
-    LIMIT, DUPLICATE, ADDRESS, TRUST, STORAGE, CANCELLED, UNCERTAIN, TLS, MALFORMED, FILE_STORAGE, PREVIEW_UNAVAILABLE
+    LIMIT, DUPLICATE, ADDRESS, TRUST, STORAGE, CANCELLED, UNCERTAIN, TLS, MALFORMED, FILE_STORAGE, PREVIEW_UNAVAILABLE, RENDER_FAILED
 }
 
 internal class Failure(val status: Status) : IOException()
@@ -145,7 +145,8 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             .header("Accept", if (operation.stream) "text/event-stream" else "application/json")
         val pin = operation.original
         val preview = operation.preview
-        val download = pin != null || preview != null
+        val attachment = operation.attachment
+        val download = pin != null || preview != null || attachment != null
         if (download) {
             request.header("Accept", "application/octet-stream").header("Accept-Encoding", "identity")
         }
@@ -205,17 +206,15 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
                     if (response.headers.values("ETag").singleOrNull() != "\"$hash\"" ||
                         lengths.isNotEmpty() && lengths.singleOrNull() != size.toString()) fail(Status.STALE)
                 }
-                val body = if (pin != null) {
-                    verifyDownload(requireNotNull(original), checkedSource(source, host.token, work) {}, work, pin.size, pin.fingerprint) {
-                        emit(mapOf("received" to it))
-                    }
+                val body = if (attachment != null) {
+                    val digest = requireNotNull(attachment.queue).fingerprint(response.headers, attachment.name, attachment.size)
+                    // Ownership probes need only the verified headers. The one
+                    // transfer into scratch must also match every original byte.
+                    if (original != null) verifyDownload(original, checkedSource(source, host.token, work) {}, work,
+                        attachment.size.toLong(), digest) { emit(mapOf("received" to it)) }
                     emptyMap()
-                } else if (original != null) {
-                    // The queue revision or conversation token is authorized by
-                    // this raw request. Check the very same metadata as preview.
-                    val spec = requireNotNull(preview)
-                    val expected = requireNotNull(spec.queue).fingerprint(response.headers, spec.name, spec.size)
-                    verifyDownload(original, checkedSource(source, host.token, work) {}, work, spec.size.toLong(), expected) {
+                } else if (pin != null) {
+                    verifyDownload(requireNotNull(original), checkedSource(source, host.token, work) {}, work, pin.size, pin.fingerprint) {
                         emit(mapOf("received" to it))
                     }
                     emptyMap()

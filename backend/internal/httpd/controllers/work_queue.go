@@ -173,12 +173,17 @@ func (c *WorkQueueController) attachment(w http.ResponseWriter, r *http.Request)
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	revision, revErr := strconv.ParseInt(q.Get("revision"), 10, 64)
 	created, timeErr := time.Parse(time.RFC3339Nano, q.Get("createdAt"))
-	if err != nil || revErr != nil || timeErr != nil || len(q) != 3 || len(q["revision"]) != 1 ||
+	original := q.Get("original") == "true"
+	fields := 3
+	if len(q["original"]) == 1 && (original || q.Get("original") == "false") {
+		fields++
+	}
+	if err != nil || revErr != nil || timeErr != nil || len(q) != fields || len(q["revision"]) != 1 ||
 		len(q["createdAt"]) != 1 || len(q["attachmentId"]) != 1 || r.ContentLength != 0 {
-		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_ATTACHMENT_REVIEW", "Provide only createdAt, revision and attachmentId", nil)
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_ATTACHMENT_REVIEW", "Provide createdAt, revision, attachmentId and optionally original", nil)
 		return
 	}
-	review := WorkQueueAttachmentQuery{CreatedAt: created, Revision: revision, AttachmentID: q.Get("attachmentId")}
+	review := WorkQueueAttachmentQuery{Original: original, CreatedAt: created, Revision: revision, AttachmentID: q.Get("attachmentId")}
 	file, err := c.Svc.ReadAttachment(r.Context(), queueProject(r), chi.URLParam(r, "itemId"), workqueuesvc.AttachmentReview(review))
 	if file.Stream != nil {
 		defer file.Stream.Close()

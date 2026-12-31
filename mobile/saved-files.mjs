@@ -73,6 +73,25 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 			!hit(left + 3, (top + bottom) / 2) || !hit(right - 3, (top + bottom) / 2)) throw Error("Obscured " + el.className);
 		return [Math.round(right - left), Math.round(bottom - top)];
 	});
+	const base = process.argv.includes("--originals-base");
+	const save = async row => {
+		if (base) return;
+		const chip = row.locator("..");
+		const more = chip.getByRole("button", { name: /^File actions for/ });
+		if (await more.isVisible()) {
+			await more.tap();
+			await chip.getByRole("button", { name: "Download " + filename }).waitFor();
+			await shot("editor-file-actions");
+		}
+		const download = chip.getByRole("button", { name: "Download " + filename });
+		assert.ok((await visible(download)).every(n => n >= 48));
+		await download.tap();
+		assert.deepEqual(await page.evaluate(() => window.downloadSource), { kind: "queue", projectId: "lab-0", itemId: "contrast",
+			createdAt: "2026-01-01T00:00:00Z", revision: 3, attachmentId: pin, name: filename, mimeType: "text/markdown", bytes: 70042 });
+		const cancel = button("Cancel download of " + filename);
+		assert.ok((await visible(cancel)).every(n => n >= 48));
+		await cancel.tap();
+	};
 	const inspect = async count => {
 		const { downloads, writes, actions, laneWrites, calls } = await page.evaluate(() => {
 			const { downloads, writes, actions, laneWrites } = window.editorLab;
@@ -126,6 +145,24 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 		await resize(width, height);
 		await center(before ? page.locator(".hint").filter({ hasText: filename }) : saved);
 		await shot("item");
+		if (!before) {
+			await save(saved);
+			for (const [theme, size] of [["dark", 16], ["light", 16], ["light", 22]]) {
+				await page.evaluate(([theme, size]) => {
+					document.documentElement.dataset.theme = theme;
+					window.aoWindow = { scale: size / 16, ime: false };
+					window.dispatchEvent(new Event("ao-window"));
+				}, [theme, size]);
+				await saved.evaluate(el => el.scrollIntoView({ block: "center" }));
+				assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), size + "px");
+				await capture("original-queue-" + width + "-" + theme + "-" + size);
+			}
+			await page.evaluate(() => {
+				document.documentElement.dataset.theme = "dark";
+				window.aoWindow = { scale: 1, ime: false };
+				window.dispatchEvent(new Event("ao-window"));
+			});
+		}
 		if (before) continue;
 		assert.equal(await button(/Remove Field report/).count(), 0);
 		await open();
@@ -181,6 +218,7 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 		const remove = button(/Remove Field report/);
 		await center(remove);
 		await shot("editor");
+		if (!before) await save(saved);
 		if (before) continue;
 		const hit = await visible(remove);
 		assert.ok(hit.every(n => n >= 48));
@@ -192,6 +230,17 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 		assert.ok(Math.abs(await top() - prior) <= 1);
 		assert.deepEqual(await brief.evaluate(el => [el.selectionStart, el.selectionEnd, el.value]),
 			[0, 1, "Unsaved brief. Check both approaches to the bridge."]);
+	}
+	if (!before) {
+		await resize(351, 758);
+		await page.evaluate(() => {
+			window.aoWindow = { scale: 1.375, ime: false };
+			window.dispatchEvent(new Event("ao-window"));
+		});
+		await saved.evaluate(el => el.scrollIntoView({ block: "center" }));
+		if (!base) await button(/^File actions for Field report/).waitFor();
+		await shot("editor-large");
+		await save(saved);
 	}
 	await resize(692, 457);
 	await brief.focus();
@@ -207,6 +256,7 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 		await resize(width, height);
 		await center(before ? review.getByText(/Field report.md/) : saved);
 		await shot("review");
+		if (!before) await save(saved);
 		if (before) continue;
 		assert.equal(await review.getByRole("button", { name: /Remove Field report/ }).count(), 0);
 		await open();

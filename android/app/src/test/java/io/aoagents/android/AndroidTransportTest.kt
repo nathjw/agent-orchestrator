@@ -207,6 +207,10 @@ class AndroidTransportTest {
                 // No picker descriptor is available to a second client.
                 documents.remove(file.scope, file.id)
                 val download = "downloadWorkQueueAttachment"
+                val queueOriginal = ArtifactDownload(host, Work(), read - "page" + mapOf("projectId" to "lab", "kind" to "queue"))
+                val queueBytes = ByteArrayOutputStream()
+                saveOriginal(temp.root, queueOriginal, {}, {}) { queueBytes }
+                assertArrayEquals(markdown.toByteArray(), queueBytes.toByteArray())
                 val contents = queue(download, read)
                 assertEquals(markdown, contents["text"])
                 assertEquals(false, contents["truncated"])
@@ -215,6 +219,7 @@ class AndroidTransportTest {
                 assertEquals("STALE", next("710")["failure"])
                 writeItem(true, 200)
                 assertEquals("WORK_QUEUE_CHANGED", queue(download, read, 409)["code"])
+                assertEquals(Status.STALE, assertThrows(Failure::class.java) { queueOriginal.verify() }.status)
                 writeItem(true, 409)
                 assertEquals("Updated", ((view()["items"] as List<*>).single() as Map<*, *>)["title"])
                 queue("deleteWorkQueueLane", mapOf("laneId" to original), 409)
@@ -627,6 +632,10 @@ class AndroidTransportTest {
                         "bytes" to pin["bytes"]!!, "mimeType" to pin["mimeType"]!!, "identity" to pin["identity"]!!,
                         "token" to pin["token"]!!, "thumbnail" to false)
                     assertEquals("image", read("924", "downloadConversationImage", request)["kind"])
+                    val coldOriginal = ArtifactDownload(device, Work(), request - "thumbnail" + ("kind" to "prompt"))
+                    val restored = ByteArrayOutputStream()
+                    saveOriginal(temp.root, coldOriginal, {}, {}) { restored }
+                    assertArrayEquals(png, restored.toByteArray())
                 }
                 assertEquals(listOf("steer"), chat["capabilities"])
                 val receipt = thread + mapOf("clientMessageId" to "guide", "text" to "", "recoverOnly" to true)

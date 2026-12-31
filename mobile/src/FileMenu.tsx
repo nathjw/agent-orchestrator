@@ -1,5 +1,5 @@
 import { ArrowLeft, Check, Copy, File, FileCode, FileText, History, Info } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
 import { Download, type DownloadSource } from "./Download";
 import type { ReadingText } from "./MarkdownReader";
@@ -9,7 +9,7 @@ import { useView, type Scope } from "./Workspace";
 type Menu = "File actions" | "Saved versions" | "File details" | "File information" | "Copy" | "Reading controls";
 type Choice = { version: number; latest: boolean; size: string; selected: boolean; choose?: () => void; download?: DownloadSource };
 export type FileOptions = {
-	download?: DownloadSource; versions?: Choice[]; details: ReactNode; status?: string; action?: ReactNode;
+	download?: DownloadSource; stale?: () => void; versions?: Choice[]; details: ReactNode; status?: string; action?: ReactNode;
 };
 
 export function useFileMenu() {
@@ -49,8 +49,8 @@ export function UnavailablePreview({ download, children }: { download: DownloadS
 	</div>;
 }
 
-export function FileMenu({ controls, scope, content, image, source, toggleSource, download, versions, status, details, action, onAction }: FileOptions & {
-	controls: ReturnType<typeof useFileMenu>; scope: Scope; content?: ReadingText; image?: boolean;
+export function FileMenu({ controls, scope, content, image, imageAnchor, source, toggleSource, download, stale, versions, status, details, action, onAction }: FileOptions & {
+	controls: ReturnType<typeof useFileMenu>; scope: Scope; content?: ReadingText; image?: boolean; imageAnchor?: RefObject<HTMLButtonElement | null>;
 	source?: boolean; toggleSource?: () => void; onAction?: () => void;
 }) {
 	const { menu, show, dismiss, open, bar } = controls;
@@ -61,10 +61,10 @@ export function FileMenu({ controls, scope, content, image, source, toggleSource
 	if (menu === "Copy") return content && <CopyPreview content={content} close={dismiss} />;
 	if (menu === "File information") return <Sheet small title={menu} close={dismiss}>{details}</Sheet>;
 	const extra = action && <div onClick={() => { dismiss(); onAction?.(); }}>{action}</div>;
-	return <Sheet key={menu} panel="files" anchorBar={image ? undefined : bar} title={menu} close={menu === "File actions" ? dismiss : open}>
+	return <Sheet key={menu} panel="files" anchorBar={image ? imageAnchor : bar} title={menu} close={menu === "File actions" ? dismiss : open}>
 		<div className="panel-list">
 			{menu === "File actions" ? <>
-				{download && <Download source={download} display="row" close={dismiss} />}
+				{download && <Download source={download} display="row" stale={stale} close={dismiss} />}
 				{content && <>
 					<button className="ghost" onClick={() => show("Copy")}><Copy />Copy{content.windows ? " loaded sections" : content.truncated && " partial preview"}</button>
 					{toggleSource ? <button className="ghost" onClick={() => { dismiss(); toggleSource(); }}>

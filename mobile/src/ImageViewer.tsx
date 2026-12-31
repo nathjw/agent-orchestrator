@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, type RefObject, type PointerEvent } from "react";
 import { Minimize2, MoreHorizontal } from "lucide-react";
-import type { ImageSource, PairedClient } from "./client";
-import { imageDetail } from "./imageDetail";
+import type { PairedClient } from "./client";
+import { imageDetail, type DetailSource } from "./imageDetail";
 import { Sheet } from "./Surface";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 
@@ -13,9 +13,9 @@ const bound = (value: number, limit: number) => Math.min(limit, Math.max(-limit,
 
 // The original image stays mounted beneath optional regions. Moving it back
 // to the reader never reuses the single-use overview ticket.
-export function ImageViewer({ image, name, close, api, detail, actions, position }: {
+export function ImageViewer({ image, name, close, api, detail, actions, position, menuAnchor }: {
 	image: HTMLImageElement; name: string; close: () => void;
-	api?: PairedClient; detail?: ImageSource; actions?: () => void; position?: ImagePosition;
+	api?: PairedClient; detail?: DetailSource; actions?: () => void; position?: ImagePosition; menuAnchor?: RefObject<HTMLButtonElement | null>;
 }) {
 	const refinement = useRef<ReturnType<typeof imageDetail> | undefined>(undefined);
 	const fitted = useRef(0);
@@ -107,7 +107,7 @@ export function ImageViewer({ image, name, close, api, detail, actions, position
 			view.current = fit;
 			image.removeAttribute("style");
 		};
-	}, [image, detail, position]);
+	}, [image, detail?.width, detail?.height, position]);
 	useLayoutEffect(() => {
 		if (!detail || !api) return;
 		refinement.current = imageDetail(area.current!, image, detail, api);
@@ -159,7 +159,7 @@ export function ImageViewer({ image, name, close, api, detail, actions, position
 		<WorkspaceIcon name="fit" /></button>;
 	return <Sheet title={name} panel={actions ? "image" : "media"} close={close} tools={actions ? <>
 		<button className="ghost" aria-label="Exit full screen" onClick={close}><Minimize2 /></button>
-		<button className="ghost" aria-label="File actions" onClick={actions}><MoreHorizontal /></button>
+		<button className="ghost" aria-label="File actions" ref={menuAnchor} onClick={actions}><MoreHorizontal /></button>
 	</> : fitButton}>
 		<div className="image-stage" ref={area} onPointerDown={start} onPointerMove={move} onPointerUp={end}
 			onLostPointerCapture={event => { if (fingers.current.has(event.pointerId)) { cancel(); update(); } }}

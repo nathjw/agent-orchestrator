@@ -26,18 +26,30 @@ internal sealed interface DownloadSource {
 
 internal abstract class HostDownload(private val host: Host, private val work: Work) : DownloadSource {
     protected val url = destination(host.address, true)
+    private var legacyQueue = false
 
     protected fun request(op: Operation, file: RandomAccessFile? = null, progress: (Long) -> Unit = {}): Map<*, *> {
         work.check()
+        val read = if (legacyQueue) op.legacyQueueRead() ?: op else op
         val response = Daemon(url, work).use { daemon ->
-            daemon.execute(host, op, original = file) { progress(it.getValue("received") as Long) }
+            daemon.execute(host, read, original = file) { progress(it.getValue("received") as Long) }
         }
         val body = response["body"] as? Map<*, *>
         return when (response["status"]) {
             200 -> body ?: fail(Status.STALE)
+            400 -> when (body?.get("code")) {
+                "INVALID_ATTACHMENT_REVIEW" -> {
+                    // Negotiate once per save, including the post-picker read and ownership check.
+                    if (read.legacyQueueRead() == null) fail(Status.STALE)
+                    legacyQueue = true
+                    request(op, file, progress)
+                }
+                "WORK_QUEUE_ATTACHMENT_TOO_LARGE" -> fail(Status.INCOMPATIBLE)
+                else -> fail(Status.STALE)
+            }
             401 -> fail(if (body?.get("code") == "DEVICE_REVOKED") Status.REVOKED else Status.DENIED)
             403 -> fail(Status.DENIED)
-            400, 404, 409, 410 -> fail(Status.STALE)
+            404, 409, 410 -> fail(Status.STALE)
             else -> fail(Status.OFFLINE)
         }
     }
@@ -45,27 +57,21 @@ internal abstract class HostDownload(private val host: Host, private val work: W
 
 internal class ArtifactDownload private constructor(host: Host, work: Work,
     build: (okhttp3.HttpUrl) -> Operation) : HostDownload(host, work) {
-    constructor(host: Host, work: Work, fields: Map<*, *>) : this(host, work, { url ->
-        require("page" !in fields && "thumbnail" !in fields)
-        when (fields["kind"]) {
-            "queue" -> Operation.from(url, "downloadWorkQueueAttachment", fields - "kind" + ("page" to 1.0))
-            "prompt" -> Operation.from(url, "downloadConversationImage", fields - "kind" + ("thumbnail" to false))
-            else -> Operation.download(url, fields)
-        }
-    })
+    constructor(host: Host, work: Work, fields: Map<*, *>) : this(host, work, { Operation.download(it, fields) })
     constructor(host: Host, work: Work, pin: HtmlArtifact) : this(host, work, {
         Operation.download(it, ArtifactPin(pin.project, pin.session, pin.createdAt, pin.id, pin.path,
             pin.version, pin.size, pin.fingerprint, saved = true))
     })
 
     private val operation = build(url)
-    override val size = operation.original?.size ?: requireNotNull(operation.preview).size.toLong()
+    override val size = operation.original?.size ?: requireNotNull(operation.attachment).size.toLong()
 
     override fun verify(): String {
-        // Attachment routes bind the exact metadata and bytes together.
-        // They have no separate version listing. Stage must authorize the
-        // pinned request after the picker returns, before opening the output.
-        val pin = operation.original ?: return suggestedName(requireNotNull(operation.preview).name, null)
+        operation.attachment?.let {
+            request(operation)
+            return suggestedName(it.name, null)
+        }
+        val pin = requireNotNull(operation.original)
         val session = mapOf("sessionId" to pin.session)
         val latest = pin.checkVersion(request(Operation.from(url, "listSessionArtifactVersions", session + ("path" to pin.path))))
         val current = pin.checkOwner(request(Operation.from(url, "getSession", session)))

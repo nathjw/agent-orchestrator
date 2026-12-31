@@ -178,6 +178,14 @@
 	white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 	font-weight: 400; color: var(--foreground);
 }
+/* Leave Close and the steering controls reachable while a save is active.
+   The sheet already occupies the safe side of the hinge. */
+.sheet.queued-messages[open] { display: flex; flex-direction: column; }
+.queued-messages > .sheet-content { flex: 1; min-height: 0; }
+.queued-messages > .download-layer { display: contents; }
+.queued-messages > .download-layer > .download-notice {
+	flex: none; align-self: center; width: min(100% - 2 * var(--pad), 410px); margin-block: var(--pad);
+}
 .queued-entry { white-space: pre-wrap; gap: .5rem; user-select: text; }
 .queued-entry blockquote { margin: 0; border-left: 3px solid var(--blue); padding-inline: .75rem; }
 .queued-entry + .queued-entry { border-top: 1px solid var(--border); padding-top: var(--pad); }

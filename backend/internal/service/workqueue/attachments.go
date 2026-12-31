@@ -128,6 +128,7 @@ func (s *Service) pruneAttachments(ctx context.Context, project domain.ProjectID
 
 // AttachmentReview pins a file from one full item read, including its incarnation.
 type AttachmentReview struct {
+	Original     bool      `query:"original,omitempty" description:"Request original bytes even for large files without preview support."`
 	CreatedAt    time.Time `query:"createdAt" required:"true" description:"Exact item creation timestamp from getWorkQueueItem."`
 	Revision     int64     `query:"revision" required:"true" minimum:"1" description:"Reviewed item revision."`
 	AttachmentID string    `query:"attachmentId" required:"true" maxLength:"255" description:"Opaque path value from this item's saved attachment descriptor."`
@@ -215,7 +216,7 @@ func (s *Service) ReadAttachment(ctx context.Context, project domain.ProjectID, 
 			}
 			return empty, stale
 		}
-		if stream.UTF8Text {
+		if review.Original || stream.UTF8Text {
 			return AttachmentSnapshot{Stream: stream, Fingerprint: stream.Fingerprint}, nil
 		}
 		switch stream.Type {

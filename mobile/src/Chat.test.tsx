@@ -8,6 +8,7 @@ import { delayed, full, phone } from "./test/setup";
 import { digest } from "./Attachments";
 import { workspaceLimit } from "./hosts";
 import { Frame } from "./Header";
+import { DownloadProvider } from "./Download";
 import { Chat } from "./Chat";
 import type { Reviewer } from "./reviewers";
 import type { RequestInbox } from "./ChatRequest";
@@ -39,7 +40,7 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 		checkpoint: undefined as (() => void) | undefined, saved: "", full: false, page: undefined as Conversation | undefined,
 		earlier: undefined as ((before: number, limit: number) => Conversation | PageLimit) | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
-		respond: (status: number, body: object) => void }[] = [];
+		respond: (status: number, body: object, failure?: string) => void }[] = [];
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const request = JSON.parse(raw);
 		if (request.op === "checkpoint") { state.saved = request.workspace; return; }
@@ -4812,7 +4813,8 @@ it("keeps a failed thumbnail and retries the tapped original after out-of-order 
 		disconnect() {}
 	});
 	onTestFinished(() => { vi.unstubAllGlobals(); });
-	render(view(connect()));
+	const client = connect();
+	render(<DownloadProvider client={client}>{view(client)}</DownloadProvider>);
 	await waitFor(() => expect(calls).toHaveLength(2));
 	expect(calls[1].args).toMatchObject({ token: secondImage.token, thumbnail: true });
 	const src = "https://appassets.androidplatform.net/preview/" + "a".repeat(36);
@@ -4822,8 +4824,11 @@ it("keeps a failed thumbnail and retries the tapped original after out-of-order 
 	fireEvent.click(button(/2 of 4 · Thumbnail unavailable/));
 	await waitFor(() => expect(calls[2]?.args).toMatchObject({ token: promptImage.token, thumbnail: false }));
 	await act(async () => calls[2].respond(500, {}));
+	expect(button("Download Shared name.png")).toBeEnabled();
 	fireEvent.click(await screen.findByRole("button", { name: "Retry preview" }));
 	await waitFor(() => expect(calls[3]?.args).toEqual(calls[2].args));
+	await act(async () => calls[3].respond(404, {}));
+	expect(screen.queryByRole("button", { name: "Download Shared name.png" })).toBeNull();
 });
 
 it.each([
@@ -5488,4 +5493,184 @@ it("does not carry a reply menu or selection across sessions with the same messa
 	expect(screen.queryByRole("dialog", { name: "Reply actions" })).toBeNull();
 	fireEvent.click(button(/Reply actions/));
 	expect(screen.getByRole("dialog", { name: "Reply actions" })).toHaveTextContent("Different reply");
+});
+
+it("returns an active download to the queued sheet after closing a nested reader", async () => {
+	const { state, view, connect, calls } = fixture();
+	addQueue(state.chat);
+	state.chat.messages[1].promptFiles = [promptImage, { ...brief, identity: "attachment-" + "d".repeat(64) + ".md", token: "e".repeat(64) }];
+	const client = connect();
+	const postMessage = vi.fn();
+	window.aoDownloads = { postMessage, onmessage: null };
+	onTestFinished(() => { delete window.aoDownloads; });
+	render(<DownloadProvider client={client}>{view(client)}</DownloadProvider>);
+	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued/ }));
+	const queue = screen.getByRole("dialog", { name: "Queued messages" });
+	fireEvent.click(screen.getByText("Brief.md").closest("summary")!);
+	fireEvent.click(button("Download Brief.md"));
+	const cancel = () => button("Cancel download of Brief.md").closest("dialog");
+	expect(cancel()).toBe(queue);
+	fireEvent.click(button("Open Shared name.png · 1 of 2"));
+	const close = await screen.findByRole("button", { name: "Close Shared name.png" });
+	expect(cancel()).toBe(close.closest("dialog"));
+	fireEvent.click(close);
+	expect(cancel()).toBe(queue);
+	fireEvent.click(button("Cancel download of Brief.md"));
+	expect(postMessage.mock.calls.map(([raw]) => JSON.parse(raw).op)).toEqual(["save", "cancel"]);
+	expect(calls.map(call => call.op)).toEqual(["downloadConversationImage"]);
+	expect(queue).toBeVisible();
+});
+
+it("saves only the chosen projected document without opening a preview or sending the draft", async () => {
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	const archive = { ...promptImage, name: "Bundle.zip", mimeType: "application/zip" };
+	const token = "d".repeat(64);
+	state.chat.messages = [{ ...message(1, "Compare", "desk"), promptFiles: [
+		archive, promptImage, { ...archive, token }, { ...archive, token: undefined },
+	] }];
+	const postMessage = vi.fn();
+	window.aoDownloads = { postMessage, onmessage: null };
+	onTestFinished(() => { delete window.aoDownloads; });
+	render(<DownloadProvider client={client}>{view(client)}</DownloadProvider>);
+	const rows = await screen.findAllByText("Bundle.zip");
+	const draft = screen.getByRole("textbox", { name: /^Message/ });
+	fireEvent.change(draft, { target: { value: "Keep this" } });
+	const disclosure = rows[1].closest("summary")!;
+	fireEvent.click(disclosure);
+	const button = within(disclosure.parentElement!).getByRole("button", { name: "Download Bundle.zip" });
+	fireEvent.click(button);
+	expect(postMessage).toHaveBeenCalledTimes(1);
+	const request = JSON.parse(postMessage.mock.calls[0][0]);
+	expect(request.source).toEqual({ kind: "prompt", sessionId: "one", sequence: 1, identity: archive.identity,
+		name: archive.name, bytes: archive.bytes, mimeType: archive.mimeType, token });
+	act(() => window.aoDownloads!.onmessage?.(new MessageEvent("message", {
+		data: JSON.stringify({ ...request, status: "CANCELLED" }),
+	})));
+	expect(draft).toHaveValue("Keep this");
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(rows[2].closest("details")!.querySelector("button")).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
+it.each(["child", "reviewer"])("binds the %s image action to its recorded owner through a picker return", async kind => {
+	vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	const reviewer = kind === "reviewer" ? { reviewId: "panel", sessionId: row.id, pin: "round1", harness: "codex",
+		name: "Reviewer", pr: "#84", role: "Primary", reports: [], status: "completed", readOnly: "Complete" } : undefined;
+	const recipient = reviewer ? row : { ...row, id: "child", taskParentId: row.id };
+	const { state, view, connect, calls } = fixture(undefined, recipient, row);
+	state.chat.sessionId = recipient.id;
+	state.chat.reviewId = reviewer?.reviewId;
+	state.chat.messages = [{ ...message(1, "Map", "sent"), promptFiles: [promptImage] }];
+	const postMessage = vi.fn();
+	window.aoDownloads = { postMessage, onmessage: null };
+	onTestFinished(() => { delete window.aoDownloads; });
+	const renderChat = (client?: PairedClient) => <DownloadProvider client={client}>{view(client, { reviewer })}</DownloadProvider>;
+	const client = connect();
+	const app = render(renderChat(client));
+	fireEvent.click(await screen.findByRole("button", { name: /^Open Shared name/ }));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	const src = "https://appassets.androidplatform.net/preview/" + "e".repeat(36);
+	await act(async () => calls[0].respond(200, { kind: "image", src }));
+	fireEvent.click(await screen.findByRole("button", { name: "Expand image" }));
+	const image = document.querySelector(".image-stage img")!;
+	fireEvent.click(within(document.querySelector<HTMLElement>(".media.image")!).getByRole("button", { name: "File actions" }));
+	fireEvent.click(await screen.findByRole("button", { name: "Download Shared name.png" }));
+	const request = JSON.parse(postMessage.mock.calls[0][0]);
+	expect(request.source).toEqual({ kind: "prompt", sessionId: recipient.id, reviewId: reviewer?.reviewId, sequence: 1,
+		identity: promptImage.identity, token: promptImage.token, name: promptImage.name, bytes: 12, mimeType: "image/png" });
+	client.close();
+	app.rerender(renderChat());
+	act(() => window.aoDownloads!.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...request, status: "OFFLINE" }) })));
+	expect(await screen.findByText("Check the host connection.")).toBeVisible();
+	app.rerender(renderChat(connect()));
+	await waitFor(() => expect(screen.getByText("Retry")).toBeEnabled());
+	expect(document.querySelector(".image-stage img")).toBe(image);
+	expect(calls).toHaveLength(1);
+});
+
+it("refreshes an older opening document after a stale download and waits for explicit re-selection", async () => {
+	const { state, view, connect } = fixture({ messageId: "1" });
+	const client = connect();
+	const file = { ...brief, opening: true, token: promptImage.token };
+	const opening = { ...message(1, "Check this", "work"), promptFiles: [file] };
+	state.chat = { ...snapshot(), mobilePage: true, messages: [message(2, "Latest")], oldestSequence: 2, latestSequence: 2, hasMoreBefore: true };
+	state.page = { ...snapshot(), mobilePage: true, messages: [opening] };
+	const sent: { id: string; source: { token: string; sequence: number } }[] = [];
+	window.aoDownloads = { postMessage: raw => sent.push(JSON.parse(raw)), onmessage: null };
+	onTestFinished(() => { delete window.aoDownloads; });
+	render(<DownloadProvider client={client}>{view(client)}</DownloadProvider>);
+	fireEvent.click(await screen.findByText("Brief.md"));
+	fireEvent.click(button("Download Brief.md"));
+	expect(sent[0].source).toMatchObject({ sequence: 1, token: file.token });
+	const token = "e".repeat(64);
+	const earlier = vi.fn(() => ({ ...state.page!, messages: [{ ...opening, promptFiles: [{ ...file, token }] }] }));
+	state.earlier = earlier;
+	await act(async () => window.aoDownloads!.onmessage?.(new MessageEvent("message", {
+		data: JSON.stringify({ ...sent[0], status: "STALE" }),
+	})));
+	expect(earlier).toHaveBeenCalledExactlyOnceWith(2, 12);
+	expect(sent).toHaveLength(1);
+	fireEvent.click(button("Download Brief.md"));
+	expect(sent[1].source).toMatchObject({ sequence: 1, token });
+});
+
+it.each(["RENDER_FAILED", "DENIED"])("offers the original WebP only for local rendering failure (%s)", async failure => {
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	const file = { ...promptImage, name: "Map.webp", mimeType: "image/webp", bytes: 1432 };
+	state.chat.messages = [{ ...message(1, "Map", "sent"), promptFiles: [file] }];
+	render(<DownloadProvider client={client}>{view(client)}</DownloadProvider>);
+	fireEvent.click(await screen.findByRole("button", { name: /^Open Map.webp/ }));
+	await act(async () => calls[0].respond(0, {}, failure));
+	if (failure === "DENIED") expect(screen.queryByRole("button", { name: "Download Map.webp" })).toBeNull();
+	else {
+		expect(screen.getByText(/couldn’t render/i)).toBeVisible();
+		expect(button("Download Map.webp")).toBeEnabled();
+	}
+});
+
+it("renews detail after a picker return without replacing or moving the zoomed image", async () => {
+	vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	const { state, view, connect, calls } = fixture();
+	state.chat.messages = [{ ...message(1, "Map", "sent"), promptFiles: [promptImage] }];
+	const client = connect();
+	const app = render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: /^Open Shared name/ }));
+	const preview = (id: string) => ({ kind: "image", src: "https://appassets.androidplatform.net/preview/" + id.repeat(36),
+		detail: { source: id, width: 3600, height: 2400 } });
+	await act(async () => calls[0].respond(200, preview("a")));
+	fireEvent.click(button("Expand image"));
+	const stage = document.querySelector<HTMLElement>(".image-stage")!;
+	const image = stage.querySelector("img")!;
+	Object.defineProperties(stage, { clientWidth: { value: 720 }, clientHeight: { value: 600 } });
+	Object.defineProperty(image, "naturalWidth", { value: 900 });
+	const zoom = button("Zoom image");
+	fireEvent.click(zoom);
+	fireEvent.keyDown(zoom, { key: "ArrowRight" });
+	const transform = image.style.transform;
+	expect(transform).toContain("scale(2)");
+	client.close();
+	app.rerender(view());
+	const next = connect();
+	app.rerender(view(next));
+	await waitFor(() => expect(calls[1]?.op).toBe("downloadConversationImage"));
+	expect(calls[1].args).toEqual(calls[0].args);
+	await act(async () => calls[1].respond(200, preview("b")));
+	await waitFor(() => expect(calls[2]).toMatchObject({ op: "imageRegion", args: { source: "b" } }));
+	const decode = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "decode");
+	Object.defineProperty(HTMLImageElement.prototype, "decode", { configurable: true, value() {
+		Object.defineProperty(this, "naturalWidth", { value: 720 });
+		return Promise.resolve();
+	} });
+	onTestFinished(() => {
+		if (decode) Object.defineProperty(HTMLImageElement.prototype, "decode", decode);
+		else Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+	});
+	await act(async () => calls[2].respond(200, { src: preview("c").src }));
+	expect(stage.querySelector(".image-detail img")).toHaveAttribute("src", preview("c").src);
+	expect(stage.firstChild).toBe(image);
+	expect(image.style.transform).toBe(transform);
 });

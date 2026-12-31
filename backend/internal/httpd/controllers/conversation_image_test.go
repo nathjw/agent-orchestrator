@@ -60,7 +60,11 @@ func TestMobilePromptImages(t *testing.T) {
 		if body != "" {
 			method = "POST"
 		}
-		r := httptest.NewRequest(method, "/api/v1/sessions/"+string(owner.ID)+"/"+path, strings.NewReader(body))
+		route := "/api/v1/sessions/" + string(owner.ID) + "/" + path
+		if strings.HasPrefix(path, "reviews/") {
+			route = "/api/v1/" + path
+		}
+		r := httptest.NewRequest(method, route, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(w, r)
 		require.Equal(t, status, w.Code, w.Body.String())
@@ -100,6 +104,36 @@ func TestMobilePromptImages(t *testing.T) {
 		return path
 	}
 	sent := stage(png + "A")
+	attachment := func(token string) string { return "conversation/attachment?sequence=1&token=" + token }
+	t.Run("restored queued documents", func(t *testing.T) {
+		queued := msg
+		queued.TurnID = "queued"
+		var files []attachmentstore.PromptFile
+		queued.Text = "Check"
+		for i, data := range []string{"one", "two"} {
+			leaf := fmt.Sprintf("attachment-%d.md", i+1)
+			require.NoError(t, store.PutCanonical(t.Context(), owner.ID, leaf, []byte(data)))
+			files = append(files, attachmentstore.Uploaded(".ao/attachments/"+leaf, "Notes.md", "text/markdown", ".md", []byte(data)))
+		}
+		queued.Text += "\n\nAttached files (read these files in the workspace):\n- " + files[0].Path + "\n- " + files[1].Path
+		chat.snapshot.Messages[0] = queued
+		defer func() { chat.snapshot.Messages[0] = msg }()
+		require.Empty(t, page().Messages[0].PromptFiles)
+		require.NoError(t, store.SavePrompt(t.Context(), owner, "send:send", queued.Text, files))
+		projected := page().Messages[0].PromptFiles
+		require.Len(t, projected, 2)
+		for i, data := range []string{"one", "two"} {
+			require.Equal(t, data, request(attachment(projected[i].Token), "", 200))
+			request(image(projected[i].Token), "", 409)
+		}
+		path := attachment(projected[0].Token)
+		request(path+"&path=notes.md", "", 400)
+		chat.snapshot.Messages[0].Revision++
+		request(path, "", 409)
+		chat.snapshot.Messages = nil
+		request(path, "", 409)
+		chat.snapshot.Messages = []domain.ConversationMessage{msg}
+	})
 	request(sent+"&path=/etc/passwd", "", 400)
 	// An old and a new phone can follow their respective body cursors
 	// without changing the strict section query accepted by earlier hosts.
@@ -177,6 +211,22 @@ func TestMobilePromptImages(t *testing.T) {
 	require.Len(t, native.Content, 2)
 	require.Equal(t, "keep", native.Content[1].FileReference.Comment)
 	require.Equal(t, png+"C", request(image(native.PromptFiles[0].Token), "", 200))
+	t.Run("reviewer inline only", func(t *testing.T) {
+		chat.reviewSnapshot = chat.snapshot
+		chat.reviewSnapshot.Conversation.Scope = domain.ConversationScopeReview
+		chat.reviewSnapshot.Conversation.SessionID = ""
+		chat.reviewSnapshot.Conversation.ReviewID = "panel"
+		reviewMsg := inline
+		reviewMsg.Text = text
+		chat.reviewSnapshot.Messages = []domain.ConversationMessage{reviewMsg}
+		var review controllers.ConversationSnapshotResponse
+		require.NoError(t, json.Unmarshal([]byte(request("reviews/panel/conversation?mobilePage=true&promptFiles=true", "", 200)), &review))
+		require.Len(t, review.Messages[0].PromptFiles, 1)
+		path := attachment(review.Messages[0].PromptFiles[0].Token)
+		require.Equal(t, png+"C", request(path+"&reviewId=panel", "", 200))
+		request(path, "", 409)
+		request(path+"&reviewId=other", "", 409)
+	})
 	for _, tc := range []struct {
 		name, layout string
 		ordinals     []int
@@ -309,7 +359,8 @@ func TestMobilePromptImages(t *testing.T) {
 	row := page().Messages[0]
 	require.Equal(t, "Design\n\nSaved workflow", row.Text)
 	require.Len(t, row.PromptFiles, 3)
-	require.Empty(t, row.PromptFiles[0].Token)
+	require.Equal(t, "<html>", request(attachment(row.PromptFiles[0].Token), "", 200))
+	request(image(row.PromptFiles[0].Token), "", 409)
 	request(image(row.PromptFiles[1].Token), "", 404)
 	third := image(row.PromptFiles[2].Token)
 	require.True(t, large == request(third, "", 200))

@@ -283,10 +283,18 @@ internal class Operation private constructor(
     val preview: Preview? = null,
     val html: HtmlArtifact? = null,
     val original: ArtifactPin? = html,
+    val attachment: Preview? = null,
     // Empty for status. Only Daemon can complete a decision with its verified host ID.
     val daemonUpdate: Map<String, String>? = null,
 ) {
-    val jsonRead get() = daemonUpdate.isNullOrEmpty() && !stream && preview == null && original == null && !delete && upload == null && (post == null || readOnlyPost)
+    val jsonRead get() = daemonUpdate.isNullOrEmpty() && !stream && preview == null && attachment == null && original == null && !delete && upload == null && (post == null || readOnlyPost)
+
+    // Older queue controllers accept only the three review fields. Keep the
+    // same verified attachment and remove only the optional download flag.
+    fun legacyQueueRead(): Operation? {
+        if (attachment == null || url.queryParameter("original") != "true") return null
+        return Operation(url.newBuilder().removeAllQueryParameters("original").build(), attachment = attachment)
+    }
 
     companion object {
         private fun pin(args: Map<*, *>, saved: Boolean) = ArtifactPin(
@@ -302,8 +310,55 @@ internal class Operation private constructor(
                 .addQueryParameter("artifactVersion", version.toString()).build()
         }
 
+        private fun attachment(origin: HttpUrl, args: Map<*, *>, prompt: Boolean, save: Boolean): Operation {
+            val keys = mutableSetOf("name", "mimeType", "bytes")
+            if (prompt) {
+                keys.addAll(listOf("sessionId", "sequence", "token", "identity"))
+                if ("reviewId" in args) keys.add("reviewId")
+            } else keys.addAll(listOf("projectId", "itemId", "createdAt", "revision", "attachmentId"))
+            keys.add(if (save) "kind" else if (prompt) "thumbnail" else "page")
+            require(args.keys == keys)
+            val id = args.text(if (prompt) "identity" else "attachmentId")
+            require(id.length <= 255 && id.matches(Regex("attachment-[a-f0-9]{64}([.][A-Za-z0-9_-]+)+")))
+            val name = args.text("name")
+            val mime = args.text("mimeType")
+            require(name.toByteArray().size in 1..255 && name !in setOf(".", "..") &&
+                name.none { it.isISOControl() || it == '/' || it == '\\' })
+            require(mime.toByteArray().size <= 255 && mime.none { it.isISOControl() })
+            val size = args.positive("bytes")
+            val thumbnail = prompt && !save && args["thumbnail"] as Boolean
+            if (size > FILE_LIMIT || thumbnail && size > PREVIEW_LIMIT) fail(Status.LIMIT)
+            val page = if (prompt || save) 1L else args.positive("page")
+            require(page <= 2000)
+            val url = origin.newBuilder().addPathSegments("api/v1")
+            if (prompt) {
+                val token = args.text("token")
+                require(revisionKey.matches(token))
+                val raster = mime in setOf("image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp")
+                require(raster || save && "reviewId" !in args)
+                val route = if (raster && "reviewId" !in args) "image" else "attachment"
+                url.addPathSegments("sessions/${args.identifier("sessionId")}/conversation/$route")
+                    .addQueryParameter("sequence", args.positive("sequence").toString())
+                    .addQueryParameter("token", token)
+                if ("reviewId" in args) url.addQueryParameter("reviewId", args.identifier("reviewId"))
+            } else {
+                val created = args.text("createdAt")
+                require(created.matches(Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)""")))
+                java.time.OffsetDateTime.parse(created)
+                url.addPathSegments("projects/${args.identifier("projectId")}/work-queue/items/${args.identifier("itemId")}/attachment")
+                    .addQueryParameter("createdAt", created)
+                    .addQueryParameter("revision", args.positive("revision").toString())
+                    .addQueryParameter("attachmentId", id)
+                if (save && size > PREVIEW_LIMIT) url.addQueryParameter("original", "true")
+            }
+            val file = Preview(name, page.toInt() - 1, null, size.toInt(), QueueFile(id, mime), thumbnail)
+            return if (save) Operation(url.build(), attachment = file) else Operation(url.build(), preview = file)
+        }
+
         // This factory is deliberately outside from(): aoData cannot fetch raw originals.
         fun download(origin: HttpUrl, args: Map<*, *>): Operation {
+            if (args["kind"] == "prompt" || args["kind"] == "queue")
+                return attachment(origin, args, prompt = args["kind"] == "prompt", save = true)
             require(args["kind"] == "artifact" && args.keys == setOf("kind", "projectId", "sessionId",
                 "createdAt", "artifactId", "path", "version", "size", "fingerprint"))
             return download(origin, pin(args, saved = true))
@@ -780,6 +835,7 @@ internal class Operation private constructor(
                     val limit = if ("limit" in args) args.positive("limit") else 12L
                     require(limit <= 24)
                     val url = route("reviews/${args.identifier("reviewId")}/conversation").newBuilder()
+                        .addQueryParameter("promptFiles", "true")
                         .addQueryParameter("mobilePage", "true")
                         .addQueryParameter("limit", limit.toString())
                     if ("beforeSequence" in args) url.addQueryParameter("beforeSequence", args.positive("beforeSequence").toString())
@@ -1094,47 +1150,8 @@ internal class Operation private constructor(
                     val action = if (steer) "steer" else "messages"
                     Operation(route("sessions/${args.identifier("sessionId")}/conversation/$action"), json.toJson(body))
                 }
-                "downloadConversationImage" -> {
-                    fields("sessionId", "sequence", "token", "identity", "name", "mimeType", "bytes", "thumbnail")
-                    val token = args.text("token")
-                    val id = args.text("identity")
-                    require(token.matches(Regex("[a-f0-9]{64}")))
-                    require(id.matches(Regex("attachment-[a-f0-9]{64}([.][A-Za-z0-9_-]+)+")) && id.length <= 255)
-                    val name = args.text("name")
-                    val mime = args.text("mimeType")
-                    require(name.toByteArray().size in 1..255 && name !in setOf(".", "..") &&
-                        name.none { it.isISOControl() || it == '/' || it == '\\' })
-                    require(mime in setOf("image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp"))
-                    val size = args.positive("bytes")
-                    if (size > FILE_LIMIT || args["thumbnail"] == true && size > PREVIEW_LIMIT) fail(Status.LIMIT)
-                    val url = route("sessions/${args.identifier("sessionId")}/conversation/image").newBuilder()
-                        .addQueryParameter("sequence", args.positive("sequence").toString())
-                        .addQueryParameter("token", token).build()
-                    Operation(url, preview = Preview(name, 0, null, size.toInt(), QueueFile(id, mime),
-                        thumbnail = args["thumbnail"] as Boolean))
-                }
-                "downloadWorkQueueAttachment" -> {
-                    fields("projectId", "itemId", "createdAt", "revision", "attachmentId", "name", "mimeType", "bytes", "page")
-                    val created = args.text("createdAt")
-                    require(created.matches(Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)""")))
-                    java.time.OffsetDateTime.parse(created)
-                    val id = args.text("attachmentId")
-                    require(id.length <= 255 && id.matches(Regex("attachment-[a-f0-9]{64}([.][A-Za-z0-9_-]+)+")))
-                    val filename = args.text("name")
-                    val mime = args.text("mimeType")
-                    require(filename.toByteArray().size in 1..255 && filename !in setOf(".", "..") &&
-                        filename.none { it.isISOControl() || it == '/' || it == '\\' })
-                    require(mime.toByteArray().size <= 255 && mime.none { it.isISOControl() })
-                    val size = args.positive("bytes")
-                    if (size > FILE_LIMIT) fail(Status.LIMIT)
-                    val page = args.positive("page")
-                    require(page <= 2000)
-                    val url = route("${item()}/attachment").newBuilder()
-                        .addQueryParameter("createdAt", created)
-                        .addQueryParameter("revision", args.positive("revision").toString())
-                        .addQueryParameter("attachmentId", id).build()
-                    Operation(url, preview = Preview(filename, page.toInt() - 1, null, size.toInt(), QueueFile(id, mime)))
-                }
+                "downloadConversationImage" -> attachment(origin, args, prompt = true, save = false)
+                "downloadWorkQueueAttachment" -> attachment(origin, args, prompt = false, save = false)
                 "listSessionArtifactVersions", "previewVersion", "openHtmlArtifact" -> {
                     val path = args.artifactPath()
                     val session = "sessions/${args.identifier("sessionId")}"

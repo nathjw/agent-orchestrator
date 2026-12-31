@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import zipfile
+import zlib
 from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree
 
@@ -36,8 +37,8 @@ def has_text(node, value):
     return value.lower() in (node["text"] + node["content-desc"]).lower()
 
 
-def find(description, predicate, *, index=0, visible=(), **expected):
-    for _ in range(6):
+def find(description, predicate, *, index=0, visible=(), attempts=6, **expected):
+    for _ in range(attempts):
         xml = adb("exec-out", "uiautomator", "dump", "/dev/tty")
         if "</hierarchy>" not in xml:
             continue
@@ -51,7 +52,8 @@ def find(description, predicate, *, index=0, visible=(), **expected):
         if len(matches) > index and all(matches[index].get(k) == v for k, v in expected.items()):
             return matches[index]
     # Fixed accessibility markers only. Never print the tree or form values.
-    for marker in ("Pair a host", "Paired hosts", "Discard changes?", "Host settings", "Starting…",
+    for marker in ("Pair a host", "No host paired.", "Couldn’t start", "Try again", "com.android.systemui",
+                   "Paired hosts", "Discard changes?", "Host settings", "Starting…",
                    "Needs you · 0?", "Needs you · 0+", "Needs you · 0", "Needs you · 1", "Last known", "Workflow decision", "Activity ·",
                    "Lab 0", "Manage hosts", "Offline", "Verified", "Refresh Inbox", "Tasks", "Queue"):
         if marker in xml:
@@ -59,8 +61,8 @@ def find(description, predicate, *, index=0, visible=(), **expected):
     raise RuntimeError("Missing " + " with ".join((description, *visible)))
 
 
-def text(value, *, visible=()):
-    return find(value, lambda node: has_text(node, value), visible=visible)
+def text(value, *, visible=(), attempts=6):
+    return find(value, lambda node: has_text(node, value), visible=visible, attempts=attempts)
 
 
 def control(label, *, visible=()):
@@ -118,6 +120,17 @@ changed = threading.Event()
 ready = threading.Event()
 conversation_read = threading.Event()
 photo = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+change_photo = photo
+if downloads:
+    from media_fixture import chart
+    photo = chart(17 * 1024 * 1024)
+    # A lossless 6000 x 6000 WebP exceeds the isolated decoder's 32 MP limit.
+    webp = zlib.decompress(base64.b64decode(
+        "eJwL8nRzm8DKwBDu6hQQFmDh0wxk6+dfv83KLiD4l3/aBIWD/5/3Ck78xbTA4///YJf/whoC9f8DXZb8+/1+/38I8f3+fyTe7/f1//9+vz9KjBKjxCgxSpBBmDAyAABSybkc"))
+    webp_key = hashlib.sha256(f"{hashlib.sha256(webp).hexdigest()}:Map.webp:image/webp".encode()).hexdigest()
+document = b"Original field notes\n\x00"
+document_hash = hashlib.sha256(document).hexdigest()
+document_key = hashlib.sha256(f"{document_hash}:Brief.bin:application/octet-stream".encode()).hexdigest()
 photo_hash = hashlib.sha256(photo).hexdigest()
 photo_key = hashlib.sha256(f"{photo_hash}:Map.png:image/png".encode()).hexdigest()
 compacted = threading.Event()
@@ -132,7 +145,7 @@ report_versions = {}
 report_hashes = {}
 report_reads = []
 report_phase = None
-change_files = {"Trail.txt": "Café 🏔\r\n".encode() + b"x" * 8000, "Map.png": photo}
+change_files = {"Trail.txt": "Café 🏔\r\n".encode() + b"x" * 8000, "Base.png": change_photo}
 artifacts = {}
 artifact_reads = []
 leak = threading.Event()
@@ -270,7 +283,7 @@ class Listener(BaseHTTPRequestHandler):
         if report_phase == "HtmlViewerTest#changeDownloads":
             task["taskType"] = "implementation"
             prefix = "/api/v1/sessions/lab-1/"
-            file = dict(path="src/Trail.txt", previousPath="Map.png", status="renamed", additions=1,
+            file = dict(path="src/Trail.txt", previousPath="Base.png", status="renamed", additions=1,
                         deletions=1, size=len(change_files["Trail.txt"]), binary=False, deleted=False)
             if self.path == prefix + "pr":
                 return self.reply(200, sessionId="lab-1", prs=[], linkedPrs=[])
@@ -284,7 +297,7 @@ class Listener(BaseHTTPRequestHandler):
                 query = parse_qs(urlsplit(self.path).query)
                 side = query["side"][0]
                 before = side == "before"
-                name = "Map.png" if before else "Trail.txt"
+                name = "Base.png" if before else "Trail.txt"
                 data = change_files[name]
                 digest = hashlib.sha256(str(len(data)).encode() + b":" + data).hexdigest()
                 expected = dict(side=[side], path=[file["path"]], expectedEntryFingerprint=["f" * 64],
@@ -439,13 +452,21 @@ class Listener(BaseHTTPRequestHandler):
             return self.reply(200, session=plan)
         if self.path == "/api/v1/sessions/lab-1/conversation/skills":
             return self.reply(200, skills=[])
-        if self.path == "/api/v1/sessions/lab-1/conversation/image?sequence=2&token=" + "a" * 64:
+        originals = {"/api/v1/sessions/lab-1/conversation/image?sequence=2&token=" + "a" * 64: photo}
+        if downloads:
+            originals["/api/v1/sessions/lab-1/conversation/attachment?sequence=2&token=" + "b" * 64] = document
+            originals["/api/v1/sessions/lab-1/conversation/image?sequence=2&token=" + "c" * 64] = webp
+        if self.path in originals:
+            content = originals[self.path]
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(len(photo)))
-            self.send_header("ETag", f'"{photo_hash}"')
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("ETag", f'"{hashlib.sha256(content).hexdigest()}"')
             self.end_headers()
-            self.wfile.write(photo)
+            try:
+                self.wfile.write(content)
+            except ConnectionError:
+                pass  # Ownership checks close the response after its headers.
             return
         if self.path.startswith("/api/v1/sessions/lab-1/conversation/section?"):
             cursor = parse_qs(urlsplit(self.path).query)
@@ -463,6 +484,14 @@ class Listener(BaseHTTPRequestHandler):
             sent = dict(kind="message", id="photo", sequence=2, revision=0, role="user", origin="human", text="Verify this map",
                         promptFiles=[dict(identity=f"attachment-{photo_key}.png", token="a" * 64, name="Map.png",
                                           mimeType="image/png", bytes=len(photo), projectId="lab", createdAt=task["createdAt"])])
+            if report_phase == "HtmlViewerTest#promptDownloads":
+                sent["promptFiles"].append(dict(identity=f"attachment-{webp_key}.webp", token="c" * 64, name="Map.webp",
+                    mimeType="image/webp", bytes=len(webp), projectId="lab", createdAt=task["createdAt"]))
+                sent["promptFiles"].append(dict(identity=f"attachment-{document_key}.bin", token="b" * 64, name="Brief.bin",
+                    mimeType="application/octet-stream", bytes=len(document), projectId="lab", createdAt=task["createdAt"]))
+                return self.reply(200, sessionId=task["id"], conversationId="survey", mobilePage=True, mode="chat",
+                                  controller="ready", activeBranchId="survey:root", latestSequence=2,
+                                  messages=[sent], turns=[], activities=[], hasMoreBefore=False)
             rows = [large, sent] if variant == "debug" and "promptFiles=true" in self.path else [large]
             return self.reply(200, sessionId=task["id"], conversationId="survey", mobilePage=compact, mode="chat", controller="ready",
                               **(dict(metadataRef=dict(pageLimit=12, token="f" * 64, format="metadata", bytes=300000,
@@ -891,6 +920,23 @@ def check_media():
     print("Verified downloads, page turns, region detail, archive Back and fold passed", artifact_reads)
 
 
+def verify_downloads(files):
+    metadata = adb("shell", "content", "query", "--uri", "content://media/external/file",
+                   "--projection", "_display_name:mime_type:_size")
+    for name, original in files.items():
+        if name == "Notes.txt":
+            name = "Field.txt"
+        saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + name], timeout=30)
+        if saved != original:
+            raise RuntimeError("Downloaded bytes differ")
+        mime = {".png": "image/png", ".webp": "image/webp",
+                 ".txt": "text/plain", ".gif": "image/gif", ".pdf": "application/pdf", ".md": "text/markdown"}.get(
+            Path(name).suffix, "application/octet-stream")
+        if f"_display_name={name}, mime_type={mime}, _size={len(saved)}" not in metadata:
+            raise RuntimeError("Unexpected provider metadata for " + name)
+        print("Verified", name, mime, len(saved), "bytes", hashlib.sha256(saved).hexdigest())
+
+
 def check_adaptive(port):
     global report, report_versions, report_hashes, report_phase
     # Keep pairing codes and server credentials out of instrumentation.
@@ -909,7 +955,8 @@ def check_adaptive(port):
         report = b"<p>Survey</p>"
         report_versions = {1: report}
         online.set()
-    phases = ("HtmlViewerTest#saveOriginals", "HtmlViewerTest#changeDownloads", "HtmlViewerTest#reportDownloads") if downloads else (
+    phases = ("HtmlViewerTest#changeDownloads", "HtmlViewerTest#promptDownloads",
+              "HtmlViewerTest#saveOriginals", "HtmlViewerTest#reportDownloads") if downloads else (
                   "LauncherIconTest#keyCrew", "LaunchSurfaceTest#lateLightHintRecoloursVisibleError",
                   "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
                   "AdaptiveTest#isolatedFilePreviews", "AdaptiveTest#imageGestures", "WorkdayTest#cover", "WorkdayTest#expanded",
@@ -967,7 +1014,7 @@ def check_adaptive(port):
             "adb", "shell", "am", "instrument", "-w", "-e", "class",
             "io.aoagents.android." + phase,
             package + ".test/androidx.test.runner.AndroidJUnitRunner",
-        ], text=True, timeout=180 if downloads or html_only else 110)
+        ], text=True, timeout=300 if downloads else 180 if html_only else 110)
         if "OK (1 test)" not in result or "FAILURES" in result:
             # Only print test locations. Runner diagnostics can contain input values.
             for location in re.findall(r"(?:LauncherIconTest|LaunchSurfaceTest|AdaptiveTest|WorkdayTest|HtmlViewerTest|ImageDetail)[.]kt:[0-9]+", result):
@@ -978,6 +1025,8 @@ def check_adaptive(port):
                 if image.startswith(b"\x89PNG\r\n\x1a\n"):
                     (Path(os.environ["AO_CAPTURE"]) / "webview-failure.png").write_bytes(image)
             raise RuntimeError("Adaptive test failed: " + phase)
+        if phase == "HtmlViewerTest#promptDownloads":
+            verify_downloads({"Map.png": photo, "Map.webp": webp, "Brief.bin": document})
         if phase == "HtmlViewerTest#interactiveReport" and os.getenv("AO_CAPTURE"):
             image = subprocess.check_output(["adb", "exec-out", "run-as", package, "cat", "cache/report.png"], timeout=10)
             if not image.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -1010,23 +1059,12 @@ def check_adaptive(port):
                 any(artifact_reads.count(name) < 2 for name in ("Design.bin", "Checks.pdf", "River.gif", "Review.md"))):
             raise RuntimeError("Unexpected file transfers")
         if directory := os.getenv("AO_CAPTURE"):
-            image = subprocess.check_output(["adb", "exec-out", "run-as", package, "cat", "cache/picker.png"], timeout=10)
-            (Path(directory) / "picker.png").write_bytes(image)
+            for capture in ("picker.png", "map-picker.png"):
+                image = subprocess.check_output(["adb", "exec-out", "run-as", package, "cat", "cache/" + capture], timeout=10)
+                (Path(directory) / capture).write_bytes(image)
         if "Notes.txt" in adb("shell", "ls", "/sdcard/Download"):
             raise RuntimeError("Partial output survived")
-        metadata = adb("shell", "content", "query", "--uri", "content://media/external/file",
-                       "--projection", "_display_name:mime_type:_size")
-        for name, original in artifacts.items():
-            if name == "Notes.txt":
-                name = "Field.txt"
-            saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + name], timeout=30)
-            if saved != original:
-                raise RuntimeError("Downloaded bytes differ")
-            mime = {".txt": "text/plain", ".gif": "image/gif", ".pdf": "application/pdf", ".md": "text/markdown"}.get(
-                Path(name).suffix, "application/octet-stream")
-            if f"_display_name={name}, mime_type={mime}, _size={len(saved)}" not in metadata:
-                raise RuntimeError("Unexpected provider metadata for " + name)
-            print("Verified", name, mime, len(saved), "bytes", hashlib.sha256(saved).hexdigest())
+        verify_downloads(artifacts)
         return
     if len(reply_writes) != 2:
         raise RuntimeError("Expected one upload and one attached reply")
@@ -1137,8 +1175,9 @@ if upgrade:
     if package in adb("shell", "pm", "list", "packages", package):
         raise RuntimeError("Cold install requires an empty AVD")
     launch_candidate("old")
-    text("Pair a host")
-    text("No host paired.")
+    # am start -W can finish before the first WebView accessibility tree.
+    # Match smoke.sh's cold-start allowance and require both markers together.
+    text("Pair a host", visible=("No host paired.",), attempts=12)
     print("Cold release install rendered offline React pairing")
 if adaptive:
     adb("install", "-r", os.environ.get("AO_MEDIA_BASE_APK", "app/build/outputs/apk/fixture/app-fixture.apk") if media_only else "app/build/outputs/apk/fixture/app-fixture.apk")

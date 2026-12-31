@@ -99,7 +99,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	const stale = !!pending || !verified || !current || !latest || !latest.createdAt || !!(editable && conflict);
 	const version = editing?.revision ?? (item ? String(item.revision) : target.revision);
 	const scope = itemScope(project, target);
-	const { open, openSaved, viewer } = useEvidence(scope, client, false,
+	const { open, openSaved, downloadSaved, viewer } = useEvidence(scope, client, false,
 		{ handle: context.host.handle, item: item ?? undefined, revision: item?.revision ?? 0, refresh: query.refresh });
 	const edit = !!target.edit && (item && editable || editing && latest !== undefined);
 	function advance(row: NonNullable<typeof item>, saved: boolean) {
@@ -125,7 +125,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 				{editing && <button className="secondary" onClick={() => nav.replace({ ...target, edit: true })}>Recover phone copy</button>}
 			</div>}
 			{item && <>
-				<ItemInfo remove={remove} preview={openSaved} item={item} nav={nav} stale={stale} scope={scope} handle={context.host.handle} open={open}
+				<ItemInfo remove={remove} preview={openSaved} download={downloadSaved} item={item} nav={nav} stale={stale} scope={scope} handle={context.host.handle} open={open}
 					review={() => { requestReview(item.revision); nav.replace({ ...target, edit: true }); }} />
 				{viewer}
 			</>}

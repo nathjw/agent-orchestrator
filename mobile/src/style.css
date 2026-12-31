@@ -81,7 +81,7 @@ bdi { color: var(--foreground); }
 .action-row small { display: block; font-size: .8125rem; }
 .inline-action svg, .action-row > svg { width: 1.125rem; height: 1.125rem; stroke-width: 1.7; }
 .action-row > svg:first-child { color: var(--blue); }
-.action-row > svg:last-child { width: 1rem; height: 1rem; color: var(--muted-foreground); }
+.action-row > svg:last-child:not(:first-child) { width: 1rem; height: 1rem; color: var(--muted-foreground); }
 .action-list:empty { display: none; }
 .action-list:has(> :nth-child(2)) {
 	background: color-mix(in srgb, var(--card) 72%, var(--background)); border-radius: .875rem;
@@ -1209,3 +1209,17 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 .sheet-content:has(.rename-session) .actions .ghost { color: inherit; flex: 0 0 5.5rem; }
 .rename-session { display: grid; grid-template-columns: 1fr auto; align-items: baseline; row-gap: .75rem; }
 .rename-session input { grid-column: 1 / -1; margin: 0; padding-inline: .75rem; font-size: 1rem; background: var(--background); }
+
+:is(.prompt-file, .reader) > .ghost.download-row {
+	width: 100%; color: var(--blue); justify-content: start; gap: .625rem; padding: .5rem .625rem;
+	font-weight: 600; font-size: .875rem; text-align: start; outline-offset: -3px;
+}
+:is(.prompt-file, .reader) > .download-row small { margin-inline-start: auto; font-weight: 400; font-size: .8125rem; }
+:is(.prompt-file, .reader) > .download-row svg { width: 1.0625rem; height: 1.0625rem; }
+
+.file-chip .file-overflow { display: none; }
+.attachment-stack { container-type: inline-size; }
+@container (max-width: 18rem) {
+	.file-chip:has(.file-overflow) > :is(.download, .file-remove) { display: none; }
+	.file-chip .file-overflow { display: flex; }
+}

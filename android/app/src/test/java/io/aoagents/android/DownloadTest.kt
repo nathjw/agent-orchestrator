@@ -2,6 +2,7 @@ package io.aoagents.android
 
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
 import okio.ByteString.Companion.encodeUtf8
 import org.junit.Assert.*
 import org.junit.Rule
@@ -131,6 +132,118 @@ class DownloadTest {
         }
     }
 
+    @Test fun attachmentPinsStaySeparateFromPreviewAndRecheckOwnershipAfterTransfer() {
+        val url = destination("https://lab.invalid", false)
+        val key = "$hash:Brief.txt:text/plain".encodeUtf8().sha256().hex()
+        val id = "attachment-$key.txt"
+        val common = mapOf("bytes" to bytes.length.toDouble(), "name" to "Brief.txt", "mimeType" to "text/plain")
+        val prompt = common + mapOf("kind" to "prompt", "sessionId" to "child", "token" to hash, "sequence" to 7.0, "identity" to id)
+        val queue = common + mapOf("kind" to "queue", "projectId" to "lab", "itemId" to "plan", "revision" to 2.0,
+            "createdAt" to "2026-01-01T00:00:00Z", "attachmentId" to id)
+        assertEquals("/api/v1/sessions/child/conversation/attachment?sequence=7&token=$hash",
+            Operation.download(url, prompt).url.encodedPath + "?" + Operation.download(url, prompt).url.query)
+        assertEquals("createdAt=2026-01-01T00:00:00Z&revision=2&attachmentId=$id", Operation.download(url, queue).url.query)
+        val review = prompt + mapOf("reviewId" to "panel", "mimeType" to "image/png")
+        assertEquals("panel", Operation.download(url, review).url.queryParameter("reviewId"))
+        for (fields in listOf(prompt, queue)) {
+            val op = Operation.download(url, fields + ("bytes" to FILE_LIMIT.toDouble()))
+            assertNull(op.preview)
+            assertEquals(if (fields == queue) "true" else null, op.url.queryParameter("original"))
+            assertFalse(op.jsonRead)
+            for (bad in listOf("path" to "/tmp/file", "name" to "../file", "thumbnail" to true, "page" to 1.0,
+                "bytes" to FILE_LIMIT + 1.0, "token" to "bad", "revision" to 0.0, "reviewId" to "../panel"))
+                assertThrows(Exception::class.java) { Operation.download(url, fields + bad) }
+            MockWebServer().use { server ->
+                fun original() = server.response(raw().setHeader("Content-Type", "application/octet-stream"))
+                val source = ArtifactDownload(server.host(), Work(), fields)
+                original()
+                assertEquals("Brief.txt", source.verify())
+                original()
+                original()
+                val output = ByteArrayOutputStream()
+                saveOriginal(temp.root, source, {}, {}) { output }
+                assertArrayEquals(bytes.toByteArray(), output.toByteArray())
+                original()
+                server.response(MockResponse().setResponseCode(409).setBody("{}"))
+                assertEquals(Status.STALE, assertThrows(Failure::class.java) {
+                    saveOriginal(temp.root, source, {}, {}) { error("Changed revision") }
+                }.status)
+                original()
+                assertEquals(Status.STALE, assertThrows(Failure::class.java) {
+                    ArtifactDownload(server.host(), Work(), fields + ("name" to "Other.txt")).verify()
+                }.status)
+            }
+        }
+    }
+
+    private val largeSize = 17 * 1024 * 1024
+    private fun largeQueue(name: String, mime: String, digest: String): Map<String, Any> {
+        val key = "$digest:$name:$mime".encodeUtf8().sha256().hex()
+        return mapOf("kind" to "queue", "projectId" to "lab", "itemId" to "plan", "revision" to 2.0,
+            "createdAt" to "2026-01-01T00:00:00Z", "attachmentId" to "attachment-$key.${name.substringAfterLast('.')}",
+            "bytes" to largeSize.toDouble(), "name" to name, "mimeType" to mime)
+    }
+
+    private fun MockWebServer.reject(code: String) =
+        response(MockResponse().setResponseCode(400).setBody("""{"code":"$code"}"""))
+
+    @Test fun olderHostKeepsTheSameLargePdfPinThroughStagingAndRevalidation() {
+        val data = Buffer().writeUtf8("%PDF-1.7\n").apply { write(ByteArray(largeSize - size.toInt())) }
+        val digest = data.sha256().hex()
+        val queue = largeQueue("manual.pdf", "application/pdf", digest)
+        MockWebServer().use { server ->
+            val source = ArtifactDownload(server.host(), Work(), queue)
+            fun pdf() = server.response(MockResponse().setBody(data.clone()).setHeader("ETag", "\"$digest\"")
+                .setHeader("Content-Type", "application/octet-stream"))
+            server.reject("INVALID_ATTACHMENT_REVIEW")
+            pdf()
+            assertEquals("manual.pdf", source.verify())
+            pdf()
+            pdf()
+            val output = ByteArrayOutputStream(largeSize)
+            saveOriginal(temp.root, source, {}, {}) { output }
+            assertArrayEquals(data.clone().readByteArray(), output.toByteArray())
+            val reads = List(server.requestCount) { server.takeRequest().requestUrl!! }
+                .filter { it.encodedPath.endsWith("/attachment") }
+            val pin = "createdAt=2026-01-01T00:00:00Z&revision=2&attachmentId=${queue["attachmentId"]}"
+            assertEquals(listOf("$pin&original=true", pin, pin, pin), reads.map { it.query })
+            assertTrue(reads.all { it.encodedPath == "/api/v1/projects/lab/work-queue/items/plan/attachment" })
+
+            // A matching ETag alone cannot authorize changed bytes.
+            data.skip(1)
+            data.writeByte(0)
+            pdf()
+            assertEquals(Status.STALE, assertThrows(Failure::class.java) {
+                saveOriginal(temp.root, source, {}, {}) { error("Corrupt PDF") }
+            }.status)
+        }
+    }
+
+    @Test fun olderHostRequiresUpdateForUnsupportedLargeBinary() {
+        MockWebServer().use { server ->
+            val source = ArtifactDownload(server.host(), Work(), largeQueue("data.bin", "application/octet-stream", hash))
+            server.reject("INVALID_ATTACHMENT_REVIEW")
+            server.reject("WORK_QUEUE_ATTACHMENT_TOO_LARGE")
+            assertEquals(Status.INCOMPATIBLE, assertThrows(Failure::class.java) { source.verify() }.status)
+        }
+    }
+
+    @Test fun onlyTheLegacyQueryRejectionCanRemoveTheDownloadFlagOnce() {
+        MockWebServer().use { server ->
+            val source = ArtifactDownload(server.host(), Work(), largeQueue("manual.pdf", "application/pdf", hash))
+            server.reject("OTHER_BAD_REQUEST")
+            server.response(MockResponse().setResponseCode(409).setBody("""{"code":"INVALID_ATTACHMENT_REVIEW"}"""))
+            server.reject("INVALID_ATTACHMENT_REVIEW")
+            server.reject("INVALID_ATTACHMENT_REVIEW")
+            for (status in listOf(Status.STALE, Status.STALE, Status.STALE)) {
+                assertEquals(status, assertThrows(Failure::class.java) { source.verify() }.status)
+            }
+            val reads = List(server.requestCount) { server.takeRequest().requestUrl!! }
+                .filter { it.encodedPath.endsWith("/attachment") }
+            assertEquals(listOf("true", "true", "true", null), reads.map { it.queryParameter("original") })
+        }
+    }
+
     @Test fun closedSourceAndName() {
         val url = destination("https://lab.invalid", false)
         for (suffix in listOf("html", "md", "txt", "png", "pdf", "zip", "bin")) {
@@ -182,12 +295,15 @@ class DownloadTest {
                 "createdAt" to fields["createdAt"], "revision" to 3.0, "attachmentId" to id)
             for (args in listOf(prompt, queue)) {
                 val source = ArtifactDownload(server.host(), Work(), args)
+                fun original() = server.response(raw().setHeader("Content-Type", "application/octet-stream"))
+                original()
                 assertEquals(name, source.verify())
-                server.response(raw().setHeader("Content-Type", "application/octet-stream"))
+                original()
+                original()
                 val output = ByteArrayOutputStream()
                 saveOriginal(temp.root, source, {}, {}) { output }
                 assertArrayEquals(bytes.toByteArray(), output.toByteArray())
-                repeat(2) { server.takeRequest() }
+                repeat(8) { server.takeRequest() }
                 val path = server.takeRequest().path!!
                 if (args == prompt) assertTrue(path.endsWith("/chat/conversation/image?sequence=7&token=" + "a".repeat(64)))
                 else assertTrue(path.endsWith("&revision=3&attachmentId=$id"))

@@ -61,7 +61,7 @@ class ImageRegionTest {
             }
             assertEquals(2, calls)
             failNext = true
-            assertThrows(Failure::class.java) { previews.region(first, Work("3")) }
+            assertEquals(Status.RENDER_FAILED, assertThrows(Failure::class.java) { previews.region(first, Work("3")) }.status)
             assertFalse(outputs.last().channel.isOpen)
             previews.region(first, Work("4"))
             val tile = outputs.last()

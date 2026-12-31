@@ -6465,6 +6465,13 @@ paths:
         required: true
         schema:
           type: string
+      - description: Request original bytes even for large files without preview support.
+        in: query
+        name: original
+        schema:
+          description: Request original bytes even for large files without preview
+            support.
+          type: boolean
       - description: Exact item creation timestamp from getWorkQueueItem.
         in: query
         name: createdAt
@@ -6564,8 +6571,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Download a verified saved file at the reviewed revision (16 MiB, or
-        50 MiB for supported UTF-8 text, media and ZIP)
+      summary: Download a verified saved file at the reviewed revision (up to 50 MiB
+        for originals or supported previews)
       tags:
       - projects
   /api/v1/projects/{projectId}/work-queue/items/{itemId}/cancel:
@@ -8309,6 +8316,14 @@ paths:
         schema:
           description: Reviewer conversation identifier.
           type: string
+      - description: Project verified inline reviewer images on mobile pages.
+        in: query
+        name: promptFiles
+        schema:
+          description: Project verified inline reviewer images on mobile pages.
+          type:
+          - "null"
+          - boolean
       - description: Return a byte-bounded timeline with revision-bound body references,
           steer summaries and a cursor for remaining entries. Supersedes outputLimit.
         in: query
@@ -10757,6 +10772,113 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Answer a pending approval in a chat session
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/conversation/attachment:
+    get:
+      operationId: downloadConversationAttachment
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - in: query
+        name: sequence
+        required: true
+        schema:
+          format: int64
+          minimum: 1
+          type: integer
+      - description: Exact message and attachment revision from the mobile page.
+        in: query
+        name: token
+        required: true
+        schema:
+          description: Exact message and attachment revision from the mobile page.
+          maxLength: 64
+          minLength: 64
+          type: string
+      - description: Reviewer conversation on this session, for inline reviewer images
+          only.
+        in: query
+        name: reviewId
+        schema:
+          description: Reviewer conversation on this session, for inline reviewer
+            images only.
+          maxLength: 128
+          type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: OK
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                enum:
+                - no-store
+                type: string
+              style: simple
+            Content-Disposition:
+              required: true
+              schema:
+                enum:
+                - attachment
+                type: string
+              style: simple
+            Content-Length:
+              required: true
+              schema:
+                format: int64
+                maximum: 5.24288e+07
+                minimum: 1
+                type: integer
+              style: simple
+            ETag:
+              description: Quoted lowercase hex SHA-256 of the raw response bytes.
+              required: true
+              schema:
+                description: Quoted lowercase hex SHA-256 of the raw response bytes.
+                type: string
+              style: simple
+            X-Content-Type-Options:
+              required: true
+              schema:
+                enum:
+                - nosniff
+                type: string
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a verified original attachment from the current conversation revision
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/conversation/branches/{branchId}/activate:
