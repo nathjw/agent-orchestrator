@@ -40,10 +40,11 @@ var EnvKeys = []string{EnvSocket, EnvMailbox, EnvSigningSeed, EnvIdentity}
 // Principal is issued by the daemon, not read from request bodies or headers.
 // A review credential never acts as its worker's credential.
 type Principal struct {
-	SessionID string `json:"sessionId"`
-	ProjectID string `json:"projectId"`
-	ReviewID  string `json:"reviewId,omitempty"`
-	Epoch     string `json:"epoch,omitempty"`
+	AutomationRunID string `json:"automationRunId,omitempty"`
+	SessionID       string `json:"sessionId"`
+	ProjectID       string `json:"projectId"`
+	ReviewID        string `json:"reviewId,omitempty"`
+	Epoch           string `json:"epoch,omitempty"`
 }
 
 type identity struct {
@@ -92,8 +93,16 @@ func (b *Broker) Env(ctx context.Context, p Principal) (map[string]string, error
 	id := hex.EncodeToString(digest[:16])
 	if actor, found, err := b.store.GetSession(ctx, domain.SessionID(p.SessionID)); err != nil {
 		return nil, err
-	} else if found && !actor.CreatedAt.IsZero() {
-		p.Epoch = actor.CreatedAt.UTC().Format(time.RFC3339Nano)
+	} else if found {
+		if actor.AutomationWorker {
+			if actor.AutomationRunID == nil || actor.IsTerminated || p.ReviewID != "" || string(actor.ProjectID) != p.ProjectID || actor.CreatedAt.IsZero() {
+				return nil, fmt.Errorf("agent CLI: automation invocation unavailable")
+			}
+			p.AutomationRunID = string(*actor.AutomationRunID)
+		}
+		if !actor.CreatedAt.IsZero() {
+			p.Epoch = actor.CreatedAt.UTC().Format(time.RFC3339Nano)
+		}
 	}
 	dir := filepath.Join(b.root, "mailboxes", scopeID(p))
 	if err := os.MkdirAll(dir, 0o700); err != nil {

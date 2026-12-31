@@ -1033,6 +1033,9 @@ func New(d Deps) *Manager {
 // materialization fails the still-seed row is deleted outright; a later failure
 // parks the row as terminated and rolls back what was built.
 func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
+	if cfg.AutomationWorker {
+		return m.SpawnAutomationWorker(ctx, cfg)
+	}
 	if !m.DispatchGate.Enter() {
 		return domain.SessionRecord{}, 0, 0, dispatch.ErrPaused
 	}
@@ -3081,6 +3084,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 		if err != nil {
 			return KillResult{}, err
 		}
+		if found && rec.AutomationWorker {
+			return m.stopAutomationWorker(ctx, rec)
+		}
 		if found && rec.TaskParentID == "" && rec.Kind == domain.KindWorker {
 			return m.archiveTask(ctx, rec, backgroundCleanup, completedProjectID)
 		}
@@ -3092,6 +3098,8 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 
 	if rec, ok, err := m.store.GetSession(ctx, id); err != nil {
 		return KillResult{}, err
+	} else if ok && rec.AutomationWorker {
+		return m.stopAutomationWorker(ctx, rec)
 	} else if ok && rec.TaskParentID != "" {
 		if completedProjectID != "" {
 			return KillResult{}, ErrTaskNotSafelyCompleted
@@ -4221,6 +4229,9 @@ func (m *Manager) relaunchSessionWithPolicy(
 }
 
 func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, operation string, rec domain.SessionRecord, project domain.ProjectRecord, ws ports.WorkspaceInfo, restartHandle *ports.RuntimeHandle, forceFresh, requireNativeHistory bool, reservedGeneration string, historyPolicy domain.SessionInterfaceTransitionHistoryPolicy, promptOverride *string) (RestoreResult, error) {
+	if rec.AutomationWorker {
+		return RestoreResult{}, domain.ErrTaskExecutionClosed
+	}
 	if !m.DispatchGate.Enter() {
 		return RestoreResult{}, dispatch.ErrPaused
 	}

@@ -324,7 +324,7 @@ WHERE work_queue_pauses.item_id=sqlc.arg(item_id) AND work_queue_pauses.generati
 
 -- name: AgentCanManageWorkQueueDraft :one
 SELECT EXISTS(SELECT 1 FROM sessions s JOIN projects p ON p.id=s.project_id
- WHERE s.id=sqlc.arg(actor) AND s.project_id=sqlc.arg(project_id)
+ WHERE s.id=sqlc.arg(actor) AND NOT s.automation_worker AND s.project_id=sqlc.arg(project_id)
  AND s.is_terminated=FALSE AND s.task_agent_locked=FALSE AND s.task_agent_archived=FALSE
  AND p.archived_at IS NULL);
 

@@ -13,6 +13,9 @@ import (
 // RequestPRReview resolves provider evidence and saves a review-only association.
 // It deliberately does not call the implementation claimer or alter any owner.
 func (s *Service) RequestPRReview(ctx context.Context, id domain.SessionID, ref, key string, publish bool) (domain.ReviewRequest, error) {
+	if err := s.checkOrdinaryCaller(ctx, id); err != nil {
+		return domain.ReviewRequest{}, err
+	}
 	rec, found, err := s.store.GetSession(ctx, id)
 	if err != nil {
 		return domain.ReviewRequest{}, err

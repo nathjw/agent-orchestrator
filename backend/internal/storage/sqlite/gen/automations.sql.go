@@ -176,7 +176,7 @@ func (q *Queries) FailAutomationRun(ctx context.Context, arg FailAutomationRunPa
 
 const getAutomation = `-- name: GetAutomation :one
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker
 FROM automations
 WHERE id = ?
 `
@@ -204,12 +204,13 @@ func (q *Queries) GetAutomation(ctx context.Context, id domain.AutomationID) (Au
 		&i.TemplateID,
 		&i.UseCase,
 		&i.Revision,
+		&i.AutomationWorker,
 	)
 	return i, err
 }
 
 const getAutomationDispatch = `-- name: GetAutomationDispatch :one
-SELECT v.automation_id, v.revision, v.project_id, v.display_name, v.prompt, v.kind, v.harness, v.model, v.mode, v.effort, v.template_id, v.use_case, v.rrule_text, v.timezone, v.enabled, v.saved_at FROM automation_runs r
+SELECT v.automation_id, v.revision, v.project_id, v.display_name, v.prompt, v.kind, v.harness, v.model, v.mode, v.effort, v.template_id, v.use_case, v.rrule_text, v.timezone, v.enabled, v.saved_at, v.automation_worker FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
 JOIN projects p ON p.id = a.project_id
 JOIN automation_versions v ON v.automation_id = a.id AND v.revision = COALESCE(r.revision, 1)
@@ -238,6 +239,7 @@ func (q *Queries) GetAutomationDispatch(ctx context.Context, id domain.Automatio
 		&i.Timezone,
 		&i.Enabled,
 		&i.SavedAt,
+		&i.AutomationWorker,
 	)
 	return i, err
 }
@@ -350,29 +352,30 @@ func (q *Queries) GetNextClaimableAutomationRun(ctx context.Context) (Automation
 const insertAutomation = `-- name: InsertAutomation :exec
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, automation_worker
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertAutomationParams struct {
-	ID          domain.AutomationID
-	ProjectID   domain.ProjectID
-	DisplayName string
-	Prompt      string
-	Kind        domain.SessionKind
-	Harness     domain.AgentHarness
-	RruleText   string
-	Timezone    string
-	Enabled     bool
-	NextRunAt   time.Time
-	LastRunAt   sql.NullTime
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	Model       string
-	Mode        string
-	Effort      string
-	TemplateID  string
-	UseCase     string
+	ID               domain.AutomationID
+	ProjectID        domain.ProjectID
+	DisplayName      string
+	Prompt           string
+	Kind             domain.SessionKind
+	Harness          domain.AgentHarness
+	RruleText        string
+	Timezone         string
+	Enabled          bool
+	NextRunAt        time.Time
+	LastRunAt        sql.NullTime
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	Model            string
+	Mode             string
+	Effort           string
+	TemplateID       string
+	UseCase          string
+	AutomationWorker bool
 }
 
 func (q *Queries) InsertAutomation(ctx context.Context, arg InsertAutomationParams) error {
@@ -395,6 +398,7 @@ func (q *Queries) InsertAutomation(ctx context.Context, arg InsertAutomationPara
 		arg.Effort,
 		arg.TemplateID,
 		arg.UseCase,
+		arg.AutomationWorker,
 	)
 	return err
 }
@@ -560,7 +564,7 @@ func (q *Queries) ListAutomationRuns(ctx context.Context, arg ListAutomationRuns
 }
 
 const listAutomationVersions = `-- name: ListAutomationVersions :many
-SELECT automation_id, revision, project_id, display_name, prompt, kind, harness, model, mode, effort, template_id, use_case, rrule_text, timezone, enabled, saved_at FROM automation_versions
+SELECT automation_id, revision, project_id, display_name, prompt, kind, harness, model, mode, effort, template_id, use_case, rrule_text, timezone, enabled, saved_at, automation_worker FROM automation_versions
 WHERE automation_id = ?1 AND (revision < ?2 OR ?2 = 0)
 ORDER BY revision DESC LIMIT ?3
 `
@@ -597,6 +601,7 @@ func (q *Queries) ListAutomationVersions(ctx context.Context, arg ListAutomation
 			&i.Timezone,
 			&i.Enabled,
 			&i.SavedAt,
+			&i.AutomationWorker,
 		); err != nil {
 			return nil, err
 		}
@@ -613,7 +618,7 @@ func (q *Queries) ListAutomationVersions(ctx context.Context, arg ListAutomation
 
 const listAutomations = `-- name: ListAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker
 FROM automations
 WHERE (?1 = '' OR project_id = ?1)
   AND (?2 < 0 OR enabled = ?2)
@@ -662,6 +667,7 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 			&i.TemplateID,
 			&i.UseCase,
 			&i.Revision,
+			&i.AutomationWorker,
 		); err != nil {
 			return nil, err
 		}
@@ -678,7 +684,7 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 
 const listDueAutomations = `-- name: ListDueAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker
 FROM automations
 WHERE enabled = 1 AND next_run_at <= ?
   AND EXISTS (SELECT 1 FROM projects p WHERE p.id = automations.project_id AND p.archived_at IS NULL)
@@ -720,6 +726,7 @@ func (q *Queries) ListDueAutomations(ctx context.Context, arg ListDueAutomations
 			&i.TemplateID,
 			&i.UseCase,
 			&i.Revision,
+			&i.AutomationWorker,
 		); err != nil {
 			return nil, err
 		}
@@ -878,7 +885,7 @@ SET display_name = ?, prompt = ?, kind = ?, harness = ?, model = ?, mode = ?, ef
     next_run_at = COALESCE(?13, next_run_at)
 WHERE id = ?14 AND revision = ?15
   AND (next_run_at = ?16 OR ?16 IS NULL)
-RETURNING id, project_id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision
+RETURNING id, project_id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker
 `
 
 type UpdateAutomationParams struct {
@@ -940,6 +947,7 @@ func (q *Queries) UpdateAutomation(ctx context.Context, arg UpdateAutomationPara
 		&i.TemplateID,
 		&i.UseCase,
 		&i.Revision,
+		&i.AutomationWorker,
 	)
 	return i, err
 }

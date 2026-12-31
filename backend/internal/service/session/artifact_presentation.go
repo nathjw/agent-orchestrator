@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
@@ -46,6 +47,15 @@ func (s *Service) RegisterRetainedArtifact(ctx context.Context, id domain.Sessio
 
 func (s *Service) presentArtifacts(ctx context.Context, id domain.SessionID, in domain.ArtifactPresentInput, pin bool) (domain.ArtifactPresentResult, error) {
 	var result domain.ArtifactPresentResult
+	if actor := caller.AgentSession(ctx); actor != "" {
+		rec, found, err := s.store.GetSession(ctx, domain.SessionID(actor))
+		if err != nil {
+			return result, err
+		}
+		if found && rec.AutomationWorker && (id != rec.ID || pin || !workerArtifactOwner(ctx, rec)) {
+			return result, automationForbidden()
+		}
+	}
 	if (len(in.Paths) == 0 && len(in.Results) == 0) || len(in.Paths) > domain.MaxArtifactRegistrationPaths || utf8.RuneCountInString(in.Title) > 200 || len(in.RequestID) > 128 || (in.Title != "" && (!in.Show || len(in.Paths) != 1)) {
 		return result, apierr.Invalid("INVALID_ARTIFACT_PRESENTATION", "Use 1-100 paths or explicit results; a title (up to 200 characters) requires --show and exactly one path; request ID is at most 128 bytes", nil)
 	}

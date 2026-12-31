@@ -23,14 +23,14 @@ type AgentDraftInput struct {
 
 // Raise saves a draft from a live project agent, optionally proposing a workflow.
 func (s *Service) Raise(ctx context.Context, project domain.ProjectID, actorID domain.SessionID, in AgentDraftInput) (domain.WorkQueueItem, error) {
-	if in.WorkflowRef != nil && !caller.AgentScopeMatches(ctx, string(actorID), string(project)) {
+	if (in.WorkflowRef != nil || caller.HasAgentScope(ctx)) && !caller.AgentScopeMatches(ctx, string(actorID), string(project)) {
 		return domain.WorkQueueItem{}, apierr.Forbidden("WORK_QUEUE_AGENT_REQUIRED", "A scoped agent CLI connection in this project is required")
 	}
 	actor, found, err := s.d.Store.GetSession(ctx, actorID)
 	if err != nil {
 		return domain.WorkQueueItem{}, err
 	}
-	if actorID == "" || !found || project == "" || actor.ProjectID != project || actor.IsTerminated || actor.TaskAgentLocked || actor.TaskAgentArchived {
+	if actorID == "" || !found || actor.AutomationWorker || project == "" || actor.ProjectID != project || actor.IsTerminated || actor.TaskAgentLocked || actor.TaskAgentArchived {
 		return domain.WorkQueueItem{}, apierr.Forbidden("WORK_QUEUE_AGENT_REQUIRED", "A live agent in this project is required to raise a draft")
 	}
 

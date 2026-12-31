@@ -80,10 +80,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	// Each Setup step has its own limit; the start budget leaves room for all of them.
 	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, in.project.Config.PostCreate))
 	// The outcome event reads this start's steps from the request's trace.
-	run := &asyncChatSpawnRun{cancel: cancel, done: make(chan struct{})}
-	m.asyncChatSpawnsMu.Lock()
-	m.asyncChatSpawns[id] = run
-	m.asyncChatSpawnsMu.Unlock()
+	finishLaunch := m.trackChatLaunch(id, cancel)
 	m.runInBackground(func() {
 		if in.retry {
 			defer m.endAgentResume(id)
@@ -92,13 +89,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 			if in.releaseHarness != nil {
 				in.releaseHarness()
 			}
-			cancel()
-			m.asyncChatSpawnsMu.Lock()
-			if m.asyncChatSpawns[id] == run {
-				delete(m.asyncChatSpawns, id)
-			}
-			close(run.done)
-			m.asyncChatSpawnsMu.Unlock()
+			finishLaunch()
 		}()
 		m.completeAsyncChatSpawn(bg, in)
 	})
@@ -711,4 +702,22 @@ func (m *Manager) cancelTaskProvisioning(ctx context.Context, root domain.Sessio
 		}
 	}
 	return nil
+}
+
+// trackChatLaunch lets Stop and the scheduler observe a pending Chat launch,
+// including an isolated invocation with no persistent controller.
+func (m *Manager) trackChatLaunch(id domain.SessionID, cancel context.CancelFunc) func() {
+	run := &asyncChatSpawnRun{cancel: cancel, done: make(chan struct{})}
+	m.asyncChatSpawnsMu.Lock()
+	m.asyncChatSpawns[id] = run
+	m.asyncChatSpawnsMu.Unlock()
+	return func() {
+		cancel()
+		m.asyncChatSpawnsMu.Lock()
+		if m.asyncChatSpawns[id] == run {
+			delete(m.asyncChatSpawns, id)
+		}
+		close(run.done)
+		m.asyncChatSpawnsMu.Unlock()
+	}
 }

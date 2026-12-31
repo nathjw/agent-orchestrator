@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -378,12 +379,22 @@ func NewWithDeps(d Deps) *Service {
 // Spawn creates a session and returns the API-facing read model plus
 // ephemeral prompt size measurements.
 func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+	var source domain.SessionID
+	if cfg.Fork != nil {
+		source = cfg.Fork.SourceSessionID
+	}
+	if err := s.checkOrdinaryCaller(ctx, cfg.ParentSessionID, source); err != nil {
+		return domain.Session{}, 0, 0, err
+	}
+	if cfg.AutomationWorker {
+		return s.SpawnAutomationWorker(ctx, cfg)
+	}
 	if cfg.TaskParentID != "" {
 		parent, err := s.GetRecord(ctx, cfg.TaskParentID)
 		if err != nil {
 			return domain.Session{}, 0, 0, err
 		}
-		if parent.Kind != domain.KindWorker || parent.TaskParentID != "" || parent.IsTerminated || parent.IsTaskPreparation || parent.ProvisionState == domain.SessionProvisionFailed || parent.ProvisionState.IsProvisioning() || parent.Metadata.WorkspacePath == "" {
+		if parent.AutomationWorker || parent.Kind != domain.KindWorker || parent.TaskParentID != "" || parent.IsTerminated || parent.IsTaskPreparation || parent.ProvisionState == domain.SessionProvisionFailed || parent.ProvisionState.IsProvisioning() || parent.Metadata.WorkspacePath == "" {
 			return domain.Session{}, 0, 0, apierr.Conflict("TASK_AGENT_PARENT_UNAVAILABLE", "Additional agents need an active session with a ready workspace", nil)
 		}
 		if strings.TrimSpace(cfg.DisplayName) == "" {
@@ -623,6 +634,9 @@ func (s *Service) SpawnOrchestrator(
 	requestedMode domain.SessionMode,
 	approval domain.PermissionMode,
 ) (domain.Session, error) {
+	if err := s.checkOrdinaryCaller(ctx); err != nil {
+		return domain.Session{}, err
+	}
 	project, err := s.requireProject(ctx, projectID)
 	if err != nil {
 		return domain.Session{}, err
@@ -1233,11 +1247,17 @@ func (s *Service) RollbackSpawn(ctx context.Context, id domain.SessionID) (Rollb
 // optional inline image (e.g. a browser-annotation snapshot) written into the
 // session worktree and referenced from the delivered message.
 func (s *Service) Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error {
+	if err := s.checkOrdinaryCaller(ctx, id); err != nil {
+		return err
+	}
 	return toAPIError(s.manager.Send(ctx, id, message, attachment))
 }
 
 // SendWithOptions preserves authorship facts supplied by trusted UI surfaces.
 func (s *Service) SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error {
+	if err := s.checkOrdinaryCaller(ctx, id); err != nil {
+		return err
+	}
 	return toAPIError(s.manager.SendWithOptions(ctx, id, message, attachment, options))
 }
 
@@ -1461,6 +1481,9 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Session
 // Only task order needs a lightweight projection before paging. Full read
 // models are loaded for the selected page alone, even for large archives.
 func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, error) {
+	if err := s.checkOrdinaryCaller(ctx); err != nil {
+		return ListPage{}, err
+	}
 	recoveryRevision := s.statusRecoveryRevision()
 	if filter.Limit < 0 || filter.Limit > MaxListLimit {
 		return ListPage{}, apierr.Invalid("INVALID_SESSION_LIMIT", fmt.Sprintf("Session list limit must be between 1 and %d", MaxListLimit), nil)
@@ -1666,6 +1689,11 @@ func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
 // paths that need only stored fields, such as the preview proxy, which runs
 // once for every module a dev server serves.
 func (s *Service) GetRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	if actor := caller.AgentSession(ctx); actor != "" && actor != string(id) {
+		if err := s.checkOrdinaryCaller(ctx); err != nil {
+			return domain.SessionRecord{}, err
+		}
+	}
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
 		return domain.SessionRecord{}, fmt.Errorf("get %s: %w", id, err)
@@ -1679,6 +1707,9 @@ func (s *Service) GetRecord(ctx context.Context, id domain.SessionID) (domain.Se
 // Get returns one session as an enriched display model, or an apierr.NotFound
 // (SESSION_NOT_FOUND) if it is absent.
 func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
+	if err := s.checkOrdinaryCaller(ctx); err != nil {
+		return domain.Session{}, err
+	}
 	recoveryRevision := s.statusRecoveryRevision()
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
@@ -2039,6 +2070,9 @@ func mapSessionError(err error) error {
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
 // returned as-is so callers can map raw or pre-mapped errors.
 func toSpawnAPIError(err error) error {
+	if errors.Is(err, sessionmanager.ErrAutomationUnavailable) {
+		return apierr.Invalid("AUTOMATION_WORKER_UNAVAILABLE", err.Error(), nil)
+	}
 	var unavailable workflow.AgentUnavailable
 	if errors.As(err, &unavailable) {
 		return apierr.Conflict("WORKFLOW_AGENT_UNAVAILABLE", unavailable.Error(), nil)

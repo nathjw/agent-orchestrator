@@ -47,6 +47,9 @@ type SpawnConfig struct {
 	TaskParentID domain.SessionID
 	ProjectID    domain.ProjectID
 	IssueID      domain.IssueID
+	// AutomationWorker selects the isolated one-shot profile, never inferred from origin.
+	AutomationWorker  bool
+	AutoMergeOverride *bool
 	// AutomationRunID makes one scheduled occurrence idempotent across daemon
 	// restarts. Ordinary interactive spawns leave this unset.
 	AutomationRunID *domain.AutomationRunID

@@ -29,6 +29,8 @@ func TestAutomationRevisionUpgrade(t *testing.T) {
 	forkExec(t, db, `UPDATE automations SET prompt='edited', revision=revision+1 WHERE id='a'`)
 	v, err := gen.New(db).GetAutomationDispatch(t.Context(), "claimed")
 	require.NoError(t, err)
+	require.False(t, v.AutomationWorker)
+	forkCount(t, db, "SELECT count(*) FROM sessions WHERE automation_worker", 0)
 	require.Equal(t, "original", v.Prompt)
 	require.Equal(t, rule, v.RruleText)
 	require.Equal(t, "Asia/Calcutta", v.Timezone)

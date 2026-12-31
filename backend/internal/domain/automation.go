@@ -27,6 +27,9 @@ const (
 // Automation is the durable user-authored recurring definition. RRuleText is
 // canonical; Timezone preserves the wall-clock intent used to advance it.
 type Automation struct {
+	// AutomationWorker is daemon-only and pinned at creation.
+	AutomationWorker bool `json:"-"`
+
 	Revision    int64        `json:"revision"`
 	ID          AutomationID `json:"id"`
 	ProjectID   ProjectID    `json:"projectId"`
@@ -127,6 +130,9 @@ type AutomationRunPage struct {
 
 // AutomationVersion contains only user configuration, independent of scheduler progress.
 type AutomationVersion struct {
+	// AutomationWorker is daemon-only and pinned at creation.
+	AutomationWorker bool `json:"-"`
+
 	AutomationID AutomationID
 	Revision     int64
 	ProjectID    ProjectID

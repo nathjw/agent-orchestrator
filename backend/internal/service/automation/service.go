@@ -266,7 +266,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		}
 	}
 	if input.Kind != nil {
-		if *input.Kind != domain.KindWorker && *input.Kind != domain.KindOrchestrator {
+		if *input.Kind != domain.KindWorker && (*input.Kind != domain.KindOrchestrator || rec.AutomationWorker) {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_KIND", "Automation kind must be worker or orchestrator", nil)
 		}
 		rec.Kind = *input.Kind
