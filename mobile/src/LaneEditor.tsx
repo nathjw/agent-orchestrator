@@ -22,8 +22,7 @@ export function useLaneEditor() {
 
 export function QueueFeedback() {
 	const { busy, switching, result } = useQueue()!;
-	if (switching) return null;
-	if (busy) return <p role="status">Checking with host…</p>;
+	if (switching || busy) return null;
 	return result && <p role="alert">{result.message}</p>;
 }
 
@@ -56,7 +55,7 @@ export function LaneSheets({ created }: { created: (lane: Lane) => void }) {
 		if (!busy) { confirm(false); set(undefined); }
 	}
 	return (
-		<Sheet title={lane ? "Edit lane" : "New lane"} close={close} dirty={!busy && dirty}
+		<Sheet title={lane ? "Edit lane" : "New lane"} close={close} dirty={!busy && dirty} progress={busy ? "Updating lane…" : undefined}
 			actions={changed ? current && <>
 				<button className="secondary" disabled={!ready} onClick={() => edit(current)}>Reload host</button>
 				<button disabled={!ready || !!unsupported} onClick={() => reviewAgain(current)}>Review again</button>

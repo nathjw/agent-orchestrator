@@ -1,5 +1,5 @@
 import { checkTitleMenu } from "./menus.mjs";
-import { measure } from "./screen-space.mjs";
+import { checkHeaderProgress, measure } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 
 // Compare the same production bridge fixtures with the base bundle. Count
@@ -48,6 +48,7 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 			assert.equal(await top(), original);
 			assert.equal(await retry.count(), 0);
 			assert.equal(await page.locator("header .connection-spinner").count(), 1);
+			await checkHeaderProgress(page, "Reconnecting · Drafts only");
 		}
 		await screenshot("checking");
 	}

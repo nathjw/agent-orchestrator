@@ -216,7 +216,7 @@ export async function checkMenus({ page, button, before, capture, back }) {
 	await button("New task").tap();
 	const create = page.getByRole("dialog", { name: "New task", exact: true });
 	await create.getByRole("heading", { name: "New task" }).waitFor();
-	await create.getByText("Checking project settings…").waitFor({ state: "hidden" });
+	await create.getByText(before ? "Checking project settings…" : "Loading settings…").waitFor({ state: "hidden" });
 	await panel("More", "create", "Back", create.getByRole("button", { name: "More", exact: true }));
 	await back();
 	await task.tap();

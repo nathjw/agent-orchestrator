@@ -184,7 +184,7 @@ export async function checkSwitch({ page, button, before, capture, metrics, back
 	await submit.tap();
 	const committed = page.getByRole("dialog", { name: "Switched to Implementation" });
 	await committed.getByText(/Couldn’t refresh task details/).waitFor();
-	assert.equal(await committed.getByText(/Checking the task/).count(), 0);
+	assert.equal(await committed.getByText(/Updating task|Switching task/).count(), 0);
 	await record("task-retry");
 	await writes([post(9)]);
 	await page.evaluate(() => { window.resultLab.failedRead = undefined; });

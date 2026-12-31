@@ -1,6 +1,7 @@
 import { ArchiveReader, useArchive } from "./Archive";
 import { ActionRow, FileIcon } from "./ActionRow";
 import { Connection } from "./Header";
+import { ReadState } from "./Status";
 import { createPortal } from "react-dom";
 import { HtmlPreview } from "./HtmlPreview";
 import { Companion } from "./Shell";
@@ -368,7 +369,7 @@ function usePreview({ api, target, version, onConflict, actions, menuAnchor }: {
 		{page > 1 && <button disabled={!api} onClick={() => turn(1)}>Return to page 1</button>}
 		{!loaded.permanent && <button disabled={!api} onClick={retry}>Retry preview</button>}
 	</>;
-	const body = !loaded ? api && <p role="status">Loading preview…</p> :
+	const body = !loaded ? api && <ReadState label="Loading preview…" /> :
 		!content ? loaded.error && <>
 			<p role="alert">{loaded.error}</p>
 			{recovery}
@@ -498,7 +499,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	const warnings = <>
 		{!api && !(checking && !modal) && <p role="status">Offline · Reconnect to the original host to check this file.</p>}
 		{history.error && <><p role="alert">{errorLabel(history.error)}</p><button disabled={!api} onClick={history.refresh}>Retry</button></>}
-		{api && file && !record && !history.error && <p role="status">Checking saved versions…</p>}
+		{api && file && !record && !history.error && <ReadState label="Loading preview…" />}
 		{file && record && !pinned && <p role="alert">{file.version ? "Version " + file.version : "This revision"} is unavailable.
 			No other version was substituted.</p>}
 		{!preview.image && pinned && rows[0] !== pinned && <small>A newer saved version is available. Still showing v{pinned.version}.</small>}

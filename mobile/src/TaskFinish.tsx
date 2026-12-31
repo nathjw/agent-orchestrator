@@ -269,7 +269,7 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 				{draft && <p>Unsent replies stay on this phone.{!returning(sheet.action) &&
 					<> Open {project ? "Tasks" : "General Chat"} → {sheet.action === "complete" ? "Completed" : "Archived"} → Chat to view the phone copy.</>}</p>}
 				{pending ? <p role="status">Waiting for the host. Closing won’t withdraw the request.</p> :
-					!key && <p role="status">Checking task state…</p>}
+					!key && <ReadState label="Checking task state…" />}
 			</section>
 		</Sheet>)}
 	</>;

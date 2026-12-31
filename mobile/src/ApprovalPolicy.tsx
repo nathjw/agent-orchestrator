@@ -9,6 +9,7 @@ import { useWriteState } from "./discovery";
 import { useChatMenu } from "./Header";
 import { portable, ProjectPolicy, type SavedPolicy } from "./ProjectPolicy";
 import { Sheet } from "./Surface";
+import { DelayedNotice } from "./Status";
 
 export interface PolicyChoice {
 	value: string;
@@ -306,14 +307,19 @@ export function ApprovalMenu({ client, scope, chat, row, lead, closed, stale }: 
 
 	const effect = view?.provider ? "Changes this agent’s permissions immediately." :
 		"Applies from the next turn, including a queued reply. A running turn keeps its policy.";
+	const status = reason || (!saving && (notice || view?.reason ||
+		(changed && "Settings changed. Review your choice of " + draft.choice.label + " and select again.")));
+	const progress = status ? undefined : saving ? "Saving policy…" : !view ? "Loading policies…" :
+		readiness !== "ready" ? "Checking connection…" : undefined;
 
 	return <>
 		{menu.target && createPortal(<button className="ghost model-action" onClick={() => {
 			focus.current = menu.reply;
 			menu.close?.();
 			show(true);
-		}}><ShieldCheck /><span>Approval policy</span><small>{reason || view?.current?.label || view?.reason || notice || (view?.confirmationRequired ? "Confirmation required" : "Checking…")}</small></button>, menu.target)}
-		{open && <Sheet small title="Approval policy" close={close} returnFocus={focus.current} dismissDisabled={saving}
+		}}><ShieldCheck /><span>Approval policy</span><small>{reason || view?.current?.label || view?.reason || notice ||
+			(view?.confirmationRequired ? "Confirmation required" : <DelayedNotice>Loading…</DelayedNotice>)}</small></button>, menu.target)}
+		{open && <Sheet small title="Approval policy" progress={progress} close={close} returnFocus={focus.current} dismissDisabled={saving}
 			actions={<div className="model-actions policy-actions">
 				<button className="secondary" onClick={close} disabled={saving}>Cancel</button>
 				<button disabled={!canApply} onClick={apply}>Apply</button>
@@ -332,9 +338,7 @@ export function ApprovalMenu({ client, scope, chat, row, lead, closed, stale }: 
 					choose={choice => { if (client) { report(""); select({ choice, revision: view.revision, client }); } }} />
 				{!view.reason && (!view.project || !view.current) && <p>{effect}</p>}
 			</>}
-			<p role="status">{reason || (saving ? "Checking policy…" : notice || view?.reason ||
-				(changed ? "Settings changed. Review your choice of " + draft.choice.label + " and select again." :
-					!view ? "Checking policy…" : readiness !== "ready" ? "Checking connection…" : ""))}</p>
+			{status && <p role="status">{status}</p>}
 			{!reason && ((!view && notice) || (view && !view.current)) && <button className="secondary" onClick={() => { report(""); refresh(retry + 1); }}>Retry</button>}
 		</Sheet>}
 	</>;

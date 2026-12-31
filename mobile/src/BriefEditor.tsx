@@ -1,4 +1,4 @@
-import { Connection, ConnectionSpinner, reconnecting } from "./Header";
+import { Connection, connectionProgress } from "./Header";
 import { Bot, Expand, Layers, ListChecks, SlidersHorizontal, UserRoundCheck, Workflow } from "lucide-react";
 import { Pull } from "./Pull";
 import { DelayedNotice, TaskWarning } from "./Status";
@@ -23,6 +23,7 @@ interface Props {
 	refresh: () => unknown;
 	title: string;
 	subtitle: ReactNode;
+	progress?: string;
 	label: string;
 	close: () => void;
 	heading: ReactNode;
@@ -42,7 +43,7 @@ interface Props {
 
 // Keep the writing controls in place. Only the summaries participate in
 // the adaptive split. A single modal owns the actual settings at every size.
-export function BriefEditor({ refresh, title, subtitle, label, close, heading, brief, attachments, sections, settingsSummary, taskType, issue,
+export function BriefEditor({ refresh, title, subtitle, progress, label, close, heading, brief, attachments, sections, settingsSummary, taskType, issue,
 	notices, actions, more, disabled, edited, children }: Props) {
 	const size = useWindow();
 	// The editor is modal. Give its header and body ownership of connection
@@ -132,7 +133,7 @@ export function BriefEditor({ refresh, title, subtitle, label, close, heading, b
 		{message}<ChevronIcon direction="right" />
 	</button> : message;
 	return <Sheet panel="editor" title={focused ? "Brief" : title}
-		subtitle={phase === "checking" ? <><ConnectionSpinner />{reconnecting}</> : subtitle} guardEdits={!focused}
+		subtitle={subtitle} progress={settings === undefined ? connectionProgress(phase, progress) : undefined} guardEdits={!focused}
 		close={focused ? toggle : close} done={focused} actions={!focused && !taskType && actions} tools={!focused && <>
 			{!taskType && <button className="ghost" aria-label="Expand brief" onClick={toggle}>
 				<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
@@ -182,7 +183,8 @@ export function BriefEditor({ refresh, title, subtitle, label, close, heading, b
 				{more(() => show(false))}
 			</div>
 		</Sheet>}
-		{settings !== undefined && <Sheet title="Settings" closeIcon={taskType ? <CheckIcon /> : undefined} close={() => configure(undefined)}>
+		{settings !== undefined && <Sheet title="Settings" progress={connectionProgress(phase, progress)}
+			closeIcon={taskType ? <CheckIcon /> : undefined} close={() => configure(undefined)}>
 			<div className="brief-settings">{summaries(true)}</div>
 			<Pull name="settings" read={refresh} />
 		</Sheet>}

@@ -204,7 +204,8 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 	const switchProject = () => show(true);
 	return <Connection value={{ phase, background, editor, setEditor, banner }}><QueueProvider key={id} project={id} client={live} observe={inbox.observeQueue}>
 		<Shell host={displayHost} client={live} attentionCount={inbox.value ? own.length : undefined} otherCount={entries.length - own.length}
-			incomplete={inbox.stale} partial={inbox.value?.more} project={{ id, label }} banner={!editor && banner} switchContext={switchProject}
+			incomplete={inbox.stale} checkingInbox={phase === "checking" || !!live && !inbox.verified && !inbox.error}
+			partial={inbox.value?.more} project={{ id, label }} banner={!editor && banner} switchContext={switchProject}
 			chooser={switching ? { content: projects, close: closeProjects, search: search.show, searching: search.open } : undefined}
 			onExit={() => {
 				if (destination?.inboxSource) returning.current = { project: id, source: destination.inboxSource };

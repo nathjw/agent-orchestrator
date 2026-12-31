@@ -43,7 +43,7 @@ import { entryKey, type InboxQuery } from "./inboxModel";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { HeaderOptions, ScreenHeader, Views, connection, useChatMenu } from "./Header";
-import { ReadState } from "./Status";
+import { ReadState, useDelayedNotice } from "./Status";
 import { TaskFeedback, type Detail, type Navigation, type TaskTab } from "./Shell";
 import { QueryState, TaskStatus } from "./TaskList";
 import { itemScope, ReadingPane, useAppearance, useView, type Scope } from "./Workspace";
@@ -324,6 +324,8 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 		readPlans: planning || (implementation || row?.taskType === "planning" && !row.taskParentId) && (viewsOpen || results),
 		queued: !!related || ownsQueue });
 	const history = change.plans;
+	const teamProgress = useDelayedNotice(viewsOpen && reviews.loading && !reviews.value ? "Loading team…" : undefined);
+	const historyProgress = useDelayedNotice(viewsOpen && history.loading && !history.verified ? "Checking plan history…" : undefined);
 	const task = history.value;
 	const hasHistory = implementation && task?.planningResults?.some(r => !r.current && r.epoch < task.epoch);
 	useEffect(() => {
@@ -375,9 +377,9 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 	const state = current === "Run" ? [current, lead.workflowRef] : planning ? [current, "Planning"] :
 		finished ? [current, status.label, "Read-only"] : [current, heading === row ? recipient : agent(heading), status.label];
 	const descriptions: Partial<Record<TaskTab, string>> = {
-		Team: unavailable || relevant && reviews.error ? "Incomplete" : relevant && !reviews.value ? "Checking…" :
+		Team: unavailable || relevant && reviews.error ? "Incomplete" : relevant && !reviews.value ? teamProgress :
 			String(agents.length + 1 + (relevant ? reviews.value?.count ?? 0 : 0)),
-		Results: unknownHistory ? !client ? "Offline" : history.error ? "Retry plan history" : "Checking plan history…" : undefined,
+		Results: unknownHistory ? !client ? "Offline" : history.error ? "Retry plan history" : historyProgress : undefined,
 	};
 	function select(tab: TaskTab) {
 		if (nav.foldedReply && tab === target.tab) { nav.back(); return; }

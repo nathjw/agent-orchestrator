@@ -149,6 +149,7 @@ export function AgentFields(props: Controls & { children?: ReactNode }) {
 		<ProviderFields settings={s} patch={patch} options={options} showAccount={mode === "direct"}
 			defaultModel={defaults?.config.model} model={selected?.model} />
 		{mode === "direct" && props.policy && props.refresh && <LaunchApproval policy={props.policy} recipient="Lead agent"
+			available={!!props.client && (!options || !!defaults?.worker)}
 			model={selected?.modelId || selected?.model?.id || s.model}
 			change={approval => patch({ approval })} refresh={props.refresh} />}
 		{props.children ?? memorySwitch(props)}

@@ -77,7 +77,10 @@ it("opens without a picker, retains the project through probes and retries, then
 	expect(list).toBeVisible();
 	const retry = () => screen.queryByRole("button", { name: "Reconnect" });
 	fireEvent(window, new Event("ao-background"));
+	expect(screen.getByRole("banner")).not.toHaveTextContent(/Reconnecting|\?/);
+	await act(() => vi.advanceTimersByTimeAsync(200));
 	expect(screen.getByRole("banner")).toHaveTextContent("Reconnecting · Drafts only");
+	expect(screen.getByRole("banner")).not.toHaveTextContent("?");
 	expect(retry()).toBeNull();
 	fireEvent(window, new Event("ao-network"));
 	expect(retry()).toBeNull();

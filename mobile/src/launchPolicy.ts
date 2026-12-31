@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { approvalCopyFor, approvalOrder, type ApprovalMode } from "../../packages/product-ui/src/approval";
 import { HostError, type LaunchBody, type PairedClient } from "./client";
 import { useLive } from "./discovery";
@@ -8,6 +8,7 @@ export type ApprovalPick = { harness: string; mode: ApprovalMode };
 type Offer = { harness: string; modes: ApprovalMode[]; guarded: boolean; legacy?: boolean; pending?: number; error?: string };
 const mapped = (value: unknown): value is ApprovalMode => approvalOrder.some(mode => mode === value);
 const maxAttempts = 10;
+const checkingPolicy = (offer?: Offer) => !offer || !!offer.pending && offer.pending < maxAttempts;
 
 export async function readLaunchModes(api: PairedClient, harness: string, signal: AbortSignal): Promise<Offer> {
 	const empty = { harness, modes: [], guarded: false };
@@ -32,7 +33,10 @@ export async function readLaunchModes(api: PairedClient, harness: string, signal
 // A readiness omission is not a fixed policy. Retry it on Desktop's cadence,
 // without tying the editor, draft or other settings reads to that timer.
 export function useLaunchModes(client: PairedClient | undefined, project: string, harness: string, account?: string, model?: string) {
-	const key = JSON.stringify([harness, account, model]);
+	// A failed preflight invalidates the previous choice immediately. Passive
+	// refreshes keep the current offer and its bounded retry count.
+	const [revision, invalidate] = useState(0);
+	const key = JSON.stringify([harness, account, model, revision]);
 	const query = useLive(harness ? client : undefined, project, key, async (api, signal, previous?: Offer) => {
 		const offer = await readLaunchModes(api, harness, signal);
 		if (offer.pending) offer.pending += previous?.pending ?? 0;
@@ -44,7 +48,7 @@ export function useLaunchModes(client: PairedClient | undefined, project: string
 		const timer = setTimeout(query.refreshIfIdle, 3000);
 		return () => clearTimeout(timer);
 	}, [offer]);
-	return { offer, refresh: query.refresh, refreshIfIdle: query.refreshIfIdle };
+	return { offer, checking: checkingPolicy(offer), refresh: () => invalidate(n => n + 1), refreshIfIdle: query.refreshIfIdle };
 }
 
 export function launchPolicy(harness: string, pick: ApprovalPick | undefined, offer?: Offer, projectDefault?: string) {
@@ -65,16 +69,17 @@ export function launchPolicy(harness: string, pick: ApprovalPick | undefined, of
 	const effective = pick ? explicit : defaultMode;
 	const label = pick && mapped(pick.mode) ? approvalCopyFor(pick.harness)[pick.mode].label : "";
 	const defaultLabel = native ? copy.default.label : source + (mapped(inherited) ? " · " + copy[inherited].label : "");
-	const checking = !offer || !!offer.pending && offer.pending < maxAttempts;
+	const checking = checkingPolicy(offer);
 	let issue = "";
-	if (checking) issue = "Checking approval policy…";
-	else if (offer?.pending) issue = "Approval policy still unconfirmed. Refresh settings.";
-	else if (offer?.error) issue = offer.error;
-	else if (pick && !explicit) issue = (label || "Saved approval policy") + " is unavailable. Choose an approval policy in Settings.";
-	else if (!effective) issue = only === "bypass-permissions" ?
-		"This agent only offers Bypass permissions. Review it in Settings or choose another agent." :
-		"Choose an available approval policy in Settings.";
-	const summary = effective ? label || defaultLabel : label ? label + " · Unconfirmed" : issue;
+	if (!checking) {
+		if (offer?.pending) issue = "Approval policy still unconfirmed. Refresh settings.";
+		else if (offer?.error) issue = offer.error;
+		else if (pick && !explicit) issue = (label || "Saved approval policy") + " is unavailable. Choose an approval policy in Settings.";
+		else if (!effective) issue = only === "bypass-permissions" ?
+			"This agent only offers Bypass permissions. Review it in Settings or choose another agent." :
+			"Choose an available approval policy in Settings.";
+	}
+	const summary = effective ? label || defaultLabel : label ? label + " · Unconfirmed" : issue || "Unconfirmed";
 	const fields: Pick<LaunchBody, "approvalMode" | "expectedApprovalMode"> = {};
 	if (effective && (pick || native)) fields.approvalMode = effective;
 	if (effective && offer?.guarded) fields.expectedApprovalMode = effective;

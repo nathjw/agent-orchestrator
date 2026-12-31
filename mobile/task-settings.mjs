@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { coordinateTap, observeControl } from "./refresh.mjs";
-import { settle } from "./screen-space.mjs";
+import { checkHeaderProgress, settle } from "./screen-space.mjs";
 
 export function settingsHost() {
 	const hosts = {};
@@ -185,7 +185,8 @@ export async function checkSettings({ page, button, before, capture, metrics, ba
 	await merge.tap();
 	await held("getSession");
 	await back();
-	await page.getByText("Saving task settings…").waitFor();
+	if (before) await page.getByText("Saving task settings…").waitFor();
+	else await checkHeaderProgress(page, "Saving settings…");
 	await release("getSession");
 	await both(false, false);
 	await back();

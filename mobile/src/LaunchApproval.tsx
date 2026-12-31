@@ -2,9 +2,10 @@ import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { ApprovalField } from "./ApprovalField";
 import { ApprovalSelector, type PolicyChoice } from "./ApprovalPolicy";
 import type { ApprovalPick, LaunchPolicy } from "./launchPolicy";
+import { ReadState } from "./Status";
 
-export function LaunchApproval({ policy, recipient, model, change, refresh }: {
-	policy: LaunchPolicy; recipient: string; model?: string; change: (pick?: ApprovalPick) => void; refresh: () => void;
+export function LaunchApproval({ policy, recipient, model, available, change, refresh }: {
+	policy: LaunchPolicy; recipient: string; model?: string; available: boolean; change: (pick?: ApprovalPick) => void; refresh: () => void;
 }) {
 	const { harness, copy, modes, effective, pick, issue, native, legacy, inherited } = policy;
 	const choices: PolicyChoice[] = (native && !pick ? [] : modes).map(mode => ({ mode, value: mode, ...copy[mode] }));
@@ -14,6 +15,8 @@ export function LaunchApproval({ policy, recipient, model, change, refresh }: {
 	return <ApprovalField anchor="Approval policy" recipient={recipient + " · " + getAgentIdentity(harness).label}
 		model={model} value={policy.summary}>
 		{close => <>
+			{policy.checking && (available ? <ReadState label="Loading policies…" /> :
+				<p role="status">Connect to the host and choose an installed agent to check policies.</p>)}
 			{choices.length > 0 && <ApprovalSelector harness={harness} choices={choices} disabled={false}
 				selected={effective && (pick ? pick.mode : "inherit")}
 				choose={choice => {

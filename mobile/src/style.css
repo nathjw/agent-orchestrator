@@ -166,7 +166,10 @@ body { overflow: hidden; }
 .connection-spinner { color: var(--blue); width: 22px; height: 22px; }
 .connection-title { display: flex; align-items: center; gap: .125rem; }
 .connection-title svg { height: 1em; }
-header .connection-spinner, .editor .bar .connection-spinner, .search-connection svg { color: var(--blue); width: 13px; height: 13px; vertical-align: -2px; margin-right: 5px; }
+.header-progress, .search-connection { display: flex; align-items: center; gap: 5px; }
+.header-progress > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.header-progress .connection-spinner, .search-connection :is(.connection-spinner, svg) { color: var(--blue); width: 13px; height: 13px; }
+.search-connection { flex: none; margin-right: 5px; }
 .frame {
 	--bar: max(54px, 3.25rem);
 	display: grid;
@@ -195,8 +198,11 @@ header:has(.exclusive-search) > button, .exclusive-search::-webkit-search-cancel
 .header-slot input { padding: .25rem .625rem; margin: 0; }
 .context, .bar, .actions, .choice, .tabs { display: flex; align-items: center; gap: .5rem; }
 .context { flex: 1; text-align: left; color: inherit; background: none; padding: 0 .25rem; gap: .125rem; }
-div.context { padding-left: var(--pad); }
 .context { justify-content: start; padding-inline: .5rem; }
+div.context { padding-inline: var(--pad) 0; }
+@media (max-width: 359px) {
+	div.context { padding-inline-start: 4px; }
+}
 .context > span { flex: 0 1 auto; }
 .context strong, .context small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .context strong { line-height: 1.25; font-weight: 600; }
@@ -510,9 +516,9 @@ select {
 .file-chip > .action-row { flex: 1; }
 .file-chip > .ghost { flex: none; }
 .file-heading { min-height: 52px; gap: .25rem; padding-right: .25rem; background: var(--sidebar); }
-.file-heading h2 { margin-block: 0; flex: 1; font-size: 1rem; line-height: 1.25; }
+.file-heading h2, .bar h2:has(.header-progress) { margin-block: 0; flex: 1; font-size: 1rem; line-height: 1.25; }
 .file-heading bdi { display: block; max-height: 3.75em; overflow-y: auto; }
-.file-heading small { display: block; max-height: 3.75em; overflow-y: auto; font-size: .8125rem; font-weight: 400; }
+.file-heading small, .bar small:has(.header-progress) { display: block; max-height: 3.75em; overflow-y: auto; font-size: .8125rem; font-weight: 400; }
 .file-heading .ghost { flex: none; }
 .sheet-body:has(> .reader) { display: flex; padding: 0; min-height: 0; }
 .reader { display: flex; flex-direction: column; width: 100%; min-height: 0; overflow: auto; }

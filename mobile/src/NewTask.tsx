@@ -9,10 +9,10 @@ import { StaleWrite, type PairedClient, type Session } from "./client";
 import { taskRoute, types, useLive, useWriteState } from "./discovery";
 import { useEvidence } from "./Evidence";
 import { local, validateSelection, type Address, type FileEntry } from "./files";
-import { Connection, ConnectionSpinner, ScreenHeader, connection } from "./Header";
+import { Connection, ScreenHeader, connection } from "./Header";
 import type { Host } from "./hosts";
 import type { Navigation } from "./Shell";
-import { DelayedNotice, ReadState, TaskWarning } from "./Status";
+import { DelayedNotice, TaskWarning } from "./Status";
 import { Confirmation, Sheet } from "./Surface";
 import { launchPolicy, useLaunchModes } from "./launchPolicy";
 import { useTaskReview } from "./taskReview";
@@ -71,9 +71,9 @@ export function PublishedWorkflows({ project, client, nav }: Props) {
 	const workflows = query.value?.workflows;
 	return <ReadingPane scope={{ project, form: "published" }} label="Published workflows" refresh={query.refreshIfIdle}>
 		<section className="published-list">
-			<ScreenHeader title="Published workflows" info="Select a version for New task. Edit definitions on Desktop." />
+			<ScreenHeader title="Published workflows" info="Select a version for New task. Edit definitions on Desktop."
+				progress={query.loading && !query.verified ? "Loading workflows…" : undefined} />
 			{query.error && <p role="alert">{problem(query.error)}</p>}
-			{query.loading && !query.verified && <p role="status">Checking published versions…</p>}
 			{workflows && !workflows.length && <p>No published task entry points. Publish a compatible workflow on Desktop.</p>}
 			{workflows?.map(d => <PublishedEntry key={d.ref} project={project} nav={nav} definition={d}
 				disabled={!query.verified} />)}
@@ -150,7 +150,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	const options = config.value;
 	const verified = writable && config.verified;
 	const memory = verified && options ? taskMemories(options) :
-		{ note: config.error ? "Can’t verify memories on this host." : !client ? "Reconnect to check memories." : "Checking memories…" };
+		{ note: config.error ? "Can’t verify memories on this host." : !client ? "Reconnect to check memories." : "" };
 	// Decide once, even if typing starts before the first response. An old
 	// draft may contain only text, with no saved settings at all.
 	const initialChoice = useRef<"default" | "off" | undefined>(!attempt && (settings.useMemories === "fresh" ||
@@ -171,13 +171,13 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 		selected?.modelId || selected?.model?.id);
 	const policy = launchPolicy(worker, settings.approval, modes.offer, options?.defaults.config.permissions ?? "");
 	const refresh = () => { config.refresh(); modes.refresh(); };
-	const invalid = verified && options ? workIssue(brief, options, "direct") || (!policy.checking && policy.issue ?
+	const invalid = verified && options ? workIssue(brief, options, "direct") || (policy.issue ?
 		{ section: "Agent" as const, field: "Approval policy", message: policy.issue } : undefined) : undefined;
 	const blocked = !verified || !options || !policy.effective || !!invalid || picking || access !== "ready";
 	const previewKey = JSON.stringify([client?.scope, draftKey, options && reviewSettings(settings, options), reviewNumber]);
 	const check = useLive(reviewing ? client : undefined, project, previewKey, async (api, signal) => {
 		const result = await reviewLaunch(api, address, brief, signal);
-		if (result.policy && policy.effective && !result.policy.issue && result.policy.identity !== policy.identity) {
+		if (result.policy?.effective && policy.effective && result.policy.identity !== policy.identity) {
 			result.issues.push("Approval policy changed. Choose Edit and check the new policy.");
 			modes.refresh();
 		}
@@ -399,20 +399,16 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	const taskSummary = effectiveWorkflow(settings) === implementationRef
 		? workflowLabel(settings)
 		: types[settings.taskType] + " · " + workflowLabel(settings);
-	const progress = phase || !client ? "" : !writable ? "Checking connection…" :
-		config.loading && !verified ? "Checking project settings…" :
-		verified && !invalid && policy.checking ? policy.issue : "";
-	const subtitle = progress ? <DelayedNotice key={progress}>
-		<span role="status"><ConnectionSpinner />{progress}</span>
-	</DelayedNotice> : phase || client ? "" : connection(host);
 	const settingsError = writable && config.error ? problem(config.error) :
 		verified && options && !options.agents.length ? "No Chat agents available. Configure one on Desktop." : "";
+	const checkingReceipt = attempt && !missing && !lookup.error;
+	const progress = !client || sending || reviewing || unverified ? undefined : checkingReceipt ? "Checking previous launch…" :
+		!settingsError && (!verified || worker && policy.checking) ? "Loading settings…" : undefined;
 	const notices = <>
 		{origin?.startsWith("research-") && <small>Unsent research draft. Select supporting files again if needed.</small>}
 		{!phase && !client && <p role="status">Reconnect to review and start.</p>}
-		{attempt && !sending && <>
-			<p role="status">{missing ? missingMessage :
-				lookup.error ? problem(lookup.error) : "Checking the original launch…"}</p>
+		{attempt && !sending && (missing || lookup.error) && <>
+			<p role="status">{missing ? missingMessage : lookup.error && problem(lookup.error)}</p>
 			<button className="secondary" disabled={!writable || lookup.loading && !lookup.verified} onClick={lookup.refresh}>Check original receipt</button>
 			{(incomplete || missing) && <button className="secondary" disabled={!writable} onClick={() => setAside(true)}>
 				{incomplete ? "Set aside launch" : "Prepare separate draft"}
@@ -425,7 +421,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 		{error && !reviewing && <TaskWarning>{error}</TaskWarning>}
 	</>;
 	return <BriefEditor refresh={() => Promise.all([config.refreshIfIdle(), modes.refreshIfIdle()])} title="New task" label="Task editor" close={nav.back} disabled={sending} notices={notices}
-		subtitle={subtitle} taskType={types[settings.taskType]}
+		subtitle={phase || client ? "" : connection(host)} progress={progress} taskType={types[settings.taskType]}
 		heading={<WorkTitle mode="direct" scope={scope} title={title} rename={rename} />}
 		brief={<DraftField scope={scope} label="Brief" placeholder="What should the agent do?" />}
 		attachments={<AttachmentList stack files={files} address={address} disabled={sending} checking={access === "checking"}
@@ -458,7 +454,8 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 				Inspect Tasks on the host first. The original task may still start. This stops checking its receipt and keeps your
 				brief and files. PR choices reset for the separate task. Approval policy returns to inheritance. Nothing is sent until you review and start it.
 			</Confirmation>}
-			{reviewing && <Sheet panel="work-review" dismissDisabled={sending} title="Start this task?" close={close} actions={<>
+			{reviewing && <Sheet panel="work-review" dismissDisabled={sending} title="Start this task?" close={close}
+				progress={check.loading && !check.verified ? "Preparing review…" : undefined} actions={<>
 				<button className="secondary" onClick={close} disabled={sending}>Edit</button>
 				<button disabled={disabled || waiting} onClick={() => void start()}><Play aria-hidden />{sending ? "Checking & starting…" :
 					attempt ? "Retry identical request" : "Start task"}</button>
@@ -468,7 +465,6 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 					"Launch details changed. Review the settings and confirm the publisher again." :
 					"Launch details changed. Choose Edit and review the new settings."}</p>}
 				{!writable && <p role="status">Reconnect and review before starting.</p>}
-				{check.loading && !check.verified && <ReadState label="Checking agents, accounts and workflow…" />}
 				{check.error && <p role="alert">{problem(check.error)}</p>}
 				{result && <WorkSummary review={result} retry={!!attempt} brief={brief} host={host}
 					attachments={<AttachmentRows files={files} disabled={sending} preview={file =>

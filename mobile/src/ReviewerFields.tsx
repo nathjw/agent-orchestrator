@@ -10,6 +10,7 @@ import { QueueApproval } from "./QueueApproval";
 import { rolePreferences } from "./queueItemForm";
 import { reviewerName, rolePolicy } from "./queuePolicy";
 import { SettingSwitch } from "./SettingSwitch";
+import { useDelayedNotice } from "./Status";
 import { join, roleLabel } from "./WorkFacts";
 import type { WorkOptions } from "./workSettings";
 
@@ -59,9 +60,11 @@ function ReviewerMemory({ client, project, agent, enabled, change }: {
 		return defaults?.projectId === project && defaults.worker === agent ? memoryChoice(agent, defaults.memories) : undefined;
 	}, { watch: false });
 	const choice = query.verified && query.value || undefined;
+	const pending = client && project && !query.verified && !query.error;
+	const progress = useDelayedNotice(pending ? "Checking memories…" : undefined);
 	return <div className="memory-choice">
 		<SettingSwitch label="Use memories" enabled={enabled} disabled={!choice?.key && !enabled}
-			help={choice?.note ?? (query.loading ? "Checking memories…" : "Can’t verify memories for this reviewer.")}
+			help={choice?.note ?? (pending ? progress ?? "" : "Can’t verify memories for this reviewer.")}
 			change={change} />
 	</div>;
 }

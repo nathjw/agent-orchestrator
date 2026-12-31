@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { it, expect, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { it, expect, onTestFinished, vi } from "vitest";
 import type { NativePort } from "./bridge";
 import { PairedClient, type StandaloneBody } from "./client";
 import { ProjectHome } from "./ProjectHome";
@@ -21,14 +21,17 @@ function paired(handle = "north") {
 	const state = { modes: ["default", "accept-edits", "auto", "bypass-permissions"], writes: [] as StandaloneBody[], operations: [] as string[], opened: false, legacy: false,
 		committed: "", reserved: "", failDelivery: "", defaultModel: "",
 		empty: false, hold: false, incomplete: false, wrongId: false, ready: true, source: "host", session: { ...row },
-		release: () => {}, receiptSupport: true, login: false, saved: false };
+		release: () => {}, pause: "", resume: () => {}, receiptSupport: true, login: false, saved: false };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const request = JSON.parse(raw);
 		const { op, args } = request;
 		if (op === "cancel" || op === "checkpoint") return;
 		state.operations.push(op);
-		const reply = (body: object, status = 200) => queueMicrotask(() =>
-			port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...request, body, status }) })));
+		const reply = (body: object, status = 200) => {
+			const deliver = () => port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...request, body, status }) }));
+			if (state.pause === op) state.resume = deliver;
+			else queueMicrotask(deliver);
+		};
 		switch (op) {
 			case "getInbox": return reply({ entries: [], hasMore: false });
 			case "listSessions": return reply({ sessions: state.empty ? [] : [{ ...row, id: "unrelated" }] });
@@ -37,7 +40,7 @@ function paired(handle = "north") {
 			case "getAgentReadiness":
 			case "ensureAgentReadiness": return reply({ agents: [{ id: "codex", installation: { state: "installed" },
 				authentication: { state: "unknown" }, effectiveReadiness: state.ready ? "ready" : "not_ready" }] });
-			case "listChatPermissionModes": return reply({ launchApprovalCheck: true, agents: [{ agent: args.agents, modes: state.modes }] });
+			case "listChatPermissionModes": return reply({ launchApprovalCheck: true, agents: state.modes.length ? [{ agent: args.agents, modes: state.modes }] : [] });
 			case "getAgentModels": return reply({ agentId: "codex", models: state.defaultModel ? [
 				{ id: state.defaultModel, label: state.defaultModel, isDefault: true, efforts: ["high"] }] : [] });
 			case "listAgentAccounts": return reply({ accounts: state.login ? [
@@ -90,6 +93,86 @@ async function send(label = "Send message") {
 	await waitFor(() => expect(button(label)).toBeEnabled());
 	fireEvent.click(button(label));
 }
+
+it("keeps a single delayed header status through chat setup, typing and policy discovery", async () => {
+	const { view, state } = paired();
+	render(view);
+	fireEvent.click(button("General Chat"));
+	await screen.findByText("Same title");
+	vi.useFakeTimers();
+	onTestFinished(() => { vi.useRealTimers(); });
+	state.pause = "getAgentReadiness";
+	header("New chat");
+	const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+	write("Compare routes");
+	await tick(150);
+	expect(screen.queryByRole("status")).toBeNull();
+	expect(button("Send message")).toBeDisabled();
+	await tick(50);
+	const status = within(screen.getByRole("banner")).getByRole("status");
+	expect(status).toHaveTextContent("Loading settings…");
+	for (const next of ["getAgentModels", "listChatPermissionModes"]) {
+		state.pause = next;
+		await act(async () => state.resume());
+		expect(state.operations).toContain(next);
+		write("Compare both routes");
+		await tick(300);
+		expect(screen.getByRole("status")).toBe(status);
+		expect(status).toHaveTextContent("Loading settings…");
+		expect(screen.queryByRole("button", { name: "Retry settings" })).toBeNull();
+		expect(button("Send message")).toBeDisabled();
+		expect(field()).toHaveFocus();
+	}
+	await act(async () => state.resume());
+	expect(screen.queryByRole("status")).toBeNull();
+	expect(button("Send message")).toBeEnabled();
+	expect(field()).toHaveValue("Compare both routes");
+	expect(state.writes).toEqual([]);
+});
+
+it("offers recovery only after automatic policy checks are exhausted", async () => {
+	const { state, view } = paired();
+	state.modes = [];
+	render(view);
+	fireEvent.click(button("General Chat"));
+	await screen.findByText("Same title");
+	vi.useFakeTimers();
+	onTestFinished(() => { vi.useRealTimers(); });
+	await act(async () => header("New chat"));
+	write("Compare routes");
+	header("Chat settings");
+	fireEvent.click(screen.getByRole("button", { name: /^Approval policy/ }));
+	expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	expect(screen.getByText("Loading policies…")).toBeVisible();
+	await back();
+	await back();
+	for (let n = 0; n < 9; n++) {
+		expect(screen.queryByRole("button", { name: "Retry settings" })).toBeNull();
+		expect(button("Send message")).toBeDisabled();
+		await act(() => vi.advanceTimersByTimeAsync(3000));
+	}
+	expect(screen.getByRole("status")).toHaveTextContent(/still unconfirmed/);
+	state.modes = ["auto"];
+	await act(async () => { fireEvent.click(button("Retry settings")); });
+	expect(button("Send message")).toBeEnabled();
+	expect(screen.queryByRole("status")).toBeNull();
+	expect(state.writes).toEqual([]);
+});
+
+it("keeps the draft when the host cannot confirm the policy during Send", async () => {
+	const { state, view } = paired();
+	render(view);
+	await compose("Compare routes");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	state.modes = [];
+	fireEvent.click(button("Send message"));
+	await screen.findByText(/Couldn’t confirm approval policy/);
+	expect(button("Send message")).toBeDisabled();
+	expect(screen.queryByRole("button", { name: "Retry settings" })).toBeNull();
+	expect(field()).toHaveValue("Compare routes");
+	expect(state.writes).toEqual([]);
+});
 
 it("opens the same unsent first message from the empty pill and header plus", async () => {
 	const { view, state } = paired();

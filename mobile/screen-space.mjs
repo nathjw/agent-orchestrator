@@ -7,6 +7,19 @@ export async function settle(page) {
 	});
 }
 
+export async function checkHeaderProgress(page, label) {
+	const status = page.getByRole("status").filter({ hasText: label });
+	await status.waitFor();
+	const layout = await status.evaluate(el => {
+		const bar = el.closest("header, .bar").getBoundingClientRect();
+		const icon = el.querySelector(".chat-lattice").getBoundingClientRect();
+		const text = el.lastElementChild.getBoundingClientRect();
+		return { offset: Math.abs(icon.y + icon.height / 2 - text.y - text.height / 2),
+			fits: icon.top >= bar.top && icon.bottom <= bar.bottom && icon.right < text.left && text.width > 0 };
+	});
+	assert.ok(layout.fits && layout.offset <= 1, JSON.stringify(layout));
+}
+
 // System fonts vary across Android and Linux. Require one line when the
 // formatted text fits, and a complete second line only when it needs one.
 export async function checkTextFit(locator, minWidth) {

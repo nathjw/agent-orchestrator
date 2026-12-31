@@ -266,7 +266,6 @@ export function PlanningResults({ open, lead, nav, client, host, refreshTask, st
 			{run.value && <Research run={run.value} />}
 			{teamBlocked && !accepted && actual.length > 0 &&
 				<p role="status">Check Team before accepting. Agents are locked, stopping or unavailable.</p>}
-			{checks.loading && !checks.verified && <p role="status">Checking delivery evidence…</p>}
 			{actual.length > 0 && !accepted && !changed && (blocked && (run.verified || !run.loading) ? <p>Check the current workflow run on Desktop before accepting.</p> :
 				<AcceptPlanning agents={agents} teamBlocked={teamBlocked} host={host} lead={lead} task={task} client={client} checks={checks.value ?? []} refresh={refresh}
 					stale={stale || !query.verified || !checks.verified || !!task.workflowRun && (!run.verified || !!blocked)} />)}

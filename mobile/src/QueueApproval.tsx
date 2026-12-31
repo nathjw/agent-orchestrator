@@ -5,6 +5,7 @@ import { ApprovalSelector } from "./ApprovalPolicy";
 import type { PairedClient } from "./client";
 import { useLaunchModes } from "./launchPolicy";
 import { rolePolicy } from "./queuePolicy";
+import { ReadState } from "./Status";
 import { known } from "./workSettings";
 
 interface Props {
@@ -39,13 +40,14 @@ export function QueueApproval(props: Props) {
 function RoleOptions({ inherited, client, project, harness, model, value, reviewer, task, reselect, change, policy }: Props & {
 	policy: ReturnType<typeof rolePolicy>;
 }) {
-	const { offer, refresh } = useLaunchModes(client, project, harness, undefined, model);
+	const { offer, checking, refresh } = useLaunchModes(client, project, harness, undefined, model);
+	if (client && checking) return <ReadState label="Loading policies…" />;
 	const reason = !client ? "Offline. Reconnect to check policies." :
-		!offer || offer.pending ? "Waiting for the agent to confirm policies." :
+		!offer || offer.pending ? "Approval policy still unconfirmed. Refresh settings." :
 		offer.error || (offer.legacy ? "Update this host to check available policies." : "");
 	if (reason) return <>
 		<p role="status">{reason}</p>
-		{client && (offer?.error || (offer?.pending ?? 0) >= 10) && <button className="secondary" onClick={refresh}>Retry</button>}
+		{client && (offer?.error || offer?.pending) && <button className="secondary" onClick={refresh}>Retry</button>}
 	</>;
 	const available = offer?.modes ?? [];
 	const invalid = reselect || value !== undefined && !available.some(m => m === value);

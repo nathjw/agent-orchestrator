@@ -310,6 +310,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 	return <>
 		<ScreenHeader title={title} state={label} indicator={label && <QueueStatus label={label} />} info={state &&
 			<small>{partial && "Listed only · "}{state.active.length} active · {state.pending} pending · {state.drafts} draft</small>}
+			progress={busy && !switching ? "Updating queue…" : view && client && !query.verified && !query.error ? "Last known queue" : undefined}
 			search={{ scope, exclusive: true, label: focused ? "Search " + focused.name : tab === "Needs you" ? "Search alerts" : "Search " + tab.toLowerCase(),
 				value: search, change: filter }}
 			action={view ? { label: "Work item", icon: <PlusIcon />, disabled: incompatible, run: () => create(focused?.id) } : undefined}>
@@ -331,7 +332,6 @@ export function QueueList({ nav }: { nav: Navigation }) {
 		<ReadingPane scope={scope} ordered={browsing ? "groups" : true} label="Queue briefs" refreshLabel="queue" refresh={() => !busy && query.refreshIfIdle()}>
 			<section className="queue-list">
 				{(client || query.error) && <QueryState query={query} pane name="the work queue" />}
-				{view && client && !checking && !query.verified && !query.error && <small role="status">Last known queue</small>}
 				{!checking && !client && !view && !query.error && <p>Reconnect to load the work queue.</p>}
 				<QueueFeedback />
 				{view && <QueueControl view={view} />}

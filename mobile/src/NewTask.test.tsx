@@ -134,7 +134,7 @@ it("keeps quick task checks silent and shows a slow approval check as progress w
 	onTestFinished(() => { vi.useRealTimers(); });
 	const { view, state, writes } = fixture();
 	state.hold = "listChatPermissionModes";
-	render(view);
+	const app = render(<Connection value={{}}>{view}</Connection>);
 	fireEvent.change(brief(), { target: { value: "Compare routes" } });
 	const notices = document.querySelector<HTMLElement>(".editor-notices")!;
 	expect(notices).toBeEmptyDOMElement();
@@ -146,7 +146,14 @@ it("keeps quick task checks silent and shows a slow approval check as progress w
 	expect(screen.queryByRole("status")).toBeNull();
 	expect(button("Review & start")).toBeDisabled();
 	await act(() => vi.advanceTimersByTimeAsync(100));
-	expect(screen.getByRole("status")).toHaveTextContent("Checking approval policy");
+	const status = screen.getByRole("status");
+	expect(status).toHaveTextContent("Loading settings…");
+	expect(status.closest(".bar")).toBeTruthy();
+	app.rerender(<Connection value={{ phase: "checking" }}>{view}</Connection>);
+	expect(status).toHaveTextContent("Reconnecting · Drafts only");
+	app.rerender(<Connection value={{}}>{view}</Connection>);
+	expect(screen.getByRole("status")).toBe(status);
+	expect(status).toHaveTextContent("Loading settings…");
 	expect(notices).toBeEmptyDOMElement();
 	expect(screen.queryByRole("alert")).toBeNull();
 	expect(button("Review & start")).toBeDisabled();
@@ -154,6 +161,18 @@ it("keeps quick task checks silent and shows a slow approval check as progress w
 	expect(notices).toBeEmptyDOMElement();
 	expect(screen.queryByRole("status")).toBeNull();
 	expect(button("Review & start")).toBeEnabled();
+	expect(writes()).toEqual([]);
+});
+
+it("blocks Start when the approval policy is no longer confirmed at review", async () => {
+	const { view, state, writes } = fixture();
+	render(view);
+	fireEvent.change(brief(), { target: { value: "Compare routes" } });
+	await waitFor(() => expect(button("Review & start")).toBeEnabled());
+	state.modes = [];
+	fireEvent.click(button("Review & start"));
+	await screen.findByRole("button", { name: /^Fix Approval policy.*Couldn’t confirm/ });
+	expect(button("Start task")).toBeDisabled();
 	expect(writes()).toEqual([]);
 });
 
@@ -301,7 +320,7 @@ it("keeps publisher consent and focus through a held preview and checks again af
 	expect(document.activeElement).toBe(start);
 	expect(consent.checked).toBe(true);
 	expect(consent.disabled).toBe(false);
-	expect(screen.queryByText(/Checking agents/)).toBeNull();
+	expect(screen.queryByText("Preparing review…")).toBeNull();
 	state.holdSave = true;
 	fireEvent.click(start);
 	await waitFor(() => expect(state.acknowledge).toBeDefined());

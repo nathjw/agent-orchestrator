@@ -1,5 +1,5 @@
 import { checkLayout } from "./task-rows.mjs";
-import { drawer, settle } from "./screen-space.mjs";
+import { checkHeaderProgress, drawer, settle } from "./screen-space.mjs";
 import { coordinateTap, dispatchTouch, observeControl } from "./refresh.mjs";
 import assert from "node:assert/strict";
 
@@ -153,9 +153,31 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 		}
 	}
 	await resize(351, 758);
+	if (!before) await page.evaluate(() => window.holdNext("listChatPermissionModes"));
 	await page.locator(".empty-chats button").tap();
 	assert.ok(await first.evaluate(e => e === document.activeElement));
 	await page.keyboard.type("Compare the routes");
+	if (!before) {
+		await page.waitForFunction(() => window.held.has("listChatPermissionModes"));
+		for (const size of [[351, 338], [692, 457], [320, 275, 1.4]]) {
+			await resize(...size);
+			await checkHeaderProgress(page, "Loading settings…");
+			if (size[0] >= 351) assert.ok(await page.locator(".header-progress > span:last-child")
+				.evaluate(text => text.scrollWidth <= text.clientWidth), "Loading settings should fit at default text size");
+			assert.equal(await page.locator(".chat-start :is(p, .secondary)").count(), 0);
+			assert.ok(await send.isDisabled());
+			await target(send);
+			await capture("general-checking-" + size[0]);
+		}
+		const bounds = await first.boundingBox();
+		await first.evaluate(el => el.setSelectionRange(1, 4));
+		await page.evaluate(() => window.held.get("listChatPermissionModes")());
+		await send.tap({ trial: true });
+		assert.deepEqual(await first.boundingBox(), bounds);
+		assert.deepEqual(await first.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 1, 4]);
+		assert.equal(await page.locator("header .header-progress").count(), 0);
+		await resize(351, 758);
+	}
 	await back();
 	await plus.tap();
 	assert.equal(await first.inputValue(), "Compare the routes");
@@ -265,7 +287,8 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 	await target(send);
 	await capture("general-light-large");
 	await page.evaluate(() => { sessionStorage.offline = "1"; window.disconnect(); });
-	await page.getByText(/Offline. Reconnect to check this chat/).waitFor();
+	await page.getByText("Offline · Drafts only").waitFor();
+	assert.equal(await page.locator(".chat-start [role=status]").count(), 0);
 	assert.ok(await send.isDisabled());
 	await resize(351, 340, 1.4);
 	await target(send);
@@ -290,7 +313,7 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 		window.silent = true;
 		window.accept();
 	});
-	await page.getByText("Starting chat…").waitFor();
+	await page.locator("header").getByText("Starting chat…").waitFor();
 	await page.reload();
 	await page.locator('[data-anchor="sent-0"]').getByText("Another idea").waitFor();
 	assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.generalRows).length), 2);

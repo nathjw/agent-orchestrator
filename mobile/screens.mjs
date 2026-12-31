@@ -3,7 +3,7 @@ import { pull } from "./pull.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { measure, settle, reach, checkJump } from "./screen-space.mjs";
+import { measure, settle, reach, checkJump, checkHeaderProgress } from "./screen-space.mjs";
 
 export async function checkScreens({ page, button, capture, back, before }) {
 	const sizes = [[351, 758], [692, 716]];
@@ -145,7 +145,7 @@ export async function checkScreens({ page, button, capture, back, before }) {
 		await page.evaluate(() => window.holdNext("getSessionConversation"));
 		await page.evaluate(() => window.held.get("listProjects")());
 		await page.waitForFunction(() => window.held.has("getSessionConversation"));
-		await page.getByText("Last known messages").waitFor();
+		await checkHeaderProgress(page, "Last known messages");
 		await settle(page);
 		assert.ok(await send.isDisabled());
 		await page.evaluate(() => window.held.get("getSessionConversation")());
