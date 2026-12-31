@@ -4,7 +4,7 @@ import { available, changes, checkReceipt, editable, initialDraft, modes, ruleTe
 
 const profile = { harness: "codex", model: "demo", accountId: "work", efforts: ["high", "low"] };
 const c: AutomationCapabilities = {
-	standalone: true, conditionalUpdates: true, standaloneProfiles: [profile], timezoneFormat: "IANA",
+	standalone: true, worktree: true, conditionalUpdates: true, standaloneProfiles: [profile], timezoneFormat: "IANA",
 	maxPreviewCount: 16, minimumIntervalSeconds: 60, preview: true, rruleInterval: true, finiteRules: false,
 	kinds: ["worker"], versions: true, runDetail: true, rruleFrequencies: ["WEEKLY", "DAILY", "MINUTELY", "YEARLY"],
 	cron: { minute: "fixed", hour: "fixed", dayOfMonth: "*", month: "*", weekday: ["*", "number"], weekdayMax: 7, weekdayMin: 0 },
@@ -27,7 +27,7 @@ it.each(["FREQ=DAILY;BYHOUR=8;BYMINUTE=30;BYSECOND=0", "FREQ=MINUTELY;INTERVAL=1
 
 it("limits the phone to conditional standalone workers and supported agents", () => {
 	expect(editable(row, c)).toBe(true);
-	for (const replacement of [{ target: "project" }, { projectId: "project" }, { kind: "orchestrator" }, { mode: "chat" },
+	for (const replacement of [{ target: "project" }, { target: "worktree" }, { projectId: "project" }, { kind: "orchestrator" }, { mode: "chat" },
 		{ revision: 0 }, { rrule: "FREQ=SECONDLY" }, { templateId: "daily_issue_triage_v1" }]) {
 		expect(editable({ ...row, ...replacement } as Automation, c)).toBeFalsy();
 	}
