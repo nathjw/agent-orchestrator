@@ -22868,6 +22868,7 @@ components:
           - Interrupted
           - Idle
           - Fixing CI failures
+          - Waiting for CI
           - Addressing comments
           - Review scheduled
           - Reviewing

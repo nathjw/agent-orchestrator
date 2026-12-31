@@ -103,6 +103,7 @@ describe("session presentation", () => {
 		["Review failed", "review"],
 		["Review scheduled", null],
 		["Reviewing", null],
+		["Waiting for CI", null],
 	] as const)("maps validating sessions with %s to marker %s", (displayStatus, marker) => {
 		expect(getSessionRowMarker(sessionWith({
 			status: "commented",

@@ -217,7 +217,7 @@ it.each(["open", "draft"])("pairs the task state with its %s PR ahead of a merge
 	home.client.close();
 });
 
-it("distinguishes file and PR reviews with the same status label", async () => {
+it("distinguishes file and PR reviews from a PR waiting for CI", async () => {
 	const { view, respond, client } = paired();
 	render(view());
 	fireEvent.click(button(/Atlas/));
@@ -225,11 +225,16 @@ it("distinguishes file and PR reviews with the same status label", async () => {
 	await respond("listSessions", { sessions: [
 		{ ...review, outputType: "artifact", artifactFiles: [{ path: "plan.md", size: 42 }] },
 		{ ...review, id: "change", displayName: "Update map", prs: [{ number: 42, state: "open", review: "none" }] },
+		{ ...task, id: "checks", displayName: "Export map", status: "pr_open", kanbanColumn: "validating",
+			displayStatus: "Waiting for CI", prs: [{ number: 43, state: "open", review: "none", ci: "pending" }] },
 	] });
 	const files = button(/Site plan.*Awaiting review/);
 	expect(files.querySelector("svg.lucide-git-pull-request")).toBeNull();
 	expect(files.querySelector("svg.lucide-file-text")).toHaveAttribute("aria-hidden", "true");
 	expect(button(/Update map.*Awaiting review.*PR #42/).querySelector("svg.lucide-git-pull-request")).toHaveAttribute("aria-hidden", "true");
+	const checks = button(/Export map.*Waiting for CI.*PR #43/);
+	expect(checks.querySelector("svg.lucide-clock")).toHaveAttribute("aria-hidden", "true");
+	expect(checks.querySelector(".review, .attention")).toBeNull();
 	client.close();
 });
 
