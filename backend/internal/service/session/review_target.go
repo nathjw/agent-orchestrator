@@ -43,7 +43,7 @@ func (s *Service) RequestPRReview(ctx context.Context, id domain.SessionID, ref,
 		}
 		if strings.TrimSpace(ref) != "" {
 			normalized, _, err := normalizePRRef(ref, fmt.Sprintf("https://%s/%s", saved.PR.Host, saved.PR.Repo))
-			if err != nil || normalized != saved.PR.URL {
+			if err != nil || (normalized != saved.PR.URL && normalized != saved.PR.URLAlias) {
 				return domain.ReviewRequest{}, domain.ErrTaskRequestConflict
 			}
 		}
@@ -87,7 +87,7 @@ func (s *Service) resolveReviewPR(ctx context.Context, project domain.ProjectRec
 	if err != nil {
 		return domain.PullRequest{}, err
 	}
-	if err := s.requireProjectPRRepository(ctx, project, prURL); err != nil {
+	if _, err := s.authorizePRRepository(ctx, project, prURL); err != nil {
 		return domain.PullRequest{}, err
 	}
 	repo, err := scmRepoForClaim(prURL)
@@ -105,7 +105,7 @@ func (s *Service) resolveReviewPR(ctx context.Context, project domain.ProjectRec
 	if err != nil || canonicalNumber != number {
 		return domain.PullRequest{}, ErrInvalidPRRef
 	}
-	if err := s.requireProjectPRRepository(ctx, project, canonical); err != nil {
+	if _, err := s.authorizePRRepository(ctx, project, canonical); err != nil {
 		return domain.PullRequest{}, err
 	}
 	if obs.PR.Merged || obs.PR.Closed {

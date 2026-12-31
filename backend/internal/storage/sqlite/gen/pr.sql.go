@@ -498,6 +498,37 @@ func (q *Queries) GetPRLastNudgeSignature(ctx context.Context, url string) (stri
 	return last_nudge_signature, err
 }
 
+const listGitHubPRAliasTargets = `-- name: ListGitHubPRAliasTargets :many
+SELECT url FROM pr WHERE url = ?1 COLLATE NOCASE
+UNION
+SELECT canonical_url AS url FROM pr_url_alias WHERE alias_url = ?1 COLLATE NOCASE
+`
+
+// A registered GitHub origin can differ in case from the stored PR URL.
+// Include each spelling so the claim checks every existing owner.
+func (q *Queries) ListGitHubPRAliasTargets(ctx context.Context, url string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listGitHubPRAliasTargets, url)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return nil, err
+		}
+		items = append(items, url)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPRFactsBySession = `-- name: ListPRFactsBySession :many
 WITH current_pr AS (
     SELECT session_id, url, head_sha
