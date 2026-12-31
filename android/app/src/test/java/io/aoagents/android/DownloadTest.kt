@@ -291,7 +291,7 @@ class DownloadTest {
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
             zip.setComment("preserve me")
-            for ((name, data) in listOf("North/map.bin" to bytes.take(512), "South/map.bin" to "other", "empty.bin" to "")) {
+            for ((name, data) in listOf("North/map?.bin" to bytes.take(512), "South/map?.bin" to "other", "empty.bin" to "")) {
                 zip.putNextEntry(ZipEntry(name))
                 zip.write(data.toByteArray())
                 zip.closeEntry()
@@ -302,9 +302,9 @@ class DownloadTest {
         MockWebServer().use { server ->
             val host = server.host()
             val url = destination(host.address, true)
-            val pin = fields + mapOf("path" to "files/original.zip", "size" to bundle.size.toDouble(), "fingerprint" to digest)
+            val pin = fields + mapOf("path" to "files/original\u202e.zip", "size" to bundle.size.toDouble(), "fingerprint" to digest)
             val op = Operation.download(url, pin)
-            val spec = Preview("files/original.zip", 0, digest, bundle.size)
+            val spec = Preview("files/original\u202e.zip", 0, digest, bundle.size)
             val origin = ArchiveOrigin(host, op.url, spec)
             val previews = Previews(Documents(temp.root)) { _, _, _, _, _ -> error("No renderer") }
             var listing = previews.download(spec, Buffer().write(bundle), Work("reader"), okhttp3.Headers.headersOf(), origin)
@@ -314,7 +314,7 @@ class DownloadTest {
                 val file = mapOf("registered" to true, "id" to "file", "path" to spec.name)
                 server.send(mapOf("session" to (standalone + ("artifactFiles" to listOf(file)))))
             }
-            for ((name, content) in listOf("original.zip" to bundle, "map.bin" to bytes.take(512).toByteArray(), "empty.bin" to byteArrayOf())) {
+            for ((name, content) in listOf("original\u202e.zip" to bundle, "map?.bin" to bytes.take(512).toByteArray(), "empty.bin" to byteArrayOf())) {
                 val row = (listing["entries"] as List<*>).filterIsInstance<Map<*, *>>().firstOrNull { it["name"] == name }
                 val request = mapOf("kind" to "archive", "original" to pin, "archive" to listing["archive"],
                     "bytes" to content.size.toDouble(), "name" to name) +
@@ -326,7 +326,12 @@ class DownloadTest {
                 assertThrows(Failure::class.java) { source(current = host.updated(address = "https://other.invalid")) }
                 val snapshot = source().use { save ->
                     history()
-                    assertEquals(name, save.verify())
+                    val suggested = when (name) {
+                        "map?.bin" -> "map_.bin"
+                        "empty.bin" -> name
+                        else -> "original_ (v2).zip"
+                    }
+                    assertEquals(suggested, save.verify())
                     previews.park(save)
                     previews.clear()
                     assertThrows(Failure::class.java) { source() }
@@ -351,6 +356,59 @@ class DownloadTest {
             }
             assertTrue(temp.root.listFiles()!!.isEmpty())
             assertEquals(36, server.requestCount) // metadata and identity checks only
+        }
+    }
+
+    @Test fun onlyBadMemberBytesMarkAnEntryDamaged() {
+        val output = ByteArrayOutputStream()
+        val data = "test".toByteArray()
+        ZipOutputStream(output).use { zip ->
+            for (name in listOf("bad.bin", "ok.bin")) {
+                zip.putNextEntry(ZipEntry(name).apply {
+                    method = ZipEntry.STORED
+                    size = data.size.toLong()
+                    crc = java.util.zip.CRC32().apply { update(data) }.value
+                })
+                zip.write(data)
+                zip.closeEntry()
+            }
+        }
+        val bundle = output.toByteArray().apply { this[30 + "bad.bin".length] = 0 }
+        val digest = bundle.toByteString().sha256().hex()
+        MockWebServer().use { server ->
+            val host = server.host()
+            val pin = fields + mapOf("path" to "files/archive.zip", "size" to bundle.size.toDouble(), "fingerprint" to digest)
+            val spec = Preview("files/archive.zip", 0, digest, bundle.size)
+            val origin = ArchiveOrigin(host, Operation.download(destination(host.address, true), pin).url, spec)
+            val previews = Previews(Documents(temp.root)) { _, _, _, _, _ -> error("No renderer") }
+            val listing = previews.download(spec, Buffer().write(bundle), Work("reader"), okhttp3.Headers.headersOf(), origin)
+            fun source(name: String): ArchiveDownload {
+                val row = (listing["entries"] as List<*>).filterIsInstance<Map<*, *>>().single { it["name"] == name }
+                return previews.downloadSource(mapOf("kind" to "archive", "original" to pin, "archive" to listing["archive"],
+                    "bytes" to data.size.toDouble(), "name" to name, "entry" to row["id"]), host, Work())
+            }
+            source("bad.bin").use { save ->
+                val failure = assertThrows(Failure::class.java) {
+                    saveOriginal(temp.root, save, {}, {}) { error("Destination opened") }
+                }
+                assertEquals("DAMAGED", downloadFailure(failure.status, false))
+            }
+            fun malformedHistory(save: DownloadSource) {
+                server.response(MockResponse().setBody("{"))
+                val failure = assertThrows(Failure::class.java) { save.verify() }
+                assertEquals(Status.MALFORMED, failure.status)
+                assertEquals("INTERRUPTED", downloadFailure(failure.status, false))
+            }
+            malformedHistory(ArtifactDownload(host, Work(), pin))
+            source("ok.bin").use { malformedHistory(it) }
+            source("ok.bin").use { save ->
+                scratch(temp.root).use { out ->
+                    save.stage(out) {}
+                    out.seek(0)
+                    assertArrayEquals(data, ByteArray(data.size).also { out.readFully(it) })
+                }
+            }
+            previews.clear()
         }
     }
 

@@ -33,6 +33,16 @@ internal fun HostRegistry.revokeDownload(host: Host): String = try {
     "ao-revocation-storage-failure"
 }
 
+internal fun downloadFailure(status: Status?, destination: Boolean) = when (status) {
+    Status.STALE, Status.IDENTITY -> "STALE"
+    Status.DAMAGED_MEMBER -> "DAMAGED"
+    Status.DENIED -> "DENIED"
+    Status.CANCELLED, Status.REVOKED -> "CANCELLED"
+    Status.INCOMPATIBLE -> "UPDATE_HOST"
+    Status.OFFLINE -> "OFFLINE"
+    else -> if (destination) "ERROR" else "INTERRUPTED"
+}
+
 // One result slot per launch. A cancelled chooser never donates its callback
 // to a new request or to the import picker (901).
 internal class DocumentSave(private val context: Context, private val previews: Previews, private val selected: () -> Host?,
@@ -148,15 +158,7 @@ internal class DocumentSave(private val context: Context, private val previews: 
             val status = (e as? Failure)?.status
             if (status == Status.REVOKED) revoke(job.host)
             main.post {
-                finish(job, when (status) {
-                    Status.STALE, Status.IDENTITY -> "STALE"
-                    Status.MALFORMED -> "DAMAGED"
-                    Status.DENIED -> "DENIED"
-                    Status.CANCELLED, Status.REVOKED -> "CANCELLED"
-                    Status.INCOMPATIBLE -> "UPDATE_HOST"
-                    Status.OFFLINE -> "OFFLINE"
-                    else -> if (job.destination) "ERROR" else "INTERRUPTED"
-                })
+                finish(job, downloadFailure(status, job.destination))
             }
         }
     }

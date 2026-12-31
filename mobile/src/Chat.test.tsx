@@ -5553,6 +5553,18 @@ it("saves only the chosen projected document without opening a preview or sendin
 	expect(calls).toHaveLength(0);
 });
 
+it.each([404, 409])("identifies an unavailable chat ZIP as an archive (%s)", async status => {
+	const { state, view, connect, calls } = fixture();
+	const file = { ...promptImage, name: "Bundle.zip", mimeType: "application/zip" };
+	state.chat.messages = [{ ...message(1, "Compare", "desk"), promptFiles: [file] }];
+	render(view(connect()));
+	fireEvent.click((await screen.findByText(file.name)).closest("summary")!);
+	fireEvent.click(screen.getByLabelText("Open Bundle.zip · 1 of 1"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(status, {}));
+	expect(await screen.findByText(/Original ZIP unavailable/)).toBeVisible();
+});
+
 it("opens a token-authorized chat ZIP only on request and saves its selected entry", async () => {
 	const { state, view, connect, calls } = fixture();
 	const client = connect();

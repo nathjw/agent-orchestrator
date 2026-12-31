@@ -238,6 +238,14 @@ class HtmlViewerTest {
             device.setOrientationNatural()
             device.waitForIdle()
             text("Back to Bundle.zip").click()
+            // This PDF passes CRC but exceeds the renderer's 2,000-page limit.
+            open("Index.pdf")
+            text("This device couldn’t render the preview.")
+            text("File actions").click()
+            choose("Index.pdf", "Download file · Index.pdf")
+            confirm()
+            text("Saved Index.pdf")
+            text("Back to Bundle.zip").click()
             for (name in listOf("Export.bin", "Empty.bin")) {
                 open(name)
                 choose(name, "Download file · $name")

@@ -977,7 +977,8 @@ def check_adaptive(port):
             artifacts.clear()
             archive = io.BytesIO()
             members = {"North/Site.txt": b"Upper crossing", "South/Site.txt": b"Lower crossing",
-                       "Atlas.pdf": pages(17 * 1024 * 1024), "Export.bin": bytes(range(256)), "Empty.bin": b""}
+                       "Atlas.pdf": pages(17 * 1024 * 1024), "Index.pdf": pages(2 * 1024 * 1024, count=2001),
+                       "Export.bin": bytes(range(256)), "Empty.bin": b""}
             with zipfile.ZipFile(archive, "w") as bundle:
                 bundle.comment = b"Retain the complete archive"
                 for name, data in members.items():

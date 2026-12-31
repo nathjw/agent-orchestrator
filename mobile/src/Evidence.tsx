@@ -163,11 +163,12 @@ export async function versions(api: PairedClient, target: Artifact, signal: Abor
 		artifactId: file.id, owner: instance(session), versions: body.versions, current: file.sha256 };
 }
 
-function errorLabel(error: unknown, saved = false) {
+function errorLabel(error: unknown, saved = false, archive = false) {
 	if (error instanceof HostError) {
 		if ([401, 403].includes(error.status) || error.failure === "REVOKED") return "Access revoked or denied. Check the pairing.";
 		if (error.operation === "downloadConversationImage" && (error.status === 409 || error.status === 404 || error.failure === "STALE"))
-			return "Original image unavailable or changed. Return to the conversation and select the image again.";
+			return archive ? "Original ZIP unavailable or changed. Return to the conversation and select the ZIP again." :
+				"Original image unavailable or changed. Return to the conversation and select the image again.";
 		if (saved) {
 			if (error.unsupported) return "This host doesn’t support saved attachment previews. Update AO on the host or check Desktop.";
 			if (error.status === 409 || error.failure === "STALE") return changed;
@@ -207,7 +208,7 @@ function previewError(error: unknown, { saved, archive, memberPage }: SnapshotOp
 	}
 	if (failure === "MALFORMED") return archive ? "This ZIP is damaged or contains unsafe entries." : "This file is malformed.";
 	if (archive && failure === "LIMIT") return "This ZIP exceeds the archive preview limits.";
-	return errorLabel(error, saved);
+	return errorLabel(error, saved, archive);
 }
 
 function useSnapshot(api: PairedClient | undefined, key: string,
@@ -266,8 +267,10 @@ function useSnapshot(api: PairedClient | undefined, key: string,
 			const unavailable = error instanceof HostError && (error.status === 0 || error.status === 413) &&
 				(error.failure === "PREVIEW_UNAVAILABLE" || options.archive &&
 					(error.failure === "LIMIT" || error.failure === "MALFORMED"));
-			const fallback = options.retainImage && error instanceof HostError &&
-				(error.failure === "RENDER_FAILED" || error.status >= 500 && error.status < 600);
+			// Member rendering starts only after extraction and CRC verification.
+			const fallback = error instanceof HostError && (options.memberPage !== undefined ?
+				error.status === 0 && error.failure === "RENDER_FAILED" :
+				options.retainImage && (error.failure === "RENDER_FAILED" || error.status >= 500 && error.status < 600));
 			set({ generation, key, page, error: previewError(error, options), permanent, unavailable, fallback });
 		});
 		return () => { if (controller !== pdf.current?.owner) controller.abort(); };
@@ -358,7 +361,8 @@ function usePreview({ api, target, version, onConflict, actions, menuAnchor }: {
 		</> :
 		markdown || member?.kind === "markdown" ? null : <PreviewContents key={member?.id} scope={archive?.scope ?? scope}
 			{...{ content, open, full }} tools={archive?.reading} name={member?.name ?? name} page={page} turn={turn} offline={!api} />;
-	return { scope, archive, markdown, memberReady: !!content, verified: !!source || !!outer.loaded?.unavailable, fallback: outer.loaded?.fallback,
+	return { scope, archive, markdown, memberReady: !!content || !!inner.loaded?.fallback,
+		verified: !!source || !!outer.loaded?.unavailable, fallback: outer.loaded?.fallback,
 		renderBody: (download?: Original) => outer.loaded?.unavailable && download ?
 			<UnavailablePreview download={download}>{page > 1 && recovery}</UnavailablePreview> : body,
 		collapse: () => expand(undefined), text: content?.kind === "text" ? content : undefined, image: media?.kind === "image",

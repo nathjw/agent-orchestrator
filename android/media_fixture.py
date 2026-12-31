@@ -38,7 +38,7 @@ def chart(size):
     return body + chunk(b"paDd", bytes(size - len(body) - len(end) - 12)) + end
 
 
-def pages(size):
+def pages(size, count=38):
     # Each page has distinct text. Keep padding outside page streams.
     out = io.BytesIO()
     offsets = []
@@ -49,10 +49,10 @@ def pages(size):
 
     out.write(b"%PDF-1.7\n")
     obj("<< /Type /Catalog /Pages 2 0 R >>")
-    kids = " ".join(f"{4+2*i} 0 R" for i in range(38))
-    obj(f"<< /Type /Pages /Count 38 /Kids [{kids}] >>")
+    kids = " ".join(f"{4+2*i} 0 R" for i in range(count))
+    obj(f"<< /Type /Pages /Count {count} /Kids [{kids}] >>")
     obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
-    for i in range(38):
+    for i in range(count):
         obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 594] /Resources "
             f"<< /Font << /F 3 0 R >> >> /Contents {5+2*i} 0 R >>")
         text = (f"BT 0.1 0.2 0.3 rg /F 16 Tf 36 538 Td (RIVER ATLAS     /     {i+1:02}) Tj "

@@ -37,13 +37,20 @@ internal class ArchiveDownload(val archive: ZipArchive, private val work: Work, 
     }
 
     override fun verify(): String {
-        original.verify()
-        return name
+        val suggestion = original.verify()
+        return if (entry == null) suggestion else suggestedName(name, null)
     }
 
     override fun stage(file: RandomAccessFile, progress: (Long) -> Unit) {
-        if (entry != null) archive.export(entry, file, work)
-        else copySnapshot(archive.snapshot.file, file, work)
+        if (entry == null) copySnapshot(archive.snapshot.file, file, work)
+        else try {
+            archive.export(entry, file, work)
+        } catch (e: Failure) {
+            // Malformed host metadata during authorization is recoverable.
+            // Only a failed extraction invalidates this member.
+            if (e.status == Status.MALFORMED) fail(Status.DAMAGED_MEMBER)
+            throw e
+        }
         // Apply the writer's credential fence to the actual output, including
         // bytes that were compressed in the host response.
         file.seek(0)

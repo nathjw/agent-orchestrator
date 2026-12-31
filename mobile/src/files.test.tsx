@@ -1195,6 +1195,25 @@ it.each(["artifact", "queue"])("restores a nested %s ZIP folder against fresh en
 	expect(screen.getByLabelText("Back to sample.zip")).toBeVisible();
 });
 
+it.each(["RENDER_FAILED", "MALFORMED", "STALE", "DENIED"])("allows an intact PDF member only on renderer failure (%s)", async failure => {
+	const { sent } = downloads();
+	const { client } = readerSession("survey.zip", "one", op => op === "previewMember" ? { status: 0, failure } :
+		{ body: { kind: "archive", archive: "snapshot", entries: [
+			{ id: "atlas", kind: "pdf", name: "Atlas.pdf", bytes: 32000, exportable: true },
+		] } });
+	render(<Workspace handle={handle} port={checkpoint}><DownloadProvider client={client}>
+		<View client={client} target={{ handle, project: "lab", sessionId: "archived", path: "survey.zip" }} />
+	</DownloadProvider></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	fireEvent.click(await screen.findByText("Atlas.pdf"));
+	await screen.findByRole("alert");
+	fireEvent.click(screen.getByLabelText("File actions"));
+	if (failure === "RENDER_FAILED") {
+		fireEvent.click(screen.getByLabelText("Download file · Atlas.pdf"));
+		expect(sent[0].source).toMatchObject({ kind: "archive", archive: "snapshot", entry: "atlas", name: "Atlas.pdf", bytes: 32000 });
+	} else expect(screen.queryByLabelText(/^Download file/)).toBeNull();
+});
+
 it("offers only safe inert bytes from a reviewed ZIP and isolates a corrupt entry", async () => {
 	const zip = { ...spec, name: "sample.zip", mimeType: "application/zip", path: spec.path.replace(".md", ".zip") };
 	const { sent, reply } = downloads();

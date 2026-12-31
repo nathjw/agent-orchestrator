@@ -969,9 +969,10 @@ The `--files` journey also checks ZIP navigation, pagination, focus, member
 readers, downloads and archive version changes at cover and unfolded sizes.
 Use `--files --originals-base` with a comparison bundle in
 `mobile/.cache/base` and set `AO_CAPTURE` for matching archive screenshots.
-The downloads AVD saves a complete ZIP and five individual entries from
+The downloads AVD saves a complete ZIP and six individual entries from
 one transfer, including two different files named Site.txt, a 38-page PDF,
-an opaque file and an empty file. It reads each result back from Downloads. The
+a 2,001-page PDF above the renderer limit, an opaque file and an empty file.
+It reads each result back from Downloads. The
 `--saved` journey returns from a ZIP member to its queue attachment. Run
 `ZipArchiveTest` for generated valid and malformed archives and
 `AndroidTransportTest` with the secondary fixture for a real queue upload,
