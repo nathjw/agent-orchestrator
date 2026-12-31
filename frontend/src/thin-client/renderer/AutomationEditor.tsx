@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Pencil } from "../../renderer/components/app-icons";
 import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
 import { noDragStyle, PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
@@ -9,10 +9,11 @@ import { Input } from "../../renderer/components/ui/input";
 import { Switch } from "../../renderer/components/ui/switch";
 import { useBackNavigation } from "../../renderer/lib/back-navigation";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
+import { useAutomationAgent } from "./useAutomationAgent";
 import { AgentFields, AgentSummary } from "./AutomationAgent";
 import { control, field, multiline, ScheduleFields, Upcoming } from "./AutomationSchedule";
 import {
-	changes, describe, editable, matchingProfile, mutation, previewInput, rebase, scheduleError, startEditing, supported,
+	changes, describe, editable, memoryLabel, policyLabel, mutation, previewInput, rebase, scheduleError, startEditing, supported,
 	type Draft, type Editing,
 } from "./automation-draft";
 import {
@@ -22,6 +23,7 @@ import {
 type Props = {
 	host: RemoteHost;
 	caps?: Capabilities;
+	checkingCapabilities: boolean;
 	edit: Editing;
 	setEdit: (edit: Editing) => void;
 	close: (saved?: Automation) => void;
@@ -35,11 +37,12 @@ function Comparison({ label, draft }: { label: string; draft: Draft }) {
 		<p>{draft.displayName} · {draft.enabled ? "Active" : "Paused"}</p>
 		<p className="whitespace-pre-wrap">{describe(draft)} · {draft.timezone}</p>
 		<p>{[draft.harness, draft.accountId, draft.model, draft.effort].join(" · ")}</p>
+		<p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)}</p>
 		<p className="whitespace-pre-wrap">{draft.prompt}</p>
 	</section>;
 }
 
-export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, reconnect }: Props) {
+export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEdit, close, refresh, reconnect }: Props) {
 	const { base, draft, pending, toggle } = edit;
 	const cache = useQueryClient();
 	const current = useAutomation(host, base?.id ?? "", !!base);
@@ -67,25 +70,37 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 	});
 
 	const online = host.status === "connected";
-	const available = online && supported(caps);
+	const available = online && supported(caps) && (base?.target !== "worktree" || !!caps?.worktree);
 	const options = caps ?? edit.capabilities;
-	const profiles = options.agents;
-	const profileValid = matchingProfile(profiles, draft);
+	const pausing = toggle && !draft.enabled;
+	const selection = useAutomationAgent(host, pausing ? undefined : caps, draft, edit.selecting, edit.logins);
+	// Only an existing default binding for this agent can follow a new
+	// named login. A fresh CLI choice must not silently switch billing.
+	const followsDefault = base?.harness === draft.harness && !base.accountId;
+	const loginChanged = !followsDefault && !edit.selecting && !draft.accountId && !!selection.defaultAccountId;
+	const initial = selection.initial;
+	useEffect(() => {
+		if (!initial || checkingCapabilities || pending || sending.current) return;
+		setEdit({ ...edit, selecting: false, draft: { ...draft, ...initial },
+			initial: draft.harness ? edit.initial : { ...edit.initial, ...initial } });
+	}, [edit, draft, initial, checkingCapabilities, pending, setEdit]);
 	const stale = conflict || !!(base && current.data && current.data.revision !== base.revision);
 	const invalid = caps && scheduleError(draft, caps);
-	const pausing = toggle && !draft.enabled;
 	const preview = useAutomationPreview(host,
-		available && !pausing && !pending && !stale && !invalid && profileValid && caps ? previewInput(edit, caps) : undefined, base);
+		available && !pausing && !pending && !stale && !invalid && !loginChanged && selection.valid && caps ? previewInput(edit, caps) : undefined, base);
 	const result = preview.isEnabled && !preview.error ? preview.data : undefined;
 	const bytes = new TextEncoder().encode(draft.prompt.trim()).length;
 	const validName = !!draft.displayName.trim() && [...draft.displayName.trim()].length <= 120;
-	const validFields = validName && bytes > 0 && bytes <= 4096 && !!result;
+	const validFields = !preview.isFetching && validName && bytes > 0 && bytes <= 4096 && !!result;
 	const validBase = !base || (!!current.data && !current.error && editable(current.data) && summary.length > 0);
-	const ready = available && (!!pending || (!stale && validBase && (pausing || validFields)));
+	const ready = available && (pausing || (!loginChanged && !checkingCapabilities && selection.ready)) && (!!pending || (!stale && validBase && (pausing || validFields)));
 	const change = (patch: Partial<Draft>) => {
 		if (sending.current || pending) return;
 		setError("");
-		setEdit({ ...edit, draft: { ...draft, ...patch } });
+		// An account pick can race the capabilities read that applies defaults.
+		// Remember it immediately, including an explicit empty (CLI) selection.
+		const logins = patch.accountId === undefined ? edit.logins : { ...edit.logins, [selection.harness]: patch.accountId };
+		setEdit({ ...edit, logins, draft: { ...draft, ...patch } });
 	};
 	const submit = async () => {
 		if (!ready || sending.current) return;
@@ -95,7 +110,7 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 		setError("");
 		setEdit({ ...edit, pending: write });
 		try {
-			const saved = await saveAutomation(host, write);
+			const saved = await saveAutomation(host, write, base);
 			const key = ["automations", host.hostId, host.url, host.revision];
 			// An idempotent replay returns the original receipt even if another
 			// client has since made further changes. Never roll back a newer read.
@@ -124,16 +139,23 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 			setBusy(false);
 		}
 	};
+	const refreshSettings = () => {
+		refresh();
+		if (!pausing && available) selection.refresh();
+		if (base) void current.refetch();
+	};
 	const action = busy ? "Saving…" : pending ? "Check save" : toggle ? draft.enabled ? "Resume" : "Pause"
 		: base ? "Save changes" : "Create automation";
 	const problem = !online ? "Host offline. Reconnect to continue." : !available ? "Editing is unavailable on this host."
-		: pending ? error : stale ? "Automation changed. Your edits have been kept."
-		: current.error?.message ?? (error || (!pausing && !profileValid ? "The selected agent or approval policy is unavailable." : ""));
+		: loginChanged && pending ? "The default login changed. Restore the previous default and refresh before checking this save."
+		: loginChanged ? "The default login changed. Choose an account and review the approval policy before saving."
+		: pending ? error || (!pausing && selection.problem) : stale ? "Automation changed. Your edits have been kept."
+		: current.error?.message ?? (error || (!pausing && selection.problem));
 	const feedback = <>
 		{problem && <div role="alert" className="space-x-2 rounded-md bg-warning/10 p-3 text-warning">
 			{problem} {!online && reconnect && <Button variant="secondary" onClick={reconnect}>Reconnect</Button>}
-			{online && !pending && (stale && !toggle ? <Button variant="secondary" onClick={() => setComparing(true)}>Compare</Button>
-				: !stale && <Button variant="secondary" onClick={() => { refresh(); if (base) void current.refetch(); }}>Refresh</Button>)}
+			{online && (!pending || loginChanged || !selection.ready) && (stale && !toggle && !pending ? <Button variant="secondary" onClick={() => setComparing(true)}>Compare</Button>
+				: (!stale || pending) && <Button variant="secondary" onClick={refreshSettings}>Refresh</Button>)}
 		</div>}
 		{busy ? <p role="status">Saving changes… Checking the host for confirmation.</p> : pending &&
 			<p role="alert" className="rounded-md bg-warning/10 p-3 text-warning">Save unconfirmed. Check save resends the same request ID to recover the result without duplicating it.</p>}
@@ -146,11 +168,12 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 	if (toggle && base) return <>
 		<ConfirmDialog open title={pausing ? "Pause this automation?" : "Resume this automation?"}
 			description={pausing ? "No new runs will start automatically. The current run can finish. Pending runs will be held."
-				: "Only future runs will start. Earlier held runs will remain held."}
+				: "Only future runs will start. Release or skip held runs before resuming."}
 			busy={busy} confirmDisabled={!ready} confirmLabel={action} onConfirm={submit} onOpenChange={open => { if (!open) leave(); }}>
 			<strong>{base.displayName}</strong>
 			<p>{describe(draft)} · {draft.timezone}</p>
 			{feedback}
+			{!pausing && <p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)} · {selection.accountLabel}</p>}
 			{result && <Upcoming preview={result} />}
 			{!pending && preview.error && <p role="alert">{preview.error.message}</p>}
 		</ConfirmDialog>
@@ -162,7 +185,7 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 		<PageTopbar lead={<>
 			<Button style={noDragStyle} variant="quiet" size="icon-sm" aria-label="Back" disabled={busy} onClick={leave}><ArrowLeft /></Button>
 			<PageTopbarTitle>{base ? "Edit automation" : "New automation"}</PageTopbarTitle>
-			<span className="truncate text-xs text-muted-foreground">/ {host.label}</span>
+			<span className="hidden truncate text-xs text-muted-foreground sm:block">/ {host.label}</span>
 		</>} actions={<>
 			<Button variant="secondary" disabled={busy} onClick={leave}>Cancel</Button>
 			<Button disabled={busy || !ready} onClick={submit}>{action}</Button>
@@ -183,25 +206,35 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 						</label>
 						{draft.prompt && (!bytes || bytes > 4096) && <p role="alert" className="text-destructive">Instructions must be 1 to 4096 bytes. Currently {bytes}.</p>}
 						<fieldset disabled={!available} className="min-w-0 space-y-4">
-							<AgentFields agent={draft} profiles={profiles} change={change} />
+							<AgentFields hostId={host.hostId} projectId={base?.projectId} agent={draft} selection={selection} change={change}
+								disabled={!!pending || busy || !available}
+								switchAgent={(harness, model = "", effort = "") => {
+									if (sending.current || pending) return;
+									setError("");
+									const logins = { ...edit.logins };
+									if (draft.harness && !edit.selecting) logins[draft.harness] = draft.accountId;
+									setEdit({ ...edit, logins, selecting: true, draft: { ...draft, harness, model, effort, accountId: "",
+										approvalMode: "", useMemories: false, memoryScope: "" } });
+								}} />
 							<ScheduleFields draft={draft} change={change} caps={options} preview={result}
 								error={invalid || preview.error?.message} />
 						</fieldset>
 						<div className="flex items-center justify-between gap-2">
-							<div>Keep paused<p className="text-xs text-muted-foreground">Only run after you resume. Earlier held runs stay held.</p></div>
+							<div>Keep paused<p className="text-xs text-muted-foreground">Run only after you resume.</p></div>
 							<Switch aria-label="Keep paused" disabled={!available} checked={!draft.enabled} onCheckedChange={paused => change({ enabled: !paused })} />
 						</div>
 					</fieldset>
 				</div>
-				<aside className="min-w-0 space-y-5 rounded-xl border bg-muted/50 p-5 @3xl:sticky @3xl:top-6">
+				<aside className="min-w-0 space-y-5 rounded-xl border border-border bg-muted/50 p-5 @3xl:sticky @3xl:top-6">
 					<div aria-live="polite" className="space-y-3 border-b pb-4">
+						<p className="text-xs text-muted-foreground sm:hidden">{host.label}</p>
 						<h2 className="font-semibold">{draft.enabled ? "Upcoming runs" : "Schedule preview · Paused"}</h2>
 						{result ? <><Upcoming preview={result} /><p className="text-xs text-muted-foreground">{result.timezone} · {draft.repeat}</p></>
-							: invalid || preview.error ? <p className="text-warning">Fix the schedule to see upcoming runs.</p>
+							: invalid || preview.error ? <p className="text-warning">Review the settings to see upcoming runs.</p>
 								: <p className="text-muted-foreground">{preview.isFetching ? "Checking schedule…" : "Preview unavailable"}</p>}
 						{preview.error && <Button variant="secondary" disabled={!preview.isEnabled} onClick={() => void preview.refetch()}>Retry preview</Button>}
 					</div>
-					<AgentSummary agent={draft} />
+					<AgentSummary agent={draft} account={selection.accountLabel} projectId={base?.projectId} instructions={result?.workerInstructions} />
 					{base && <div aria-live="polite" className="space-y-2 border-t pt-4">
 						<h2 className="font-semibold">Changes for future runs</h2>
 						{!summary.length && <p className="text-muted-foreground">No changes yet</p>}

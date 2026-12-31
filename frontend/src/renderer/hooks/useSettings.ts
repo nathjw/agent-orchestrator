@@ -36,13 +36,13 @@ export interface Settings {
 
 const settingsReadTimeoutMs = 10_000;
 
-export function useSettings(hostId?: string, enabled = true) {
+export function useSettings(hostId?: string, enabled = true, connectionRevision?: number) {
 	const query = useQuery({
-		queryKey: hostId ? ["settings", hostId] : settingsQueryKey,
+		queryKey: connectionRevision !== undefined ? ["settings", hostId, connectionRevision] : hostId ? ["settings", hostId] : settingsQueryKey,
 		enabled,
 		// Recover from temporary host unavailability and refresh daemon-owned preferences.
 		refetchInterval: 15_000,
-		retry: 5,
+		retry: connectionRevision !== undefined ? false : 5,
 		queryFn: async ({ signal }): Promise<Settings> => {
 			// Presentation defaults only. Host-owned preferences still use the
 			// explicitly selected remote daemon; no local service is required.
@@ -76,6 +76,8 @@ export function useSettings(hostId?: string, enabled = true) {
 
 	return {
 		settings: query.data,
+		refetch: query.refetch,
+		isFetching: query.isFetching,
 		isLoading: query.isLoading,
 		error: query.error ? apiErrorMessage(query.error) : undefined,
 	};

@@ -21,7 +21,7 @@ function supportedReadiness(data: AgentReadiness): AgentReadiness {
 	) };
 }
 
-async function fetchAgentReadiness(hostId?: string): Promise<AgentReadiness> {
+export async function fetchAgentReadiness(hostId?: string): Promise<AgentReadiness> {
 	const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/agents/readiness");
 	if (error) throw apiErrorException(error);
 	return supportedReadiness(data as AgentReadiness);

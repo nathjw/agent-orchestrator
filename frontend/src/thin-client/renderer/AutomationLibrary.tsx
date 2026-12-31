@@ -25,8 +25,9 @@ import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import {
 	MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useAutomationRuns, useAutomations, type Automation, type Capabilities, type HistoryRun, type Run,
 } from "./automation-queries";
-import { editable, matchingProfile, previewInput, startEditing, supported, type Editing } from "./automation-draft";
+import { editable, previewInput, startEditing, supported, type Editing } from "./automation-draft";
 import { AutomationEditor } from "./AutomationEditor";
+import { useAutomationAgent } from "./useAutomationAgent";
 import { AgentSummary } from "./AutomationAgent";
 import { Upcoming, WeekStrip } from "./AutomationSchedule";
 import { launchFailed, LinkedSession, outcome, RunButton, RunRecord } from "./AutomationRun";
@@ -44,7 +45,7 @@ type View = {
 	id?: string;
 	tab: string;
 	pages: number;
-	runs: "All" | "Completed" | "Failed" | "Succeeded" | "Cancelled";
+	runs: "All" | "Completed" | "Failed" | "Succeeded" | "Cancelled" | "Skipped";
 };
 type RunTarget = Pick<Run, "id" | "scheduledFor"> & { offset?: number };
 type Position = { top: number; focus?: string; run?: RunTarget };
@@ -68,11 +69,11 @@ export function AutomationLibrary({ hostId, views }: { hostId: string; views: Au
 		return <ReadError error={new UnsupportedRead("This host is incompatible. Reconnect after updating the daemon.")} retry={() => retryRemoteHosts?.()} />;
 	}
 	const projects = new Map(home.workspaces.filter(w => w.hostId === hostId).map(w => [w.id, w.name]));
-	const key = JSON.stringify([hostId, host.url, entry.__TSR_key]);
+	const key = JSON.stringify(["chat", hostId, host.url, entry.__TSR_key]);
 	const saved = views.get(entry.__TSR_index);
 	return <Library key={key} host={host} initial={saved?.key === key ? saved.snapshot : undefined}
 		save={snapshot => views.set(entry.__TSR_index, { key, snapshot })}
-		project={item => item.target === "standalone" ? "Standalone" : projects.get(item.projectId) ?? item.projectId} reconnect={retryRemoteHosts}
+		project={item => item.target === "standalone" ? "No repository" : projects.get(item.projectId) ?? item.projectId} reconnect={retryRemoteHosts}
 		openSession={home.onSession} />;
 }
 
@@ -87,16 +88,18 @@ type LibraryProps = {
 
 function Library({ host, initial: saved, save, project, reconnect, openSession }: LibraryProps) {
 	const query = useAutomations(host);
-	const capabilities = useAutomationCapabilities(host);
-	const caps = capabilities.data;
 	const [edit, setEdit] = useState(saved?.edit);
 	const editing = !!edit && !edit.toggle;
+	const [view, setView] = useState<View>(saved?.view ?? { search: "", filter: "All", tab: "Overview", runs: "All", pages: 1 });
+	const active = edit ? edit.base : query.data?.find(item => item.id === view.id);
+	const capabilities = useAutomationCapabilities(host, active?.target === "worktree" ? active.projectId : undefined);
+	const caps = capabilities.data;
 	const canWrite = host.status === "connected" && supported(caps) && !capabilities.error && !query.error && !!query.data;
 	const newButton = useRef<HTMLButtonElement>(null);
 	const restore = useRef<"new" | "edit" | undefined>(undefined);
 	const railTop = useRef(saved?.rail ?? 0);
 	const [waitingForRuns, setWaitingForRuns] = useState(!!saved?.view.id && (saved.view.tab === "Runs" || !!saved.detail.run));
-	const [view, setView] = useState<View>(saved?.view ?? { search: "", filter: "All", tab: "Overview", runs: "All", pages: 1 });
+
 	const list = useRef<Position>({ top: 0, ...saved?.list });
 	const detail = useRef<Position>({ top: 0, ...saved?.detail });
 	const pane = useRef<HTMLDivElement>(null);
@@ -177,11 +180,12 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 	const openEditor = (item?: Automation, toggle = false) => {
 		if (!canWrite || !caps) return;
 		const position = view.id ? detail.current : list.current;
+		if (!toggle || !item?.enabled) void capabilities.refetch();
 		if (!selectedRun) position.top = pane.current?.scrollTop ?? 0;
 		railTop.current = rail.current?.scrollTop ?? 0;
 		setEdit(startEditing(caps, item, toggle));
 	};
-	const editor = edit && <AutomationEditor host={host} caps={canWrite ? caps : undefined} reconnect={reconnect} edit={edit} setEdit={setEdit}
+	const editor = edit && <AutomationEditor host={host} checkingCapabilities={capabilities.isFetching} caps={canWrite ? caps : undefined} reconnect={reconnect} edit={edit} setEdit={setEdit}
 		refresh={() => { void capabilities.refetch(); void query.refetch(); }}
 		close={item => {
 			setEdit(undefined);
@@ -206,7 +210,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 			{view.id && <Button ref={back} style={noDragStyle} variant="quiet" size="icon-sm" aria-label={selectedRun ? "Close run inspector" : "Back to automations"} onClick={leave}><ArrowLeft /></Button>}
 			<PageTopbarTitle icon={<Zap className="size-4" />}>Automations</PageTopbarTitle>
 			<span className="truncate text-xs text-muted-foreground">/ {host.label}</span>
-		</>} actions={<Button ref={newButton} disabled={!canWrite || !caps?.agents?.some(p => p.approvalModes.includes("auto"))}
+		</>} actions={<Button ref={newButton} disabled={!canWrite || !caps?.agents?.length}
 			onClick={() => openEditor()}><Plus />New automation</Button>} />
 		{editor}
 		<div className="@container flex min-h-0 flex-1 text-sm">
@@ -236,9 +240,9 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 						{host.status === "offline" && <Button variant="quiet" onClick={reconnect}>Reconnect</Button>}
 					</div>}
 					{connected && query.error && <ReadError error={query.error} retry={() => void query.refetch()} cached={!!query.data && !unsupported} />}
-					{connected && !unsupported && query.data && !capabilities.isPending && (!canWrite || !caps?.agents?.some(p => p.approvalModes.includes("auto"))) &&
+					{connected && !unsupported && query.data && !capabilities.isPending && (!canWrite || !caps?.agents?.length) &&
 						<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-							{!canWrite ? "Standalone editing unavailable on this host." : "No agent offers unattended Auto on this host."}
+							{!canWrite ? "Automation editing unavailable on this host." : "No Chat agents available on this host."}
 							{canWrite && <Button variant="secondary" onClick={() => useUiStore.getState().openGlobalSettings("harness", {
 								hostId: host.hostId, preserveProject: true,
 							})}>Host harness settings</Button>}
@@ -323,15 +327,16 @@ function Detail({
 	const query = useAutomation(host, id);
 	const connected = host.status === "connected";
 	const item = fallback && query.data && fallback.revision > query.data.revision ? fallback : query.data ?? fallback;
+	const scheduled = !!item && editable(item);
+	const selection = useAutomationAgent(host, scheduled ? caps : undefined, item);
 	if (connected && query.error && (!item || query.error instanceof UnsupportedRead || query.error instanceof MissingAutomation)) {
 		return <ReadError error={query.error} retry={() => void query.refetch()} />;
 	}
 	if (!item) return connected ? <Loading label="automation" /> : <p>Reconnect to see this automation.</p>;
 	const runProps = { host, item, linked, inspect: caps?.runDetail ? inspect : undefined };
 	const tab = view.tab === "Versions" && !caps?.versions ? "Overview" : view.tab;
-	const standalone = editable(item);
-	const canEdit = canWrite && item === query.data && !query.error;
-	const profileValid = caps?.agents && matchingProfile(caps.agents, item);
+	const canEdit = canWrite && (item.target !== "worktree" || !!caps?.worktree) && item === query.data && !query.error;
+	const unavailable = selection.problem;
 	return <>
 		{connected && query.error && <ReadError error={query.error} retry={() => void query.refetch()} cached />}
 		<div className="flex flex-wrap items-start gap-2">
@@ -342,15 +347,15 @@ function Detail({
 						{status(item)}
 					</span>
 				</h1>
-				<p className="mt-1 text-xs text-muted-foreground">{project(item)} · {host.label}{!standalone && " · Read only"}</p>
+				<p className="mt-1 text-xs text-muted-foreground">{project(item)} · {host.label}{!scheduled && " · Read only"}</p>
 			</div>
-			{standalone && <>
-				<Button variant="secondary" disabled={!canEdit || (!item.enabled && !profileValid)}
+			{scheduled && <>
+				<Button variant="secondary" disabled={!canEdit || (!item.enabled && !selection.ready)}
 					onClick={() => openEditor(item, true)}>{item.enabled ? "Pause" : "Resume"}</Button>
 				<Button data-edit variant="secondary" disabled={!canEdit} onClick={() => openEditor(item)}><Pencil />Edit</Button>
 			</>}
 		</div>
-		{standalone && canEdit && !profileValid && <p className="text-warning">The saved agent or approval policy is unavailable.</p>}
+		{scheduled && canEdit && unavailable && <p className="text-warning">{unavailable} <Button variant="quiet" onClick={() => { selection.refresh(); void selection.refreshCapabilities(); }}>Refresh settings</Button></p>}
 		<Tabs value={tab} onValueChange={tab => update({ tab })}>
 			<div className="mb-5 border-b">
 				<TabsList aria-label="Automation details" className="gap-4 rounded-none bg-transparent p-0">
@@ -368,12 +373,12 @@ function Detail({
 						<div className="space-y-2 rounded-xl border bg-muted/50 p-4">
 							<span className="flex items-center gap-2">{item.enabled ? <><CalendarClock className="size-4" />Next run</> : <><Pause className="size-4" />Paused</>}</span>
 							<p className="text-xl font-semibold">{item.enabled
-								? <time dateTime={item.nextRunAt} title={item.nextRunAt}>{time(item.nextRunAt, item.timezone, standalone)}</time>
+								? <time dateTime={item.nextRunAt} title={item.nextRunAt}>{time(item.nextRunAt, item.timezone, scheduled)}</time>
 								: "No upcoming runs"}</p>
 							<p className="text-xs text-muted-foreground">{item.timezone}</p>
-							{standalone && item.enabled && caps && canEdit && profileValid && <SavedPreview host={host} item={item} caps={caps} />}
+							{scheduled && item.enabled && caps && canEdit && selection.valid && <SavedPreview host={host} item={item} caps={caps} />}
 						</div>
-						{caps?.runDetail || standalone || target
+						{caps?.runDetail || scheduled || target
 							? <OverviewRuns {...runProps} target={target} runsReady={runsReady} seekHistory={seekHistory} loadingCaps={loadingCaps} />
 							: <><h2 className="font-semibold">Latest run</h2>
 								{item.latestRun ? <RunRow key={item.latestRun.id} {...runProps} run={item.latestRun} /> : <p className="text-muted-foreground">No runs recorded.</p>}</>}
@@ -387,7 +392,7 @@ function Detail({
 				<aside className="min-w-0 space-y-4 border-t pt-5 @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-6">
 					<h2 className="font-semibold">Agent instructions</h2>
 					<p className="select-text border-b pb-4 whitespace-pre-wrap">{item.prompt}</p>
-					{standalone ? <AgentSummary agent={item} /> : <div className="flex items-start gap-2"><Bot className="size-4 shrink-0" />
+					{scheduled ? <AgentSummary agent={item} projectId={item.projectId} account={selection.accountLabel} /> : <div className="flex items-start gap-2"><Bot className="size-4 shrink-0" />
 						<div>
 							<p className="font-medium">{[item.harness && agentLabel(item.harness), item.model, item.effort, item.mode].filter(Boolean).join(" · ") || "Project defaults"}</p>
 							<p className="text-xs text-muted-foreground">{item.kind === "worker" ? "Project worker" : "Orchestrator"}</p>
@@ -426,7 +431,7 @@ function OverviewRuns(props: RunProps & Pick<DetailProps, "target" | "runsReady"
 	const runs = [...new Map(records.map(run => [run.id, run])).values()];
 	const finished = runs.find(terminal);
 	const current = runs.filter(run => run.status === "running" || run.status === "spawning");
-	const waiting = runs.filter(run => run.status === "pending" && !run.held);
+	const queued = runs.filter(run => run.status === "pending" && !run.held);
 	const held = runs.filter(run => run.held);
 	const { hasNextPage, isFetching, isError, fetchNextPage } = history;
 	// A backlog can fill the first page. Keep looking for the last result.
@@ -454,13 +459,13 @@ function OverviewRuns(props: RunProps & Pick<DetailProps, "target" | "runsReady"
 		{host.status === "connected" && history.error && <ReadError error={history.error} cached={!!history.data || !!fallback} retry={() => void history.refetch()} />}
 		{fallback && !terminal(fallback) && row(fallback)}
 		{current.map(row)}
-		{waiting.length > 0 && <details>
-			<summary className="cursor-pointer font-semibold">{waiting.length} waiting</summary>
-			{waiting.map(row)}
+		{queued.length > 0 && <details>
+			<summary className="cursor-pointer font-semibold">{queued.length} queued</summary>
+			{queued.map(row)}
 		</details>}
 		{held.length > 0 && <details className="space-y-2 rounded-lg bg-warning/10 p-3">
 			<summary className="cursor-pointer font-semibold">Runs held</summary>
-			<p>Resuming leaves these runs on hold.</p>
+			<p>Release or skip these runs before resuming.</p>
 			{held.map(row)}
 		</details>}
 		<h2 className="border-t pt-4 font-semibold">Last finished</h2>
@@ -479,9 +484,9 @@ function HistoryList({ view, update, target, runsReady, ...props }: RunProps & P
 	const records = query.data?.pages.flatMap(page => page.runs) ?? [];
 	const pages = query.data?.pages.length ?? 0;
 	const unique = [...new Map(records.map(run => [run.id, run])).values()];
-	// Only standalone runs carry assigned turns. Keep history requests bounded
-	// to the small pages the reader has explicitly loaded.
-	const finished = props.inspect && props.item.target === "standalone"
+	// Both kinds of scheduled Chat workers carry assigned turns.
+	const assigned = props.inspect && (props.item.target === "standalone" || props.item.target === "worktree");
+	const finished = assigned
 		? unique.filter(run => terminal(run) && run.revision) : [];
 	const receipts = useQueries({ queries: finished.map(run => runDetailOptions(props.host, props.item, run)) });
 	const details = new Map(finished.map((run, i) => [run.id, receipts[i].data]));
@@ -501,7 +506,7 @@ function HistoryList({ view, update, target, runsReady, ...props }: RunProps & P
 		}
 		ready(pages);
 	}, [online, isError, isPending, pages, more, target, isFetching, reading, fetchNextPage]);
-	const choices: View["runs"][] = props.inspect && props.item.target === "standalone" ? ["All", "Succeeded", "Failed", "Cancelled", "Completed"] : ["All", "Completed", "Failed"];
+	const choices: View["runs"][] = assigned ? ["All", "Succeeded", "Failed", "Cancelled", "Skipped", "Completed"] : ["All", "Completed", "Failed"];
 	const runs = unique.filter(run => !choices.includes(filter) || filter === "All" || outcome(run, details.get(run.id)) === filter);
 	return <div className="space-y-3">
 		<Filters choices={choices} value={choices.includes(filter) ? filter : "All"} change={runs => update({ runs })} />

@@ -144,17 +144,17 @@ export function useAutomationVersions(host: RemoteHost, automationId: string) {
 }
 
 export function terminal(run: Run) {
-	return run.status === "completed" || run.status === "failed";
+	return run.status === "completed" || run.status === "failed" || run.status === "skipped" || run.status === "cancelled";
 }
 
 // History summaries omit the assigned turn, including cancellation. Share the
 // receipt between the row, Overview and inspector. Only live records need polling.
-export function runDetailOptions(host: RemoteHost, item: Pick<Automation, "id" | "projectId">, run: Run) {
+export function runDetailOptions(host: RemoteHost, item: Pick<Automation, "id" | "projectId" | "target">, run: Run) {
 	const automationId = item.id;
 	const base = options(host);
 	return queryOptions({
 		...base,
-		queryKey: [...base.queryKey, automationId, "run", run.id, run.status, run.stage, run.revision, run.sessionId],
+		queryKey: [...base.queryKey, automationId, "run", run.id, run.status, run.stage, run.revision, run.sessionId, run.attemptCount],
 		staleTime: terminal(run) ? Infinity : 0,
 		refetchInterval: terminal(run) ? false : base.refetchInterval,
 		queryFn: async ({ signal }) => {
@@ -169,7 +169,7 @@ export function runDetailOptions(host: RemoteHost, item: Pick<Automation, "id" |
 			if (record?.automationId !== automationId || record.id !== run.id ||
 				(record.revision ?? null) !== (run.revision ?? null) || (terminal(run) && record.status !== run.status) ||
 				(!unlinked && run.sessionId && run.sessionId !== record.sessionId) ||
-				(settings && (settings.automationId !== automationId || settings.projectId !== item.projectId || !record.revision || settings.revision !== record.revision)) ||
+				(settings && (settings.automationId !== automationId || settings.projectId !== item.projectId || settings.target !== item.target || !record.revision || settings.revision !== record.revision)) ||
 				(turn && (turn.id !== record.id || !turn.sessionId || (!unlinked && !record.sessionId) ||
 					(owner && turn.sessionId !== owner)))) {
 				throw new Error("The host returned a different run or settings.");
@@ -186,12 +186,12 @@ export type Write =
 	| { id?: undefined; body: components["schemas"]["CreateAutomationRequest"] }
 	| { id: string; body: components["schemas"]["UpdateAutomationRequest"] };
 
-export function useAutomationCapabilities(host: RemoteHost) {
+export function useAutomationCapabilities(host: RemoteHost, projectId?: string) {
 	const base = options(host);
 	return useQuery({
 		...base,
-		queryKey: [...base.queryKey, { capabilities: true }],
-		queryFn: async ({ signal }) => read(host, await clientForHost(host.hostId).GET("/api/v1/automations/capabilities", { signal })),
+		queryKey: [...base.queryKey, { capabilities: true, projectId }],
+		queryFn: async ({ signal }) => read(host, await clientForHost(host.hostId).GET("/api/v1/automations/capabilities", { signal, params: { query: { projectId } } })),
 	});
 }
 
@@ -238,7 +238,7 @@ export class SaveRejected extends Error {
 	constructor(message: string, readonly code?: string) { super(message); }
 }
 
-export async function saveAutomation(host: RemoteHost, write: Write) {
+export async function saveAutomation(host: RemoteHost, write: Write, base?: Automation) {
 	if (!currentConnection(host)) throw new Error("Host connection changed.");
 	const client = clientForHost(host.hostId);
 	const signal = AbortSignal.timeout(30_000);
@@ -253,7 +253,7 @@ export async function saveAutomation(host: RemoteHost, write: Write) {
 		throw new SaveRejected(apiErrorMessage(result.error, "Could not save automation."), apiErrorCode(result.error));
 	}
 	const { automation } = read(host, result);
-	if (!automation?.id || automation.target !== "standalone" || !(automation.revision > 0) ||
+	if (!automation?.id || automation.target !== (base?.target ?? "standalone") || automation.projectId !== (base?.projectId ?? "") || !(automation.revision > 0) ||
 		(write.id !== undefined && automation.id !== write.id)) throw new Error("Invalid automation receipt.");
 	return automation;
 }
