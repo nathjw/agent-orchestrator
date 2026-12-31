@@ -213,7 +213,7 @@ export function QueuedReplies({ gallery: owner, uploads, clock, client, scope, v
 			</button>
 			{allowed(0) && <button key={entries[0].turn.id} className="ghost" disabled={blocked} onClick={() => choose(1)}>Steer</button>}
 		</div>
-		{open && <Sheet key={valid ? "review" : "list"} title={valid ? "Steer through message " + through : "Queued messages"}
+		{open && <Sheet key={valid ? "review" : "list"} panel="queued-messages" title={valid ? "Steer through message " + through : "Queued messages"}
 			close={() => valid ? select(undefined) : show(false)}>
 			{valid && <p>{target} will receive these {through} messages together, in order.</p>}
 			{!valid && (unavailable || unknown >= 0 || attempt) && <p role="status">{unavailable || (attempt ?

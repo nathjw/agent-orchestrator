@@ -908,10 +908,44 @@ export async function checkQueued({ page, button, before, capture, back }) {
 	await list.tap();
 	await capture("after-list");
 	const writes = await page.evaluate(() => window.chatWrites.length);
-	await page.locator(".prompt-file summary").filter({ hasText: "Legend.pdf" }).tap();
-	await button("Download Legend.pdf").tap();
-	assert.equal(await page.evaluate(() => window.downloadSource.token), "e".repeat(64));
-	await page.evaluate(() => window.downloadReply("CANCELLED"));
+	const checkDownload = async (title, tag) => {
+		const dialog = page.getByRole("dialog", { name: title, exact: true });
+		await dialog.locator(".prompt-file summary").filter({ hasText: "Legend.pdf" }).tap();
+		await button("Download Legend.pdf").tap();
+		const source = await page.evaluate(() => window.downloadSource);
+		assert.equal(source.token, "e".repeat(64));
+		await page.evaluate(() => window.downloadReply("SAVING"));
+		await settle(page);
+		await capture(tag + "-saving");
+		const cancel = dialog.getByRole("button", { name: "Cancel download of Legend.pdf" });
+		assert.equal(await cancel.count(), 1, "Cancel must belong to " + title);
+		assert.equal(await dialog.getByRole("progressbar").getAttribute("value"), "42");
+		const close = button("Close " + title);
+		await reach(close, cancel);
+		await page.evaluate(() => window.downloadReply("OFFLINE"));
+		const retry = dialog.getByRole("button", { name: "Retry" });
+		await reach(close, retry);
+		await capture(tag + "-offline");
+		if (tag === "steering") {
+			await resize(351, 758, 1.4);
+			await reach(close, retry);
+			await capture("steering-offline-enlarged");
+		}
+		await retry.tap();
+		assert.deepEqual(await page.evaluate(() => window.downloadSource), source);
+		await reach(cancel);
+		await cancel.tap();
+		await cancel.waitFor({ state: "hidden" });
+		assert.ok(await dialog.isVisible());
+		assert.equal(await page.evaluate(() => window.chatWrites.length), writes);
+	};
+	await checkDownload("Queued messages", "queue");
+	await button("Steer through message 3").tap();
+	await resize(692, 716);
+	await checkDownload("Steer through message 3", "steering");
+	assert.equal(await page.evaluate(() => window.cancelledDownloads.length), 2);
+	await back();
+	await resize(351, 758);
 	assert.equal(await page.evaluate(() => window.chatWrites.length), writes);
 	assert.equal(await field.inputValue(), draft);
 	await button("Steer through message 2").tap();

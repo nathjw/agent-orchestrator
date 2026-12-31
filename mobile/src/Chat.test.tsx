@@ -5495,6 +5495,32 @@ it("does not carry a reply menu or selection across sessions with the same messa
 	expect(screen.getByRole("dialog", { name: "Reply actions" })).toHaveTextContent("Different reply");
 });
 
+it("returns an active download to the queued sheet after closing a nested reader", async () => {
+	const { state, view, connect, calls } = fixture();
+	addQueue(state.chat);
+	state.chat.messages[1].promptFiles = [promptImage, { ...brief, identity: "attachment-" + "d".repeat(64) + ".md", token: "e".repeat(64) }];
+	const client = connect();
+	const postMessage = vi.fn();
+	window.aoDownloads = { postMessage, onmessage: null };
+	onTestFinished(() => { delete window.aoDownloads; });
+	render(<DownloadProvider client={client}>{view(client)}</DownloadProvider>);
+	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued/ }));
+	const queue = screen.getByRole("dialog", { name: "Queued messages" });
+	fireEvent.click(screen.getByText("Brief.md").closest("summary")!);
+	fireEvent.click(button("Download Brief.md"));
+	const cancel = () => button("Cancel download of Brief.md").closest("dialog");
+	expect(cancel()).toBe(queue);
+	fireEvent.click(button("Open Shared name.png · 1 of 2"));
+	const close = await screen.findByRole("button", { name: "Close Shared name.png" });
+	expect(cancel()).toBe(close.closest("dialog"));
+	fireEvent.click(close);
+	expect(cancel()).toBe(queue);
+	fireEvent.click(button("Cancel download of Brief.md"));
+	expect(postMessage.mock.calls.map(([raw]) => JSON.parse(raw).op)).toEqual(["save", "cancel"]);
+	expect(calls.map(call => call.op)).toEqual(["downloadConversationImage"]);
+	expect(queue).toBeVisible();
+});
+
 it("saves only the chosen projected document without opening a preview or sending the draft", async () => {
 	const { state, view, connect, calls } = fixture();
 	const client = connect();

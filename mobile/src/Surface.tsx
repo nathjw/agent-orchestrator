@@ -54,7 +54,7 @@ interface SheetProps {
 	dirty?: boolean;
 	discard?: () => void;
 	small?: boolean;
-	panel?: "reply-reader" | "drawer" | "options" | "editor" | "work-review" | "media" | "image" | "files" | "markdown";
+	panel?: "reply-reader" | "drawer" | "options" | "editor" | "work-review" | "queued-messages" | "media" | "image" | "files" | "markdown";
 	titlePane?: CSSProperties;
 	headerRef?: RefObject<HTMLDivElement | null>;
 	anchorBar?: RefObject<HTMLElement | null>;
@@ -78,7 +78,7 @@ export function Sheet({ title, closeLabel, descriptionId, icon, subtitle, return
 	const navigation = panel === "drawer" || panel === "options" || panel === "files";
 	const downloadDialog = useContext(DownloadDialog);
 	const fileReader = !!headerRef || panel === "markdown" || panel === "image";
-	const downloadTarget = fileReader || panel === "editor" || panel === "work-review";
+	const downloadTarget = fileReader || panel === "editor" || panel === "work-review" || panel === "queued-messages";
 	const header = !navigation && panel !== "markdown";
 	const [confirm, setConfirm] = useState(false);
 	const { safe, drawerSafe } = useWindow();
@@ -103,8 +103,8 @@ export function Sheet({ title, closeLabel, descriptionId, icon, subtitle, return
 		const release = portal?.present?.();
 		window.dispatchEvent(new Event("ao-navigate"));
 		dialog.showModal();
-		// Keep notices in the reader or work item through folding and expansion. Other
-		// sheets (including the navigation drawer) must keep their controls clear.
+		// Keep download controls in the active modal, including when a reader
+		// opens over a queue and then returns to it.
 		if (downloadTarget) downloadDialog?.(dialog);
 		focused?.focus({ preventScroll: true });
 		return () => {
