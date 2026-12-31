@@ -48,8 +48,16 @@ func (c *Controller) prepareStartupIntegration(ctx context.Context, turnID strin
 		if err != nil {
 			return err
 		}
-		if !found || rec.IsTerminated || rec.ExecutionBlocked() || rec.Metadata.ControllerGeneration != c.generation {
+		if !found || rec.IsTerminated || rec.Metadata.ControllerGeneration != c.generation {
 			return domain.ErrTaskAgentReadOnly
+		}
+		if rec.ExecutionBlocked() {
+			if !rec.AutomationInvocation || turnID == "" {
+				return domain.ErrTaskAgentReadOnly
+			}
+			if err := c.checkScheduledOpening(ctx, rec, turnID); err != nil {
+				return err
+			}
 		}
 		candidate, err := c.store.TurnByID(ctx, turnID)
 		if err != nil {

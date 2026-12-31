@@ -6,6 +6,9 @@ VALUES(sqlc.arg(session_id), sqlc.arg(request_id), sqlc.arg(input_json), (
  WHERE t.handled_by_session_id=sqlc.arg(session_id) AND s.session_mode='chat'
  AND t.state='running' AND t.provider_turn_id<>'' AND t.handled_by_review_id IS NULL
  AND c.current_session_id=s.id AND c.active_branch_id=t.branch_id
+ AND (NOT s.automation_invocation OR EXISTS(
+    SELECT 1 FROM automation_runs r WHERE r.id=s.automation_run_id AND r.chat_turn_id=t.id
+    AND r.status IN ('spawning','running') AND NOT r.stop_requested AND r.turn_result=''))
  ORDER BY t.started_at DESC LIMIT 1
 )) ON CONFLICT(session_id,request_id) DO NOTHING;
 
@@ -21,7 +24,10 @@ SELECT t.id, t.conversation_id FROM conversation_turns t
 JOIN conversations c ON c.id=t.conversation_id JOIN sessions s ON s.id=t.handled_by_session_id
 WHERE t.id=sqlc.arg(turn_id) AND t.handled_by_session_id=sqlc.arg(session_id)
 AND t.state='running' AND s.session_mode='chat' AND c.current_session_id=s.id
-AND c.active_branch_id=t.branch_id;
+AND c.active_branch_id=t.branch_id
+AND (NOT s.automation_invocation OR EXISTS(
+    SELECT 1 FROM automation_runs r WHERE r.id=s.automation_run_id AND r.chat_turn_id=t.id
+    AND r.status IN ('spawning','running') AND NOT r.stop_requested AND r.turn_result=''));
 
 -- name: LinkRenderArtifact :exec
 UPDATE conversation_activities SET detail_json=json_set(detail_json,'$.render.artifact',json(sqlc.arg(reference))),

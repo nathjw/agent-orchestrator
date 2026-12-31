@@ -392,6 +392,7 @@ type ConversationMessage struct {
 	Continuation        int64
 	AuthoredByUser      int64
 	MessageMetadataJson string
+	AssistantPhase      string
 }
 
 type ConversationMessagesFt struct {

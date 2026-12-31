@@ -3,21 +3,31 @@ package daemon
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/scratch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -42,7 +52,11 @@ func (scheduledAgent) GetAgentHooks(context.Context, ports.WorkspaceHookConfig) 
 
 func scheduledManager(store sessionmanager.Store, st *sqlite.Store, root string, d scheduledDriver, clock func() time.Time) (*sessionmanager.Manager, *chat.Service) {
 	life := lifecycle.New(st, nil)
-	runtime := chat.New(chat.Options{Drivers: d, Store: st, NewID: uuid.NewString, Reader: st, Activity: life, Sessions: st, DataDir: root, StopProviderHost: func(context.Context, domain.SessionID) error { return nil }})
+	chatStore := chat.Store(st)
+	if d.chatStore != nil {
+		chatStore = d.chatStore
+	}
+	runtime := chat.New(chat.Options{Drivers: d, Store: chatStore, Renders: attachmentstore.New(root), NewID: uuid.NewString, Reader: st, Activity: life, Sessions: st, DataDir: root, StopProviderHost: func(context.Context, domain.SessionID) error { return nil }})
 	workspace, err := scratch.New(scratch.Options{ManagedRoot: filepath.Join(root, "scratch")})
 	if err != nil {
 		panic(err)
@@ -52,6 +66,10 @@ func scheduledManager(store sessionmanager.Store, st *sqlite.Store, root string,
 }
 
 type scheduledDriver struct {
+	chatStore       chat.Store
+	prepare         bool
+	ackAfterDenial  func(string)
+	messages        []ports.ChatEvent
 	harness         domain.AgentHarness
 	defaults        sessionmanager.SessionModeDefaults
 	startErr        error
@@ -91,10 +109,30 @@ func (d scheduledDriver) Start(ctx context.Context, cfg ports.ChatStartConfig) (
 		return nil, d.startErr
 	}
 	life, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	return &scheduledConversation{driver: d, cfg: cfg, ctx: life, cancel: cancel, events: make(chan ports.ChatEvent, 8)}, nil
+	c := &scheduledConversation{driver: d, cfg: cfg, ctx: life, cancel: cancel, events: make(chan ports.ChatEvent, 8)}
+	if d.ackAfterDenial != nil {
+		return &acknowledgingConversation{c}, nil
+	}
+	if d.prepare {
+		return &preparingConversation{c}, nil
+	}
+	return c, nil
 }
 func (d scheduledDriver) Resume(context.Context, ports.ChatResumeConfig) (ports.ChatConversation, error) {
 	panic("unexpected resume")
+}
+
+type acknowledgingConversation struct{ *scheduledConversation }
+
+func (c *acknowledgingConversation) AcknowledgeProviderEvent(_ context.Context, id string) error {
+	c.driver.ackAfterDenial(id)
+	return nil
+}
+
+type preparingConversation struct{ *scheduledConversation }
+
+func (c *preparingConversation) PrepareStartupIntegration(ctx context.Context, settings ports.ChatTurnSettings, guard func(context.Context, []ports.ChatEvent) error) error {
+	return guard(ctx, nil)
 }
 
 type scheduledConversation struct {
@@ -130,8 +168,20 @@ func (c *scheduledConversation) SendTurn(_ context.Context, msg ports.ChatUserMe
 		defer c.wg.Done()
 		c.events <- ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "opening"}
 		if c.driver.deny != nil {
-			c.events <- ports.ChatEvent{Kind: ports.ChatEventApprovalRequested, ProviderTurnID: "opening", RequestID: "approve", Decisions: []ports.ChatDecisionOption{{ID: "yes", Kind: ports.ChatDecisionAllowOnce}, {ID: "no", Kind: ports.ChatDecisionRejectOnce}}}
+			c.events <- ports.ChatEvent{Kind: ports.ChatEventApprovalRequested, ProviderEventID: "request", ProviderTurnID: "opening", RequestID: "approve", Decisions: []ports.ChatDecisionOption{{ID: "yes", Kind: ports.ChatDecisionAllowOnce}, {ID: "no", Kind: ports.ChatDecisionRejectOnce}}}
 			<-c.ctx.Done()
+			if c.driver.ackAfterDenial == nil {
+				return
+			}
+			c.events <- ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "opening", ProviderItemID: "late", Text: "late success"}
+			c.events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderEventID: "completion", ProviderTurnID: "opening", TurnState: domain.TurnStateCompleted}
+			return
+		}
+		if c.driver.messages != nil {
+			for _, e := range c.driver.messages {
+				c.events <- e
+			}
+			c.events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "opening", TurnState: domain.TurnStateCompleted}
 			return
 		}
 		text, err := c.driver.generate(c.ctx, c.cfg, msg.Text)
@@ -396,4 +446,227 @@ func TestAutomationProviderFallback(t *testing.T) {
 	require.Len(t, runs.Items, 1)
 	require.Equal(t, domain.AutomationRunFailed, runs.Items[0].Status)
 	require.Empty(t, runs.Items[0].ChatTurnID)
+}
+
+func TestAutomationStartupPreparation(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	sent := make(chan ports.ChatStartConfig, 1)
+	sessions := standaloneSessions(st, t.TempDir(), scheduledDriver{harness: domain.HarnessDeepSeek, prepare: true, generate: func(_ context.Context, c ports.ChatStartConfig, _ string) (string, error) {
+		sent <- c
+		return "prepared", nil
+	}})
+	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager})
+	input := standaloneInput()
+	input.Harness, input.ApprovalMode = domain.HarnessDeepSeek, domain.PermissionModeBypassPermissions
+	a, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	require.NoError(t, svc.Tick(ctx, a.NextRunAt))
+	select {
+	case launch := <-sent:
+		require.Equal(t, input.ApprovalMode, launch.Permissions)
+		waitTurn(t, st, launch.SessionID)
+		_, err = sessions.runtime.Send(ctx, launch.SessionID, ports.ChatUserMessage{Text: "another prompt"})
+		require.ErrorIs(t, err, domain.ErrTaskAgentReadOnly)
+	case <-time.After(3 * time.Second):
+		t.Fatal("SendTurn was not reached")
+	}
+	require.NoError(t, svc.Reconcile(ctx))
+}
+
+func TestAutomationInteractionCaptureRetry(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	denied := make(chan string, 1)
+	faults := &invocationFaults{Store: st}
+	var captured domain.AutomationRunID
+	faults.capture = func(_ context.Context, turn domain.AutomationTurn) error {
+		captured = turn.ID
+		if faults.calls.Add(1) == 1 {
+			return errors.New("transient capture failure")
+		}
+		return nil
+	}
+	acks := make(chan string, 2)
+	ack := func(eventID string) {
+		run, found, err := st.GetAutomationRun(ctx, captured)
+		if err != nil || !found || !strings.Contains(run.TurnResult, domain.AutomationInteractionFailure) {
+			eventID = "premature " + eventID
+		}
+		acks <- eventID
+	}
+	sessions := standaloneSessions(st, t.TempDir(), scheduledDriver{deny: denied, ackAfterDenial: ack, chatStore: faults})
+	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager})
+	a, err := svc.Create(ctx, standaloneInput())
+	require.NoError(t, err)
+	require.NoError(t, svc.Tick(ctx, a.NextRunAt))
+	select {
+	case decision := <-denied:
+		require.Equal(t, "no", decision)
+	case <-time.After(3 * time.Second):
+		t.Fatal("approval not denied")
+	}
+	for _, want := range []string{"request", "completion"} {
+		select {
+		case got := <-acks:
+			require.Equal(t, want, got)
+		case <-time.After(3 * time.Second):
+			t.Fatalf("missing acknowledgement for %s", want)
+		}
+	}
+	rows, err := st.ListAllSessions(ctx)
+	require.NoError(t, err)
+	waitTurn(t, st, rows[0].ID)
+	require.NoError(t, svc.Reconcile(ctx))
+	detail, err := svc.Detail(ctx, a.ID, *rows[0].AutomationRunID)
+	require.NoError(t, err)
+	require.Equal(t, domain.AutomationRunFailed, detail.Run.Status)
+	require.Equal(t, domain.AutomationInteractionFailure, detail.Turn.Error)
+	require.Empty(t, detail.Turn.Answer)
+	require.EqualValues(t, 2, faults.calls.Load())
+}
+
+func TestAutomationScratchRemovalReceipt(t *testing.T) {
+	ctx := t.Context()
+	st := &invocationFaults{Store: sqlitetest.MustOpen(t), failRelease: true}
+	svc, mgr := st.worker(t.TempDir(), time.Now)
+	a, err := svc.Create(ctx, standaloneInput())
+	require.NoError(t, err)
+	require.NoError(t, svc.Tick(ctx, a.NextRunAt))
+	rows, err := st.ListAllSessions(ctx)
+	require.NoError(t, err)
+	rec := rows[0]
+	waitTurn(t, st.Store, rec.ID)
+	require.ErrorContains(t, svc.Reconcile(ctx), "cleanup facts unavailable")
+	require.NoDirExists(t, rec.Metadata.WorkspacePath)
+	run, _, err := st.GetAutomationRun(ctx, *rec.AutomationRunID)
+	require.NoError(t, err)
+	require.Equal(t, domain.AutomationRunRunning, run.Status)
+	st.failRelease = false
+	require.NoError(t, svc.Reconcile(ctx))
+	facts, ok, err := st.GetSessionCleanupFacts(ctx, rec.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, domain.DispositionRemoved, facts.WorkspaceDisposition)
+	require.Equal(t, rec.CleanupGeneration, facts.SessionGeneration)
+	require.NoError(t, mgr.DeleteSession(ctx, rec.ID, false))
+	_, found, err := st.GetSession(ctx, rec.ID)
+	require.NoError(t, err)
+	require.False(t, found)
+}
+
+func TestAutomationSignedRender(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	st := sqlitetest.MustOpen(t)
+	release := make(chan struct{})
+	sessions := standaloneSessions(st, root, scheduledDriver{generate: func(ctx context.Context, _ ports.ChatStartConfig, _ string) (string, error) {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-release:
+			return "done", nil
+		}
+	}})
+	sess := session.NewWithDeps(session.Deps{Manager: sessions.manager, Store: st, DataDir: root, ArtifactTracker: artifactversions.New(st, root, slog.Default())})
+	sessions.runtime.SetArtifactRegistrar(sess.RegisterRetainedArtifact)
+	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager})
+	a, err := svc.Create(ctx, standaloneInput())
+	require.NoError(t, err)
+	require.NoError(t, svc.Tick(ctx, a.NextRunAt))
+	rows, err := st.ListAllSessions(ctx)
+	require.NoError(t, err)
+	rec := rows[0]
+	defer sessions.runtime.StopTaskChat(ctx, rec.ID)
+	run, _, err := st.GetAutomationRun(ctx, *rec.AutomationRunID)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		turn, e := st.TurnByID(ctx, run.ChatTurnID)
+		return e == nil && turn.State == domain.TurnStateRunning && turn.ProviderTurnID != ""
+	}, time.Second, time.Millisecond)
+	_, err = sessions.runtime.PublishRender(ctx, rec.ID, chat.RenderInput{Title: "unsigned", HTML: "<p>test</p>"})
+	require.ErrorIs(t, err, domain.ErrTaskAgentReadOnly)
+	b, err := agentcli.New(root, st)
+	require.NoError(t, err)
+	brokerCtx, stopBroker := context.WithCancel(ctx)
+	router := chi.NewRouter()
+	router.Route("/api/v1", (&controllers.ConversationsController{Svc: sessions.runtime}).Register)
+	done := make(chan struct{})
+	go func() { defer close(done); _ = b.Serve(brokerCtx, router) }()
+	defer func() { stopBroker(); <-done }()
+	env, err := b.Env(ctx, agentcli.Principal{SessionID: string(rec.ID)})
+	require.NoError(t, err)
+	tr, ok, err := agentcli.Client(func(k string) string { return env[k] })
+	require.NoError(t, err)
+	require.True(t, ok)
+	req, err := http.NewRequestWithContext(ctx, "POST", "http://127.0.0.1/api/v1/sessions/"+string(rec.ID)+"/renders", strings.NewReader(`{"title":"Report","html":"<p>result</p>","artifact":true}`))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := tr.RoundTrip(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, 201, resp.StatusCode, string(data))
+	require.Contains(t, string(data), `"registered":true`)
+	close(release)
+	waitTurn(t, st, rec.ID)
+	late, err := http.NewRequestWithContext(ctx, "POST", req.URL.String(), strings.NewReader(`{"title":"Late","html":"<p>after turn</p>","artifact":true}`))
+	require.NoError(t, err)
+	late.Header.Set("Content-Type", "application/json")
+	rejected, err := tr.RoundTrip(late)
+	require.NoError(t, err)
+	rejected.Body.Close()
+	require.Equal(t, http.StatusConflict, rejected.StatusCode)
+	require.NoError(t, svc.Reconcile(ctx))
+	detail, err := svc.Detail(ctx, a.ID, run.ID)
+	require.NoError(t, err)
+	require.Len(t, detail.Turn.Artifacts, 1)
+	require.FileExists(t, filepath.Join(rec.Metadata.ArtifactDir, detail.Turn.Artifacts[0].Path))
+}
+
+func TestAutomationAnswerPhase(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		final  bool
+		answer string
+	}{
+		{"commentary only", false, ""}, {"empty final", true, ""}, {"final answer", true, "finished"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			root := t.TempDir()
+			st := sqlitetest.MustOpen(t)
+			events := []ports.ChatEvent{
+				{Kind: ports.ChatEventMessageDelta, ProviderTurnID: "opening", ProviderItemID: "progress", Delta: "Checking"},
+				{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "opening", ProviderItemID: "progress", Text: "Checking the files", AssistantPhase: "commentary"},
+			}
+			if tc.final {
+				events = append(events, ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "opening", ProviderItemID: "final", Text: tc.answer, AssistantPhase: "final_answer"})
+			}
+			sessions := standaloneSessions(st, root, scheduledDriver{messages: events})
+			svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager})
+			a, err := svc.Create(ctx, standaloneInput())
+			require.NoError(t, err)
+			require.NoError(t, svc.Tick(ctx, a.NextRunAt))
+			rows, err := st.ListAllSessions(ctx)
+			require.NoError(t, err)
+			rec := rows[0]
+			waitTurn(t, st, rec.ID)
+			require.NoError(t, sessions.runtime.StopTaskChat(ctx, rec.ID))
+			fresh := standaloneSessions(st, root, scheduledDriver{})
+			restarted := automation.New(automation.Deps{Store: st, Spawner: fresh, Agents: fresh.manager})
+			require.NoError(t, restarted.Reconcile(ctx))
+			detail, err := restarted.Detail(ctx, a.ID, *rec.AutomationRunID)
+			require.NoError(t, err)
+			require.Equal(t, tc.answer, detail.Turn.Answer)
+			if tc.answer == "" {
+				require.Equal(t, domain.AutomationRunFailed, detail.Run.Status)
+				require.Contains(t, detail.Turn.Error, "no final answer")
+			} else {
+				require.Equal(t, domain.AutomationRunCompleted, detail.Run.Status)
+			}
+		})
+	}
 }

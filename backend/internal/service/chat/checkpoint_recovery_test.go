@@ -207,7 +207,7 @@ func seedRecoveryCheckpointHistory(t *testing.T, st *sqlite.Store, state domain.
 		t.Fatalf("bind prior turn: %v", err)
 	}
 	if err := st.SettleAssistantMessage(ctx, conversation.ID, "prior-answer-item", "prior-provider-turn",
-		"Earlier answer", "prior-answer", now.Add(-time.Minute)); err != nil {
+		"Earlier answer", "prior-answer", "", now.Add(-time.Minute)); err != nil {
 		t.Fatalf("record prior answer: %v", err)
 	}
 	if err := st.SettleTurn(ctx, conversation.ID, "prior-provider-turn", domain.TurnStateCompleted, "", now.Add(-time.Minute)); err != nil {

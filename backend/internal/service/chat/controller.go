@@ -147,7 +147,7 @@ type Store interface {
 	ApplyProviderTitle(ctx context.Context, conversationID string, session domain.SessionID, title string, now time.Time) (bool, error)
 
 	AppendAssistantDelta(ctx context.Context, conversationID, providerItemID, providerTurnID, delta, messageID string, now time.Time) error
-	SettleAssistantMessage(ctx context.Context, conversationID, providerItemID, providerTurnID, text, messageID string, now time.Time) error
+	SettleAssistantMessage(ctx context.Context, conversationID, providerItemID, providerTurnID, text, messageID, phase string, now time.Time) error
 
 	AppendCommandOutput(ctx context.Context, conversationID, providerItemID, delta string, now time.Time) (bool, error)
 	SetTurnDiff(ctx context.Context, conversationID, providerTurnID string, diff domain.ConversationTurnDiff, now time.Time) (bool, error)
@@ -3396,7 +3396,14 @@ func (c *Controller) projectUnit(
 ) bool {
 	event := unit[0]
 	if c.scheduled != nil && (event.Kind == ports.ChatEventApprovalRequested || event.Kind == ports.ChatEventInputRequested) {
-		c.rejectScheduledInteraction(ctx, event)
+		if err := c.rejectScheduledInteraction(ctx, event); err != nil {
+			// Never acknowledge a lost failure or project a later success.
+			c.log.Error("uncommitted scheduled interaction failure", "session", c.sessionID, "error", err)
+			c.mu.Lock()
+			c.state = ports.ChatControllerStopped
+			c.mu.Unlock()
+			return false
+		}
 		if persistent && event.ProviderEventID != "" {
 			if err := acknowledger.AcknowledgeProviderEvent(ctx, event.ProviderEventID); err != nil {
 				c.log.Error("acknowledge rejected scheduled interaction", "session", c.sessionID, "error", err)
@@ -3723,7 +3730,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 
 	case ports.ChatEventMessageCompleted:
 		return c.store.SettleAssistantMessage(ctx, c.conversation.ID,
-			event.ProviderItemID, event.ProviderTurnID, event.Text, c.newID(), now)
+			event.ProviderItemID, event.ProviderTurnID, event.Text, c.newID(), event.AssistantPhase, now)
 
 	case ports.ChatEventCommandOutputDelta:
 		// Appended to the command's own activity row, not added to the timeline: a
@@ -4733,25 +4740,20 @@ func commandDetailMayChangePR(detail []byte) bool {
 	return domain.CommandMayChangePR(d.Command)
 }
 
-// Never project a scheduled request as interactive work. Record the failure
-// before interrupting so a racing provider completion cannot become success.
-func (c *Controller) rejectScheduledInteraction(ctx context.Context, event ports.ChatEvent) {
+// Reject exactly once. A racing provider completion stays behind this
+// projection until the run has a durable, immutable failure receipt.
+func (c *Controller) rejectScheduledInteraction(ctx context.Context, event ports.ChatEvent) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	rec := c.scheduled
-	const reason = domain.AutomationInteractionFailure
-	if st, ok := c.store.(interface {
+	st, ok := c.store.(interface {
 		CaptureAutomationTurn(context.Context, domain.AutomationTurn) error
-	}); ok {
-		turn := domain.AutomationTurn{ID: *rec.AutomationRunID, SessionID: rec.ID, StartedAt: rec.CreatedAt, FinishedAt: c.now(), Outcome: "failed", Error: reason, EffectiveApprovalMode: rec.Metadata.Permissions}
-		if err := st.CaptureAutomationTurn(ctx, turn); err != nil {
-			c.log.Error("capture unattended approval failure", "session", rec.ID, "error", err)
-			if event.ProviderTurnID != "" {
-				if settleErr := c.store.SettleTurn(ctx, c.conversation.ID, event.ProviderTurnID, domain.TurnStateFailed, reason, c.now()); settleErr != nil {
-					c.log.Error("settle unexpected scheduled interaction", "session", rec.ID, "error", settleErr)
-				}
-			}
-		}
+	})
+	turn := domain.AutomationTurn{ID: *rec.AutomationRunID, SessionID: rec.ID, StartedAt: rec.CreatedAt,
+		FinishedAt: c.now(), Outcome: "failed", Error: domain.AutomationInteractionFailure, EffectiveApprovalMode: rec.Metadata.Permissions}
+	var err error = domain.ErrSessionChanged
+	if ok {
+		err = st.CaptureAutomationTurn(ctx, turn)
 	}
 	for _, choice := range event.Decisions {
 		if choice.Kind == ports.ChatDecisionRejectOnce {
@@ -4760,4 +4762,14 @@ func (c *Controller) rejectScheduledInteraction(ctx context.Context, event ports
 		}
 	}
 	_ = c.conv.Interrupt(ctx, event.ProviderTurnID)
+	for attempt := 0; ok && err != nil && attempt < 3; attempt++ {
+		time.Sleep(20 * time.Millisecond)
+		err = st.CaptureAutomationTurn(ctx, turn)
+	}
+	if err != nil && event.ProviderTurnID != "" {
+		// Stop the pump even if this secondary write succeeds. Settlement
+		// alone can be overwritten by a later provider completion.
+		_ = c.store.SettleTurn(ctx, c.conversation.ID, event.ProviderTurnID, domain.TurnStateFailed, turn.Error, c.now())
+	}
+	return err
 }

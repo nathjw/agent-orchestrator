@@ -1165,6 +1165,9 @@ type ChatEvent struct {
 	ProviderConversationID string
 	// ProviderItemID identifies the message or activity being reported.
 	ProviderItemID string
+	// AssistantPhase is set on completed messages when the provider
+	// distinguishes progress commentary from a final answer.
+	AssistantPhase string
 	// ProviderItemAliases carries replay-only historical identities that referred
 	// to the same item before an adapter introduced stronger namespacing. They are
 	// reconciliation hints, not new durable provider identities.

@@ -740,6 +740,9 @@ type RetryPrompt struct {
 
 // ConversationMessage is one readable block of text.
 type ConversationMessage struct {
+	// AssistantPhase retains provider evidence for distinguishing an answer
+	// from interim commentary, including after controller replacement.
+	AssistantPhase  string               `json:"-"`
 	WorkflowOpening bool                 `json:"-"` // Internal admission for the reserved opening position.
 	Presentation    *MessagePresentation `json:"presentation,omitempty"`
 	MessageMetadata *MessageMetadata     `json:"messageMetadata,omitempty"`

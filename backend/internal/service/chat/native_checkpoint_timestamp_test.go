@@ -78,7 +78,7 @@ func TestNativeReplayDoesNotSupersedeNewHooksWithRepeatedText(t *testing.T) {
 				if err := st.BindTurnToProvider(ctx, id, id, at); err != nil {
 					t.Fatal(err)
 				}
-				if err := st.SettleAssistantMessage(ctx, conversation.ID, id+"-answer", id, answer, id+"-message", at); err != nil {
+				if err := st.SettleAssistantMessage(ctx, conversation.ID, id+"-answer", id, answer, id+"-message", "", at); err != nil {
 					t.Fatal(err)
 				}
 				state := domain.TurnStateCompleted

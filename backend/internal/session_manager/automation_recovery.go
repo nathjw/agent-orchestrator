@@ -126,7 +126,19 @@ func (m *Manager) PendingAutomationTurn(ctx context.Context, id domain.SessionID
 		return nil, err
 	}
 	turn.Error = "Scheduled Chat turn returned no final answer"
+	// A provider that labels phases supplies explicit final-answer evidence.
+	// Only providers without those labels use the last settled assistant text.
+	phased := false
 	for _, msg := range messages {
+		if msg.TurnID == t.ID && msg.Role == domain.MessageRoleAssistant && msg.AssistantPhase != "" {
+			phased = true
+			break
+		}
+	}
+	for _, msg := range messages {
+		if phased && msg.AssistantPhase != "final_answer" {
+			continue
+		}
 		if msg.TurnID != t.ID || msg.Role != domain.MessageRoleAssistant || msg.Streaming || strings.TrimSpace(msg.Text) == "" {
 			continue
 		}

@@ -1487,7 +1487,7 @@ func TestResumeImportsNativeHistoryBeforeTheChatControllerStarts(t *testing.T) {
 		t.Fatalf("BindTurnToProvider: %v", err)
 	}
 	if err := st.SettleAssistantMessage(context.Background(), existing.ID,
-		"native-answer-1", "native-turn-1", "Nothing is dirty.", "existing-answer", now); err != nil {
+		"native-answer-1", "native-turn-1", "Nothing is dirty.", "existing-answer", "", now); err != nil {
 		t.Fatalf("SettleAssistantMessage: %v", err)
 	}
 	if err := st.UpsertActivity(context.Background(), existing.ID, "native-turn-1",
@@ -2467,7 +2467,7 @@ func TestInterfaceHandoffAOHighWaterFallbackMustStayInItsTurn(t *testing.T) {
 	}
 	if err := st.SettleAssistantMessage(
 		ctx, conversation.ID, "expected-assistant-item", "expected-provider-turn",
-		"repeated high water", "expected-assistant", now,
+		"repeated high water", "expected-assistant", "", now,
 	); err != nil {
 		t.Fatalf("settle assistant: %v", err)
 	}
@@ -2550,7 +2550,7 @@ func TestInterfaceHandoffAOHighWaterAcceptsMappedReassignedTurn(t *testing.T) {
 	}
 	if err := st.SettleAssistantMessage(
 		ctx, conversation.ID, "expected-assistant-item", "expected-provider-turn",
-		"reassigned high water", "expected-assistant", now,
+		"reassigned high water", "expected-assistant", "", now,
 	); err != nil {
 		t.Fatalf("settle assistant: %v", err)
 	}
@@ -2699,7 +2699,7 @@ func TestInterfaceHandoffRoundTripRetiresTrustedTerminalCheckpointAfterChatTurn(
 	}
 	if err := st.SettleAssistantMessage(
 		ctx, conversation.ID, "provider-assistant-b", "provider-turn-b",
-		"Chat answer B", "chat-assistant-b", now,
+		"Chat answer B", "chat-assistant-b", "", now,
 	); err != nil {
 		t.Fatalf("settle Chat answer B: %v", err)
 	}
@@ -2772,7 +2772,7 @@ func TestInterfaceHandoffDoesNotAnchorReplayCheckpointOnFailedTurn(t *testing.T)
 		t.Fatalf("BindTurnToProvider settled: %v", err)
 	}
 	if err := st.SettleAssistantMessage(context.Background(), existing.ID,
-		"native-answer-1", "native-turn-1", "Nothing is dirty.", "settled-answer", now); err != nil {
+		"native-answer-1", "native-turn-1", "Nothing is dirty.", "settled-answer", "", now); err != nil {
 		t.Fatalf("SettleAssistantMessage settled: %v", err)
 	}
 	if err := st.SettleTurn(context.Background(), existing.ID, "native-turn-1",
@@ -2796,7 +2796,7 @@ func TestInterfaceHandoffDoesNotAnchorReplayCheckpointOnFailedTurn(t *testing.T)
 	}
 	if err := st.SettleAssistantMessage(context.Background(), existing.ID,
 		"native-error-1", "native-turn-2",
-		"Failed to authenticate: OAuth session expired and could not be refreshed", "failed-answer", later); err != nil {
+		"Failed to authenticate: OAuth session expired and could not be refreshed", "failed-answer", "", later); err != nil {
 		t.Fatalf("SettleAssistantMessage failed turn: %v", err)
 	}
 	if err := st.SettleTurn(context.Background(), existing.ID, "native-turn-2",
@@ -2927,7 +2927,7 @@ func TestInterfaceHandoffDoesNotAnchorReplayBeforeProviderCoordinationBoundary(t
 		t.Fatalf("BindTurnToProvider old provider: %v", err)
 	}
 	if err := st.SettleAssistantMessage(context.Background(), existing.ID,
-		"old-provider-answer-id", "old-provider-turn-id", "Earlier work finished.", "old-provider-answer", now); err != nil {
+		"old-provider-answer-id", "old-provider-turn-id", "Earlier work finished.", "old-provider-answer", "", now); err != nil {
 		t.Fatalf("SettleAssistantMessage old provider: %v", err)
 	}
 	if err := st.SettleTurn(context.Background(), existing.ID, "old-provider-turn-id",

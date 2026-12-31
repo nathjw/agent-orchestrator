@@ -1382,8 +1382,8 @@ INSERT INTO conversation_messages (
     id, conversation_id, turn_id, sequence, revision, role, origin,
     text, streaming, provider_item_id, client_message_id, client_payload_hash,
     delivery_content_json, continuation, authored_by_user, sender_session_id, sender_project_id, sender_display_name, message_metadata_json,
-    created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    created_at, updated_at, assistant_phase
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- Folding a streaming delta: append to the existing text and bump the revision
 -- so a client can detect a gap. The provider item id is the correlation key
@@ -1400,7 +1400,7 @@ WHERE conversation_messages.conversation_id = ? AND conversation_messages.provid
 
 -- name: SettleConversationMessage :exec
 UPDATE conversation_messages
-SET text = ?, revision = revision + 1, streaming = 0, updated_at = ?
+SET text = ?, assistant_phase = ?, revision = revision + 1, streaming = 0, updated_at = ?
 WHERE conversation_id = ? AND provider_item_id = ? AND provider_item_id <> '';
 
 -- name: SelectConversationMessageByProviderItem :one

@@ -3596,7 +3596,7 @@ func (s *Store) AppendAssistantDelta(
 // nothing, so it keeps the streamed text.
 func (s *Store) SettleAssistantMessage(
 	ctx context.Context,
-	conversationID, providerItemID, providerTurnID, text, messageID string,
+	conversationID, providerItemID, providerTurnID, text, messageID, phase string,
 	now time.Time,
 ) error {
 	q, unlock := s.conversationWriter(ctx)
@@ -3627,6 +3627,7 @@ func (s *Store) SettleAssistantMessage(
 				Role:           domain.MessageRoleAssistant,
 				Origin:         domain.MessageOriginProvider,
 				Text:           text,
+				AssistantPhase: phase,
 				ProviderItemID: providerItemID,
 				CreatedAt:      now,
 				UpdatedAt:      now,
@@ -3642,6 +3643,7 @@ func (s *Store) SettleAssistantMessage(
 
 	if err := q.SettleConversationMessage(ctx, gen.SettleConversationMessageParams{
 		Text:           text,
+		AssistantPhase: phase,
 		UpdatedAt:      now,
 		ConversationID: conversationID,
 		ProviderItemID: providerItemID,
@@ -5338,6 +5340,7 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 
 func messageToDomain(row gen.ConversationMessage) domain.ConversationMessage {
 	msg := domain.ConversationMessage{
+		AssistantPhase:      row.AssistantPhase,
 		ID:                  row.ID,
 		ConversationID:      row.ConversationID,
 		Sequence:            row.Sequence,

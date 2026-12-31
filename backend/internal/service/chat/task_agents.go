@@ -59,15 +59,8 @@ func (c *Controller) taskAgentExecutionAllowed(ctx context.Context) error {
 	if !found {
 		return ports.ErrSessionNotFound
 	}
-	if owner := c.scheduled; owner != nil {
-		if !rec.AutomationInvocation || rec.IsTerminated || !rec.ProvisionState.IsProvisioning() ||
-			rec.AutomationRunID == nil || *rec.AutomationRunID != *owner.AutomationRunID ||
-			rec.Metadata.ControllerGeneration != c.generation || rec.Harness != owner.Harness ||
-			rec.Metadata.Permissions != owner.Metadata.Permissions || c.Settings().ApprovalMode != rec.Metadata.Permissions ||
-			!launchApprovalMatches(ctx, rec.Harness, c.conv, rec.Metadata.Permissions, true) {
-			return ErrApprovalChanged
-		}
-		return nil
+	if c.scheduled != nil {
+		return c.checkScheduledOpening(ctx, rec, "")
 	}
 	if rec.ExecutionBlocked() {
 		return domain.ErrTaskAgentReadOnly
@@ -83,4 +76,56 @@ func (c *Controller) taskAgentExecutionAllowed(ctx context.Context) error {
 		return domain.ErrTaskAgentReadOnly
 	}
 	return nil
+}
+
+// Only the invocation fence can be lifted for the controller's own run.
+func (c *Controller) scheduledOwnerMatches(rec domain.SessionRecord) bool {
+	owner := c.scheduled
+	if owner == nil || !rec.AutomationInvocation || rec.IsTerminated || rec.ID != owner.ID ||
+		!rec.CreatedAt.Equal(owner.CreatedAt) || owner.AutomationRunID == nil || rec.AutomationRunID == nil ||
+		*rec.AutomationRunID != *owner.AutomationRunID || rec.Metadata.ControllerGeneration != c.generation {
+		return false
+	}
+	rec.AutomationInvocation = false
+	return !rec.ExecutionBlocked()
+}
+
+// checkScheduledOpening verifies the controller on every dispatch boundary.
+// After reservation the startup integration must also prove the exact turn.
+func (c *Controller) checkScheduledOpening(ctx context.Context, rec domain.SessionRecord, turnID string) error {
+	owner := c.scheduled
+	if !c.scheduledOwnerMatches(rec) || !rec.ProvisionState.IsProvisioning() || rec.Harness != owner.Harness ||
+		rec.Metadata.Permissions != owner.Metadata.Permissions || c.Settings().ApprovalMode != rec.Metadata.Permissions ||
+		!launchApprovalMatches(ctx, rec.Harness, c.conv, rec.Metadata.Permissions, true) {
+		return ErrApprovalChanged
+	}
+	if turnID != "" {
+		run, err := c.scheduledRun(ctx, rec)
+		if err != nil {
+			return err
+		}
+		if run.Status != domain.AutomationRunSpawning || run.ChatTurnID != turnID {
+			return domain.ErrTaskAgentReadOnly
+		}
+	}
+	return nil
+}
+
+func (c *Controller) scheduledRun(ctx context.Context, rec domain.SessionRecord) (domain.AutomationRun, error) {
+	reader, ok := c.store.(interface {
+		GetAutomationRun(context.Context, domain.AutomationRunID) (domain.AutomationRun, bool, error)
+	})
+	if !ok || !c.scheduledOwnerMatches(rec) {
+		return domain.AutomationRun{}, domain.ErrTaskAgentReadOnly
+	}
+	run, found, err := reader.GetAutomationRun(ctx, *rec.AutomationRunID)
+	if err != nil {
+		return domain.AutomationRun{}, err
+	}
+	if !found || !run.Restricted() || run.StopRequested || run.TurnResult != "" ||
+		run.ChatTurnID == "" || (run.SessionID != nil && *run.SessionID != rec.ID) ||
+		(run.Status != domain.AutomationRunSpawning && run.Status != domain.AutomationRunRunning) {
+		return domain.AutomationRun{}, domain.ErrTaskAgentReadOnly
+	}
+	return run, nil
 }

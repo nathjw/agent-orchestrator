@@ -34,6 +34,26 @@ DELETE FROM session_worktrees WHERE session_id IN (
 );
 DROP TABLE retired_automations;
 
+-- Pre-account project workers cannot be replayed as ordinary project tasks.
+-- Keep their history. Archive the current definition at a new revision so
+-- restore and a subsequent explicit launch choice are both required.
+CREATE TABLE isolated_project_runs (id TEXT PRIMARY KEY);
+INSERT INTO isolated_project_runs
+SELECT r.id FROM automation_runs r JOIN automation_versions v
+  ON v.automation_id=r.automation_id AND v.revision=coalesce(r.revision,1)
+WHERE v.target='project' AND v.automation_worker AND r.status IN ('pending','spawning','running');
+UPDATE sessions SET is_terminated=TRUE, activity_state='exited', provision_state='failed'
+WHERE automation_worker AND automation_run_id IN (SELECT id FROM isolated_project_runs);
+UPDATE automation_runs SET status='cancelled', stage='cancelled', held=FALSE, hold_on_release=FALSE, stop_requested=FALSE,
+    claimed_at=NULL, lease_expires_at=NULL, updated_at=CURRENT_TIMESTAMP, finished_at=CURRENT_TIMESTAMP,
+    error_message='The isolated project runner is no longer available'
+WHERE id IN (SELECT id FROM isolated_project_runs);
+DROP TABLE isolated_project_runs;
+UPDATE automations SET enabled=FALSE, archived_at=coalesce(archived_at,CURRENT_TIMESTAMP),
+    revision=revision+1, updated_at=CURRENT_TIMESTAMP
+WHERE target='project' AND automation_worker;
+
+ALTER TABLE conversation_messages ADD COLUMN assistant_phase TEXT NOT NULL DEFAULT '';
 ALTER TABLE automation_runs ADD COLUMN chat_turn_id TEXT NOT NULL DEFAULT '';
 DROP TRIGGER tasks_session_insert;
 DROP TRIGGER automation_owner_delete;
@@ -129,6 +149,7 @@ DROP TRIGGER tasks_session_insert;
 DROP TRIGGER automation_owner_delete;
 ALTER TABLE sessions DROP COLUMN automation_invocation;
 ALTER TABLE automation_runs DROP COLUMN chat_turn_id;
+ALTER TABLE conversation_messages DROP COLUMN assistant_phase;
 ALTER TABLE sessions ADD COLUMN automation_worker BOOLEAN NOT NULL DEFAULT FALSE
     CHECK (automation_worker IN (0,1) AND (NOT automation_worker OR
         (kind='worker' AND task_parent_id IS NULL AND session_mode='chat'

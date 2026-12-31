@@ -1484,9 +1484,7 @@ func (s *Service) PreservesProviderOnRestart(sessionID domain.SessionID) bool {
 	return ok && preserver.PreservesProviderOnClose()
 }
 
-// requireChatSession reads the persisted mode and refuses anything that is not a
-// Chat session. Dispatch is decided by durable state, never by the caller.
-func (s *Service) requireChatSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+func (s *Service) readSessionForChat(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
 	record, found, err := s.sessions.GetSession(ctx, id)
 	if err != nil {
 		return domain.SessionRecord{}, fmt.Errorf("read session %s: %w", id, err)
@@ -1494,6 +1492,20 @@ func (s *Service) requireChatSession(ctx context.Context, id domain.SessionID) (
 	if !found {
 		return domain.SessionRecord{}, ports.ErrSessionNotFound
 	}
+	return record, nil
+}
+
+// requireChatSession reads the persisted mode and refuses anything that is not a
+// Chat session. Dispatch is decided by durable state, never by the caller.
+func (s *Service) requireChatSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	record, err := s.readSessionForChat(ctx, id)
+	if err != nil {
+		return domain.SessionRecord{}, err
+	}
+	return requireChatAccess(record)
+}
+
+func requireChatAccess(record domain.SessionRecord) (domain.SessionRecord, error) {
 	if record.ExecutionBlocked() {
 		return domain.SessionRecord{}, domain.ErrTaskAgentReadOnly
 	}

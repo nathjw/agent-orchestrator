@@ -126,7 +126,7 @@ func transferThroughService(ctx context.Context, t *testing.T, target ports.Chat
 	if err = st.BindTurnToProvider(ctx, "source-turn", "source-native-turn", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err = st.SettleAssistantMessage(ctx, sourceConversation.ID, "source-assistant", "source-native-turn", "final historical response", "source-assistant", time.Now()); err != nil {
+	if err = st.SettleAssistantMessage(ctx, sourceConversation.ID, "source-assistant", "source-native-turn", "final historical response", "source-assistant", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err = st.SettleTurnByID(ctx, "source-turn", domain.TurnStateCompleted, "", time.Now()); err != nil {

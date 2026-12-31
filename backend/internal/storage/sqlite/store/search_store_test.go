@@ -67,7 +67,7 @@ func TestSearchConversationMessagesFollowsTranscript(t *testing.T) {
 	if got := searchMessageIDs(t, s, "walrus"); len(got) != 0 {
 		t.Fatalf("streaming walrus = %v", got)
 	}
-	if err := s.SettleAssistantMessage(ctx, conversation.ID, "assistant-2", "provider-turn-2", "prompt prompt prompt walrus first first first", "message-assistant-2", testNow); err != nil {
+	if err := s.SettleAssistantMessage(ctx, conversation.ID, "assistant-2", "provider-turn-2", "prompt prompt prompt walrus first first first", "message-assistant-2", "", testNow); err != nil {
 		t.Fatal(err)
 	}
 	if got := searchMessageIDs(t, s, "walrus"); !slices.Equal(got, []string{"message-assistant-2"}) {

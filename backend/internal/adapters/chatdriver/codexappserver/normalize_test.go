@@ -490,3 +490,12 @@ func TestContextPositionReadsLastNotTotal(t *testing.T) {
 		t.Error("a non-usage notification was read as a context position")
 	}
 }
+
+func TestAutomationAgentMessagePhase(t *testing.T) {
+	for _, phase := range []string{"commentary", "final_answer"} {
+		completed := normalizeOne(t, "item/completed", `{"threadId":"th1","turnId":"tu1","item":{"id":"msg_1","type":"agentMessage","text":"reply","phase":"`+phase+`"}}`)
+		if completed.AssistantPhase != phase {
+			t.Errorf("got %q, want %q", completed.AssistantPhase, phase)
+		}
+	}
+}
