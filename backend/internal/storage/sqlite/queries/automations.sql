@@ -54,13 +54,15 @@ DELETE FROM automations WHERE id = ?;
 -- name: AdvanceAutomationSchedule :execrows
 UPDATE automations
 SET last_run_at = ?, next_run_at = ?
-WHERE id = ? AND revision = ? AND enabled = 1 AND next_run_at = sqlc.arg(expected_next);
+WHERE automations.id = ? AND revision = ? AND enabled = 1 AND next_run_at = sqlc.arg(expected_next)
+  AND EXISTS (SELECT 1 FROM projects p WHERE p.id = automations.project_id AND p.archived_at IS NULL);
 
 -- name: ListDueAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision
 FROM automations
 WHERE enabled = 1 AND next_run_at <= ?
+  AND EXISTS (SELECT 1 FROM projects p WHERE p.id = automations.project_id AND p.archived_at IS NULL)
 ORDER BY next_run_at, id
 LIMIT ?;
 

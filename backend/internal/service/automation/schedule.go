@@ -59,12 +59,6 @@ func CanonicalizeSchedule(input ScheduleInput, now time.Time) (Schedule, error) 
 			return Schedule{}, err
 		}
 	}
-	// Editors may send the same bare rule or cron with a name change.
-	// Keep its phase, but never overwrite a replacement's explicit DTSTART.
-	_, storedRule, anchored := strings.Cut(input.PreviousRule, "\nRRULE:")
-	if anchored && strings.TrimPrefix(rruleText, "RRULE:") == storedRule {
-		rruleText = input.PreviousRule
-	}
 	if anchorZone := strings.TrimSpace(input.AnchorTimezone); anchorZone != "" && anchorZone != zone {
 		rruleText, err = rebaseRRule(rruleText, anchorZone, loc, now)
 		if err != nil {
@@ -88,11 +82,19 @@ func CanonicalizeSchedule(input ScheduleInput, now time.Time) (Schedule, error) 
 	if option.Interval == 0 && strings.Contains(rruleText, "INTERVAL=") {
 		return Schedule{}, fmt.Errorf("interval must be positive")
 	}
-	if option.Dtstart.IsZero() {
-		option.Dtstart = now.In(loc).Truncate(time.Minute).Add(time.Minute)
-	}
 	if len(option.Bysecond) > 1 {
 		return Schedule{}, fmt.Errorf("schedule frequency cannot be faster than one minute")
+	}
+	if option.Dtstart.IsZero() {
+		// Compare parsed rules so field order and the RRULE prefix cannot
+		// change an interval's phase. Explicit replacement anchors win.
+		option.Dtstart = now.In(loc).Truncate(time.Minute).Add(time.Minute)
+		if input.PreviousRule != "" {
+			previous, err := rrule.StrToROptionInLocation(input.PreviousRule, loc)
+			if err == nil && !previous.Dtstart.IsZero() && previous.RRuleString() == option.RRuleString() {
+				option.Dtstart = previous.Dtstart
+			}
+		}
 	}
 	next, err := occurrences(*option, now, MaxPreviewCount+1)
 	if err != nil {
@@ -196,6 +198,9 @@ func occurrences(option rrule.ROption, after time.Time, count int) ([]time.Time,
 	if !reachableClock(option) {
 		return nil, fmt.Errorf("interval never reaches the specified time")
 	}
+	if err := validatePeriod(option); err != nil {
+		return nil, err
+	}
 	iter := rule.Iterator()
 	times := make([]time.Time, 0, count)
 	for len(times) < count {
@@ -220,6 +225,33 @@ func occurrences(option rrule.ROption, after time.Time, count int) ([]time.Time,
 
 func wallTime(t time.Time, loc *time.Location) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, loc)
+}
+
+// rrule-go indexes ordinal weekdays before checking month boundaries,
+// and scans empty position sets until year 9999. Check both before Iterator.
+func validatePeriod(option rrule.ROption) error {
+	if option.Freq == rrule.MONTHLY || (option.Freq == rrule.YEARLY && len(option.Bymonth) > 0) {
+		for _, day := range option.Byweekday {
+			if day.N() < -5 || day.N() > 5 {
+				return fmt.Errorf("month-relative BYDAY ordinal must be between -5 and 5")
+			}
+		}
+	}
+	if len(option.Bysetpos) == 0 || (option.Freq != rrule.MINUTELY && option.Freq != rrule.HOURLY) {
+		return nil
+	}
+	// A missing component inherits one value from DTSTART. On a minutely
+	// rule BYMINUTE filters periods instead of expanding them.
+	candidates := max(1, len(option.Bysecond))
+	if option.Freq == rrule.HOURLY {
+		candidates *= max(1, len(option.Byminute))
+	}
+	for _, pos := range option.Bysetpos {
+		if pos >= -candidates && pos <= candidates {
+			return nil
+		}
+	}
+	return fmt.Errorf("BYSETPOS never selects a time in the frequency period")
 }
 
 // The RRULE iterator searches until a subdaily interval hits its clock

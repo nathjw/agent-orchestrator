@@ -259,3 +259,48 @@ func TestAutomationUnchangedScheduleKeepsAnchor(t *testing.T) {
 		require.Equal(t, got.Revision, again.Revision)
 	}
 }
+
+func TestAutomationArchivedTicksBoundCatchupOnRestore(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	svc, st, spawner := revisionFixture(t, &now)
+	input := intentInput()
+	input.RRule = "FREQ=MINUTELY"
+	a, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	now = a.NextRunAt
+	due, err := st.ListDueAutomations(ctx, now, 1)
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	archived, err := st.ArchiveProject(ctx, "scheduled", now)
+	require.NoError(t, err)
+	require.True(t, archived)
+	// The project was archived between the due scan and the write transaction.
+	require.NoError(t, svc.materializeDefinition(ctx, st, due[0], now))
+	for range 10 {
+		now = now.Add(time.Minute)
+		require.NoError(t, svc.Tick(ctx, now))
+	}
+	require.Empty(t, spawner.calls)
+	runs, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: a.ID})
+	require.NoError(t, err)
+	require.Zero(t, runs.Total)
+	due, err = st.ListDueAutomations(ctx, now, 1)
+	require.NoError(t, err)
+	require.Empty(t, due)
+	paused, err := svc.Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, a, paused)
+
+	restored, err := st.RestoreProject(ctx, "scheduled")
+	require.NoError(t, err)
+	require.True(t, restored)
+	require.NoError(t, svc.Tick(ctx, now))
+	runs, err = svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: a.ID})
+	require.NoError(t, err)
+	require.EqualValues(t, catchupLimit, runs.Total)
+	require.Len(t, spawner.calls, 1)
+	resumed, err := svc.Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, now.Add(time.Minute), resumed.NextRunAt)
+}

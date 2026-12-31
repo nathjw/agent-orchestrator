@@ -13,12 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAutomationRevisionHTTP(t *testing.T) {
+func automationHTTPFixture(t *testing.T, now *time.Time) (*automation.Service, func(string, string, string, int, any) string) {
+	t.Helper()
 	ctx := t.Context()
-	now := time.Date(2026, 3, 6, 8, 0, 0, 0, time.UTC)
 	store := sqlitetest.MustOpen(t)
-	require.NoError(t, store.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: now}))
-	svc := automation.New(automation.Deps{Store: store, Clock: func() time.Time { return now }, NewID: func() string { return "test" }})
+	require.NoError(t, store.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: *now}))
+	svc := automation.New(automation.Deps{Store: store, Clock: func() time.Time { return *now }, NewID: func() string { return "test" }})
 	router := automationTestRouter(svc)
 	call := func(method, path, body string, status int, out any) string {
 		t.Helper()
@@ -30,6 +30,13 @@ func TestAutomationRevisionHTTP(t *testing.T) {
 		}
 		return res.Body.String()
 	}
+	return svc, call
+}
+
+func TestAutomationRevisionHTTP(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 3, 6, 8, 0, 0, 0, time.UTC)
+	svc, call := automationHTTPFixture(t, &now)
 	var caps AutomationCapabilitiesResponse
 	call("GET", "/capabilities", "", 200, &caps)
 	require.True(t, caps.ConditionalUpdates && caps.Preview && caps.Versions && caps.RRuleInterval)
@@ -86,4 +93,41 @@ func TestAutomationRevisionHTTP(t *testing.T) {
 	call("GET", "/automation-test/runs", "", 200, &runs)
 	require.Len(t, runs.Runs, 1)
 	require.EqualValues(t, 1, *runs.Runs[0].Revision)
+}
+
+func TestAutomationRejectsUnsafeRecurrences(t *testing.T) {
+	now := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	_, call := automationHTTPFixture(t, &now)
+	call("POST", "", `{"projectId":"p","displayName":"Demo","prompt":"before","kind":"worker","rrule":"FREQ=DAILY","timezone":"UTC"}`, 201, nil)
+	for _, rule := range []string{
+		"FREQ=MONTHLY;BYDAY=-6MO",
+		"FREQ=MONTHLY;BYDAY=6FR",
+		"FREQ=YEARLY;BYMONTH=1;BYDAY=-6MO",
+		"FREQ=MINUTELY;BYSECOND=0;BYSETPOS=2",
+		"FREQ=MINUTELY;BYSETPOS=-2",
+		"FREQ=HOURLY;BYMINUTE=5,35;BYSETPOS=3,-3",
+	} {
+		body := `{"rrule":"` + rule + `","timezone":"UTC"}`
+		require.Contains(t, call("POST", "/preview", body, 400, nil), "INVALID_AUTOMATION_SCHEDULE", rule)
+		require.Contains(t, call("PATCH", "/automation-test", body, 400, nil), "INVALID_AUTOMATION_SCHEDULE", rule)
+	}
+}
+
+func TestAutomationPreviewAndPatchReorderedRule(t *testing.T) {
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	_, call := automationHTTPFixture(t, &now)
+	var created, edited AutomationEnvelope
+	call("POST", "", `{"projectId":"p","displayName":"Demo","prompt":"review","kind":"worker","rrule":"FREQ=DAILY;BYHOUR=9;INTERVAL=2","timezone":"UTC"}`, 201, &created)
+	now = now.AddDate(0, 0, 1)
+	var preview PreviewAutomationResponse
+	call("POST", "/preview", `{"automationId":"automation-test","rrule":"FREQ=DAILY;BYHOUR=9;INTERVAL=2"}`, 200, &preview)
+	require.Equal(t, created.Automation.RRule, preview.RRule)
+	require.Equal(t, created.Automation.NextRunAt, preview.NextRuns[0])
+	call("PATCH", "/automation-test", `{"displayName":"Renamed","rrule":"FREQ=DAILY;BYHOUR=9;INTERVAL=2"}`, 200, &edited)
+	require.Equal(t, "Renamed", edited.Automation.DisplayName)
+	require.Equal(t, created.Automation.RRule, edited.Automation.RRule)
+	require.Equal(t, created.Automation.NextRunAt, edited.Automation.NextRunAt)
+
+	call("PATCH", "/automation-test", `{"rrule":"DTSTART:20260104T090000Z\nRRULE:FREQ=DAILY;BYHOUR=9;INTERVAL=2"}`, 200, &edited)
+	require.Equal(t, time.Date(2026, 1, 4, 9, 0, 0, 0, time.UTC), edited.Automation.NextRunAt)
 }
