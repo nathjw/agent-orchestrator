@@ -6,6 +6,7 @@ import { useLive } from "./discovery";
 import type { Host } from "./hosts";
 import type { Navigation } from "./Shell";
 import { ScreenHeader } from "./Header";
+import { useEvidence } from "./Evidence";
 import { Choice } from "./Choice";
 import { elapsed, ReadStatus, ResultIcon, RunInspector, RunLinks, RunSheet, runStatus } from "./AutomationRun";
 import { VersionList } from "./AutomationVersions";
@@ -123,6 +124,9 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const active = (row: AutomationRun) => row.status === "running" || row.status === "spawning";
 	const queued = (row: AutomationRun) => row.status === "pending" && !row.held;
 	const inspect = client && query.verified && author.catalog.verified && detailed ? client : undefined;
+	// A new result can replace the Overview links during a read. The selected
+	// artifact already carries its original session instance and file ID.
+	const evidence = useEvidence(scope, client, true);
 	const listWork = overview && detailed && !!latest;
 	const history = useAutomationPages(!target.run && (runs || listWork) && query.verified ? client : undefined,
 		historyScope, (api, signal, cursor) => historyPage(api, signal, cursor, target.automationId));
@@ -136,12 +140,12 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const finished = work.find(row => row.status === "completed" || row.status === "failed");
 	const highlighted = listWork ? [...running, ...(finished ? [finished] : [])] : work;
 	const last = listWork ? finished : latest;
-	const { summary, retry } = useRunResults(!target.run && !versions && (!runs || history.verified) ? inspect : undefined,
-		target, runs ? loaded : highlighted);
+	const canRead = !!inspect && !target.run && !versions && (!runs || history.verified);
+	const { summary, retry } = useRunResults(client, target, runs ? loaded : highlighted, canRead);
 	const recent = last && detailed ? summary(last) : undefined;
-	const pending = detailed && loaded.some(row => !summary(row));
+	const pending = canRead && loaded.some(row => !summary(row));
 	const result = (row: AutomationRun) => detailed && !summary(row) && (row.status === "failed" || row.status === "completed")
-		? "Checking outcome" : runResult(row, summary(row)?.outcome);
+		? (canRead ? "Checking outcome" : "Outcome unavailable") : runResult(row, summary(row)?.outcome);
 	const filters = detailed ? ["All", "Succeeded", "Failed", "Cancelled", ...["Completed", "Running", "Starting", "Queued", "Held"]
 		.filter(value => chosen === value || loaded.some(row => result(row) === value))] : ["All", "Completed", "Failed"];
 	const filter = filters.includes(chosen) ? chosen : "All";
@@ -150,6 +154,8 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const ready = query.verified && (!runs || history.verified);
 	const matching = current && current.id === selected?.row.id && current.sessionId === selected.row.sessionId &&
 		current.scheduledFor === selected.row.scheduledFor ? current : undefined;
+	const older = history.value?.cursor && <button className="ghost" disabled={!history.verified || history.loading} onClick={history.more}>
+		<ChevronDown />Load older runs</button>;
 	const status = <ReadStatus query={query} name="automation" client={client} />;
 	if (target.run) return <RunInspector {...{ target, nav, host }} pin={target.run} name={definition?.displayName}
 		client={inspect} refresh={() => Promise.all([query.refreshIfIdle(), author.catalog.refreshIfIdle()])}
@@ -186,6 +192,8 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 			label={runs ? "Run history" : versions ? "Version history" : "Schedule"}
 			refresh={() => Promise.all([retry(), query.refreshIfIdle(), history.refreshFromHead(), saved.refreshFromHead(), author.catalog.refreshIfIdle()])}>
 			{status}
+			{author.catalog.error && !author.catalog.error.unsupported &&
+				<ReadStatus query={author.catalog} name="automation support" client={client} />}
 			{definition && <section className="schedule-detail">
 				{versions ? <>
 					<ReadStatus query={saved} name="version history" client={client} />
@@ -201,11 +209,10 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 					{detailed && loaded.some(row => summary(row)?.missing) &&
 						<button className="ghost" disabled={!inspect} onClick={retry}>Retry missing evidence</button>}
 					{history.verified && pending && <small role="status">Checking run outcomes…</small>}
-					{history.verified && !pending && !rows.length && <p role="status">{history.value?.cursor ? "No matches on loaded pages." :
+					{history.verified && (!detailed || canRead) && !pending && !rows.length && <p role="status">{history.value?.cursor ? "No matches on loaded pages." :
 						filter === "All" ? "No runs yet." : "No matching runs."}</p>}
 					{!!rows.length && <div className="schedule-rows">{rows.map(runRow)}</div>}
-					{history.value?.cursor && <button className="ghost" disabled={!history.verified || history.loading} onClick={history.more}>
-						<ChevronDown />Load older runs</button>}
+					{older}
 				</> : <>
 					<section className="next-schedule">
 						<span>{definition.enabled ? <><CalendarClock />Next run</> : <><CirclePause />Paused</>}</span>
@@ -228,8 +235,9 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 					{last ? <div className="schedule-rows">{runRow(last)}</div> :
 						<p>{listWork ? "No finished runs on loaded pages." : "No runs yet."}</p>}
 					{recent?.text?.includes("\n") && <p className="schedule-excerpt">{recent.text.slice(recent.text.indexOf("\n")).trim()}</p>}
-					{last && !!recent?.files?.length && <RunLinks row={last} project={project} client={inspect}
-						open={nav.open} files={recent.files} />}
+					{last && !!recent?.files?.length && <RunLinks row={{ ...last, sessionId: recent.sessionId }} project={project} client={inspect}
+						open={nav.open} files={recent.files} openFile={evidence.open} />}
+					{listWork && (!finished || !running.length && !!waiting.length) && older}
 					{!detailed && latest?.status === "completed" && <small>Completed records only show when the linked session ended.</small>}
 					<button className="ghost" onClick={() => changeTab("Runs")}><History />View run history</button>
 				</>}
@@ -248,6 +256,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 				</dl>
 			</section>}
 		</ReadingPane>
+		{evidence.viewer}
 		{overview && definition && canEdit && <ScheduleState author={author} row={definition} current={query.verified}
 			refresh={query.refresh} confirmed={nav.confirmed} />}
 		{overview && author.draft && !canEdit && <button className="secondary" onClick={() => author.start()}>Continue editing</button>}

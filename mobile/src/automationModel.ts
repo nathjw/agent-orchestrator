@@ -78,11 +78,17 @@ export async function readRun(api: PairedClient, signal: AbortSignal, target: Sc
 	const { automationId } = target;
 	const { body } = await api.read("getAutomationRun", { automationId, runId: pin.id }, signal);
 	const { run, turn, settings, brief } = body;
+	// Deleting a session clears the foreign key but leaves the terminal
+	// receipt intact. Its owner is evidence only, never a navigation link.
+	const cleared = !run?.sessionId && (run?.status === "completed" || run?.status === "failed");
+	const owner = run?.sessionId || pin.sessionId;
 	if (!validRun(run) || run.automationId !== automationId || run.id !== pin.id || run.scheduledFor !== pin.scheduledFor ||
-		(run.revision ?? null) !== (pin.revision ?? null) || pin.sessionId && run.sessionId !== pin.sessionId ||
+		(run.revision ?? null) !== (pin.revision ?? null) ||
+		!cleared && pin.sessionId && run.sessionId !== pin.sessionId ||
 		!Number.isSafeInteger(run.attemptCount) || run.attemptCount < 0 || run.claimedAt != null && !date(run.claimedAt) ||
 		!optional(brief) || settings !== undefined && (!validVersion(settings, target) || settings.revision !== run.revision) ||
-		turn !== undefined && (!turn || turn.id !== run.id || !turn.sessionId || turn.sessionId !== run.sessionId ||
+		turn !== undefined && (!turn || turn.id !== run.id || typeof turn.sessionId !== "string" || !turn.sessionId.trim() ||
+			!cleared && !run.sessionId || owner && turn.sessionId !== owner ||
 			!date(turn.startedAt) || !date(turn.finishedAt) || !optional(turn.answer) || !optional(turn.error) ||
 			typeof turn.truncated !== "boolean" || !["completed", "failed", "cancelled"].includes(turn.outcome) ||
 			!Array.isArray(turn.artifacts) || !turn.artifacts.every(file => file && typeof file.id === "string" && file.id &&
@@ -170,18 +176,18 @@ export function scheduleClock(timeZone: string, seconds = false) {
 // History only supplies lifecycle status. Resolve historical zones and turn
 // outcomes two at a time, leaving two native slots free for navigation.
 // Retain excerpts only for the loaded occurrences on this connection.
-type Summary = { outcome?: Outcome; text?: string; zone?: string; missing?: boolean;
+type Summary = { sessionId?: string; outcome?: Outcome; text?: string; zone?: string; missing?: boolean;
 	files?: NonNullable<AutomationDetailRecord["turn"]>["artifacts"] };
 const summaryKey = (row: AutomationRun) => JSON.stringify([row.id, row.scheduledFor, row.revision, row.sessionId,
 	row.status, row.finishedAt, row.errorMessage, row.stage, row.held, row.startedAt]);
-export function useRunResults(client: PairedClient | undefined, target: Schedule, rows: AutomationRun[]) {
+export function useRunResults(client: PairedClient | undefined, target: Schedule, rows: AutomationRun[], enabled: boolean) {
 	const [snapshot, save] = useState<{ signal: AbortSignal; continuity: number; values: Map<string, Summary> }>();
 	const continuity = client?.continuity;
 	const values = snapshot && snapshot.signal === client?.signal && snapshot.continuity === continuity ? snapshot.values : undefined;
 	const keys = JSON.stringify(rows.map(summaryKey));
 	const [attempt, retry] = useState(0);
 	useEffect(() => {
-		if (!client || continuity === undefined) return;
+		if (!enabled || !client || continuity === undefined) return;
 		const controller = new AbortController();
 		const { signal } = controller;
 		const results = new Map<string, Summary>();
@@ -195,9 +201,10 @@ export function useRunResults(client: PairedClient | undefined, target: Schedule
 		async function read(api: PairedClient, row: AutomationRun) {
 			const key = summaryKey(row);
 			try {
-				const { turn, settings } = await readRun(api, signal, target, row);
+				const { run, turn, settings } = await readRun(api, signal, target, row);
 				const text = turn?.answer || turn?.error || row.errorMessage;
-				results.set(key, { outcome: turn?.outcome, zone: settings?.timezone, files: turn?.artifacts, text: text?.trim().slice(0, 240) });
+				results.set(key, { sessionId: run.sessionId, outcome: turn?.outcome, zone: settings?.timezone,
+					files: turn?.artifacts, text: text?.trim().slice(0, 240) });
 			} catch {
 				results.set(key, { missing: true });
 			}
@@ -213,6 +220,6 @@ export function useRunResults(client: PairedClient | undefined, target: Schedule
 		}
 		void resolve(client, continuity);
 		return () => controller.abort();
-	}, [client, continuity, keys, attempt]);
+	}, [client, continuity, keys, attempt, enabled]);
 	return { summary: (row: AutomationRun) => values?.get(summaryKey(row)), retry: () => retry(n => n + 1) };
 }

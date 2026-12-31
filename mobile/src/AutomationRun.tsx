@@ -11,6 +11,7 @@ import { Sheet } from "./Surface";
 import { capitalise, Disclosure, Fact, join } from "./WorkFacts";
 import { ReadingPane, useView } from "./Workspace";
 import { VersionFacts } from "./AutomationVersions";
+import type { Artifact } from "./Evidence";
 import { RunFiles } from "./FileScreens";
 import { FileMarkdown } from "./Markdown";
 
@@ -42,9 +43,9 @@ export function elapsed(row: AutomationRun) {
 	return seconds < 0 ? undefined : (seconds >= 60 ? Math.floor(seconds / 60) + "m " : "") + seconds % 60 + "s";
 }
 
-export function RunLinks({ row, project, client, source, changed, open, files }: {
+export function RunLinks({ row, project, client, source, changed, open, files, openFile }: {
 	row: AutomationRun; project: string; client?: PairedClient; source?: HTMLButtonElement;
-	changed?: boolean; open: Navigation["open"]; files?: NonNullable<AutomationDetailRecord["turn"]>["artifacts"];
+	openFile?: (file: Artifact) => void; changed?: boolean; open: Navigation["open"]; files?: NonNullable<AutomationDetailRecord["turn"]>["artifacts"];
 }) {
 	const { sessionId } = row;
 	const supported = sessionId && bridgeIdentifier(sessionId);
@@ -64,7 +65,7 @@ export function RunLinks({ row, project, client, source, changed, open, files }:
 		if (linked.verified && linked.value && !pinned) pin(instance(linked.value));
 	}, [linked.verified, linked.value]);
 	return <>
-		{files && files.length > 0 && <RunFiles scope={scope} files={files}
+		{files && files.length > 0 && <RunFiles scope={scope} files={files} openFile={openFile}
 			client={linked.verified ? client : undefined} owner={linked.verified ? linked.value : undefined} />}
 		{changed ? <p role="alert">The run changed. Close this record and choose the run again.</p> :
 			!sessionId ? <p>No session link is available for this run.</p> :
@@ -138,7 +139,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 	const [brief, show] = useState(false);
 	const [full, readAll] = useView(scope, "full", false);
 	const query = useLive(client, target.projectId, JSON.stringify(target), (api, signal, previous?: AutomationDetailRecord) =>
-		readRun(api, signal, target, previous?.run ?? pin));
+		readRun(api, signal, target, { ...pin, sessionId: pin.sessionId ?? previous?.run.sessionId ?? previous?.turn?.sessionId }));
 	const detail = query.value;
 	const { run, settings, turn } = detail ?? {};
 	const result = run && runResult(run, turn?.outcome);

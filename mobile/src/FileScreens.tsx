@@ -137,7 +137,8 @@ export function ResultReader({ row, lead, host, client, nav, stale, file, select
 
 // The turn pins a registered file ID, not a byte revision. Resolve only that
 // ID on the verified session and let Evidence pin the selected bytes.
-export function RunFiles({ scope, files, client, owner }: {
+export function RunFiles({ scope, files, client, owner, openFile }: {
+	openFile?: (file: Artifact) => void;
 	scope: Scope; files: NonNullable<AutomationDetailRecord["turn"]>["artifacts"]; client?: PairedClient; owner?: Session;
 }) {
 	const [file, select] = useView<Artifact | undefined>(scope, "evidence", undefined);
@@ -150,13 +151,13 @@ export function RunFiles({ scope, files, client, owner }: {
 				data-anchor={id} data-destination={id} onClick={event => {
 					if (!owner || !saved || !client || client.signal.aborted) return;
 					event.currentTarget.focus({ preventScroll: true });
-					select({ handle: client.scope.handle, project: scope.project, sessionId: owner.id, instance: instance(owner),
+					(openFile ?? select)({ handle: client.scope.handle, project: scope.project, sessionId: owner.id, instance: instance(owner),
 						artifactId: id, path, fingerprint: saved.sha256, html: isHtmlArtifact(saved) });
 				}}>
 				<bdi>{path}</bdi><small>{saved ? sizeLabel(saved.size) : "File unavailable"}</small>
 			</ActionRow>;
 		})}</div>
-		{file && <Evidence alongside client={owner && instance(owner) === file.instance && files.some(row => row.id === file.artifactId) ? client : undefined}
+		{!openFile && file && <Evidence alongside client={owner && instance(owner) === file.instance && files.some(row => row.id === file.artifactId) ? client : undefined}
 			target={file} select={next => { if (!next || "sessionId" in next) select(next); }} />}
 	</>;
 }

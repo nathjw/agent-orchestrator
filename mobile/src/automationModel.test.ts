@@ -38,6 +38,20 @@ it("keeps legacy settings absent and accepts the session assigned after dispatch
 	expect(await readRun(api(detail), signal, target, { ...run, sessionId: undefined })).toEqual(detail);
 });
 
+it.each([undefined, run.sessionId])("keeps terminal receipts after deletion with previous link %s", async sessionId => {
+	const deleted = { ...run, sessionId: undefined };
+	const pin = { ...run, sessionId };
+	const detail = { run: deleted, settings, turn };
+	expect(await readRun(api(detail), signal, target, pin)).toEqual(detail);
+	const cancelled = { ...detail, run: { ...deleted, status: "failed" }, turn: { ...turn, outcome: "cancelled" } };
+	expect(await readRun(api(cancelled), signal, target, pin)).toEqual(cancelled);
+	for (const patch of [{ run: { ...deleted, status: "running" } }, { turn: { ...turn, id: "other" } },
+		{ turn: { ...turn, sessionId: 123 } }]) {
+		await expect(readRun(api({ ...detail, ...patch }), signal, target, pin)).rejects.toMatchObject({ failure: "MALFORMED" });
+	}
+	await expect(readRun(api(detail), signal, target, { ...pin, sessionId: "wrong" })).rejects.toMatchObject({ failure: "MALFORMED" });
+});
+
 it.each([
 	{ run: { ...run, automationId: "other" } }, { run: { ...run, id: "other" } },
 	{ run: { ...run, scheduledFor: "2026-12-17T22:30:00Z" } }, { run: { ...run, sessionId: "other" } },

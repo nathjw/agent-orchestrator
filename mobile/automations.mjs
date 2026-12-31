@@ -27,13 +27,26 @@ export function automationHost() {
 	const cancelled = { ...complete, status: "failed", id: "stopped", stage: "turn", scheduledFor: "2026-12-13T22:30:00Z",
 		errorMessage: "Stopped by user" };
 	const legacy = { ...run, id: "legacy", scheduledFor: "2026-12-12T22:30:00Z", sessionId: "removed", attemptCount: 1 };
-	const history = [queue, active, complete, failure, cancelled, legacy];
+	const second = { ...queue, id: "next", scheduledFor: "2026-12-16T22:27:30Z" };
+	const history = [queue, second, active, complete, failure, cancelled, legacy];
+	window.finishActive = () => {
+		Object.assign(active, { status: "completed", finishedAt: "2026-12-16T22:28:01Z", sessionId: "river-199" });
+		window.ordered("lab-0");
+	};
+	window.deleteFinishedSession = () => {
+		delete complete.sessionId;
+		window.ordered("lab-0");
+	};
 	window.scheduleWrites = [];
 	window.automationReply = (op, args, reply) => {
 		let body;
 		const rows = store();
 		const current = rows.find(row => row.id === args.automationId);
 		if (op === "getAutomationCapabilities") {
+			if (window.failCapabilities) {
+				reply({ status: 503, body: {} });
+				return true;
+			}
 			reply({ status: 200, body: { versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, preview: true, kinds: ["worker"], conditionalUpdates: true,
 				timezoneFormat: "IANA", minimumIntervalSeconds: 60, maxPreviewCount: 16, rruleInterval: true,
 				rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], standaloneProfiles: [window.retireModel ? { ...profile, model: "Replacement" } : profile],
@@ -68,7 +81,8 @@ export function automationHost() {
 		if (window.inspection && args.automationId === morning.id) {
 			if (op === "getAutomation") body = { automation: { ...morning, revision: 2, latestRun: queue } };
 			if (op === "listAutomationVersions") body = args.cursor ? { versions: [previous] } : { versions: [version], nextCursor: "Mg" };
-			if (op === "listAutomationRuns") body = { runs: history };
+			if (op === "listAutomationRuns") body = args.cursor === "Mg" ? { runs: history.slice(2) } :
+				args.cursor ? { runs: [second], nextCursor: "Mg" } : { runs: [queue], nextCursor: "MQ" };
 			if (op === "getAutomationRun") {
 				const run = history.find(row => row.id === args.runId);
 				const settings = run.revision === 1 ? previous : run.revision === 2 ? version : undefined;
@@ -77,7 +91,8 @@ export function automationHost() {
 						{ id: "deleted", path: "Missing.md" }], answer: "Two crossings reviewed\n\nThe ford is closed. Use the footbridge." +
 						"\n\nSurvey notes and recommended routes. ".repeat(160) };
 				body = { run, settings, brief: settings && settings.prompt + "\n\nFrozen launch context",
-					turn: run === complete ? turn : run === cancelled ? { ...turn, outcome: "cancelled", answer: undefined,
+					turn: run === complete ? { ...turn, sessionId: "river-200" } :
+						run === active && run.finishedAt ? { ...turn, answer: "New report ready", artifacts: [] } : run === cancelled ? { ...turn, outcome: "cancelled", answer: undefined,
 						error: run.errorMessage, artifacts: [], truncated: false } : undefined };
 				window.detailReads = (window.detailReads ?? 0) + 1;
 			}
@@ -121,6 +136,8 @@ export async function checkAutomations({ page, button, before, capture, back, un
 		await button("View run history").waitFor();
 		await shot("before-overview");
 		await button("Runs").tap();
+		await button("Load older runs").tap();
+		await button("Load older runs").tap();
 		await button(/Completed · Session ended/).first().waitFor();
 		await shot("before-history");
 		await button(/Completed · Session ended/).first().tap();
@@ -234,12 +251,41 @@ export async function checkAutomations({ page, button, before, capture, back, un
 async function checkInspection({ page, button, back, shot, unfold }) {
 	await page.evaluate(() => { window.inspection = true; });
 	await button(/Morning issue triage/).tap();
-	await button(/1 waiting/).waitFor();
+	// The earlier visit restored two pages, both now filled with queued work.
+	await button(/2\+ waiting/).waitFor();
+	await button("Load older runs").tap();
+	await button(/2 waiting/).waitFor();
 	await button(/Two crossings reviewed/).waitFor();
 	await button(/Running/).waitFor();
 	await button(/Field report.md/).waitFor();
 	await shot("work");
-	await button(/1 waiting/).tap();
+	await button("Runs").tap();
+	await button("Succeeded").tap();
+	await button(/Two crossings reviewed/).waitFor();
+	await page.evaluate(() => { window.failCapabilities = true; window.ordered(""); });
+	const retry = button("Retry automation support");
+	await retry.waitFor();
+	assert.equal(await page.getByText("Checking run outcomes…").count(), 0);
+	assert.ok(await button(/Two crossings reviewed/).isVisible());
+	await page.evaluate(() => { window.failCapabilities = false; window.holdNext("getAutomationCapabilities"); });
+	await retry.tap();
+	await page.waitForFunction(() => window.held.has("getAutomationCapabilities"));
+	assert.equal(await page.getByText("Checking run outcomes…").count(), 0);
+	await page.evaluate(() => window.held.get("getAutomationCapabilities")());
+	await retry.waitFor({ state: "hidden" });
+	assert.equal(await button("Succeeded").getAttribute("aria-pressed"), "true");
+	await button(/Two crossings reviewed/).waitFor();
+	await button("Overview").tap();
+	await button(/Field report.md/).tap();
+	const original = page.getByText(/Revision 3 · Northern track/);
+	await original.waitFor();
+	await page.evaluate(() => window.finishActive());
+	await page.locator('.primary [data-anchor="active"]').filter({ hasText: "New report ready" }).waitFor({ state: "attached" });
+	assert.ok(await original.isVisible(), "Overview reader should stay on the original report");
+	await back();
+	await button(/New report ready/).waitFor();
+	assert.equal(await original.count(), 0);
+	await button(/2 waiting/).tap();
 	await page.locator('[data-anchor="waiting"]').waitFor();
 	assert.equal(await button("Queued").getAttribute("aria-pressed"), "true");
 	await button("All").tap();
@@ -291,6 +337,7 @@ async function checkInspection({ page, button, back, shot, unfold }) {
 		}
 		await button(/Two crossings reviewed/).tap();
 		await answer.waitFor();
+		assert.equal(await original.count(), 0, "Reading from Overview must not reopen the file in the inspector");
 		await report.waitFor();
 		if (wide) await button("Collapse answer").tap();
 		await shot(wide ? "inspector-split" : "inspector");
@@ -320,10 +367,25 @@ async function checkInspection({ page, button, back, shot, unfold }) {
 		await page.getByRole("heading", { name: "Survey creek crossings" }).waitFor();
 		await back();
 		await page.waitForFunction(() => document.activeElement.dataset.anchor === "session");
+		if (wide) {
+			await page.evaluate(() => window.deleteFinishedSession());
+			await page.getByText("No session link is available for this run.").waitFor();
+			await answer.waitFor();
+			assert.ok(await report.isDisabled());
+			assert.equal(await button(/Open linked session/).count(), 0);
+		}
 		await back();
 		await page.waitForFunction(() => document.activeElement.dataset.anchor === "first");
 		assert.equal(await button("Succeeded").getAttribute("aria-pressed"), "true");
 	}
+	// Reopen from history, which now has no linked session even in the initial pin.
+	await button(/Two crossings reviewed/).tap();
+	await answer.waitFor();
+	await button(/Agent brief/).waitFor();
+	await page.getByText("No session link is available for this run.").waitFor();
+	assert.ok(await report.isDisabled());
+	assert.equal(await button(/Open linked session/).count(), 0);
+	await back();
 	await back();
 	await page.setViewportSize({ width: 390, height: 810 });
 	await page.evaluate(() => { window.inspection = false; });
