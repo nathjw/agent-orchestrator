@@ -136,10 +136,11 @@ class HtmlViewerTest {
 
     // Use real DocumentsUI on a fresh offline AVD. pairing-smoke reads the
     // Downloads files back independently and checks the original host bytes.
+    @Test fun archiveDownloads() = saveOriginals(prompt = false, archive = true)
     @Test fun saveOriginals() = saveOriginals(prompt = false)
     @Test fun promptDownloads() = saveOriginals(prompt = true)
 
-    private fun saveOriginals(prompt: Boolean) {
+    private fun saveOriginals(prompt: Boolean, archive: Boolean = false) {
         val activity = survey()
         val draft = By.clazz("android.widget.EditText")
         checkNotNull(device.wait(Until.findObject(draft), 10000)).text = "Draft"
@@ -160,6 +161,7 @@ class HtmlViewerTest {
             check(intent.hasCategory(Intent.CATEGORY_OPENABLE))
             check(intent.getStringExtra(Intent.EXTRA_TITLE) == name)
             check(intent.type == when (name.substringAfterLast('.')) {
+                "zip" -> "application/zip"
                 "txt" -> "text/plain"
                 "md" -> "text/markdown"
                 "pdf" -> "application/pdf"
@@ -186,6 +188,67 @@ class HtmlViewerTest {
         }
         text("Choose view · Survey creek crossings").click()
         checkNotNull(device.wait(Until.findObject(By.text("Results")), 10000)).click()
+        if (archive) {
+            text("Bundle.zip ·").click()
+            val web = requireNotNull(visibleBrowser(activity.window.decorView))
+            fun open(name: String) {
+                val row = """Array.from(document.querySelectorAll('.archive-reader .action-row'))
+                    .find(row => row.querySelector('bdi')?.textContent === '$name')"""
+                waitForWeb(web, "($row)?.offsetHeight >= 48")
+                test.runOnMainSync { web.evaluateJavascript("($row).click()", null) }
+            }
+            fun expectContent(marker: String) = waitForWeb(web,
+                """document.querySelector('.archive-reader .source')?.innerText.includes('$marker')""")
+            text("North folder")
+            text("File actions").click()
+            choose("Bundle.zip", "Download ZIP · Bundle.zip")
+            confirm()
+            text("Saved Bundle.zip")
+            for ((index, folder) in listOf("North", "South").withIndex()) {
+                open(folder)
+                open("Site.txt")
+                val marker = if (index == 0) "Upper crossing" else "Lower crossing"
+                expectContent(marker)
+                text("File actions").click()
+                choose("Site.txt", "Download file · Site.txt")
+                device.findObject(By.clazz("android.widget.EditText").text("Site.txt")).text = "$folder-Site.txt"
+                confirm()
+                text("Saved $folder-Site.txt")
+                expectContent(marker)
+                text("Back to $folder").click()
+                text("Back to Bundle.zip").click()
+            }
+            open("Atlas.pdf")
+            text("Page 1 of 38")
+            text("Next").click()
+            for (cancel in listOf(true, false)) {
+                text("Page 2 of 38")
+                text("File actions").click()
+                choose("Atlas.pdf", "Download file · Atlas.pdf")
+                if (cancel) {
+                    device.setOrientationLeft()
+                    device.waitForIdle()
+                    device.pressBack()
+                } else {
+                    confirm()
+                    text("Saved Atlas.pdf")
+                }
+            }
+            text("Page 2 of 38")
+            device.setOrientationNatural()
+            device.waitForIdle()
+            text("Back to Bundle.zip").click()
+            for (name in listOf("Export.bin", "Empty.bin")) {
+                open(name)
+                choose(name, "Download file · $name")
+                confirm()
+                text("Saved $name")
+                text("No preview for this file type.")
+            }
+            check(intents.isEmpty())
+            test.removeMonitor(monitor)
+            return
+        }
         choose("Design.bin")
         device.waitForIdle()
         // DocumentsUI publishes its accessibility tree before the window

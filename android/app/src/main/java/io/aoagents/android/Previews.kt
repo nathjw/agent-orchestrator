@@ -124,7 +124,11 @@ internal class Previews(private val files: Documents,
     @Synchronized fun clear(id: String? = null) {
         archives.values.removeAll {
             val remove = id == null || it.owner == id
-            if (remove) it.close()
+            if (remove) {
+                // Explicitly closing the restored reader ends the return window.
+                if (id != null && it !== parked?.archive && it.snapshot === parked?.archive?.snapshot) discard()
+                it.close()
+            }
             remove
         }
         outputs.values.removeAll {
@@ -163,13 +167,13 @@ internal class Previews(private val files: Documents,
     }
 
     fun download(spec: Preview, source: BufferedSource, work: Work, headers: Headers,
-        progress: ((Long) -> Unit)? = null): Map<String, Any> {
+        origin: ArchiveOrigin? = null, progress: ((Long) -> Unit)? = null): Map<String, Any> {
         if (spec.size !in 0..FILE_LIMIT || spec.thumbnail && spec.size > PREVIEW_LIMIT) fail(Status.LIMIT)
         val expected = spec.queue?.fingerprint(headers, spec.name, spec.size) ?: requireNotNull(spec.fingerprint)
         val file = snapshot(files.dir) { verifyDownload(it, source, work, spec.size.toLong(), expected, progress) }
         var retained = false
         try {
-            val body = preview(file, spec.name, spec.page, work, spec.queue?.mime, downloaded = true, thumbnail = spec.thumbnail)
+            val body = preview(file, spec.name, spec.page, work, spec.queue?.mime, downloaded = true, thumbnail = spec.thumbnail, origin = origin)
             retained = "textSource" in body || "document" in body || "detail" in body || "archive" in body
             return body
         } finally {
@@ -180,21 +184,54 @@ internal class Previews(private val files: Documents,
     fun render(file: RandomAccessFile, name: String, page: Int, work: Work) =
         preview(file, name, page, work)
 
-    private fun listArchive(file: RandomAccessFile, downloaded: Boolean, work: Work): Map<String, Any> {
-        val snapshot = if (downloaded) file else copy(file, work)
+    // Only the accepted chooser may park a snapshot across foreground
+    // teardown. Its old archive and entry IDs are retired by clear as usual.
+    private var parked: ArchiveDownload? = null
+
+    @Synchronized fun downloadSource(fields: Map<*, *>, host: Host, work: Work): ArchiveDownload {
+        val archive = archives[fields["archive"] as? String] ?: fail(Status.STALE)
+        return ArchiveDownload(archive, work, host, fields)
+    }
+
+    @Synchronized fun park(source: ArchiveDownload) {
+        if (archives[source.archive.id] !== source.archive) fail(Status.STALE)
+        discard()
+        source.archive.snapshot.retain()
+        parked = source
+    }
+
+    @Synchronized fun discard(source: ArchiveDownload? = parked) {
+        if (source === parked) {
+            parked?.archive?.snapshot?.close()
+            parked = null
+        }
+    }
+
+    fun resume(origin: ArchiveOrigin, work: Work): Map<String, Any>? {
+        val snapshot = synchronized(this) {
+            val file = parked?.archive?.snapshot ?: return null
+            if (file.origin?.matches(origin) != true) return null
+            // Visibility and network callbacks can retire a foreground
+            // generation again while its listing is being delivered.
+            file.retain()
+        }
         try {
-            val archive = ZipArchive(work.id, snapshot, work)
-            val body = archive.listing()
-            synchronized(this) {
-                work.check()
-                if (archives.size >= 2) fail(Status.LIMIT)
-                archives[archive.id] = archive
-            }
-            return body
+            return listArchive(snapshot, work)
         } catch (e: Throwable) {
-            if (!downloaded) snapshot.close()
+            snapshot.close()
             throw e
         }
+    }
+
+    private fun listArchive(snapshot: ArchiveFile, work: Work): Map<String, Any> {
+        val archive = ZipArchive(work.id, snapshot, work)
+        val body = archive.listing()
+        synchronized(this) {
+            work.check()
+            if (archives.size >= 2) fail(Status.LIMIT)
+            archives[archive.id] = archive
+        }
+        return body
     }
 
     fun member(args: Map<*, *>, work: Work): Map<String, Any> {
@@ -221,7 +258,7 @@ internal class Previews(private val files: Documents,
     }
 
     private fun preview(file: RandomAccessFile, name: String, page: Int, work: Work,
-        declared: String? = null, downloaded: Boolean = false, archive: ZipArchive? = null, thumbnail: Boolean = false): Map<String, Any> {
+        declared: String? = null, downloaded: Boolean = false, archive: ZipArchive? = null, thumbnail: Boolean = false, origin: ArchiveOrigin? = null): Map<String, Any> {
         work.check()
         val length = file.length()
         if (length > FILE_LIMIT) fail(Status.LIMIT)
@@ -239,7 +276,13 @@ internal class Previews(private val files: Documents,
             if (archive != null || page != 0) fail(Status.DENIED)
             if (!zip) fail(Status.MALFORMED)
             if (declared != null) checkedMime(name, declared, signature)
-            return listArchive(file, downloaded, work)
+            val snapshot = ArchiveFile(if (downloaded) file else copy(file, work), origin)
+            try {
+                return listArchive(snapshot, work)
+            } catch (e: Throwable) {
+                if (!downloaded) snapshot.close()
+                throw e
+            }
         }
         val bytes = prefix(TEXT_LIMIT)
         if (declared != null) {
@@ -331,19 +374,7 @@ internal class Previews(private val files: Documents,
 
     private fun copy(file: RandomAccessFile, work: Work): RandomAccessFile =
         snapshot(files.dir) { copy ->
-            val length = file.length()
-            require(length <= FILE_LIMIT)
-            val buffer = ByteBuffer.allocate(32768)
-            var offset = 0L
-            while (offset < length) {
-                work.check()
-                buffer.clear()
-                buffer.limit(minOf(buffer.capacity().toLong(), length - offset).toInt())
-                val n = file.channel.read(buffer, offset)
-                if (n <= 0) fail(Status.STALE)
-                fileAccess { copy.write(buffer.array(), 0, n) }
-                offset += n
-            }
+            copySnapshot(file, copy, work)
         }
 
     private fun renderPng(file: RandomAccessFile, work: Work, page: Int = 0, mime: String? = null,
@@ -452,5 +483,21 @@ internal class IsolatedRenderer(private val context: Context) {
             data.recycle()
             context.unbindService(connection)
         }
+    }
+}
+
+internal fun copySnapshot(file: RandomAccessFile, copy: RandomAccessFile, work: Work) {
+    val length = file.length()
+    require(length <= FILE_LIMIT)
+    val buffer = ByteBuffer.allocate(32768)
+    var offset = 0L
+    while (offset < length) {
+        work.check()
+        buffer.clear()
+        buffer.limit(minOf(buffer.capacity().toLong(), length - offset).toInt())
+        val n = file.channel.read(buffer, offset)
+        if (n <= 0) fail(Status.STALE)
+        fileAccess { copy.write(buffer.array(), 0, n) }
+        offset += n
     }
 }

@@ -929,7 +929,7 @@ def verify_downloads(files):
         saved = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/Download/" + name], timeout=30)
         if saved != original:
             raise RuntimeError("Downloaded bytes differ")
-        mime = {".png": "image/png", ".webp": "image/webp",
+        mime = {".zip": "application/zip", ".png": "image/png", ".webp": "image/webp",
                  ".txt": "text/plain", ".gif": "image/gif", ".pdf": "application/pdf", ".md": "text/markdown"}.get(
             Path(name).suffix, "application/octet-stream")
         if f"_display_name={name}, mime_type={mime}, _size={len(saved)}" not in metadata:
@@ -955,8 +955,8 @@ def check_adaptive(port):
         report = b"<p>Survey</p>"
         report_versions = {1: report}
         online.set()
-    phases = ("HtmlViewerTest#changeDownloads", "HtmlViewerTest#promptDownloads",
-              "HtmlViewerTest#saveOriginals", "HtmlViewerTest#reportDownloads") if downloads else (
+    phases = ("HtmlViewerTest#changeDownloads", "HtmlViewerTest#promptDownloads", "HtmlViewerTest#saveOriginals",
+              "HtmlViewerTest#archiveDownloads", "HtmlViewerTest#reportDownloads") if downloads else (
                   "LauncherIconTest#keyCrew", "LaunchSurfaceTest#lateLightHintRecoloursVisibleError",
                   "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
                   "AdaptiveTest#isolatedFilePreviews", "AdaptiveTest#imageGestures", "WorkdayTest#cover", "WorkdayTest#expanded",
@@ -971,6 +971,18 @@ def check_adaptive(port):
         report_phase = phase
         save_name = {"HtmlViewerTest#recreateDuringSave": "Recreated.html",
                      "HtmlViewerTest#restoredChooserOwnership": "Row.html"}.get(phase)
+        if phase == "HtmlViewerTest#archiveDownloads":
+            # Keep the original results and the ZIP journey independent.
+            originals = artifacts.copy()
+            artifacts.clear()
+            archive = io.BytesIO()
+            members = {"North/Site.txt": b"Upper crossing", "South/Site.txt": b"Lower crossing",
+                       "Atlas.pdf": pages(17 * 1024 * 1024), "Export.bin": bytes(range(256)), "Empty.bin": b""}
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.comment = b"Retain the complete archive"
+                for name, data in members.items():
+                    bundle.writestr(name, data, zipfile.ZIP_STORED if name.endswith(".pdf") else zipfile.ZIP_DEFLATED)
+            artifacts["Bundle.zip"] = archive.getvalue()
         if phase == "HtmlViewerTest#reportDownloads":
             report = interactive_report(port).ljust(16 * 1024 * 1024 + 1)
             report_versions = {2: report, 1: interactive_report(port).replace(b"North bridge open", b"Earlier survey")}
@@ -1025,6 +1037,12 @@ def check_adaptive(port):
                 if image.startswith(b"\x89PNG\r\n\x1a\n"):
                     (Path(os.environ["AO_CAPTURE"]) / "webview-failure.png").write_bytes(image)
             raise RuntimeError("Adaptive test failed: " + phase)
+        if phase == "HtmlViewerTest#archiveDownloads":
+            verify_downloads({"Bundle.zip": artifacts.pop("Bundle.zip"), **{
+                name.replace("/", "-"): data for name, data in members.items()}})
+            artifacts.update(originals)
+            if artifact_reads.count("Bundle.zip") != 1:
+                raise RuntimeError(f"Expected one ZIP transfer, got {artifact_reads.count('Bundle.zip')}")
         if phase == "HtmlViewerTest#promptDownloads":
             verify_downloads({"Map.png": photo, "Map.webp": webp, "Brief.bin": document})
         if phase == "HtmlViewerTest#interactiveReport" and os.getenv("AO_CAPTURE"):

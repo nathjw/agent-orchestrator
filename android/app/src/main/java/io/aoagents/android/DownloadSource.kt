@@ -63,7 +63,7 @@ internal class ArtifactDownload private constructor(host: Host, work: Work,
             pin.version, pin.size, pin.fingerprint, saved = true))
     })
 
-    private val operation = build(url)
+    val operation = build(url)
     override val size = operation.original?.size ?: requireNotNull(operation.attachment).size.toLong()
 
     override fun verify(): String {
@@ -88,7 +88,7 @@ internal fun saveOriginal(dir: File, source: DownloadSource, check: () -> Unit,
     check()
     fileAccess { scratch(dir) }.use { file ->
         val size = source.size
-        source.stage(file) { check(); progress((it * 50 / size).toInt()) }
+        source.stage(file) { check(); if (size > 0) progress((it * 50 / size).toInt()) }
         // Re-authorize the exact pin after the chooser and the network read.
         check()
         source.verify()

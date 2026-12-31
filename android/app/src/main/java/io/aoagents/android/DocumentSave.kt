@@ -35,7 +35,7 @@ internal fun HostRegistry.revokeDownload(host: Host): String = try {
 
 // One result slot per launch. A cancelled chooser never donates its callback
 // to a new request or to the import picker (901).
-internal class DocumentSave(private val context: Context, private val selected: () -> Host?,
+internal class DocumentSave(private val context: Context, private val previews: Previews, private val selected: () -> Host?,
     private val revoke: (Host) -> Unit, private val launch: (Intent, Int) -> Unit) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -99,8 +99,11 @@ internal class DocumentSave(private val context: Context, private val selected: 
             require(msg.keys == setOf("v", "id", "handle", "generation", "op", "source") &&
                 msg["op"] == "save" && !raw.contains(host.token))
             val fields = msg["source"] as Map<*, *>
-            if (fields["kind"] == "change") ChangeDownload(host, work, fields)
-            else ArtifactDownload(host, work, fields)
+            when (fields["kind"]) {
+                "change" -> ChangeDownload(host, work, fields)
+                "archive" -> previews.downloadSource(fields, host, work)
+                else -> ArtifactDownload(host, work, fields)
+            }
         } catch (_: Exception) { return reply("STALE") }
         start(Job(host, work, source, id, ::reply))
     }
@@ -125,6 +128,7 @@ internal class DocumentSave(private val context: Context, private val selected: 
                     checkActive(job)
                     job.code = codes.getAndUpdate { if (it == 65535) 902 else it + 1 }
                     job.launchedAt = System.currentTimeMillis()
+                    if (job.source is ArchiveDownload) previews.park(job.source)
                     launch(createDocument(name), job.code)
                 } catch (_: Exception) { finish(job, "ERROR") }
             }
@@ -146,6 +150,7 @@ internal class DocumentSave(private val context: Context, private val selected: 
             main.post {
                 finish(job, when (status) {
                     Status.STALE, Status.IDENTITY -> "STALE"
+                    Status.MALFORMED -> "DAMAGED"
                     Status.DENIED -> "DENIED"
                     Status.CANCELLED, Status.REVOKED -> "CANCELLED"
                     Status.INCOMPATIBLE -> "UPDATE_HOST"
@@ -240,6 +245,12 @@ internal class DocumentSave(private val context: Context, private val selected: 
     private fun finish(job: Job, status: String, name: String = "") {
         if (pending !== job) return
         pending = null
+        if (job.source is ArchiveDownload) {
+            job.source.close()
+            // A failed reconnect or a closed reader may never reclaim it.
+            val source = job.source
+            main.postDelayed({ previews.discard(source) }, 30_000)
+        }
         job.send(if (job.host.matchesPairing(selected())) status else "CANCELLED", name, 0)
     }
 

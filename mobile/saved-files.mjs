@@ -128,6 +128,17 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 		await button(/^Review.md/).tap();
 		await page.getByRole("heading", { name: "Review notes" }).waitFor();
 		await resize(...sizes[1]);
+		if (!base) {
+			await button("File actions").tap();
+			await button("Download file · Review.md").tap();
+			const source = await page.evaluate(() => {
+				window.downloadReply("CANCELLED");
+				return window.downloadSource;
+			});
+			assert.equal(source.original.kind, "queue");
+			assert.equal(source.original.attachmentId, zip.path);
+			assert.equal(source.original.revision, 3);
+		}
 		await back();
 		await button(/^Review.md/).waitFor();
 		await returnTo(archive);

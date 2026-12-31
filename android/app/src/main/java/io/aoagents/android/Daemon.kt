@@ -146,6 +146,12 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
         val pin = operation.original
         val preview = operation.preview
         val attachment = operation.attachment
+        val origin = preview?.let { ArchiveOrigin(host, operation.url, it) }
+        // Artifact history has already been checked on the new connection.
+        // Attachments require the reviewed endpoint's current headers too.
+        if (origin != null && preview.queue == null) previews?.resume(origin, work)?.let {
+            return mapOf("status" to 200, "body" to it, "requestId" to requestId)
+        }
         val download = pin != null || preview != null || attachment != null
         if (download) {
             request.header("Accept", "application/octet-stream").header("Accept-Encoding", "identity")
@@ -206,6 +212,12 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
                     if (response.headers.values("ETag").singleOrNull() != "\"$hash\"" ||
                         lengths.isNotEmpty() && lengths.singleOrNull() != size.toString()) fail(Status.STALE)
                 }
+                if (origin != null && preview.queue != null) {
+                    preview.queue.fingerprint(response.headers, preview.name, preview.size)
+                    previews?.resume(origin, work)?.let {
+                        return mapOf("status" to 200, "body" to it, "requestId" to requestId)
+                    }
+                }
                 val body = if (attachment != null) {
                     val digest = requireNotNull(attachment.queue).fingerprint(response.headers, attachment.name, attachment.size)
                     // Ownership probes need only the verified headers. The one
@@ -218,7 +230,7 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
                         emit(mapOf("received" to it))
                     }
                     emptyMap()
-                } else requireNotNull(previews).download(requireNotNull(preview), source, work, response.headers) {
+                } else requireNotNull(previews).download(requireNotNull(preview), source, work, response.headers, origin) {
                     emit(mapOf("received" to it))
                 }
                 return mapOf("status" to status, "body" to body, "requestId" to requestId)

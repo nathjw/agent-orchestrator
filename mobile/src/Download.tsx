@@ -18,11 +18,15 @@ export function sizeLabel(bytes: number) {
 
 // A caller may specify a historical version. Otherwise pin the newest row
 // only if it still matches the file the person tapped. Never pass a URL.
-export type DownloadSource = Readonly<{
+export type Original = Readonly<{
 	kind: "artifact"; handle: string; projectId: string; sessionId: string; createdAt: string;
 	artifactId: string; path: string; fingerprint: string; size: number; version?: number;
 }> | Readonly<{ kind: "queue"; handle: string } & QueueDownload> |
 	Readonly<{ kind: "prompt"; handle: string } & PromptAttachment>;
+
+export type DownloadSource = Original | Readonly<{
+	kind: "archive"; handle: string; original: Original; archive: string; entry?: string; name: string; bytes: number;
+}>;
 
 type Source = DownloadSource | ChangeSource;
 
@@ -31,7 +35,10 @@ function filename(source: Source) {
 	return source.kind === "artifact" ? source.path : source.name;
 }
 
-export function canDownload(source: DownloadSource) {
+export function canDownload(source: DownloadSource): boolean {
+	if (source.kind === "archive") return !!(source.archive && source.name && source.handle === source.original.handle) &&
+		(source.entry === undefined || !!source.entry) && Number.isSafeInteger(source.bytes) && source.bytes >= 0 &&
+		canDownload(source.original);
 	if (source.kind !== "artifact") {
 		const key = source.kind === "prompt" ? source.identity : source.attachmentId;
 		if (!source.handle || typeof source.mimeType !== "string" || !source.name || source.name === "." || source.name === ".." ||
@@ -47,27 +54,31 @@ export function canDownload(source: DownloadSource) {
 }
 
 type Notice = {
-	source: Source; state: "saving" | "saved" | "error" | "interrupted" | "offline" | "stale" | "denied" | "update";
+	source: Source; state: "saving" | "saved" | "error" | "interrupted" | "offline" | "stale" | "denied" | "update" | "damaged";
 	progress?: number; name?: string;
 };
 // A modal makes the rest of the document inert. Keep status and Retry
 // in its top layer while DocumentsUI retires the foreground connection.
 export const DownloadDialog = createContext<((dialog: HTMLDialogElement | null) => void) | undefined>(undefined);
-export const Downloads = createContext<((source: Source, stale?: () => void) => void) | undefined>(undefined);
+export const Downloads = createContext<((source: Source, stale?: () => void, damaged?: () => void) => void) | undefined>(undefined);
 export const Saving = createContext<Source | undefined>(undefined);
 let sequence = 0;
 
-export function Download({ source, label: customLabel, display = "icon", close, stale }: {
-	source: DownloadSource; label?: string; display?: "icon" | "row" | "version" | "fallback"; close?: () => void; stale?: () => void;
+export function Download({ source, label: customLabel, display = "icon", close, stale, damaged }: {
+	source: DownloadSource; label?: string; display?: "icon" | "row" | "version" | "fallback"; close?: () => void; stale?: () => void; damaged?: () => void;
 }) {
 	const start = useContext(Downloads);
-	const label = display === "version" && source.kind === "artifact" ? "Download version " + source.version :
+	const member = source.kind === "archive" && source.entry;
+	const action = source.kind === "archive" ? member ? "Download file" : "Download ZIP" : "Download";
+	const label = source.kind === "archive" ? action + " · " + source.name :
+		display === "version" && source.kind === "artifact" ? "Download version " + source.version :
 		display === "icon" || source.kind === "prompt" ? "Download " + filename(source) : "Download";
 	return <button type="button" className={"ghost " + (display === "icon" ? "download" : "download-" + display)}
-		aria-label={customLabel ?? label} disabled={!start || !canDownload(source)} onClick={() => { close?.(); start?.(source, stale); }}>
+		aria-label={customLabel ?? label} disabled={!start || !canDownload(source)} onClick={() => { close?.(); start?.(source, stale, damaged); }}>
 		<DownloadIcon aria-hidden />
-		{(display === "row" || display === "fallback") && "Download"}
-		{display === "row" && <small>{sizeLabel(source.kind === "artifact" ? source.size : source.bytes)}</small>}
+		{(display === "row" || display === "fallback") && action}
+		{display === "row" && <small>{member ? <bdi>{source.name}</bdi> :
+			sizeLabel(source.kind === "artifact" ? source.size : source.bytes)}</small>}
 	</button>;
 }
 
@@ -85,7 +96,7 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 		return () => clearTimeout(timer);
 	}, [notice]);
 
-	async function start(source: Source, onStale?: () => void) {
+	async function start(source: Source, onStale?: () => void, damaged?: () => void) {
 		if (active.current) return;
 		refresh.current = onStale;
 		const port = window.aoDownloads;
@@ -126,6 +137,7 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 					case "SAVING": return show({ source, state: "saving", progress: reply.progress });
 					case "SAVED": return finish({ source, state: "saved", name: reply.name });
 					case "CANCELLED": return finish();
+					case "DAMAGED": damaged?.(); return finish({ source, state: "damaged" });
 					case "DENIED": return finish({ source, state: "denied" });
 					case "STALE": onStale?.(); return finish({ source, state: "stale" });
 					case "UPDATE_HOST": return finish({ source, state: "update" });
@@ -135,7 +147,8 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 				}
 			};
 			const { handle: _, ...pin } = source;
-			port.postMessage(JSON.stringify({ v: 1, id, ...client.scope, op: "save", source: pin }));
+			const payload = pin.kind === "archive" ? { ...pin, original: { ...pin.original, handle: undefined } } : pin;
+			port.postMessage(JSON.stringify({ v: 1, id, ...client.scope, op: "save", source: payload }));
 		} catch (error) {
 			const stale = error instanceof HostError && (error.status === 404 || error.failure === "STALE");
 			finish({ source, state: stale ? "stale" : "offline" });
@@ -155,8 +168,8 @@ function DownloadNotice({ notice, retry, close, dialog }: { dialog: HTMLDialogEl
 	const { safe } = useWindow();
 	const { source, state, progress } = notice;
 	const saving = state === "saving";
-	const retryable = state === "error" || state === "offline" || state === "interrupted";
-	const name = state === "saved" ? notice.name : filename(source).split("/").at(-1);
+	const retryable = source.kind !== "archive" && (state === "error" || state === "offline" || state === "interrupted");
+	const name = state === "saved" && notice.name ? notice.name : filename(source).split("/").at(-1);
 	const layer = <div className="download-layer" style={safe}>
 		<div className={"download-notice " + state}>
 			{retryable ? <button className="ghost dismiss-error" onClick={close} aria-label="Dismiss download error">
@@ -171,6 +184,7 @@ function DownloadNotice({ notice, retry, close, dialog }: { dialog: HTMLDialogEl
 					{source.side === "before" ? "Base · " + short(source.expectedBaseSha) : "prNumber" in source ?
 						"PR #" + source.prNumber + " · " + short(source.expectedTipSha) : "Working file"}
 				</small>}
+				{state === "damaged" && <small>This file is damaged. You can still open the other files.</small>}
 				{state === "error" && <small>Choose another location.</small>}
 				{state === "interrupted" && <small>Transfer interrupted. Try again.</small>}
 				{state === "update" && <small>Update AO on the host to download this file.</small>}

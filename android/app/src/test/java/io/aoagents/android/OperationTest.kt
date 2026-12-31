@@ -25,6 +25,12 @@ class OperationTest {
         val original = request + mapOf("thumbnail" to false, "bytes" to FILE_LIMIT.toDouble())
         assertEquals(FILE_LIMIT, Operation.from(url, "downloadConversationImage", original).preview!!.size)
         assertThrows(Failure::class.java) { Operation.from(url, "downloadConversationImage", original + ("bytes" to FILE_LIMIT + 1.0)) }
+        val archive = original + mapOf("name" to "Survey.zip", "mimeType" to "application/zip", "identity" to "attachment-$token.zip")
+        val zip = Operation.from(url, "downloadConversationImage", archive)
+        assertEquals("/api/v1/sessions/task/conversation/attachment", zip.url.encodedPath)
+        assertEquals("sequence=5&token=$token", zip.url.query)
+        for (bad in listOf("thumbnail" to true, "reviewId" to "review", "token" to "", "mimeType" to "text/html"))
+            assertThrows(Exception::class.java) { Operation.from(url, "downloadConversationImage", archive + bad) }
         assertEquals(16, overviewSample(4096, 3072, true))
         for (bad in listOf("token" to "../map", "bytes" to 16777217.0, "name" to "https://host/p.png",
             "identity" to "attachment-1.png", "path" to "file", "sessionId" to "../task", "mimeType" to "image/svg+xml",

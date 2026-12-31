@@ -100,11 +100,13 @@ private data class Record(
 ) {
     val directory = name.endsWith('/')
     private val encrypted = flags and 0x2041 != 0 || method == 99
+    private val supported = method in setOf(0, 8) && flags and 0x080e.inv() == 0
+    val exportable = !directory && !encrypted && supported && size <= FILE_LIMIT && size <= packed * MAX_RATIO
     val type = when {
         directory -> "folder"
         encrypted -> "encrypted"
-        method != 0 && method != 8 || flags and 0x080e.inv() != 0 -> "unsupported"
-        size > FILE_LIMIT || size > packed * MAX_RATIO -> "limit"
+        !supported -> "unsupported"
+        !exportable -> "limit"
         else -> kind(name)
     }
 
@@ -193,7 +195,7 @@ private fun index(file: RandomAccessFile, budget: Budget): List<Record> {
         valid(dos and 0x408 == 0 && (dos and 16 == 0 || name.endsWith('/')))
         val record = Record(central.uint(pos + 42), name, central.word(pos + 8), central.word(pos + 10),
             central.uint(pos + 16), central.uint(pos + 20), central.uint(pos + 24))
-        if (record.type in setOf("image", "pdf", "text", "markdown")) total += record.size
+        if (record.exportable) total += record.size
         limit(total <= MAX_TOTAL)
         pos = next
         record
@@ -209,7 +211,7 @@ private class Node(val name: String, val parent: String?, val folder: Boolean) {
     val id = UUID.randomUUID().toString()
     var record: Record? = null
     fun metadata() = mapOf("id" to id, "parent" to parent, "name" to name,
-        "kind" to (record?.type ?: "folder"), "bytes" to (record?.size ?: 0L))
+        "exportable" to (record?.exportable == true), "kind" to (record?.type ?: "folder"), "bytes" to (record?.size ?: 0L))
 }
 
 private val unsafe = Regex("""[\\:\p{Cc}\p{Cf}\u2044\u2215\uff0f\uff3c]""")
@@ -241,7 +243,25 @@ private fun tree(records: List<Record>, budget: Budget): Map<String, Node> {
     return paths.values.associateBy { it.id }
 }
 
-internal class ZipArchive(val owner: String, private val file: RandomAccessFile, work: Work) : AutoCloseable {
+// Reader, accepted save and picker return share one read-only, unlinked
+// descriptor. All reads are positional. Reopening issues fresh capabilities.
+internal class ArchiveFile(val file: RandomAccessFile, val origin: ArchiveOrigin?) : AutoCloseable {
+    private var references = 1
+
+    @Synchronized fun retain(): ArchiveFile {
+        if (references == 0) fail(Status.STALE)
+        references++
+        return this
+    }
+
+    @Synchronized override fun close() {
+        check(references > 0)
+        if (--references == 0) file.close()
+    }
+}
+
+internal class ZipArchive(val owner: String, val snapshot: ArchiveFile, work: Work) : AutoCloseable {
+    private val file = snapshot.file
     val id = UUID.randomUUID().toString()
     private val entries = try {
         val budget = Budget(work)
@@ -250,7 +270,7 @@ internal class ZipArchive(val owner: String, private val file: RandomAccessFile,
 
     fun listing() = mapOf("kind" to "archive", "archive" to id, "entries" to entries.values.map { it.metadata() })
 
-    override fun close() = file.close()
+    override fun close() = snapshot.close()
 
     // Only a token issued for this exact snapshot can select data. Never
     // use a name to look up bytes, or give the decoder the ZIP descriptor.
@@ -258,6 +278,20 @@ internal class ZipArchive(val owner: String, private val file: RandomAccessFile,
         val record = entries[entry]?.record ?: fail(Status.STALE)
         if (record.type == "limit") fail(Status.LIMIT)
         if (record.type !in setOf("image", "pdf", "text", "markdown")) fail(Status.DENIED)
+        return extract(record, output, work)
+    }
+
+    private fun selectable(entry: String): Record {
+        val record = entries[entry]?.record ?: fail(Status.STALE)
+        if (!record.exportable) fail(Status.DENIED)
+        return record
+    }
+
+    fun selection(entry: String): Pair<String, Long> = selectable(entry).let { it.name.substringAfterLast('/') to it.size }
+
+    fun export(entry: String, output: RandomAccessFile, work: Work) = extract(selectable(entry), output, work)
+
+    private fun extract(record: Record, output: RandomAccessFile, work: Work): String {
         val budget = Budget(work)
         val input = ByteBuffer.allocate(32768)
         val decoded = ByteArray(32768)

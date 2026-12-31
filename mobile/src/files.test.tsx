@@ -1160,7 +1160,7 @@ it.each(["artifact", "queue"])("restores a nested %s ZIP folder against fresh en
 			{ kind: "folder", name: "Inner", id: id + "-other", bytes: 0 },
 			{ kind: "folder", name: "Outer", id: id + "-a", bytes: 0 },
 			{ kind: "folder", name: "Inner", id: id + "-b", parent: id + "-a", bytes: 0 },
-			{ kind: "text", name: "file.txt", id: id + "-c", parent: id + "-b", bytes: 12 },
+			{ kind: "text", name: "file.txt", exportable: true, id: id + "-c", parent: id + "-b", bytes: 12 },
 		] } });
 	const one = connect("one"), two = connect("two");
 	const view = (client?: PairedClient) => <Workspace handle={handle} port={checkpoint}><DownloadProvider client={client}>
@@ -1172,16 +1172,73 @@ it.each(["artifact", "queue"])("restores a nested %s ZIP folder against fresh en
 	fireEvent.click(await screen.findByText("Outer"));
 	fireEvent.click(screen.getByText("Inner"));
 	fireEvent.click(screen.getByLabelText("File actions"));
-	fireEvent.click(screen.getByText("Download"));
+	fireEvent.click(screen.getByText("Download ZIP"));
+	expect(sent[0].source).toMatchObject({ kind: "archive", archive: "one", bytes: spec.bytes, name: zip.name, original: { kind } });
+	expect(sent[0].source).not.toHaveProperty("entry");
 	app.rerender(view());
 	reply(sent[0].id, "CANCELLED");
 	app.rerender(view(two.client));
 	fireEvent.click(await screen.findByText("file.txt"));
 	await screen.findByText("Fresh member");
 	expect(two.calls.at(-1)?.args).toEqual({ archive: "two", entry: "two-c", page: 1 });
+	fireEvent.click(screen.getByLabelText("File actions"));
+	fireEvent.click(screen.getByLabelText("Download file · file.txt"));
+	expect(sent[1].source).toMatchObject({ kind: "archive", archive: "two", entry: "two-c", name: "file.txt", bytes: 12 });
+	app.rerender(view());
+	reply(sent[1].id, "SAVED", "file.txt");
+	const three = connect("three");
+	app.rerender(view(three.client));
+	await screen.findByText("Fresh member");
+	expect(three.calls.at(-1)?.args).toEqual({ archive: "three", entry: "three-c", page: 1 });
 	fireEvent.click(screen.getByLabelText("Back to Inner"));
 	fireEvent.click(screen.getByLabelText("Back to Outer"));
 	expect(screen.getByLabelText("Back to sample.zip")).toBeVisible();
+});
+
+it("offers only safe inert bytes from a reviewed ZIP and isolates a corrupt entry", async () => {
+	const zip = { ...spec, name: "sample.zip", mimeType: "application/zip", path: spec.path.replace(".md", ".zip") };
+	const { sent, reply } = downloads();
+	const { client, calls } = paired(() => ({ body: { kind: "archive", archive: "snapshot", entries: [
+		{ id: "zero", kind: "unsupported", name: "empty.bin", bytes: 0, exportable: true },
+		{ id: "other", kind: "unsupported", name: "method.bin", bytes: 20, exportable: false },
+		{ id: "secret", kind: "encrypted", name: "locked.txt", bytes: 20, exportable: false },
+		{ id: "big", kind: "limit", name: "bomb.txt", bytes: 10000000, exportable: false },
+		{ id: "nested", kind: "nested", name: "more.zip", bytes: 300, exportable: true },
+		{ id: "site", kind: "html", name: "map.html", bytes: 400, exportable: true },
+	] } }));
+	render(<Workspace handle={handle} port={checkpoint}><DownloadProvider client={client}>
+		<QueuePreview client={client} files={[zip]} selected={zip} />
+	</DownloadProvider></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	await screen.findByText("6 files");
+	for (const name of ["method.bin", "locked.txt", "bomb.txt"]) {
+		fireEvent.click(screen.getByText(name));
+		expect(screen.queryByLabelText(/^Download file/)).toBeNull();
+	}
+	for (const [name, entry] of [["more.zip", "nested"], ["map.html", "site"], ["empty.bin", "zero"]]) {
+		fireEvent.click(screen.getByText(name));
+		fireEvent.click(screen.getByLabelText("Download file · " + name));
+		const request = sent.at(-1)!;
+		expect(request.source).toMatchObject({ kind: "archive", archive: "snapshot", entry, name,
+			original: { kind: "queue", attachmentId: zip.path, revision: 3 } });
+		reply(request.id, entry === "nested" ? "DAMAGED" : "CANCELLED");
+		if (entry === "nested") {
+			expect(screen.getByRole("alert")).toHaveTextContent("damaged");
+			expect(screen.queryByLabelText(/^Download file/)).toBeNull();
+		}
+	}
+	expect(calls.map(call => call.op)).toEqual(["downloadWorkQueueAttachment"]);
+});
+
+it("keeps the original file fallback for a ZIP that cannot be indexed", async () => {
+	const { sent } = downloads();
+	const { client } = readerSession("review.zip", "one", () => ({ failure: "MALFORMED", status: 0 }));
+	render(<Workspace handle={handle} port={checkpoint}><DownloadProvider client={client}>
+		<View client={client} target={{ handle, project: "lab", sessionId: "archived", path: "review.zip" }} />
+	</DownloadProvider></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	fireEvent.click(await screen.findByText("Download"));
+	expect(sent[0].source).toMatchObject({ kind: "artifact", version: 2, path: "review.zip" });
 });
 
 it("keeps a saved queue pin through offline picker return and refuses a changed revision", () => {

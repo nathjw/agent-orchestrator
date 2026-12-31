@@ -249,7 +249,7 @@ try {
 			tasks[0].artifactFiles.push({ path: "survey-inner.png", size: 1842, sha256: "3".repeat(64) });
 			tasks[5].displayName = "Improve contour labels on high contrast walking maps";
 		}
-		if (map) tasks[0].artifactFiles.push({ path: "comparisons.zip", size: 1842, sha256: "3".repeat(64) },
+		if (map) tasks[0].artifactFiles.push({ path: "comparisons.zip", registered: true, id: "zip", size: 8912896, sha256: "3".repeat(64) },
 			{ path: "Map.pdf", size: 1842, sha256: "3".repeat(64) },
 			{ path: "reports/northern-footbridge-survey-notes.md", registered: true, id: "notes", size: 1842, sha256: "3".repeat(64) },
 			...["Stations.gif", "Readings.ts", "Checks.pdf", "Survey.bin"].map((path, i) =>
@@ -422,7 +422,7 @@ try {
 			else if (op === "getProjectWorkQueue") body = { queue: { projectId: "lab-0", running: false, revision: 1 }, defaults: { mode: "chat", autoReview: false, reviewer: { harness: "codex" }, taskAgents: [],
 				lead: { agent: "codex", agentConfig: { model: "atlas", permissions: "auto" } } }, lanes: [{ id: "survey", projectId: "lab-0", name: "Survey", paused: false, maxConcurrency: 2 }], items: [] };
 			else if (op === "listSessionArtifactVersions") body = { path: args.path,
-				versions: [3, 2].map(version => ({ version, size: 1842, fileFingerprint: String(version).repeat(64) })) };
+				versions: [3, 2].map(version => ({ version, size: args.path === "comparisons.zip" ? 8912896 : 1842, fileFingerprint: String(version).repeat(64) })) };
 			else if (gestures && window.detail && op === "previewVersion") body = {
 				kind: "image", pages: 1, src: "https://appassets.androidplatform.net/preview/" + crypto.randomUUID(),
 				frameOnly: false, detail: window.detail,

@@ -966,7 +966,12 @@ light views. Each open should fetch the original just once. Subsequent
 rechecks all sections of pinned text and returned responses before submission.
 
 The `--files` journey also checks ZIP navigation, pagination, focus, member
-readers and archive version changes at cover and unfolded sizes. The
+readers, downloads and archive version changes at cover and unfolded sizes.
+Use `--files --originals-base` with a comparison bundle in
+`mobile/.cache/base` and set `AO_CAPTURE` for matching archive screenshots.
+The downloads AVD saves a complete ZIP and five individual entries from
+one transfer, including two different files named Site.txt, a 38-page PDF,
+an opaque file and an empty file. It reads each result back from Downloads. The
 `--saved` journey returns from a ZIP member to its queue attachment. Run
 `ZipArchiveTest` for generated valid and malformed archives and
 `AndroidTransportTest` with the secondary fixture for a real queue upload,

@@ -138,6 +138,12 @@ export function PromptFiles({ content, files = [], gallery, sequence = 0, pendin
 			</small>);
 		} else rows.push(<details key={i} className="prompt-file">
 			<summary><FileIcon path={file.name} />{number}<bdi>{file.name}</bdi><span className="sr-only"> · {position}</span><ChevronRight /></summary>
+			{request && gallery && !request.reviewId && /\.zip$/i.test(request.name) &&
+				["application/zip", "application/x-zip-compressed", "application/octet-stream"].includes(request.mimeType.toLowerCase()) &&
+				<button className="ghost" aria-label={"Open " + request.name + " · " + position}
+					onClick={() => gallery.open({ handle: gallery.handle, project: gallery.row.projectId ?? "", prompt: request })}>
+					<FileIcon path={request.name} />Open ZIP
+				</button>}
 			{request && gallery ? <Download source={{ kind: "prompt", handle: gallery.handle, ...request }} display="row"
 				stale={() => refreshEntry?.(sequence, request.token)} /> :
 				<small>{file.mimeType} · {sizeLabel(file.bytes)} · Preview unavailable. Check Desktop.</small>}

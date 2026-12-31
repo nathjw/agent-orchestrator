@@ -4,6 +4,9 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
 import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -283,6 +286,73 @@ class DownloadTest {
 
     private fun MockWebServer.host() = Host("device", "Lab", url("/").toString(), "lab", "aod_" + "b".repeat(64))
     private fun raw() = MockResponse().setBody(bytes).setHeader("ETag", "\"$hash\"")
+
+    @Test fun saveArchiveAcrossPickerWithoutAnotherBodyOrStaleTokens() {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            zip.setComment("preserve me")
+            for ((name, data) in listOf("North/map.bin" to bytes.take(512), "South/map.bin" to "other", "empty.bin" to "")) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(data.toByteArray())
+                zip.closeEntry()
+            }
+        }
+        val bundle = output.toByteArray()
+        val digest = bundle.toByteString().sha256().hex()
+        MockWebServer().use { server ->
+            val host = server.host()
+            val url = destination(host.address, true)
+            val pin = fields + mapOf("path" to "files/original.zip", "size" to bundle.size.toDouble(), "fingerprint" to digest)
+            val op = Operation.download(url, pin)
+            val spec = Preview("files/original.zip", 0, digest, bundle.size)
+            val origin = ArchiveOrigin(host, op.url, spec)
+            val previews = Previews(Documents(temp.root)) { _, _, _, _, _ -> error("No renderer") }
+            var listing = previews.download(spec, Buffer().write(bundle), Work("reader"), okhttp3.Headers.headersOf(), origin)
+            fun history() {
+                val row = mapOf("version" to 2, "size" to bundle.size, "fileFingerprint" to digest)
+                server.send(mapOf("path" to spec.name, "versions" to listOf(row + ("version" to 3), row)))
+                val file = mapOf("registered" to true, "id" to "file", "path" to spec.name)
+                server.send(mapOf("session" to (standalone + ("artifactFiles" to listOf(file)))))
+            }
+            for ((name, content) in listOf("original.zip" to bundle, "map.bin" to bytes.take(512).toByteArray(), "empty.bin" to byteArrayOf())) {
+                val row = (listing["entries"] as List<*>).filterIsInstance<Map<*, *>>().firstOrNull { it["name"] == name }
+                val request = mapOf("kind" to "archive", "original" to pin, "archive" to listing["archive"],
+                    "bytes" to content.size.toDouble(), "name" to name) +
+                    (if (row != null) mapOf("entry" to row["id"]) else emptyMap())
+                fun source(args: Map<*, *> = request, current: Host = host) = previews.downloadSource(args, current, Work())
+                for (bad in listOf(request + ("original" to pin + ("version" to 3.0)), request + ("entry" to name),
+                    request + ("original" to pin + ("sessionId" to "other")), request + ("name" to "other.bin")))
+                    assertThrows(Exception::class.java) { source(bad) }
+                assertThrows(Failure::class.java) { source(current = host.updated(address = "https://other.invalid")) }
+                val snapshot = source().use { save ->
+                    history()
+                    assertEquals(name, save.verify())
+                    previews.park(save)
+                    previews.clear()
+                    assertThrows(Failure::class.java) { source() }
+                    assertNull(previews.resume(ArchiveOrigin(host, op.url, spec.copy(fingerprint = hash)), Work()))
+                    val interrupted = checkNotNull(previews.resume(origin, Work("interrupted")))
+                    previews.clear()
+                    listing = checkNotNull(previews.resume(origin, Work("reopened")))
+                    assertNotEquals(interrupted["archive"], listing["archive"])
+                    assertThrows(Failure::class.java) { source() }
+                    history()
+                    val saved = ByteArrayOutputStream()
+                    saveOriginal(temp.root, save, {}, {}) { saved }
+                    assertArrayEquals(content, saved.toByteArray())
+                    save.archive.snapshot
+                }
+                assertTrue(snapshot.file.channel.isOpen)
+                if (name == "empty.bin") {
+                    previews.clear("reopened")
+                    assertFalse(snapshot.file.channel.isOpen)
+                    assertNull(previews.resume(origin, Work()))
+                }
+            }
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+            assertEquals(36, server.requestCount) // metadata and identity checks only
+        }
+    }
 
     @Test fun savesExactAttachmentBytesOnlyThroughPinnedRoutes() {
         MockWebServer().use { server ->
