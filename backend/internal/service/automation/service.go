@@ -24,7 +24,8 @@ type Store interface {
 	CreateAutomation(context.Context, domain.Automation) (domain.Automation, error)
 	GetAutomation(context.Context, domain.AutomationID) (domain.Automation, bool, error)
 	ListAutomations(context.Context, domain.AutomationFilter) (domain.AutomationPage, error)
-	UpdateAutomation(context.Context, domain.Automation) (bool, error)
+	UpdateAutomation(context.Context, domain.Automation, *time.Time) (domain.Automation, bool, error)
+	ListAutomationVersions(context.Context, domain.AutomationID, int64, int64) (domain.AutomationVersionPage, error)
 	DeleteAutomation(context.Context, domain.AutomationID) (bool, error)
 	ListAutomationRuns(context.Context, domain.AutomationRunFilter) (domain.AutomationRunPage, error)
 	ListLatestAutomationRuns(context.Context, []domain.AutomationID) (map[domain.AutomationID]domain.AutomationRun, error)
@@ -81,18 +82,19 @@ type CreateInput struct {
 // UpdateInput distinguishes omitted fields from explicit false/empty values.
 // Supplying either schedule source replaces the schedule atomically.
 type UpdateInput struct {
-	DisplayName *string
-	Prompt      *string
-	UseCase     *string
-	Kind        *domain.SessionKind
-	Harness     *domain.AgentHarness
-	Model       *string
-	Mode        *string
-	Effort      *string
-	RRule       *string
-	Cron        *string
-	Timezone    *string
-	Enabled     *bool
+	ExpectedRevision *int64
+	DisplayName      *string
+	Prompt           *string
+	UseCase          *string
+	Kind             *domain.SessionKind
+	Harness          *domain.AgentHarness
+	Model            *string
+	Mode             *string
+	Effort           *string
+	RRule            *string
+	Cron             *string
+	Timezone         *string
+	Enabled          *bool
 }
 
 // Create validates, canonicalizes, and persists an automation definition.
@@ -172,6 +174,14 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 
 // Get returns one automation definition.
 func (s *Service) Get(ctx context.Context, id domain.AutomationID) (domain.Automation, error) {
+	rec, err := s.readDefinition(ctx, id)
+	if err != nil {
+		return domain.Automation{}, err
+	}
+	return s.withLatestRun(ctx, rec)
+}
+
+func (s *Service) readDefinition(ctx context.Context, id domain.AutomationID) (domain.Automation, error) {
 	rec, ok, err := s.store.GetAutomation(ctx, id)
 	if err != nil {
 		return domain.Automation{}, apierr.Internal("AUTOMATION_READ_FAILED", "Failed to read automation")
@@ -179,6 +189,11 @@ func (s *Service) Get(ctx context.Context, id domain.AutomationID) (domain.Autom
 	if !ok {
 		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
 	}
+	return rec, nil
+}
+
+func (s *Service) withLatestRun(ctx context.Context, rec domain.Automation) (domain.Automation, error) {
+	id := rec.ID
 	latest, err := s.store.ListLatestAutomationRuns(ctx, []domain.AutomationID{id})
 	if err != nil {
 		return domain.Automation{}, apierr.Internal("AUTOMATION_READ_FAILED", "Failed to read automation")
@@ -221,10 +236,17 @@ func (s *Service) List(ctx context.Context, filter domain.AutomationFilter) (dom
 // Update validates a partial definition update and recomputes the next future
 // occurrence when a schedule changes or a disabled definition is re-enabled.
 func (s *Service) Update(ctx context.Context, id domain.AutomationID, input UpdateInput) (domain.Automation, error) {
-	rec, err := s.Get(ctx, id)
+	rec, err := s.readDefinition(ctx, id)
 	if err != nil {
 		return domain.Automation{}, err
 	}
+	if input.ExpectedRevision != nil && *input.ExpectedRevision < 1 {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_REVISION", "Expected revision must be positive", nil)
+	}
+	if input.ExpectedRevision != nil && *input.ExpectedRevision != rec.Revision {
+		return domain.Automation{}, revisionConflict(rec.Revision)
+	}
+	original := rec
 	if input.UseCase != nil {
 		if !domain.ValidAutomationUseCase(*input.UseCase) {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_USE_CASE", "Unknown automation use case", nil)
@@ -269,48 +291,115 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		rec.Effort = strings.TrimSpace(*input.Effort)
 	}
 	now := s.clock().UTC()
-	scheduleChanged := input.RRule != nil || input.Cron != nil || input.Timezone != nil
-	if scheduleChanged {
-		rruleText, cronText, timezone := "", "", rec.Timezone
-		if input.RRule != nil {
-			rruleText = *input.RRule
-		}
-		if input.Cron != nil {
-			cronText = *input.Cron
-		}
-		if input.Timezone != nil {
-			timezone = *input.Timezone
-		}
-		anchorTimezone := ""
-		if input.RRule == nil && input.Cron == nil {
-			rruleText, anchorTimezone = rec.RRuleText, rec.Timezone
-		}
-		schedule, scheduleErr := CanonicalizeSchedule(ScheduleInput{RRule: rruleText, Cron: cronText, Timezone: timezone, AnchorTimezone: anchorTimezone}, now)
-		if scheduleErr != nil {
-			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", scheduleErr.Error(), nil)
-		}
-		rec.RRuleText, rec.Timezone, rec.NextRunAt = schedule.RRuleText, schedule.Timezone, schedule.NextRunAt
-	}
 	if input.Enabled != nil {
-		wasEnabled := rec.Enabled
 		rec.Enabled = *input.Enabled
-		if !wasEnabled && rec.Enabled && !scheduleChanged {
-			next, nextErr := NextOccurrence(rec.RRuleText, rec.Timezone, now)
-			if nextErr != nil {
-				return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", nextErr.Error(), nil)
-			}
-			rec.NextRunAt = next
+	}
+	var expectedNext *time.Time
+	resume := rec.Enabled && !original.Enabled
+	if input.RRule != nil || input.Cron != nil || input.Timezone != nil || resume {
+		schedule, err := scheduleForEdit(original, input.RRule, input.Cron, input.Timezone, now)
+		if err != nil {
+			return domain.Automation{}, err
 		}
+		if resume || schedule.RRuleText != original.RRuleText || schedule.Timezone != original.Timezone {
+			rec.RRuleText, rec.Timezone, rec.NextRunAt = schedule.RRuleText, schedule.Timezone, schedule.NextRunAt
+			expectedNext = &original.NextRunAt
+		}
+	}
+	if rec == original {
+		return s.withLatestRun(ctx, original)
 	}
 	rec.UpdatedAt = now
-	ok, err := s.store.UpdateAutomation(ctx, rec)
+	saved, ok, err := s.store.UpdateAutomation(ctx, rec, expectedNext)
 	if err != nil {
 		return domain.Automation{}, apierr.Internal("AUTOMATION_UPDATE_FAILED", "Failed to update automation")
 	}
 	if !ok {
-		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
+		current, err := s.readDefinition(ctx, id)
+		if err != nil {
+			return domain.Automation{}, err
+		}
+		if current.Revision == original.Revision {
+			return domain.Automation{}, apierr.Conflict("AUTOMATION_SCHEDULE_ADVANCED", "Schedule advanced during edit. Refresh and retry.", nil)
+		}
+		return domain.Automation{}, revisionConflict(current.Revision)
 	}
-	return s.Get(ctx, id)
+	return s.withLatestRun(ctx, saved)
+}
+
+func revisionConflict(current int64) error {
+	return apierr.Conflict("AUTOMATION_REVISION_CONFLICT", "Automation changed. Reload before saving.", map[string]any{"currentRevision": current})
+}
+
+// Versions returns a page ordered by descending configuration revision.
+func (s *Service) Versions(ctx context.Context, id domain.AutomationID, before, limit int64) (domain.AutomationVersionPage, error) {
+	if before < 0 || limit < 1 || limit > 100 {
+		return domain.AutomationVersionPage{}, apierr.Invalid("INVALID_PAGINATION", "Invalid version page", nil)
+	}
+	if _, err := s.readDefinition(ctx, id); err != nil {
+		return domain.AutomationVersionPage{}, err
+	}
+	page, err := s.store.ListAutomationVersions(ctx, id, before, limit)
+	if err != nil {
+		return domain.AutomationVersionPage{}, apierr.Internal("AUTOMATION_VERSION_LIST_FAILED", "Failed to list automation versions")
+	}
+	return page, nil
+}
+
+// PreviewInput can describe a new schedule or a partial edit to an existing one.
+type PreviewInput struct {
+	AutomationID          domain.AutomationID
+	RRule, Cron, Timezone *string
+	Count                 *int
+}
+
+// Preview is read-only. It uses the same clock, edit semantics and recurrence
+// calculation as a save, without allocating an occurrence or advancing a cursor.
+func (s *Service) Preview(ctx context.Context, input PreviewInput) (Schedule, error) {
+	count := 5
+	if input.Count != nil {
+		count = *input.Count
+	}
+	if count < 1 || count > MaxPreviewCount {
+		return Schedule{}, apierr.Invalid("INVALID_PREVIEW_COUNT", "Invalid number of occurrences", nil)
+	}
+	var rec domain.Automation
+	if input.AutomationID != "" {
+		var err error
+		rec, err = s.readDefinition(ctx, input.AutomationID)
+		if err != nil {
+			return Schedule{}, err
+		}
+	}
+	schedule, err := scheduleForEdit(rec, input.RRule, input.Cron, input.Timezone, s.clock().UTC())
+	if err != nil {
+		return Schedule{}, err
+	}
+	schedule.NextRuns = schedule.NextRuns[:min(count, len(schedule.NextRuns))]
+	return schedule, nil
+}
+
+func scheduleForEdit(rec domain.Automation, rule, cron, zone *string, now time.Time) (Schedule, error) {
+	input := ScheduleInput{Timezone: rec.Timezone}
+	if zone != nil {
+		input.Timezone = *zone
+	}
+	if rule != nil {
+		input.RRule = *rule
+	}
+	if cron != nil {
+		input.Cron = *cron
+	}
+	if rule == nil && cron == nil {
+		input.RRule, input.AnchorTimezone = rec.RRuleText, rec.Timezone
+	} else if strings.TrimSpace(input.Timezone) == rec.Timezone {
+		input.PreviousRule = rec.RRuleText
+	}
+	schedule, err := CanonicalizeSchedule(input, now)
+	if err != nil {
+		return Schedule{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", err.Error(), nil)
+	}
+	return schedule, nil
 }
 
 // Delete removes a definition and its run history. Linked sessions survive by

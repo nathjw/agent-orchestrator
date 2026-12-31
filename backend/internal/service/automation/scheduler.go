@@ -31,7 +31,8 @@ type SessionSpawner interface {
 // tests and alternate read adapters need not implement daemon-only operations.
 type schedulerStore interface {
 	ListDueAutomations(context.Context, time.Time, int64) ([]domain.Automation, error)
-	MaterializeAutomationRuns(context.Context, domain.AutomationID, time.Time, []domain.AutomationRun, time.Time, time.Time, time.Time) (bool, error)
+	GetAutomationDispatch(context.Context, domain.AutomationRunID) (domain.AutomationVersion, bool, error)
+	MaterializeAutomationRuns(context.Context, domain.Automation, []domain.AutomationRun, time.Time, time.Time) (bool, error)
 	ClaimNextAutomationRun(context.Context, time.Time, time.Time) (domain.AutomationRun, bool, error)
 	ListActiveAutomationRuns(context.Context) ([]domain.AutomationRun, error)
 	GetSessionByAutomationRunID(context.Context, domain.AutomationRunID) (domain.SessionRecord, bool, error)
@@ -133,16 +134,21 @@ func (s *Service) materializeDefinition(ctx context.Context, store schedulerStor
 	if len(runs) == 0 {
 		return nil
 	}
-	_, err := store.MaterializeAutomationRuns(ctx, definition.ID, definition.NextRunAt, runs, last, occurrence, now)
+	_, err := store.MaterializeAutomationRuns(ctx, definition, runs, last, occurrence)
 	return err
 }
 
 func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain.AutomationRun, now time.Time) error {
-	definition, err := s.Get(ctx, run.AutomationID)
-	if err != nil {
-		message := runError(err)
-		_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, message, now)
-		return errors.Join(err, markErr)
+	// A claim can wait behind other launches. Check revocations again here,
+	// but never substitute the current prompt or launch settings.
+	definition, allowed, err := store.GetAutomationDispatch(ctx, run.ID)
+	if err != nil || !allowed {
+		message := "Automation dispatch revoked"
+		if err != nil {
+			message = runError(err)
+		}
+		_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, message, now)
+		return errors.Join(err, releaseErr)
 	}
 	if s.spawner == nil {
 		err := fmt.Errorf("session spawner is unavailable")

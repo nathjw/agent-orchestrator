@@ -35,15 +35,16 @@ func (f *schedulerMemoryStore) ListDueAutomations(_ context.Context, now time.Ti
 	return out, nil
 }
 
-func (f *schedulerMemoryStore) MaterializeAutomationRuns(_ context.Context, id domain.AutomationID, expected time.Time, runs []domain.AutomationRun, last, next, updated time.Time) (bool, error) {
+func (f *schedulerMemoryStore) MaterializeAutomationRuns(_ context.Context, definition domain.Automation, runs []domain.AutomationRun, last, next time.Time) (bool, error) {
+	id := definition.ID
 	rec := f.automations[id]
-	if !rec.Enabled || !rec.NextRunAt.Equal(expected) {
+	if !rec.Enabled || rec.Revision != definition.Revision || !rec.NextRunAt.Equal(definition.NextRunAt) {
 		return false, nil
 	}
 	for _, run := range runs {
 		f.runs[run.ID] = run
 	}
-	rec.LastRunAt, rec.NextRunAt, rec.UpdatedAt = &last, next, updated
+	rec.LastRunAt, rec.NextRunAt = &last, next
 	f.automations[id] = rec
 	return true, nil
 }
@@ -555,4 +556,9 @@ func TestTickFailsTerminatedRetainedSeedWithoutKilling(t *testing.T) {
 	if len(spawner.kills) != 0 {
 		t.Fatalf("kills = %v, want no teardown for terminated seed", spawner.kills)
 	}
+}
+
+func (f *schedulerMemoryStore) GetAutomationDispatch(_ context.Context, id domain.AutomationRunID) (domain.AutomationVersion, bool, error) {
+	a := f.automations[f.runs[id].AutomationID]
+	return domain.AutomationVersion{ProjectID: a.ProjectID, Kind: a.Kind, Harness: a.Harness, Model: a.Model, Effort: a.Effort, Mode: a.Mode, Prompt: a.Prompt, DisplayName: a.DisplayName}, a.Enabled, nil
 }

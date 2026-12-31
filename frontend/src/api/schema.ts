@@ -861,6 +861,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/automations/{automationId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List immutable automation configurations newest first */
+        get: operations["listAutomationVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get supported recurring schedules and editing features */
+        get: operations["getAutomationCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate a schedule and preview future instants without saving */
+        post: operations["previewAutomation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/awake": {
         parameters: {
             query?: never;
@@ -6532,6 +6583,28 @@ export interface components {
             /** Format: date-time */
             pausedAt: string;
         };
+        AutomationCapabilitiesResponse: {
+            conditionalUpdates: boolean;
+            cron: components["schemas"]["AutomationCronCapabilities"];
+            finiteRules: boolean;
+            kinds: string[];
+            maxPreviewCount: number;
+            minimumIntervalSeconds: number;
+            preview: boolean;
+            rruleFrequencies: string[];
+            rruleInterval: boolean;
+            timezoneFormat: string;
+            versions: boolean;
+        };
+        AutomationCronCapabilities: {
+            dayOfMonth: string;
+            hour: string;
+            minute: string;
+            month: string;
+            weekday: string[];
+            weekdayMax: number;
+            weekdayMin: number;
+        };
         AutomationEnvelope: {
             automation: components["schemas"]["AutomationResponse"];
         };
@@ -6554,6 +6627,8 @@ export interface components {
             nextRunAt: string;
             projectId: string;
             prompt: string;
+            /** Format: int64 */
+            revision: number;
             rrule: string;
             /** @enum {string} */
             templateId: "custom" | "daily_pr_review_v1" | "daily_issue_triage_v1" | "weekly_release_notes_v1";
@@ -6577,6 +6652,8 @@ export interface components {
             id: string;
             /** Format: date-time */
             leaseExpiresAt?: null | string;
+            /** @description Configuration revision at materialization. Absent for legacy runs. */
+            revision?: null | number;
             /** Format: date-time */
             scheduledFor: string;
             sessionId?: string;
@@ -6592,6 +6669,8 @@ export interface components {
             /** Format: date-time */
             finishedAt?: null | string;
             id: string;
+            /** @description Configuration revision at materialization. Absent for legacy runs. */
+            revision?: null | number;
             /** Format: date-time */
             scheduledFor: string;
             sessionId?: string;
@@ -6599,6 +6678,27 @@ export interface components {
             startedAt?: null | string;
             /** @enum {string} */
             status: "pending" | "spawning" | "running" | "completed" | "failed";
+        };
+        AutomationVersionResponse: {
+            automationId: string;
+            displayName: string;
+            effort?: string;
+            enabled: boolean;
+            harness?: string;
+            /** @enum {string} */
+            kind: "worker" | "orchestrator";
+            mode?: string;
+            model?: string;
+            projectId: string;
+            prompt: string;
+            /** Format: int64 */
+            revision: number;
+            rrule: string;
+            /** Format: date-time */
+            savedAt: string;
+            templateId: string;
+            timezone: string;
+            useCase: string;
         };
         AwakeApplication: {
             id: string;
@@ -8890,6 +8990,10 @@ export interface components {
             nextCursor?: string;
             runs: components["schemas"]["AutomationRunResponse"][];
         };
+        ListAutomationVersionsResponse: {
+            nextCursor?: string;
+            versions: components["schemas"]["AutomationVersionResponse"][];
+        };
         ListAutomationsResponse: {
             automations: components["schemas"]["AutomationResponse"][];
             nextCursor?: string;
@@ -9338,6 +9442,22 @@ export interface components {
         PrepareTaskResponse: {
             ok: boolean;
             taskPreparation?: string;
+        };
+        PreviewAutomationRequest: {
+            /** @description Inherit omitted schedule fields and the stored anchor for an existing definition. */
+            automationId?: string;
+            /** @description Defaults to five future instants. */
+            count?: null | number;
+            cron?: null | string;
+            rrule?: null | string;
+            timezone?: null | string;
+        };
+        PreviewAutomationResponse: {
+            /** Format: date-time */
+            anchor: string;
+            nextRuns: string[];
+            rrule: string;
+            timezone: string;
         };
         PrewarmChatAgentResponse: {
             /** @description Agent adapter identifier whose Chat check was started. */
@@ -11137,6 +11257,8 @@ export interface components {
             displayName?: null | string;
             effort?: null | string;
             enabled?: null | boolean;
+            /** @description Reject a stale save with HTTP 409. Omit for legacy clients. */
+            expectedRevision?: null | number;
             harness?: null | string;
             /** @enum {null|string} */
             kind?: "worker" | "orchestrator" | null;
@@ -15328,6 +15450,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Internal Server Error */
             500: {
                 headers: {
@@ -15370,6 +15501,184 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListAutomationRunsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listAutomationVersions: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Automation identifier. */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListAutomationVersionsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getAutomationCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationCapabilitiesResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    previewAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewAutomationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewAutomationResponse"];
                 };
             };
             /** @description Bad Request */

@@ -16,6 +16,7 @@ import (
 )
 
 type fakeAutomationService struct {
+	AutomationService
 	created automationsvc.CreateInput
 	updated automationsvc.UpdateInput
 	items   []domain.Automation

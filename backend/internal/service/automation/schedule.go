@@ -3,6 +3,7 @@ package automation
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,20 +12,26 @@ import (
 )
 
 // ScheduleInput is the user-facing schedule choice. Exactly one source is set.
-// AnchorTimezone is set only when RRule is a persisted rule being moved to a
-// new Timezone, and names the zone its DTSTART anchor was stored in.
+// PreviousRule preserves an unchanged bare schedule. AnchorTimezone is set
+// only when moving a persisted schedule to another timezone.
 type ScheduleInput struct {
 	RRule          string
 	Cron           string
 	Timezone       string
+	PreviousRule   string
 	AnchorTimezone string
 }
 
-// Schedule is the canonical durable rule and its first future occurrence.
+// MaxPreviewCount bounds the number of instants returned in one preview.
+const MaxPreviewCount = 16
+
+// Schedule is a canonical durable rule and its upcoming instants.
 type Schedule struct {
 	RRuleText string
 	Timezone  string
+	Anchor    time.Time
 	NextRunAt time.Time
+	NextRuns  []time.Time
 }
 
 // CanonicalizeSchedule validates one schedule input and persists its DTSTART
@@ -69,35 +76,31 @@ func CanonicalizeSchedule(input ScheduleInput, now time.Time) (Schedule, error) 
 	if option.Freq == rrule.SECONDLY {
 		return Schedule{}, fmt.Errorf("schedule frequency cannot be faster than one minute")
 	}
-	if option.Count > 0 || !option.Until.IsZero() {
+	if strings.Contains(rruleText, "COUNT=") || strings.Contains(rruleText, "UNTIL=") {
 		return Schedule{}, fmt.Errorf("finite COUNT and UNTIL schedules are not supported")
 	}
-	if option.Dtstart.IsZero() {
-		option.Dtstart = now.In(loc).Truncate(time.Minute).Add(time.Minute)
+	if option.Interval == 0 && strings.Contains(rruleText, "INTERVAL=") {
+		return Schedule{}, fmt.Errorf("interval must be positive")
 	}
 	if len(option.Bysecond) > 1 {
 		return Schedule{}, fmt.Errorf("schedule frequency cannot be faster than one minute")
 	}
-	rule, err := rrule.NewRRule(*option)
+	if option.Dtstart.IsZero() {
+		// Compare parsed rules so field order and the RRULE prefix cannot
+		// change an interval's phase. Explicit replacement anchors win.
+		option.Dtstart = now.In(loc).Truncate(time.Minute).Add(time.Minute)
+		if input.PreviousRule != "" {
+			previous, err := rrule.StrToROptionInLocation(input.PreviousRule, loc)
+			if err == nil && !previous.Dtstart.IsZero() && previous.RRuleString() == option.RRuleString() {
+				option.Dtstart = previous.Dtstart
+			}
+		}
+	}
+	next, err := occurrences(*option, now, MaxPreviewCount+1)
 	if err != nil {
-		return Schedule{}, fmt.Errorf("build rrule: %w", err)
+		return Schedule{}, err
 	}
-	next := rule.After(now, false)
-	if next.IsZero() {
-		return Schedule{}, fmt.Errorf("schedule has no future occurrence")
-	}
-	previous := next
-	for i := 0; i < 16; i++ {
-		following := rule.After(previous, false)
-		if following.IsZero() {
-			break
-		}
-		if following.Sub(previous) < time.Minute {
-			return Schedule{}, fmt.Errorf("schedule frequency cannot be faster than one minute")
-		}
-		previous = following
-	}
-	return Schedule{RRuleText: option.String(), Timezone: zone, NextRunAt: next.UTC()}, nil
+	return Schedule{RRuleText: option.String(), Timezone: zone, Anchor: option.Dtstart.UTC(), NextRunAt: next[0], NextRuns: next}, nil
 }
 
 // rebaseRRule moves a persisted rule's DTSTART anchor into a new timezone.
@@ -162,15 +165,116 @@ func NextOccurrence(rruleText, timezone string, after time.Time) (time.Time, err
 	if err != nil {
 		return time.Time{}, fmt.Errorf("parse rrule: %w", err)
 	}
-	rule, err := rrule.NewRRule(*option)
+	next, err := occurrences(*option, after, 1)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("build rrule: %w", err)
+		return time.Time{}, err
 	}
-	next := rule.After(after, false)
-	if next.IsZero() {
-		return time.Time{}, fmt.Errorf("schedule has no future occurrence")
+	return next[0], nil
+}
+
+// Expand wall-clock candidates without DST normalization. Mapping each back
+// into the rule's location skips nonexistent local times and yields one
+// instant per repeated wall time. Preview and scheduler use this same iterator.
+func occurrences(option rrule.ROption, after time.Time, count int) ([]time.Time, error) {
+	if option.Dtstart.IsZero() {
+		return nil, fmt.Errorf("schedule requires a DTSTART anchor")
 	}
-	return next.UTC(), nil
+	// Keep interval arithmetic inside the RFC integer range. The library
+	// indexes Easter offsets directly into a year mask without bounds checks.
+	if option.Interval > 2147483647 {
+		return nil, fmt.Errorf("interval is too large")
+	}
+	for _, offset := range option.Byeaster {
+		if offset < -80 || offset > 250 {
+			return nil, fmt.Errorf("unsupported Easter offset")
+		}
+	}
+	loc := option.Dtstart.Location()
+	option.Dtstart = wallTime(option.Dtstart, time.UTC)
+	rule, err := rrule.NewRRule(option)
+	if err != nil {
+		return nil, fmt.Errorf("build rrule: %w", err)
+	}
+	if !reachableClock(option) {
+		return nil, fmt.Errorf("interval never reaches the specified time")
+	}
+	if err := validatePeriod(option); err != nil {
+		return nil, err
+	}
+	iter := rule.Iterator()
+	times := make([]time.Time, 0, count)
+	for len(times) < count {
+		wall, ok := iter()
+		if !ok {
+			break
+		}
+		candidate := wallTime(wall, loc)
+		if !candidate.After(after) || !wallTime(candidate, time.UTC).Equal(wall) {
+			continue
+		}
+		if len(times) > 0 && candidate.Sub(times[len(times)-1]) < time.Minute {
+			return nil, fmt.Errorf("schedule frequency cannot be faster than one minute")
+		}
+		times = append(times, candidate.UTC())
+	}
+	if len(times) == 0 {
+		return nil, fmt.Errorf("schedule has no future occurrence")
+	}
+	return times, nil
+}
+
+func wallTime(t time.Time, loc *time.Location) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, loc)
+}
+
+// rrule-go indexes ordinal weekdays before checking month boundaries,
+// and scans empty position sets until year 9999. Check both before Iterator.
+func validatePeriod(option rrule.ROption) error {
+	if option.Freq == rrule.MONTHLY || (option.Freq == rrule.YEARLY && len(option.Bymonth) > 0) {
+		for _, day := range option.Byweekday {
+			if day.N() < -5 || day.N() > 5 {
+				return fmt.Errorf("month-relative BYDAY ordinal must be between -5 and 5")
+			}
+		}
+	}
+	if len(option.Bysetpos) == 0 || (option.Freq != rrule.MINUTELY && option.Freq != rrule.HOURLY) {
+		return nil
+	}
+	// A missing component inherits one value from DTSTART. On a minutely
+	// rule BYMINUTE filters periods instead of expanding them.
+	candidates := max(1, len(option.Bysecond))
+	if option.Freq == rrule.HOURLY {
+		candidates *= max(1, len(option.Byminute))
+	}
+	for _, pos := range option.Bysetpos {
+		if pos >= -candidates && pos <= candidates {
+			return nil
+		}
+	}
+	return fmt.Errorf("BYSETPOS never selects a time in the frequency period")
+}
+
+// The RRULE iterator searches until a subdaily interval hits its clock
+// filters. Reject disjoint cycles before entering that unbounded search.
+func reachableClock(option rrule.ROption) bool {
+	if option.Freq != rrule.MINUTELY && option.Freq != rrule.HOURLY {
+		return true
+	}
+	step := max(option.Interval, 1) % 1440
+	if option.Freq == rrule.HOURLY {
+		step = step * 60 % 1440
+	}
+	start := option.Dtstart.Hour()*60 + option.Dtstart.Minute()
+	for minute := start; ; {
+		if (len(option.Byhour) == 0 || slices.Contains(option.Byhour, minute/60)) &&
+			(option.Freq == rrule.HOURLY || len(option.Byminute) == 0 || slices.Contains(option.Byminute, minute%60)) {
+			return true
+		}
+		minute = (minute + step) % 1440
+		if minute == start {
+			return false
+		}
+	}
 }
 
 // cronToRRule intentionally accepts the unambiguous minute/hour + optional

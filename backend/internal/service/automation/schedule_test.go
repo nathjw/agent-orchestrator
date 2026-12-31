@@ -150,3 +150,18 @@ func TestCanonicalizeScheduleKeepsDailyWallClockAcrossDST(t *testing.T) {
 		t.Fatalf("next run = %s, want %s", schedule.NextRunAt, want)
 	}
 }
+
+func TestValidSchedulePeriodBoundaries(t *testing.T) {
+	now := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	for _, rule := range []string{
+		"FREQ=MINUTELY;BYSETPOS=2,-1",
+		"FREQ=HOURLY;BYMINUTE=0,30;BYSETPOS=-2,3",
+		"FREQ=MONTHLY;BYDAY=-5MO",
+		"FREQ=YEARLY;BYMONTH=1;BYDAY=5FR",
+		"FREQ=YEARLY;BYDAY=-6MO",
+	} {
+		if _, err := CanonicalizeSchedule(ScheduleInput{RRule: rule, Timezone: "UTC"}, now); err != nil {
+			t.Errorf("%s: %v", rule, err)
+		}
+	}
+}
