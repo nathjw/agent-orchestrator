@@ -41,6 +41,7 @@ export const PortalSheets = createContext<{ present?: () => () => void } | undef
 
 interface SheetProps {
 	closeLabel?: string;
+	closeIcon?: ReactNode;
 	descriptionId?: string;
 	icon?: ReactNode;
 	title: string;
@@ -71,7 +72,8 @@ function panelFocus(dialog: HTMLDialogElement) {
 	return first?.matches("button:enabled:not(.danger)") ? first : dialog.querySelector("button");
 }
 
-export function Sheet({ title, closeLabel, descriptionId, icon, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, titlePane, headerRef, anchorBar, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
+export function Sheet({ title, closeLabel, closeIcon, descriptionId, icon, subtitle, returnAnchor, returnFocus, tools, children, actions, close,
+	dirty, discard, small, panel, titlePane, headerRef, anchorBar, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
 	const portal = useContext(PortalSheets);
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
@@ -142,7 +144,10 @@ export function Sheet({ title, closeLabel, descriptionId, icon, subtitle, return
 		observer?.observe(dialog);
 		return () => observer?.disconnect();
 	}, [anchorBar, safe]);
-	const exit = <button className="ghost" aria-label={closeLabel ?? (panel === "reply-reader" ? "Return to conversation" : done ? "Done" : "Close " + title)} disabled={dismissDisabled} onClick={dismiss}>{panel === "reply-reader" ? <ArrowLeft /> : done ? "Done" : <XIcon />}</button>;
+	const exit = <button className="ghost" aria-label={closeLabel ?? (panel === "reply-reader" ? "Return to conversation" : done ? "Done" : "Close " + title)}
+		disabled={dismissDisabled} onClick={dismiss}>
+		{panel === "reply-reader" ? <ArrowLeft /> : done ? "Done" : closeIcon ?? <XIcon />}
+	</button>;
 	const dialog = <dialog ref={ref} data-download-target={downloadTarget || undefined} data-file-reader={fileReader || undefined} data-title-menu={titlePane && ""}
 		style={titlePane ?? (panel === "drawer" ? drawerSafe : safe)} aria-label={header ? undefined : title}
 		aria-labelledby={header ? titleId : undefined} aria-describedby={descriptionId ?? (panel === "editor" && subtitle ? titleId + "-state" : undefined)}
