@@ -14,6 +14,8 @@ import type { PairedClient } from "./client";
 import { crossesGap, type Activity, type Message, type ThreadSnapshot } from "./conversation";
 import { Layers, Terminal } from "lucide-react";
 import { cadence, type Clock, type Stamp } from "./ChatTime";
+import { coordination } from "./Coordination";
+import { replacedMessageTools } from "../../frontend/src/thin-client/renderer/message-row";
 import { ReadBody } from "./ReplyReader";
 import { Markdown } from "./Markdown";
 import { useClearView, useView, type Scope } from "./Workspace";
@@ -33,12 +35,15 @@ type Step = { row: Activity; memory?: string; separate: boolean };
 export function humanSteer(item: Activity) {
 	return item.detail?.event === "steer" && item.detail.origin === "human" &&
 		!item.detail.senderSessionId && !item.detail.senderProjectId && !item.detail.senderDisplayName &&
-		!item.presentation?.metadata?.sender;
+		(!item.presentation?.metadata?.sender || !!item.presentation.embedded);
 }
 
 function ordinaryProgress(item: Activity) {
 	const meta = item.presentation?.metadata;
-	return (item.detail?.event === "agent.progress" || meta?.sourceKind === "agent_progress") &&
+	return item.presentation?.direction !== "outgoing" && !["failed", "cancelled"].includes(item.status) &&
+		!["unconfirmed", "failed", "cancelled"].includes(item.presentation?.delivery?.state ?? "") &&
+		!/[?？]/.test(string(item.detail?.text) || item.summary) &&
+		(item.detail?.event === "agent.progress" || meta?.sourceKind === "agent_progress") &&
 		(!meta || meta.intent === "progress" || meta.intent === "update") &&
 		!meta?.result && !meta?.requestId && !meta?.pause && !meta?.sources?.length && !item.presentation?.reports?.length;
 }
@@ -134,15 +139,22 @@ export function useTimeline(chat: ThreadSnapshot, hidden: Set<string>, scope: Sc
 	const context = useMemory(client, chat.sessionId, chat.activities.some(a => !!a.detail &&
 		toolKinds.includes(a.activityKind)));
 	const cache = useMemo(() => new WeakMap<Activity, Step>(), [context]);
-	const rows = useMemo(() => {
+	const { rows, replaced } = useMemo(() => {
 		const items = [...chat.messages, ...chat.activities].sort((a, b) => a.sequence - b.sequence);
 		const rows: (Message | Activity | Step[])[] = [];
+		// Only suppress a complete command with a unique structured counterpart.
+		// Its original payload and anchor move to that post.
+		const outgoing = chat.activities.filter(a => a.presentation?.direction === "outgoing" && coordination(a));
+		const replaced = replacedMessageTools(outgoing.length ? [...outgoing, ...chat.activities.filter(a =>
+			a.activityKind === "command" && !a.bodyRef && !a.metadataRef && !a.presentation && typeof a.detail?.command === "string" &&
+			(a.detail.output === undefined || typeof a.detail.output === "string") && !separate(a))] : []);
+		const suppressed = new Set([...replaced.values()].flat().map(tool => tool.id));
 		const seen = new Set<string>();
 		const promoted = new Set(chat.activities.flatMap(a => a.detail?.event === "steer" &&
 			typeof a.detail.sourceTurnId === "string" ? [a.detail.sourceTurnId] : []));
 		let boundary = false;
 		for (const item of items) {
-			if (seen.has(item.id)) continue;
+			if (seen.has(item.id) || suppressed.has(item.id)) continue;
 			seen.add(item.id);
 			if (item.kind === "message" && (hidden.has(item.id) ||
 				item.role === "user" && item.turnId && promoted.has(item.turnId))) {
@@ -161,7 +173,7 @@ export function useTimeline(chat: ThreadSnapshot, hidden: Set<string>, scope: Sc
 			else rows.push([step]);
 			boundary = false;
 		}
-		return rows;
+		return { rows, replaced };
 	}, [chat, hidden, context, cache]);
 	const [runs, save] = useView<Run[]>(scope, "expandedRuns", emptyRuns);
 	const revealed = useRef<string | undefined>(undefined);
@@ -185,7 +197,7 @@ export function useTimeline(chat: ThreadSnapshot, hidden: Set<string>, scope: Sc
 		}
 		return times;
 	}, [rows, clock]);
-	return { rows, times, runs, save };
+	return { rows, times, runs, save, replaced };
 }
 
 function title({ row, memory }: Step) {
@@ -372,7 +384,7 @@ function setRun(runs: Run[], start: number, end: number, expand: boolean) {
 	return next.length ? next.slice(-512) : undefined;
 }
 
-export function Steps({ rows, runs, save, ...props }: Props & { rows: Step[] } &
+export function Steps({ rows, runs, save, progress, ...props }: Props & { rows: Step[]; progress: (row: Activity) => React.ReactNode } &
 	Pick<ReturnType<typeof useTimeline>, "runs" | "save">) {
 	const first = rows[0].row;
 	const start = first.sequence, end = rows[rows.length - 1].row.sequence;
@@ -393,6 +405,7 @@ export function Steps({ rows, runs, save, ...props }: Props & { rows: Step[] } &
 			{summary && <span className="step-summary">{summary}</span>}<ChevronDown />
 		</button>
 		{expanded && rows.map(step => {
+			if (step.row.presentation && ordinaryProgress(step.row)) return progress(step.row);
 			const seq = step.row.sequence;
 			const restore = runs.some(([lo, hi]) => lo <= seq && seq <= hi);
 			return <StepRow key={step.row.id} step={step} {...props} restore={restore} onToggle={next => {

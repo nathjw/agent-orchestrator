@@ -3,7 +3,7 @@ import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } 
 import { ArrowUpRight, ChevronDown } from "../../renderer/components/app-icons";
 import { ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "../../renderer/components/chat/ChatMarkdown";
 import { cn } from "../../renderer/lib/utils";
-import type { MessageIdentity, MessagePresentation } from "./message-row";
+import { messageDelivery, messageIntentLabel, type MessageIdentity, type MessagePresentation } from "./message-row";
 
 import { completeMessageText, messageIntent, type IntentContent } from "./message-intent";
 import { MessageDetailsContext } from "./message-details-context";
@@ -51,17 +51,10 @@ export function MessageRow(props: MessageRowProps) {
 	const href = identity?.sessionId && projectId ? `ao://sessions/${encodeURIComponent(projectId)}/${encodeURIComponent(identity.sessionId)}` : undefined;
 	const batch = !outgoing && Boolean(props.carrierDelivery);
 	const delivery = (batch ? props.carrierDelivery : p?.delivery) ?? (props.progress ? { state: "recorded", recordedAt: props.createdAt } : props.queued ? { state: "queued", queuedAt: props.createdAt } : { state: "unknown" });
-	// Outgoing never displays recipient input state, even on a malformed future record.
-	const knownState = ["queued", "processed", "sent", "recorded", "failed", "cancelled", "unconfirmed", "unknown"].includes(delivery.state) ? delivery.state : "unknown";
-	const state = outgoing && !["sent", "recorded", "failed", "cancelled", "unconfirmed", "unknown"].includes(delivery.state) ? "unconfirmed" : knownState;
-	const pending = outgoing && state === "unconfirmed" && props.pendingDelivery;
-	const confirming = !outgoing && !batch && state === "unconfirmed" && p?.delivery.evidence === "provider_input_pending";
-	const deliveryStatus = confirming ? "Awaiting confirmation" : pending ? "Pending delivery" : state === "failed" && outgoing ? "Failed to send" : deliveryLabels[state];
-	const status = batch ? ["unknown", "unconfirmed"].includes(state) ? "Report batch" : `Report batch: ${deliveryStatus}` : deliveryStatus;
+	const { state, pending, confirming, status, times } = messageDelivery(delivery, outgoing, batch, props.pendingDelivery);
 	const direction = outgoing ? "To" : "From";
 	const intent = metadata?.intent ?? (props.progress ? "progress" : "unknown");
-	const intentLabels = { request: "Request", guidance: "Guidance", decision_request: "Decision needed", answer: "Answer", progress: "Progress", report: "Report", response_result: "Response result", combined_result: "Combined result", task_start_request: "Task start request", workflow_followup: "Follow-up" } as const;
-	const intentLabel = Object.hasOwn(intentLabels, intent) ? intentLabels[intent as keyof typeof intentLabels] : "Message";
+	const intentLabel = messageIntentLabel(intent);
 	const label = `${direction} ${name} · ${status}`;
 	const specialized = props.intentContent ?? messageIntent(props.text, metadata, props.reportState);
 	const attention = (!props.superseded && specialized.attention) || ["failed", "cancelled"].includes(state) || (state === "unconfirmed" && !pending && !confirming && !batch) || intent === "decision_request";
@@ -104,10 +97,6 @@ export function MessageRow(props: MessageRowProps) {
 		if (node.firstElementChild) observer.observe(node.firstElementChild);
 		return () => observer.disconnect();
 	}, [preview, fullText, open, canClamp, previewHasFocus]);
-	const times: [string, string | null | undefined][] = state === "sent" ? [["sent", delivery.sentAt]]
-		: state === "recorded" ? [["recorded", delivery.recordedAt]]
-		: state === "queued" ? [["queued", delivery.queuedAt]]
-		: state === "processed" ? [["queued", delivery.queuedAt], ["processed", delivery.processedAt]] : [];
 	const Icon = ArrowUpRight;
 	return <TimelineRow id={props.id} at={props.createdAt} important><article data-testid="message-row" aria-label={label} className="my-2 min-w-0 rounded-md border border-border bg-surface px-3 py-2 text-sm [overflow-wrap:anywhere]">
 		<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -168,14 +157,3 @@ export function MessageRow(props: MessageRowProps) {
 		</div>
 	</article></TimelineRow>;
 }
-
-const deliveryLabels = {
-	queued: "Queued",
-	processed: "Processed",
-	sent: "Sent",
-	recorded: "Recorded",
-	unknown: "Delivery unknown",
-	unconfirmed: "Delivery unconfirmed",
-	cancelled: "Cancelled",
-	failed: "Failed",
-};

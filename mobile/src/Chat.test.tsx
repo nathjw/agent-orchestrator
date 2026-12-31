@@ -5170,3 +5170,322 @@ it("keeps nine deferred queue pages stable across polls and rechecks a cancellat
 	expect(reads).toHaveLength(0);
 	client.close();
 }, 15000);
+
+type Projection = NonNullable<Message["presentation"]>;
+const sayHi = { kind: "session", projectId: "park", sessionId: "child", displayName: "Say hi" };
+const callbackText = `[AO completion] Request hello-id
+Agent/session: child
+Requested turn outcome: completed. This records the requested turn ending, not completion of the wider task or PR.
+Response excerpt:
+Hi
+Read exact final result: ao work result hello-id
+No acknowledgement or status check is needed. This callback queues behind active work. Normal send wakes the model even with --notify none; send only actionable new work.`;
+function notice(sequence: number, meta: Partial<NonNullable<Projection["metadata"]>> = {}, activity = false): Projection {
+	const source = { id: String(sequence), kind: activity ? "conversation_activity" as const : "conversation_message" as const };
+	return { version: 1, source, text: { ...source, field: activity ? "detail.text" : "text" },
+		direction: "incoming", delivery: { state: "processed", processedAt: "2026-01-01T10:00:00Z" },
+		metadata: { version: 1, emitter: { kind: "daemon" }, sourceKind: "work_result", intent: "response_result", ...meta } };
+}
+const hello = { subject: sayHi, requestId: "hello-id", requestedTurnOutcome: "completed", result: { text: "Hi" } };
+
+it("shows AO results in order, keeps an identical prompt human and separates explanation from diagnostics", async () => {
+	const { state, calls, view, connect } = fixture();
+	const presentation = notice(3, hello);
+	state.chat.messages = [message(1, callbackText, "typed"), message(2, "Started the agent."),
+		{ ...automation(3, callbackText), presentation, messageMetadata: presentation.metadata! }, message(4, "Hi")];
+	state.chat.latestSequence = 4;
+	render(view(connect()));
+	const post = await screen.findByRole("article", { name: "From Say hi · Processed" });
+	expect(screen.getByRole("article", { name: "You" })).toHaveTextContent("[AO completion]");
+	expect(screen.getAllByText("Hi")).toHaveLength(2);
+	expect(screen.getByText("Started the agent.").compareDocumentPosition(post) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(post.compareDocumentPosition(screen.getAllByText("Hi")[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(post).toHaveTextContent("Response finished");
+	expect(post).not.toHaveTextContent(/hello-id|Diagnostics|wider task/);
+	expect(screen.queryByRole("button", { name: /Reply actions/ })).toBeNull();
+	fireEvent.click(button(/Details · From Say hi/));
+	expect(post).toHaveTextContent("the wider task or PR may still need work");
+	expect(post).not.toHaveTextContent(/hello-id|AO completion/);
+	fireEvent.click(button("Diagnostics"));
+	expect(post.querySelector("pre")?.textContent).toBe(callbackText);
+	expect(within(post).getByText("ao work result hello-id")).toBeVisible();
+	fireEvent.click(button(/Details · From Say hi/));
+	fireEvent.click(button(/Details · From Say hi/));
+	expect(post).not.toHaveTextContent("hello-id");
+	expect(calls.some(c => c.op.includes("Section"))).toBe(false);
+});
+
+it("matches only a confirmed single tool to an outgoing AO request and keeps pending delivery distinct", async () => {
+	const { state, view, connect } = fixture();
+	const send = (n: number, diagnostic?: string): Conversation["activities"][number] => {
+		const p = notice(n, { sourceKind: "agent_message", intent: "request", recipient: sayHi, requestId: "send-" + n }, true);
+		p.direction = "outgoing";
+		p.delivery = n === 3 ? { state: "sent", sentAt: "2026-01-01T10:00:00Z" } : { state: "unconfirmed" };
+		return { kind: "activity", activityKind: "ao_action", status: "completed", summary: "Message", sequence: n,
+			id: String(n), revision: 1, createdAt: "", presentation: p, detail: { version: 1, action: "message.outgoing",
+				state: n === 3 ? "sent" : "pending", diagnostic, text: "Send greeting " + n } };
+	};
+	const command = "ao send --session child --request-id send-3";
+	state.chat.activities = [{ ...send(2), activityKind: "command", presentation: undefined, detail: { command } },
+		send(3), send(4), send(5, "No receipt"), { ...send(6), activityKind: "command", presentation: undefined, detail: { command: command + " && echo next" } }];
+	state.chat.latestSequence = 6;
+	render(view(connect()));
+	const post = await screen.findByRole("article", { name: "To Say hi · Sent" });
+	expect(post).toHaveTextContent("Request · Sent");
+	expect(post).toHaveTextContent("Send greeting 3");
+	expect(post).not.toHaveTextContent("send-3");
+	expect(button(/1 step/)).toBeVisible();
+	expect(screen.getByText(/Pending delivery/)).toBeVisible();
+	expect(screen.getByText(/Delivery unconfirmed/)).toBeVisible();
+	expect(screen.getByText("No receipt")).toBeVisible();
+	fireEvent.click(within(post).getByRole("button", { name: /Details/ }));
+	fireEvent.click(button("Diagnostics"));
+	expect(post).toHaveTextContent(command);
+});
+
+it("surfaces missing results, interruptions, failures and unconfirmed combined outcomes without opening details", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.messages = ["completed", "failed", "interrupted", "delivery_unknown"].map((requestedTurnOutcome, i) =>
+		({ ...automation(i + 1, callbackText), presentation: notice(i + 1, { ...hello, requestedTurnOutcome,
+			intent: i === 3 ? "combined_result" : "response_result", result: { text: i ? "See notes" : "",
+				diagnostic: i === 1 ? "Provider declined" : undefined,
+				children: i === 3 ? [{ requestId: "dependent", phase: "finished", outcome: "failed" }] : undefined } }) }));
+	state.chat.latestSequence = 4;
+	render(view(connect()));
+	expect(await screen.findByText("No response text was included in this notice.")).toBeVisible();
+	for (const status of ["Response failed", "Provider declined", "Response interrupted", "Combined result · Response delivery unconfirmed", "Contributing request: failed"])
+		expect(screen.getByText(status)).toBeVisible();
+	expect(document.body).not.toHaveTextContent(/AO completion|dependent/);
+});
+
+it("keeps a decision in an accepted steer visible and separates passive pauses, queued notices and ordinary progress", async () => {
+	const { state, view, connect } = fixture();
+	const steer = { kind: "activity" as const, activityKind: "system" as const, id: "2", sequence: 2, revision: 1, createdAt: "",
+		status: "completed" as const, summary: "Steer", detail: { event: "steer", origin: "automation",
+			text: "The build is ready.\nWhich track should ship?" }, presentation: notice(2,
+			{ sourceKind: "agent_message", intent: "decision_request", summary: "Available builds", sender: sayHi }, true) };
+	const queued = notice(1, { sourceKind: "queue_notice", intent: "progress", workflow: { state: "start_requested", title: "Survey" } });
+	queued.delivery = { state: "queued" };
+	state.chat.messages = [{ ...automation(1, "Original queue notice"), presentation: queued }];
+	state.chat.activities = [steer, { ...steer, id: "3", sequence: 3, presentation: undefined,
+		detail: { event: "agent.pause", pauseState: "paused", checkpoint: "Before release" } },
+		...[4, 5].map(sequence => ({ ...steer, id: String(sequence), sequence, detail: { event: "agent.progress", text: "Step " + sequence },
+			presentation: { ...notice(sequence, { sourceKind: "agent_progress", intent: "progress", sender: sayHi }, true),
+				delivery: { state: "recorded" as const } } }))];
+	state.chat.latestSequence = 5;
+	render(view(connect()));
+	expect(await screen.findByText(/Which track should ship/)).toBeVisible();
+	expect(screen.getByText(/Decision needed/)).toBeVisible();
+	expect(screen.getByText("Paused at checkpoint · Recorded")).toBeVisible();
+	expect(screen.getByText("Task start requested · Queued")).toBeVisible();
+	expect(screen.queryByText("Step 4")).toBeNull();
+	fireEvent.click(button(/2 steps/));
+	expect(screen.getAllByRole("article", { name: "From Say hi · Recorded" })).toHaveLength(2);
+});
+
+it("attributes a parent opening assignment despite its retry origin and preserves genuine human prompts", async () => {
+	const { state, view, connect } = fixture();
+	const sender = { kind: "session", sessionId: "parent", projectId: "park", displayName: "Survey lead" };
+	const assignment = { id: "spawn:one", sourceKind: "agent_message", intent: "task_start_request",
+		sender, emitter: sender, recipient: { kind: "session", sessionId: row.id, projectId: row.projectId } };
+	const brief = "Map the northern crossing";
+	state.chat.messages = [
+		{ ...message(1, brief, assignment.id), senderSessionId: sender.sessionId, senderProjectId: sender.projectId,
+			senderDisplayName: sender.displayName, presentation: notice(1, assignment) },
+		message(2, brief, "human"),
+		{ ...message(3, "User-authored", "typed"), authoredByUser: true, presentation: notice(3, assignment) },
+		{ ...message(4, "Unattributed", "unknown"), presentation: notice(4, { ...assignment, sender: undefined }) },
+	];
+	state.chat.latestSequence = 4;
+	render(view(connect()));
+	const post = await screen.findByRole("article", { name: "From Survey lead · Processed" });
+	expect(post).toHaveTextContent("Task start request");
+	expect(post).toHaveTextContent(brief);
+	expect(screen.getAllByRole("article", { name: "You" }).map(el => el.textContent)).toEqual([brief, "User-authored", "Unattributed"]);
+});
+
+it.each([false, true])("separates an appended worker report from the human carrier, promoted=%s", async promoted => {
+	const { state, view, connect } = fixture();
+	const source = { version: 1, sourceKind: "worker_report", intent: "report", emitter: sayHi, reportId: "r", reportState: "stuck" };
+	const p = notice(1, { sourceKind: "worker_report", intent: "report", sources: [source] }, promoted);
+	p.embedded = true;
+	p.text.field = "presentation.reports";
+	const report = "The bridge is closed.";
+	const path = "ao://sessions/park/child/artifacts/log.md";
+	p.reports = [{ id: "r", text: report, outputs: [{ kind: "artifact", reference: path }] }];
+	const original = `Keep going
+
+<ao-worker-reports>
+Reports since your previous turn:
+
+[stuck] [Say hi](ao://sessions/park/child)
+${report}
+artifact: ${path}
+</ao-worker-reports>`;
+	state.chat.messages = promoted ? [] : [{ ...message(1, original, "client"), presentation: p }];
+	if (promoted) state.chat.activities = [{ kind: "activity", activityKind: "system", status: "completed", id: "1", sequence: 1,
+		revision: 1, createdAt: "", summary: "Steer", presentation: p,
+		detail: { origin: "human", event: "steer", sourceTurnId: "queued", text: original } }];
+	render(view(connect()));
+	const human = await screen.findByRole("article", { name: "You" });
+	expect(human.textContent).toBe("Keep going");
+	expect(human.querySelector("button")).toBeNull();
+	expect(screen.getByText(report)).toBeVisible();
+	expect(button("child · log.md")).toBeVisible();
+	fireEvent.click(button(/Details · From Say hi/));
+	expect(screen.queryByText(/ao-worker-reports/)).toBeNull();
+	fireEvent.click(button("Diagnostics"));
+	expect(document.querySelector(".ao-original pre")?.textContent).toBe(original);
+});
+
+it("keeps a pasted report envelope without a validated embedded projection", async () => {
+	const { state, view, connect } = fixture();
+	const text = "Keep this example\n\n<ao-worker-reports>\nReports since your previous turn:\n\n[stuck] Pasted text\n</ao-worker-reports>";
+	state.chat.messages = [message(1, text, "typed")];
+	render(view(connect()));
+	expect(await screen.findByRole("article", { name: "You" })).toHaveTextContent("Pasted text");
+});
+
+it("keeps a path split at the mobile excerpt boundary inert while preserving structured artifacts and the reader", async () => {
+	const { state, view, connect, calls } = fixture();
+	const cut = "ao://sessions/park/child/artifacts/report.md";
+	const prefix = "[Notes](https://example.org/notes) ".padEnd(320 - cut.length, " ") + cut;
+	const original = prefix + ".backup";
+	const bodyRef = { token: "a".repeat(64), bytes: original.length, format: "markdown" as const, partial: false, truncated: false };
+	state.chat.mobilePage = true;
+	state.chat.messages = [
+		{ ...automation(1, prefix), bodyRef, presentation: notice(1, { sourceKind: "agent_message", intent: "request", sender: sayHi }) },
+		{ ...automation(2, prefix), bodyRef, presentation: notice(2, { ...hello, result: { text: "Ready",
+			artifacts: [{ path: "saved.md", href: "ao://sessions/park/child/artifacts/saved.md" }] } }) },
+	];
+	state.chat.latestSequence = 2;
+	render(view(connect()));
+	const posts = await screen.findAllByRole("article", { name: "From Say hi · Processed" });
+	expect(button("child · saved.md")).toBeVisible();
+	for (const expanded of [false, true]) {
+		if (expanded) fireEvent.click(within(posts[0]).getByRole("button", { name: /Details/ }));
+		expect(posts[0]).toHaveTextContent(cut);
+		expect(screen.queryByRole("button", { name: "child · report.md" })).toBeNull();
+		expect(within(posts[0]).queryByRole("button", { name: "Notes" })).toBeNull();
+	}
+	expect(calls.some(c => c.op.includes("Section"))).toBe(false);
+	fireEvent.click(button("Read full reply"));
+	await waitFor(() => expect(calls[0]).toMatchObject({ op: "getSessionConversationSection", args: { sequence: 1, token: bodyRef.token } }));
+	await act(async () => calls[0].respond(200, { token: bodyRef.token, text: original, offset: 0, next: original.length }));
+	const reader = screen.getByRole("dialog");
+	expect(reader).toHaveTextContent(cut + ".backup");
+	expect(within(reader).getByRole("button", { name: "Notes" })).toBeVisible();
+});
+
+it("keeps child report previews alongside same-path turn files on ordinary assistant replies", async () => {
+	const { state, view, connect, calls } = fixture();
+	const path = "survey/Bridge #1.HtM";
+	const presentation = {
+		metadata: { sources: [{ reportId: "r", sender: { projectId: "park", sessionId: "child" } }] },
+		reports: [{ id: "other", outputs: [{ kind: "artifact", reference: "other.html" }] },
+			{ id: "r", outputs: [{ kind: "artifact", reference: path }] }],
+	} as Projection;
+	state.chat.turns = [{ id: "done", state: "completed", requestedAt: "", artifacts: { files: [{ path, status: "added" }] } }];
+	state.chat.messages = [{ ...message(1, "Compare the routes."), turnId: "done", presentation }];
+	render(view(connect()));
+	const reply = await screen.findByText("Compare the routes.");
+	const files = within(reply.closest("article")!);
+	for (const owner of [row.id, "child"]) {
+		expect(files.getByRole("button", { name: "Preview HTML · " + owner + " · " + path }))
+			.toHaveAttribute("data-destination", "ao://sessions/park/" + owner + "/artifacts/survey/Bridge%20%231.HtM");
+	}
+	expect(files.queryByRole("button", { name: /other.html/ })).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
+it("keeps embedded report owners, blockers, missing report content and result artifacts distinct", async () => {
+	const { state, view, connect } = fixture();
+	const source = { version: 1, sourceKind: "worker_report", intent: "report", emitter: sayHi, reportId: "r", reportState: "stuck", summary: "Summary" };
+	const p = notice(1, { sourceKind: "worker_report", intent: "report", sources: [source] });
+	p.embedded = true;
+	p.text.field = "presentation.reports";
+	p.reports = [{ id: "r", text: "Access denied. Can you help?", outputs: [{ kind: "artifact", reference: "log.md" },
+		{ kind: "pr_created", reference: "https://github.com/org/repo/pull/22", label: "Review changes" },
+		{ kind: "pr_created", reference: "javascript:unsafe", label: "Bad link" }] }];
+	state.chat.messages = [{ ...message(1, "Keep going", "client"), presentation: p },
+		{ ...automation(2, "Retained blocker"), presentation: notice(2, source) },
+		{ ...automation(3, callbackText), presentation: notice(3, { ...hello, result: { text: "Result",
+			artifacts: [{ path: "test.md", href: "ao://sessions/park/child/artifacts/test.md" }] } }) }];
+	state.chat.latestSequence = 3;
+	render(view(connect()));
+	const post = await screen.findByRole("article", { name: "From Say hi · Report batch: Processed" });
+	expect(post).toHaveTextContent("Blocked");
+	expect(post).toHaveTextContent("Access denied. Can you help?");
+	expect(post).not.toHaveTextContent("Keep going");
+	expect(screen.getByRole("article", { name: "You" })).toHaveTextContent("Keep going");
+	expect(button("child · log.md")).toBeVisible();
+	expect(button("child · test.md")).toBeVisible();
+	fireEvent.click(within(post).getByRole("button", { name: /Details/ }));
+	expect(button("Review changes")).toBeVisible();
+	expect(screen.queryByText("Bad link")).toBeNull();
+	expect(screen.getByText("Retained blocker")).toBeVisible();
+	expect(screen.getByText("Structured report details are unavailable.")).toBeVisible();
+});
+
+it("preserves original text for bad or future projections and defers reads to the exact mobile references", async () => {
+	const { state, view, connect, calls } = fixture();
+	const broken = notice(1, hello);
+	broken.metadata!.result = { text: "Hi", artifacts: {} } as never;
+	const ref = { token: "a".repeat(64), bytes: 10000, partial: false, truncated: false };
+	state.chat.mobilePage = true;
+	state.chat.messages = [{ ...automation(1, "Malformed original"), presentation: broken },
+		{ ...automation(2, "Future original"), presentation: { ...notice(2, hello), version: 2 } },
+		{ ...automation(3, "Mismatched source"), presentation: notice(2, hello) },
+		{ ...automation(4, "Deferred original"), metadataRef: { ...ref, format: "metadata" } },
+		{ ...automation(5, "Long body ".repeat(32)), bodyRef: { ...ref, format: "markdown" },
+			presentation: notice(5, { sourceKind: "agent_message", intent: "request", sender: sayHi }) },
+		{ ...automation(6, callbackText), messageMetadata: notice(6, hello).metadata! }];
+	state.chat.latestSequence = 6;
+	render(view(connect()));
+	expect(await screen.findByText("Malformed original")).toBeVisible();
+	for (const text of ["Future original", "Mismatched source", "Deferred original", "Hi"]) expect(screen.getByText(text)).toBeVisible();
+	expect(screen.getAllByText("Response finished")).toHaveLength(1);
+	expect(button("Message details")).toBeVisible();
+	fireEvent.click(within(screen.getByRole("article", { name: "From Say hi · Processed" })).getByRole("button", { name: /Details/ }));
+	expect(button("Read full reply")).toBeVisible();
+	expect(calls.some(c => c.op.includes("Section"))).toBe(false);
+	fireEvent.click(button("Read full reply"));
+	await waitFor(() => expect(calls.some(c => c.op === "getSessionConversationSection")).toBe(true));
+});
+
+it("offers capture only for eligible orchestrator replies, beside direct Quote, and invalidates a revised reply", async () => {
+	const { state, view, connect } = fixture(undefined, { ...row, kind: "orchestrator" });
+	const ref = { token: "b".repeat(64), bytes: 1000, partial: false, truncated: false };
+	state.chat.mobilePage = true;
+	state.chat.messages = [message(1, "First reply"), message(2, "Human", "typed"),
+		{ ...message(3, "Partial"), streaming: true }, { ...message(4, "Long"), bodyRef: { ...ref, format: "markdown" } },
+		{ ...message(5, "More"), metadataRef: { ...ref, format: "metadata" } },
+		{ ...automation(6, callbackText), presentation: notice(6, hello) }];
+	state.chat.latestSequence = 6;
+	const client = connect();
+	render(view(client));
+	const menu = await screen.findByRole("button", { name: /Reply actions/ });
+	fireEvent.click(within(menu.closest("article")!).getByRole("button", { name: "Quote" }));
+	expect(button(/^Quote · First reply/)).toBeVisible();
+	fireEvent.click(menu);
+	expect(button("Create work item")).toBeVisible();
+	state.chat.messages[0] = { ...message(1, "Changed reply"), revision: 2 };
+	act(() => client.invalidate(progress));
+	await screen.findByText("Changed reply", {}, { timeout: 2000 });
+	expect(screen.queryByRole("dialog", { name: "Reply actions" })).toBeNull();
+});
+
+it("does not carry a reply menu or selection across sessions with the same message ID", async () => {
+	const one = fixture(undefined, { ...row, kind: "orchestrator" });
+	const two = fixture(undefined, { ...row, kind: "orchestrator", id: "two" });
+	two.state.chat.sessionId = "two";
+	two.state.chat.messages = [message(1, "Different reply")];
+	const app = render(one.view(one.connect()));
+	fireEvent.click(await screen.findByRole("button", { name: /Reply actions/ }));
+	expect(button("Create work item")).toBeVisible();
+	app.rerender(two.view(two.connect()));
+	await screen.findByText("Different reply");
+	expect(screen.queryByRole("dialog", { name: "Reply actions" })).toBeNull();
+	fireEvent.click(button(/Reply actions/));
+	expect(screen.getByRole("dialog", { name: "Reply actions" })).toHaveTextContent("Different reply");
+});
