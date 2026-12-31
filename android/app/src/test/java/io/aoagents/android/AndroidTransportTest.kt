@@ -107,7 +107,7 @@ class AndroidTransportTest {
                 send("2904", "getAutomationCapabilities")
                 val capabilities = next("2904")["body"] as Map<*, *>
                 assertEquals(true, capabilities["standalone"])
-                val profile = mapOf("target" to "standalone", "harness" to "codex", "accountId" to "test",
+                val profile = mapOf("target" to "standalone", "harness" to "codex", "approvalMode" to "default", "accountId" to "test",
                     "model" to "demo", "effort" to "low", "timezone" to "UTC")
                 send("2905", "previewAutomation", mapOf("body" to profile + mapOf("cron" to "30 8 * * 1-5", "count" to 3)))
                 val schedulePreview = next("2905")["body"] as Map<*, *>

@@ -31,9 +31,8 @@ function authoring(c: AutomationCapabilities) {
 	if (c.standalone !== true || c.preview !== true || !Array.isArray(c.kinds) || !c.kinds.includes("worker") ||
 		c.timezoneFormat !== "IANA" || !Number.isInteger(c.maxPreviewCount) || c.maxPreviewCount < 1 ||
 		!Number.isInteger(c.minimumIntervalSeconds) || c.minimumIntervalSeconds < 1 ||
-		!Array.isArray(c.rruleFrequencies) || !Array.isArray(c.standaloneProfiles)) return;
-	return { ...c, standaloneProfiles: c.standaloneProfiles.filter(p => p && known(p.harness) && bounded(p.model, 256) &&
-		bounded(p.accountId, 128) && Array.isArray(p.efforts) && p.efforts.length && p.efforts.every(e => bounded(e, 32))) };
+		!Array.isArray(c.rruleFrequencies) || !Array.isArray(c.agents)) return;
+	return { ...c, agents: c.agents.filter(p => p && known(p.harness) && Array.isArray(p.approvalModes) && p.approvalModes.length) };
 }
 
 export function modes(c: AutomationCapabilities): Repeat[] {
@@ -47,8 +46,7 @@ export function modes(c: AutomationCapabilities): Repeat[] {
 }
 
 export function available(c: AutomationCapabilities, profile: WorkerProfile) {
-	return c.standaloneProfiles.some(p => p.accountId === profile.accountId && p.harness === profile.harness &&
-		p.model === profile.model && p.efforts.includes(profile.effort));
+	return c.agents.some(p => p.harness === profile.harness && p.approvalModes.includes(profile.approvalMode));
 }
 
 function supportedRule(c: AutomationCapabilities, rule: string) {
@@ -63,12 +61,12 @@ export function editable(row: Automation, c: AutomationCapabilities) {
 	return c.conditionalUpdates === true && row.target === "standalone" && row.projectId === "" &&
 		row.kind === "worker" && !row.mode && row.templateId === "custom" &&
 		Number.isSafeInteger(row.revision) && row.revision > 0 && known(row.harness ?? "") &&
-		bounded(row.model, 256) && bounded(row.accountId, 128) && bounded(row.effort, 32) &&
+		bounded(row.approvalMode, 32) &&
 		bounded(row.timezone, 128) && supportedRule(c, row.rrule);
 }
 
-export function profileOf({ harness, model, accountId, effort }: Automation): WorkerProfile {
-	return { harness: harness!, model: model!, accountId: accountId!, effort: effort! };
+export function profileOf({ harness, model, accountId, effort, approvalMode }: Automation): WorkerProfile {
+	return { harness: harness!, model: model ?? "", accountId: accountId ?? "", effort: effort ?? "", approvalMode: approvalMode ?? "" };
 }
 
 export function timingFor(rule: string, timezone: string): Timing {
@@ -89,12 +87,12 @@ export function timingFor(rule: string, timezone: string): Timing {
 }
 
 export function initialDraft(c: AutomationCapabilities, row?: Automation): ScheduleDraft {
-	const p = c.standaloneProfiles[0];
+	const p = c.agents.find(a => a.approvalModes.includes("auto"));
 	const timing = timingFor(row?.rrule ?? "", row?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
 	const choices = modes(c);
 	if (!row && !choices.includes(timing.repeat)) timing.repeat = choices[0];
 	return { timing, enabled: row?.enabled ?? true,
-		profile: row ? profileOf(row) : { accountId: p.accountId, harness: p.harness, model: p.model, effort: p.efforts[0] },
+		profile: row ? profileOf(row) : { accountId: "", harness: p?.harness ?? "", model: "", effort: "", approvalMode: p ? "auto" : "" },
 		base: row && { revision: row.revision, rrule: row.rrule, timezone: row.timezone } };
 }
 

@@ -40,7 +40,7 @@ func (q *Queries) AdvanceWorkQueueEpoch(ctx context.Context, arg AdvanceWorkQueu
 
 const agentCanManageWorkQueueDraft = `-- name: AgentCanManageWorkQueueDraft :one
 SELECT EXISTS(SELECT 1 FROM sessions s JOIN projects p ON p.id=s.project_id
- WHERE s.id=?1 AND NOT s.automation_worker AND s.project_id=?2
+ WHERE s.id=?1 AND NOT s.automation_invocation AND s.project_id=?2
  AND s.is_terminated=FALSE AND s.task_agent_locked=FALSE AND s.task_agent_archived=FALSE
  AND p.archived_at IS NULL)
 `

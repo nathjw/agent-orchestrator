@@ -206,7 +206,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 			{view.id && <Button ref={back} style={noDragStyle} variant="quiet" size="icon-sm" aria-label={selectedRun ? "Close run inspector" : "Back to automations"} onClick={leave}><ArrowLeft /></Button>}
 			<PageTopbarTitle icon={<Zap className="size-4" />}>Automations</PageTopbarTitle>
 			<span className="truncate text-xs text-muted-foreground">/ {host.label}</span>
-		</>} actions={<Button ref={newButton} disabled={!canWrite || !caps?.standaloneProfiles?.length}
+		</>} actions={<Button ref={newButton} disabled={!canWrite || !caps?.agents?.some(p => p.approvalModes.includes("auto"))}
 			onClick={() => openEditor()}><Plus />New automation</Button>} />
 		{editor}
 		<div className="@container flex min-h-0 flex-1 text-sm">
@@ -236,9 +236,9 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 						{host.status === "offline" && <Button variant="quiet" onClick={reconnect}>Reconnect</Button>}
 					</div>}
 					{connected && query.error && <ReadError error={query.error} retry={() => void query.refetch()} cached={!!query.data && !unsupported} />}
-					{connected && !unsupported && query.data && !capabilities.isPending && (!canWrite || !caps?.standaloneProfiles?.length) &&
+					{connected && !unsupported && query.data && !capabilities.isPending && (!canWrite || !caps?.agents?.some(p => p.approvalModes.includes("auto"))) &&
 						<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-							{!canWrite ? "Standalone editing unavailable on this host." : "No standalone Chat profile available. Configure a dedicated automation account on this host."}
+							{!canWrite ? "Standalone editing unavailable on this host." : "No agent offers unattended Auto on this host."}
 							{canWrite && <Button variant="secondary" onClick={() => useUiStore.getState().openGlobalSettings("harness", {
 								hostId: host.hostId, preserveProject: true,
 							})}>Host harness settings</Button>}
@@ -331,7 +331,7 @@ function Detail({
 	const tab = view.tab === "Versions" && !caps?.versions ? "Overview" : view.tab;
 	const standalone = editable(item);
 	const canEdit = canWrite && item === query.data && !query.error;
-	const profileValid = caps?.standaloneProfiles && matchingProfile(caps.standaloneProfiles, item)?.efforts.includes(item.effort ?? "");
+	const profileValid = caps?.agents && matchingProfile(caps.agents, item);
 	return <>
 		{connected && query.error && <ReadError error={query.error} retry={() => void query.refetch()} cached />}
 		<div className="flex flex-wrap items-start gap-2">
@@ -350,7 +350,7 @@ function Detail({
 				<Button data-edit variant="secondary" disabled={!canEdit} onClick={() => openEditor(item)}><Pencil />Edit</Button>
 			</>}
 		</div>
-		{standalone && canEdit && !profileValid && <p className="text-warning">The saved account, model or effort is unavailable. Edit to choose another profile.</p>}
+		{standalone && canEdit && !profileValid && <p className="text-warning">The saved agent or approval policy is unavailable.</p>}
 		<Tabs value={tab} onValueChange={tab => update({ tab })}>
 			<div className="mb-5 border-b">
 				<TabsList aria-label="Automation details" className="gap-4 rounded-none bg-transparent p-0">

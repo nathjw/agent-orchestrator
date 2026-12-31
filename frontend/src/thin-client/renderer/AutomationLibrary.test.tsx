@@ -431,16 +431,16 @@ it("explains why a verified terminated session in an archived project cannot ope
 	expect(onSession).not.toHaveBeenCalled();
 });
 
-const profile = { harness: "codex", accountId: "personal", model: "demo", efforts: ["low", "medium", "high"] };
+const profile = { harness: "deepseek-harness", approvalModes: ["auto"], memoryStatus: "unconfigured" };
 const capabilities: Capabilities = {
-	standalone: true, worktree: true, preview: true, conditionalUpdates: true, standaloneProfiles: [profile],
+	standalone: true, worktree: true, preview: true, conditionalUpdates: true, agents: [profile],
 	kinds: ["worker"], maxPreviewCount: 16, minimumIntervalSeconds: 60, timezoneFormat: "IANA",
 	rruleInterval: true, rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], versions: true, runDetail: true, finiteRules: false,
 	cron: { minute: "fixed", hour: "fixed", dayOfMonth: "*", month: "*", weekday: ["*", "number", "list", "range"], weekdayMin: 0, weekdayMax: 7 },
 };
 const standalone: Automation = {
-	...morning, target: "standalone", projectId: "", accountId: profile.accountId, harness: profile.harness,
-	model: profile.model, effort: "medium", timezone: "UTC", rrule: "DTSTART:20260825T090000Z\nRRULE:FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0",
+	...morning, target: "standalone", projectId: "", approvalMode: "auto", accountId: "personal", harness: profile.harness,
+	model: "demo", effort: "medium", timezone: "UTC", rrule: "DTSTART:20260825T090000Z\nRRULE:FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0",
 };
 const preview = {
 	rrule: standalone.rrule, timezone: "UTC", anchor: "2026-08-25T09:00:00Z",
@@ -503,11 +503,11 @@ it("creates paused, enables and edits future runs while retaining held history a
 	back();
 	await screen.findByLabelText("Week from next occurrence");
 	expect(screen.getByRole("complementary").querySelectorAll("time")).toHaveLength(3);
-	expect(previews[0]).toMatchObject({ target: "standalone", model: "demo", effort: "medium", count: 7, rrule: expect.stringMatching(/^FREQ=WEEKLY/) });
+	expect(previews[0]).toMatchObject({ target: "standalone", approvalMode: "auto", count: 7, rrule: expect.stringMatching(/^FREQ=WEEKLY/) });
 	await user.click(button("Create automation"));
 	await screen.findByText("No upcoming runs");
 	expect(writes[0]).toEqual({ target: "standalone", kind: "worker", displayName: "Digest", prompt: "Write a summary",
-		enabled: false, accountId: "personal", harness: "codex", model: "demo", effort: "medium", timezone: "UTC",
+		enabled: false, accountId: "", harness: "deepseek-harness", model: "", effort: "", approvalMode: "auto", timezone: "UTC",
 		rrule: preview.rrule, requestId: expect.any(String) });
 	await user.click(button("Resume"));
 	const resume = within(screen.getByRole("dialog")).getByRole("button", { name: "Resume" });
@@ -622,9 +622,9 @@ it("withholds stale and invalid previews, validates prompt bytes and asks before
 	expect(writes).toHaveLength(0);
 });
 
-it("keeps missing models explicit and preserves offline edits until the profile is available", async () => {
-	const { user, server, disconnect, reconnect, writes } = await authoring({ ...standalone, model: "absent", enabled: false });
-	await screen.findByText(/saved account, model or effort is unavailable/);
+it("keeps missing policies explicit and preserves offline edits until the profile is available", async () => {
+	const { user, server, disconnect, reconnect, writes } = await authoring({ ...standalone, approvalMode: "bypass-permissions", enabled: false });
+	await screen.findByText(/saved agent or approval policy is unavailable/);
 	expect(button("Resume")).toBeDisabled();
 	await user.click(button("Edit"));
 	input("Instructions", "My draft");
@@ -633,7 +633,7 @@ it("keeps missing models explicit and preserves offline edits until the profile 
 	expect(await screen.findByText(/Host offline/)).toBeVisible();
 	expect(screen.getByLabelText("Instructions")).toHaveValue("My draft");
 	expect(button("Save changes")).toBeDisabled();
-	server.caps = { ...capabilities, standaloneProfiles: [{ ...profile, model: "absent" }] };
+	server.caps = { ...capabilities, agents: [{ ...profile, approvalModes: ["bypass-permissions"] }] };
 	await reconnect();
 	await waitFor(() => expect(button("Save changes")).toBeEnabled());
 	expect(screen.getByLabelText("Instructions")).toHaveValue("My draft");
@@ -674,7 +674,7 @@ it("respects capability limits and still allows a pause without a usable credent
 	await waitFor(() => expect(button("Edit")).toBeDisabled());
 	expect(button("New automation")).toBeDisabled();
 	expect(button("Pause")).toBeDisabled();
-	server.caps = { ...capabilities, standaloneProfiles: [] };
+	server.caps = { ...capabilities, agents: [] };
 	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations"] }); });
 	await screen.findByText("Host harness settings");
 	expect(button("New automation")).toBeDisabled();
@@ -728,29 +728,6 @@ it("guards navigation to another host and restores focus after explicit discard"
 	await user.click(button("Discard edits"));
 	await waitFor(() => expect(button("Edit")).toHaveFocus());
 	expect(writes).toHaveLength(0);
-});
-
-it("uses the selected account's model and effort for preview and the guarded update", async () => {
-	const { server, previews, writes, user } = await authoring(standalone);
-	server.caps = { ...capabilities, standaloneProfiles: [
-		profile, { ...profile, accountId: "team", model: "first" },
-		{ ...profile, accountId: "team", model: "second", efforts: ["low", "high"] },
-	] };
-	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations"] }); });
-	await user.click(button("Edit"));
-	await user.click(button("Account"));
-	await user.click(await screen.findByRole("menuitem", { name: "team" }));
-	await user.click(button("Model"));
-	await user.click(await screen.findByRole("menuitem", { name: /second/i }));
-	await user.click(button("Reasoning effort"));
-	expect(screen.queryByRole("menuitemradio", { name: "Medium" })).toBeNull();
-	await user.click(await screen.findByRole("menuitemradio", { name: "High" }));
-	await waitFor(() => expect(button("Save changes")).toBeEnabled());
-	const selected = { harness: "codex", accountId: "team", model: "second", effort: "high" };
-	expect(previews.at(-1)).toMatchObject(selected);
-	await user.click(button("Save changes"));
-	await screen.findByText("Next run");
-	expect(writes[0]).toEqual({ ...selected, expectedRevision: 1, requestId: expect.any(String) });
 });
 
 it("leaves a concurrent schedule change intact when Advanced RRULE was only opened for inspection", async () => {

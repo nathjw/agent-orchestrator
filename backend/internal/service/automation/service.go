@@ -35,8 +35,8 @@ type Store interface {
 
 // Deps are the automation service's injectable dependencies.
 type Deps struct {
-	Profiles func(context.Context) []domain.AutomationProfile
-	Store    Store
+	Agents AgentSettings
+	Store  Store
 	// Spawner is the existing daemon session service; automations do not add a
 	// second launch path.
 	Spawner SessionSpawner
@@ -48,7 +48,7 @@ type Deps struct {
 type Service struct {
 	stopping        sync.Map
 	projectLaunches sync.Map // AutomationRunID to completion channel for synchronous project dispatch
-	profiles        func(context.Context) []domain.AutomationProfile
+	agents          AgentSettings
 	DispatchGate    *dispatch.Gate
 	store           Store
 	spawner         SessionSpawner
@@ -64,33 +64,39 @@ func New(deps Deps) *Service {
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
-	return &Service{profiles: deps.Profiles, store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
+	return &Service{agents: deps.Agents, store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
 type CreateInput struct {
-	Target      string
-	AccountID   string
-	RequestID   string
-	ProjectID   domain.ProjectID
-	DisplayName string
-	Prompt      string
-	TemplateID  string
-	UseCase     string
-	Kind        domain.SessionKind
-	Harness     domain.AgentHarness
-	Model       string
-	Mode        string
-	Effort      string
-	RRule       string
-	Cron        string
-	Timezone    string
-	Enabled     *bool
+	ApprovalMode domain.PermissionMode
+	UseMemories  bool
+	MemoryScope  string
+	Target       string
+	AccountID    string
+	RequestID    string
+	ProjectID    domain.ProjectID
+	DisplayName  string
+	Prompt       string
+	TemplateID   string
+	UseCase      string
+	Kind         domain.SessionKind
+	Harness      domain.AgentHarness
+	Model        string
+	Mode         string
+	Effort       string
+	RRule        string
+	Cron         string
+	Timezone     string
+	Enabled      *bool
 }
 
 // UpdateInput distinguishes omitted fields from explicit false/empty values.
 // Supplying either schedule source replaces the schedule atomically.
 type UpdateInput struct {
+	ApprovalMode     *domain.PermissionMode
+	UseMemories      *bool
+	MemoryScope      *string
 	RequestID        string
 	AccountID        *string
 	ExpectedRevision *int64
@@ -122,8 +128,8 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		if err != nil || replay {
 			return saved, err
 		}
-	} else if input.Target != "" && input.Target != domain.AutomationProject || input.AccountID != "" || input.RequestID != "" {
-		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone or worktree for restricted Chat workers", nil)
+	} else if input.Target != "" && input.Target != domain.AutomationProject || input.ApprovalMode != "" || input.UseMemories || input.MemoryScope != "" || input.AccountID != "" || input.RequestID != "" {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone or worktree for scheduled Chat agents", nil)
 	}
 	if input.TemplateID == "" {
 		input.TemplateID = domain.AutomationTemplateCustom
@@ -172,7 +178,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		enabled = *input.Enabled
 	}
 	rec := domain.Automation{
-		Target: input.Target, AccountID: input.AccountID, AutomationWorker: domain.RestrictedAutomation(input.Target),
+		Target: input.Target, AccountID: input.AccountID, ApprovalMode: input.ApprovalMode, UseMemories: input.UseMemories, MemoryScope: input.MemoryScope,
 		ID:          domain.AutomationID("automation-" + s.newID()),
 		ProjectID:   input.ProjectID,
 		DisplayName: displayName,
@@ -273,7 +279,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, err
 	}
 	var req domain.AutomationRequest
-	if !domain.RestrictedAutomation(rec.Target) && input.AccountID != nil {
+	if !domain.RestrictedAutomation(rec.Target) && (input.AccountID != nil || input.ApprovalMode != nil || input.MemoryScope != nil || input.UseMemories != nil) {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Project automations do not support standalone settings", nil)
 	}
 	if domain.RestrictedAutomation(rec.Target) || input.RequestID != "" {
@@ -297,6 +303,18 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, revisionConflict(rec.Revision)
 	}
 	original := rec
+	if input.ApprovalMode != nil {
+		rec.ApprovalMode = *input.ApprovalMode
+	}
+	if input.UseMemories != nil {
+		rec.UseMemories = *input.UseMemories
+		if !rec.UseMemories {
+			rec.MemoryScope = ""
+		}
+	}
+	if input.MemoryScope != nil {
+		rec.MemoryScope = *input.MemoryScope
+	}
 	if input.AccountID != nil {
 		rec.AccountID = *input.AccountID
 	}
@@ -319,7 +337,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		}
 	}
 	if input.Kind != nil {
-		if *input.Kind != domain.KindWorker && (*input.Kind != domain.KindOrchestrator || rec.AutomationWorker) {
+		if *input.Kind != domain.KindWorker && (*input.Kind != domain.KindOrchestrator || domain.RestrictedAutomation(rec.Target)) {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_KIND", "Automation kind must be worker or orchestrator", nil)
 		}
 		rec.Kind = *input.Kind
@@ -331,6 +349,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		if rec.Harness != *input.Harness {
 			// Model capabilities belong to the harness; explicit replacements below survive.
 			rec.Model, rec.Mode, rec.Effort = "", "", ""
+			if input.ApprovalMode == nil {
+				rec.ApprovalMode = ""
+			}
 		}
 		rec.Harness = *input.Harness
 	}
@@ -420,12 +441,16 @@ func (s *Service) Versions(ctx context.Context, id domain.AutomationID, before, 
 
 // PreviewInput can describe a new schedule or a partial edit to an existing one.
 type PreviewInput struct {
-	ProjectID                        domain.ProjectID
-	Target, AccountID, Model, Effort string
-	Harness                          domain.AgentHarness
-	AutomationID                     domain.AutomationID
-	RRule, Cron, Timezone            *string
-	Count                            *int
+	ApprovalMode             *domain.PermissionMode
+	UseMemories              *bool
+	MemoryScope              *string
+	ProjectID                domain.ProjectID
+	Target                   string
+	AccountID, Model, Effort *string
+	Harness                  *domain.AgentHarness
+	AutomationID             domain.AutomationID
+	RRule, Cron, Timezone    *string
+	Count                    *int
 }
 
 // PreviewResult includes the policy for the resolved worker, including
@@ -463,23 +488,37 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 			return PreviewResult{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Cannot change the automation target", nil)
 		}
 		rec.Kind = domain.KindWorker
-		if input.AccountID != "" {
-			rec.AccountID = input.AccountID
+		if input.Harness != nil && *input.Harness != rec.Harness {
+			rec.Harness = *input.Harness
+			rec.Model, rec.Effort = "", ""
+			rec.ApprovalMode = ""
 		}
-		if input.Harness != "" {
-			rec.Harness = input.Harness
+		if input.ApprovalMode != nil {
+			rec.ApprovalMode = *input.ApprovalMode
 		}
-		if input.Model != "" {
-			rec.Model = input.Model
+		if input.UseMemories != nil {
+			rec.UseMemories = *input.UseMemories
+			if !rec.UseMemories {
+				rec.MemoryScope = ""
+			}
 		}
-		if input.Effort != "" {
-			rec.Effort = input.Effort
+		if input.MemoryScope != nil {
+			rec.MemoryScope = *input.MemoryScope
 		}
-		if err := s.validateProfile(ctx, rec); err != nil {
+		if input.AccountID != nil {
+			rec.AccountID = *input.AccountID
+		}
+		if input.Model != nil {
+			rec.Model = *input.Model
+		}
+		if input.Effort != nil {
+			rec.Effort = *input.Effort
+		}
+		if err := s.validateAgent(ctx, rec); err != nil {
 			return PreviewResult{}, err
 		}
-	} else if input.ProjectID != "" || input.Target != "" && input.Target != domain.AutomationProject || input.AccountID != "" || input.Harness != "" || input.Model != "" || input.Effort != "" {
-		return PreviewResult{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone or worktree to preview a restricted worker", nil)
+	} else if input.ProjectID != "" || input.Target != "" && input.Target != domain.AutomationProject || input.ApprovalMode != nil || input.UseMemories != nil || input.MemoryScope != nil || input.AccountID != nil || input.Harness != nil || input.Model != nil || input.Effort != nil {
+		return PreviewResult{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone or worktree to preview a scheduled agent", nil)
 	}
 	schedule, err := scheduleForEdit(rec, input.RRule, input.Cron, input.Timezone, s.clock().UTC())
 	if err != nil {

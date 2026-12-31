@@ -6736,11 +6736,21 @@ export interface components {
             /** Format: date-time */
             pausedAt: string;
         };
+        AutomationAgentResponse: {
+            /** @description Select explicitly. Codex default means Full access. An empty list means this agent cannot run unattended. */
+            approvalModes: string[];
+            harness: string;
+            memoryScope?: string;
+            memoryStatus: string;
+            unavailable?: string;
+        };
         AutomationArtifactResponse: {
             id: string;
             path: string;
         };
         AutomationCapabilitiesResponse: {
+            /** @description Chat agents and unattended policies available to the operator. */
+            agents: components["schemas"]["AutomationAgentResponse"][];
             conditionalUpdates: boolean;
             cron: components["schemas"]["AutomationCronCapabilities"];
             finiteRules: boolean;
@@ -6755,11 +6765,9 @@ export interface components {
             runDetail: boolean;
             /** @description Supports standalone Chat workers. Writes require requestId and edits also require expectedRevision. Resolve held runs before resume. */
             standalone: boolean;
-            /** @description Available one-shot, tool-free Chat settings. Empty when no isolated credential is configured. */
-            standaloneProfiles: components["schemas"]["AutomationProfileResponse"][];
             timezoneFormat: string;
             versions: boolean;
-            /** @description Use target worktree with a projectId and standaloneProfiles choice. Each run fetches the configured default branch for the root and every registered child. Local changes are discarded. */
+            /** @description Use target worktree with a projectId and a scheduled Chat agent. Each run fetches the configured default branch for the root and every registered child. Local changes are discarded. */
             worktree: boolean;
         };
         AutomationControlRequest: {
@@ -6793,12 +6801,6 @@ export interface components {
         AutomationEnvelope: {
             automation: components["schemas"]["AutomationResponse"];
         };
-        AutomationProfileResponse: {
-            accountId: string;
-            efforts: string[];
-            harness: string;
-            model: string;
-        };
         AutomationRepositoryResponse: {
             branch: string;
             name: string;
@@ -6808,6 +6810,8 @@ export interface components {
         };
         AutomationResponse: {
             accountId?: string;
+            /** @description Explicit unattended policy from agents. Codex default grants Full access. */
+            approvalMode?: string;
             /** Format: date-time */
             archivedAt?: null | string;
             /** Format: date-time */
@@ -6822,6 +6826,8 @@ export interface components {
             /** Format: date-time */
             lastRunAt?: null | string;
             latestRun?: components["schemas"]["AutomationRunSummaryResponse"];
+            /** @description Reviewed host or project source when AO memories are enabled. */
+            memoryScope?: string;
             mode?: string;
             model?: string;
             /** Format: date-time */
@@ -6840,6 +6846,8 @@ export interface components {
             updatedAt: string;
             /** @enum {string} */
             useCase: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown";
+            /** @description Opt into AO memories. Off by default. */
+            useMemories?: boolean;
         };
         AutomationRetryResponse: {
             changedFields: string[];
@@ -6928,6 +6936,7 @@ export interface components {
             /** @description At most 16 KiB of the assigned turn's final answer. */
             answer?: string;
             artifacts: components["schemas"]["AutomationArtifactResponse"][];
+            effectiveApprovalMode?: string;
             error?: string;
             /** Format: date-time */
             finishedAt: string;
@@ -6938,9 +6947,12 @@ export interface components {
             /** Format: date-time */
             startedAt: string;
             truncated: boolean;
+            turnId?: string;
         };
         AutomationVersionResponse: {
             accountId?: string;
+            /** @description Explicit unattended policy from agents. Codex default grants Full access. */
+            approvalMode?: string;
             automationId: string;
             displayName: string;
             effort?: string;
@@ -6948,6 +6960,8 @@ export interface components {
             harness?: string;
             /** @enum {string} */
             kind: "worker" | "orchestrator";
+            /** @description Reviewed host or project source when AO memories are enabled. */
+            memoryScope?: string;
             mode?: string;
             model?: string;
             projectId: string;
@@ -6962,6 +6976,8 @@ export interface components {
             templateId: string;
             timezone: string;
             useCase: string;
+            /** @description Opt into AO memories. Off by default. */
+            useMemories?: boolean;
         };
         AwakeApplication: {
             id: string;
@@ -8536,6 +8552,8 @@ export interface components {
         };
         CreateAutomationRequest: {
             accountId?: string;
+            /** @description Explicit unattended policy from agents. Codex default grants Full access. */
+            approvalMode?: string;
             cron?: string;
             displayName: string;
             effort?: string;
@@ -8543,6 +8561,8 @@ export interface components {
             harness?: string;
             /** @enum {string} */
             kind: "worker" | "orchestrator";
+            /** @description Reviewed host or project source when AO memories are enabled. */
+            memoryScope?: string;
             mode?: string;
             model?: string;
             /** @description Required for project and worktree targets. Omit for standalone. */
@@ -8558,6 +8578,8 @@ export interface components {
             timezone: string;
             /** @enum {string} */
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown";
+            /** @description Opt into AO memories. Off by default. */
+            useMemories?: boolean;
         };
         CreateConversationSideChatRequest: {
             forceNew?: boolean;
@@ -9713,21 +9735,27 @@ export interface components {
             taskPreparation?: string;
         };
         PreviewAutomationRequest: {
-            accountId?: string;
+            accountId?: null | string;
+            /** @description Explicit unattended policy from agents. Codex default grants Full access. */
+            approvalMode?: null | string;
             /** @description Inherit omitted schedule fields and the stored anchor for an existing definition. */
             automationId?: string;
             /** @description Defaults to five future instants. */
             count?: null | number;
             cron?: null | string;
-            effort?: string;
-            harness?: string;
-            model?: string;
+            effort?: null | string;
+            harness?: null | string;
+            /** @description Reviewed host or project source when AO memories are enabled. */
+            memoryScope?: null | string;
+            model?: null | string;
             /** @description Registered repository or workspace for the worktree target. */
             projectId?: string;
             rrule?: null | string;
             /** @enum {string} */
             target?: "project" | "standalone" | "worktree";
             timezone?: null | string;
+            /** @description Opt into AO memories. Off by default. */
+            useMemories?: null | boolean;
         };
         PreviewAutomationResponse: {
             /** Format: date-time */
@@ -9737,7 +9765,7 @@ export interface components {
             repositories?: components["schemas"]["AutomationRepositoryResponse"][];
             rrule: string;
             timezone: string;
-            /** @description Standing system instructions for a restricted worker. The saved task and occurrence metadata are sent separately. */
+            /** @description Scheduling instructions supplied alongside the normal Chat instructions. */
             workerInstructions?: string;
         };
         PrewarmChatAgentResponse: {
@@ -11535,6 +11563,8 @@ export interface components {
         };
         UpdateAutomationRequest: {
             accountId?: null | string;
+            /** @description Explicit unattended policy from agents. Codex default grants Full access. */
+            approvalMode?: null | string;
             cron?: null | string;
             displayName?: null | string;
             effort?: null | string;
@@ -11544,6 +11574,8 @@ export interface components {
             harness?: null | string;
             /** @enum {null|string} */
             kind?: "worker" | "orchestrator" | null;
+            /** @description Reviewed host or project source when AO memories are enabled. */
+            memoryScope?: null | string;
             mode?: null | string;
             model?: null | string;
             prompt?: null | string;
@@ -11553,6 +11585,8 @@ export interface components {
             timezone?: null | string;
             /** @enum {null|string} */
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown" | null;
+            /** @description Opt into AO memories. Off by default. */
+            useMemories?: null | boolean;
         };
         UpdateChatHibernationRequest: {
             enabled: null | boolean;
@@ -16576,7 +16610,10 @@ export interface operations {
     };
     getAutomationCapabilities: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional project for memory source resolution. */
+                projectId?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

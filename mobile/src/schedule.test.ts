@@ -2,9 +2,9 @@ import { expect, it } from "vitest";
 import type { Automation, AutomationCapabilities } from "./client";
 import { available, changes, checkReceipt, editable, initialDraft, modes, ruleText, scheduleIssue, writingIssue } from "./schedule";
 
-const profile = { harness: "codex", model: "demo", accountId: "work", efforts: ["high", "low"] };
+const profile = { harness: "codex", model: "demo", accountId: "work", approvalModes: ["default"], memoryStatus: "unconfigured", approvalMode: "default" };
 const c: AutomationCapabilities = {
-	standalone: true, worktree: true, conditionalUpdates: true, standaloneProfiles: [profile], timezoneFormat: "IANA",
+	standalone: true, worktree: true, conditionalUpdates: true, agents: [profile], timezoneFormat: "IANA",
 	maxPreviewCount: 16, minimumIntervalSeconds: 60, preview: true, rruleInterval: true, finiteRules: false,
 	kinds: ["worker"], versions: true, runDetail: true, rruleFrequencies: ["WEEKLY", "DAILY", "MINUTELY", "YEARLY"],
 	cron: { minute: "fixed", hour: "fixed", dayOfMonth: "*", month: "*", weekday: ["*", "number"], weekdayMax: 7, weekdayMin: 0 },
@@ -33,8 +33,8 @@ it("limits the phone to conditional standalone workers and supported agents", ()
 	}
 	expect(editable(row, { ...c, conditionalUpdates: false })).toBeFalsy();
 	expect(modes({ ...c, rruleInterval: false })).not.toContain("Interval");
-	expect(available(c, { ...profile, effort: "medium" })).toBe(false);
-	expect(available(c, { ...profile, effort: "high", accountId: "other" })).toBe(false);
+	expect(available(c, { ...profile, effort: "medium", approvalMode: "auto" })).toBe(false);
+	expect(available(c, { ...profile, effort: "high", harness: "unknown" })).toBe(false);
 	expect(() => checkReceipt({ ...row, createdAt: "2026-12-11T10:00:00Z" }, row)).toThrow();
 });
 

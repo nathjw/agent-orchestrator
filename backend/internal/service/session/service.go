@@ -386,15 +386,15 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	if err := s.checkOrdinaryCaller(ctx, cfg.ParentSessionID, source); err != nil {
 		return domain.Session{}, 0, 0, err
 	}
-	if cfg.AutomationWorker {
-		return s.SpawnAutomationWorker(ctx, cfg)
+	if cfg.AutomationRunID != nil && (caller.HasAgentScope(ctx) || caller.From(ctx) != "") {
+		return domain.Session{}, 0, 0, automationForbidden()
 	}
 	if cfg.TaskParentID != "" {
 		parent, err := s.GetRecord(ctx, cfg.TaskParentID)
 		if err != nil {
 			return domain.Session{}, 0, 0, err
 		}
-		if parent.AutomationWorker || parent.Kind != domain.KindWorker || parent.TaskParentID != "" || parent.IsTerminated || parent.IsTaskPreparation || parent.ProvisionState == domain.SessionProvisionFailed || parent.ProvisionState.IsProvisioning() || parent.Metadata.WorkspacePath == "" {
+		if parent.AutomationInvocation || parent.Kind != domain.KindWorker || parent.TaskParentID != "" || parent.IsTerminated || parent.IsTaskPreparation || parent.ProvisionState == domain.SessionProvisionFailed || parent.ProvisionState.IsProvisioning() || parent.Metadata.WorkspacePath == "" {
 			return domain.Session{}, 0, 0, apierr.Conflict("TASK_AGENT_PARENT_UNAVAILABLE", "Additional agents need an active session with a ready workspace", nil)
 		}
 		if strings.TrimSpace(cfg.DisplayName) == "" {
@@ -566,7 +566,7 @@ func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, pr
 		}
 	}
 	// CLI and orchestrator workers use this same naming policy as desktop tasks.
-	if !cfg.NameFromPrompt && cfg.Kind == domain.KindWorker && project.ID != "" &&
+	if !cfg.AutomationInvocation && !cfg.NameFromPrompt && cfg.Kind == domain.KindWorker && project.ID != "" &&
 		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" && strings.TrimSpace(cfg.Prompt) != "" {
 		cfg.NameFromPrompt = true
 		cfg.KeepDisplayName = cfg.DisplayName != ""

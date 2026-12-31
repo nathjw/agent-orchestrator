@@ -19,9 +19,6 @@ func (s *Store) AutomationFeed(ctx context.Context, before, limit int64) ([]doma
 func controlReceipt(ctx context.Context, q *gen.Queries, req domain.AutomationRequest) (domain.AutomationControlResult, bool, error) {
 	var res domain.AutomationControlResult
 	found, err := readAutomationReceipt(ctx, q, req, &res)
-	if res.Automation != nil {
-		res.Automation.AutomationWorker = domain.RestrictedAutomation(res.Automation.Target)
-	}
 	return res, found, err
 }
 

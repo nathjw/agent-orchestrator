@@ -1,0 +1,128 @@
+package sessionmanager
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"slices"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
+)
+
+var ErrAutomationUnavailable = errors.New("scheduled Chat unavailable")
+
+type unattendedCatalog interface {
+	UnattendedPermissionModes(context.Context, domain.AgentHarness) ([]ports.PermissionMode, error)
+}
+
+type automationClaims interface {
+	GetAutomationRun(context.Context, domain.AutomationRunID) (domain.AutomationRun, bool, error)
+	GetAutomationDispatch(context.Context, domain.AutomationRunID) (domain.AutomationVersion, bool, error)
+}
+
+func (m *Manager) AutomationAgent(ctx context.Context, id domain.ProjectID, h domain.AgentHarness) domain.AutomationAgent {
+	a := domain.AutomationAgent{Harness: h, Unavailable: "Chat is unavailable for this agent on this host", MemoryStatus: "unavailable"}
+	project, err := m.loadProject(ctx, id)
+	catalog, ok := m.chat.(unattendedCatalog)
+	if err != nil || !ok || m.agents == nil || !m.chat.SupportsChat(h) {
+		return a
+	}
+	if _, ok := m.agents.Agent(h); !ok {
+		return a
+	}
+	memory := m.LaunchMemories(ctx, project, h)
+	a.MemoryStatus, a.MemoryScope = memory.Status, memory.Source
+	modes, err := catalog.UnattendedPermissionModes(ctx, h)
+	if err != nil {
+		return a
+	}
+	for _, mode := range modes {
+		if ports.UnattendedPermission(h, mode) {
+			a.ApprovalModes = append(a.ApprovalModes, mode)
+		}
+	}
+	if len(a.ApprovalModes) == 0 {
+		a.Unavailable = "No available approval policy can run without asking a person"
+	} else {
+		a.Unavailable = ""
+	}
+	return a
+}
+
+func (m *Manager) ValidateAutomationAgent(ctx context.Context, a domain.Automation) error {
+	choices := m.AutomationAgent(ctx, a.ProjectID, a.Harness)
+	if choices.Unavailable != "" {
+		return apierr.Invalid("AUTOMATION_AGENT_UNAVAILABLE", choices.Unavailable, nil)
+	}
+	if !slices.Contains(choices.ApprovalModes, a.ApprovalMode) {
+		return apierr.Invalid("INVALID_AUTOMATION_APPROVAL", "The selected unattended approval policy is unavailable", nil)
+	}
+	if a.AccountID != "" && (m.agentAccounts == nil || m.agentAccounts.ValidateAccount(ctx, a.Harness, a.AccountID) != nil) {
+		return apierr.Invalid("INVALID_AUTOMATION_ACCOUNT", "The selected login is unavailable for this agent", nil)
+	}
+	if a.UseMemories && (choices.MemoryStatus != "available" || choices.MemoryScope != a.MemoryScope) {
+		return apierr.Invalid("AUTOMATION_MEMORIES_CHANGED", "The reviewed memory source is unavailable or changed. Review the source or turn memories off.", nil)
+	}
+	project, err := m.loadProject(ctx, a.ProjectID)
+	if err != nil {
+		return ErrAutomationUnavailable
+	}
+	cfg := ports.SpawnConfig{
+		Kind: domain.KindWorker, TaskType: domain.TaskPlanning, ProjectID: a.ProjectID,
+		RequestedMode: domain.SessionModeChat, Harness: a.Harness, AgentAccountID: a.AccountID,
+		EffortOverride: a.Effort != "" || a.Model != "",
+		AgentConfig:    ports.AgentConfig{Model: a.Model, Effort: a.Effort, Permissions: a.ApprovalMode},
+	}
+	resolved, err := m.resolveAgentConfig(ctx, cfg, project.Config)
+	if err != nil || validateSpawnModel(a.Harness, resolved.Model) != nil || resolved.Permissions != a.ApprovalMode {
+		return apierr.Invalid("INVALID_AUTOMATION_SETTINGS", "Review the selected model, effort and approval policy", nil)
+	}
+	if err := m.preflightChat(ctx, a.Harness, a.ApprovalMode, m.chatPreflightEnv(cfg, project.Config.Env)); err != nil {
+		return apierr.Invalid("AUTOMATION_AGENT_UNAVAILABLE", "Chat preflight failed for the selected agent and policy", nil)
+	}
+	return nil
+}
+
+// Compare the complete request before Spawn resolves defaults. A run ID
+// alone cannot grant a different account, task, workflow or permission.
+func (m *Manager) checkInvocation(ctx context.Context, cfg ports.SpawnConfig) error {
+	st, ok := m.store.(automationClaims)
+	if !ok || cfg.AutomationRunID == nil {
+		return ErrAutomationUnavailable
+	}
+	run, found, err := st.GetAutomationRun(ctx, *cfg.AutomationRunID)
+	if err != nil || !found || run.Revision == nil || !run.Restricted() || run.StopRequested || run.Status != domain.AutomationRunSpawning {
+		return ErrAutomationUnavailable
+	}
+	v, allowed, err := st.GetAutomationDispatch(ctx, run.ID)
+	if err != nil || !allowed || v.AutomationID != run.AutomationID || v.Revision != *run.Revision ||
+		!domain.RestrictedAutomation(v.Target) || v.Kind != domain.KindWorker || v.Mode != "" ||
+		!reflect.DeepEqual(cfg, automation.WorkerConfig(v, run)) || !ports.UnattendedPermission(v.Harness, v.ApprovalMode) {
+		return ErrAutomationUnavailable
+	}
+	return nil
+}
+
+func (m *Manager) stopInvocation(ctx context.Context, rec domain.SessionRecord) (domain.SessionRecord, error) {
+	if _, err := m.cancelChatLaunch(ctx, rec.ID); err != nil {
+		return domain.SessionRecord{}, err
+	}
+	if err := m.stopOwnedChat(ctx, rec.ID); err != nil {
+		return domain.SessionRecord{}, err
+	}
+	return m.mutateSession(ctx, rec.ID, func(cur *domain.SessionRecord) (bool, error) {
+		if !cur.AutomationInvocation || !cur.CreatedAt.Equal(rec.CreatedAt) || cur.AutomationRunID == nil || rec.AutomationRunID == nil || *cur.AutomationRunID != *rec.AutomationRunID {
+			return false, domain.ErrSessionChanged
+		}
+		if cur.IsTerminated {
+			return false, nil
+		}
+		cur.UpdatedAt = m.clock()
+		cur.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: cur.UpdatedAt}
+		cur.IsTerminated = true
+		return true, nil
+	})
+}

@@ -32,11 +32,12 @@ const (
 // Automation is the durable user-authored recurring definition. RRuleText is
 // canonical; Timezone preserves the wall-clock intent used to advance it.
 type Automation struct {
-	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
-	// AutomationWorker is daemon-only and pinned at creation.
-	AutomationWorker bool   `json:"-"`
-	Target           string `json:"target"`
-	AccountID        string `json:"accountId,omitempty"`
+	ArchivedAt   *time.Time     `json:"archivedAt,omitempty"`
+	ApprovalMode PermissionMode `json:"approvalMode,omitempty"`
+	UseMemories  bool           `json:"useMemories"`
+	MemoryScope  string         `json:"memoryScope,omitempty"`
+	Target       string         `json:"target"`
+	AccountID    string         `json:"accountId,omitempty"`
 
 	Revision    int64        `json:"revision"`
 	ID          AutomationID `json:"id"`
@@ -107,6 +108,7 @@ type AutomationPage struct {
 
 // AutomationRun is the durable execution record for one occurrence.
 type AutomationRun struct {
+	ChatTurnID        string                 `json:"-"`
 	Sequence          int64                  `json:"-"`
 	Source            string                 `json:"source"`
 	RequestID         string                 `json:"requestId,omitempty"`
@@ -153,10 +155,11 @@ type AutomationRunPage struct {
 
 // AutomationVersion contains only user configuration, independent of scheduler progress.
 type AutomationVersion struct {
-	// AutomationWorker is daemon-only and pinned at creation.
-	AutomationWorker bool   `json:"-"`
-	Target           string `json:"target"`
-	AccountID        string `json:"accountId,omitempty"`
+	ApprovalMode PermissionMode `json:"approvalMode,omitempty"`
+	UseMemories  bool           `json:"useMemories"`
+	MemoryScope  string         `json:"memoryScope,omitempty"`
+	Target       string         `json:"target"`
+	AccountID    string         `json:"accountId,omitempty"`
 
 	AutomationID AutomationID
 	Revision     int64
@@ -188,27 +191,29 @@ const (
 	AutomationWorktree   = "worktree"
 )
 
-// AutomationProfile is an explicit, isolated Chat inference choice.
-type AutomationProfile struct {
-	AccountID string
-	Harness   AgentHarness
-	Model     string
-	Efforts   []string
+// AutomationAgent describes host-specific Chat capabilities, independent of login.
+type AutomationAgent struct {
+	Harness                   AgentHarness
+	ApprovalModes             []PermissionMode
+	Unavailable               string
+	MemoryStatus, MemoryScope string
 }
 
 // AutomationTurn is the immutable receipt for the single assigned inference.
 // A session exit or an unrelated assistant update cannot substitute for it.
 type AutomationTurn struct {
-	Brief      string               `json:"brief,omitempty"`
-	ID         AutomationRunID      `json:"id"`
-	SessionID  SessionID            `json:"sessionId"`
-	StartedAt  time.Time            `json:"startedAt"`
-	FinishedAt time.Time            `json:"finishedAt"`
-	Outcome    string               `json:"outcome"`
-	Answer     string               `json:"answer,omitempty"`
-	Truncated  bool                 `json:"truncated,omitempty"`
-	Error      string               `json:"error,omitempty"`
-	Artifacts  []AutomationArtifact `json:"artifacts,omitempty"`
+	TurnID                string               `json:"turnId,omitempty"`
+	EffectiveApprovalMode PermissionMode       `json:"effectiveApprovalMode,omitempty"`
+	Brief                 string               `json:"brief,omitempty"`
+	ID                    AutomationRunID      `json:"id"`
+	SessionID             SessionID            `json:"sessionId"`
+	StartedAt             time.Time            `json:"startedAt"`
+	FinishedAt            time.Time            `json:"finishedAt"`
+	Outcome               string               `json:"outcome"`
+	Answer                string               `json:"answer,omitempty"`
+	Truncated             bool                 `json:"truncated,omitempty"`
+	Error                 string               `json:"error,omitempty"`
+	Artifacts             []AutomationArtifact `json:"artifacts,omitempty"`
 }
 
 type AutomationArtifact struct {
@@ -279,5 +284,9 @@ type AutomationControlResult struct {
 }
 
 var ErrAutomationChanged = errors.New("automation or run changed")
+
+const AutomationInteractionFailure = "Scheduled Chat unexpectedly requested human approval or input. The run was stopped."
+
+var ErrAutomationTurnActive = errors.New("scheduled Chat turn still active")
 
 var ErrAutomationHeld = errors.New("resolve held occurrences before resume")

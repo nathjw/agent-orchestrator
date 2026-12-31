@@ -8,19 +8,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// An invocation can fail before publishing scratch or after inference, never
-// both. Keep the unpublished fact outside the worker's scratch and artifacts
-// until the scheduler has committed its receipt and reclaimed the directory.
+// Preserve an unpublished reservation if both the initial write and
+// rollback failed. Only the owning run may reclaim this directory.
 type invocationRecovery struct {
 	SessionID     domain.SessionID
 	RunID         domain.AutomationRunID
 	WorkspacePath string
-	Turn          *domain.AutomationTurn
 }
 
 func (m *Manager) recoveryPath(run domain.AutomationRunID) string {
@@ -34,7 +33,7 @@ func (m *Manager) retainInvocation(pending invocationRecovery) error {
 	}
 	if err != nil {
 		// Even if the state directory is unwritable, the live scheduler can
-		// still retry this exact result without issuing another provider call.
+		// still reclaim this exact reservation.
 		m.unwrittenInvocations.Store(pending.RunID, pending)
 	}
 	return err
@@ -64,18 +63,77 @@ func (m *Manager) invocationRecovery(id domain.SessionID, run domain.AutomationR
 			return pending, err
 		}
 	}
-	hasTurn, hasWorkspace := pending.Turn != nil, pending.WorkspacePath != ""
-	if pending.SessionID != id || pending.RunID != run || hasTurn == hasWorkspace ||
-		pending.Turn != nil && (pending.Turn.ID != run || pending.Turn.SessionID != id) {
+	if pending.SessionID != id || pending.RunID != run || pending.WorkspacePath == "" {
 		return invocationRecovery{}, domain.ErrSessionChanged
 	}
 	return pending, nil
 }
 
-func (m *Manager) PendingAutomationTurn(ctx context.Context, id domain.SessionID, run domain.AutomationRunID) (*domain.AutomationTurn, error) {
-	if err := ctx.Err(); err != nil {
+// Read only the opening turn acknowledged by this session. A live controller
+// with no terminal event keeps ownership even if its activity reports idle.
+func (m *Manager) PendingAutomationTurn(ctx context.Context, id domain.SessionID, runID domain.AutomationRunID) (*domain.AutomationTurn, error) {
+	st, ok := m.store.(interface {
+		automationClaims
+		TurnByID(context.Context, string) (domain.ConversationTurn, error)
+		ConversationMessages(context.Context, string) ([]domain.ConversationMessage, error)
+	})
+	if !ok {
+		return nil, ErrAutomationUnavailable
+	}
+	run, found, err := st.GetAutomationRun(ctx, runID)
+	if err != nil || !found {
+		return nil, errors.Join(domain.ErrSessionChanged, err)
+	}
+	if run.ChatTurnID == "" {
+		return nil, nil
+	}
+	t, err := st.TurnByID(ctx, run.ChatTurnID)
+	if err != nil || t.HandledBySessionID != id || t.HandledByReviewID != "" || t.RolledBackAt != nil {
+		return nil, errors.Join(domain.ErrSessionChanged, err)
+	}
+	if !t.State.Terminal() {
+		if m.chat != nil && m.chat.HasLiveChatController(id) {
+			return nil, domain.ErrAutomationTurnActive
+		}
+		return nil, nil
+	}
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
 		return nil, err
 	}
-	pending, err := m.invocationRecovery(id, run)
-	return pending.Turn, err
+	turn := &domain.AutomationTurn{ID: runID, SessionID: id, TurnID: t.ID, Brief: rec.Metadata.Prompt, EffectiveApprovalMode: rec.Metadata.Permissions, StartedAt: t.RequestedAt, FinishedAt: m.clock().UTC(), Outcome: "failed", Error: "Scheduled Chat turn failed or was interrupted"}
+	if t.StartedAt != nil {
+		turn.StartedAt = *t.StartedAt
+	}
+	if t.CompletedAt != nil {
+		turn.FinishedAt = *t.CompletedAt
+	}
+	if t.State == domain.TurnStateFailed && t.ErrorMessage == domain.AutomationInteractionFailure {
+		turn.Error = domain.AutomationInteractionFailure
+		return turn, nil
+	}
+	if run.StopRequested || t.State == domain.TurnStateInterrupted || t.State == domain.TurnStateCancelled || t.State == domain.TurnStateRecovered {
+		if t.State != domain.TurnStateCompleted {
+			turn.Outcome, turn.Error = "cancelled", "Scheduled Chat turn interrupted"
+			return turn, nil
+		}
+	}
+	if t.State != domain.TurnStateCompleted || t.CompletedAt == nil || t.ProviderTurnID == "" {
+		return turn, nil
+	}
+	messages, err := st.ConversationMessages(ctx, t.ConversationID)
+	if err != nil {
+		return nil, err
+	}
+	turn.Error = "Scheduled Chat turn returned no final answer"
+	for _, msg := range messages {
+		if msg.TurnID != t.ID || msg.Role != domain.MessageRoleAssistant || msg.Streaming || strings.TrimSpace(msg.Text) == "" {
+			continue
+		}
+		const limit = 16 << 10
+		turn.Truncated = len(msg.Text) > limit
+		turn.Answer = strings.ToValidUTF8(msg.Text[:min(len(msg.Text), limit)], "")
+		turn.Outcome, turn.Error = "completed", ""
+	}
+	return turn, nil
 }

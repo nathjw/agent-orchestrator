@@ -137,7 +137,7 @@ func (s *Store) createSession(ctx context.Context, rec domain.SessionRecord) (do
 			if err != nil {
 				return creation{}, err
 			}
-			if parent.AutomationWorker || parent.TaskParentID.Valid || parent.Kind != domain.KindWorker || projectIDValue(parent.ProjectID) != rec.ProjectID {
+			if parent.AutomationInvocation || parent.TaskParentID.Valid || parent.Kind != domain.KindWorker || projectIDValue(parent.ProjectID) != rec.ProjectID {
 				return creation{}, errors.New("additional agents require a root task in the same project")
 			}
 			if err := requireTaskExecution(ctx, q, rec.TaskParentID); err != nil {
@@ -186,14 +186,14 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 			return existing, false, err
 		}
 	}
-	if rec.AutomationWorker && (rec.AutomationRunID == nil || rec.IssueID != "" || rec.TaskParentID != "" ||
+	if rec.AutomationInvocation && (rec.AutomationRunID == nil || rec.IssueID != "" || rec.TaskParentID != "" ||
 		rec.WorkflowRef != "" || rec.AutoMergeEnabled || rec.InitialReviewPR != nil || rec.InitialTaskGroup != nil) {
 		return domain.SessionRecord{}, false, domain.ErrTaskTypeIneligible
 	}
 	if rec.AutomationRunID != nil {
 		existing, err := q.GetSessionByAutomationRunID(ctx, rec.AutomationRunID)
 		if err == nil {
-			if existing.AutomationWorker != rec.AutomationWorker {
+			if existing.AutomationInvocation != rec.AutomationInvocation {
 				return domain.SessionRecord{}, false, domain.ErrSessionChanged
 			}
 			return rowToRecord(gen.GetSessionRow(existing)), false, nil
@@ -204,7 +204,7 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		// Recheck after launch preflight, in the transaction reserving the session.
 		snapshot, err := q.GetAutomationDispatch(ctx, *rec.AutomationRunID)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && (snapshot.ProjectID != string(rec.ProjectID) ||
-			snapshot.AutomationWorker != rec.AutomationWorker || rec.AutomationWorker && snapshot.Harness != string(rec.Harness)) {
+			domain.RestrictedAutomation(snapshot.Target) != rec.AutomationInvocation || rec.AutomationInvocation && snapshot.Harness != string(rec.Harness)) {
 			return domain.SessionRecord{}, false, domain.ErrSessionChanged
 		}
 		if err != nil {
@@ -663,7 +663,7 @@ func updateSessionRow(ctx context.Context, q *gen.Queries, rec domain.SessionRec
 	if current.Revision != rec.Revision {
 		return domain.ErrSessionChanged
 	}
-	if current.AutomationWorker != rec.AutomationWorker || current.Kind != storedSessionKind(rec.Kind) || domain.SessionID(current.TaskParentID.String) != rec.TaskParentID {
+	if current.AutomationInvocation != rec.AutomationInvocation || current.Kind != storedSessionKind(rec.Kind) || domain.SessionID(current.TaskParentID.String) != rec.TaskParentID {
 		return errors.New("general session updates cannot change task identity or role")
 	}
 	// For worker roots this flag is a compatibility projection of the durable
@@ -1703,7 +1703,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		ClientRequestCommitted:    row.ClientRequestCommitted,
 		ProjectID:                 projectIDValue(row.ProjectID),
 		AutomationRunID:           row.AutomationRunID,
-		AutomationWorker:          row.AutomationWorker,
+		AutomationInvocation:      row.AutomationInvocation,
 		AutomationLaunchCompleted: row.AutomationLaunchCompleted,
 		IssueID:                   row.IssueID,
 		Kind:                      taskAgentKind(row.Kind, row.TaskParentID),
@@ -1883,7 +1883,7 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		ProvisionError:                   rec.ProvisionError,
 		IsTaskPreparation:                rec.IsTaskPreparation,
 		AutomationRunID:                  rec.AutomationRunID,
-		AutomationWorker:                 rec.AutomationWorker,
+		AutomationInvocation:             rec.AutomationInvocation,
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 		ClientRequestID:                  rec.ClientRequestID,
 		ClientRequestHash:                rec.ClientRequestHash,

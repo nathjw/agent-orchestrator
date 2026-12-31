@@ -1,8 +1,7 @@
-import { fallbackEffort } from "../../renderer/lib/effort";
 import type { Automation, Capabilities, Preview, PreviewInput, Write } from "./automation-queries";
 
-export type Profile = Capabilities["standaloneProfiles"][number];
-export type Agent = Pick<Profile, "accountId" | "harness" | "model"> & { effort: string };
+export type Profile = Capabilities["agents"][number];
+export type Agent = Required<Pick<Automation, "accountId" | "harness" | "model" | "effort" | "approvalMode">>;
 export const repeats = ["Daily", "Weekdays", "Selected days", "Interval", "Cron", "RRULE"] as const;
 type Repeat = typeof repeats[number];
 export const days = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
@@ -32,7 +31,7 @@ export type Editing = {
 
 export function supported(caps?: Capabilities) {
 	return !!(caps?.standalone && caps.preview && caps.conditionalUpdates && caps.kinds?.includes("worker") &&
-		caps.maxPreviewCount >= 3 && Array.isArray(caps.standaloneProfiles));
+		caps.maxPreviewCount >= 3 && Array.isArray(caps.agents));
 }
 
 export function editable(item: Automation) {
@@ -52,14 +51,12 @@ export function offers(caps: Capabilities, repeat: Repeat) {
 }
 
 export function agentFor(profile?: Profile): Agent {
-	return {
-		harness: profile?.harness ?? "", accountId: profile?.accountId ?? "", model: profile?.model ?? "",
-		effort: fallbackEffort(profile?.efforts ?? []) ?? "",
-	};
+	return { harness: profile?.harness ?? "", accountId: "", model: "", effort: "",
+		approvalMode: profile?.approvalModes.includes("auto") ? "auto" : "" };
 }
 
 export function matchingProfile(profiles: Profile[], agent: Partial<Agent>) {
-	return profiles.find(p => p.harness === agent.harness && p.accountId === agent.accountId && p.model === agent.model);
+	return profiles.find(p => p.harness === agent.harness && p.approvalModes.includes(agent.approvalMode ?? ""));
 }
 
 // Recognize only the exact presets we can edit losslessly. DTSTART and all
@@ -83,10 +80,10 @@ export function startEditing(caps: Capabilities, base?: Automation, toggle = fal
 		displayName: "", prompt: "", enabled: true, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
 		repeat: offers(caps, "Weekdays") ? "Weekdays" : repeats.find(value => offers(caps, value)) ?? "RRULE",
 		at: "08:30", selected: weekdays, minutes: "60", cron: "30 8 * * 1-5", rrule: "",
-		...agentFor(caps.standaloneProfiles[0]),
+		...agentFor(caps.agents.find(p => p.approvalModes.includes("auto"))),
 		...(base && {
 			displayName: base.displayName, prompt: base.prompt, enabled: base.enabled, timezone: base.timezone,
-			harness: base.harness ?? "", accountId: base.accountId ?? "", model: base.model ?? "", effort: base.effort ?? "",
+			approvalMode: base.approvalMode ?? "", harness: base.harness ?? "", accountId: base.accountId ?? "", model: base.model ?? "", effort: base.effort ?? "",
 			rrule: base.rrule, ...preset(base.rrule),
 		}),
 	};
@@ -118,7 +115,7 @@ function ruleChanged({ draft, initial, base }: Editing) {
 }
 
 function agentChanged({ draft, initial }: Editing) {
-	return draft.accountId !== initial.accountId || draft.harness !== initial.harness ||
+	return draft.approvalMode !== initial.approvalMode || draft.accountId !== initial.accountId || draft.harness !== initial.harness ||
 		draft.model !== initial.model || draft.effort !== initial.effort;
 }
 
@@ -134,8 +131,8 @@ export function scheduleError(draft: Draft, caps: Capabilities) {
 	return undefined;
 }
 
-function agentFields({ harness, accountId, model, effort }: Agent) {
-	return { harness, accountId, model, effort };
+function agentFields({ harness, accountId, model, effort, approvalMode }: Agent) {
+	return { harness, accountId, model, effort, approvalMode };
 }
 
 export function previewInput(edit: Editing, caps: Capabilities): PreviewInput {

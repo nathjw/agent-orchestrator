@@ -102,7 +102,7 @@ func (m *Manager) runBackgroundTask(ctx context.Context, id domain.SessionID, sy
 	if err != nil {
 		return "", err
 	}
-	if rec.AutomationWorker {
+	if rec.AutomationInvocation {
 		return "", domain.ErrTaskExecutionClosed
 	}
 	if rec.IsTerminated {
@@ -298,6 +298,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		Effort:                  agentConfig.Effort,
 		Permissions:             agentConfig.Permissions,
 		CheckLaunchApproval:     in.cfg.ExpectedApprovalMode != "",
+		AutomationInvocation:    in.cfg.AutomationInvocation,
 		SystemPrompt:            in.systemPrompt,
 		ForkHandoffNote:         forkHandoffNote,
 		ForkFirstStart:          in.cfg.Fork != nil && in.cfg.Fork.PrepareChat != nil,
@@ -359,7 +360,9 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 					m.clearProvisionedWorkspace(ctx, id, in.workspace.Path)
 				}
 			} else {
-				m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
+				if !in.cfg.AutomationInvocation {
+					m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
+				}
 			}
 			if completionErr != nil {
 				return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnCommit, completionErr)
@@ -394,10 +397,13 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	// paste-and-Enter equivalent here, and no "deliver after start" variant: the
 	// provider either accepts the turn or reports why.
 	if in.prompt != "" && !in.promptQueued {
-		if _, err := m.initialChatPrompt(ctx, in.cfg, in.record, in.prompt, false); err != nil {
+		_, err := m.initialChatPrompt(ctx, in.cfg, in.record, in.prompt, false)
+		if err != nil {
 			m.stopChatAfterSpawnFailure(ctx, id)
 			m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, in.record, in.workspace, in.workspaceProject, true)
-			m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
+			if !in.cfg.AutomationInvocation {
+				m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
+			}
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnDeliverPrompt, agentlaunch.RedactError(err, in.project.Config.Env))
 		}
 	}

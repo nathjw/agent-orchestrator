@@ -59,6 +59,16 @@ func (c *Controller) taskAgentExecutionAllowed(ctx context.Context) error {
 	if !found {
 		return ports.ErrSessionNotFound
 	}
+	if owner := c.scheduled; owner != nil {
+		if !rec.AutomationInvocation || rec.IsTerminated || !rec.ProvisionState.IsProvisioning() ||
+			rec.AutomationRunID == nil || *rec.AutomationRunID != *owner.AutomationRunID ||
+			rec.Metadata.ControllerGeneration != c.generation || rec.Harness != owner.Harness ||
+			rec.Metadata.Permissions != owner.Metadata.Permissions || c.Settings().ApprovalMode != rec.Metadata.Permissions ||
+			!launchApprovalMatches(ctx, rec.Harness, c.conv, rec.Metadata.Permissions, true) {
+			return ErrApprovalChanged
+		}
+		return nil
+	}
 	if rec.ExecutionBlocked() {
 		return domain.ErrTaskAgentReadOnly
 	}

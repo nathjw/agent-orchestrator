@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
@@ -52,7 +53,7 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 	}
 	// Check before reviewer, project, queue and same-session grants. A
 	// previously issued project key must never widen an invocation.
-	if actor.AutomationWorker || p.AutomationRunID != "" {
+	if actor.AutomationInvocation || p.AutomationRunID != "" {
 		return authorizeAutomation(actor, p, in)
 	}
 	if p.ReviewID != "" {
@@ -339,15 +340,14 @@ func (b *Broker) authorizeReview(ctx context.Context, p Principal, in request, p
 	return nil // original service retains current-run, verdict and retry guards
 }
 
-// Input and result use the one-shot Chat channel. Only registration of
-// invocation-local paths can cross the scoped CLI. In particular, presentation
-// references may name other sessions, so reject them even on this own route.
 func authorizeAutomation(actor domain.SessionRecord, p Principal, in request) error {
-	denied := fmt.Errorf("automation workers can only register their own artifacts")
-	if !actor.AutomationWorker || actor.AutomationRunID == nil || p.AutomationRunID == "" || string(*actor.AutomationRunID) != p.AutomationRunID ||
-		actor.IsTerminated || actor.CreatedAt.IsZero() || p.ReviewID != "" || in.Method != http.MethodPost ||
-		in.Path != "/api/v1/sessions/"+p.SessionID+"/artifact-registrations" || in.Headers.Get("X-AO-Side-Conversation") != "" {
+	denied := fmt.Errorf("this operation is outside the scheduled session")
+	if !actor.AutomationInvocation || actor.AutomationRunID == nil || p.AutomationRunID == "" || string(*actor.AutomationRunID) != p.AutomationRunID ||
+		actor.IsTerminated || actor.CreatedAt.IsZero() || p.ReviewID != "" || in.Headers.Get("X-AO-Side-Conversation") != "" || !caller.InvocationRoute(in.Method, in.Path, p.SessionID) {
 		return denied
+	}
+	if in.Path != "/api/v1/sessions/"+p.SessionID+"/artifact-registrations" {
+		return nil
 	}
 	var body struct {
 		Paths     []string `json:"paths"`

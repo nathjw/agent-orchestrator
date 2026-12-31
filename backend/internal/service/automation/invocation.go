@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type invocationStore interface {
@@ -20,7 +19,7 @@ type invocationStore interface {
 
 type invocationOwner interface {
 	SessionSpawner
-	SpawnAutomationWorker(context.Context, ports.SpawnConfig) (domain.Session, int, int, error)
+
 	PendingAutomationTurn(context.Context, domain.SessionID, domain.AutomationRunID) (*domain.AutomationTurn, error)
 	ReclaimAutomation(context.Context, domain.SessionID, domain.AutomationRunID) error
 }
@@ -28,13 +27,19 @@ type invocationOwner interface {
 func (s *Service) dispatchInvocation(ctx context.Context, store invocationStore, v domain.AutomationVersion, run domain.AutomationRun, now time.Time) error {
 	var launchErr error
 	owner, ok := s.spawner.(invocationOwner)
-	if !ok || !v.AutomationWorker || !domain.RestrictedAutomation(v.Target) || v.ProjectID != run.WorktreeProjectID || (v.Target == domain.AutomationStandalone) != run.Standalone {
-		launchErr = errors.New("isolated automation Chat unavailable")
-	} else if err := s.validateProfile(ctx, domain.Automation{Target: v.Target, ProjectID: v.ProjectID, Kind: v.Kind, Harness: v.Harness, AccountID: v.AccountID, Model: v.Model, Mode: v.Mode, Effort: v.Effort}); err != nil {
+	if !ok || !domain.RestrictedAutomation(v.Target) || v.ProjectID != run.WorktreeProjectID || (v.Target == domain.AutomationStandalone) != run.Standalone {
+		launchErr = errors.New("Scheduled Chat unavailable")
+	} else if err := s.validateAgent(ctx, domain.Automation{
+		ApprovalMode: v.ApprovalMode, UseMemories: v.UseMemories, MemoryScope: v.MemoryScope,
+		Target: v.Target, ProjectID: v.ProjectID, Kind: v.Kind, Harness: v.Harness,
+		AccountID: v.AccountID, Model: v.Model, Mode: v.Mode, Effort: v.Effort,
+	}); err != nil {
 		launchErr = err
 	} else {
-		session, _, _, err := owner.SpawnAutomationWorker(ctx, WorkerConfig(v, run))
-		launchErr = err
+		session, _, _, err := owner.Spawn(ctx, WorkerConfig(v, run))
+		if err != nil {
+			launchErr = errors.New("Scheduled Chat launch failed. Check the login, model, approval policy and memory settings.")
+		}
 		if err == nil {
 			if !session.AutomationLaunchCompleted || session.ProvisionState.WithDefault() != domain.SessionProvisionReady {
 				return nil
@@ -53,18 +58,16 @@ func (s *Service) dispatchInvocation(ctx context.Context, store invocationStore,
 }
 
 func ownsRun(rec domain.SessionRecord, run domain.AutomationRun) bool {
-	return rec.AutomationWorker && rec.ID != "" && rec.ProjectID == run.WorktreeProjectID && rec.Mode == domain.SessionModeChat &&
+	return rec.AutomationInvocation && rec.ID != "" && rec.ProjectID == run.WorktreeProjectID && rec.Mode == domain.SessionModeChat &&
 		rec.Kind == domain.KindWorker && rec.TaskParentID == "" && rec.Metadata.RuntimeHandleID == "" &&
-		rec.Metadata.RuntimeLaunchID == "" && rec.Metadata.ProviderConversationID == "" &&
+		rec.Metadata.RuntimeLaunchID == "" &&
 		rec.AutomationRunID != nil && *rec.AutomationRunID == run.ID && (run.SessionID == nil || *run.SessionID == rec.ID)
 }
 
-// A live registered launch owns the invocation, even past lease expiry. The
-// one-shot driver cannot outlive its daemon or return with a running provider.
-// After it drains, only its durable turn receipt is evidence of success.
+// Reconcile the durable owner and exact Chat turn before releasing the claim.
 func (s *Service) reconcileInvocation(ctx context.Context, store invocationStore, run domain.AutomationRun, now time.Time, launchErr error) error {
 	block := func(stage string, cause error) error {
-		return errors.Join(cause, store.RecordAutomationStage(ctx, run, stage, runError(cause), "", now))
+		return errors.Join(cause, store.RecordAutomationStage(ctx, run, stage, "Scheduled session "+stage+" could not be confirmed", "", now))
 	}
 	session, found, err := store.GetSessionByAutomationRunID(ctx, run.ID)
 	if err != nil {
@@ -130,18 +133,27 @@ func (s *Service) reconcileInvocation(ctx context.Context, store invocationStore
 		if json.Unmarshal([]byte(run.TurnResult), &turn) != nil || turn.SessionID != session.ID || turn.ID != run.ID {
 			return block("capture", errors.New("Assigned turn receipt does not match the worker"))
 		}
-		if turn.Outcome == "completed" && !ready {
-			return block("ownership", errors.New("Completed turn has no ready worker"))
+		if turn.Outcome == "completed" && (turn.TurnID == "" || run.ChatTurnID != turn.TurnID) {
+			return block("ownership", errors.New("Completed turn has no matching Chat turn"))
 		}
 	} else {
 		// A failed write can leave the original answer with the owner. Never
 		// synthesize cancellation until we have checked that recovery record.
 		pending, err := owner.PendingAutomationTurn(ctx, session.ID, run.ID)
+		if errors.Is(err, domain.ErrAutomationTurnActive) {
+			if ready || !expired && launchErr == nil {
+				return nil
+			}
+			if _, err := owner.Kill(ctx, session.ID); err != nil {
+				return block("stop", err)
+			}
+			pending, err = owner.PendingAutomationTurn(ctx, session.ID, run.ID)
+		}
 		if err != nil {
 			return block("capture", err)
 		}
 		if pending != nil {
-			if !ready || pending.ID != run.ID || pending.SessionID != session.ID {
+			if pending.ID != run.ID || pending.SessionID != session.ID || pending.TurnID == "" || pending.TurnID != run.ChatTurnID {
 				return block("capture", errors.New("Unverified pending turn"))
 			}
 			turn = *pending
@@ -149,10 +161,13 @@ func (s *Service) reconcileInvocation(ctx context.Context, store invocationStore
 			if now.Before(session.CreatedAt) {
 				now = session.CreatedAt
 			}
-			turn = domain.AutomationTurn{Brief: session.Metadata.Prompt, ID: run.ID, SessionID: session.ID, StartedAt: session.CreatedAt, FinishedAt: now, Outcome: "cancelled", Error: "Assigned Chat turn interrupted before result capture"}
+			turn = domain.AutomationTurn{TurnID: run.ChatTurnID, Brief: session.Metadata.Prompt, ID: run.ID, SessionID: session.ID, StartedAt: session.CreatedAt, FinishedAt: now, Outcome: "cancelled", Error: "Assigned Chat turn interrupted before result capture"}
 			// An interrupted checkout can have durable pins but no delivered prompt.
 			if !ready && run.WorktreeProjectID != "" {
 				turn.Brief = ""
+			}
+			if ready {
+				turn.EffectiveApprovalMode = session.Metadata.Permissions
 			}
 			if !run.StopRequested && (launchErr != nil || !ready) {
 				turn.Outcome, turn.Error = "failed", "Worker provisioning interrupted"

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	"io/fs"
 	"log/slog"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1034,8 +1036,10 @@ func New(d Deps) *Manager {
 // materialization fails the still-seed row is deleted outright; a later failure
 // parks the row as terminated and rolls back what was built.
 func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
-	if cfg.AutomationWorker {
-		return m.SpawnAutomationWorker(ctx, cfg)
+	if cfg.AutomationInvocation {
+		if err := m.checkInvocation(ctx, cfg); err != nil {
+			return domain.SessionRecord{}, 0, 0, err
+		}
 	}
 	if !m.DispatchGate.Enter() {
 		return domain.SessionRecord{}, 0, 0, dispatch.ErrPaused
@@ -1193,6 +1197,23 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Harness == "" {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind))
 	}
+	if cfg.AutomationInvocation {
+		catalog, ok := m.chat.(unattendedCatalog)
+		if !ok {
+			return domain.SessionRecord{}, 0, 0, ErrAutomationUnavailable
+		}
+		modes, err := catalog.UnattendedPermissionModes(ctx, cfg.Harness)
+		if err != nil || !slices.Contains(modes, cfg.ExpectedApprovalMode) {
+			return domain.SessionRecord{}, 0, 0, ports.ErrChatPermissionModeUnsupported
+		}
+		if *cfg.UseMemoriesOverride {
+			choice := m.LaunchMemories(ctx, project, cfg.Harness)
+			if choice.Status != "available" || choice.Source != cfg.AutomationMemoryScope {
+				return domain.SessionRecord{}, 0, 0, ErrAutomationUnavailable
+			}
+			cfg.ExpectedMemoryKey = choice.Key
+		}
+	}
 	if err := m.resolveSpawnMemories(ctx, &cfg, project); err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
@@ -1328,7 +1349,12 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	commitLaunch := func(ctx context.Context, id domain.SessionID) error {
 		// Async Chat commits its reservation now and the automation marker
 		// with SessionProvisionReady after the opening queue drains.
-		if !asyncChat && cfg.AutomationRunID != nil {
+		if cfg.AutomationInvocation {
+			ready, err := m.store.SetSessionProvisionState(ctx, id, domain.SessionProvisionReady, "", m.clock())
+			if err != nil || !ready {
+				return errors.Join(domain.ErrSessionChanged, err)
+			}
+		} else if !asyncChat && cfg.AutomationRunID != nil {
 			if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
 				return err
 			}
@@ -1432,13 +1458,16 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	} else {
 		seed := seedRecord(cfg, project.Config, m.clock())
 		seed.ExpectedLaunchDefaultsKey = checkedDefaults.Key
+		if cfg.AutomationInvocation && cfg.ProjectID == "" {
+			seed.Metadata.Prompt = cfg.Prompt
+		}
 		if mode == domain.SessionModeChat {
 			seed.Metadata.Model = cfg.AgentConfig.Model
 			seed.Metadata.Effort = cfg.AgentConfig.Effort
 		}
 		// Visible from its first row: without this, a view that opens the session
 		// before beginAsyncChatSpawn reads a ready session with no controller.
-		if asyncChat {
+		if asyncChat || cfg.AutomationInvocation {
 			seed.ProvisionState = domain.SessionProvisionProvisioning
 		}
 		if cfg.ClientRequestID != "" {
@@ -1469,6 +1498,16 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 	}
 	id := rec.ID
+	var invocationPath string
+	if cfg.AutomationInvocation {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer m.trackChatLaunch(id, cancel)()
+		rec, err = m.getRecord(ctx, id)
+		if err != nil || rec.IsTerminated || !rec.AutomationInvocation || rec.AutomationRunID == nil || *rec.AutomationRunID != *cfg.AutomationRunID {
+			return domain.SessionRecord{}, 0, 0, domain.ErrSessionChanged
+		}
+	}
 	if m.agentAccounts != nil || cfg.AgentAccountID != "" {
 		err := ports.ErrAgentAccountUnknown
 		if m.agentAccounts != nil {
@@ -1518,6 +1557,20 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnArtifactDir, err)
 		}
 	}
+	if cfg.AutomationInvocation {
+		if cfg.ProjectID == "" {
+			invocationPath, err = m.provisionAutomationScratch(ctx, rec, cfg)
+		} else {
+			invocationPath, err = m.provisionAutomationWorktree(ctx, rec, &cfg)
+		}
+		if err != nil {
+			return domain.SessionRecord{}, 0, 0, err
+		}
+		rec, err = m.getRecord(ctx, id)
+		if err != nil || rec.IsTerminated || rec.Metadata.WorkspacePath != invocationPath || invocationPath == "" {
+			return domain.SessionRecord{}, 0, 0, domain.ErrSessionChanged
+		}
+	}
 	prompt, systemPrompt, err := m.buildSpawnTexts(ctx, cfg, id)
 	if err != nil {
 		m.cleanupArtifactDir(id)
@@ -1564,7 +1617,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			seed.Metadata.Model = cfg.AgentConfig.Model
 			seed.Metadata.Effort = cfg.AgentConfig.Effort
 		}
-		if asyncChat {
+		if asyncChat || cfg.AutomationInvocation {
 			seed.ProvisionState = domain.SessionProvisionProvisioning
 		}
 		rec, err = m.promoteTaskPreparation(ctx, prep, seed)
@@ -1676,6 +1729,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		// A preparation that failed on its own is not the spawn's failure: the
 		// worktree is created afresh below.
+	}
+	if cfg.AutomationInvocation {
+		// The scheduler alone validates and reclaims its reserved workspace.
+		ws = ports.WorkspaceInfo{Path: invocationPath, SessionID: id, Borrowed: true}
 	}
 	if ws.Path == "" {
 		var baseRefs map[string]string
@@ -2684,6 +2741,9 @@ func (m *Manager) rollbackSpawnSeedRowAfterFailure(ctx context.Context, id domai
 }
 
 func (m *Manager) rollbackPreparedSpawnWorkspaceAfterFailure(ctx context.Context, rec domain.SessionRecord, ws ports.WorkspaceInfo, workspaceProject *ports.WorkspaceProjectInfo, runtimeDestroyed bool) bool {
+	if rec.AutomationInvocation {
+		return false
+	}
 	cleanupCtx, cancel := spawnRollbackContext(ctx)
 	workspaceDestroyed := m.destroySpawnWorkspace(cleanupCtx, ws, workspaceProject)
 	cancel()
@@ -2710,6 +2770,9 @@ func (m *Manager) markSpawnFailedTerminatedAfterFailure(ctx context.Context, id 
 }
 
 func (m *Manager) rollbackSeedSpawnWorkspace(ctx context.Context, rec domain.SessionRecord, ws ports.WorkspaceInfo, workspaceProject *ports.WorkspaceProjectInfo, prepared, published bool) {
+	if rec.AutomationInvocation {
+		return
+	}
 	cleanupCtx, cancel := spawnRollbackContext(ctx)
 	workspaceDestroyed := m.destroySpawnWorkspace(cleanupCtx, ws, workspaceProject)
 	cancel()
@@ -3085,7 +3148,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 		if err != nil {
 			return KillResult{}, err
 		}
-		if found && !rec.AutomationWorker && rec.TaskParentID == "" && rec.Kind == domain.KindWorker {
+		if found && !rec.AutomationInvocation && rec.TaskParentID == "" && rec.Kind == domain.KindWorker {
 			return m.archiveTask(ctx, rec, backgroundCleanup, completedProjectID)
 		}
 	}
@@ -3096,8 +3159,8 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 
 	if rec, ok, err := m.store.GetSession(ctx, id); err != nil {
 		return KillResult{}, err
-	} else if ok && rec.AutomationWorker {
-		_, err := m.stopAutomationWorker(ctx, rec)
+	} else if ok && rec.AutomationInvocation {
+		_, err := m.stopInvocation(ctx, rec)
 		return KillResult{}, err
 	} else if ok && rec.TaskParentID != "" {
 		if completedProjectID != "" {
@@ -3688,9 +3751,8 @@ func (m *Manager) finishAgentExit(ctx context.Context, rec domain.SessionRecord,
 	if rec.Activity.State == domain.ActivityExited && !allowExited {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrAgentExited)
 	}
-	if rec.AutomationWorker {
-		// The one-shot invocation owns a launch handle, not a Chat controller.
-		return m.stopAutomationWorker(ctx, rec)
+	if rec.AutomationInvocation {
+		return m.stopInvocation(ctx, rec)
 	}
 	if err := m.retainTaskAgentTerminal(ctx, rec); err != nil {
 		return domain.SessionRecord{}, err
@@ -4232,7 +4294,7 @@ func (m *Manager) relaunchSessionWithPolicy(
 }
 
 func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, operation string, rec domain.SessionRecord, project domain.ProjectRecord, ws ports.WorkspaceInfo, restartHandle *ports.RuntimeHandle, forceFresh, requireNativeHistory bool, reservedGeneration string, historyPolicy domain.SessionInterfaceTransitionHistoryPolicy, promptOverride *string) (RestoreResult, error) {
-	if rec.AutomationWorker {
+	if rec.AutomationInvocation {
 		return RestoreResult{}, domain.ErrTaskExecutionClosed
 	}
 	if !m.DispatchGate.Enter() {
@@ -6450,7 +6512,7 @@ func (m *Manager) cleanupWorkspaceUnderGate(ctx context.Context, rec domain.Sess
 	// Only the scheduler can validate and release a project automation
 	// worker's private checkout. Never start ordinary teardown or reset its
 	// cleanup facts, even if a sweep raced the scheduler's release.
-	if rec.AutomationWorker && rec.ProjectID != "" && ws.Path != "" {
+	if rec.AutomationInvocation && ws.Path != "" {
 		return ports.WorkspaceReclaimRemoved, cleanupRefusal{domain.CleanupSkipAlreadyRunning, "the automation scheduler owns workspace cleanup"}
 	}
 	// A preceding session's cleanup commands can outlive the request deadline.
@@ -6655,17 +6717,17 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 		ProjectID:            cfg.ProjectID,
 		TaskParentID:         cfg.TaskParentID,
 		IssueID:              cfg.IssueID,
-		AutomationRunID:      cfg.AutomationRunID,
-		ClientRequestID:      cfg.ClientRequestID,
-		ClientRequestHash:    cfg.ClientRequestHash,
-		CheckLaunchApproval:  cfg.ExpectedApprovalMode != "" && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessOpenCodeV2),
-		Kind:                 cfg.Kind,
-		CreatedAt:            now,
-		UpdatedAt:            now,
-		Harness:              cfg.Harness,
-		DisplayName:          cfg.DisplayName,
-		DisplayNameExplicit:  cfg.DisplayNameExplicit,
-		Activity:             domain.Activity{State: domain.ActivityIdle, LastActivityAt: now},
+		AutomationInvocation: cfg.AutomationInvocation, AutomationRunID: cfg.AutomationRunID,
+		ClientRequestID:     cfg.ClientRequestID,
+		ClientRequestHash:   cfg.ClientRequestHash,
+		CheckLaunchApproval: cfg.ExpectedApprovalMode != "" && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessOpenCodeV2),
+		Kind:                cfg.Kind,
+		CreatedAt:           now,
+		UpdatedAt:           now,
+		Harness:             cfg.Harness,
+		DisplayName:         cfg.DisplayName,
+		DisplayNameExplicit: cfg.DisplayNameExplicit,
+		Activity:            domain.Activity{State: domain.ActivityIdle, LastActivityAt: now},
 		// Resolved before this point and persisted here. There is no UPDATE
 		// statement that can change it afterwards.
 		Mode:              domain.NormalizeSessionMode(cfg.RequestedMode),
@@ -6927,6 +6989,9 @@ func appendAttachmentReferences(prompt string, refs []string) string {
 // empty input box rather than receiving an auto-generated kickoff turn.
 func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, sessionID domain.SessionID) (prompt, systemPrompt string, err error) {
 	prompt = buildPrompt(cfg)
+	if cfg.AutomationInvocation {
+		prompt = cfg.Prompt
+	}
 	if cfg.Fork != nil {
 		// The lineage row is written after spawn returns, so name the
 		// original here; restores read it from the lineage.
@@ -6943,6 +7008,9 @@ func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, se
 	systemPrompt, err = m.buildSystemPromptWithTaskPolicy(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, &policy)
 	if err != nil {
 		return "", "", err
+	}
+	if cfg.AutomationInvocation {
+		systemPrompt += "\n\n" + automation.WorkerInstructions
 	}
 	if cfg.Kind == domain.KindWorker && cfg.TaskType.Eligibility().AutoMerge && cfg.AutoMergeEnabled {
 		systemPrompt += "\n\nDaemon Auto Merge is enabled for this task's current and future attached PRs. The daemon owns merging; finish publishing and fixes within the authorized scope, and leave merging to the daemon."

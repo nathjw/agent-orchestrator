@@ -56,7 +56,6 @@ type SessionReader interface {
 
 // Service owns the live Chat controllers.
 type Service struct {
-	automationDrivers      map[domain.AgentHarness]ports.AutomationChatDriver
 	DispatchGate           *dispatch.Gate
 	renderSaveMu           sync.Mutex
 	registerArtifact       func(context.Context, domain.SessionID, domain.ArtifactPresentInput) (domain.ArtifactPresentResult, error)
@@ -158,13 +157,12 @@ func (g controllerGate) unlock() { <-g }
 // Options configures a Service. The id factory and clock are injected so tests
 // are deterministic.
 type Options struct {
-	AutomationDrivers map[domain.AgentHarness]ports.AutomationChatDriver
-	AppRunID          string
-	Store             Store
-	Reader            SnapshotReader
-	PageReader        SnapshotPageReader
-	Sessions          SessionReader
-	Drivers           ports.ChatDriverRegistry
+	AppRunID   string
+	Store      Store
+	Reader     SnapshotReader
+	PageReader SnapshotPageReader
+	Sessions   SessionReader
+	Drivers    ports.ChatDriverRegistry
 	// Activity feeds derived session status from turn events. Nil leaves a chat
 	// session reading as idle while it works, so production always wires it.
 	Activity ActivityRecorder
@@ -225,7 +223,6 @@ func New(opts Options) *Service {
 		pageReader:             opts.PageReader,
 		sessions:               opts.Sessions,
 		drivers:                opts.Drivers,
-		automationDrivers:      opts.AutomationDrivers,
 		activity:               opts.Activity,
 		log:                    log,
 		newID:                  opts.NewID,
@@ -614,7 +611,13 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			return nil, fmt.Errorf("read chat session before start: %w", readErr)
 		}
 	}
-	if sessionFound && sessionRecord.ExecutionBlocked() {
+	if cfg.AutomationInvocation {
+		if !sessionFound || !sessionRecord.AutomationInvocation || sessionRecord.AutomationRunID == nil || sessionRecord.IsTerminated || !sessionRecord.ProvisionState.IsProvisioning() ||
+			sessionRecord.Metadata.ControllerGeneration != "" || cfg.ProviderConversationID != "" || cfg.ProviderSwitch != nil || cfg.ProviderHandoff != nil ||
+			cfg.Harness != sessionRecord.Harness || !cfg.CheckLaunchApproval || cfg.Permissions != sessionRecord.Metadata.Permissions || !unattendedPolicy(cfg.Harness, cfg.Permissions, caps) {
+			return nil, ErrApprovalChanged
+		}
+	} else if sessionFound && sessionRecord.ExecutionBlocked() {
 		return nil, domain.ErrTaskAgentReadOnly
 	}
 	// A failed background start is retried from the session, without its
@@ -985,10 +988,16 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if err != nil {
 		return nil, err
 	}
+	if cfg.AutomationInvocation {
+		if err := chatAdmissionError(driver, cfg.Harness, conv.Capabilities(), cfg.Permissions); err != nil {
+			_ = cleanupUnpublishedConversation(conv, true)
+			return nil, err
+		}
+	}
 	// A reattached provider may report only its original setup catalog.
 	// Keep the live controller available to confirm a replacement policy.
 	// Its pending check still gates the first dispatch.
-	if cfg.CheckLaunchApproval && cfg.ProviderConversationID == "" && !launchApprovalMatches(ctx, cfg.Harness, conv, cfg.Permissions) {
+	if cfg.CheckLaunchApproval && cfg.ProviderConversationID == "" && !launchApprovalMatches(ctx, cfg.Harness, conv, cfg.Permissions, cfg.AutomationInvocation) {
 		_ = cleanupUnpublishedConversation(conv, true)
 		return nil, ports.ErrChatPermissionModeUnsupported
 	}
@@ -1171,6 +1180,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
 	controller.DispatchGate = s.DispatchGate
 	controller.launchApprovalPending = pendingLaunch
+	if cfg.AutomationInvocation {
+		controller.scheduled = &sessionRecord
+	}
 	policy.initializeController(controller)
 	if owner.Kind != domain.ConversationOwnerReview {
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
@@ -2750,17 +2762,35 @@ func (s *Service) PreflightChat(
 // chat in: the ones its capabilities admit (Pi cannot ask, so only bypass) and
 // its agent accepts. It starts nothing.
 func (s *Service) PermissionModes(ctx context.Context, harness domain.AgentHarness) ([]ports.PermissionMode, error) {
+	return s.permissionModes(ctx, harness, false)
+}
+
+func (s *Service) UnattendedPermissionModes(ctx context.Context, harness domain.AgentHarness) ([]ports.PermissionMode, error) {
+	return s.permissionModes(ctx, harness, true)
+}
+
+func (s *Service) permissionModes(ctx context.Context, harness domain.AgentHarness, unattended bool) ([]ports.PermissionMode, error) {
 	driver, err := s.drivers.Driver(harness)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s has no chat driver", ports.ErrChatUnsupported, harness)
 	}
-	caps, err := s.driverCapabilities(ctx, harness, driver)
+	// A saved schedule can outlive a CLI replacement or policy change.
+	// Re-probe without changing the interactive catalog's cache lifetime.
+	var caps ports.ChatCapabilities
+	if unattended {
+		caps, err = driver.Probe(ctx)
+	} else {
+		caps, err = s.driverCapabilities(ctx, harness, driver)
+	}
 	if err != nil {
 		return nil, err
 	}
 	checker, _ := driver.(ports.ChatPermissionModeChecker)
 	var modes []ports.PermissionMode
 	for _, mode := range ports.PermissionModesStrictestFirst {
+		if unattended && !unattendedPolicy(harness, mode, caps) {
+			continue
+		}
 		if len(ports.MissingCapabilitiesForPermissions(caps, mode)) == 0 && (checker == nil || checker.SupportsPermissionMode(mode)) {
 			modes = append(modes, mode)
 		}
@@ -3093,6 +3123,9 @@ func (s *Service) SetConfigOption(
 }
 
 func (s *Service) setConfigOptionLocked(ctx context.Context, record domain.SessionRecord, controller *Controller, configID string, value ports.ChatConfigOptionValue, modelEffortOnly bool) ([]ports.ChatConfigOption, error) {
+	if record.AutomationInvocation {
+		return nil, ErrApprovalChanged
+	}
 	id := record.ID
 	configurer, ok := controller.conv.(ports.ChatConfigOptionController)
 	if !ok {

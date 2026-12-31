@@ -2844,6 +2844,13 @@ paths:
   /api/v1/automations/capabilities:
     get:
       operationId: getAutomationCapabilities
+      parameters:
+      - description: Optional project for memory source resolution.
+        in: query
+        name: projectId
+        schema:
+          description: Optional project for memory source resolution.
+          type: string
       responses:
         "200":
           content:
@@ -21361,6 +21368,27 @@ components:
       - failures
       - pausedAt
       type: object
+    AutomationAgentResponse:
+      properties:
+        approvalModes:
+          description: Select explicitly. Codex default means Full access. An empty
+            list means this agent cannot run unattended.
+          items:
+            type: string
+          type: array
+        harness:
+          type: string
+        memoryScope:
+          type: string
+        memoryStatus:
+          type: string
+        unavailable:
+          type: string
+      required:
+      - harness
+      - approvalModes
+      - memoryStatus
+      type: object
     AutomationArtifactResponse:
       properties:
         id:
@@ -21373,6 +21401,11 @@ components:
       type: object
     AutomationCapabilitiesResponse:
       properties:
+        agents:
+          description: Chat agents and unattended policies available to the operator.
+          items:
+            $ref: '#/components/schemas/AutomationAgentResponse'
+          type: array
         conditionalUpdates:
           type: boolean
         cron:
@@ -21405,25 +21438,19 @@ components:
           description: Supports standalone Chat workers. Writes require requestId
             and edits also require expectedRevision. Resolve held runs before resume.
           type: boolean
-        standaloneProfiles:
-          description: Available one-shot, tool-free Chat settings. Empty when no
-            isolated credential is configured.
-          items:
-            $ref: '#/components/schemas/AutomationProfileResponse'
-          type: array
         timezoneFormat:
           type: string
         versions:
           type: boolean
         worktree:
-          description: Use target worktree with a projectId and standaloneProfiles
-            choice. Each run fetches the configured default branch for the root and
-            every registered child. Local changes are discarded.
+          description: Use target worktree with a projectId and a scheduled Chat agent.
+            Each run fetches the configured default branch for the root and every
+            registered child. Local changes are discarded.
           type: boolean
       required:
       - worktree
       - standalone
-      - standaloneProfiles
+      - agents
       - runDetail
       - kinds
       - conditionalUpdates
@@ -21505,24 +21532,6 @@ components:
       required:
       - automation
       type: object
-    AutomationProfileResponse:
-      properties:
-        accountId:
-          type: string
-        efforts:
-          items:
-            type: string
-          type: array
-        harness:
-          type: string
-        model:
-          type: string
-      required:
-      - accountId
-      - harness
-      - model
-      - efforts
-      type: object
     AutomationRepositoryResponse:
       properties:
         branch:
@@ -21544,6 +21553,10 @@ components:
     AutomationResponse:
       properties:
         accountId:
+          type: string
+        approvalMode:
+          description: Explicit unattended policy from agents. Codex default grants
+            Full access.
           type: string
         archivedAt:
           format: date-time
@@ -21575,6 +21588,9 @@ components:
           - string
         latestRun:
           $ref: '#/components/schemas/AutomationRunSummaryResponse'
+        memoryScope:
+          description: Reviewed host or project source when AO memories are enabled.
+          type: string
         mode:
           type: string
         model:
@@ -21623,6 +21639,9 @@ components:
           - other
           - unknown
           type: string
+        useMemories:
+          description: Opt into AO memories. Off by default.
+          type: boolean
       required:
       - revision
       - id
@@ -21849,6 +21868,8 @@ components:
           items:
             $ref: '#/components/schemas/AutomationArtifactResponse'
           type: array
+        effectiveApprovalMode:
+          type: string
         error:
           type: string
         finishedAt:
@@ -21869,6 +21890,8 @@ components:
           type: string
         truncated:
           type: boolean
+        turnId:
+          type: string
       required:
       - id
       - sessionId
@@ -21881,6 +21904,10 @@ components:
     AutomationVersionResponse:
       properties:
         accountId:
+          type: string
+        approvalMode:
+          description: Explicit unattended policy from agents. Codex default grants
+            Full access.
           type: string
         automationId:
           type: string
@@ -21896,6 +21923,9 @@ components:
           enum:
           - worker
           - orchestrator
+          type: string
+        memoryScope:
+          description: Reviewed host or project source when AO memories are enabled.
           type: string
         mode:
           type: string
@@ -21925,6 +21955,9 @@ components:
           type: string
         useCase:
           type: string
+        useMemories:
+          description: Opt into AO memories. Off by default.
+          type: boolean
       required:
       - automationId
       - revision
@@ -26091,6 +26124,10 @@ components:
       properties:
         accountId:
           type: string
+        approvalMode:
+          description: Explicit unattended policy from agents. Codex default grants
+            Full access.
+          type: string
         cron:
           type: string
         displayName:
@@ -26107,6 +26144,9 @@ components:
           enum:
           - worker
           - orchestrator
+          type: string
+        memoryScope:
+          description: Reviewed host or project source when AO memories are enabled.
           type: string
         mode:
           type: string
@@ -26152,6 +26192,9 @@ components:
           - other
           - unknown
           type: string
+        useMemories:
+          description: Opt into AO memories. Off by default.
+          type: boolean
       required:
       - displayName
       - prompt
@@ -29134,7 +29177,15 @@ components:
     PreviewAutomationRequest:
       properties:
         accountId:
-          type: string
+          type:
+          - "null"
+          - string
+        approvalMode:
+          description: Explicit unattended policy from agents. Codex default grants
+            Full access.
+          type:
+          - "null"
+          - string
         automationId:
           description: Inherit omitted schedule fields and the stored anchor for an
             existing definition.
@@ -29151,11 +29202,22 @@ components:
           - "null"
           - string
         effort:
-          type: string
+          type:
+          - "null"
+          - string
         harness:
-          type: string
+          type:
+          - "null"
+          - string
+        memoryScope:
+          description: Reviewed host or project source when AO memories are enabled.
+          type:
+          - "null"
+          - string
         model:
-          type: string
+          type:
+          - "null"
+          - string
         projectId:
           description: Registered repository or workspace for the worktree target.
           type: string
@@ -29173,6 +29235,11 @@ components:
           type:
           - "null"
           - string
+        useMemories:
+          description: Opt into AO memories. Off by default.
+          type:
+          - "null"
+          - boolean
       type: object
     PreviewAutomationResponse:
       properties:
@@ -29195,8 +29262,8 @@ components:
         timezone:
           type: string
         workerInstructions:
-          description: Standing system instructions for a restricted worker. The saved
-            task and occurrence metadata are sent separately.
+          description: Scheduling instructions supplied alongside the normal Chat
+            instructions.
           type: string
       required:
       - rrule
@@ -33777,6 +33844,12 @@ components:
           type:
           - "null"
           - string
+        approvalMode:
+          description: Explicit unattended policy from agents. Codex default grants
+            Full access.
+          type:
+          - "null"
+          - string
         cron:
           type:
           - "null"
@@ -33807,6 +33880,11 @@ components:
           enum:
           - worker
           - orchestrator
+          type:
+          - "null"
+          - string
+        memoryScope:
+          description: Reviewed host or project source when AO memories are enabled.
           type:
           - "null"
           - string
@@ -33850,6 +33928,11 @@ components:
           type:
           - "null"
           - string
+        useMemories:
+          description: Opt into AO memories. Off by default.
+          type:
+          - "null"
+          - boolean
       type: object
     UpdateChatHibernationRequest:
       properties:

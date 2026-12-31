@@ -7,12 +7,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 func automationForbidden() error {
-	return apierr.Forbidden("AUTOMATION_WORKER_RESTRICTED", "Automation workers are limited to their invocation and its own artifacts")
+	return apierr.Forbidden("AUTOMATION_WORKER_RESTRICTED", "This operation is outside the scheduled session")
 }
 
 // Check the durable actor even for internal calls without the CLI broker.
@@ -30,29 +28,11 @@ func (s *Service) checkOrdinaryCaller(ctx context.Context, refs ...domain.Sessio
 		if err != nil {
 			return err
 		}
-		if found && rec.AutomationWorker {
+		if found && rec.AutomationInvocation {
 			return automationForbidden()
 		}
 	}
 	return nil
-}
-
-// SpawnAutomationWorker is reserved for the daemon scheduler.
-func (s *Service) SpawnAutomationWorker(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
-	// A generic commander cannot promise runtime isolation.
-	manager, ok := s.manager.(interface {
-		SpawnAutomationWorker(context.Context, ports.SpawnConfig) (domain.SessionRecord, int, int, error)
-	})
-	if !ok || !cfg.AutomationWorker || caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
-		return domain.Session{}, 0, 0, toSpawnAPIError(sessionmanager.ErrAutomationUnavailable)
-	}
-	return s.spawnUnlessAutoPaused(ctx, cfg, func(ctx context.Context) (domain.Session, int, int, error) {
-		rec, prompt, system, err := manager.SpawnAutomationWorker(ctx, cfg)
-		if err != nil {
-			return domain.Session{}, 0, 0, toSpawnAPIError(err)
-		}
-		return domain.Session{SessionRecord: rec}, prompt, system, nil
-	})
 }
 
 // CheckAgentRoute also fences calls that reach the HTTP handler directly.
@@ -69,10 +49,10 @@ func (s *Service) CheckAgentRoute(ctx context.Context, method, uri string) error
 	if err != nil {
 		return err
 	}
-	if !found || !rec.AutomationWorker {
+	if !found || !rec.AutomationInvocation {
 		return nil
 	}
-	if method == "POST" && uri == "/api/v1/sessions/"+actor+"/artifact-registrations" && workerArtifactOwner(ctx, rec) {
+	if caller.InvocationRoute(method, uri, actor) && workerArtifactOwner(ctx, rec) {
 		return nil
 	}
 	return automationForbidden()

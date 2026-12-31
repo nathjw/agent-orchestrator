@@ -27,7 +27,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
 	chatdriveracp "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/claudeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	chatdriverregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/registry"
@@ -61,6 +60,7 @@ import (
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
+	automationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	awakesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/awake"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -380,9 +380,7 @@ func Run(version, commit string) (retErr error) {
 	reviewRefresher := &scmReviewRefresher{}
 	workflowCoordinator := &workflowsvc.Coordinator{Store: store}
 	store.SetWorkflowTurnAdmission(workflowCoordinator.AdmitAgentTurn)
-	isolatedChat := claudeacp.Automation{DataDir: cfg.DataDir}
 	chatSvc := chatsvc.New(chatsvc.Options{
-		AutomationDrivers: map[domain.AgentHarness]ports.AutomationChatDriver{domain.HarnessClaudeCode: isolatedChat},
 
 		PRChanged:           reviewRefresher.RequestSessionRefresh,
 		Store:               store,
@@ -1052,7 +1050,8 @@ func Run(version, commit string) (retErr error) {
 		return fmt.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
 	agentSvc.WarmCodexAccounts()
-	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, automationobserver.Config{Logger: log}, gate, isolatedChat.Profiles)
+	scheduledAgents, _ := wiredSessMgr.(automationsvc.AgentSettings)
+	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, automationobserver.Config{Logger: log}, gate, scheduledAgents)
 	// Stop admissions before waiting on the background group. Also drain
 	// on startup errors after the observer has begun dispatching.
 	drainSessionWorkers := sync.OnceFunc(func() {

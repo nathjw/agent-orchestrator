@@ -32,7 +32,7 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, re
 	if err != nil {
 		return ArtifactRegistration{}, err
 	}
-	if rec.AutomationWorker && caller.AgentSession(ctx) != "" && !workerArtifactOwner(ctx, rec) {
+	if rec.AutomationInvocation && caller.AgentSession(ctx) != "" && !workerArtifactOwner(ctx, rec) {
 		return ArtifactRegistration{}, automationForbidden()
 	}
 	dir := cmp.Or(rec.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, id))

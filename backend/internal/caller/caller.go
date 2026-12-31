@@ -8,6 +8,7 @@ package caller
 import (
 	"context"
 	"net/http"
+	"strings"
 )
 
 // Header names the calling AO session on a CLI request to the daemon.
@@ -94,4 +95,22 @@ func WithAutomationIdentity(ctx context.Context, session, project, epoch, run st
 func AutomationScopeMatches(ctx context.Context, session, project, epoch, run string) bool {
 	scope, ok := ctx.Value(agentScopeKey{}).(agentScope)
 	return ok && run != "" && scope.Run == run && scope.Session == session && scope.Project == project && scope.Epoch == epoch
+}
+
+// InvocationRoute scopes AO integrations to the authenticated session. No
+// Chat permission level grants queue, workflow, publishing or review rights.
+func InvocationRoute(method, uri, id string) bool {
+	path, _, _ := strings.Cut(uri, "?")
+	if strings.Contains(path, "..") || strings.ContainsAny(path, "%\\") {
+		return false
+	}
+	own := "/api/v1/sessions/" + id
+	if method == http.MethodGet {
+		return path == "/api/v1/guides" || strings.HasPrefix(path, "/api/v1/guides/") ||
+			path == "/api/v1/agents" || path == own || path == own+"/conversation" || path == own+"/context" || path == own+"/timeline" || strings.HasPrefix(path, own+"/preview/files/")
+	}
+	if method != http.MethodPost {
+		return false
+	}
+	return uri == own+"/artifact-registrations" || path == own+"/preview" || path == own+"/renders" || path == own+"/activity" || strings.HasPrefix(path, own+"/hooks/")
 }

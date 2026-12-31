@@ -42,7 +42,7 @@ class OperationTest {
     }
 
     @Test fun standaloneAutomationCallsAreNarrowAndConditional() {
-        val profile = mapOf("harness" to "codex", "accountId" to "test", "model" to "demo", "effort" to "low")
+        val profile = mapOf("harness" to "codex", "approvalMode" to "default", "accountId" to "test", "model" to "demo", "effort" to "low")
         val preview = profile + mapOf("target" to "standalone", "count" to 3.0, "cron" to "30 8 * * 1-5", "timezone" to "UTC")
         val create = preview - "count" - "cron" + mapOf("kind" to "worker", "enabled" to false, "requestId" to "a",
             "displayName" to "Digest", "prompt" to "Read", "rrule" to "FREQ=DAILY")
@@ -54,12 +54,14 @@ class OperationTest {
         assertEquals("/api/v1/automations/capabilities", operation("getAutomationCapabilities").url.encodedPath)
         assertThrows(Exception::class.java) { Operation.from(url, "getAutomationCapabilities", owner) }
         assertTrue(call("previewAutomation", preview).jsonRead)
+        assertTrue(call("previewAutomation", preview - "model" - "effort" + ("accountId" to "")).jsonRead)
+        assertThrows(Exception::class.java) { call("createAutomation", create - "approvalMode") }
         assertFalse(call("createAutomation", create).jsonRead)
         assertTrue(call("updateAutomation", pause).patchSettings)
         assertTrue(call("updateAutomation", edit).patchSettings)
         for ((op, body) in listOf("previewAutomation" to preview, "createAutomation" to create, "updateAutomation" to edit)) {
             for (bad in listOf("projectId" to "lab", "mode" to "chat", "useMemories" to true, "target" to "project",
-                "accountId" to "", "model" to "x".repeat(257), "prompt" to "é".repeat(2049), "expectedRevision" to 1.5,
+                "accountId" to " ", "model" to "x".repeat(257), "prompt" to "é".repeat(2049), "expectedRevision" to 1.5,
                 "requestId" to "", "count" to 17.0, "automationId" to "../other")) {
                 assertThrows(Exception::class.java) { call(op, body + bad) }
             }

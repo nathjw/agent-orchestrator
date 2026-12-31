@@ -24,7 +24,7 @@ func (m *Manager) provisionAutomationWorktree(ctx context.Context, rec domain.Se
 		automationClaims
 		PinAutomationRepositories(context.Context, domain.AutomationRunID, domain.SessionID, []domain.AutomationRepository, time.Time) error
 	})
-	if !ok || rec.ProjectID == "" || rec.ProjectID != cfg.ProjectID || !rec.AutomationWorker || rec.AutomationRunID == nil || *rec.AutomationRunID != *cfg.AutomationRunID || rec.IsTerminated {
+	if !ok || rec.ProjectID == "" || rec.ProjectID != cfg.ProjectID || !rec.AutomationInvocation || rec.AutomationRunID == nil || *rec.AutomationRunID != *cfg.AutomationRunID || rec.IsTerminated {
 		return "", ErrAutomationUnavailable
 	}
 	plan, err := gitworktree.PlanAutomation(ctx, m.store, rec.ProjectID)
@@ -61,7 +61,7 @@ func (m *Manager) provisionAutomationWorktree(ctx context.Context, rec domain.Se
 	}
 	cfg.Prompt = automation.WorkerConfig(v, run).Prompt
 	_, err = m.mutateSession(ctx, rec.ID, func(cur *domain.SessionRecord) (bool, error) {
-		if cur.IsTerminated || !cur.AutomationWorker || cur.AutomationRunID == nil || *cur.AutomationRunID != runID || cur.ProvisionState != domain.SessionProvisionProvisioning || cur.Metadata.WorkspacePath != "" {
+		if cur.IsTerminated || !cur.AutomationInvocation || cur.AutomationRunID == nil || *cur.AutomationRunID != runID || cur.ProvisionState != domain.SessionProvisionProvisioning || cur.Metadata.WorkspacePath != "" {
 			return false, domain.ErrSessionChanged
 		}
 		cur.Metadata.WorkspacePath = path

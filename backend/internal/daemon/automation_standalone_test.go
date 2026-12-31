@@ -24,29 +24,43 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
-func standaloneProfiles(context.Context) []domain.AutomationProfile {
-	return []domain.AutomationProfile{{AccountID: "explicit", Harness: domain.HarnessCodex, Model: "model", Efforts: []string{"low"}}}
-}
+const workerTask = "summarize"
 
 func standaloneInput() automation.CreateInput {
-	return automation.CreateInput{Target: domain.AutomationStandalone, RequestID: "request", DisplayName: "Daily", Prompt: workerTask, Kind: domain.KindWorker, Harness: domain.HarnessCodex, AccountID: "explicit", Model: "model", Effort: "low", RRule: "FREQ=MINUTELY", Timezone: "UTC"}
+	return automation.CreateInput{Target: domain.AutomationStandalone, RequestID: "request", DisplayName: "Daily", Prompt: workerTask, Kind: domain.KindWorker, Harness: domain.HarnessCodex, ApprovalMode: domain.PermissionModeDefault, Model: "model", Effort: "low", RRule: "FREQ=MINUTELY", Timezone: "UTC"}
 }
 
-func standaloneSessions(st *sqlite.Store, root string, d isolatedDriver) *session.Service {
-	runtime := chat.New(chat.Options{Drivers: workerRegistry{driver: ordinaryDriver{}}, AutomationDrivers: map[domain.AgentHarness]ports.AutomationChatDriver{domain.HarnessCodex: d}, Sessions: st})
-	mgr := sessionmanager.New(sessionmanager.Deps{DataDir: root, Store: st, Chat: chatLauncher{svc: runtime}})
-	return session.New(mgr, st)
+func standaloneSessions(st *sqlite.Store, root string, d scheduledDriver) *scheduledSessions {
+	mgr, svc := scheduledManager(st, st, root, d, time.Now)
+	return &scheduledSessions{session.New(mgr, st), mgr, svc}
 }
 
-func waitWorker(t *testing.T, svc *session.Service, id domain.SessionID) {
+type scheduledSessions struct {
+	*session.Service
+	manager *sessionmanager.Manager
+	runtime *chat.Service
+}
+
+func waitTurn(t *testing.T, st *sqlite.Store, id domain.SessionID) {
 	t.Helper()
-	require.Eventually(t, func() bool { return !svc.LaunchInFlight(id) }, 3*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool {
+		rec, ok, err := st.GetSession(t.Context(), id)
+		if err != nil || !ok {
+			return false
+		}
+		run, ok, err := st.GetAutomationRun(t.Context(), *rec.AutomationRunID)
+		if err != nil || !ok {
+			return false
+		}
+		turn, err := st.TurnByID(t.Context(), run.ChatTurnID)
+		return err == nil && turn.State.Terminal()
+	}, 3*time.Second, time.Millisecond)
 }
 
 // Use daemon startup reconciliation and the immediate observer tick with two
 // due minutes. Only the observer advances the scheduler, with accelerated polling.
 func TestStandaloneAutomationDaemon(t *testing.T) {
-	t.Setenv("GH_TOKEN", "forbidden")
+	t.Setenv("ANTHROPIC_API_KEY", "")
 	t.Setenv("AO_SESSION_ID", "must-not-inherit")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -56,13 +70,13 @@ func TestStandaloneAutomationDaemon(t *testing.T) {
 	defer st.Close()
 	now := time.Now().UTC().Truncate(time.Minute)
 	start := now.Add(-2 * time.Minute)
-	svc := automation.New(automation.Deps{Store: st, Clock: func() time.Time { return start }, Profiles: standaloneProfiles})
+	svc := automation.New(automation.Deps{Store: st, Clock: func() time.Time { return start }, Agents: standaloneSessions(st, root, scheduledDriver{}).manager})
 	a, err := svc.Create(ctx, standaloneInput())
 	require.NoError(t, err)
 	require.Equal(t, now.Add(-time.Minute), a.NextRunAt)
 	launch := make(chan ports.ChatStartConfig, 4)
 	release := make(chan string)
-	sessions := standaloneSessions(st, root, isolatedDriver{generate: func(ctx context.Context, c ports.ChatStartConfig, input string) (string, error) {
+	sessions := standaloneSessions(st, root, scheduledDriver{generate: func(ctx context.Context, c ports.ChatStartConfig, input string) (string, error) {
 		launch <- c
 		select {
 		case <-ctx.Done():
@@ -71,7 +85,7 @@ func TestStandaloneAutomationDaemon(t *testing.T) {
 			return answer, nil
 		}
 	}})
-	scheduler, done := startAutomations(ctx, st, sessions, automationobserver.Config{Logger: slog.Default(), Tick: 10 * time.Millisecond, Clock: func() time.Time { return now }}, nil, standaloneProfiles)
+	scheduler, done := startAutomations(ctx, st, sessions.Service, automationobserver.Config{Logger: slog.Default(), Tick: 10 * time.Millisecond, Clock: func() time.Time { return now }}, nil, sessions.manager)
 	defer func() { cancel(); <-done }()
 	var first ports.ChatStartConfig
 	for i := range 2 {
@@ -81,26 +95,25 @@ func TestStandaloneAutomationDaemon(t *testing.T) {
 		case <-time.After(3 * time.Second):
 			t.Fatal("scheduled worker did not start")
 		}
-		require.True(t, c.Ephemeral && c.ProviderIDsScoped && c.DisableTools && c.DisableNetwork && c.ReadOnly)
-		require.Equal(t, "explicit", c.AutomationAccountID)
+		require.False(t, c.Ephemeral || c.DisableTools || c.DisableNetwork || c.ReadOnly)
 		require.Equal(t, "model", c.Model)
 		require.Equal(t, "low", c.Effort)
-		require.Empty(t, c.MCPServers)
-		require.Empty(t, c.AdditionalDirectories)
-		require.Nil(t, c.PrepareEnv)
-		for _, value := range c.Env {
-			require.Equal(t, c.WorkspacePath, value)
-		}
+		require.NotEmpty(t, c.MCPServers)
+		require.Contains(t, c.SystemPrompt, automation.WorkerInstructions)
 		entries, err := os.ReadDir(c.WorkspacePath)
 		require.NoError(t, err)
 		require.Empty(t, entries)
+		require.Eventually(t, func() bool {
+			rec, found, err := st.GetSession(ctx, c.SessionID)
+			return found && err == nil && rec.AutomationLaunchCompleted
+		}, time.Second, time.Millisecond)
 		rec, found, err := st.GetSession(ctx, c.SessionID)
 		require.NoError(t, err)
-		require.True(t, found && rec.AutomationWorker && rec.AutomationLaunchCompleted)
+		require.True(t, found && rec.AutomationInvocation && rec.AutomationLaunchCompleted)
 		require.Empty(t, rec.ProjectID)
 		require.Empty(t, rec.WorkflowRef)
 		require.Empty(t, rec.TaskLifecycle)
-		require.Empty(t, rec.Metadata.ProviderConversationID)
+		require.NotEmpty(t, rec.Metadata.ProviderConversationID)
 		require.False(t, rec.UseMemories || rec.AutoMergeEnabled || rec.AutoReviewEnabled || rec.AutoInjectCI || rec.AutoInjectReview)
 		actor := caller.WithAutomationIdentity(ctx, string(rec.ID), "", rec.CreatedAt.UTC().Format(time.RFC3339Nano), string(*rec.AutomationRunID))
 		require.Error(t, sessions.CheckAgentRoute(actor, "GET", "/api/v1/projects/p/work-queue"))
@@ -116,7 +129,7 @@ func TestStandaloneAutomationDaemon(t *testing.T) {
 		} else {
 			require.NotEqual(t, first.SessionID, c.SessionID)
 			require.NotEqual(t, first.WorkspacePath, c.WorkspacePath)
-			require.NotEqual(t, first.ProviderScopeID, c.ProviderScopeID)
+
 			require.NoDirExists(t, first.WorkspacePath)
 		}
 		release <- strings.Repeat("文", 6000)
@@ -158,7 +171,7 @@ func TestStandaloneAutomationRecovery(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Minute)
 			launch := make(chan ports.ChatStartConfig, 1)
 			release := make(chan struct{})
-			driver := isolatedDriver{generate: func(ctx context.Context, c ports.ChatStartConfig, _ string) (string, error) {
+			driver := scheduledDriver{generate: func(ctx context.Context, c ports.ChatStartConfig, _ string) (string, error) {
 				launch <- c
 				select {
 				case <-ctx.Done():
@@ -171,10 +184,10 @@ func TestStandaloneAutomationRecovery(t *testing.T) {
 				return "final", nil
 			}}
 			if scenario == "preflight" {
-				driver.unavailable = errors.New("missing credential")
+				driver.startErr = errors.New("missing credential")
 			}
 			sessions := standaloneSessions(st, root, driver)
-			svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Clock: func() time.Time { return now }, Profiles: standaloneProfiles})
+			svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Clock: func() time.Time { return now }, Agents: sessions.manager})
 			a, err := svc.Create(ctx, standaloneInput())
 			require.NoError(t, err)
 			now = a.NextRunAt
@@ -184,9 +197,9 @@ func TestStandaloneAutomationRecovery(t *testing.T) {
 				page, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: a.ID})
 				require.NoError(t, err)
 				require.Len(t, page.Items, 1)
-				require.Equal(t, "spawn", page.Items[0].Stage)
+				require.Equal(t, "provision", page.Items[0].Stage)
 				require.Equal(t, domain.AutomationRunFailed, page.Items[0].Status)
-				require.Nil(t, page.Items[0].SessionID)
+				require.NotNil(t, page.Items[0].SessionID)
 				return
 			}
 			require.NoError(t, err)
@@ -204,8 +217,8 @@ func TestStandaloneAutomationRecovery(t *testing.T) {
 			} else {
 				close(release)
 			}
-			waitWorker(t, sessions, c.SessionID)
-			if scenario == "crash" {
+			waitTurn(t, st, c.SessionID)
+			if scenario == "crash" || scenario == "dirty" {
 				idle, err := sessions.GetRecord(ctx, c.SessionID)
 				require.NoError(t, err)
 				require.False(t, idle.IsTerminated)
@@ -218,12 +231,12 @@ func TestStandaloneAutomationRecovery(t *testing.T) {
 			if scenario == "unconfirmed" {
 				owner = unconfirmedOwner{sessions}
 			}
-			restarted := automation.New(automation.Deps{Store: st, Spawner: owner, Clock: func() time.Time { return now }, Profiles: standaloneProfiles})
+			restarted := automation.New(automation.Deps{Store: st, Spawner: owner, Clock: func() time.Time { return now }, Agents: sessions.manager})
 			err = restarted.Reconcile(ctx)
 			detail, readErr := svc.Detail(ctx, a.ID, *rec.AutomationRunID)
 			require.NoError(t, readErr)
 			require.NotNil(t, detail.Turn)
-			if scenario == "dirty" || scenario == "unconfirmed" {
+			if scenario == "unconfirmed" {
 				require.Error(t, err)
 				require.Equal(t, domain.AutomationRunRunning, detail.Run.Status)
 				require.DirExists(t, c.WorkspacePath)
@@ -233,7 +246,7 @@ func TestStandaloneAutomationRecovery(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.NoDirExists(t, c.WorkspacePath)
-			if scenario == "crash" {
+			if scenario == "crash" || scenario == "dirty" {
 				require.Equal(t, "completed", detail.Turn.Outcome)
 				require.Equal(t, "final", detail.Turn.Answer)
 				require.Equal(t, domain.AutomationRunCompleted, detail.Run.Status)
@@ -250,7 +263,7 @@ func TestStandaloneAutomationRecovery(t *testing.T) {
 	}
 }
 
-type unconfirmedOwner struct{ *session.Service }
+type unconfirmedOwner struct{ *scheduledSessions }
 
 func (unconfirmedOwner) Kill(context.Context, domain.SessionID) (bool, error) { return false, nil }
 
@@ -262,7 +275,7 @@ func TestStandaloneAutomationSlowLeaseAndAdoption(t *testing.T) {
 	st := sqlitetest.MustOpen(t)
 	release := make(chan struct{})
 	started := make(chan struct{})
-	sessions := standaloneSessions(st, root, isolatedDriver{generate: func(ctx context.Context, c ports.ChatStartConfig, _ string) (string, error) {
+	sessions := standaloneSessions(st, root, scheduledDriver{generate: func(ctx context.Context, c ports.ChatStartConfig, _ string) (string, error) {
 		close(started)
 		select {
 		case <-release:
@@ -272,7 +285,7 @@ func TestStandaloneAutomationSlowLeaseAndAdoption(t *testing.T) {
 		}
 	}})
 	now := time.Now().UTC().Truncate(time.Minute)
-	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Clock: func() time.Time { return now }, Profiles: standaloneProfiles})
+	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Clock: func() time.Time { return now }, Agents: standaloneSessions(st, root, scheduledDriver{}).manager})
 	a, err := svc.Create(ctx, standaloneInput())
 	require.NoError(t, err)
 	now = a.NextRunAt
@@ -290,16 +303,19 @@ func TestStandaloneAutomationSlowLeaseAndAdoption(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("not launched")
 	}
+	duplicate, _, _, err := sessions.Spawn(ctx, automation.WorkerConfig(v, run))
+	require.NoError(t, err)
+	require.Equal(t, worker.ID, duplicate.ID)
 	now = now.Add(12 * time.Minute)
 	require.NoError(t, svc.Tick(ctx, now))
 	page, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: a.ID})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 4)
-	require.Equal(t, domain.AutomationRunSpawning, page.Items[3].Status)
-	require.True(t, sessions.LaunchInFlight(worker.ID))
+	require.Equal(t, domain.AutomationRunRunning, page.Items[3].Status)
+	require.True(t, sessions.runtime.HasLiveChatController(worker.ID))
 	close(release)
-	waitWorker(t, sessions, worker.ID)
-	fresh := automation.New(automation.Deps{Store: st, Spawner: standaloneSessions(st, root, isolatedDriver{}), Clock: func() time.Time { return now }, Profiles: standaloneProfiles})
+	waitTurn(t, st, worker.ID)
+	fresh := automation.New(automation.Deps{Store: st, Spawner: standaloneSessions(st, root, scheduledDriver{}), Clock: func() time.Time { return now }, Agents: sessions.manager})
 	require.NoError(t, fresh.Reconcile(ctx))
 	detail, err := fresh.Detail(ctx, a.ID, run.ID)
 	require.NoError(t, err)
@@ -313,7 +329,7 @@ func TestStandaloneAutomationTerminationIsNotSuccess(t *testing.T) {
 	ctx := t.Context()
 	st := sqlitetest.MustOpen(t)
 	now := time.Now().UTC()
-	svc := automation.New(automation.Deps{Store: st, Spawner: standaloneSessions(st, t.TempDir(), isolatedDriver{}), Clock: func() time.Time { return now }, Profiles: standaloneProfiles})
+	svc := automation.New(automation.Deps{Store: st, Spawner: standaloneSessions(st, t.TempDir(), scheduledDriver{}), Clock: func() time.Time { return now }, Agents: standaloneSessions(st, t.TempDir(), scheduledDriver{}).manager})
 	a, err := svc.Create(ctx, standaloneInput())
 	require.NoError(t, err)
 	now = a.NextRunAt
@@ -321,7 +337,7 @@ func TestStandaloneAutomationTerminationIsNotSuccess(t *testing.T) {
 	run, ok, err := st.ClaimNextAutomationRun(ctx, now, now.Add(time.Minute))
 	require.NoError(t, err)
 	require.True(t, ok)
-	rec, _, err := st.CreateAutomationSession(ctx, domain.SessionRecord{AutomationWorker: true, AutomationRunID: &run.ID, Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Mode: domain.SessionModeChat, Harness: a.Harness, CreatedAt: now, UpdatedAt: now, Activity: domain.Activity{State: domain.ActivityExited, LastActivityAt: now}, AutomationLaunchCompleted: true, IsTerminated: true, Metadata: domain.SessionMetadata{LatestAssistantUpdate: "unrelated"}})
+	rec, _, err := st.CreateAutomationSession(ctx, domain.SessionRecord{AutomationInvocation: true, AutomationRunID: &run.ID, Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Mode: domain.SessionModeChat, Harness: a.Harness, CreatedAt: now, UpdatedAt: now, Activity: domain.Activity{State: domain.ActivityExited, LastActivityAt: now}, AutomationLaunchCompleted: true, IsTerminated: true, Metadata: domain.SessionMetadata{LatestAssistantUpdate: "unrelated"}})
 	require.NoError(t, err)
 	require.NoError(t, svc.Reconcile(ctx))
 	d, err := svc.Detail(ctx, a.ID, run.ID)
@@ -337,13 +353,13 @@ func TestStandaloneAutomationManualStopAndRetry(t *testing.T) {
 	defer cancel()
 	st := sqlitetest.MustOpen(t)
 	launched := make(chan ports.ChatStartConfig, 2)
-	sessions := standaloneSessions(st, t.TempDir(), isolatedDriver{generate: func(ctx context.Context, c ports.ChatStartConfig, input string) (string, error) {
+	sessions := standaloneSessions(st, t.TempDir(), scheduledDriver{generate: func(ctx context.Context, c ports.ChatStartConfig, input string) (string, error) {
 		launched <- c
 		<-ctx.Done()
 		return "", ctx.Err()
 	}})
 	now := time.Now().UTC()
-	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Profiles: standaloneProfiles, Clock: func() time.Time { return now }})
+	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager, Clock: func() time.Time { return now }})
 	input := standaloneInput()
 	input.Enabled = new(bool)
 	a, err := svc.Create(ctx, input)
@@ -382,4 +398,17 @@ func TestStandaloneAutomationManualStopAndRetry(t *testing.T) {
 	require.False(t, got.Enabled)
 	require.Equal(t, a.NextRunAt, got.NextRunAt)
 	require.Nil(t, got.LastRunAt)
+	require.NoError(t, svc.Tick(ctx, now))
+	select {
+	case next := <-launched:
+		require.NotEqual(t, cfg.SessionID, next.SessionID)
+		require.NotEqual(t, cfg.WorkspacePath, next.WorkspacePath)
+		require.Equal(t, cfg.Permissions, next.Permissions)
+	case <-time.After(3 * time.Second):
+		t.Fatal("retry did not dispatch")
+	}
+	cmd.Action, cmd.RunID = domain.AutomationStop, retry.Run.ID
+	stopped, err = svc.Control(ctx, "stop-retry", cmd)
+	require.NoError(t, err)
+	require.Equal(t, domain.AutomationRunCancelled, stopped.Run.Status)
 }

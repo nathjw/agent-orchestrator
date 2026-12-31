@@ -466,7 +466,7 @@ func (m *Manager) ResumeOpenTaskWithMode(ctx context.Context, id domain.SessionI
 // checkOpenResume runs under the same agent lease that excludes lifecycle
 // changes during launch, including when a missing workspace must be restored.
 func (m *Manager) checkOpenResume(ctx context.Context, rec domain.SessionRecord, expected *int64) error {
-	if rec.AutomationWorker {
+	if rec.AutomationInvocation {
 		return domain.ErrTaskExecutionClosed
 	}
 	if err := checkAgentRevision(ctx, rec); err != nil {

@@ -261,6 +261,7 @@ type Controller struct {
 	approvalBlocked bool
 	// Written under sendMu and mu. Either suffices to read.
 	launchApprovalPending bool
+	scheduled             *domain.SessionRecord
 	// Under configMu, a model change acknowledged without a replacement
 	// catalog must not authorize an effort from the cached selector.
 	unconfirmedEfforts []ports.ChatConfigOption
@@ -1984,6 +1985,9 @@ var ErrFullTransferModelFixed = errors.New("full-transfer conversations keep the
 // The row is written first: if that fails, the in-memory copy must not move, or a
 // restart would silently revert a choice the user watched take effect.
 func (c *Controller) SetSettings(ctx context.Context, settings domain.ConversationSettings) error {
+	if c.scheduled != nil {
+		return ErrApprovalChanged
+	}
 	if c.fullTransferModel != "" && settings.Model != c.fullTransferModel {
 		return ErrFullTransferModelFixed
 	}
@@ -2109,6 +2113,19 @@ func (c *Controller) dispatch(
 	}
 	if err := c.taskAgentExecutionAllowed(ctx); err != nil {
 		return domain.ConversationTurn{}, deferUnsent(err)
+	}
+	// Reserve the exact opening turn before any provider I/O. A daemon
+	// crash after SendTurn must not lose its correlation or allow replay.
+	if owner := c.scheduled; owner != nil {
+		st, ok := c.store.(interface {
+			BindAutomationTurn(context.Context, domain.AutomationRunID, domain.SessionID, string) error
+		})
+		if !ok || msg.Text != owner.Metadata.Prompt || len(followers) != 0 {
+			return domain.ConversationTurn{}, domain.ErrSessionChanged
+		}
+		if err := st.BindAutomationTurn(ctx, *owner.AutomationRunID, owner.ID, turnID); err != nil {
+			return domain.ConversationTurn{}, err
+		}
 	}
 	// Every dispatch carries the conversation's choices, including one AO makes on
 	// the user's behalf: a queued message draining, or a relay from `ao send`. A
@@ -3378,6 +3395,15 @@ func (c *Controller) projectUnit(
 	persistent bool,
 ) bool {
 	event := unit[0]
+	if c.scheduled != nil && (event.Kind == ports.ChatEventApprovalRequested || event.Kind == ports.ChatEventInputRequested) {
+		c.rejectScheduledInteraction(ctx, event)
+		if persistent && event.ProviderEventID != "" {
+			if err := acknowledger.AcknowledgeProviderEvent(ctx, event.ProviderEventID); err != nil {
+				c.log.Error("acknowledge rejected scheduled interaction", "session", c.sessionID, "error", err)
+			}
+		}
+		return true
+	}
 	if event.Kind == ports.ChatEventControllerState && event.ControllerState == ports.ChatControllerStopped &&
 		errors.Is(event.Err, ports.ErrChatRecoveryInconclusive) {
 		// A lost attachment is not proof the persistent provider stopped. Keep
@@ -4705,4 +4731,33 @@ func commandDetailMayChangePR(detail []byte) bool {
 		return false
 	}
 	return domain.CommandMayChangePR(d.Command)
+}
+
+// Never project a scheduled request as interactive work. Record the failure
+// before interrupting so a racing provider completion cannot become success.
+func (c *Controller) rejectScheduledInteraction(ctx context.Context, event ports.ChatEvent) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	rec := c.scheduled
+	const reason = domain.AutomationInteractionFailure
+	if st, ok := c.store.(interface {
+		CaptureAutomationTurn(context.Context, domain.AutomationTurn) error
+	}); ok {
+		turn := domain.AutomationTurn{ID: *rec.AutomationRunID, SessionID: rec.ID, StartedAt: rec.CreatedAt, FinishedAt: c.now(), Outcome: "failed", Error: reason, EffectiveApprovalMode: rec.Metadata.Permissions}
+		if err := st.CaptureAutomationTurn(ctx, turn); err != nil {
+			c.log.Error("capture unattended approval failure", "session", rec.ID, "error", err)
+			if event.ProviderTurnID != "" {
+				if settleErr := c.store.SettleTurn(ctx, c.conversation.ID, event.ProviderTurnID, domain.TurnStateFailed, reason, c.now()); settleErr != nil {
+					c.log.Error("settle unexpected scheduled interaction", "session", rec.ID, "error", settleErr)
+				}
+			}
+		}
+	}
+	for _, choice := range event.Decisions {
+		if choice.Kind == ports.ChatDecisionRejectOnce {
+			_ = c.conv.ResolveRequest(ctx, event.RequestID, ports.ChatDecision{ID: choice.ID, Raw: choice.Raw, InteractionToken: event.InteractionToken})
+			break
+		}
+	}
+	_ = c.conv.Interrupt(ctx, event.ProviderTurnID)
 }

@@ -18,12 +18,12 @@ func (s invocationStore) GetSession(ctx context.Context, id domain.SessionID) (d
 	rec, found, err := s.testStore.GetSession(ctx, id)
 	run := domain.AutomationRunID("run")
 	rec.AutomationRunID = &run
-	rec.AutomationWorker = id == "worker"
+	rec.AutomationInvocation = id == "worker"
 	rec.CreatedAt = time.Unix(1, 0)
 	return rec, found, err
 }
 
-func TestAutomationWorkerSignedRequests(t *testing.T) {
+func TestAutomationInvocationSignedRequests(t *testing.T) {
 	b, _ := testBroker(t)
 	b.store = invocationStore{}
 	startBroker(t, b, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +60,10 @@ func TestAutomationWorkerSignedRequests(t *testing.T) {
 	for _, body := range []string{`{"paths":["../lead/private"]}`, `{"paths":["out"],"results":[{"sessionId":"lead"}]}`, `{"paths":["out"],"projectId":"p"}`} {
 		status, _ := doCall(t, worker, "POST", own, body)
 		require.Equal(t, 403, status, body)
+	}
+	for _, path := range []string{"/api/v1/guides", "/api/v1/sessions/worker/context"} {
+		status, _ := doCall(t, worker, "GET", path, "")
+		require.Equal(t, 204, status)
 	}
 	status, body := doCall(t, worker, "POST", own, `{"paths":["own/out.txt"]}`)
 	require.Equal(t, 204, status, body)

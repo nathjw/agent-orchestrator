@@ -1,7 +1,6 @@
 package controllers
 
 import (
-	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"os/exec"
@@ -28,9 +27,7 @@ func TestAutomationWorktreeHTTP(t *testing.T) {
 		require.NoError(t, exec.CommandContext(ctx, "git", args...).Run())
 	}
 	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: dir, RegisteredAt: now, Config: domain.ProjectConfig{DefaultBranch: "primary/release/main"}}))
-	svc := automation.New(automation.Deps{Store: st, Clock: func() time.Time { return now }, Profiles: func(context.Context) []domain.AutomationProfile {
-		return []domain.AutomationProfile{{AccountID: "test", Harness: domain.HarnessCodex, Model: "demo", Efforts: []string{"low"}}}
-	}})
+	svc := automation.New(automation.Deps{Store: st, Clock: func() time.Time { return now }, Agents: testScheduledAgents{}})
 	router := automationTestRouter(svc)
 	call := func(method, path, body string, status int, out any) {
 		t.Helper()
@@ -46,7 +43,7 @@ func TestAutomationWorktreeHTTP(t *testing.T) {
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), out))
 		}
 	}
-	const fields = `"target":"worktree","projectId":"p","harness":"codex","accountId":"test","model":"demo","effort":"low","rrule":"FREQ=MINUTELY","timezone":"UTC"`
+	const fields = `"target":"worktree","projectId":"p","harness":"codex","approvalMode":"default","accountId":"test","model":"demo","effort":"low","rrule":"FREQ=MINUTELY","timezone":"UTC"`
 	const body = `{` + fields + `,"displayName":"One","prompt":"hello","kind":"worker","requestId":"create"}`
 	var caps AutomationCapabilitiesResponse
 	call("GET", "/capabilities", "", 200, &caps)
@@ -79,7 +76,7 @@ func TestAutomationWorktreeHTTP(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, allowed)
 	require.Equal(t, domain.AutomationWorktree, v.Target)
-	rec, _, err := st.CreateAutomationSession(ctx, domain.SessionRecord{ProjectID: "p", AutomationRunID: &run.ID, AutomationWorker: true, Kind: domain.KindWorker, Harness: domain.HarnessCodex, TaskType: domain.TaskPlanning, Mode: domain.SessionModeChat, ProvisionState: domain.SessionProvisionProvisioning, CreatedAt: now, UpdatedAt: now})
+	rec, _, err := st.CreateAutomationSession(ctx, domain.SessionRecord{ProjectID: "p", AutomationRunID: &run.ID, AutomationInvocation: true, Kind: domain.KindWorker, Harness: domain.HarnessCodex, TaskType: domain.TaskPlanning, Mode: domain.SessionModeChat, ProvisionState: domain.SessionProvisionProvisioning, CreatedAt: now, UpdatedAt: now})
 	require.NoError(t, err)
 	pin := domain.AutomationRepository(prev.Repositories[0])
 	pin.SHA = strings.Repeat("a", 40)
