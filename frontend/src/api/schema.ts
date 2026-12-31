@@ -4728,7 +4728,7 @@ export interface paths {
         };
         /** Get the task reviewer roster, including before a PR exists */
         get: operations["getTaskReviewerSettings"];
-        /** Save or append task reviewers for future reviews; preserve existing identities and skip optional waiting members */
+        /** Save task reviewers, preserving pinned workflow roles and active reservations. Optional native reviewers can be skipped. */
         put: operations["setTaskReviewerSettings"];
         post?: never;
         delete?: never;
@@ -7513,6 +7513,14 @@ export interface components {
             projectId: string;
             /** @description Empty if no task has been recorded for this request. */
             sessionId: string;
+        };
+        ControllersTaskReviewerSettingsResponse: {
+            /**
+             * @description Native reviewers support skips. Workflow panels require pinned roles. A reserved workflow pass freezes all settings.
+             * @enum {string}
+             */
+            mode: "native" | "panel" | "reserved";
+            reviewers: components["schemas"]["TaskReviewer"][];
         };
         ControllersTaskTypesResponse: {
             types: components["schemas"]["DomainTaskTypeOption"][];
@@ -11690,6 +11698,8 @@ export interface components {
             requirements?: {
                 [key: string]: components["schemas"]["WorkflowInputRequirement"];
             };
+            /** @description Automatic review uses workflow task agents with project worker permissions and configured memories. */
+            reviewPanel?: boolean;
             /** Format: int64 */
             revision: number;
             source: string;
@@ -30812,7 +30822,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TaskReviewerSettings"];
+                    "application/json": components["schemas"]["ControllersTaskReviewerSettingsResponse"];
                 };
             };
             /** @description Not Found */
@@ -30871,6 +30881,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

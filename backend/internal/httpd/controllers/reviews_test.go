@@ -27,6 +27,7 @@ type fakeReviewService struct {
 	triggeredMode     domain.ReviewerInterfaceMode
 	triggeredRerun    bool
 	triggerErr        error
+	settingsErr       error
 	cancelErr         error
 	trigger           reviewcore.TriggerResult
 	cancel            reviewcore.CancelResult
@@ -556,17 +557,34 @@ func TestReviewsListIncludesEveryActiveReviewer(t *testing.T) {
 	}
 }
 
+func (f *fakeReviewService) TaskReviewerMode(context.Context, domain.SessionID) (string, error) {
+	return "native", nil
+}
 func (f *fakeReviewService) TaskReviewerSettings(context.Context, domain.SessionID) (domain.TaskReviewerSettings, error) {
 	return domain.TaskReviewerSettings{Reviewers: []domain.TaskReviewer{{ID: "primary", Harness: domain.ReviewerCodex}}}, nil
 }
 func (f *fakeReviewService) SaveTaskReviewerSettings(_ context.Context, _ domain.SessionID, settings domain.TaskReviewerSettings) (domain.TaskReviewerSettings, error) {
-	return settings, nil
+	return settings, f.settingsErr
+}
+
+func TestReviewsTaskSettingsWorkflowConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{domain.ErrPanelChanged, "REVIEW_PANEL_CHANGED"},
+		{reviewcore.ErrReviewAlreadyRunning, "REVIEW_ALREADY_RUNNING"},
+	} {
+		srv := newReviewTestServer(t, &fakeReviewService{settingsErr: tc.err})
+		body, status, _ := doRequest(t, srv, "PUT", "/api/v1/sessions/mer-1/reviews/settings", `{"reviewers":[]}`)
+		assertErrorCode(t, body, status, http.StatusConflict, tc.code)
+	}
 }
 
 func TestReviewsTaskSettingsWithoutPR(t *testing.T) {
 	srv := newReviewTestServer(t, &fakeReviewService{})
 	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/mer-1/reviews/settings", "")
-	if status != http.StatusOK || !strings.Contains(string(body), `"id":"primary"`) {
+	if status != http.StatusOK || !strings.Contains(string(body), `"id":"primary"`) || !strings.Contains(string(body), `"mode":"native"`) {
 		t.Fatalf("status=%d body=%s", status, body)
 	}
 	body, status, _ = doRequest(t, srv, "PUT", "/api/v1/sessions/mer-1/reviews/settings", `{"reviewers":[{"id":"primary","harness":"codex","agentConfig":{"model":"replacement"},"disabled":false}]}`)

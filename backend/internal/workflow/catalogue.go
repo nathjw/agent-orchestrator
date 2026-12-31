@@ -28,6 +28,7 @@ type Reader struct {
 	Instructions string `json:"instructions"`
 }
 type Definition struct {
+	ReviewPanel      bool   `json:"reviewPanel,omitempty" description:"Automatic review uses workflow task agents with project worker permissions and configured memories."`
 	Deliverable      string `json:"deliverable,omitempty"`
 	NeedsDeliverable bool   `json:"needsDeliverable,omitempty"`
 
@@ -122,6 +123,7 @@ var bundledExamples = sync.OnceValue(func() []Definition {
 		}
 		out[i].Deliverable, out[i].NeedsDeliverable = v.Definition.Deliverable, v.Definition.NeedsDeliverable
 		out[i].TaskType, out[i].Requirements = v.Definition.TaskType, v.Definition.Requirements
+		out[i].ReviewPanel = v.Definition.ReviewPanel
 	}
 	return out
 })
@@ -363,6 +365,7 @@ func InspectWithChecks(def Definition, catalogue []Definition, base string, chec
 	}
 	def.Source = string(b)
 	def.TaskType = p.binding()
+	def.ReviewPanel = len(p.PanelRoles()) != 0
 	def.Deliverable, def.NeedsDeliverable = p.root.deliverable, p.root.needsDeliverable
 	def.Requirements = p.root.requirements
 	def.InspectionIssue = ""

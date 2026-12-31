@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 // GetTaskReviewerSettings reads the saved task roster and its primary inheritance flag.
@@ -27,6 +28,40 @@ func (s *Store) GetTaskReviewerSettings(ctx context.Context, id domain.SessionID
 	err = json.Unmarshal([]byte(encoded), &stored)
 	stored.TaskReviewerSettings.PrimaryFromSession = stored.PrimaryFromSession
 	return stored.TaskReviewerSettings, err == nil, err
+}
+
+// CheckTaskReviewerPanel identifies an automatic panel from the task's pinned
+// graph. When members are supplied, check the proposed roster against that
+// graph and its resolved agent selections, independent of catalogue edits.
+func (s *Store) CheckTaskReviewerPanel(ctx context.Context, id domain.SessionID, members []domain.TaskReviewer) (bool, error) {
+	owner, err := s.WorkflowOwner(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if owner.Executor != "engine" || owner.Root != string(id) {
+		return false, nil
+	}
+	raw, err := s.WorkflowGraph(ctx, owner.Snapshot)
+	if err != nil {
+		return false, err
+	}
+	plan, err := workflow.PinnedImplementation(raw, owner.Snapshot, owner.WorkflowRef, false, false)
+	if err != nil || len(plan.PanelRoles()) == 0 {
+		return false, err
+	}
+	rec, found, err := s.GetSession(ctx, id)
+	if err != nil || !found || !rec.AutoReviewEnabled && !plan.Publisher().Approved() {
+		return false, err
+	}
+	if members != nil {
+		if err := s.CheckPanel(ctx, rec.ProjectID, plan, members); err != nil {
+			return true, domain.ErrPanelChanged
+		}
+	}
+	return true, nil
 }
 
 // SaveTaskReviewerSettings commits preferences and waiting-panel skip decisions

@@ -11,6 +11,7 @@ import (
 
 type taskReviewerSettingsStore interface {
 	GetTaskReviewerSettings(context.Context, domain.SessionID) (domain.TaskReviewerSettings, bool, error)
+	CheckTaskReviewerPanel(context.Context, domain.SessionID, []domain.TaskReviewer) (bool, error)
 	SaveTaskReviewerSettings(context.Context, domain.SessionID, domain.TaskReviewerSettings, map[string]string, []string) error
 }
 
@@ -59,6 +60,37 @@ func (e *Engine) TaskReviewerSettings(ctx context.Context, id domain.SessionID) 
 	return e.taskReviewerSettings(ctx, worker)
 }
 
+func workflowReviewRunning(runs []domain.ReviewRun) bool {
+	for _, run := range runs {
+		if run.ParentRunID == "" && run.Status == domain.ReviewRunRunning && strings.HasPrefix(run.ID, WorkflowPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// TaskReviewerMode tells editors which controls apply to this roster. A
+// reservation protects the whole batch even if Auto Review has since changed.
+func (e *Engine) TaskReviewerMode(ctx context.Context, id domain.SessionID) (string, error) {
+	runs, err := e.store.ListReviewRunsBySession(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if workflowReviewRunning(runs) {
+		return "reserved", nil
+	}
+	if store, ok := e.store.(taskReviewerSettingsStore); ok {
+		pinned, err := store.CheckTaskReviewerPanel(ctx, id, nil)
+		if err != nil {
+			return "", err
+		}
+		if pinned {
+			return "panel", nil
+		}
+	}
+	return "native", nil
+}
+
 // SaveTaskReviewerSettings changes future launches without replacing any live
 // runtime. A user's explicit skip also releases that member's waiting barrier.
 func (e *Engine) SaveTaskReviewerSettings(ctx context.Context, id domain.SessionID, settings domain.TaskReviewerSettings) (domain.TaskReviewerSettings, error) {
@@ -97,6 +129,14 @@ func (e *Engine) SaveTaskReviewerSettings(ctx context.Context, id domain.Session
 	}
 	runs, err := e.store.ListReviewRunsBySession(ctx, id)
 	if err != nil {
+		return domain.TaskReviewerSettings{}, err
+	}
+	// Serialize with ReserveWorkflowPass. Its batch includes every reviewer
+	// field, even ones that do not affect role matching.
+	if workflowReviewRunning(runs) {
+		return domain.TaskReviewerSettings{}, ErrReviewAlreadyRunning
+	}
+	if _, err := store.CheckTaskReviewerPanel(ctx, id, settings.Reviewers); err != nil {
 		return domain.TaskReviewerSettings{}, err
 	}
 	rows, err := e.store.ListReviewsBySession(ctx, id)

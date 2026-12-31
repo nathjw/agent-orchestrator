@@ -346,6 +346,31 @@ func reserveWorkspacePanel(h *harness, w *reviewWorkspace) (*Implementation, dom
 	return a, pr
 }
 
+func TestWorkflowReservationProtectsReviewerSettings(t *testing.T) {
+	h := fixture(t, implementation, false)
+	a, _ := reserveWorkspacePanel(h, workspaceFixture(h))
+	roster, err := a.Review.TaskReviewerSettings(h.ctx, h.id.Root)
+	must(t, err)
+	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+	must(t, err)
+	require.Len(t, runs, 1)
+	require.Equal(t, domain.ReviewRunRunning, runs[0].Status)
+	// A policy-only change still changes reservation.batch. Withdrawing
+	// Auto Review does not release an outstanding publication receipt.
+	_, err = h.Store.SetSessionAutoReview(h.ctx, h.id.Root, false, h.now)
+	must(t, err)
+	mode, err := a.Review.TaskReviewerMode(h.ctx, h.id.Root)
+	must(t, err)
+	require.Equal(t, "reserved", mode)
+	roster.Reviewers[1].AgentConfig.UseMemories = new(false)
+	require.NoError(t, a.Plan.CheckReviewers(roster.Reviewers))
+	_, err = a.Review.SaveTaskReviewerSettings(h.ctx, h.id.Root, roster)
+	require.ErrorIs(t, err, reviews.ErrReviewAlreadyRunning)
+	got, err := a.Review.TaskReviewerSettings(h.ctx, h.id.Root)
+	must(t, err)
+	require.Equal(t, a.Panel.Roster.Reviewers, got.Reviewers)
+}
+
 func TestWorkflowPublisherChangesBeforePost(t *testing.T) {
 	h := fixture(t, implementation, false)
 	w := workspaceFixture(h)
@@ -1215,6 +1240,44 @@ func TestWorkflowPanelReplacementInheritsCompatibleEffort(t *testing.T) {
 	compatible, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", def, &flow.ReviewerSelection{Worker: "codex"})
 	must(t, err)
 	require.Equal(t, "high", compatible.Panel.Rows[4].Required.Effort)
+}
+
+func TestWorkflowPinnedReviewerEdits(t *testing.T) {
+	h, _, def, _, _ := setupDesignPanel(t, false, false)
+	review := &flow.ReviewerSelection{Worker: "codex"}
+	v, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", def, review)
+	must(t, err)
+	require.True(t, v.Definition.ReviewPanel)
+	l, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{
+		PanelKey: v.Panel.Key, Ref: def.Ref, Harness: "codex", Review: review, Publisher: v.WorkflowPublisher,
+	})
+	must(t, err)
+	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: def.Ref, WorkflowLaunch: l,
+		ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true,
+		CreatedAt: h.now, UpdatedAt: h.now})
+	must(t, err)
+	service := bindPanel(h, nil).Review
+	mode, err := service.TaskReviewerMode(h.ctx, rec.ID)
+	must(t, err)
+	require.Equal(t, "panel", mode)
+	for _, change := range []func(*domain.TaskReviewerSettings){
+		func(r *domain.TaskReviewerSettings) { r.Reviewers[1].Disabled = true },
+		func(r *domain.TaskReviewerSettings) { r.Reviewers[2].AgentConfig.Model = "other" },
+		func(r *domain.TaskReviewerSettings) { r.Reviewers[0].Harness = domain.ReviewerDeepSeek },
+	} {
+		r, err := service.TaskReviewerSettings(h.ctx, rec.ID)
+		must(t, err)
+		require.Len(t, r.Reviewers, 4)
+		change(&r)
+		_, err = service.SaveTaskReviewerSettings(h.ctx, rec.ID, r)
+		require.ErrorIs(t, err, domain.ErrPanelChanged)
+	}
+	got, err := service.TaskReviewerSettings(h.ctx, rec.ID)
+	must(t, err)
+	require.Equal(t, l.Reviewers.Reviewers, got.Reviewers)
+	// An unchanged set of pinned roles still passes the host's binding checks.
+	_, err = service.SaveTaskReviewerSettings(h.ctx, rec.ID, got)
+	must(t, err)
 }
 
 func TestWorkflowDirectAutomationPanel(t *testing.T) {

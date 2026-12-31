@@ -2952,10 +2952,10 @@ func reviewOperations() []operation {
 		},
 		{
 			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/reviews/settings", id: "setTaskReviewerSettings", tag: "reviews",
-			summary:    "Save or append task reviewers for future reviews; preserve existing identities and skip optional waiting members",
+			summary:    "Save task reviewers, preserving pinned workflow roles and active reservations. Optional native reviewers can be skipped.",
 			pathParams: []any{controllers.SessionIDParam{}},
 			reqBody:    controllers.SetTaskReviewerSettingsRequest{},
-			resps:      []respUnit{{http.StatusOK, controllers.TaskReviewerSettingsResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusUnprocessableEntity, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+			resps:      []respUnit{{http.StatusOK, domain.TaskReviewerSettings{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusUnprocessableEntity, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/reviews/switch", id: "switchReviewSession", tag: "reviews",

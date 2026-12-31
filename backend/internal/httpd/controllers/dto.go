@@ -4862,8 +4862,11 @@ type RecoverTaskOperationRequest struct {
 	OperationID string `json:"operationId" minLength:"1"`
 }
 
-// TaskReviewerSettingsResponse is the editable, resolved roster for a task.
-type TaskReviewerSettingsResponse = domain.TaskReviewerSettings
+// TaskReviewerSettingsResponse describes how the task uses the resolved roster.
+type TaskReviewerSettingsResponse struct {
+	Reviewers []domain.TaskReviewer `json:"reviewers"`
+	Mode      string                `json:"mode" enum:"native,panel,reserved" description:"Native reviewers support skips. Workflow panels require pinned roles. A reserved workflow pass freezes all settings."`
+}
 
 // SetTaskReviewerSettingsRequest preserves existing roster identities and order,
 // and permits appending up to eight supporting reviewers. Primary cannot be disabled.

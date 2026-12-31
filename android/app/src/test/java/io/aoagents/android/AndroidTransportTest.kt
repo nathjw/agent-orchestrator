@@ -478,7 +478,9 @@ class AndroidTransportTest {
                     send("940", "getTaskReviewerSettings", created)
                     val one = primary + mapOf("id" to "primary", "disabled" to false)
                     val two = second + mapOf("id" to "additional-1", "disabled" to false)
-                    assertEquals(listOf(one, two), reviewers("940"))
+                    val settings = next("940")["body"] as Map<*, *>
+                    assertEquals("native", settings["mode"])
+                    assertEquals(listOf(one, two), settings["reviewers"])
                     val changes = listOf(one + ("agentConfig" to mapOf("model" to "island")), two + ("disabled" to true))
                     send("941", "setTaskReviewerSettings", created + ("reviewers" to changes))
                     assertEquals(changes, reviewers("941"))

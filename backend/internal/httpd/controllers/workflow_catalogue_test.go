@@ -200,6 +200,17 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	design.Ref = "team.design-first@2"
 	design.Source = caller.Canonical()
 	publish(design)
+	mobile := httptest.NewRecorder()
+	router.ServeHTTP(mobile, httptest.NewRequest("GET", "/projects/demo/workflows?launchOnly=true", nil))
+	var choices controllers.WorkflowCatalogue
+	require.NoError(t, json.Unmarshal(mobile.Body.Bytes(), &choices))
+	panels := map[string]bool{}
+	for _, entry := range choices.Definitions {
+		panels[entry.Ref] = entry.ReviewPanel
+	}
+	require.True(t, panels[design.Ref])
+	require.False(t, panels[domain.ImplementationWorkflow])
+	require.False(t, panels["team.design-first@1"])
 	selection := flow.Selection{Ref: design.Ref, Harness: "codex", Queued: true, Merge: true}
 	if _, err = db.ResolveWorkflow(ctx, "demo", selection); err == nil {
 		t.Fatal("unconfigured profile accepted")

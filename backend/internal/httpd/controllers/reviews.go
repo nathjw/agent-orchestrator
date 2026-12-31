@@ -442,6 +442,8 @@ func writeReviewError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "unprocessable", "REVIEW_INVALID", err.Error(), nil)
 	case errors.Is(err, reviewsvc.ErrNotFound):
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "REVIEW_NOT_FOUND", err.Error(), nil)
+	case errors.Is(err, domain.ErrPanelChanged):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "REVIEW_PANEL_CHANGED", "Match the reviewers to the pinned workflow panel.", nil)
 	case errors.Is(err, reviewsvc.ErrReviewAlreadyRunning):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "REVIEW_ALREADY_RUNNING", err.Error(), nil)
 	case errors.Is(err, reviewsvc.ErrFeedbackOutstanding):
@@ -470,7 +472,12 @@ func (c *ReviewsController) settings(w http.ResponseWriter, r *http.Request) {
 		writeReviewError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, result)
+	mode, err := c.Svc.TaskReviewerMode(r.Context(), sessionID(r))
+	if err != nil {
+		writeReviewError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, TaskReviewerSettingsResponse{Reviewers: result.Reviewers, Mode: mode})
 }
 
 func (c *ReviewsController) saveSettings(w http.ResponseWriter, r *http.Request) {
