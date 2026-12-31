@@ -480,10 +480,11 @@ type Manager struct {
 	startupProvisioningRetries []domain.SessionRecord
 	// runBackground runs an asynchronous spawn's remaining work. Nil means a
 	// plain goroutine; tests substitute a synchronous runner.
-	runBackground     func(func())
-	backgroundWorkers sync.WaitGroup
-	asyncChatSpawnsMu sync.Mutex
-	asyncChatSpawns   map[domain.SessionID]*asyncChatSpawnRun
+	runBackground        func(func())
+	backgroundWorkers    sync.WaitGroup
+	unwrittenInvocations sync.Map // AutomationRunID to invocationRecovery on filesystem failure
+	asyncChatSpawnsMu    sync.Mutex
+	asyncChatSpawns      map[domain.SessionID]*asyncChatSpawnRun
 	// provisionObserver hears provision-state writes (SetProvisionObserver).
 	provisionObserver ProvisionObserver
 	// killTeardown bounds Kill's detached teardown. Zero means

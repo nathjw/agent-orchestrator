@@ -1,0 +1,210 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+)
+
+type invocationFaults struct {
+	*sqlite.Store
+	capture func(context.Context, domain.AutomationTurn) error
+	publish func(string) (bool, error)
+	calls   atomic.Int32
+}
+
+func (s *invocationFaults) CaptureAutomationTurn(ctx context.Context, turn domain.AutomationTurn) error {
+	if s.capture != nil {
+		if err := s.capture(ctx, turn); err != nil {
+			return err
+		}
+	}
+	return s.Store.CaptureAutomationTurn(ctx, turn)
+}
+
+func (s *invocationFaults) SetSessionProvisionedWorkspace(ctx context.Context, id domain.SessionID, branch, path, repo string, now time.Time) (bool, error) {
+	if s.publish != nil {
+		return s.publish(path)
+	}
+	return s.Store.SetSessionProvisionedWorkspace(ctx, id, branch, path, repo, now)
+}
+
+func (s *invocationFaults) worker(root string, clock func() time.Time) (*automation.Service, *sessionmanager.Manager) {
+	d := isolatedDriver{generate: func(context.Context, ports.ChatStartConfig, string) (string, error) {
+		s.calls.Add(1)
+		return "original answer", nil
+	}}
+	runtime := chat.New(chat.Options{Drivers: workerRegistry{driver: d}, Sessions: s.Store})
+	mgr := sessionmanager.New(sessionmanager.Deps{DataDir: root, Store: s, Clock: clock, Chat: chatLauncher{svc: runtime}})
+	return automation.New(automation.Deps{Store: s, Spawner: session.New(mgr, s.Store), Clock: clock, Profiles: standaloneProfiles}), mgr
+}
+
+func TestStandaloneAutomationCaptureRetry(t *testing.T) {
+	for name, failures := range map[string]int{"transient": 1, "persistent": 2} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			st := &invocationFaults{Store: sqlitetest.MustOpen(t)}
+			st.capture = func(context.Context, domain.AutomationTurn) error {
+				if failures > 0 {
+					failures--
+					return errors.New("capture unavailable")
+				}
+				return nil
+			}
+			root := t.TempDir()
+			svc, mgr := st.worker(root, time.Now)
+			a, err := svc.Create(ctx, standaloneInput())
+			require.NoError(t, err)
+			require.NoError(t, svc.Tick(ctx, a.NextRunAt))
+			rows, err := st.ListAllSessions(ctx)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			rec := rows[0]
+			require.Eventually(t, func() bool { return !mgr.LaunchInFlight(rec.ID) }, 3*time.Second, time.Millisecond)
+			restarted, _ := st.worker(root, time.Now)
+			if failures > 0 {
+				require.ErrorContains(t, restarted.Reconcile(ctx), "capture unavailable")
+				d, err := svc.Detail(ctx, a.ID, *rec.AutomationRunID)
+				require.NoError(t, err)
+				require.Equal(t, "capture", d.Run.Stage)
+				require.Equal(t, domain.AutomationRunRunning, d.Run.Status)
+				require.DirExists(t, rec.Metadata.WorkspacePath)
+			}
+			require.NoError(t, restarted.Reconcile(ctx))
+			d, err := svc.Detail(ctx, a.ID, *rec.AutomationRunID)
+			require.NoError(t, err)
+			require.NotNil(t, d.Turn)
+			require.Equal(t, "original answer", d.Turn.Answer)
+			require.Equal(t, domain.AutomationRunCompleted, d.Run.Status)
+			require.EqualValues(t, 1, st.calls.Load())
+			require.NoDirExists(t, rec.Metadata.WorkspacePath)
+			files, err := filepath.Glob(filepath.Join(root, "automation-recovery-*"))
+			require.NoError(t, err)
+			require.Empty(t, files)
+		})
+	}
+}
+
+func TestStandaloneAutomationShutdownDrain(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st := &invocationFaults{Store: sqlitetest.MustOpen(t)}
+	writing := make(chan domain.AutomationTurn, 1)
+	release := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	st.capture = func(ctx context.Context, turn domain.AutomationTurn) error {
+		writing <- turn
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	svc, mgr := st.worker(t.TempDir(), time.Now)
+	a, err := svc.Create(ctx, standaloneInput())
+	require.NoError(t, err)
+	require.NoError(t, svc.Tick(ctx, a.NextRunAt))
+	var turn domain.AutomationTurn
+	select {
+	case turn = <-writing:
+	case <-time.After(3 * time.Second):
+		t.Fatal("capture did not start")
+	}
+	cancel()
+	deadline, done := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer done()
+	err = mgr.WaitBackgroundWorkers(deadline)
+	close(release)
+	require.Eventually(t, func() bool { return !mgr.LaunchInFlight(turn.SessionID) }, 3*time.Second, time.Millisecond)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NoError(t, mgr.WaitBackgroundWorkers(t.Context()))
+	d, err := svc.Detail(t.Context(), a.ID, turn.ID)
+	require.NoError(t, err)
+	require.NotNil(t, d.Turn)
+	require.Equal(t, "original answer", d.Turn.Answer)
+}
+
+func TestStandaloneAutomationWorkspacePublication(t *testing.T) {
+	for _, scenario := range []string{"write-error", "no-row", "dirty", "failure-time", "clock-skew"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			st := &invocationFaults{Store: sqlitetest.MustOpen(t)}
+			root := t.TempDir()
+			now := time.Now().UTC()
+			clock := func() time.Time { return now }
+			svc, _ := st.worker(root, clock)
+			a, err := svc.Create(ctx, standaloneInput())
+			require.NoError(t, err)
+			now = a.NextRunAt.Add(5 * time.Second)
+			started := now
+			var path string
+			st.publish = func(dir string) (bool, error) {
+				path = dir
+				now = now.Add(8 * time.Second)
+				if scenario == "clock-skew" {
+					now = started.Add(-time.Second)
+				}
+				if scenario == "dirty" {
+					require.NoError(t, os.WriteFile(filepath.Join(dir, "keep"), []byte("preserve"), 0600))
+				}
+				if scenario == "no-row" {
+					return false, nil
+				}
+				return false, errors.New("publication unavailable")
+			}
+			require.Error(t, svc.Tick(ctx, a.NextRunAt))
+			require.NotEmpty(t, path)
+			require.Zero(t, st.calls.Load())
+			rows, err := st.ListAllSessions(ctx)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			d, err := svc.Detail(ctx, a.ID, *rows[0].AutomationRunID)
+			require.NoError(t, err)
+			if scenario == "dirty" {
+				require.FileExists(t, filepath.Join(path, "keep"))
+				require.Equal(t, "cleanup", d.Run.Stage)
+				require.Nil(t, d.Run.FinishedAt)
+				restarted, _ := st.worker(root, clock)
+				require.Error(t, restarted.Reconcile(ctx))
+				require.NoError(t, os.Remove(filepath.Join(path, "keep")))
+				require.NoError(t, restarted.Reconcile(ctx))
+				require.NoDirExists(t, path)
+				return
+			}
+			require.Equal(t, domain.AutomationRunFailed, d.Run.Status)
+			require.NotNil(t, d.Turn)
+			if scenario == "failure-time" || scenario == "clock-skew" {
+				want := now
+				if want.Before(started) {
+					want = started
+				}
+				require.Equal(t, started, d.Turn.StartedAt)
+				require.Equal(t, want, d.Turn.FinishedAt)
+				require.Equal(t, want, *d.Run.FinishedAt)
+			}
+			require.NoDirExists(t, path)
+		})
+	}
+}

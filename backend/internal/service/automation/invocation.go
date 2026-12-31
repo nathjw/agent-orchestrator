@@ -19,6 +19,7 @@ type invocationStore interface {
 
 type invocationOwner interface {
 	SessionSpawner
+	PendingAutomationTurn(context.Context, domain.SessionID, domain.AutomationRunID) (*domain.AutomationTurn, error)
 	ReclaimAutomation(context.Context, domain.SessionID, domain.AutomationRunID) error
 }
 
@@ -42,6 +43,9 @@ func (s *Service) dispatchStandalone(ctx context.Context, store invocationStore,
 			_, err = store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, session.ID, now)
 			return err
 		}
+	}
+	if failedAt := s.clock().UTC(); failedAt.After(now) {
+		now = failedAt
 	}
 	return errors.Join(launchErr, s.reconcileStandalone(context.WithoutCancel(ctx), store, run, now, launchErr))
 }
@@ -120,11 +124,27 @@ func (s *Service) reconcileStandalone(ctx context.Context, store invocationStore
 			return block("ownership", errors.New("Completed turn has no ready worker"))
 		}
 	} else {
-		turn = domain.AutomationTurn{Brief: session.Metadata.Prompt, ID: run.ID, SessionID: session.ID, StartedAt: session.CreatedAt, FinishedAt: now, Outcome: "cancelled", Error: "Assigned Chat turn interrupted before result capture"}
-		if launchErr != nil || !ready {
-			turn.Outcome, turn.Error = "failed", "Worker provisioning interrupted"
-			if launchErr != nil {
-				turn.Error = runError(launchErr)
+		// A failed write can leave the original answer with the owner. Never
+		// synthesize cancellation until we have checked that recovery record.
+		pending, err := owner.PendingAutomationTurn(ctx, session.ID, run.ID)
+		if err != nil {
+			return block("capture", err)
+		}
+		if pending != nil {
+			if !ready || pending.ID != run.ID || pending.SessionID != session.ID {
+				return block("capture", errors.New("Unverified pending turn"))
+			}
+			turn = *pending
+		} else {
+			if now.Before(session.CreatedAt) {
+				now = session.CreatedAt
+			}
+			turn = domain.AutomationTurn{Brief: session.Metadata.Prompt, ID: run.ID, SessionID: session.ID, StartedAt: session.CreatedAt, FinishedAt: now, Outcome: "cancelled", Error: "Assigned Chat turn interrupted before result capture"}
+			if launchErr != nil || !ready {
+				turn.Outcome, turn.Error = "failed", "Worker provisioning interrupted"
+				if launchErr != nil {
+					turn.Error = runError(launchErr)
+				}
 			}
 		}
 		if err := store.CaptureAutomationTurn(ctx, turn); err != nil {

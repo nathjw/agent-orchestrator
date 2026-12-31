@@ -1053,7 +1053,18 @@ func Run(version, commit string) (retErr error) {
 	}
 	agentSvc.WarmCodexAccounts()
 	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, automationobserver.Config{Logger: log}, gate, isolatedChat.Profiles)
-	lcStack.automationDone = automationDone
+	// Stop admissions before waiting on the background group. Also drain
+	// on startup errors after the observer has begun dispatching.
+	drainSessionWorkers := sync.OnceFunc(func() {
+		stop()
+		<-automationDone
+		backgroundStopCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		if err := sessMgr.WaitBackgroundWorkers(backgroundStopCtx); err != nil {
+			log.Error("session background worker shutdown", "err", err)
+		}
+	})
+	defer drainSessionWorkers()
 	autoReview := autoreview.New(store, nil)
 	lcStack.panelReconciliationDone = workflowReview.StartPanelReconciliation(ctx, log)
 	workflowSessions, ok := sessMgr.(workflowsvc.Sessions)
@@ -1377,11 +1388,7 @@ func Run(version, commit string) (retErr error) {
 	if startupReconcileDone != nil {
 		<-startupReconcileDone
 	}
-	backgroundStopCtx, backgroundStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	if err := sessMgr.WaitBackgroundWorkers(backgroundStopCtx); err != nil {
-		log.Error("session background worker shutdown", "err", err)
-	}
-	backgroundStopCancel()
+	drainSessionWorkers()
 	switchStopCtx, switchCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	if err := sessMgr.WaitAgentSwitchWorkers(switchStopCtx); err != nil {
 		log.Error("interface recovery worker shutdown", "err", err)

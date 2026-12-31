@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -67,6 +68,13 @@ func (m *Manager) spawnStandalone(ctx context.Context, cfg ports.SpawnConfig, dr
 	persisted, err := m.store.SetSessionProvisionedWorkspace(publishCtx, rec.ID, "", ws.Path, "", m.clock())
 	done()
 	if err != nil || !persisted {
+		rollbackCtx, cancelRollback := spawnRollbackContext(turnCtx)
+		defer cancelRollback()
+		cleanupErr := workspace.DestroyInvocation(rollbackCtx, ws)
+		if cleanupErr != nil {
+			keepErr := m.retainInvocation(invocationRecovery{RunID: *cfg.AutomationRunID, SessionID: rec.ID, WorkspacePath: ws.Path})
+			return empty, 0, 0, errors.Join(domain.ErrSessionChanged, err, cleanupErr, keepErr)
+		}
 		return empty, 0, 0, errors.Join(domain.ErrSessionChanged, err)
 	}
 	ready, err := m.store.SetSessionProvisionState(turnCtx, rec.ID, domain.SessionProvisionReady, "", m.clock())
@@ -81,7 +89,7 @@ func (m *Manager) spawnStandalone(ctx context.Context, cfg ports.SpawnConfig, dr
 		return empty, 0, 0, domain.ErrSessionChanged
 	}
 	handedOff = true
-	go func() {
+	m.runInBackground(func() {
 		defer m.DispatchGate.Leave()
 		defer release()
 		defer finish()
@@ -104,9 +112,10 @@ func (m *Manager) spawnStandalone(ctx context.Context, cfg ports.SpawnConfig, dr
 		captureCtx, done := spawnRollbackContext(turnCtx)
 		defer done()
 		if err := store.CaptureAutomationTurn(captureCtx, turn); err != nil {
-			m.logger.Error("capture standalone automation turn", "session", rec.ID, "error", err)
+			keepErr := m.retainInvocation(invocationRecovery{RunID: turn.ID, SessionID: rec.ID, Turn: &turn})
+			m.logger.Error("capture standalone automation turn", "session", rec.ID, "error", errors.Join(err, keepErr))
 		}
-	}()
+	})
 	return rec, len(cfg.Prompt), len(automation.WorkerInstructions), nil
 }
 
@@ -127,12 +136,30 @@ func (m *Manager) ReclaimAutomation(ctx context.Context, id domain.SessionID, ru
 		!rec.IsTerminated || !rec.AutomationWorker || rec.ProjectID != "" || rec.AutomationRunID == nil || *rec.AutomationRunID != runID {
 		return domain.ErrSessionChanged
 	}
-	if rec.Metadata.WorkspacePath == "" {
-		return nil
-	}
-	workspace, err := m.invocationWorkspace()
+	pending, err := m.invocationRecovery(id, runID)
 	if err != nil {
 		return err
 	}
-	return workspace.DestroyInvocation(ctx, ports.WorkspaceInfo{SessionID: id, Path: rec.Metadata.WorkspacePath})
+	path := rec.Metadata.WorkspacePath
+	if pending.WorkspacePath != "" {
+		if path != "" && path != pending.WorkspacePath {
+			return domain.ErrSessionChanged
+		}
+		path = pending.WorkspacePath
+	}
+	if path != "" {
+		workspace, err := m.invocationWorkspace()
+		if err != nil {
+			return err
+		}
+		if err := workspace.DestroyInvocation(ctx, ports.WorkspaceInfo{SessionID: id, Path: path}); err != nil {
+			return err
+		}
+	}
+	if _, inMemory := m.unwrittenInvocations.LoadAndDelete(runID); pending.RunID != "" && !inMemory {
+		if err := os.Remove(m.recoveryPath(runID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }

@@ -92,3 +92,14 @@ func (s *Service) ReclaimAutomation(ctx context.Context, id domain.SessionID, ru
 	}
 	return manager.ReclaimAutomation(ctx, id, runID)
 }
+
+// PendingAutomationTurn is only for reconciliation of an already owned worker.
+func (s *Service) PendingAutomationTurn(ctx context.Context, id domain.SessionID, run domain.AutomationRunID) (*domain.AutomationTurn, error) {
+	manager, ok := s.manager.(interface {
+		PendingAutomationTurn(context.Context, domain.SessionID, domain.AutomationRunID) (*domain.AutomationTurn, error)
+	})
+	if !ok || caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+		return nil, automationForbidden()
+	}
+	return manager.PendingAutomationTurn(ctx, id, run)
+}
