@@ -40,7 +40,7 @@ function Comparison({ label, draft }: { label: string; draft: Draft }) {
 }
 
 export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, reconnect }: Props) {
-	const { base, draft, initial, pending, toggle } = edit;
+	const { base, draft, pending, toggle } = edit;
 	const cache = useQueryClient();
 	const current = useAutomation(host, base?.id ?? "", !!base);
 	const [comparing, setComparing] = useState(false);
@@ -49,7 +49,11 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 	const [busy, setBusy] = useState(false);
 	const sending = useRef(false);
 	const [discard, setDiscard] = useState<{ resolve?: (blocked: boolean) => void }>();
-	const dirty = !!pending || (!toggle && JSON.stringify(initial) !== JSON.stringify(draft));
+	const summary = changes(edit);
+	// Include text retained in inactive fields, but switching editor modes
+	// without changing the schedule needs no discard confirmation.
+	const dirty = !!pending || (!toggle && (summary.length > 0 ||
+		JSON.stringify({ ...draft, repeat: edit.initial.repeat }) !== JSON.stringify(edit.initial)));
 	const leave = () => {
 		if (sending.current) return;
 		if (dirty) setDiscard({});
@@ -75,7 +79,6 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 	const result = preview.isEnabled && !preview.error ? preview.data : undefined;
 	const bytes = new TextEncoder().encode(draft.prompt.trim()).length;
 	const validName = !!draft.displayName.trim() && [...draft.displayName.trim()].length <= 120;
-	const summary = changes(edit);
 	const validFields = validName && bytes > 0 && bytes <= 4096 && !!result;
 	const validBase = !base || (!!current.data && !current.error && editable(current.data) && summary.length > 0);
 	const ready = available && (!!pending || (!stale && validBase && (pausing || validFields)));
@@ -103,6 +106,12 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 			close(saved);
 		} catch (failure) {
 			if (failure instanceof SaveRejected) {
+				// A proxy can reject a receipt check before it reaches the host.
+				// Only a successful receipt or explicit discard ends recovery.
+				if (pending) {
+					setError(failure.message);
+					return;
+				}
 				setEdit({ ...edit, pending: undefined });
 				setError(failure.message);
 				if (failure.code === "AUTOMATION_REVISION_CONFLICT") {
@@ -120,12 +129,12 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 	const action = busy ? "Saving…" : pending ? "Check save" : toggle ? draft.enabled ? "Resume" : "Pause"
 		: base ? "Save changes" : "Create automation";
 	const problem = !online ? "Host offline. Reconnect to continue." : !available ? "Editing is unavailable on this host."
-		: pending ? "" : stale ? "Automation changed. Your edits have been kept."
+		: pending ? error : stale ? "Automation changed. Your edits have been kept."
 		: current.error?.message ?? (error || (!pausing && !profileValid ? "The selected account, model or effort is unavailable. Choose an available standalone profile." : ""));
 	const feedback = <>
 		{problem && <div role="alert" className="space-x-2 rounded-md bg-warning/10 p-3 text-warning">
 			{problem} {!online && reconnect && <Button variant="secondary" onClick={reconnect}>Reconnect</Button>}
-			{online && (stale && !toggle ? <Button variant="secondary" onClick={() => setComparing(true)}>Compare</Button>
+			{online && !pending && (stale && !toggle ? <Button variant="secondary" onClick={() => setComparing(true)}>Compare</Button>
 				: !stale && <Button variant="secondary" onClick={() => { refresh(); if (base) void current.refetch(); }}>Refresh</Button>)}
 		</div>}
 		{busy ? <p role="status">Saving changes… Checking the host for confirmation.</p> : pending &&

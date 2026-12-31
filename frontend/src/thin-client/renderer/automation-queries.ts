@@ -150,7 +150,20 @@ export function useAutomationPreview(host: RemoteHost, body?: PreviewInput, sour
 			await new Promise(resolve => setTimeout(resolve, 250));
 			signal.throwIfAborted();
 			if (!body || !currentConnection(host)) throw new Error("Host connection changed.");
-			const result = read(host, await clientForHost(host.hostId).POST("/api/v1/automations/preview", { signal, body }));
+			const client = clientForHost(host.hostId);
+			const preview = async (input: PreviewInput) => read(host, await client.POST("/api/v1/automations/preview", { signal, body: input }));
+			let input = body;
+			// A combined preset and zone change needs the daemon to move the
+			// existing start first. Sending a bare replacement would reset it.
+			const start = source?.rrule.match(/^DTSTART[^\n]*\n/)?.[0];
+			if (start && body.rrule?.startsWith(start) && body.timezone && body.timezone !== source?.timezone) {
+				const moved = await preview({ ...body, rrule: undefined, count: 1 });
+				signal.throwIfAborted();
+				const prefix = moved.rrule.match(/^DTSTART[^\n]*\n/)?.[0];
+				if (!prefix || moved.timezone !== body.timezone) throw new Error("Could not preserve the schedule start in this time zone.");
+				input = { ...body, rrule: prefix + body.rrule.slice(start.length) };
+			}
+			const result = await preview(input);
 			if (!result.rrule || !result.timezone || !result.nextRuns?.length ||
 				result.nextRuns.some(value => !Number.isFinite(Date.parse(value)))) throw new Error("Incomplete schedule preview.");
 			return result;

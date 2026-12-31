@@ -615,7 +615,8 @@ it("keeps missing models explicit and preserves offline edits until the profile 
 it("locks during save and recovers an uncertain create only with the identical request", async () => {
 	const { user, writes, server } = await authoring();
 	const late = Promise.withResolvers<Response>();
-	server.save.mockImplementationOnce(() => late.promise);
+	server.save.mockImplementationOnce(() => late.promise)
+		.mockResolvedValueOnce(json({ message: "Too many requests" }, 429));
 	await user.click(button("New automation"));
 	input("Name", "Digest");
 	input("Instructions", "Text");
@@ -630,9 +631,12 @@ it("locks during save and recovers an uncertain create only with the identical r
 	expect(screen.getByLabelText("Name")).toBeDisabled();
 	expect(writes).toHaveLength(1);
 	await user.click(button("Check save"));
+	await screen.findByText(/Too many requests/);
+	expect(screen.getByText(/Save unconfirmed/)).toBeVisible();
+	expect(screen.getByLabelText("Instructions")).toBeDisabled();
+	await user.click(button("Check save"));
 	await screen.findByText("Next run");
-	expect(writes).toHaveLength(2);
-	expect(writes[1]).toEqual(writes[0]);
+	expect(writes).toEqual([writes[0], writes[0], writes[0]]);
 });
 
 it("respects capability limits and still allows a pause without a usable credential", async () => {
@@ -656,7 +660,12 @@ it("respects capability limits and still allows a pause without a usable credent
 });
 
 it("previews selected days and sends zone-only edits without replacing the stored rule", async () => {
-	const { user, previews, writes } = await authoring(standalone);
+	const { user, previews, writes, server } = await authoring(standalone);
+	const moved = "DTSTART;TZID=Australia/Brisbane:20260825T090000\nRRULE:";
+	server.preview.mockImplementation(async body => json({
+		...preview, timezone: body.timezone ?? "UTC",
+		rrule: body.rrule ?? (body.timezone ? moved + "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0" : standalone.rrule),
+	}));
 	await user.click(await screen.findByText("Edit"));
 	await user.click(button("Repeat"));
 	await user.click(await screen.findByRole("menuitem", { name: "Selected days" }));
@@ -665,7 +674,7 @@ it("previews selected days and sends zone-only edits without replacing the store
 	input("Time zone", "Australia/Brisbane");
 	await waitFor(() => expect(previews.at(-1)).toMatchObject({
 		automationId: standalone.id, timezone: "Australia/Brisbane",
-		rrule: "FREQ=WEEKLY;BYDAY=TU,WE,TH,FR;BYHOUR=10;BYMINUTE=15;BYSECOND=0",
+		rrule: moved + "FREQ=WEEKLY;BYDAY=TU,WE,TH,FR;BYHOUR=10;BYMINUTE=15;BYSECOND=0",
 	}));
 	await user.click(button("Repeat"));
 	await user.click(await screen.findByRole("menuitem", { name: "Daily" }));
@@ -714,4 +723,46 @@ it("uses the selected account's model and effort for preview and the guarded upd
 	await user.click(button("Save changes"));
 	await screen.findByText("Next run");
 	expect(writes[0]).toEqual({ ...selected, expectedRevision: 1, requestId: expect.any(String) });
+});
+
+it("leaves a concurrent schedule change intact when Advanced RRULE was only opened for inspection", async () => {
+	const { user, writes, server } = await authoring(standalone);
+	await user.click(await screen.findByText("Edit"));
+	await user.click(button("Repeat"));
+	await user.click(await screen.findByRole("menuitem", { name: "Advanced RRULE" }));
+	expect(screen.getByLabelText("RRULE")).toHaveValue(standalone.rrule);
+	expect(screen.getByText("No changes yet")).toBeVisible();
+	input("Instructions", "Only my instructions");
+	server.save.mockImplementationOnce(async () => {
+		server.item = { ...standalone, revision: 2, rrule: standalone.rrule.replace("BYHOUR=9", "BYHOUR=11") };
+		return json({ code: "AUTOMATION_REVISION_CONFLICT", message: "Changed" }, 409);
+	});
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText(/Current on host · v2/);
+	await user.click(button("Apply my edits to latest"));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText("Only my instructions");
+	expect(writes).toEqual([1, 2].map(expectedRevision => ({
+		expectedRevision, requestId: expect.any(String), prompt: "Only my instructions",
+	})));
+	expect(server.item?.rrule).toContain("BYHOUR=11");
+});
+
+it("preserves a future DTSTART when editing a daily preset time", async () => {
+	const rrule = standalone.rrule.replace("20260825", "20990401");
+	const { user, writes, previews, server } = await authoring({ ...standalone, rrule });
+	const replacement = rrule.replace("BYHOUR=9", "BYHOUR=10");
+	server.preview.mockImplementation(async body => json({
+		...preview, rrule: body.rrule ?? rrule, anchor: "2099-04-01T09:00:00Z",
+		nextRuns: ["2099-04-01T10:00:00Z", "2099-04-02T10:00:00Z", "2099-04-03T10:00:00Z"],
+	}));
+	await user.click(await screen.findByText("Edit"));
+	input("At", "10:00");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(previews.at(-1)?.rrule).toBe(replacement);
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toEqual({ expectedRevision: 1, requestId: expect.any(String), rrule: replacement });
 });

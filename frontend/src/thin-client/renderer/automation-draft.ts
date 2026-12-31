@@ -97,19 +97,23 @@ export function plain(repeat: Repeat) {
 	return repeat === "Daily" || repeat === "Weekdays" || repeat === "Selected days";
 }
 
-export function ruleInput(draft: Draft) {
+export function ruleInput(draft: Draft, original?: string) {
 	const { repeat, at, minutes, selected, cron, rrule } = draft;
 	if (repeat === "Cron") return { cron: cron.trim() };
 	if (repeat === "RRULE") return { rrule: rrule.trim() };
-	if (repeat === "Interval") return { rrule: "FREQ=MINUTELY;INTERVAL=" + minutes };
+	// A preset edits the recurrence, not its start constraint. Keep the host's
+	// exact prefix so viewing the same rule in Advanced is also a no-op.
+	const prefix = original?.match(/^(?:DTSTART[^\n]*\n)?RRULE:/)?.[0] ?? "";
+	if (repeat === "Interval") return { rrule: prefix + "FREQ=MINUTELY;INTERVAL=" + minutes };
 	const [hour, minute] = at.split(":");
 	const frequency = repeat === "Daily" ? "DAILY" : "WEEKLY;BYDAY=" + (repeat === "Weekdays" ? weekdays : selected).join(",");
-	return { rrule: `FREQ=${frequency};BYHOUR=${Number(hour)};BYMINUTE=${Number(minute)};BYSECOND=0` };
+	return { rrule: `${prefix}FREQ=${frequency};BYHOUR=${Number(hour)};BYMINUTE=${Number(minute)};BYSECOND=0` };
 }
 
-function ruleChanged({ draft, initial }: Editing) {
-	const before = ruleInput(initial);
-	const after = ruleInput(draft);
+function ruleChanged({ draft, initial, base }: Editing) {
+	if (draft.repeat === "RRULE" && base && draft.rrule === base.rrule) return false;
+	const before = ruleInput(initial, base?.rrule);
+	const after = ruleInput(draft, base?.rrule);
 	return before.rrule !== after.rrule || before.cron !== after.cron;
 }
 
@@ -139,7 +143,7 @@ export function previewInput(edit: Editing, caps: Capabilities): PreviewInput {
 	return {
 		target: "standalone", automationId: base?.id, ...agentFields(draft),
 		count: draft.repeat !== "Interval" && caps.maxPreviewCount >= 7 ? 7 : 3,
-		...(!base || ruleChanged(edit) ? ruleInput(draft) : {}),
+		...(!base || ruleChanged(edit) ? ruleInput(draft, base?.rrule) : {}),
 		...(!base || draft.timezone !== base.timezone ? { timezone: draft.timezone.trim() } : {}),
 	};
 }
