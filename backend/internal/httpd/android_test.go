@@ -24,6 +24,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/review"
+	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate/updatetest"
@@ -338,8 +340,8 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	tasks := &androidSessions{launch: services.sessions, store: store, files: attachmentstore.New(attachmentDir)}
 	reviews := reviewsvc.New(review.New(review.Deps{Store: store, Sessions: store, Projects: store}), store)
 	deps := APIDeps{
-		Automations: schedules,
-		Reviews:     &androidPasses{Manager: reviews, active: "run-b"}, Workflows: workflows, TaskAutoMerge: store, WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidReviewer{androidChat: &androidChat{store: store}}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
+		Automations: schedules, Agents: androidCatalog{}, AgentAccounts: androidAccounts{}, Settings: services.defaults,
+		Reviews: &androidPasses{Manager: reviews, active: "run-b"}, Workflows: workflows, TaskAutoMerge: store, WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidReviewer{androidChat: &androidChat{store: store}}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
 	}
 	// The test pipe alone advances the fake installer. Reopen its durable
@@ -551,11 +553,50 @@ func (s *androidSessions) GetWorkspaceSelectionFileRevision(ctx context.Context,
 		Size: int64(len(original)), Content: original, Encoding: "utf-8", Revision: digest}, nil
 }
 
-type testScheduledAgents struct{ available *bool }
+type androidCatalog struct{ controllers.AgentCatalog }
 
-func (a testScheduledAgents) AutomationAgent(_ context.Context, _ domain.ProjectID, h domain.AgentHarness) domain.AutomationAgent {
-	return domain.AutomationAgent{Harness: h, ApprovalModes: []domain.PermissionMode{domain.PermissionModeDefault}}
+func (androidCatalog) CachedReadiness(context.Context) (agentsvc.Readiness, error) {
+	return agentsvc.Readiness{Agents: []domain.AgentReadinessSnapshot{{ID: "codex", Label: "Codex",
+		Installation:       domain.AgentInstallationObservation{State: domain.AgentInstallationInstalled},
+		Authentication:     domain.AgentAuthenticationObservation{State: domain.AgentAuthenticationAuthorized},
+		EffectiveReadiness: domain.AgentReadinessReady}}}, nil
 }
-func (a testScheduledAgents) ValidateAutomationAgent(_ context.Context, r domain.Automation) error {
+
+func (a androidCatalog) EnsureReadiness(ctx context.Context, _ []string, _ domain.AgentReadinessPurpose) (agentsvc.Readiness, error) {
+	return a.CachedReadiness(ctx)
+}
+
+func (androidCatalog) Models(context.Context, string, bool) (ports.AgentModelCatalog, error) {
+	return ports.AgentModelCatalog{AgentID: "codex", SelectionMode: "catalog", Models: []ports.AgentModelInfo{
+		{ID: "demo", Label: "Demo", IsDefault: true, Efforts: []string{"low", "high"}},
+		{ID: "other", Label: "Other", Efforts: []string{"low", "high"}},
+	}}, nil
+}
+
+func (a androidCatalog) ModelCatalog(ctx context.Context, id string, refresh bool) (ports.AgentModelCatalog, error) {
+	return a.Models(ctx, id, refresh)
+}
+
+type androidAccounts struct {
+	controllers.AgentAccountService
+}
+
+func (androidAccounts) List(context.Context, bool) ([]agentaccounts.AccountView, error) {
+	return []agentaccounts.AccountView{{Account: domain.AgentAccount{ID: "test", Provider: domain.AgentAccountProviderCodex, Email: "work@example.test"}, Default: true, SignedIn: true, LoggedIn: true}}, nil
+}
+
+type testScheduledAgents struct{}
+
+func (testScheduledAgents) AutomationAgent(_ context.Context, _ domain.ProjectID, h domain.AgentHarness) domain.AutomationAgent {
+	if h != domain.HarnessCodex {
+		return domain.AutomationAgent{Harness: h, Unavailable: "Not installed"}
+	}
+	return domain.AutomationAgent{Harness: h, ApprovalModes: []domain.PermissionMode{domain.PermissionModeDefault}, MemoryStatus: "available", MemoryScope: "host"}
+}
+
+func (testScheduledAgents) ValidateAutomationAgent(_ context.Context, r domain.Automation) error {
+	if r.Harness != domain.HarnessCodex || r.ApprovalMode != domain.PermissionModeDefault {
+		return fmt.Errorf("choose an unattended Codex policy")
+	}
 	return nil
 }
