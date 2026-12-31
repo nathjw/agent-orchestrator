@@ -5,6 +5,7 @@ import { Profiler } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { digest } from "./Attachments";
 import { full, phone } from "./test/setup";
+import { Connection } from "./Header";
 import { NewTask } from "./NewTask";
 import { checkTask, receipt, reviewLaunch } from "./taskLaunch";
 import { AgentFields, TaskFields, WorkTitle } from "./WorkFields";
@@ -100,11 +101,11 @@ function fixture(initial?: string) {
 		if (state.holdSave) state.acknowledge = acknowledge;
 		else queueMicrotask(acknowledge);
 	} };
-	const view = <Workspace initial={initial} handle="home" port={storage}>
-		<NewTask client={client} host={{ handle: "home", label: "Lab", status: "ONLINE", address: "https://lab.invalid" }}
+	const editor = (api?: PairedClient) => <Workspace initial={initial} handle="home" port={storage}>
+		<NewTask client={api} host={{ handle: "home", label: "Lab", status: "ONLINE", address: "https://lab.invalid" }}
 			project="lab" nav={nav} />
 	</Workspace>;
-	return { state, view, client, replace, writes: () => state.requests.filter(r => r.op === "spawnSession") };
+	return { state, view: editor(client), editor, client, replace, writes: () => state.requests.filter(r => r.op === "spawnSession") };
 }
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
@@ -126,6 +127,110 @@ async function prepare(panel = false) {
 	if (panel) fireEvent.click(await screen.findByRole("checkbox"));
 	await waitFor(() => expect(button("Start task").disabled).toBe(false));
 }
+
+it("keeps quick task checks silent and shows a slow approval check as progress while Review stays locked", async () => {
+	vi.useFakeTimers();
+	onTestFinished(() => { vi.useRealTimers(); });
+	const { view, state, writes } = fixture();
+	state.hold = "listChatPermissionModes";
+	render(view);
+	fireEvent.change(brief(), { target: { value: "Compare routes" } });
+	const notices = document.querySelector<HTMLElement>(".editor-notices")!;
+	expect(notices).toBeEmptyDOMElement();
+	expect(screen.queryByRole("status")).toBeNull();
+	await act(() => vi.advanceTimersByTimeAsync(0));
+	expect(state.release).toBeDefined();
+	await act(() => vi.advanceTimersByTimeAsync(150));
+	expect(notices).toBeEmptyDOMElement();
+	expect(screen.queryByRole("status")).toBeNull();
+	expect(button("Review & start")).toBeDisabled();
+	await act(() => vi.advanceTimersByTimeAsync(100));
+	expect(screen.getByRole("status")).toHaveTextContent("Checking approval policy");
+	expect(notices).toBeEmptyDOMElement();
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(button("Review & start")).toBeDisabled();
+	await act(async () => state.release!());
+	expect(notices).toBeEmptyDOMElement();
+	expect(screen.queryByRole("status")).toBeNull();
+	expect(button("Review & start")).toBeEnabled();
+	expect(writes()).toEqual([]);
+});
+
+it("keeps automatic approval retries quiet until the agent needs attention", async () => {
+	vi.useFakeTimers();
+	onTestFinished(() => { vi.useRealTimers(); });
+	const { view, state } = fixture();
+	state.modes = [];
+	render(view);
+	fireEvent.change(brief(), { target: { value: "Compare routes" } });
+	await act(() => vi.advanceTimersByTimeAsync(250));
+	for (let i = 0; i < 9; i++) {
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(button("Review & start")).toBeDisabled();
+		await act(() => vi.advanceTimersByTimeAsync(3000));
+	}
+	await act(() => vi.advanceTimersByTimeAsync(250));
+	expect(screen.getByRole("alert")).toHaveTextContent(/still unconfirmed/);
+	fireEvent.click(screen.getByRole("button", { name: /^Fix Agent .*still unconfirmed/ }));
+	expect(document.activeElement).toHaveAccessibleName(/^Approval policy/);
+});
+
+it("rechecks files on return and only warns about persistent loss of access", async () => {
+	vi.useFakeTimers();
+	onTestFinished(() => { vi.useRealTimers(); delete window.aoDocuments; });
+	const file = { id: "local", name: "map.jpg", mimeType: "image/jpeg", bytes: 120 };
+	phone.set("home", { [legacyKey("draft")]: JSON.stringify(oldBrief), [legacyKey("files")]: JSON.stringify([file]) });
+	let available = true;
+	const checks: string[] = [];
+	window.aoDocuments = { onmessage: null, postMessage(raw) {
+		const msg = JSON.parse(raw);
+		if (msg.op !== "check") return;
+		checks.push(msg.file);
+		const data = JSON.stringify({ ...msg, result: available ? file : "STALE" });
+		this.onmessage?.(new MessageEvent("message", { data }));
+	} };
+	const { editor, client, writes } = fixture();
+	const online = <Connection value={{}}>{editor(client)}</Connection>;
+	const background = <Connection value={{ phase: "checking", background: true }}>{editor()}</Connection>;
+	const resuming = <Connection value={{ phase: "checking" }}>{editor()}</Connection>;
+	const { rerender } = render(online);
+	const tick = () => act(() => vi.advanceTimersByTimeAsync(250));
+	await tick();
+	expect(button("Review & start")).toBeEnabled();
+	available = false;
+	rerender(background);
+	await tick();
+	expect(screen.getByText(/Reconnecting/)).toBeVisible();
+	expect(document.querySelector(".editor-notices")).toBeEmptyDOMElement();
+	expect(button("Review & start")).toBeDisabled();
+	expect(checks).toHaveLength(1);
+	available = true;
+	rerender(resuming);
+	await tick();
+	expect(checks).toHaveLength(2);
+	expect(button("Attach files")).toBeEnabled();
+	expect(button("Review & start")).toBeDisabled();
+	rerender(online);
+	await tick();
+	expect(checks).toHaveLength(2);
+	expect(button("Review & start")).toBeEnabled();
+	expect(screen.queryByRole("alert")).toBeNull();
+	rerender(background);
+	available = false;
+	rerender(resuming);
+	await act(() => vi.advanceTimersByTimeAsync(0));
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(button("Review & start")).toBeDisabled();
+	await tick();
+	expect(screen.getByRole("alert")).toHaveTextContent(/reselect/i);
+	fireEvent.click(screen.getByRole("button", { name: /^Remove map.jpg/ }));
+	rerender(online);
+	await tick();
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(button("Review & start")).toBeEnabled();
+	expect(brief()).toHaveValue(oldBrief.text);
+	expect(writes()).toEqual([]);
+});
 
 it("checks only the lead and active reviewers when a queued preset is unavailable", async () => {
 	const { client, state } = fixture();

@@ -36,6 +36,7 @@ interface Slots {
 
 export const Connection = createContext<{
 	phase?: "checking" | "offline" | "stale";
+	background?: boolean;
 	editor?: boolean;
 	setEditor?: (open: boolean) => void;
 	banner?: ReactNode;
