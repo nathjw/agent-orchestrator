@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, CircleCheck, ChevronsUpDown, Inbox, ListChecks, ListOrdered, PanelLeft } from "lucide-react";
+import { Check, CircleCheck, ChevronsUpDown, Inbox, ListChecks, ListOrdered, PanelLeft, Zap } from "lucide-react";
 import logo from "../../frontend/assets/ao-logo.svg";
 import type { PairedClient } from "./client";
 import { hasChatPin } from "./discovery";
@@ -12,10 +12,11 @@ import { useLeaveGuard, useView } from "./Workspace";
 import { useWindow } from "./window";
 import type { Host } from "./hosts";
 
-const destinations = ["Tasks", "Inbox", "Queue"] as const;
+const destinations = ["Tasks", "Inbox", "Queue", "Automations"] as const;
 type Destination = typeof destinations[number];
 export type TaskTab = "Team" | "Details" | "Chat" | "Run" | "Changes" | "Results";
 export type Detail =
+	| { kind: "automation"; automationId: string; projectId: string; createdAt: string }
 	| { kind: "task"; instance: string; agent: string; tab: TaskTab; orchestrator?: true; version?: string;
 		evidence?: string; gateRevision?: number; result?: { id: string; revision: number }; pr?: { url: string; number: number; checks: boolean };
 		request?: { kind: "user_input" | "approval"; key: string };
@@ -24,9 +25,11 @@ export type Detail =
 	| { kind: "newChat" }
 	| { kind: "brief"; lane?: string; origin?: string }
 	| { kind: "settings"; page: string };
-export type Route = { page: Destination; sourceMenu?: boolean; sourceAnchor?: string; sourceCreated?: string; detail?: Detail; compare?: boolean; reply?: boolean };
+export type Route = { page: Destination; sourceMenu?: boolean; sourceAnchor?: string; sourceCreated?: string; detail?: Detail;
+	automation?: Extract<Detail, { kind: "automation" }>; compare?: boolean; reply?: boolean };
 export interface Navigation {
 	route: Route;
+	automation?: Extract<Detail, { kind: "automation" }>;
 	foldedReply?: boolean;
 	deleted?: boolean;
 	select: (detail: Detail, row: HTMLElement) => void;
@@ -46,7 +49,7 @@ interface Screen {
 	beside?: (detail: Detail, navigation: Navigation) => ReactNode;
 }
 
-const icons = { Inbox, Tasks: ListChecks, Queue: ListOrdered };
+const icons = { Inbox, Tasks: ListChecks, Queue: ListOrdered, Automations: Zap };
 
 // V1 checkpoints can include both of the old overlapping task views.
 // Preserve pins, the selected recipient and the original return row.
@@ -135,6 +138,10 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 	const canList = !!detail && !editor && detail.kind !== "newChat" && detail.kind !== "settings" && !compare && !preview && size.split;
 	const dual = !chooser && !!detail && (compare || !!preview || canList && !collapsed) && size.split;
 	const before = history.slice(0, -1);
+	// A linked session stays above its automation in the caller's stack.
+	// Drawer tools always belong to the drawer project.
+	const automation = detail?.kind === "automation" ? detail : route.automation;
+	const owner = automation?.projectId ?? project.id;
 	// The source stays in saved history for focus restoration. Only a live
 	// Back can ask a late-loading disclosure to reveal its opener once.
 	const pendingReturn = useRef<Route | undefined>(undefined);
@@ -202,9 +209,10 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 		return () => clearTimeout(timer);
 	}, [notice, visible]);
 	const navigation: Navigation = {
+		automation,
 		deleted,
 		removed: item => {
-			if (detail?.kind !== "item" || project.id !== item.projectId ||
+			if (detail?.kind !== "item" || owner !== item.projectId ||
 				detail.item !== item.id || (detail.createdAt ? detail.createdAt !== item.createdAt :
 					detail.revision && detail.revision !== String(item.revision))) return;
 			const now = currentHistory();
@@ -246,8 +254,8 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 				setEditing(false);
 				const destination = remaining.at(-1) ?? { page: route.page };
 				save(remaining.length ? remaining : [destination]);
-				confirm((project.id ? "Task" : "Chat") + " archived", destination);
-			} else confirm((project.id ? "Task" : "Chat") + " marked complete", route);
+				confirm((owner ? "Task" : "Chat") + " archived", destination);
+			} else confirm((owner ? "Task" : "Chat") + " marked complete", route);
 		},
 		consumeReturn: anchor => {
 			if (pendingReturn.current !== route || route.sourceAnchor !== anchor) return false;
@@ -268,7 +276,7 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 			// queue selection stays on its separate history entry.
 			const parent = { ...route, sourceMenu: source?.matches('[aria-label="Menu"]') || undefined,
 				sourceAnchor: source?.dataset.anchor, sourceCreated: source?.dataset.created };
-			save([...before, parent, { page: route.page, detail: next }]);
+			save([...before, parent, { page: route.page, detail: next, automation: parent.sourceMenu ? undefined : automation }]);
 		},
 		replace: next => {
 			const parent = before.at(-1);
@@ -322,6 +330,7 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 				(prior.instance !== detail.instance || prior.agent !== detail.agent || prior.reviewer !== detail.reviewer ||
 					(detail.tab === "Details" || detail.tab === "Team") && prior.tab !== detail.tab && !!route.sourceAnchor)) ||
 			(prior?.kind === "item" && detail?.kind === "item" && prior.item !== detail.item) ||
+			(prior?.kind === "automation" && detail?.kind === "automation" && !sameDrawerTarget(prior, detail)) ||
 			(prior?.kind === "settings" && detail?.kind === "settings" && !sameDrawerTarget(prior, detail)) ||
 			previous.current.compare !== route.compare;
 		previous.current = route;

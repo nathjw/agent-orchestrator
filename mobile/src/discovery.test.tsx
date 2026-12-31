@@ -34,9 +34,9 @@ const task: Session = { id: "same-1", projectId: "same", kind: "worker", mode: "
 };
 const project = { id: "same", name: "Atlas", path: "", folderMissing: false, sessionPrefix: "a", kind: "scratch" as const };
 
-function paired(label = "Home", editor = false, saved = "") {
+function paired(label = "Home", editor = false, saved = "", generation = "g") {
 	const host = { label, handle: label, status: "ONLINE" as const, address: "https://example.invalid" };
-	const scope = { handle: label, generation: "g" };
+	const scope = { handle: label, generation };
 	const data = { ...scope, projects: [project], synced: 100 };
 	const inbox = { manual: false };
 	const modes = ["default", "accept-edits", "auto"];
@@ -115,9 +115,9 @@ function paired(label = "Home", editor = false, saved = "") {
 			data: JSON.stringify({ v: 1, id, result: { error: "" } }),
 		})));
 	} };
-	const view = (projects = data.projects, online = true) =>
+	const view = (projects = data.projects, online = true, connection = client) =>
 		<Workspace port={storage} handle={label} initial={saved}>
-			<ProjectHome host={host} data={{ ...data, projects }} warning="" client={online ? client : undefined}
+			<ProjectHome host={host} data={{ ...data, projects, generation: connection.scope.generation }} warning="" client={online ? connection : undefined}
 				manage={vi.fn()} reconnect={vi.fn()} />
 		</Workspace>;
 	return { view, client, host, port, respond, transfer, calls, inbox, modes, launch, saved: () => saved };
@@ -3345,4 +3345,121 @@ it.each(pageLimits)("keeps an oversized refresh ($status) unverified until expli
 	await respond("getSessionConversation", { ...liveHead, mobilePage: true });
 	expect(hook.result.current.verified).toBe(true);
 	client.close();
+});
+
+const schedule = {
+	id: "morning", projectId: "same", displayName: "Morning survey", createdAt: task.createdAt, kind: "worker",
+	prompt: "Review the map", enabled: true, timezone: "Australia/Brisbane", nextRunAt: task.updatedAt,
+	rrule: "DTSTART;TZID=Australia/Brisbane:20260101T010000\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=8;BYMINUTE=30",
+};
+const occurrence = { id: "first", automationId: "morning", status: "completed", scheduledFor: task.createdAt, sessionId: task.id };
+
+it("restarts schedule pagination on a new connection and discards retired cursors and late pages", async () => {
+	const first = paired(), next = paired("Home", false, "", "new");
+	const app = render(first.view());
+	fireEvent.click(button(/Atlas/));
+	menu("Automations");
+	expect(await screen.findByText("Loading automations…")).toBeVisible();
+	await first.respond("listAutomations", { automations: [schedule], nextCursor: "old" });
+	fireEvent.click(button("Load more automations"));
+	expect(first.calls.at(-1)?.args.cursor).toBe("old");
+	app.rerender(first.view(undefined, true, next.client));
+	const calls = () => next.calls.filter(c => c.op === "listAutomations").map(c => c.args.cursor);
+	expect(calls()).toEqual([""]);
+	await first.respond("listAutomations", { automations: [{ ...schedule, id: "removed", displayName: "Retired" }] });
+	await next.respond("listAutomations", { automations: [schedule], nextCursor: "fresh" });
+	expect(calls()).toEqual(["", "fresh"]);
+	await next.respond("listAutomations", { automations: [{ ...schedule, id: "paused", enabled: false, displayName: "Weekend" }] });
+	expect(screen.queryByText("Retired")).toBeNull();
+	expect(button(/Weekend/)).toBeVisible();
+	await act(async () => next.client.close());
+	app.rerender(first.view(undefined, false));
+	expect(screen.getByText(/Last known automations/)).toBeVisible();
+});
+
+it("distinguishes unsupported, empty, malformed and mismatched project schedules", async () => {
+	const a = paired(), b = paired("Other");
+	const app = render(a.view());
+	fireEvent.click(button(/Atlas/));
+	menu("Automations");
+	await a.respond("listAutomations", {}, 501);
+	expect(screen.getByText("Automations unavailable")).toBeVisible();
+	app.rerender(b.view());
+	fireEvent.click(button(/General Chat/));
+	menu("Automations");
+	await b.respond("listAutomations", { automations: [] });
+	expect(screen.getByText("No automations yet")).toBeVisible();
+	fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "same" } });
+	expect(b.calls.at(-1)?.args).toEqual({ projectId: "same", cursor: "", limit: 25 });
+	await b.respond("listAutomations", { automations: [{ ...schedule, projectId: "other" }] });
+	expect(screen.getByText(/invalid data/)).toBeVisible();
+	fireEvent.click(button("Retry automations"));
+	await b.respond("listAutomations", { automations: [schedule], nextCursor: "../bad" });
+	expect(screen.queryByText("Morning survey")).toBeNull();
+	fireEvent.click(button("Retry automations"));
+	await b.respond("listAutomations", { automations: [schedule] });
+	fireEvent.click(button(/Morning survey/));
+	await b.respond("getAutomation", { automation: { ...schedule, createdAt: "2026-01-02T00:00:00Z" } });
+	expect(screen.getByText(/invalid data/)).toBeVisible();
+	expect(screen.queryByText(schedule.prompt)).toBeNull();
+});
+
+it("keeps paused instructions on failed history and refuses a mismatched run or standalone session", async () => {
+	const { view, respond, calls } = paired();
+	render(view());
+	fireEvent.click(button(/General Chat/));
+	menu("Automations");
+	const paused = { ...schedule, enabled: false, rrule: "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29", latestRun: occurrence };
+	await respond("listAutomations", { automations: [paused] });
+	expect(calls.at(-1)?.args).toEqual({ limit: 25, cursor: "" });
+	fireEvent.click(button(/Morning survey/));
+	await respond("getAutomation", { automation: paused });
+	expect(screen.getByText("No upcoming runs")).toBeVisible();
+	expect(screen.getByText(paused.rrule)).toBeVisible();
+	fireEvent.click(button("View run history"));
+	await respond("listAutomationRuns", {}, 503);
+	expect(screen.getByText(schedule.prompt)).toBeVisible();
+	fireEvent.click(button("Retry run history"));
+	await respond("listAutomationRuns", { runs: [{ ...occurrence, automationId: "different" }] });
+	expect(screen.getByText(/invalid data/)).toBeVisible();
+	fireEvent.click(button("Retry run history"));
+	await respond("listAutomationRuns", { runs: [occurrence] });
+	fireEvent.click(button(/Completed · Session ended/));
+	await respond("getSession", { session: { ...task, projectId: "" } });
+	expect(screen.getByText(/linked session is unavailable/)).toBeVisible();
+	expect(screen.queryByText("Open linked session")).toBeNull();
+	back();
+	fireEvent.click(button(/Completed · Session ended/));
+	await respond("getSession", { code: "SESSION_NOT_FOUND" }, 404);
+	expect(screen.getByText(/linked session is unavailable/)).toBeVisible();
+});
+
+it("keeps an open run pinned across reconnect and declines a reused session ID", async () => {
+	const a = paired(), b = paired("Home", false, "", "replacement");
+	const app = render(a.view());
+	fireEvent.click(button(/Atlas/));
+	menu("Automations");
+	const automation = { ...schedule, latestRun: occurrence };
+	await a.respond("listAutomations", { automations: [automation] });
+	fireEvent.click(button(/Morning survey/));
+	await a.respond("getAutomation", { automation });
+	fireEvent.click(button(/Completed · Session ended/));
+	await a.respond("getSession", { session: task });
+	expect(button(/Open linked session/)).toBeVisible();
+	app.rerender(a.view(undefined, true, b.client));
+	expect(screen.queryByText("Open linked session")).toBeNull();
+	await b.respond("getAutomation", { automation });
+	await b.respond("getSession", { session: { ...task, createdAt: "2026-01-02T00:00:00Z" } });
+	expect(screen.queryByText("Open linked session")).toBeNull();
+	expect(screen.getByText(/linked session is unavailable/)).toBeVisible();
+});
+
+it("reaches an empty automation library on a host with no projects", async () => {
+	const { view, respond, calls } = paired();
+	render(view([]));
+	fireEvent.click(button(/General Chat/));
+	menu("Automations");
+	expect(calls.at(-1)?.args).toEqual({ limit: 25, cursor: "" });
+	await respond("listAutomations", { automations: [] });
+	expect(screen.getByText("No automations yet")).toBeVisible();
 });

@@ -89,6 +89,16 @@ class AndroidTransportTest {
                 send("1", "events")
                 assertEquals("0", (next("1")["event"] as Map<*, *>)["seq"])
                 projects("2", "Lab 0")
+                val schedulePage = mapOf("limit" to 25, "cursor" to "")
+                send("2901", "listAutomations", schedulePage + ("projectId" to "lab"))
+                val schedules = (next("2901")["body"] as Map<*, *>)["automations"] as List<*>
+                val automation = schedules.single() as Map<*, *>
+                val owner = mapOf("automationId" to automation["id"] as String)
+                send("2902", "getAutomation", owner)
+                assertEquals(automation, (next("2902")["body"] as Map<*, *>)["automation"])
+                send("2903", "listAutomationRuns", schedulePage + owner)
+                val runs = (next("2903")["body"] as Map<*, *>)["runs"] as List<*>
+                assertEquals("survey-run", (runs.single() as Map<*, *>)["id"])
                 send("700", "getInbox", mapOf("view" to "attention", "project" to "", "page" to 1))
                 val entries = (next("700")["body"] as Map<*, *>)["entries"] as List<*>
                 assertTrue(entries.filterIsInstance<Map<*, *>>().any { it["run"] == "routes" && it["kind"] == "gate" })

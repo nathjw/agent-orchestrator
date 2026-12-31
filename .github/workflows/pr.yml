@@ -118,6 +118,7 @@ jobs:
           node mobile/discovery.mjs --queued
           node mobile/adaptive.mjs
           node mobile/discovery.mjs --navigation
+          node mobile/discovery.mjs --automations
           node mobile/discovery.mjs --updates
           node mobile/discovery.mjs --task-rows
           node mobile/discovery.mjs --menus

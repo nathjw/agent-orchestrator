@@ -36,6 +36,9 @@ export type StoppedAgent = Schema["StoppedAgent"];
 export type Session = Schema["ControllersSessionView"];
 export type Group = Schema["TaskGroup"];
 export type Projects = Output<"listProjects">;
+export type Automation = Schema["AutomationResponse"];
+export type AutomationRun = Schema["AutomationRunSummaryResponse"];
+type AutomationPage = Required<Pick<NonNullable<operations["listAutomationRuns"]["parameters"]["query"]>, "limit" | "cursor">>;
 export type Scope = Readonly<{ handle: string; generation: string }>;
 export type Change = { type: string; seq: string; projectId: string; sessionId: string };
 type Listener = (change?: Change, reason?: "periodic") => void;
@@ -226,6 +229,9 @@ interface Reads {
 	listTaskAgents: Path<"listTaskAgents">;
 	listTaskGroups: Path<"listTaskGroups">;
 	listProjects: Record<string, never>;
+	listAutomations: AutomationPage & { projectId?: string };
+	getAutomation: Path<"getAutomation">;
+	listAutomationRuns: Path<"listAutomationRuns"> & AutomationPage;
 	getProjectWorkQueue: Path<"getProjectWorkQueue">;
 	getWorkQueueItem: Path<"getWorkQueueItem">;
 	getSessionArtifactVersion: Path<"getSessionArtifactVersion"> &

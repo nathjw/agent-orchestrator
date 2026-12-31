@@ -697,3 +697,27 @@ it("binds stop, guarded resumes and clean replacement to the paired write guard 
 	guard.dispose();
 	client.close();
 });
+
+it("scopes named schedule reads to one pairing generation and remembers an unsupported operation", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	const page = { limit: 25, cursor: "MjU" };
+	const owner = { automationId: "morning" };
+	const listing = client.read("listAutomations", { ...page, projectId: "lab" });
+	expect(f.sent[0]).toMatchObject({ ...a, op: "listAutomations", args: { ...page, projectId: "lab" } });
+	f.deliver({ ...b, status: 200, body: { automations: [{ id: "other" }] } });
+	f.deliver({ generation: b.generation, status: 200, body: { automations: [{ id: "stale" }] } });
+	f.reply({ automations: [] });
+	expect((await listing).body.automations).toEqual([]);
+	const definition = client.read("getAutomation", owner);
+	expect(f.sent.at(-1)).toMatchObject({ ...a, op: "getAutomation", args: owner });
+	f.reply({ automation: { id: "morning" } });
+	expect((await definition).body.automation.id).toBe("morning");
+	const runs = client.read("listAutomationRuns", { ...owner, ...page });
+	expect(f.sent.at(-1)).toMatchObject({ ...a, op: "listAutomationRuns", args: { ...page, ...owner } });
+	f.reply({}, 501);
+	await expect(runs).rejects.toMatchObject({ unsupported: true });
+	await expect(client.read("listAutomationRuns", { ...owner, ...page })).rejects.toMatchObject({ unsupported: true });
+	expect(f.ops()).toEqual(["listAutomations", "getAutomation", "listAutomationRuns"]);
+	client.close();
+});
