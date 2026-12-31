@@ -54,11 +54,17 @@ function recipient({ turnId, detail, presentation }: Activity) {
 		detail?.recipientSessionId, detail?.recipientProjectId]);
 }
 
+function hasNonzeroExit(row: Activity) {
+	const code = row.detail?.exitCode;
+	return typeof code === "number" && code !== 0;
+}
+
 function separate(row: Activity) {
 	const d = row.detail;
-	if (["failed", "cancelled"].includes(row.status) || d?.error || d?.success === false ||
-		typeof d?.exitCode === "number" && d.exitCode !== 0 || d?.href ||
-		aoToolView(row)?.state === "failed") return true;
+	if (row.status === "cancelled" || d?.href) return true;
+	// Providers also mark ordinary non-zero process exits as failed.
+	if (hasNonzeroExit(row)) return !toolKinds.includes(row.activityKind);
+	if (row.status === "failed" || d?.error || d?.success === false || aoToolView(row)?.state === "failed") return true;
 	if (row.activityKind === "auto_review") return !!d?.riskLevel && d.riskLevel !== "low" ||
 		!!d?.status && !["approved", "inProgress"].includes(string(d.status));
 	return false;
@@ -147,7 +153,7 @@ export function useTimeline(chat: ThreadSnapshot, hidden: Set<string>, scope: Sc
 		const outgoing = chat.activities.filter(a => a.presentation?.direction === "outgoing" && coordination(a));
 		const replaced = replacedMessageTools(outgoing.length ? [...outgoing, ...chat.activities.filter(a =>
 			a.activityKind === "command" && !a.bodyRef && !a.metadataRef && !a.presentation && typeof a.detail?.command === "string" &&
-			(a.detail.output === undefined || typeof a.detail.output === "string") && !separate(a))] : []);
+			(a.detail.output === undefined || typeof a.detail.output === "string") && !hasNonzeroExit(a) && !separate(a))] : []);
 		const suppressed = new Set([...replaced.values()].flat().map(tool => tool.id));
 		const seen = new Set<string>();
 		const promoted = new Set(chat.activities.flatMap(a => a.detail?.event === "steer" &&
@@ -314,8 +320,8 @@ function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
 	const [choice, save] = useView(scope, JSON.stringify(["step", row.id]), false);
 	const expanded = restore && choice;
 	const short = long ? label.split("\n", 1)[0].slice(0, 80) + "…" : label;
-	const failed = ao?.state === "failed" || d?.success === false || d?.error ||
-		typeof d?.exitCode === "number" && d.exitCode !== 0;
+	const nonzero = hasNonzeroExit(row);
+	const failed = ao?.state === "failed" || d?.success === false || d?.error || nonzero;
 	const status = failed ? "Failed" : states[row.status];
 	const lines = action ? actionDetailLines(row).filter(line => line !== status && line !== "Completed") : [];
 	const details = !!summary || !!command || !!fields.length || !!row.bodyRef || !!row.metadataRef || !!row.desktopDetails ||
@@ -323,7 +329,7 @@ function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
 	const heading = <>
 		<Icon /><strong>{short}</strong>
 		{!["Completed", "Resolved"].includes(status) && <small className={status === "Failed" ? "attention" : undefined}>
-			{status}{typeof d?.exitCode === "number" && d.exitCode !== 0 && " · Exit " + d.exitCode}
+			{status}{nonzero && " · Exit " + d?.exitCode}
 		</small>}
 		{details && <ChevronDown />}
 	</>;
@@ -396,10 +402,12 @@ export function Steps({ rows, runs, save, progress, ...props }: Props & { rows: 
 	const recent = rows.findLast(({ row }) => row.activityKind !== "reasoning" && !stepInProgress(row));
 	const summary = recent ? title(recent).label : rows.some(({ row }) => !stepInProgress(row)) ? "Thought" : "";
 	const recovered = rows.some(({ row }) => row.status === "recovered");
+	const nonzero = rows.some(({ row }) => hasNonzeroExit(row));
 	return <div className="step-group" data-start={first.id} data-start-sequence={first.sequence}>
 		<button data-anchor={expanded ? undefined : first.id} data-sequence={expanded ? undefined : first.sequence}
+			aria-description={nonzero ? "Includes a tool call with a non-zero exit code" : undefined}
 			className="step-title" data-disclosure={first.id} aria-expanded={expanded} onClick={() => save(setRun(runs, start, end, !expanded))}>
-			<Layers />
+			<Layers className={nonzero ? "attention" : undefined} />
 			<span>{rows.length} {rows.length === 1 ? "step" : "steps"}</span>{" "}
 			{recovered && <small className="attention">Recovered</small>}
 			{summary && <span className="step-summary">{summary}</span>}<ChevronDown />
