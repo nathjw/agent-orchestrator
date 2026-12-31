@@ -121,6 +121,72 @@ internal fun checkLaunchModes(agent: String, body: Map<*, *>) {
         modes.distinct().size != modes.size) fail(Status.INCOMPATIBLE)
 }
 
+// Only isolated worker definitions cross this bridge. A state change is
+// intentionally a separate patch so a pause survives credential removal.
+private fun automationBody(name: String, body: Map<*, *>): String {
+    val preview = name == "previewAutomation"
+    val patch = name == "updateAutomation"
+    val fields = mutableSetOf<String>()
+    fun bounded(key: String, limit: Int) {
+        fields.add(key)
+        val value = body.text(key)
+        require(value.isNotBlank() && value.length <= limit && value.none { it.isISOControl() })
+    }
+    var payload = body
+    if (!patch) {
+        fields.add("target")
+        require(body["target"] == "standalone")
+    }
+    if (preview) {
+        fields.add("count")
+        val count = body.positive("count")
+        require(count <= 16)
+        payload = body + ("count" to count)
+        if ("automationId" in body) {
+            fields.add("automationId")
+            body.identifier("automationId")
+        }
+    } else {
+        fields.add("requestId")
+        require(creationId.matches(body.text("requestId")))
+        if (patch) {
+            fields.add("expectedRevision")
+            payload = body + ("expectedRevision" to body.positive("expectedRevision"))
+        } else {
+            fields.add("kind")
+            require(body["kind"] == "worker")
+        }
+        if (!patch || "enabled" in body) {
+            fields.add("enabled")
+            require(body["enabled"] is Boolean)
+        }
+    }
+    if (!patch || "enabled" !in body) {
+        fields.add("harness")
+        require(body["harness"] in chatAgents)
+        bounded("model", 256)
+        bounded("accountId", 128)
+        bounded("effort", 32)
+        if (!preview) {
+            fields.addAll(listOf("displayName", "prompt"))
+            val title = body.text("displayName")
+            val prompt = body.text("prompt")
+            require(title.isNotBlank() && title.codePointCount(0, title.length) <= 120)
+            require(prompt.isNotBlank() && prompt.toByteArray().size <= 4096)
+        }
+        val existing = patch || "automationId" in fields
+        if (!existing || "timezone" in body) bounded("timezone", 128)
+        if (preview && "cron" in body) bounded("cron", 256)
+        else if (!existing || "rrule" in body) {
+            fields.add("rrule")
+            val rule = body.text("rrule")
+            require(rule.isNotBlank() && rule.length <= 8192 && '\u0000' !in rule)
+        }
+    }
+    require(body.keys == fields)
+    return json.toJson(payload).also { require(it.toByteArray().size <= 65536) }
+}
+
 private fun checkChatFields(body: Map<*, *>) {
     require(validLaunchApproval(body))
     require(body.text("harness") in chatAgents)
@@ -602,6 +668,21 @@ internal class Operation private constructor(
                 "listProjects" -> {
                     fields()
                     Operation(route("projects"))
+                }
+                "getAutomationCapabilities" -> {
+                    fields()
+                    Operation(route("automations/capabilities"))
+                }
+                "previewAutomation", "createAutomation", "updateAutomation" -> {
+                    val patch = name == "updateAutomation"
+                    if (patch) fields("automationId", "body") else fields("body")
+                    val path = when (name) {
+                        "previewAutomation" -> "automations/preview"
+                        "updateAutomation" -> "automations/${args.identifier("automationId")}"
+                        else -> "automations"
+                    }
+                    val body = args["body"] as? Map<*, *> ?: fail(Status.CANCELLED)
+                    Operation(route(path), automationBody(name, body), patchSettings = patch, readOnlyPost = name == "previewAutomation")
                 }
                 "getAutomation" -> {
                     fields("automationId")

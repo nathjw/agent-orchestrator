@@ -99,6 +99,23 @@ class AndroidTransportTest {
                 send("2903", "listAutomationRuns", schedulePage + owner)
                 val runs = (next("2903")["body"] as Map<*, *>)["runs"] as List<*>
                 assertEquals("survey-run", (runs.single() as Map<*, *>)["id"])
+                send("2904", "getAutomationCapabilities")
+                val capabilities = next("2904")["body"] as Map<*, *>
+                assertEquals(true, capabilities["standalone"])
+                val profile = mapOf("target" to "standalone", "harness" to "codex", "accountId" to "test",
+                    "model" to "demo", "effort" to "low", "timezone" to "UTC")
+                send("2905", "previewAutomation", mapOf("body" to profile + mapOf("cron" to "30 8 * * 1-5", "count" to 3)))
+                val schedulePreview = next("2905")["body"] as Map<*, *>
+                assertEquals(3, (schedulePreview["nextRuns"] as List<*>).size)
+                val create = profile + mapOf("kind" to "worker", "requestId" to "new", "displayName" to "Digest",
+                    "prompt" to "Summarise", "enabled" to false, "rrule" to schedulePreview["rrule"] as String)
+                send("2906", "createAutomation", mapOf("body" to create))
+                val savedSchedule = (next("2906")["body"] as Map<*, *>)["automation"] as Map<*, *>
+                assertEquals(false, savedSchedule["enabled"])
+                val resume = mapOf("automationId" to savedSchedule["id"] as String, "body" to mapOf("requestId" to "resume",
+                    "expectedRevision" to 1, "enabled" to true))
+                send("2907", "updateAutomation", resume)
+                assertEquals(true, ((next("2907")["body"] as Map<*, *>)["automation"] as Map<*, *>)["enabled"])
                 send("700", "getInbox", mapOf("view" to "attention", "project" to "", "page" to 1))
                 val entries = (next("700")["body"] as Map<*, *>)["entries"] as List<*>
                 assertTrue(entries.filterIsInstance<Map<*, *>>().any { it["run"] == "routes" && it["kind"] == "gate" })
