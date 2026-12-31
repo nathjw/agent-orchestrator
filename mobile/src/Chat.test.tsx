@@ -2228,7 +2228,12 @@ it("keeps memory, AO operations, faults and visible provider thoughts in sequenc
 	for (const step of state.chat.activities) step.turnId = running.id;
 	state.chat.messages.push(message(12, "Reasoning is part of my own prose."));
 	render(view(connect()));
-	fireEvent.click(await screen.findByText("5 steps"));
+	const work = await screen.findByRole("button", { name: /^6 steps/, expanded: false });
+	expect(work.querySelector("svg.attention")).toBeInTheDocument();
+	expect(work).toHaveAccessibleDescription(/non-zero exit code/);
+	expect(screen.queryByText("Failed · Exit 2")).toBeNull();
+	expect(screen.getByText("Cancelled")).toBeVisible();
+	fireEvent.click(work);
 	await screen.findByText("Read memory map.md");
 	expect(screen.queryByText("Completed")).toBeNull();
 	fireEvent.click(screen.getByText("2 steps"));
@@ -2238,7 +2243,6 @@ it("keeps memory, AO operations, faults and visible provider thoughts in sequenc
 	fireEvent.click(button("Created a pull request"));
 	expect(screen.getByText("#12 Footbridge")).toBeVisible();
 	expect(screen.getByText("Failed · Exit 2")).toBeVisible();
-	expect(screen.getByText("Cancelled")).toBeVisible();
 	expect(button(/^Map preview\s*· Preview HTML$/)).toBeVisible();
 	expect(screen.queryByText("Reasoning")).toBeNull();
 	expect(screen.getByText("Reasoning is part of my own prose.")).toBeVisible();
@@ -2367,6 +2371,30 @@ function commands(count: number): Conversation["activities"] {
 		revision: 1, createdAt: "", activityKind: "command", status: "completed", summary: "Step " + i,
 		detail: { command: "cat file-" + i + ".md", output: "Result " + i } }));
 }
+
+it("flags a non-zero exit arriving in the middle of a folded group without splitting or opening it", async () => {
+	const { state, view, connect } = fixture();
+	const client = connect();
+	state.chat.activities = commands(3);
+	const middle = state.chat.activities[1];
+	middle.status = "running";
+	state.chat.latestSequence = 4;
+	render(view(client));
+	const group = await screen.findByRole("button", { name: "3 steps Read file-2.md" });
+	expect(group.querySelector("svg.attention")).toBeNull();
+	expect(group).not.toHaveAttribute("aria-description");
+	state.chat.activities[1] = { ...middle, revision: 2, status: "failed", detail: { ...middle.detail, exitCode: 1 } };
+	act(() => client.invalidate());
+	await waitFor(() => expect(group).toHaveAccessibleDescription(/non-zero exit code/));
+	expect(group).toHaveAccessibleName("3 steps Read file-2.md");
+	expect(group).toHaveAttribute("aria-expanded", "false");
+	expect(group.querySelector("svg.attention")).toBeInTheDocument();
+	expect(screen.queryByText(/Failed/)).toBeNull();
+	fireEvent.click(group);
+	fireEvent.click(button(/file-1.md.*Failed · Exit 1/));
+	fireEvent.click(button("Read full output"));
+	expect(screen.getByText("Result 1")).toBeVisible();
+});
 
 it("keeps the open result after an earlier step fails and respects an explicit collapse", async () => {
 	const { state, view, connect } = fixture();
@@ -5232,14 +5260,15 @@ it("matches only a confirmed single tool to an outgoing AO request and keeps pen
 	};
 	const command = "ao send --session child --request-id send-3";
 	state.chat.activities = [{ ...send(2), activityKind: "command", presentation: undefined, detail: { command } },
-		send(3), send(4), send(5, "No receipt"), { ...send(6), activityKind: "command", presentation: undefined, detail: { command: command + " && echo next" } }];
-	state.chat.latestSequence = 6;
+		send(3), send(4), send(5, "No receipt"), { ...send(6), activityKind: "command", presentation: undefined, detail: { command: command + " && echo next" } },
+		{ ...send(7), activityKind: "command", presentation: undefined, detail: { command, exitCode: 1 } }];
+	state.chat.latestSequence = 7;
 	render(view(connect()));
 	const post = await screen.findByRole("article", { name: "To Say hi · Sent" });
 	expect(post).toHaveTextContent("Request · Sent");
 	expect(post).toHaveTextContent("Send greeting 3");
 	expect(post).not.toHaveTextContent("send-3");
-	expect(button(/1 step/)).toBeVisible();
+	expect(button(/2 steps/)).toHaveAccessibleDescription(/non-zero exit code/);
 	expect(screen.getByText(/Pending delivery/)).toBeVisible();
 	expect(screen.getByText(/Delivery unconfirmed/)).toBeVisible();
 	expect(screen.getByText("No receipt")).toBeVisible();
