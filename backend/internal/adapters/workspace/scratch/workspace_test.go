@@ -186,3 +186,40 @@ func TestWorkspaceDestroyReclaimReportsAlreadyAbsentDirectory(t *testing.T) {
 		t.Fatalf("reclaim = %q, want %q", reclaim, ports.WorkspaceReclaimAlreadyAbsent)
 	}
 }
+
+func TestInvocationReclaimsOnlyOwnedEmptyDirectory(t *testing.T) {
+	root := t.TempDir()
+	w, err := scratch.New(scratch.Options{ManagedRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, err := w.CreateInvocation("standalone-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := w.CreateInvocation("standalone-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	wrong := owned
+	wrong.Path = other.Path
+	if err = w.DestroyInvocation(ctx, wrong); !errors.Is(err, ports.ErrWorkspaceUnsafePath) {
+		t.Fatalf("wrong owner: %v", err)
+	}
+	if err = w.DestroyInvocation(ctx, owned); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.DestroyInvocation(ctx, owned); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(other.Path, owned.Path); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	if err = w.DestroyInvocation(ctx, owned); !errors.Is(err, ports.ErrWorkspaceUnsafePath) {
+		t.Fatalf("redirect: %v", err)
+	}
+	if _, err = os.Stat(other.Path); err != nil {
+		t.Fatal(err)
+	}
+}

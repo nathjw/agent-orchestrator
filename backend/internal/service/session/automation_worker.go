@@ -82,3 +82,13 @@ func workerArtifactOwner(ctx context.Context, rec domain.SessionRecord) bool {
 	return !rec.IsTerminated && rec.AutomationRunID != nil && rec.Metadata.ArtifactDir != "" &&
 		caller.AutomationScopeMatches(ctx, string(rec.ID), string(rec.ProjectID), rec.CreatedAt.UTC().Format(time.RFC3339Nano), string(*rec.AutomationRunID))
 }
+
+func (s *Service) ReclaimAutomation(ctx context.Context, id domain.SessionID, runID domain.AutomationRunID) error {
+	manager, ok := s.manager.(interface {
+		ReclaimAutomation(context.Context, domain.SessionID, domain.AutomationRunID) error
+	})
+	if !ok || caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+		return automationForbidden()
+	}
+	return manager.ReclaimAutomation(ctx, id, runID)
+}

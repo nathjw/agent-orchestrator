@@ -33,7 +33,8 @@ type Store interface {
 
 // Deps are the automation service's injectable dependencies.
 type Deps struct {
-	Store Store
+	Profiles func(context.Context) []domain.AutomationProfile
+	Store    Store
 	// Spawner is the existing daemon session service; automations do not add a
 	// second launch path.
 	Spawner SessionSpawner
@@ -43,6 +44,7 @@ type Deps struct {
 
 // Service owns automation validation and scheduling behavior.
 type Service struct {
+	profiles     func(context.Context) []domain.AutomationProfile
 	DispatchGate *dispatch.Gate
 	store        Store
 	spawner      SessionSpawner
@@ -58,11 +60,14 @@ func New(deps Deps) *Service {
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
-	return &Service{store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
+	return &Service{profiles: deps.Profiles, store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
 type CreateInput struct {
+	Target      string
+	AccountID   string
+	RequestID   string
 	ProjectID   domain.ProjectID
 	DisplayName string
 	Prompt      string
@@ -82,6 +87,8 @@ type CreateInput struct {
 // UpdateInput distinguishes omitted fields from explicit false/empty values.
 // Supplying either schedule source replaces the schedule atomically.
 type UpdateInput struct {
+	RequestID        string
+	AccountID        *string
 	ExpectedRevision *int64
 	DisplayName      *string
 	Prompt           *string
@@ -102,6 +109,18 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	if s.store == nil {
 		return domain.Automation{}, apierr.Internal("AUTOMATION_CREATE_FAILED", "Failed to create automation")
 	}
+	var req domain.AutomationRequest
+	if input.Target == domain.AutomationStandalone {
+		var saved domain.Automation
+		var replay bool
+		var err error
+		req, saved, replay, err = s.request(ctx, input.RequestID, "", input)
+		if err != nil || replay {
+			return saved, err
+		}
+	} else if input.Target != "" && input.Target != domain.AutomationProject || input.AccountID != "" || input.RequestID != "" {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone for restricted Chat workers", nil)
+	}
 	if input.TemplateID == "" {
 		input.TemplateID = domain.AutomationTemplateCustom
 	}
@@ -114,12 +133,14 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	if !domain.ValidAutomationUseCase(input.UseCase) {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_USE_CASE", "Unknown automation use case", nil)
 	}
-	project, ok, err := s.store.GetProject(ctx, string(input.ProjectID))
-	if err != nil {
-		return domain.Automation{}, apierr.Internal("AUTOMATION_CREATE_FAILED", "Failed to create automation")
-	}
-	if !ok || !project.ArchivedAt.IsZero() {
-		return domain.Automation{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	if input.Target != domain.AutomationStandalone {
+		project, ok, err := s.store.GetProject(ctx, string(input.ProjectID))
+		if err != nil {
+			return domain.Automation{}, apierr.Internal("AUTOMATION_CREATE_FAILED", "Failed to create automation")
+		}
+		if !ok || !project.ArchivedAt.IsZero() {
+			return domain.Automation{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+		}
 	}
 	displayName := strings.TrimSpace(input.DisplayName)
 	if displayName == "" || utf8.RuneCountInString(displayName) > maxDisplayNameRunes {
@@ -147,6 +168,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		enabled = *input.Enabled
 	}
 	rec := domain.Automation{
+		Target: input.Target, AccountID: input.AccountID, AutomationWorker: input.Target == domain.AutomationStandalone,
 		ID:          domain.AutomationID("automation-" + s.newID()),
 		ProjectID:   input.ProjectID,
 		DisplayName: displayName,
@@ -164,6 +186,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		NextRunAt:   schedule.NextRunAt,
 		CreatedAt:   now,
 		UpdatedAt:   now,
+	}
+	if rec.Target == domain.AutomationStandalone {
+		if err := s.validateProfile(ctx, rec); err != nil {
+			return domain.Automation{}, err
+		}
+		return s.save(ctx, req, rec, nil, false)
 	}
 	created, err := s.store.CreateAutomation(ctx, rec)
 	if err != nil {
@@ -240,6 +268,20 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	if err != nil {
 		return domain.Automation{}, err
 	}
+	var req domain.AutomationRequest
+	if rec.Target == domain.AutomationStandalone {
+		if input.ExpectedRevision == nil {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_REVISION", "Standalone edits require expectedRevision", nil)
+		}
+		var saved domain.Automation
+		var replay bool
+		req, saved, replay, err = s.request(ctx, input.RequestID, id, input)
+		if err != nil || replay {
+			return saved, err
+		}
+	} else if input.AccountID != nil || input.RequestID != "" {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Project automations do not support standalone settings", nil)
+	}
 	if input.ExpectedRevision != nil && *input.ExpectedRevision < 1 {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_REVISION", "Expected revision must be positive", nil)
 	}
@@ -247,6 +289,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, revisionConflict(rec.Revision)
 	}
 	original := rec
+	if input.AccountID != nil {
+		rec.AccountID = *input.AccountID
+	}
 	if input.UseCase != nil {
 		if !domain.ValidAutomationUseCase(*input.UseCase) {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_USE_CASE", "Unknown automation use case", nil)
@@ -306,6 +351,20 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 			expectedNext = &original.NextRunAt
 		}
 	}
+	if rec.Target == domain.AutomationStandalone {
+		// Pausing must remain possible if the selected credential disappeared.
+		pauseOnly := input.Enabled != nil && !*input.Enabled
+		withoutPause := rec
+		withoutPause.Enabled = original.Enabled
+		if !pauseOnly || withoutPause != original {
+			if err := s.validateProfile(ctx, rec); err != nil {
+				return domain.Automation{}, err
+			}
+		}
+		unchanged := rec == original
+		rec.UpdatedAt = now
+		return s.save(ctx, req, rec, expectedNext, unchanged)
+	}
 	if rec == original {
 		return s.withLatestRun(ctx, original)
 	}
@@ -348,9 +407,11 @@ func (s *Service) Versions(ctx context.Context, id domain.AutomationID, before, 
 
 // PreviewInput can describe a new schedule or a partial edit to an existing one.
 type PreviewInput struct {
-	AutomationID          domain.AutomationID
-	RRule, Cron, Timezone *string
-	Count                 *int
+	Target, AccountID, Model, Effort string
+	Harness                          domain.AgentHarness
+	AutomationID                     domain.AutomationID
+	RRule, Cron, Timezone            *string
+	Count                            *int
 }
 
 // Preview is read-only. It uses the same clock, edit semantics and recurrence
@@ -370,6 +431,29 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (Schedule, er
 		if err != nil {
 			return Schedule{}, err
 		}
+	}
+	if input.Target == domain.AutomationStandalone || rec.Target == domain.AutomationStandalone {
+		if input.AutomationID != "" && rec.Target != domain.AutomationStandalone || input.Target != "" && input.Target != domain.AutomationStandalone {
+			return Schedule{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Cannot change the automation target", nil)
+		}
+		rec.Kind = domain.KindWorker
+		if input.AccountID != "" {
+			rec.AccountID = input.AccountID
+		}
+		if input.Harness != "" {
+			rec.Harness = input.Harness
+		}
+		if input.Model != "" {
+			rec.Model = input.Model
+		}
+		if input.Effort != "" {
+			rec.Effort = input.Effort
+		}
+		if err := s.validateProfile(ctx, rec); err != nil {
+			return Schedule{}, err
+		}
+	} else if input.Target != "" && input.Target != domain.AutomationProject || input.AccountID != "" || input.Harness != "" || input.Model != "" || input.Effort != "" {
+		return Schedule{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone to preview a restricted worker", nil)
 	}
 	schedule, err := scheduleForEdit(rec, input.RRule, input.Cron, input.Timezone, s.clock().UTC())
 	if err != nil {
@@ -405,6 +489,13 @@ func scheduleForEdit(rec domain.Automation, rule, cron, zone *string, now time.T
 // Delete removes a definition and its run history. Linked sessions survive by
 // the database foreign-key contract.
 func (s *Service) Delete(ctx context.Context, id domain.AutomationID) error {
+	rec, err := s.readDefinition(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rec.Target == domain.AutomationStandalone {
+		return apierr.Conflict("AUTOMATION_PAUSE_REQUIRED", "Pause standalone automations with a guarded edit to preserve their run history", nil)
+	}
 	ok, err := s.store.DeleteAutomation(ctx, id)
 	if err != nil {
 		return apierr.Internal("AUTOMATION_DELETE_FAILED", "Failed to delete automation")

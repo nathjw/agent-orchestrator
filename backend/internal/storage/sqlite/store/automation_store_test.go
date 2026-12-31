@@ -20,6 +20,7 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 	now := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
 	lastRun := now.Add(-24 * time.Hour)
 	want := domain.Automation{
+		Target:      domain.AutomationProject,
 		Revision:    1,
 		ID:          "automation-1",
 		ProjectID:   "scheduled",
@@ -317,6 +318,7 @@ func TestAutomationUpdatePersistsAllMutableFields(t *testing.T) {
 	if _, err := store.CreateAutomation(ctx, rec); err != nil {
 		t.Fatalf("CreateAutomation: %v", err)
 	}
+	rec.Target = domain.AutomationProject
 	rec.Revision = 1
 	rec.DisplayName = "Weekly triage"
 	rec.Prompt = "Review the weekly queue"

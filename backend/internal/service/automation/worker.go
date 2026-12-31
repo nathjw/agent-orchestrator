@@ -26,7 +26,7 @@ func WorkerConfig(v domain.AutomationVersion, run domain.AutomationRun) ports.Sp
 		},
 	})
 	return ports.SpawnConfig{
-		AutomationWorker: true, AutomationRunID: &run.ID, ProjectID: v.ProjectID,
+		AgentAccountID: v.AccountID, AutomationWorker: true, AutomationRunID: &run.ID, ProjectID: v.ProjectID,
 		Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Harness: v.Harness,
 		RequestedMode: domain.SessionModeChat, Prompt: string(data),
 		DisplayName: v.DisplayName, DisplayNameExplicit: v.DisplayName != "",

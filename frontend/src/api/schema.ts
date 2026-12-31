@@ -861,6 +861,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/automations/{automationId}/runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read an occurrence, its immutable settings and assigned turn */
+        get: operations["getAutomationRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/automations/{automationId}/versions": {
         parameters: {
             query?: never;
@@ -6583,6 +6600,10 @@ export interface components {
             /** Format: date-time */
             pausedAt: string;
         };
+        AutomationArtifactResponse: {
+            id: string;
+            path: string;
+        };
         AutomationCapabilitiesResponse: {
             conditionalUpdates: boolean;
             cron: components["schemas"]["AutomationCronCapabilities"];
@@ -6593,6 +6614,11 @@ export interface components {
             preview: boolean;
             rruleFrequencies: string[];
             rruleInterval: boolean;
+            runDetail: boolean;
+            /** @description Supports standalone Chat workers. Writes require requestId and edits also require expectedRevision. Resume leaves held runs pending. */
+            standalone: boolean;
+            /** @description Available one-shot, tool-free Chat settings. Empty when no isolated credential is configured. */
+            standaloneProfiles: components["schemas"]["AutomationProfileResponse"][];
             timezoneFormat: string;
             versions: boolean;
         };
@@ -6608,7 +6634,14 @@ export interface components {
         AutomationEnvelope: {
             automation: components["schemas"]["AutomationResponse"];
         };
+        AutomationProfileResponse: {
+            accountId: string;
+            efforts: string[];
+            harness: string;
+            model: string;
+        };
         AutomationResponse: {
+            accountId?: string;
             /** Format: date-time */
             createdAt: string;
             displayName: string;
@@ -6631,12 +6664,22 @@ export interface components {
             revision: number;
             rrule: string;
             /** @enum {string} */
+            target?: "project" | "standalone";
+            /** @enum {string} */
             templateId: "custom" | "daily_pr_review_v1" | "daily_issue_triage_v1" | "weekly_release_notes_v1";
             timezone: string;
             /** Format: date-time */
             updatedAt: string;
             /** @enum {string} */
             useCase: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown";
+        };
+        AutomationRunDetailResponse: {
+            /** @description Exact standalone task and trigger envelope. */
+            brief?: string;
+            run: components["schemas"]["AutomationRunResponse"];
+            /** @description Pinned settings. Absent for unversioned legacy runs. */
+            settings?: components["schemas"]["AutomationVersionResponse"];
+            turn?: components["schemas"]["AutomationTurnResponse"];
         };
         AutomationRunResponse: {
             /** Format: int64 */
@@ -6649,6 +6692,8 @@ export interface components {
             errorMessage?: string;
             /** Format: date-time */
             finishedAt?: null | string;
+            /** @description Materialized before pause. Will not dispatch on resume. */
+            held?: boolean;
             id: string;
             /** Format: date-time */
             leaseExpiresAt?: null | string;
@@ -6657,6 +6702,7 @@ export interface components {
             /** Format: date-time */
             scheduledFor: string;
             sessionId?: string;
+            stage?: string;
             /** Format: date-time */
             startedAt?: null | string;
             /** @enum {string} */
@@ -6668,18 +6714,37 @@ export interface components {
             errorMessage?: string;
             /** Format: date-time */
             finishedAt?: null | string;
+            /** @description Materialized before pause. Will not dispatch on resume. */
+            held?: boolean;
             id: string;
             /** @description Configuration revision at materialization. Absent for legacy runs. */
             revision?: null | number;
             /** Format: date-time */
             scheduledFor: string;
             sessionId?: string;
+            stage?: string;
             /** Format: date-time */
             startedAt?: null | string;
             /** @enum {string} */
             status: "pending" | "spawning" | "running" | "completed" | "failed";
         };
+        AutomationTurnResponse: {
+            /** @description At most 16 KiB of the assigned turn's final answer. */
+            answer?: string;
+            artifacts: components["schemas"]["AutomationArtifactResponse"][];
+            error?: string;
+            /** Format: date-time */
+            finishedAt: string;
+            id: string;
+            /** @enum {string} */
+            outcome: "completed" | "failed" | "cancelled";
+            sessionId: string;
+            /** Format: date-time */
+            startedAt: string;
+            truncated: boolean;
+        };
         AutomationVersionResponse: {
+            accountId?: string;
             automationId: string;
             displayName: string;
             effort?: string;
@@ -6696,6 +6761,8 @@ export interface components {
             rrule: string;
             /** Format: date-time */
             savedAt: string;
+            /** @enum {string} */
+            target?: "project" | "standalone";
             templateId: string;
             timezone: string;
             useCase: string;
@@ -8272,6 +8339,7 @@ export interface components {
             request: components["schemas"]["CoordinationWork"];
         };
         CreateAutomationRequest: {
+            accountId?: string;
             cron?: string;
             displayName: string;
             effort?: string;
@@ -8281,9 +8349,14 @@ export interface components {
             kind: "worker" | "orchestrator";
             mode?: string;
             model?: string;
-            projectId: string;
+            /** @description Required for project automations and forbidden for standalone workers. */
+            projectId?: string;
             prompt: string;
+            /** @description Required for standalone writes. Replay the same request with this ID to recover its original response. */
+            requestId?: string;
             rrule?: string;
+            /** @enum {string} */
+            target?: "project" | "standalone";
             /** @enum {string} */
             templateId?: "custom" | "daily_pr_review_v1" | "daily_issue_triage_v1" | "weekly_release_notes_v1";
             timezone: string;
@@ -9444,12 +9517,18 @@ export interface components {
             taskPreparation?: string;
         };
         PreviewAutomationRequest: {
+            accountId?: string;
             /** @description Inherit omitted schedule fields and the stored anchor for an existing definition. */
             automationId?: string;
             /** @description Defaults to five future instants. */
             count?: null | number;
             cron?: null | string;
+            effort?: string;
+            harness?: string;
+            model?: string;
             rrule?: null | string;
+            /** @enum {string} */
+            target?: "project" | "standalone";
             timezone?: null | string;
         };
         PreviewAutomationResponse: {
@@ -11253,6 +11332,7 @@ export interface components {
             path: string;
         };
         UpdateAutomationRequest: {
+            accountId?: null | string;
             cron?: null | string;
             displayName?: null | string;
             effort?: null | string;
@@ -11265,6 +11345,8 @@ export interface components {
             mode?: null | string;
             model?: null | string;
             prompt?: null | string;
+            /** @description Required for standalone writes. Replay the same request with this ID to recover its original response. */
+            requestId?: string;
             rrule?: null | string;
             timezone?: null | string;
             /** @enum {null|string} */
@@ -15271,6 +15353,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Internal Server Error */
             500: {
                 headers: {
@@ -15501,6 +15592,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListAutomationRunsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getAutomationRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Automation identifier. */
+                automationId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationRunDetailResponse"];
                 };
             };
             /** @description Bad Request */

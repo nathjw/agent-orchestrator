@@ -2,9 +2,9 @@ package daemon
 
 import (
 	"context"
-	"log/slog"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	automationobserver "github.com/aoagents/agent-orchestrator/backend/internal/observe/automations"
 	automationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -14,12 +14,12 @@ import (
 // startAutomations repairs crash-interrupted durable state before launching the
 // cadence-only observer. Reconciliation is best effort so one malformed legacy
 // row cannot prevent daemon readiness.
-func startAutomations(ctx context.Context, store *sqlite.Store, sessions *sessionsvc.Service, logger *slog.Logger, gate *dispatch.Gate) (*automationsvc.Service, <-chan struct{}) {
-	service := automationsvc.New(automationsvc.Deps{Store: store, Spawner: sessions})
+func startAutomations(ctx context.Context, store *sqlite.Store, sessions *sessionsvc.Service, cfg automationobserver.Config, gate *dispatch.Gate, profiles func(context.Context) []domain.AutomationProfile) (*automationsvc.Service, <-chan struct{}) {
+	service := automationsvc.New(automationsvc.Deps{Store: store, Spawner: sessions, Profiles: profiles, Clock: cfg.Clock})
 	service.DispatchGate = gate
 	if err := service.Reconcile(ctx); err != nil {
-		logger.Warn("automation startup reconciliation completed with errors", "err", err)
+		cfg.Logger.Warn("automation startup reconciliation completed with errors", "err", err)
 	}
-	observer := automationobserver.New(service, automationobserver.Config{Logger: logger})
+	observer := automationobserver.New(service, cfg)
 	return service, observer.Start(ctx)
 }
