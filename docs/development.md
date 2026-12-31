@@ -371,11 +371,19 @@ save, the request ID and previewed rule. Check the list before using **Retry
 save**. Only this explicit action can repeat that request. A rule left alone
 is omitted on PATCH so the daemon retains its anchor, including on zone edits.
 
+On hosts offering run detail, **Runs** filters loaded pages by outcome.
+A completed session alone leaves the outcome unknown. Turn receipts can
+identify cancellation even when the run status says failed. Open a run to
+read its frozen brief, timeline, diagnostics and saved answer. Artifacts
+link to the original session by file ID. The receipt has no content version,
+so the file reader shows saved versions and pins the selected bytes.
+**Versions** compares saved revisions independently of editing support.
+
 Run `node mobile/discovery.mjs --automations` after building the mobile bundle.
 For the paired WebView, set `AO_ANDROID_FIXTURE` as above and run
 `bash android/emulator-smoke.sh automations android/gradlew -p android assembleDebug`.
 The disposable emulator checks the keyboard, settings tick, cold start,
-Android Back and creation through the authenticated secondary.
+Android Back, version history, run inspection and creation through the authenticated secondary.
 
 #### Android daemon updates
 

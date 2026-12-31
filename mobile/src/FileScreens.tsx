@@ -6,7 +6,7 @@ import { MessageSquare } from "lucide-react";
 import { ActionRow, FileIcon } from "./ActionRow";
 import type { components } from "../../frontend/src/api/schema";
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
-import type { PairedClient, Session } from "./client";
+import type { AutomationDetailRecord, PairedClient, Session } from "./client";
 import { instance } from "./discovery";
 import { ArtifactLinks, Evidence, sizeLabel, type Artifact } from "./Evidence";
 import type { Host } from "./hosts";
@@ -15,7 +15,7 @@ import { QueryState } from "./TaskList";
 import { DeliveryCard, PlanningResults, type PlanQuery } from "./PlanningResults";
 import { MarkdownReader } from "./MarkdownReader";
 import { Sheet } from "./Surface";
-import { useView } from "./Workspace";
+import { useView, type Scope } from "./Workspace";
 
 type Props = { row: Session; host: Host; client?: PairedClient };
 type Reference = components["schemas"]["DomainPlanningReference"];
@@ -132,6 +132,33 @@ export function ResultReader({ row, lead, host, client, nav, stale, file, select
 			<CompanionChat pane={slot.pane} {...{ row, lead, nav, stale }} handle={host.handle}
 				hidden={!visible} client={client} />
 		</>}
+	</>;
+}
+
+// The turn pins a registered file ID, not a byte revision. Resolve only that
+// ID on the verified session and let Evidence pin the selected bytes.
+export function RunFiles({ scope, files, client, owner, openFile }: {
+	openFile?: (file: Artifact) => void;
+	scope: Scope; files: NonNullable<AutomationDetailRecord["turn"]>["artifacts"]; client?: PairedClient; owner?: Session;
+}) {
+	const [file, select] = useView<Artifact | undefined>(scope, "evidence", undefined);
+	return <>
+		<strong data-anchor="files">Pinned artifacts</strong>
+		<small>The run recorded file IDs only. Open a file to see its saved versions.</small>
+		<div className="action-list">{files.map(({ id, path }) => {
+			const saved = owner?.artifactFiles?.find(row => row.id === id && row.registered);
+			return <ActionRow key={id} icon={<FileIcon path={path} />} disabled={!saved || !client}
+				data-anchor={id} data-destination={id} onClick={event => {
+					if (!owner || !saved || !client || client.signal.aborted) return;
+					event.currentTarget.focus({ preventScroll: true });
+					(openFile ?? select)({ handle: client.scope.handle, project: scope.project, sessionId: owner.id, instance: instance(owner),
+						artifactId: id, path, fingerprint: saved.sha256, html: isHtmlArtifact(saved) });
+				}}>
+				<bdi>{path}</bdi><small>{saved ? sizeLabel(saved.size) : "File unavailable"}</small>
+			</ActionRow>;
+		})}</div>
+		{!openFile && file && <Evidence alongside client={owner && instance(owner) === file.instance && files.some(row => row.id === file.artifactId) ? client : undefined}
+			target={file} select={next => { if (!next || "sessionId" in next) select(next); }} />}
 	</>;
 }
 
