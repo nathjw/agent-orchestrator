@@ -1,4 +1,5 @@
-import { HostError, type Automation, type AutomationRun, type PairedClient } from "./client";
+import { useEffect, useState } from "react";
+import { HostError, type Automation, type AutomationRun, type AutomationVersion, type AutomationDetailRecord, type PairedClient } from "./client";
 import { instant, localClock } from "./ChatTime";
 import { useLive } from "./discovery";
 import type { Detail } from "./Shell";
@@ -18,17 +19,26 @@ function validRun(run: AutomationRun) {
 	// outgrow the bridge's path segment limit without invalidating its run.
 	return run && bridgeIdentifier(run.id) && date(run.scheduledFor) &&
 		["pending", "spawning", "running", "completed", "failed"].includes(run.status) &&
-		optional(run.sessionId) && optional(run.errorMessage) && (run.held === undefined || typeof run.held === "boolean") &&
+		optional(run.sessionId) && optional(run.errorMessage) && optional(run.stage) && (run.held === undefined || typeof run.held === "boolean") &&
 		(run.revision == null || Number.isSafeInteger(run.revision) && run.revision > 0) &&
 		(run.startedAt == null || date(run.startedAt)) && (run.finishedAt == null || date(run.finishedAt));
 }
 
-export function validDefinition(row: Automation) {
-	return row && bridgeIdentifier(row.id) && validOwner(row.projectId) &&
-		date(row.createdAt) && date(row.nextRunAt) && typeof row.enabled === "boolean" &&
+function validSettings(row: Automation | AutomationVersion) {
+	return validOwner(row.projectId) && typeof row.enabled === "boolean" &&
 		[row.displayName, row.prompt, row.timezone, row.rrule].every(value => typeof value === "string" && value.trim()) &&
 		(row.kind === "worker" || row.kind === "orchestrator") &&
-		[row.model, row.mode, row.effort, row.harness, row.accountId].every(optional) && (row.latestRun === undefined || validRun(row.latestRun));
+		[row.target, row.model, row.mode, row.effort, row.harness, row.accountId, row.templateId, row.useCase].every(optional);
+}
+
+export function validDefinition(row: Automation) {
+	return row && bridgeIdentifier(row.id) && date(row.createdAt) && date(row.nextRunAt) && validSettings(row) &&
+		(row.latestRun === undefined || validRun(row.latestRun));
+}
+
+function validVersion(row: AutomationVersion, target: Schedule) {
+	return row && row.automationId === target.automationId && row.projectId === target.projectId &&
+		Number.isSafeInteger(row.revision) && row.revision > 0 && date(row.savedAt) && validSettings(row);
 }
 
 const malformed = (operation: string) => new HostError(operation, 0, undefined, undefined, "MALFORMED");
@@ -53,6 +63,42 @@ export async function historyPage(api: PairedClient, signal: AbortSignal, cursor
 	if (!Array.isArray(body.runs) || !body.runs.every(run => validRun(run) && run.automationId === automationId))
 		throw malformed("listAutomationRuns");
 	return { rows: body.runs, cursor: body.nextCursor };
+}
+
+export async function versionPage(api: PairedClient, signal: AbortSignal, cursor: string, target: Schedule) {
+	const { body } = await api.read("listAutomationVersions", { automationId: target.automationId, limit, cursor }, signal);
+	if (!Array.isArray(body.versions) || !body.versions.every(row => validVersion(row, target)))
+		throw malformed("listAutomationVersions");
+	return { rows: body.versions.map(row => ({ ...row, id: String(row.revision) })), cursor: body.nextCursor };
+}
+
+export type RunPin = NonNullable<Schedule["run"]>;
+
+export async function readRun(api: PairedClient, signal: AbortSignal, target: Schedule, pin: RunPin) {
+	const { automationId } = target;
+	const { body } = await api.read("getAutomationRun", { automationId, runId: pin.id }, signal);
+	const { run, turn, settings, brief } = body;
+	if (!validRun(run) || run.automationId !== automationId || run.id !== pin.id || run.scheduledFor !== pin.scheduledFor ||
+		(run.revision ?? null) !== (pin.revision ?? null) || pin.sessionId && run.sessionId !== pin.sessionId ||
+		!Number.isSafeInteger(run.attemptCount) || run.attemptCount < 0 || run.claimedAt != null && !date(run.claimedAt) ||
+		!optional(brief) || settings !== undefined && (!validVersion(settings, target) || settings.revision !== run.revision) ||
+		turn !== undefined && (!turn || turn.id !== run.id || !turn.sessionId || turn.sessionId !== run.sessionId ||
+			!date(turn.startedAt) || !date(turn.finishedAt) || !optional(turn.answer) || !optional(turn.error) ||
+			typeof turn.truncated !== "boolean" || !["completed", "failed", "cancelled"].includes(turn.outcome) ||
+			!Array.isArray(turn.artifacts) || !turn.artifacts.every(file => file && typeof file.id === "string" && file.id &&
+				typeof file.path === "string" && file.path))) throw malformed("getAutomationRun");
+	return body;
+}
+
+export type Outcome = NonNullable<AutomationDetailRecord["turn"]>["outcome"];
+export function runResult(row: AutomationRun, outcome?: Outcome) {
+	if (row.held) return "Held";
+	if (row.status === "pending") return "Queued";
+	if (row.status === "spawning") return "Starting";
+	if (row.status === "running") return "Running";
+	if (outcome === "cancelled") return "Cancelled";
+	if (row.status === "failed" || outcome === "failed") return "Failed";
+	return outcome === "completed" ? "Succeeded" : "Completed";
 }
 
 interface Page<T> {
@@ -110,12 +156,63 @@ export function scheduleLabel(rule: string) {
 	return when + " · " + (hour % 12 || 12) + ":" + minute + (hour < 12 ? " am" : " pm");
 }
 
-export function scheduleClock(timeZone: string) {
+export function scheduleClock(timeZone: string, seconds = false) {
 	try {
-		const { date, clock } = localClock(undefined, timeZone, window.aoWindow?.hour24);
+		const { date, clock, full } = localClock(undefined, timeZone, window.aoWindow?.hour24);
+		if (seconds) return (value: string) => full.format(Date.parse(value));
 		return (value: string) => date.format(Date.parse(value)) + ", " + clock.format(Date.parse(value));
 	} catch {
 		// The host may have a newer time zone database than the phone.
 		return (value: string) => value;
 	}
+}
+
+// History only supplies lifecycle status. Resolve historical zones and turn
+// outcomes two at a time, leaving two native slots free for navigation.
+// Retain excerpts only for the loaded occurrences on this connection.
+type Summary = { outcome?: Outcome; text?: string; zone?: string; missing?: boolean;
+	files?: NonNullable<AutomationDetailRecord["turn"]>["artifacts"] };
+const summaryKey = (row: AutomationRun) => JSON.stringify([row.id, row.scheduledFor, row.revision, row.sessionId,
+	row.status, row.finishedAt, row.errorMessage, row.stage, row.held, row.startedAt]);
+export function useRunResults(client: PairedClient | undefined, target: Schedule, rows: AutomationRun[]) {
+	const [snapshot, save] = useState<{ signal: AbortSignal; continuity: number; values: Map<string, Summary> }>();
+	const continuity = client?.continuity;
+	const values = snapshot && snapshot.signal === client?.signal && snapshot.continuity === continuity ? snapshot.values : undefined;
+	const keys = JSON.stringify(rows.map(summaryKey));
+	const [attempt, retry] = useState(0);
+	useEffect(() => {
+		if (!client || continuity === undefined) return;
+		const controller = new AbortController();
+		const { signal } = controller;
+		const results = new Map<string, Summary>();
+		const queue = rows.filter(row => {
+			const key = summaryKey(row);
+			const known = values?.get(key);
+			if (!known || known.missing) return true;
+			results.set(key, known);
+			return false;
+		});
+		async function read(api: PairedClient, row: AutomationRun) {
+			const key = summaryKey(row);
+			try {
+				const { turn, settings } = await readRun(api, signal, target, row);
+				const text = turn?.answer || turn?.error || row.errorMessage;
+				results.set(key, { outcome: turn?.outcome, zone: settings?.timezone, files: turn?.artifacts, text: text?.trim().slice(0, 240) });
+			} catch {
+				results.set(key, { missing: true });
+			}
+		}
+		async function resolve(api: PairedClient, epoch: number) {
+			// Publish each pair so a slow older run cannot hide recent results.
+			for (let index = 0; index < queue.length; index += 2) {
+				if (signal.aborted || api.signal.aborted || api.continuity !== epoch) return;
+				await Promise.all(queue.slice(index, index + 2).map(row => read(api, row)));
+				if (!signal.aborted && !api.signal.aborted && api.continuity === epoch)
+					save({ signal: api.signal, continuity: epoch, values: new Map(results) });
+			}
+		}
+		void resolve(client, continuity);
+		return () => controller.abort();
+	}, [client, continuity, keys, attempt]);
+	return { summary: (row: AutomationRun) => values?.get(summaryKey(row)), retry: () => retry(n => n + 1) };
 }

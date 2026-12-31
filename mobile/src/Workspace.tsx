@@ -43,6 +43,8 @@ function promote<T>(entries: Map<string, T>, name: string) {
 function cacheKind(name: string) {
 	if (!name.startsWith("[")) return;
 	const [, , , form, version, field] = JSON.parse(name);
+	if (form === "automation/run" || form === "automation/session" && field === "owner")
+		return field === "anchor" ? "position" : "disclosure";
 	if (form === "inbox" && field === "seen") return "marks";
 	if (form === "item" && itemFields.includes(field)) return field === "anchor" ? "position" : "disclosure";
 	if ((form === "Details" || form === "Team") && field === "anchor") return "position";

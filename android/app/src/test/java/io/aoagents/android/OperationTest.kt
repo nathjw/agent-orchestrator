@@ -22,18 +22,22 @@ class OperationTest {
             Triple("listAutomations", page + ("cursor" to ""), "$base?limit=25"),
             Triple("listAutomations", page + ("projectId" to "lab"), "$base?limit=25&projectId=lab&cursor=MjU"),
             Triple("getAutomation", owner, "$base/automation-1"),
+            Triple("getAutomationRun", owner + ("runId" to "run-1"), "$base/automation-1/runs/run-1"),
+            Triple("listAutomationVersions", page + owner, "$base/automation-1/versions?limit=25&cursor=MjU"),
             Triple("listAutomationRuns", page + owner, "$base/automation-1/runs?limit=25&cursor=MjU")
         )) {
             val op = Operation.from(url, name, args)
             assertEquals(expected, op.url.toString().removePrefix("https://example.invalid"))
             assertTrue(op.jsonRead)
             assertNull(op.post)
-            for (bad in listOf("body" to "{}", "url" to "/other", "automationId" to "../other", "projectId" to "",
+            for (bad in listOf("runId" to "../other", "body" to "{}", "url" to "/other", "automationId" to "../other", "projectId" to "",
                 "limit" to 0.0, "limit" to 51.0, "limit" to 1.5, "cursor" to "a&b", "cursor" to "x".repeat(1025))) {
                 assertThrows(Exception::class.java) { Operation.from(url, name, args + bad) }
             }
         }
         assertThrows(Exception::class.java) { Operation.from(url, "listAutomationRuns", page) }
+        assertThrows(Exception::class.java) { Operation.from(url, "getAutomationRun", owner) }
+        assertThrows(Exception::class.java) { Operation.from(url, "listAutomationVersions", owner) }
         assertThrows(Exception::class.java) { Operation.from(url, "deleteAutomation", owner) }
     }
 

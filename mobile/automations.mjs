@@ -13,13 +13,28 @@ export function automationHost() {
 	const profile = { harness: "codex", accountId: "Personal", model: "GPT-5.4", efforts: ["high", "medium"] };
 	const store = () => JSON.parse(sessionStorage.schedules || "[]");
 	const save = rows => { sessionStorage.schedules = JSON.stringify(rows); };
+	const version = { ...morning, automationId: morning.id, revision: 2, savedAt: "2026-12-14T00:00:00Z" };
+	const previous = { ...version, revision: 1, savedAt: morning.createdAt, prompt: "Review access reports.", effort: "medium" };
+	const complete = { ...run, revision: 1, attemptCount: 2, stage: "completed", claimedAt: "2026-12-15T22:30:01Z",
+		startedAt: "2026-12-15T22:30:03Z" };
+	const queue = { id: "waiting", automationId: morning.id, scheduledFor: "2026-12-16T22:28:00Z",
+		revision: 2, status: "pending", attemptCount: 0 };
+	const active = { ...queue, id: "active", scheduledFor: "2026-12-16T22:27:00Z", startedAt: "2026-12-16T22:27:02Z",
+		status: "running", attemptCount: 1 };
+	const failure = { id: "blocked", automationId: morning.id, scheduledFor: "2026-12-14T22:30:00Z",
+		status: "failed", stage: "spawn", attemptCount: 1, revision: 1, errorMessage: "Account unavailable\nNo verified account",
+		finishedAt: "2026-12-14T22:30:12Z" };
+	const cancelled = { ...complete, status: "failed", id: "stopped", stage: "turn", scheduledFor: "2026-12-13T22:30:00Z",
+		errorMessage: "Stopped by user" };
+	const legacy = { ...run, id: "legacy", scheduledFor: "2026-12-12T22:30:00Z", sessionId: "removed", attemptCount: 1 };
+	const history = [queue, active, complete, failure, cancelled, legacy];
 	window.scheduleWrites = [];
 	window.automationReply = (op, args, reply) => {
 		let body;
 		const rows = store();
 		const current = rows.find(row => row.id === args.automationId);
 		if (op === "getAutomationCapabilities") {
-			reply({ status: 200, body: { standalone: true, preview: true, kinds: ["worker"], conditionalUpdates: true,
+			reply({ status: 200, body: { versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, preview: true, kinds: ["worker"], conditionalUpdates: true,
 				timezoneFormat: "IANA", minimumIntervalSeconds: 60, maxPreviewCount: 16, rruleInterval: true,
 				rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], standaloneProfiles: [window.retireModel ? { ...profile, model: "Replacement" } : profile],
 				cron: { minute: "fixed", hour: "fixed", month: "*", dayOfMonth: "*" } } });
@@ -49,6 +64,24 @@ export function automationHost() {
 			if (!prior) save([...rows.filter(row => row.id !== automation.id), automation]);
 			reply({ status: 200, body: { automation } });
 			return true;
+		}
+		if (window.inspection && args.automationId === morning.id) {
+			if (op === "getAutomation") body = { automation: { ...morning, revision: 2, latestRun: queue } };
+			if (op === "listAutomationVersions") body = args.cursor ? { versions: [previous] } : { versions: [version], nextCursor: "Mg" };
+			if (op === "listAutomationRuns") body = { runs: history };
+			if (op === "getAutomationRun") {
+				const run = history.find(row => row.id === args.runId);
+				const settings = run.revision === 1 ? previous : run.revision === 2 ? version : undefined;
+				const turn = { id: run.id, sessionId: run.sessionId, startedAt: run.startedAt, finishedAt: run.finishedAt,
+					outcome: "completed", truncated: true, artifacts: [{ id: "output", path: "Field report.md" },
+						{ id: "deleted", path: "Missing.md" }], answer: "Two crossings reviewed\n\nThe ford is closed. Use the footbridge." +
+						"\n\nSurvey notes and recommended routes. ".repeat(160) };
+				body = { run, settings, brief: settings && settings.prompt + "\n\nFrozen launch context",
+					turn: run === complete ? turn : run === cancelled ? { ...turn, outcome: "cancelled", answer: undefined,
+						error: run.errorMessage, artifacts: [], truncated: false } : undefined };
+				window.detailReads = (window.detailReads ?? 0) + 1;
+			}
+			if (body) { reply({ status: 200, body }); return true; }
 		}
 		if (op === "listAutomations" && window.noScheduleSupport) {
 			reply({ status: 501, body: {} });
@@ -83,6 +116,16 @@ export async function checkAutomations({ page, button, before, capture, back, un
 		await button("Automations").tap();
 		await button(/Morning issue triage/).waitFor();
 		await shot("before-list");
+		await page.evaluate(() => { window.inspection = true; });
+		await button(/Morning issue triage/).tap();
+		await button("View run history").waitFor();
+		await shot("before-overview");
+		await button("Runs").tap();
+		await button(/Completed · Session ended/).first().waitFor();
+		await shot("before-history");
+		await button(/Completed · Session ended/).first().tap();
+		await button(/Open linked session/).waitFor();
+		await shot("before-inspector");
 		return;
 	}
 	await page.evaluate(() => window.holdNext("listAutomations"));
@@ -153,6 +196,8 @@ export async function checkAutomations({ page, button, before, capture, back, un
 		nodes.every(el => el.offsetHeight >= 48 && el.offsetWidth >= 48)));
 	await back();
 	assert.ok(await button(/Release digest/).evaluate(el => document.activeElement === el));
+	await page.setViewportSize({ width: 390, height: 810 });
+	await checkInspection({ page, button, back, shot, unfold });
 	await button("Menu").tap();
 	await button("Settings").tap();
 	await page.getByText("Light", { exact: true }).tap();
@@ -172,8 +217,117 @@ export async function checkAutomations({ page, button, before, capture, back, un
 	await page.reload();
 	await project.selectOption("*");
 	await button(/Morning issue triage/).waitFor();
+	await page.evaluate(() => { window.inspection = true; });
+	await button(/Morning issue triage/).tap();
+	await button("Versions").tap();
+	// The restored page depth includes the older version after reload.
+	await button(/Version 1/).tap();
+	await page.getByText("medium → high").waitFor();
+	await shot("light-compare");
+	await back();
+	await back();
+	await page.evaluate(() => { window.inspection = false; });
 	await checkAuthoring({ page, button, back, shot, unfold, metrics });
 	console.log("Automation list, linked session, phone Back, split selection and themes passed");
+}
+
+async function checkInspection({ page, button, back, shot, unfold }) {
+	await page.evaluate(() => { window.inspection = true; });
+	await button(/Morning issue triage/).tap();
+	await button(/1 waiting/).waitFor();
+	await button(/Two crossings reviewed/).waitFor();
+	await button(/Running/).waitFor();
+	await button(/Field report.md/).waitFor();
+	await shot("work");
+	await button(/1 waiting/).tap();
+	await page.locator('[data-anchor="waiting"]').waitFor();
+	assert.equal(await button("Queued").getAttribute("aria-pressed"), "true");
+	await button("All").tap();
+	await button("Versions").tap();
+	await button("Load older versions").tap();
+	await button(/Version 1/).waitFor();
+	await shot("versions");
+	await button(/Version 1/).tap();
+	await page.getByText("medium → high").waitFor();
+	const compare = page.getByLabel("Compare version 1 with");
+	await compare.selectOption("");
+	await page.getByText("Schedule rule").waitFor();
+	await compare.selectOption("2");
+	await page.getByText("Review access reports.", { exact: true }).waitFor();
+	await shot("compare");
+	await back();
+	await button("Runs").tap();
+	await button(/Two crossings reviewed/).waitFor();
+	await button(/Stopped by user/).waitFor();
+	await shot("results");
+	await button("Cancelled").tap();
+	assert.equal(await button(/Account unavailable/).count(), 0);
+	await button(/Stopped by user/).tap();
+	await page.getByText("No answer recorded.").waitFor();
+	assert.equal(await page.getByText(/Succeeded/).count(), 0);
+	await shot("cancelled");
+	await back();
+	await button("Failed").tap();
+	await button(/Account unavailable/).tap();
+	await page.getByText(/Launch blocked/).waitFor();
+	assert.equal(await button(/Open linked session/).count(), 0);
+	await shot("blocked");
+	await button("Technical details").tap();
+	await page.getByText(/No verified account/).waitFor();
+	await back();
+	await button("All").tap();
+	await button(/Original outcome unknown/).tap();
+	await page.getByText(/Historical settings unavailable/).waitFor();
+	await page.getByText(/linked session is unavailable/).waitFor();
+	await shot("legacy");
+	await back();
+	await button("Succeeded").tap();
+	const report = button(/Field report.md/);
+	const answer = page.getByText("Two crossings reviewed", { exact: true });
+	for (const wide of [false, true]) {
+		if (wide) {
+			await unfold();
+			await page.locator(".panes.dual .master").waitFor();
+		}
+		await button(/Two crossings reviewed/).tap();
+		await answer.waitFor();
+		await report.waitFor();
+		if (wide) await button("Collapse answer").tap();
+		await shot(wide ? "inspector-split" : "inspector");
+		assert.ok(await page.locator(".primary button:visible").evaluateAll(nodes =>
+			nodes.every(el => el.offsetHeight >= 48 && el.offsetWidth >= 48)));
+		await button("Read saved answer").tap();
+		assert.ok(await button(/Missing.md/).isDisabled());
+		const reader = page.locator(".primary .reading").first();
+		const prior = await page.evaluate(() => window.detailReads);
+		await reader.evaluate(el => { el.scrollTop = 1420; });
+		await page.evaluate(() => window.ordered("lab-0"));
+		await page.waitForFunction(n => window.detailReads > n, prior);
+		assert.ok(Math.abs(await reader.evaluate(el => el.scrollTop) - 1420) < 5);
+		await page.getByText(/Attempt 2/).scrollIntoViewIfNeeded();
+		await button(/Agent brief/).tap();
+		await page.getByText(/Frozen launch context/).waitFor();
+		await shot("frozen");
+		await back();
+		await page.getByText("What happened").scrollIntoViewIfNeeded();
+		await shot(wide ? "timeline-split" : "timeline");
+		await report.tap();
+		await page.getByText(/Revision 3 · Northern track/).waitFor();
+		await shot(wide ? "file-split" : "file");
+		await back();
+		await answer.waitFor();
+		await button(/Open linked session/).tap();
+		await page.getByRole("heading", { name: "Survey creek crossings" }).waitFor();
+		await back();
+		await page.waitForFunction(() => document.activeElement.dataset.anchor === "session");
+		await back();
+		await page.waitForFunction(() => document.activeElement.dataset.anchor === "first");
+		assert.equal(await button("Succeeded").getAttribute("aria-pressed"), "true");
+	}
+	await back();
+	await page.setViewportSize({ width: 390, height: 810 });
+	await page.evaluate(() => { window.inspection = false; });
+	console.log("Run outcomes, versions, frozen settings, refresh, pinned files and session Back passed on cover and split");
 }
 
 async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {

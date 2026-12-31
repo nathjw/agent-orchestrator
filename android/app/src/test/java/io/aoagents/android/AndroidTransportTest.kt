@@ -99,6 +99,11 @@ class AndroidTransportTest {
                 send("2903", "listAutomationRuns", schedulePage + owner)
                 val runs = (next("2903")["body"] as Map<*, *>)["runs"] as List<*>
                 assertEquals("survey-run", (runs.single() as Map<*, *>)["id"])
+                send("2908", "getAutomationRun", owner + ("runId" to "survey-run"))
+                assertEquals(runs.single(), (next("2908")["body"] as Map<*, *>)["run"])
+                send("2909", "listAutomationVersions", schedulePage + owner)
+                val versions = (next("2909")["body"] as Map<*, *>)["versions"] as List<*>
+                assertEquals(automation["id"], (versions.single() as Map<*, *>)["automationId"])
                 send("2904", "getAutomationCapabilities")
                 val capabilities = next("2904")["body"] as Map<*, *>
                 assertEquals(true, capabilities["standalone"])

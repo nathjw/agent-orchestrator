@@ -230,7 +230,10 @@ try {
 		const artifactSize = path => path === "comparisons.zip" ? 8912896 : 1842;
 		const taskFile = (path, id) => ({ path, id, registered: true, size: artifactSize(path), sha256: "3".repeat(64) });
 		if (files) tasks[0].artifactFiles = [{ path: "Field report.md", size: 1842, sha256: "3".repeat(64) }];
-		if (window.automationReply) tasks[0].taskType = "implementation";
+		if (window.automationReply) {
+			tasks[0].taskType = "implementation";
+			tasks[0].artifactFiles = [taskFile("Field report.md", "output")];
+		}
 		if (downloads) {
 			tasks[0].artifactFiles = ["Survey.html", "Review.md", "Cover.png", "Checks.pdf", "comparisons.zip", "Notes.txt", "Design.bin"]
 				.map((path, i) => taskFile(path, "file-" + i));

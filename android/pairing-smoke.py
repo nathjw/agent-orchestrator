@@ -672,6 +672,17 @@ def secondary(emulator):
 
         def check_automations():
             destination("Automations")
+            tap(text("Survey"))
+            tap(text("Versions", visible=("Next run",)))
+            tap(text("Version 1"))
+            control("Done", visible=("Schedule state",))
+            key("BACK")
+            tap(text("Runs"))
+            tap(text("UTC", visible=("Failed",)))
+            text("What happened", visible=("No answer recorded", "Run survey-run"))
+            key("BACK")
+            text("Runs", visible=("Failed",))
+            key("BACK")
             tap(control("New automation"))
             field = lambda n: n["class"] == "android.widget.EditText"
             tap(find("automation name", field))
@@ -700,7 +711,7 @@ def secondary(emulator):
             text("Next run", visible=("Digest", "Pause"))
             saved, = (item for item in api(desktop, "automations")["automations"] if item.get("target") == "standalone")
             assert saved["prompt"] == "Summarise" and saved["enabled"] and not saved["projectId"]
-            print("Android standalone schedule, IME, Settings tick, recovery, Back and paired create passed")
+            print("Android version history, run details, standalone schedule, IME, Settings tick, recovery, Back and paired create passed")
 
         def check_updates():
             destination("Settings")

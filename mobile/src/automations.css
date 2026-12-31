@@ -36,3 +36,16 @@
 .automation-instant svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
 .editor:has(.editor-summaries) > .sheet-content > .actions button:last-child { flex-grow: 1.65; }
 .automation-pause { padding: 0 .875rem .875rem; }
+
+.schedule-change { display: grid; gap: .5rem; }
+.schedule-result { display: flex; align-items: center; gap: .5rem; }
+.schedule-detail svg.schedule-success { color: var(--green); }
+.schedule-result svg.danger { color: var(--red); background: none; }
+.schedule-error { background: var(--card); padding: .75rem; border-radius: .75rem; overflow-wrap: anywhere; }
+.schedule-detail .markdown-body { min-width: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.schedule-detail .markdown-body :is(pre, .table-scroll) { overflow-x: auto; }
+.schedule-detail .review-tabs button { border: 1px solid var(--border); color: inherit; min-width: 48px; }
+.schedule-detail .review-tabs button[aria-pressed=true] { color: var(--blue); border-color: currentColor; }
+.schedule-detail .markdown-body p { color: var(--foreground); font-size: 1rem; }
+.schedule-detail .schedule-waiting span { flex: 1; }
+.schedule-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

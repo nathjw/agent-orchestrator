@@ -17,12 +17,12 @@ import { classify } from "./writes";
 
 export function useAuthoring(client?: PairedClient, target?: Schedule) {
 	const scope = { project: "", form: "automation/editor", instance: target?.automationId, version: target?.createdAt };
-	const catalog = useLive(target?.projectId ? undefined : client, "", "automation-profiles", capabilities, { projectEventsOnly: true });
+	const catalog = useLive(client, "", "automation-profiles", capabilities, { projectEventsOnly: true });
 	const [draft, store] = useView<ScheduleDraft | undefined>(scope, "settings", undefined);
 	const [open, show] = useView(scope, "writing", false);
 	const [title, rename] = useView(scope, "title", "");
 	const [prompt, write] = useDraft(scope);
-	const c = catalog.verified ? catalog.value : undefined;
+	const c = catalog.verified && !target?.projectId ? catalog.value?.author : undefined;
 	const ready = useWriteState(client) === "ready";
 	function start(row?: Automation) {
 		if (!draft) {
@@ -147,7 +147,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			// fields before handing the mutation to the native transport.
 			store({ ...draft, pending: attempt });
 			await durable();
-			const fresh = await capabilities(client, signal);
+			const { author: fresh } = await capabilities(client, signal);
+			if (!fresh) throw new HostError("getAutomationCapabilities", 501);
 			// Only the frozen request can recover a receipt after profile removal.
 			if (!pending && (!available(fresh, profile) || Date.parse(preview!.nextRuns[0]) <= Date.now())) throw new Error();
 			if (scheduleIssue(fresh, timing) || row && !editable(row, fresh) || !guard.current()) throw new Error();
@@ -197,7 +198,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			<SettingSwitch label="Keep paused" enabled={!draft.enabled} disabled={disabled}
 				help="Only run after you resume." change={paused => store({ ...draft, enabled: !paused })} />
 		</div>}
-		sections={catalog.value ? scheduleSections({ c: catalog.value, draft, change: next => { store(next); report(""); }, preview,
+		sections={catalog.value?.author ? scheduleSections({ c: catalog.value.author, draft, change: next => { store(next); report(""); }, preview,
 			issue: problem || (unavailable ? "Choose an available agent first." : conflict ? "Compare versions before previewing this schedule." :
 				!supported ? "Refresh host support to preview." : undefined), retry: query.error ? refreshAll : undefined }) : []}
 		issue={!disabled && !conflict ? issue : undefined}

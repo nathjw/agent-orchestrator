@@ -38,6 +38,8 @@ export type Group = Schema["TaskGroup"];
 export type Projects = Output<"listProjects">;
 export type Automation = Schema["AutomationResponse"];
 export type AutomationRun = Schema["AutomationRunSummaryResponse"];
+export type AutomationDetailRecord = Schema["AutomationRunDetailResponse"];
+export type AutomationVersion = Schema["AutomationVersionResponse"];
 export type AutomationCapabilities = Schema["AutomationCapabilitiesResponse"];
 export type AutomationPreview = Schema["PreviewAutomationResponse"];
 export type WorkerProfile = Required<Pick<Automation, "accountId" | "harness" | "model" | "effort">>;
@@ -244,6 +246,8 @@ interface Reads {
 	listAutomations: AutomationPage & { projectId?: string };
 	getAutomation: Path<"getAutomation">;
 	listAutomationRuns: Path<"listAutomationRuns"> & AutomationPage;
+	getAutomationRun: Path<"getAutomationRun">;
+	listAutomationVersions: Path<"listAutomationVersions"> & AutomationPage;
 	getProjectWorkQueue: Path<"getProjectWorkQueue">;
 	getWorkQueueItem: Path<"getWorkQueueItem">;
 	getSessionArtifactVersion: Path<"getSessionArtifactVersion"> &

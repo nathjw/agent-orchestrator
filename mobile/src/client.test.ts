@@ -698,6 +698,25 @@ it("binds stop, guarded resumes and clean replacement to the paired write guard 
 	client.close();
 });
 
+it("discards run and version responses from other pairings and retired generations", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	const args = { automationId: "morning", runId: "first" };
+	const detail = client.read("getAutomationRun", args);
+	expect(f.sent.at(-1)).toMatchObject({ ...a, op: "getAutomationRun", args });
+	f.deliver({ ...b, status: 200, body: { run: { id: "wrong" } } });
+	f.deliver({ generation: b.generation, status: 200, body: { run: { id: "stale" } } });
+	f.reply({ run: { id: "first" } });
+	expect((await detail).body.run.id).toBe("first");
+	const page = { automationId: "morning", limit: 25, cursor: "" };
+	const versions = client.read("listAutomationVersions", page);
+	expect(f.sent.at(-1)).toMatchObject({ ...a, op: "listAutomationVersions", args: page });
+	f.deliver({ handle: b.handle, status: 200, body: { versions: [{ revision: 99 }] } });
+	f.reply({ versions: [] });
+	expect((await versions).body.versions).toEqual([]);
+	client.close();
+});
+
 it("scopes named schedule reads to one pairing generation and remembers an unsupported operation", async () => {
 	const f = fixture();
 	const client = new PairedClient(f.port, a, vi.fn());

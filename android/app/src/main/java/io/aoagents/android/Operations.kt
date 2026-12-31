@@ -688,12 +688,20 @@ internal class Operation private constructor(
                     fields("automationId")
                     Operation(route("automations/${args.identifier("automationId")}"))
                 }
-                "listAutomations", "listAutomationRuns" -> {
-                    val runs = name == "listAutomationRuns"
-                    if (runs) fields("automationId", "limit", "cursor")
+                "getAutomationRun" -> {
+                    fields("automationId", "runId")
+                    Operation(route("automations/${args.identifier("automationId")}/runs/${args.identifier("runId")}"))
+                }
+                "listAutomations", "listAutomationRuns", "listAutomationVersions" -> {
+                    val child = when (name) {
+                        "listAutomationRuns" -> "runs"
+                        "listAutomationVersions" -> "versions"
+                        else -> null
+                    }
+                    if (child != null) fields("automationId", "limit", "cursor")
                     else if ("projectId" in args) fields("projectId", "limit", "cursor")
                     else fields("limit", "cursor")
-                    val path = if (runs) "automations/${args.identifier("automationId")}/runs" else "automations"
+                    val path = if (child != null) "automations/${args.identifier("automationId")}/$child" else "automations"
                     val limit = args.positive("limit")
                     require(limit <= 50)
                     val cursor = args.text("cursor")

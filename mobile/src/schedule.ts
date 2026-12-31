@@ -24,10 +24,14 @@ export interface ScheduleDraft {
 const bounded = (value: string | undefined, limit: number) => typeof value === "string" && !!value.trim() && value.length <= limit && !/[\x00-\x1f\x7f-\x9f]/.test(value);
 export async function capabilities(api: PairedClient, signal: AbortSignal) {
 	const { body: c } = await api.read("getAutomationCapabilities", {}, signal);
+	return { runDetail: c.runDetail === true, versions: c.versions === true, author: authoring(c) };
+}
+
+function authoring(c: AutomationCapabilities) {
 	if (c.standalone !== true || c.preview !== true || !Array.isArray(c.kinds) || !c.kinds.includes("worker") ||
 		c.timezoneFormat !== "IANA" || !Number.isInteger(c.maxPreviewCount) || c.maxPreviewCount < 1 ||
 		!Number.isInteger(c.minimumIntervalSeconds) || c.minimumIntervalSeconds < 1 ||
-		!Array.isArray(c.rruleFrequencies) || !Array.isArray(c.standaloneProfiles)) throw new HostError("getAutomationCapabilities", 501);
+		!Array.isArray(c.rruleFrequencies) || !Array.isArray(c.standaloneProfiles)) return;
 	return { ...c, standaloneProfiles: c.standaloneProfiles.filter(p => p && known(p.harness) && bounded(p.model, 256) &&
 		bounded(p.accountId, 128) && Array.isArray(p.efforts) && p.efforts.length && p.efforts.every(e => bounded(e, 32))) };
 }

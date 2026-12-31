@@ -1,0 +1,197 @@
+import { useLayoutEffect, useState } from "react";
+import { ChevronRight, CircleAlert, CircleCheck, CircleStop, Clock, FileText, History, Info, MessageSquare } from "lucide-react";
+import { bridgeIdentifier, readRun, runResult, scheduleClock, type RunPin, type Schedule } from "./automationModel";
+import { HostError, type Automation, type AutomationDetailRecord, type AutomationRun, type PairedClient } from "./client";
+import { instance, taskRoute, useLive, valid, type Query } from "./discovery";
+import type { Host } from "./hosts";
+import type { Navigation } from "./Shell";
+import { ScreenHeader } from "./Header";
+import { QueryState } from "./TaskList";
+import { Sheet } from "./Surface";
+import { capitalise, Disclosure, Fact, join } from "./WorkFacts";
+import { ReadingPane, useView } from "./Workspace";
+import { VersionFacts } from "./AutomationVersions";
+import { RunFiles } from "./FileScreens";
+import { FileMarkdown } from "./Markdown";
+
+export function ReadStatus({ query, name, client, reconnect }: {
+	query: Query<unknown> & { verified: boolean; refresh: () => void }; name: string; client?: PairedClient;
+	reconnect?: () => void;
+}) {
+	if (query.error?.unsupported) return <div className="schedule-empty" role="alert">
+		<strong>{capitalise(name)} unavailable</strong>
+		<p>This host doesn’t support this read. Reconnect after updating the daemon.</p>
+		{client && reconnect && <button onClick={reconnect}>Reconnect</button>}
+	</div>;
+	if (!client && !query.value) return <p role="status">Reconnect to load {name}.</p>;
+	return <>
+		<QueryState query={query} name={name} pane={!query.value} />
+		{query.error && client && <button className="secondary" onClick={query.refresh}>Retry {name}</button>}
+		{!query.verified && !!query.value && <p className="hint" role="status">Last known {name}. Times may have changed.</p>}
+	</>;
+}
+
+export function runStatus(row: AutomationRun) {
+	if (row.held) return join("Held", row.revision ? "v" + row.revision : undefined);
+	return row.status === "completed" ? "Completed · Session ended" : capitalise(row.status);
+}
+
+export function elapsed(row: AutomationRun) {
+	if (!row.finishedAt || !row.startedAt) return;
+	const seconds = Math.floor((Date.parse(row.finishedAt) - Date.parse(row.startedAt)) / 1000);
+	return seconds < 0 ? undefined : (seconds >= 60 ? Math.floor(seconds / 60) + "m " : "") + seconds % 60 + "s";
+}
+
+export function RunLinks({ row, project, client, source, changed, open, files }: {
+	row: AutomationRun; project: string; client?: PairedClient; source?: HTMLButtonElement;
+	changed?: boolean; open: Navigation["open"]; files?: NonNullable<AutomationDetailRecord["turn"]>["artifacts"];
+}) {
+	const { sessionId } = row;
+	const supported = sessionId && bridgeIdentifier(sessionId);
+	const scope = { project, form: "automation/session", instance: row.id, version: row.scheduledFor };
+	// The legacy run only has an ID. Once resolved, never let a live
+	// refresh redirect this open sheet to a replacement with the same ID.
+	const [pinned, pin] = useView<string | undefined>(scope, "owner", undefined);
+	const linked = useLive(supported ? client : undefined, project, JSON.stringify([row.id, sessionId]), async (api, signal) => {
+		const { body: { session } } = await api.read("getSession", { sessionId: sessionId! }, signal);
+		if (!valid(session) || session.id !== sessionId || (session.projectId ?? "") !== project || session.taskParentId ||
+			!["worker", "orchestrator"].includes(session.kind) || (!project && (session.kind !== "worker" || session.mode !== "chat")))
+			throw new HostError("getSession", 404);
+		if (pinned && pinned !== instance(session)) throw new HostError("getSession", 410);
+		return session;
+	});
+	useLayoutEffect(() => {
+		if (linked.verified && linked.value && !pinned) pin(instance(linked.value));
+	}, [linked.verified, linked.value]);
+	return <>
+		{files && files.length > 0 && <RunFiles scope={scope} files={files}
+			client={linked.verified ? client : undefined} owner={linked.verified ? linked.value : undefined} />}
+		{changed ? <p role="alert">The run changed. Close this record and choose the run again.</p> :
+			!sessionId ? <p>No session link is available for this run.</p> :
+			!supported ? <p>Android can’t open this session ID. Check the linked session on Desktop.</p> :
+			!client ? <p>Reconnect to verify the linked session.</p> :
+			linked.error?.status === 404 || linked.error?.status === 410 ?
+				<p role="alert">The linked session is unavailable on this host. The run record is still here.</p> :
+				<ReadStatus query={linked} client={client} name="linked session" />}
+		{linked.verified && linked.value && <button className="task-row secondary" data-anchor="session" data-destination={sessionId} data-created={linked.value.createdAt} onClick={event => {
+			if (linked.value && client && !client.signal.aborted && linked.continuity === client.continuity) open(taskRoute(linked.value), source ?? event.currentTarget);
+		}}><MessageSquare /><span>Open linked session<small>{sessionId}</small></span><ChevronRight /></button>}
+	</>;
+}
+
+export function RunSheet({ row, definition, host, client, changed, close, open, source }: {
+	row: AutomationRun; definition: Automation; host: Host; client?: PairedClient; close: () => void;
+	source: HTMLButtonElement; open: Navigation["open"]; changed: boolean;
+}) {
+	const time = scheduleClock("UTC");
+	return <Sheet title="Automation run" subtitle={host.label} close={close} returnFocus={source}
+		actions={<button onClick={close}>Done</button>}>
+		<strong>{definition.displayName}</strong>
+		<div>{runStatus(row)}<p>{join(time(row.scheduledFor), "UTC · Original zone unknown", elapsed(row))}</p></div>
+		{row.held && <p>This match was held when paused. Resuming only schedules future runs.</p>}
+		{row.errorMessage && <p role="alert">{row.errorMessage}</p>}
+		{row.status === "completed" && <div className="hint"><Info />This host recorded the session ending. The task outcome and original settings are unavailable.</div>}
+		<RunLinks {...{ row, client, source, open, changed }} project={definition.projectId} />
+		<dl className="review-facts">
+			{row.startedAt && <Fact icon={Clock} name="Started">{time(row.startedAt)}</Fact>}
+			{row.finishedAt && <Fact icon={Clock} name="Finished">{time(row.finishedAt)}</Fact>}
+			<Fact icon={History} name="Run ID">{row.id}</Fact>
+		</dl>
+	</Sheet>;
+}
+
+export function ResultIcon({ result }: { result: string }) {
+	if (result === "Succeeded") return <CircleCheck className="schedule-success" />;
+	if (result === "Failed") return <CircleAlert className="danger" />;
+	if (result === "Cancelled") return <CircleStop />;
+	return <Clock />;
+}
+
+function Timeline({ run, settings, turn }: AutomationDetailRecord) {
+	const zone = settings?.timezone;
+	const time = scheduleClock(zone ?? "UTC", true);
+	const events = [
+		{ name: "Scheduled", at: run.scheduledFor },
+		{ name: "Claimed", at: run.claimedAt },
+		{ name: "Started", at: run.startedAt },
+		{ name: "Agent started", at: turn?.startedAt !== run.startedAt ? turn?.startedAt : undefined },
+		{ name: "Agent " + turn?.outcome, at: turn?.finishedAt },
+		{ name: "Run finished", at: run.finishedAt },
+	].filter(event => event.at).sort((a, b) => Date.parse(a.at!) - Date.parse(b.at!));
+	return <>
+		<strong className="schedule-instructions" data-anchor="timeline">What happened</strong>
+		<small>{join(zone ?? "UTC · Original zone unknown", !!run.revision && "v" + run.revision,
+			run.attemptCount ? "Attempt " + run.attemptCount : "No attempts recorded")}</small>
+		<dl className="review-facts">
+			{events.map(event => <Fact key={event.name} icon={Clock} name={event.name}>{time(event.at!)}</Fact>)}
+		</dl>
+	</>;
+}
+
+export function RunInspector({ target, pin, client, nav, host, name, refresh, status }: {
+	target: Schedule; pin: RunPin; client?: PairedClient; nav: Navigation; host: Host; name?: string;
+	refresh: () => unknown; status: React.ReactNode;
+}) {
+	const scope = { project: target.projectId, form: "automation/run", instance: target.automationId, agent: pin.id,
+		version: JSON.stringify([target.createdAt, pin.scheduledFor, pin.revision]) };
+	const [diagnostics, expand] = useView(scope, "diagnostics", false);
+	const [brief, show] = useState(false);
+	const [full, readAll] = useView(scope, "full", false);
+	const query = useLive(client, target.projectId, JSON.stringify(target), (api, signal, previous?: AutomationDetailRecord) =>
+		readRun(api, signal, target, previous?.run ?? pin));
+	const detail = query.value;
+	const { run, settings, turn } = detail ?? {};
+	const result = run && runResult(run, turn?.outcome);
+	const answer = turn?.answer;
+	const long = answer && (answer.length > 800 || answer.split("\n", 12).length === 12);
+	const error = run?.errorMessage || turn?.error;
+	const blocked = run?.status === "failed" && !run.sessionId && !run.startedAt && run.stage === "spawn";
+	const finished = run?.status === "completed" || run?.status === "failed";
+	return <>
+		<ScreenHeader title={"Run " + pin.id} notice={join(host.label, settings?.displayName ?? name)} />
+		<ReadingPane scope={scope} label="Run details" refresh={() => Promise.all([refresh(), query.refreshIfIdle()])}>
+			{status}
+			{(client || detail) && <ReadStatus query={query} client={client} name="run details" />}
+			{detail && run && result && <section className="schedule-detail">
+				<strong className="schedule-result" data-anchor="result"><ResultIcon result={result} />
+					{join(result, elapsed(run), !!run.revision && "v" + run.revision)}</strong>
+				{blocked && <strong>Launch blocked before a session started</strong>}
+				{run.held && <p>This match was held when paused. Resuming only schedules future runs.</p>}
+				{result === "Completed" && <p>Session ended. Original outcome unknown.</p>}
+				{run.stage && run.stage !== "completed" && <p>Stage · {capitalise(run.stage)}</p>}
+				{turn && !finished && <p>Agent outcome · {capitalise(turn.outcome)}. The run has not finished.</p>}
+				{error && <div className="schedule-error">{error.split("\n")[0].slice(0, 180)}</div>}
+				{answer ? <>
+					<article className="markdown-body"><FileMarkdown anchor="answer"
+						text={long && !full ? answer.slice(0, 240).split("\n", 4).join("\n").trimEnd() + "…" : answer} /></article>
+					{long && <button className="ghost" aria-expanded={full} onClick={() => readAll(!full)}>
+						{full ? "Collapse answer" : turn.truncated ? "Read saved answer" : "Read full answer"}</button>}
+				</> : finished && <small>No answer recorded.</small>}
+				{turn?.truncated && <p>The host saved only part of this answer.</p>}
+				<RunLinks row={run} project={target.projectId} client={query.verified ? client : undefined} open={nav.open} files={turn?.artifacts} />
+				<Timeline {...detail} />
+				{settings ? <VersionFacts row={settings} /> : <p>Historical settings unavailable. The original model and instructions are unknown.</p>}
+				{(detail.brief || settings) && <button className="ghost" data-anchor="brief" onClick={() => show(true)}>
+					<FileText />{detail.brief ? "Agent brief" : "Saved instructions"}{!!run.revision && " · v" + run.revision}</button>}
+				<Disclosure technical open={diagnostics} toggle={() => expand(!diagnostics)}>
+					<dl className="review-facts">
+						<Fact icon={History} name="Run ID">{run.id}</Fact>
+						<Fact icon={Clock} name="Scheduled">{run.scheduledFor}</Fact>
+						{run.sessionId && <Fact icon={MessageSquare} name="Session ID">{run.sessionId}</Fact>}
+						{run.stage && <Fact icon={History} name="Stage">{run.stage}</Fact>}
+					</dl>
+					{settings && <p className="schedule-prompt">{settings.rrule}</p>}
+					{run.errorMessage && <p className="schedule-prompt">{run.errorMessage}</p>}
+					{turn?.error && turn.error !== run.errorMessage && <p className="schedule-prompt">{turn.error}</p>}
+				</Disclosure>
+				{brief && <Sheet title="Agent brief" subtitle={join(host.label, !!run.revision && "Version " + run.revision)}
+					close={() => show(false)} actions={<button onClick={() => show(false)}>Done</button>}>
+					{settings && settings.prompt !== detail.brief && <><strong>Saved instructions</strong>
+						<div className="schedule-prompt">{settings.prompt}</div></>}
+					{detail.brief ? <><strong>{turn ? "Prompt as run" : "Prepared prompt"}</strong>
+						<div className="schedule-prompt">{detail.brief}</div></> : <small>Full launch prompt unavailable.</small>}
+				</Sheet>}
+			</section>}
+		</ReadingPane>
+	</>;
+}

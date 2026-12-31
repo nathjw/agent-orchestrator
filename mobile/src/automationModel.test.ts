@@ -1,0 +1,59 @@
+import { expect, it, vi } from "vitest";
+import type { PairedClient } from "./client";
+import { readRun, runResult, versionPage, type Schedule } from "./automationModel";
+import { capabilities } from "./schedule";
+
+const at = "2026-12-16T22:30:00Z";
+const target: Schedule = { kind: "automation", automationId: "morning", projectId: "", createdAt: at };
+const run = { id: "one", automationId: target.automationId, sessionId: "digest", scheduledFor: at,
+	status: "completed" as const, revision: 1, attemptCount: 2 };
+const turn = { id: run.id, sessionId: run.sessionId, startedAt: at, finishedAt: at, outcome: "completed",
+	answer: "Saved", truncated: false, artifacts: [{ id: "file", path: "notes.md" }] };
+const settings = { automationId: target.automationId, revision: 1, projectId: "", savedAt: at, kind: "worker",
+	displayName: "Morning", prompt: "Read", timezone: "UTC", rrule: "FREQ=DAILY", enabled: true };
+const signal = new AbortController().signal;
+function api(body: unknown) {
+	return { read: vi.fn().mockResolvedValue({ body }) } as unknown as PairedClient;
+}
+
+it("accepts read capabilities without requiring authoring or an available profile", async () => {
+	expect(await capabilities(api({ runDetail: true, versions: true }), signal))
+		.toEqual({ runDetail: true, versions: true, author: undefined });
+	expect(await capabilities(api({ runDetail: "true" }), signal)).toMatchObject({ runDetail: false, versions: false });
+});
+
+it("requires an assigned result for success and separates cancelled turns from failed launches", () => {
+	expect(runResult(run)).toBe("Completed");
+	expect(runResult(run, "completed")).toBe("Succeeded");
+	expect(runResult({ ...run, status: "failed" }, "cancelled")).toBe("Cancelled");
+	expect(runResult({ ...run, status: "failed", sessionId: undefined, stage: "spawn" })).toBe("Failed");
+	expect(runResult({ ...run, status: "running", stage: "cleanup" }, "completed")).toBe("Running");
+	expect(runResult({ ...run, status: "pending", held: true })).toBe("Held");
+});
+
+it("keeps legacy settings absent and accepts the session assigned after dispatch", async () => {
+	const legacy = { ...run, revision: null };
+	expect(await readRun(api({ run: legacy }), signal, target, legacy)).toEqual({ run: legacy });
+	const detail = { run, settings, turn, brief: "Original trigger" };
+	expect(await readRun(api(detail), signal, target, { ...run, sessionId: undefined })).toEqual(detail);
+});
+
+it.each([
+	{ run: { ...run, automationId: "other" } }, { run: { ...run, id: "other" } },
+	{ run: { ...run, scheduledFor: "2026-12-17T22:30:00Z" } }, { run: { ...run, sessionId: "other" } },
+	{ run: { ...run, attemptCount: -1 } }, { turn: { ...turn, id: "other" } },
+	{ turn: { ...turn, sessionId: "other" } }, { turn: { ...turn, artifacts: [{ path: "notes.md" }] } },
+	{ settings: { ...settings, revision: 2 } }, { settings: { ...settings, projectId: "other" } },
+])("rejects mismatched or malformed evidence %#", async patch => {
+	await expect(readRun(api({ run, settings, turn, ...patch }), signal, target, run)).rejects.toMatchObject({ failure: "MALFORMED" });
+});
+
+it("binds historical versions to the selected automation and owner", async () => {
+	const page = api({ versions: [settings], nextCursor: "Mg" });
+	expect(await versionPage(page, signal, "", target)).toMatchObject({ rows: [{ revision: 1 }], cursor: "Mg" });
+	expect(page.read).toHaveBeenCalledWith("listAutomationVersions", { automationId: "morning", cursor: "", limit: 25 }, signal);
+	for (const patch of [{ automationId: "other" }, { projectId: "other" }, { revision: 0 }]) {
+		await expect(versionPage(api({ versions: [{ ...settings, ...patch }] }), signal, "Mg", target))
+			.rejects.toMatchObject({ failure: "MALFORMED" });
+	}
+});
