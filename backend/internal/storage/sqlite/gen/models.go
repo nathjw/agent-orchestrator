@@ -102,44 +102,46 @@ type ArtifactOperation struct {
 }
 
 type Automation struct {
-	ID          domain.AutomationID
-	ProjectID   domain.ProjectID
-	DisplayName string
-	Prompt      string
-	Kind        domain.SessionKind
-	Harness     domain.AgentHarness
-	RruleText   string
-	Timezone    string
-	Enabled     bool
-	NextRunAt   time.Time
-	LastRunAt   sql.NullTime
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	Model       string
-	Mode        string
-	Effort      string
-	TemplateID  string
-	UseCase     string
-	Revision    int64
+	ID               domain.AutomationID
+	ProjectID        domain.ProjectID
+	DisplayName      string
+	Prompt           string
+	Kind             domain.SessionKind
+	Harness          domain.AgentHarness
+	RruleText        string
+	Timezone         string
+	Enabled          bool
+	NextRunAt        time.Time
+	LastRunAt        sql.NullTime
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	Model            string
+	Mode             string
+	Effort           string
+	TemplateID       string
+	UseCase          string
+	Revision         int64
+	AutomationWorker bool
 }
 
 type AutomationConfig struct {
-	AutomationID string
-	Revision     int64
-	ProjectID    string
-	DisplayName  string
-	Prompt       string
-	Kind         string
-	Harness      string
-	Model        string
-	Mode         string
-	Effort       string
-	TemplateID   string
-	UseCase      string
-	RruleText    string
-	Timezone     string
-	Enabled      bool
-	SavedAt      time.Time
+	AutomationID     string
+	Revision         int64
+	ProjectID        string
+	DisplayName      string
+	Prompt           string
+	Kind             string
+	Harness          string
+	Model            string
+	Mode             string
+	Effort           string
+	TemplateID       string
+	UseCase          string
+	RruleText        string
+	Timezone         string
+	Enabled          bool
+	SavedAt          time.Time
+	AutomationWorker bool
 }
 
 type AutomationRun struct {
@@ -160,22 +162,23 @@ type AutomationRun struct {
 }
 
 type AutomationVersion struct {
-	AutomationID string
-	Revision     int64
-	ProjectID    string
-	DisplayName  string
-	Prompt       string
-	Kind         string
-	Harness      string
-	Model        string
-	Mode         string
-	Effort       string
-	TemplateID   string
-	UseCase      string
-	RruleText    string
-	Timezone     string
-	Enabled      bool
-	SavedAt      time.Time
+	AutomationID     string
+	Revision         int64
+	ProjectID        string
+	DisplayName      string
+	Prompt           string
+	Kind             string
+	Harness          string
+	Model            string
+	Mode             string
+	Effort           string
+	TemplateID       string
+	UseCase          string
+	RruleText        string
+	Timezone         string
+	Enabled          bool
+	SavedAt          time.Time
+	AutomationWorker bool
 }
 
 type AwakeState struct {
@@ -1040,6 +1043,7 @@ type Session struct {
 	TaskAgentTerminalGeneration      string
 	TaskType                         string
 	UseMemories                      bool
+	AutomationWorker                 bool
 }
 
 type SessionAgentAccount struct {

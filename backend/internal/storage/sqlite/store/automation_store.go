@@ -120,6 +120,8 @@ func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation, exp
 
 func automationVersionFromGen(row gen.AutomationVersion) domain.AutomationVersion {
 	return domain.AutomationVersion{
+		AutomationWorker: row.AutomationWorker,
+
 		AutomationID: domain.AutomationID(row.AutomationID), Revision: row.Revision, ProjectID: domain.ProjectID(row.ProjectID),
 		DisplayName: row.DisplayName, Prompt: row.Prompt, Kind: domain.SessionKind(row.Kind), Harness: domain.AgentHarness(row.Harness),
 		Model: row.Model, Mode: row.Mode, Effort: row.Effort, TemplateID: row.TemplateID, UseCase: row.UseCase,
@@ -263,6 +265,8 @@ func (s *Store) ClaimNextAutomationRun(ctx context.Context, now, leaseExpiresAt 
 
 func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 	return gen.InsertAutomationParams{
+		AutomationWorker: rec.AutomationWorker,
+
 		TemplateID:  rec.TemplateID,
 		ID:          rec.ID,
 		ProjectID:   rec.ProjectID,
@@ -286,6 +290,8 @@ func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 
 func automationFromGen(row gen.Automation) domain.Automation {
 	return domain.Automation{
+		AutomationWorker: row.AutomationWorker,
+
 		Revision:    row.Revision,
 		ID:          row.ID,
 		ProjectID:   row.ProjectID,

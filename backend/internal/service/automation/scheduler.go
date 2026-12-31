@@ -155,12 +155,26 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
 		return errors.Join(err, releaseErr)
 	}
-	session, _, _, spawnErr := s.spawner.Spawn(ctx, ports.SpawnConfig{
+	cfg := ports.SpawnConfig{
 		ProjectID: definition.ProjectID, Kind: definition.Kind, Harness: definition.Harness,
 		AgentConfig:    ports.AgentConfig{Model: definition.Model, Mode: definition.Mode, Effort: definition.Effort},
 		EffortOverride: definition.Model != "" || definition.Effort != "",
 		Prompt:         definition.Prompt, DisplayName: definition.DisplayName, DisplayNameExplicit: definition.DisplayName != "", AutomationRunID: &run.ID,
-	})
+	}
+	spawn := s.spawner.Spawn
+	if definition.AutomationWorker {
+		isolated, ok := s.spawner.(interface {
+			SpawnAutomationWorker(context.Context, ports.SpawnConfig) (domain.Session, int, int, error)
+		})
+		if !ok {
+			err := errors.New("session service cannot enforce isolated automation workers")
+			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, err.Error(), now)
+			return errors.Join(err, markErr)
+		}
+		cfg = WorkerConfig(definition, run)
+		spawn = isolated.SpawnAutomationWorker
+	}
+	session, _, _, spawnErr := spawn(ctx, cfg)
 	if spawnErr != nil {
 		var apiError *apierr.Error
 		if session, ok, lookupErr := store.GetSessionByAutomationRunID(context.WithoutCancel(ctx), run.ID); lookupErr != nil {
@@ -234,7 +248,7 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 		if run.Status == domain.AutomationRunSpawning {
 			expired := run.LeaseExpiresAt != nil && !run.LeaseExpiresAt.After(now)
 			session, ok, lookupErr := store.GetSessionByAutomationRunID(ctx, run.ID)
-			if lookupErr == nil && ok && expired && !session.IsTerminated && session.ProvisionState.IsProvisioning() {
+			if lookupErr == nil && ok && expired && !session.IsTerminated && (session.AutomationWorker || session.ProvisionState.IsProvisioning()) {
 				// A slow start can outlast the lease. A provisioning row alone
 				// can also survive a failed startup scan with no live owner.
 				if s.spawner != nil && s.spawner.LaunchInFlight(session.ID) {

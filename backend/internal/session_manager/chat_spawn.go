@@ -102,6 +102,9 @@ func (m *Manager) runBackgroundTask(ctx context.Context, id domain.SessionID, sy
 	if err != nil {
 		return "", err
 	}
+	if rec.AutomationWorker {
+		return "", domain.ErrTaskExecutionClosed
+	}
 	if rec.IsTerminated {
 		return "", fmt.Errorf("session %s is terminated", id)
 	}

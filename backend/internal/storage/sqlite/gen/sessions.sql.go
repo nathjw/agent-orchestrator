@@ -200,7 +200,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.conversation_checkpoint_unsettled, sessions.conversation_checkpoint_turn_id, sessions.native_checkpoint_evidence,
     sessions.native_transcript_path, sessions.auto_inject_review, sessions.auto_inject_ci, sessions.auto_review_enabled, sessions.model, sessions.effort, sessions.session_permissions,
     sessions.requested_output,
-    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed,
+    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed, sessions.automation_worker,
     sessions.claude_activity_facts, sessions.codex_activity_facts,
     sessions.hibernated_at,
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
@@ -283,6 +283,7 @@ type GetSessionRow struct {
 	IsTaskPreparation                bool
 	AutomationRunID                  *domain.AutomationRunID
 	AutomationLaunchCompleted        bool
+	AutomationWorker                 bool
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
 	HibernatedAt                     sql.NullTime
@@ -377,6 +378,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.IsTaskPreparation,
 		&i.AutomationRunID,
 		&i.AutomationLaunchCompleted,
+		&i.AutomationWorker,
 		&i.ClaudeActivityFacts,
 		&i.CodexActivityFacts,
 		&i.HibernatedAt,
@@ -418,7 +420,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.conversation_checkpoint_unsettled, sessions.conversation_checkpoint_turn_id, sessions.native_checkpoint_evidence,
     sessions.native_transcript_path, sessions.auto_inject_review, sessions.auto_inject_ci, sessions.auto_review_enabled, sessions.model, sessions.effort, sessions.session_permissions,
     sessions.requested_output,
-    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed,
+    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed, sessions.automation_worker,
     sessions.claude_activity_facts, sessions.codex_activity_facts,
     sessions.hibernated_at,
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
@@ -501,6 +503,7 @@ type GetSessionByAutomationRunIDRow struct {
 	IsTaskPreparation                bool
 	AutomationRunID                  *domain.AutomationRunID
 	AutomationLaunchCompleted        bool
+	AutomationWorker                 bool
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
 	HibernatedAt                     sql.NullTime
@@ -595,6 +598,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.IsTaskPreparation,
 		&i.AutomationRunID,
 		&i.AutomationLaunchCompleted,
+		&i.AutomationWorker,
 		&i.ClaudeActivityFacts,
 		&i.CodexActivityFacts,
 		&i.HibernatedAt,
@@ -647,7 +651,7 @@ INSERT INTO sessions (
     session_mode, provider_conversation_id, controller_generation, model, effort, session_permissions,
     requested_output,
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
-    provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
+    provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed, automation_worker,
     client_request_id, client_request_hash, import_source, display_name_explicit, task_parent_id
 ) VALUES (
     ?,    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -656,7 +660,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?
+    ?, ?, ?, ?, ?
 )
 `
 
@@ -722,6 +726,7 @@ type InsertSessionParams struct {
 	IsTaskPreparation                bool
 	AutomationRunID                  *domain.AutomationRunID
 	AutomationLaunchCompleted        bool
+	AutomationWorker                 bool
 	ClientRequestID                  string
 	ClientRequestHash                string
 	ImportSource                     string
@@ -792,6 +797,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.IsTaskPreparation,
 		arg.AutomationRunID,
 		arg.AutomationLaunchCompleted,
+		arg.AutomationWorker,
 		arg.ClientRequestID,
 		arg.ClientRequestHash,
 		arg.ImportSource,
@@ -816,7 +822,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.conversation_checkpoint_unsettled, sessions.conversation_checkpoint_turn_id, sessions.native_checkpoint_evidence,
     sessions.native_transcript_path, sessions.auto_inject_review, sessions.auto_inject_ci, sessions.auto_review_enabled, sessions.model, sessions.effort, sessions.session_permissions,
     sessions.requested_output,
-    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed,
+    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed, sessions.automation_worker,
     sessions.claude_activity_facts, sessions.codex_activity_facts,
     sessions.hibernated_at,
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
@@ -899,6 +905,7 @@ type ListAllSessionsRow struct {
 	IsTaskPreparation                bool
 	AutomationRunID                  *domain.AutomationRunID
 	AutomationLaunchCompleted        bool
+	AutomationWorker                 bool
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
 	HibernatedAt                     sql.NullTime
@@ -999,6 +1006,7 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.IsTaskPreparation,
 			&i.AutomationRunID,
 			&i.AutomationLaunchCompleted,
+			&i.AutomationWorker,
 			&i.ClaudeActivityFacts,
 			&i.CodexActivityFacts,
 			&i.HibernatedAt,
@@ -1139,7 +1147,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.conversation_checkpoint_unsettled, sessions.conversation_checkpoint_turn_id, sessions.native_checkpoint_evidence,
     sessions.native_transcript_path, sessions.auto_inject_review, sessions.auto_inject_ci, sessions.auto_review_enabled, sessions.model, sessions.effort, sessions.session_permissions,
     sessions.requested_output,
-    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed,
+    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed, sessions.automation_worker,
     sessions.claude_activity_facts, sessions.codex_activity_facts,
     sessions.hibernated_at,
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
@@ -1222,6 +1230,7 @@ type ListSessionsByProjectRow struct {
 	IsTaskPreparation                bool
 	AutomationRunID                  *domain.AutomationRunID
 	AutomationLaunchCompleted        bool
+	AutomationWorker                 bool
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
 	HibernatedAt                     sql.NullTime
@@ -1322,6 +1331,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.IsTaskPreparation,
 			&i.AutomationRunID,
 			&i.AutomationLaunchCompleted,
+			&i.AutomationWorker,
 			&i.ClaudeActivityFacts,
 			&i.CodexActivityFacts,
 			&i.HibernatedAt,
@@ -1373,7 +1383,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.conversation_checkpoint_unsettled, sessions.conversation_checkpoint_turn_id, sessions.native_checkpoint_evidence,
     sessions.native_transcript_path, sessions.auto_inject_review, sessions.auto_inject_ci, sessions.auto_review_enabled, sessions.model, sessions.effort, sessions.session_permissions,
     sessions.requested_output,
-    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed,
+    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed, sessions.automation_worker,
     sessions.claude_activity_facts, sessions.codex_activity_facts,
     sessions.hibernated_at,
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
@@ -1456,6 +1466,7 @@ type ListTaskAgentSessionsRow struct {
 	IsTaskPreparation                bool
 	AutomationRunID                  *domain.AutomationRunID
 	AutomationLaunchCompleted        bool
+	AutomationWorker                 bool
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
 	HibernatedAt                     sql.NullTime
@@ -1556,6 +1567,7 @@ func (q *Queries) ListTaskAgentSessions(ctx context.Context, taskParentID sql.Nu
 			&i.IsTaskPreparation,
 			&i.AutomationRunID,
 			&i.AutomationLaunchCompleted,
+			&i.AutomationWorker,
 			&i.ClaudeActivityFacts,
 			&i.CodexActivityFacts,
 			&i.HibernatedAt,

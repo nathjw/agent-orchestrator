@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -30,6 +31,9 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, re
 	rec, err := s.GetRecord(ctx, id)
 	if err != nil {
 		return ArtifactRegistration{}, err
+	}
+	if rec.AutomationWorker && caller.AgentSession(ctx) != "" && !workerArtifactOwner(ctx, rec) {
+		return ArtifactRegistration{}, automationForbidden()
 	}
 	dir := cmp.Or(rec.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, id))
 	paths := make([]string, 0, len(references))

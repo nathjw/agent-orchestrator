@@ -18,6 +18,16 @@ import (
 // separately at the runtime's session input lease.
 func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c != nil && caller.AgentSession(r.Context()) != "" {
+			if guard, ok := c.Svc.(interface {
+				CheckAgentRoute(context.Context, string, string) error
+			}); ok {
+				if err := guard.CheckAgentRoute(r.Context(), r.Method, r.URL.RequestURI()); err != nil {
+					envelope.WriteError(w, r, err)
+					return
+				}
+			}
+		}
 		if c == nil || c.Svc == nil || r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
 			next.ServeHTTP(w, r)
 			return

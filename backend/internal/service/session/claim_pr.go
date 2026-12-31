@@ -64,12 +64,18 @@ func (s *Service) ListPRs(ctx context.Context, id domain.SessionID) ([]domain.PR
 
 // ClaimPR attaches a live pull request (GitHub PR or GitLab MR) to a worker session and persists the current SCM facts atomically.
 func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, opts ClaimPROptions) (ClaimPRResult, error) {
+	if err := s.checkOrdinaryCaller(ctx); err != nil {
+		return ClaimPRResult{}, err
+	}
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
 		return ClaimPRResult{}, fmt.Errorf("get %s: %w", id, err)
 	}
 	if !ok {
 		return ClaimPRResult{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	if rec.AutomationWorker {
+		return ClaimPRResult{}, automationForbidden()
 	}
 	if opts.Review {
 		key := opts.RequestID

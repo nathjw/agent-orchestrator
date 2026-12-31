@@ -1033,6 +1033,9 @@ func New(d Deps) *Manager {
 // materialization fails the still-seed row is deleted outright; a later failure
 // parks the row as terminated and rolls back what was built.
 func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
+	if cfg.AutomationWorker {
+		return m.SpawnAutomationWorker(ctx, cfg)
+	}
 	if !m.DispatchGate.Enter() {
 		return domain.SessionRecord{}, 0, 0, dispatch.ErrPaused
 	}
@@ -3081,7 +3084,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 		if err != nil {
 			return KillResult{}, err
 		}
-		if found && rec.TaskParentID == "" && rec.Kind == domain.KindWorker {
+		if found && !rec.AutomationWorker && rec.TaskParentID == "" && rec.Kind == domain.KindWorker {
 			return m.archiveTask(ctx, rec, backgroundCleanup, completedProjectID)
 		}
 	}
@@ -3091,6 +3094,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	}
 
 	if rec, ok, err := m.store.GetSession(ctx, id); err != nil {
+		return KillResult{}, err
+	} else if ok && rec.AutomationWorker {
+		_, err := m.stopAutomationWorker(ctx, rec)
 		return KillResult{}, err
 	} else if ok && rec.TaskParentID != "" {
 		if completedProjectID != "" {
@@ -3681,6 +3687,10 @@ func (m *Manager) finishAgentExit(ctx context.Context, rec domain.SessionRecord,
 	if rec.Activity.State == domain.ActivityExited && !allowExited {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrAgentExited)
 	}
+	if rec.AutomationWorker {
+		// The one-shot invocation owns a launch handle, not a Chat controller.
+		return m.stopAutomationWorker(ctx, rec)
+	}
 	if err := m.retainTaskAgentTerminal(ctx, rec); err != nil {
 		return domain.SessionRecord{}, err
 	}
@@ -4221,6 +4231,9 @@ func (m *Manager) relaunchSessionWithPolicy(
 }
 
 func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, operation string, rec domain.SessionRecord, project domain.ProjectRecord, ws ports.WorkspaceInfo, restartHandle *ports.RuntimeHandle, forceFresh, requireNativeHistory bool, reservedGeneration string, historyPolicy domain.SessionInterfaceTransitionHistoryPolicy, promptOverride *string) (RestoreResult, error) {
+	if rec.AutomationWorker {
+		return RestoreResult{}, domain.ErrTaskExecutionClosed
+	}
 	if !m.DispatchGate.Enter() {
 		return RestoreResult{}, dispatch.ErrPaused
 	}

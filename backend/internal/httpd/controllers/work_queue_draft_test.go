@@ -182,3 +182,58 @@ func TestDraftHTTPRaiseCompatibility(t *testing.T) {
 		})
 	}
 }
+
+func TestAutomationWorkerCannotManageQueue(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	now := time.Now().UTC()
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: now}))
+	a, err := st.CreateAutomation(ctx, domain.Automation{AutomationWorker: true, ID: "a", ProjectID: "p", DisplayName: "Worker", Prompt: "Summarize", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Enabled: true, NextRunAt: now, CreatedAt: now, UpdatedAt: now, RRuleText: "FREQ=DAILY", Timezone: "UTC"})
+	require.NoError(t, err)
+	run, _, err := st.CreateAutomationRun(ctx, domain.AutomationRun{ID: "r", AutomationID: a.ID, ScheduledFor: now, Status: domain.AutomationRunSpawning, CreatedAt: now, UpdatedAt: now})
+	require.NoError(t, err)
+	seed := domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Harness: a.Harness, Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now}
+	ordinary, err := st.CreateSession(ctx, seed)
+	require.NoError(t, err)
+	seed.AutomationRunID = &run.ID
+	_, err = st.CreateSession(ctx, seed)
+	require.ErrorIs(t, err, domain.ErrSessionChanged)
+	seed.AutomationWorker = true
+	worker, err := st.CreateSession(ctx, seed)
+	require.NoError(t, err)
+	settings := domain.WorkQueueSettings{TaskType: domain.TaskPlanning, Mode: domain.SessionModeChat, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}}
+	svc := workqueuesvc.New(workqueuesvc.Deps{Store: st, Defaults: func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error) { return settings, nil }})
+	in := workqueuesvc.AgentDraftInput{ClientRequestID: "ordinary", Title: "Trial", Description: "Brief"}
+	item, err := svc.Raise(ctx, "p", ordinary.ID, in)
+	require.NoError(t, err)
+	scoped := caller.WithAgentScope(ctx, string(worker.ID), "p")
+	_, err = svc.Raise(scoped, "p", ordinary.ID, in)
+	require.Error(t, err)
+	_, err = svc.Raise(ctx, "p", worker.ID, in)
+	require.Error(t, err)
+	transition := "mark-pending"
+	_, err = svc.EditDraft(scoped, "p", item.ID, worker.ID, workqueuesvc.AgentDraftEdit{Revision: item.Revision, Transition: &transition})
+	require.Error(t, err)
+	item.Draft = false
+	require.Error(t, st.TransitionWorkQueueDraft(ctx, &item, worker.ID))
+	router := chi.NewRouter()
+	router.Use(caller.Middleware)
+	(&WorkQueueController{Svc: svc}).Register(router)
+	path := "/projects/p/work-queue/drafts/" + item.ID
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", path, ""}, {"DELETE", path + "?revision=1", ""},
+		{"PUT", path, `{"revision":1,"transition":"mark-pending"}`},
+		{"PUT", path, `{"revision":1,"title":"forged"}`},
+		{"POST", "/projects/p/work-queue/raise", `{"clientRequestId":"worker","title":"Trial","description":"Brief"}`},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set(caller.Header, string(worker.ID))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req.WithContext(scoped))
+		require.Equal(t, 403, w.Code, w.Body.String())
+	}
+	saved, err := svc.ReadDraft(caller.WithAgentScope(ctx, string(ordinary.ID), "p"), "p", item.ID, ordinary.ID)
+	require.NoError(t, err)
+	require.True(t, saved.Draft)
+	require.Equal(t, item.Revision, saved.Revision)
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"strings"
@@ -38,7 +39,7 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 	if err != nil {
 		return err
 	}
-	if in.Method == http.MethodGet && (u.Path == "/healthz" || u.Path == "/readyz") {
+	if p.AutomationRunID == "" && in.Method == http.MethodGet && (u.Path == "/healthz" || u.Path == "/readyz") {
 		return nil
 	}
 	actor, err := b.session(ctx, p, p.SessionID)
@@ -48,6 +49,11 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 	write := in.Method != http.MethodGet
 	if write && (actor.IsTerminated || actor.TaskAgentLocked || actor.TaskAgentArchived) {
 		return fmt.Errorf("this agent is stopped, locked or archived")
+	}
+	// Check before reviewer, project, queue and same-session grants. A
+	// previously issued project key must never widen an invocation.
+	if actor.AutomationWorker || p.AutomationRunID != "" {
+		return authorizeAutomation(actor, p, in)
 	}
 	if p.ReviewID != "" {
 		return b.authorizeReview(ctx, p, in, u.Path)
@@ -331,4 +337,29 @@ func (b *Broker) authorizeReview(ctx context.Context, p Principal, in request, p
 		}
 	}
 	return nil // original service retains current-run, verdict and retry guards
+}
+
+// Input and result use the one-shot Chat channel. Only registration of
+// invocation-local paths can cross the scoped CLI. In particular, presentation
+// references may name other sessions, so reject them even on this own route.
+func authorizeAutomation(actor domain.SessionRecord, p Principal, in request) error {
+	denied := fmt.Errorf("automation workers can only register their own artifacts")
+	if !actor.AutomationWorker || actor.AutomationRunID == nil || p.AutomationRunID == "" || string(*actor.AutomationRunID) != p.AutomationRunID ||
+		actor.IsTerminated || actor.CreatedAt.IsZero() || p.ReviewID != "" || in.Method != http.MethodPost ||
+		in.Path != "/api/v1/sessions/"+p.SessionID+"/artifact-registrations" || in.Headers.Get("X-AO-Side-Conversation") != "" {
+		return denied
+	}
+	var body struct {
+		Paths     []string `json:"paths"`
+		RequestID string   `json:"requestId"`
+	}
+	if readJSON(in.Body, &body) != nil || len(body.Paths) == 0 || len(body.Paths) > domain.MaxArtifactRegistrationPaths {
+		return denied
+	}
+	for _, name := range body.Paths {
+		if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:") {
+			return denied
+		}
+	}
+	return nil
 }

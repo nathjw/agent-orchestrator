@@ -46,7 +46,7 @@ func Middleware(next http.Handler) http.Handler {
 }
 
 // agentScope is set only by the authenticated in-process agent CLI bridge.
-type agentScope struct{ Session, Project, Epoch string }
+type agentScope struct{ Session, Project, Epoch, Run string }
 type agentScopeKey struct{}
 
 // WithAgentScope binds identity proven by the scoped agent transport.
@@ -63,16 +63,35 @@ func HasAgentScope(ctx context.Context) bool {
 // AgentScopeMatches verifies transport identity independently of caller headers.
 func AgentScopeMatches(ctx context.Context, session, project string) bool {
 	scope, ok := ctx.Value(agentScopeKey{}).(agentScope)
-	return ok && session != "" && project != "" && scope.Session == session && scope.Project == project
+	return ok && scope.Run == "" && session != "" && project != "" && scope.Session == session && scope.Project == project
 }
 
 // WithAgentIdentity preserves the launch epoch verified by the broker so
 // transactional authorisation can reject a replaced session.
 func WithAgentIdentity(ctx context.Context, session, project, epoch string) context.Context {
-	return context.WithValue(ctx, agentScopeKey{}, agentScope{session, project, epoch})
+	return context.WithValue(ctx, agentScopeKey{}, agentScope{Session: session, Project: project, Epoch: epoch})
 }
 
 func AgentEpochMatches(ctx context.Context, epoch string) bool {
 	scope, ok := ctx.Value(agentScopeKey{}).(agentScope)
 	return ok && epoch != "" && scope.Epoch == epoch
+}
+
+// AgentSession returns the authenticated actor, independent of caller headers.
+// A legacy caller hint may restrict a request but never grants privileges.
+func AgentSession(ctx context.Context) string {
+	if scope, ok := ctx.Value(agentScopeKey{}).(agentScope); ok {
+		return scope.Session
+	}
+	return From(ctx)
+}
+
+// WithAutomationIdentity binds an invocation without granting project scope.
+func WithAutomationIdentity(ctx context.Context, session, project, epoch, run string) context.Context {
+	return context.WithValue(ctx, agentScopeKey{}, agentScope{Session: session, Project: project, Epoch: epoch, Run: run})
+}
+
+func AutomationScopeMatches(ctx context.Context, session, project, epoch, run string) bool {
+	scope, ok := ctx.Value(agentScopeKey{}).(agentScope)
+	return ok && run != "" && scope.Run == run && scope.Session == session && scope.Project == project && scope.Epoch == epoch
 }

@@ -1401,3 +1401,15 @@ type ChatDriverRegistry interface {
 	// all, without probing the local install.
 	SupportsChat(harness domain.AgentHarness) bool
 }
+
+// AutomationChatDriver is a separate, opt-in runtime contract. Ordinary Start,
+// background generation and a request to disable tools are not enforcement.
+// Preflight must reject unsupported hosts. Generate must enforce the same
+// isolation at launch, consume only the supplied environment and scratch root,
+// use fresh provider state and one inference credential, and expose no tools,
+// hooks, network, host files, config, history or secrets to the model.
+// It must release the runtime before returning, including on cancellation.
+type AutomationChatDriver interface {
+	PreflightAutomation(context.Context) error
+	GenerateAutomation(context.Context, ChatStartConfig, string) (string, error)
+}
