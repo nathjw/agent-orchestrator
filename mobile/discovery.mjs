@@ -489,7 +489,7 @@ try {
 		await checkProjects({ page, button, back, before, capture });
 	}
 	if (automations) {
-		await checkAutomations({ page, button, before, capture, back, unfold });
+		await checkAutomations({ page, button, before, capture, back, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (updates) {
 		await checkUpdates({ page, button, before, capture, back });

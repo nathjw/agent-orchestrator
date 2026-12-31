@@ -544,7 +544,8 @@ function layoutReply(input: HTMLTextAreaElement, expanded: boolean, reveal: bool
 	mirror.remove();
 }
 
-export function DraftField({ scope, label, original = "", readOnly = false, editor, submit, placeholder, expanded }: {
+export function DraftField({ scope, label, original = "", readOnly = false, editor, submit, placeholder, expanded, showLabel }: {
+	showLabel?: boolean;
 	editor?: RefObject<HTMLTextAreaElement | null>; submit?: () => void; placeholder?: string; expanded?: boolean;
 	scope: Scope; label: string; original?: string; readOnly?: boolean;
 }) {
@@ -613,7 +614,7 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 			direction: input.selectionDirection, top: input.scrollTop };
 		if (JSON.stringify(next) !== JSON.stringify(store.get(id))) setDraft(next);
 	}
-	return <label className="draft">{!placeholder && label}
+	return <label className="draft">{(!placeholder || showLabel) && label}
 		<textarea ref={ref} aria-label={placeholder ? label : undefined} placeholder={placeholder} rows={editor ? 1 : undefined} readOnly={readOnly}
 			onCompositionStart={() => { composing.current = true; }}
 			onCompositionEnd={() => { composing.current = false; }}

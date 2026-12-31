@@ -1,5 +1,5 @@
 import { Connection, connectionProgress } from "./Header";
-import { Bot, Expand, Layers, ListChecks, SlidersHorizontal, UserRoundCheck, Workflow } from "lucide-react";
+import { Bot, CalendarClock, Monitor, Expand, Layers, ListChecks, SlidersHorizontal, UserRoundCheck, Workflow } from "lucide-react";
 import { Pull } from "./Pull";
 import { DelayedNotice, TaskWarning } from "./Status";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -17,7 +17,7 @@ export interface SettingSection {
 	inline?: ReactNode;
 }
 
-const sectionIcons = { Lane: Layers, Task: Workflow, Agent: Bot, Prerequisites: ListChecks, Reviewers: UserRoundCheck };
+const sectionIcons = { Schedule: CalendarClock, Workspace: Monitor, Lane: Layers, Task: Workflow, Agent: Bot, Prerequisites: ListChecks, Reviewers: UserRoundCheck };
 
 interface Props {
 	refresh: () => unknown;
@@ -31,6 +31,8 @@ interface Props {
 	attachments: ReactNode;
 	sections: SettingSection[];
 	settingsSummary?: string;
+	settingsTitle?: string;
+	settingsFooter?: ReactNode;
 	taskType?: string;
 	issue?: FieldIssue;
 	notices: ReactNode;
@@ -43,7 +45,7 @@ interface Props {
 
 // Keep the writing controls in place. Only the summaries participate in
 // the adaptive split. A single modal owns the actual settings at every size.
-export function BriefEditor({ refresh, title, subtitle, progress, label, close, heading, brief, attachments, sections, settingsSummary, taskType, issue,
+export function BriefEditor({ refresh, title, subtitle, progress, label, close, heading, brief, attachments, sections, settingsSummary, settingsTitle, settingsFooter, taskType, issue,
 	notices, actions, more, disabled, edited, children }: Props) {
 	const size = useWindow();
 	// The editor is modal. Give its header and body ownership of connection
@@ -108,10 +110,12 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 		const open = sheet && settings === name;
 		return <div key={name}>
 			<button type="button" className="ghost setting-summary" disabled={disabled} aria-expanded={sheet ? open : undefined}
-				onClick={() => configure(open ? "" : name)}>
+				onMouseDown={event => {
+					if (settingsTitle && document.activeElement instanceof HTMLTextAreaElement) event.preventDefault();
+				}} onClick={() => configure(open ? "" : name)}>
 				<Icon aria-hidden="true" />
 				<span>{name === "Lane" && <span className="sr-only">Lane · </span>}{summary}<small>{detail}</small>
-					{(sheet || !settingsSummary) && issue?.section === name && <small role="alert">{issue.message}</small>}</span>
+					{(sheet || !settingsSummary) && !(open && name === "Schedule") && issue?.section === name && <small role="alert">{issue.message}</small>}</span>
 				<ChevronIcon direction={open ? "down" : "right"} />
 			</button>
 			{!sheet && inline}
@@ -149,9 +153,12 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 				<div className={split && !focused ? "writing-area split" : "writing-area"}>
 					<div className="writing-column">
 						{brief}
-						<div hidden={focused} className={taskType ? "brief-files launch-files" : "brief-files"}>
+						<div hidden={focused} className={taskType ? "brief-files launch-files" : settingsTitle ? "editor-summaries" : "brief-files"}>
 							{attachments}
-							{taskType ? <>
+							{settingsTitle ? (compact ? <button className="ghost" ref={opener} aria-label="Settings" aria-description={settingsSummary}
+								onMouseDown={event => event.preventDefault()} onClick={() => configure("Agent")}>
+								<SlidersHorizontal />{settingsSummary}
+							</button> : !split && summaries(false)) : taskType ? <>
 								<button type="button" className="ghost" ref={opener} aria-label={"Settings · " + taskType}
 									aria-description={settingsSummary} aria-haspopup="dialog"
 									onMouseDown={event => {
@@ -183,9 +190,9 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 				{more(() => show(false))}
 			</div>
 		</Sheet>}
-		{settings !== undefined && <Sheet title="Settings" progress={connectionProgress(phase, progress)}
-			closeIcon={taskType ? <CheckIcon /> : undefined} close={() => configure(undefined)}>
-			<div className="brief-settings">{summaries(true)}</div>
+		{settings !== undefined && <Sheet title={settingsTitle ?? "Settings"} subtitle={settingsTitle && subtitle} progress={connectionProgress(phase, progress)}
+			closeIcon={taskType || settingsTitle ? <CheckIcon /> : undefined} close={() => configure(undefined)}>
+			<div className="brief-settings">{summaries(true)}{settingsFooter}</div>
 			<Pull name="settings" read={refresh} />
 		</Sheet>}
 		{typeof children === "function" ? children(fix) : children}

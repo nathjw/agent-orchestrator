@@ -70,14 +70,14 @@ interface Controls {
 	change: (next: WorkSettings) => void;
 }
 
-export function WorkTitle({ scope, mode, title, rename }: Pick<Controls, "scope" | "mode"> & {
-	title: string; rename: (title: string) => void;
+export function WorkTitle({ scope, mode, title, rename, placeholder }: Pick<Controls, "scope" | "mode"> & {
+	title: string; rename: (title: string) => void; placeholder?: string;
 }) {
 	const direct = mode === "direct";
 	const name = direct ? "Title · optional" : "Title";
 	const selection = useTextSelection<HTMLTextAreaElement>(scope, name);
 	return <textarea {...selection} autoComplete="off" aria-label={name} data-anchor={name} rows={1}
-		placeholder={name} maxLength={direct ? 100 : 120} value={title}
+		placeholder={placeholder ?? name} maxLength={direct ? 100 : 120} value={title}
 		onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) e.preventDefault(); }}
 		onChange={e => rename(e.target.value.replace(/[\r\n]+/g, " "))} />;
 }

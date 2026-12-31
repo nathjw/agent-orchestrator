@@ -3414,7 +3414,7 @@ it("keeps paused instructions on failed history and refuses a mismatched run or 
 	menu("Automations");
 	const paused = { ...schedule, enabled: false, rrule: "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29", latestRun: occurrence };
 	await respond("listAutomations", { automations: [paused] });
-	expect(calls.at(-1)?.args).toEqual({ limit: 25, cursor: "" });
+	expect(calls.findLast(call => call.op === "listAutomations")?.args).toEqual({ limit: 25, cursor: "" });
 	fireEvent.click(button(/Morning survey/));
 	await respond("getAutomation", { automation: paused });
 	expect(screen.getByText("No upcoming runs")).toBeVisible();
@@ -3462,7 +3462,7 @@ it("reaches an empty automation library on a host with no projects", async () =>
 	render(view([]));
 	fireEvent.click(button(/General Chat/));
 	menu("Automations");
-	expect(calls.at(-1)?.args).toEqual({ limit: 25, cursor: "" });
+	expect(calls.findLast(call => call.op === "listAutomations")?.args).toEqual({ limit: 25, cursor: "" });
 	await respond("listAutomations", { automations: [] });
 	expect(screen.getByText("No automations yet")).toBeVisible();
 });

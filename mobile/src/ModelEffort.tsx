@@ -16,7 +16,7 @@ type Props = {
 	target: string; stale: boolean; closed: boolean;
 };
 
-function effortLabel(value: string) {
+export function effortLabel(value: string) {
 	return value === "xhigh" ? "Extra high" : value.charAt(0).toUpperCase() + value.slice(1);
 }
 
