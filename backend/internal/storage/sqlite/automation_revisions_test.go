@@ -66,3 +66,25 @@ func TestStandaloneAutomationUpgrade(t *testing.T) {
 	forkCount(t, db, "SELECT COUNT(*) FROM automation_versions WHERE automation_id='new'", 1)
 	forkCount(t, db, "SELECT COUNT(*) FROM pragma_foreign_key_check", 0)
 }
+
+func TestAutomationWorktreeUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20261231111219384))
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	const insert = `INSERT INTO automations(id,target,project_id,display_name,prompt,kind,harness,account_id,model,effort,rrule_text,timezone,next_run_at,created_at,updated_at,automation_worker)
+ VALUES(?,?,?,'Daily','clean','worker','codex',?,'m','low','FREQ=DAILY','UTC',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)`
+	forkExec(t, db, insert, "old", "standalone", nil, "explicit")
+	forkExec(t, db, insert, "project", "project", "p", "")
+	require.NoError(t, goose.Up(db, "migrations"))
+	forkCount(t, db, `SELECT COUNT(*) FROM automations WHERE target='standalone' AND project_id IS NULL`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM automation_versions WHERE target='project' AND project_id='p'`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM automation_versions`, 2)
+	_, err := db.Exec(insert, "wrong", "worktree", nil, "explicit")
+	require.Error(t, err)
+	_, err = db.Exec(insert, "invalid", "worktree", "p", "")
+	require.Error(t, err)
+	forkExec(t, db, insert, "run", "worktree", "p", "explicit")
+	forkExec(t, db, `UPDATE automations SET revision=2,prompt='next' WHERE id='run'`)
+	forkCount(t, db, `SELECT COUNT(*) FROM automation_versions WHERE target='worktree' AND project_id='p' AND account_id='explicit'`, 2)
+	forkCount(t, db, `SELECT COUNT(*) FROM pragma_foreign_key_check`, 0)
+}

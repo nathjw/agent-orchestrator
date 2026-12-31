@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -436,8 +437,9 @@ func automationRunToInsert(rec domain.AutomationRun) gen.InsertAutomationRunPara
 }
 
 func automationRunFromGen(row gen.AutomationRun) domain.AutomationRun {
-	return domain.AutomationRun{
-		Revision: nullInt64Ptr(row.Revision), Standalone: row.Standalone, Held: row.Held, Stage: row.Stage, TurnResult: row.TurnResult,
+	run := domain.AutomationRun{
+		WorktreeProjectID: domain.ProjectID(row.WorktreeProjectID),
+		Revision:          nullInt64Ptr(row.Revision), Standalone: row.Standalone, Held: row.Held, Stage: row.Stage, TurnResult: row.TurnResult,
 		ID:             row.ID,
 		AutomationID:   row.AutomationID,
 		ScheduledFor:   row.ScheduledFor,
@@ -452,6 +454,13 @@ func automationRunFromGen(row gen.AutomationRun) domain.AutomationRun {
 		CreatedAt:      row.CreatedAt,
 		UpdatedAt:      row.UpdatedAt,
 	}
+	if row.RepositoryPins != "" {
+		if err := json.Unmarshal([]byte(row.RepositoryPins), &run.Repositories); err != nil {
+			run.Repositories = nil
+			run.Stage, run.ErrorMessage = "ownership", "Invalid repository evidence"
+		}
+	}
+	return run
 }
 
 // ListAutomationRuns returns newest-first history and its filtered total.
@@ -481,4 +490,24 @@ func (s *Store) ListAutomationRuns(ctx context.Context, filter domain.Automation
 		items = append(items, automationRunFromGen(row))
 	}
 	return domain.AutomationRunPage{Items: items, Total: total}, nil
+}
+
+// PinAutomationRepositories publishes all bases together, once, before checkout.
+func (s *Store) PinAutomationRepositories(ctx context.Context, run domain.AutomationRunID, session domain.SessionID, pins []domain.AutomationRepository, now time.Time) error {
+	if len(pins) == 0 {
+		return domain.ErrSessionChanged
+	}
+	data, err := json.Marshal(pins)
+	if err != nil {
+		return err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.PinAutomationRepositories(ctx, gen.PinAutomationRepositoriesParams{
+		ID: run, SessionID: session, RepositoryPins: string(data), UpdatedAt: now,
+	})
+	if err == nil && n != 1 {
+		return domain.ErrSessionChanged
+	}
+	return err
 }

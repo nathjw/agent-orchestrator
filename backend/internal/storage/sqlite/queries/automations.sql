@@ -64,14 +64,15 @@ LIMIT ?;
 INSERT INTO automation_runs (
     id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, revision, standalone
+    created_at, updated_at, revision, standalone, worktree_project_id
 ) VALUES (sqlc.arg(id), sqlc.arg(automation_id), sqlc.arg(scheduled_for),
           sqlc.arg(session_id), sqlc.arg(status), sqlc.arg(attempt_count),
           sqlc.arg(claimed_at), sqlc.arg(lease_expires_at), sqlc.arg(started_at),
           sqlc.arg(finished_at), sqlc.arg(error_message), sqlc.arg(created_at),
           sqlc.arg(updated_at),
           (SELECT revision FROM automations WHERE id = sqlc.arg(automation_id)),
-          (SELECT target='standalone' FROM automations WHERE id = sqlc.arg(automation_id)))
+          (SELECT target='standalone' FROM automations WHERE id = sqlc.arg(automation_id)),
+          (SELECT CASE WHEN target='worktree' THEN project_id ELSE '' END FROM automations WHERE id=sqlc.arg(automation_id)))
 ON CONFLICT (automation_id, scheduled_for) DO NOTHING;
 
 -- name: GetAutomationRun :one
@@ -148,13 +149,13 @@ WHERE id = ? AND status = 'spawning';
 UPDATE automation_runs
 SET status = 'completed', finished_at = ?, claimed_at = NULL,
     lease_expires_at = NULL, error_message = NULL, updated_at = ?
-WHERE id = ? AND status = 'running' AND NOT standalone;
+WHERE id = ? AND status = 'running' AND NOT standalone AND worktree_project_id='';
 
 -- name: FailAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'failed', finished_at = ?, claimed_at = NULL,
     lease_expires_at = NULL, error_message = ?, updated_at = ?
-WHERE id = ? AND status IN ('pending', 'spawning', 'running') AND NOT standalone;
+WHERE id = ? AND status IN ('pending', 'spawning', 'running') AND NOT standalone AND worktree_project_id='';
 
 -- name: SettleDeletedAutomationLaunch :exec
 -- Permanent deletion would otherwise make an accepted launch look like a
@@ -166,7 +167,7 @@ SET status = CASE WHEN (SELECT automation_launch_completed FROM sessions WHERE s
                          THEN NULL ELSE 'Session deleted before automation launch completed' END,
     finished_at = sqlc.arg(now), updated_at = sqlc.arg(now),
     claimed_at = NULL, lease_expires_at = NULL
-WHERE NOT standalone AND status = 'spawning' AND id = (
+WHERE NOT standalone AND worktree_project_id='' AND status = 'spawning' AND id = (
     SELECT automation_run_id FROM sessions WHERE sessions.id = sqlc.arg(session_id) AND is_terminated = 1
 );
 
@@ -174,7 +175,7 @@ WHERE NOT standalone AND status = 'spawning' AND id = (
 UPDATE automation_runs
 SET status = 'pending', claimed_at = NULL, lease_expires_at = NULL,
     error_message = ?, updated_at = ?
-WHERE id = ? AND status = 'spawning' AND NOT standalone;
+WHERE id = ? AND status = 'spawning' AND NOT standalone AND worktree_project_id='';
 
 -- name: GetAutomationReceipt :one
 SELECT * FROM automation_requests WHERE request_id=?;
@@ -189,16 +190,16 @@ ON v.automation_id=r.automation_id AND v.revision=r.revision WHERE r.id=?;
 -- name: CaptureAutomationTurn :execrows
 UPDATE automation_runs SET turn_result=?, session_id=sqlc.arg(session_id),
     started_at=sqlc.arg(started_at), updated_at=sqlc.arg(updated_at)
-WHERE automation_runs.id=sqlc.arg(id) AND standalone AND turn_result='' AND status IN ('spawning','running')
+WHERE automation_runs.id=sqlc.arg(id) AND (standalone OR worktree_project_id<>'') AND turn_result='' AND status IN ('spawning','running')
 AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(session_id)
-    AND s.automation_run_id=automation_runs.id AND s.automation_worker AND s.project_id IS NULL);
+    AND s.automation_run_id=automation_runs.id AND s.automation_worker AND COALESCE(s.project_id,'')=automation_runs.worktree_project_id);
 
 -- name: RecordAutomationStage :execrows
 UPDATE automation_runs SET stage=?, error_message=?, updated_at=sqlc.arg(updated_at),
     status=CASE WHEN sqlc.arg(final_status)<>'' THEN sqlc.arg(final_status) ELSE status END,
     finished_at=CASE WHEN sqlc.arg(final_status)<>'' THEN sqlc.arg(updated_at) ELSE finished_at END,
     lease_expires_at=CASE WHEN sqlc.arg(final_status)<>'' THEN NULL ELSE lease_expires_at END
-WHERE automation_runs.id=sqlc.arg(id) AND standalone AND status IN ('spawning','running')
+WHERE automation_runs.id=sqlc.arg(id) AND (standalone OR worktree_project_id<>'') AND status IN ('spawning','running')
     AND attempt_count=sqlc.arg(attempt_count)
     AND (sqlc.arg(final_status)='' OR
         (turn_result<>'' AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=automation_runs.session_id
@@ -206,8 +207,16 @@ WHERE automation_runs.id=sqlc.arg(id) AND standalone AND status IN ('spawning','
         (turn_result='' AND session_id IS NULL AND NOT EXISTS
           (SELECT 1 FROM sessions s WHERE s.automation_run_id=automation_runs.id)));
 
--- name: RecoverStandaloneClaim :execrows
+-- name: RecoverInvocationClaim :execrows
 UPDATE automation_runs SET status='pending', claimed_at=NULL, lease_expires_at=NULL, updated_at=?
-WHERE automation_runs.id=? AND standalone AND status='spawning' AND attempt_count=?
-  AND session_id IS NULL AND turn_result='' AND NOT EXISTS
+WHERE automation_runs.id=? AND (standalone OR worktree_project_id<>'') AND status='spawning' AND attempt_count=?
+  AND session_id IS NULL AND turn_result='' AND repository_pins='' AND NOT EXISTS
   (SELECT 1 FROM sessions WHERE automation_run_id=automation_runs.id);
+
+-- name: PinAutomationRepositories :execrows
+UPDATE automation_runs SET repository_pins=sqlc.arg(repository_pins), updated_at=sqlc.arg(updated_at)
+WHERE automation_runs.id=sqlc.arg(id) AND status='spawning' AND repository_pins='' AND worktree_project_id<>''
+  AND EXISTS (SELECT 1 FROM sessions s JOIN projects p ON p.id=s.project_id
+    WHERE s.id=sqlc.arg(session_id) AND s.automation_run_id=automation_runs.id
+      AND s.automation_worker AND s.project_id=automation_runs.worktree_project_id
+      AND NOT s.is_terminated AND s.provision_state='provisioning' AND p.archived_at IS NULL);

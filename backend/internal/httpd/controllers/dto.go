@@ -2528,6 +2528,7 @@ type InstallStatusResponse = systeminstall.Job
 
 // AutomationCapabilitiesResponse describes the daemon's scheduling and edit contract.
 type AutomationCapabilitiesResponse struct {
+	Worktree               bool                        `json:"worktree" description:"Use target worktree with a projectId and standaloneProfiles choice. Each run fetches the configured default branch for the root and every registered child. Local changes are discarded."`
 	Standalone             bool                        `json:"standalone" description:"Supports standalone Chat workers. Writes require requestId and edits also require expectedRevision. Resume leaves held runs pending."`
 	StandaloneProfiles     []AutomationProfileResponse `json:"standaloneProfiles" description:"Available one-shot, tool-free Chat settings. Empty when no isolated credential is configured."`
 	RunDetail              bool                        `json:"runDetail"`
@@ -2593,7 +2594,8 @@ type AutomationCronCapabilities struct {
 
 // PreviewAutomationRequest accepts a new schedule or a partial edit.
 type PreviewAutomationRequest struct {
-	Target       string  `json:"target,omitempty" enum:"project,standalone"`
+	ProjectID    string  `json:"projectId,omitempty" description:"Registered repository or workspace for the worktree target."`
+	Target       string  `json:"target,omitempty" enum:"project,standalone,worktree"`
 	AccountID    string  `json:"accountId,omitempty"`
 	Harness      string  `json:"harness,omitempty"`
 	Model        string  `json:"model,omitempty"`
@@ -2605,18 +2607,28 @@ type PreviewAutomationRequest struct {
 	Count        *int    `json:"count,omitempty" minimum:"1" maximum:"16" description:"Defaults to five future instants."`
 }
 
+// AutomationRepositoryResponse identifies a registered checkout without exposing credentials or host paths.
+type AutomationRepositoryResponse struct {
+	Name         string `json:"name"`
+	RelativePath string `json:"relativePath"`
+	Remote       string `json:"remote"`
+	Branch       string `json:"branch"`
+	SHA          string `json:"sha,omitempty"`
+}
+
 // PreviewAutomationResponse uses UTC instants and a rule with its durable DTSTART.
 type PreviewAutomationResponse struct {
-	WorkerInstructions string      `json:"workerInstructions,omitempty" description:"Standing system instructions for a standalone worker. The saved task and occurrence metadata are sent separately."`
-	RRule              string      `json:"rrule"`
-	Timezone           string      `json:"timezone"`
-	Anchor             time.Time   `json:"anchor"`
-	NextRuns           []time.Time `json:"nextRuns"`
+	WorkerInstructions string                         `json:"workerInstructions,omitempty" description:"Standing system instructions for a restricted worker. The saved task and occurrence metadata are sent separately."`
+	Repositories       []AutomationRepositoryResponse `json:"repositories,omitempty" description:"Worktree scope and configured branches. Commits are fetched and pinned at launch."`
+	RRule              string                         `json:"rrule"`
+	Timezone           string                         `json:"timezone"`
+	Anchor             time.Time                      `json:"anchor"`
+	NextRuns           []time.Time                    `json:"nextRuns"`
 }
 
 // AutomationVersionResponse is one saved configuration without mutable scheduler state.
 type AutomationVersionResponse struct {
-	Target       string    `json:"target,omitempty" enum:"project,standalone"`
+	Target       string    `json:"target,omitempty" enum:"project,standalone,worktree"`
 	AccountID    string    `json:"accountId,omitempty"`
 	AutomationID string    `json:"automationId"`
 	Revision     int64     `json:"revision"`
@@ -2663,10 +2675,10 @@ type ListAutomationRunsQuery struct {
 
 // CreateAutomationRequest is the body accepted when creating an automation.
 type CreateAutomationRequest struct {
-	Target      string `json:"target,omitempty" enum:"project,standalone"`
+	Target      string `json:"target,omitempty" enum:"project,standalone,worktree"`
 	AccountID   string `json:"accountId,omitempty"`
-	RequestID   string `json:"requestId,omitempty" maxLength:"128" description:"Required for standalone writes. Replay the same request with this ID to recover its original response."`
-	ProjectID   string `json:"projectId,omitempty" description:"Required for project automations and forbidden for standalone workers."`
+	RequestID   string `json:"requestId,omitempty" maxLength:"128" description:"Required for standalone and worktree writes. Replay the same request with this ID to recover its original response."`
+	ProjectID   string `json:"projectId,omitempty" description:"Required for project and worktree targets. Omit for standalone."`
 	DisplayName string `json:"displayName"`
 	Prompt      string `json:"prompt"`
 	UseCase     string `json:"useCase,omitempty" enum:"pr_review,issue_triage,repo_digest,ci_triage,release_notes,security_audit,dependency_maintenance,docs_maintenance,other,unknown"`
@@ -2684,7 +2696,7 @@ type CreateAutomationRequest struct {
 
 // UpdateAutomationRequest is the partial body accepted when updating an automation.
 type UpdateAutomationRequest struct {
-	RequestID        string  `json:"requestId,omitempty" maxLength:"128" description:"Required for standalone writes. Replay the same request with this ID to recover its original response."`
+	RequestID        string  `json:"requestId,omitempty" maxLength:"128" description:"Required for standalone and worktree writes. Replay the same request with this ID to recover its original response."`
 	AccountID        *string `json:"accountId,omitempty"`
 	ExpectedRevision *int64  `json:"expectedRevision,omitempty" minimum:"1" description:"Reject a stale save with HTTP 409. Omit for legacy clients."`
 	DisplayName      *string `json:"displayName,omitempty"`
@@ -2717,7 +2729,7 @@ type AutomationRunSummaryResponse struct {
 
 // AutomationResponse is the API representation of an automation definition.
 type AutomationResponse struct {
-	Target      string                        `json:"target,omitempty" enum:"project,standalone"`
+	Target      string                        `json:"target,omitempty" enum:"project,standalone,worktree"`
 	AccountID   string                        `json:"accountId,omitempty"`
 	Revision    int64                         `json:"revision" minimum:"1"`
 	ID          string                        `json:"id"`
@@ -2754,22 +2766,23 @@ type ListAutomationsResponse struct {
 
 // AutomationRunResponse is the API representation of one scheduled occurrence.
 type AutomationRunResponse struct {
-	Held           bool       `json:"held,omitempty" description:"Materialized before pause. Will not dispatch on resume."`
-	Stage          string     `json:"stage,omitempty"`
-	Revision       *int64     `json:"revision,omitempty" description:"Configuration revision at materialization. Absent for legacy runs."`
-	ID             string     `json:"id"`
-	AutomationID   string     `json:"automationId"`
-	ScheduledFor   time.Time  `json:"scheduledFor"`
-	SessionID      string     `json:"sessionId,omitempty"`
-	Status         string     `json:"status" enum:"pending,spawning,running,completed,failed"`
-	AttemptCount   int64      `json:"attemptCount"`
-	ClaimedAt      *time.Time `json:"claimedAt,omitempty"`
-	LeaseExpiresAt *time.Time `json:"leaseExpiresAt,omitempty"`
-	StartedAt      *time.Time `json:"startedAt,omitempty"`
-	FinishedAt     *time.Time `json:"finishedAt,omitempty"`
-	ErrorMessage   string     `json:"errorMessage,omitempty"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	UpdatedAt      time.Time  `json:"updatedAt"`
+	Repositories   []AutomationRepositoryResponse `json:"repositories,omitempty" description:"Exact commits pinned before checkout, retained after local changes are discarded."`
+	Held           bool                           `json:"held,omitempty" description:"Materialized before pause. Will not dispatch on resume."`
+	Stage          string                         `json:"stage,omitempty"`
+	Revision       *int64                         `json:"revision,omitempty" description:"Configuration revision at materialization. Absent for legacy runs."`
+	ID             string                         `json:"id"`
+	AutomationID   string                         `json:"automationId"`
+	ScheduledFor   time.Time                      `json:"scheduledFor"`
+	SessionID      string                         `json:"sessionId,omitempty"`
+	Status         string                         `json:"status" enum:"pending,spawning,running,completed,failed"`
+	AttemptCount   int64                          `json:"attemptCount"`
+	ClaimedAt      *time.Time                     `json:"claimedAt,omitempty"`
+	LeaseExpiresAt *time.Time                     `json:"leaseExpiresAt,omitempty"`
+	StartedAt      *time.Time                     `json:"startedAt,omitempty"`
+	FinishedAt     *time.Time                     `json:"finishedAt,omitempty"`
+	ErrorMessage   string                         `json:"errorMessage,omitempty"`
+	CreatedAt      time.Time                      `json:"createdAt"`
+	UpdatedAt      time.Time                      `json:"updatedAt"`
 }
 
 // ListAutomationRunsResponse is one page of automation run history.

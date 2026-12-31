@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/scratch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -25,7 +26,7 @@ func (m *Manager) invocationWorkspace() (*scratch.Workspace, error) {
 
 // Only this registered, non-resumable call can produce a turn receipt. Keep
 // dispatch admission and the harness reservation until the driver drains.
-func (m *Manager) spawnStandalone(ctx context.Context, cfg ports.SpawnConfig, driver ports.AutomationChatDriver, release func()) (domain.SessionRecord, int, int, error) {
+func (m *Manager) spawnInvocation(ctx context.Context, cfg ports.SpawnConfig, driver ports.AutomationChatDriver, release func()) (domain.SessionRecord, int, int, error) {
 	var empty domain.SessionRecord
 	store, ok := m.store.(automationTurns)
 	if !ok || cfg.AgentAccountID == "" || !m.DispatchGate.Enter() {
@@ -39,10 +40,6 @@ func (m *Manager) spawnStandalone(ctx context.Context, cfg ports.SpawnConfig, dr
 			m.DispatchGate.Leave()
 		}
 	}()
-	workspace, err := m.invocationWorkspace()
-	if err != nil {
-		return empty, 0, 0, err
-	}
 	seed := m.automationSeed(cfg)
 	seed.ProvisionState = domain.SessionProvisionProvisioning
 	rec, fresh, err := m.store.CreateAutomationSession(ctx, seed)
@@ -59,23 +56,14 @@ func (m *Manager) spawnStandalone(ctx context.Context, cfg ports.SpawnConfig, dr
 			finish()
 		}
 	}()
-	ws, err := workspace.CreateInvocation(rec.ID)
+	var path string
+	if cfg.AutomationWorktree {
+		path, err = m.provisionAutomationWorktree(turnCtx, rec, &cfg)
+	} else {
+		path, err = m.provisionAutomationScratch(turnCtx, rec, cfg)
+	}
 	if err != nil {
 		return empty, 0, 0, err
-	}
-	// Cancellation must not strand a newly reserved directory without an owner.
-	publishCtx, done := spawnRollbackContext(turnCtx)
-	persisted, err := m.store.SetSessionProvisionedWorkspace(publishCtx, rec.ID, "", ws.Path, "", m.clock())
-	done()
-	if err != nil || !persisted {
-		rollbackCtx, cancelRollback := spawnRollbackContext(turnCtx)
-		defer cancelRollback()
-		cleanupErr := workspace.DestroyInvocation(rollbackCtx, ws)
-		if cleanupErr != nil {
-			keepErr := m.retainInvocation(invocationRecovery{RunID: *cfg.AutomationRunID, SessionID: rec.ID, WorkspacePath: ws.Path})
-			return empty, 0, 0, errors.Join(domain.ErrSessionChanged, err, cleanupErr, keepErr)
-		}
-		return empty, 0, 0, errors.Join(domain.ErrSessionChanged, err)
 	}
 	ready, err := m.store.SetSessionProvisionState(turnCtx, rec.ID, domain.SessionProvisionReady, "", m.clock())
 	if err != nil || !ready {
@@ -85,7 +73,7 @@ func (m *Manager) spawnStandalone(ctx context.Context, cfg ports.SpawnConfig, dr
 	if err != nil {
 		return empty, 0, 0, err
 	}
-	if rec.IsTerminated || !rec.AutomationLaunchCompleted || rec.Metadata.WorkspacePath != ws.Path {
+	if rec.IsTerminated || !rec.AutomationLaunchCompleted || rec.Metadata.WorkspacePath != path {
 		return empty, 0, 0, domain.ErrSessionChanged
 	}
 	handedOff = true
@@ -94,7 +82,7 @@ func (m *Manager) spawnStandalone(ctx context.Context, cfg ports.SpawnConfig, dr
 		defer release()
 		defer finish()
 		turn := domain.AutomationTurn{Brief: cfg.Prompt, ID: *cfg.AutomationRunID, SessionID: rec.ID, StartedAt: m.clock().UTC()}
-		answer, err := m.runAutomationWorker(turnCtx, rec, cfg, driver, ws.Path)
+		answer, err := m.runAutomationWorker(turnCtx, rec, cfg, driver, path)
 		turn.FinishedAt = m.clock().UTC()
 		switch {
 		case turnCtx.Err() != nil || errors.Is(err, context.Canceled):
@@ -113,7 +101,7 @@ func (m *Manager) spawnStandalone(ctx context.Context, cfg ports.SpawnConfig, dr
 		defer done()
 		if err := store.CaptureAutomationTurn(captureCtx, turn); err != nil {
 			keepErr := m.retainInvocation(invocationRecovery{RunID: turn.ID, SessionID: rec.ID, Turn: &turn})
-			m.logger.Error("capture standalone automation turn", "session", rec.ID, "error", errors.Join(err, keepErr))
+			m.logger.Error("capture automation turn", "session", rec.ID, "error", errors.Join(err, keepErr))
 		}
 	})
 	return rec, len(cfg.Prompt), len(automation.WorkerInstructions), nil
@@ -132,8 +120,8 @@ func (m *Manager) ReclaimAutomation(ctx context.Context, id domain.SessionID, ru
 	if err != nil {
 		return err
 	}
-	if !found || !run.Standalone || run.SessionID == nil || *run.SessionID != id || run.TurnResult == "" ||
-		!rec.IsTerminated || !rec.AutomationWorker || rec.ProjectID != "" || rec.AutomationRunID == nil || *rec.AutomationRunID != runID {
+	if !found || !run.Restricted() || run.SessionID == nil || *run.SessionID != id || run.TurnResult == "" ||
+		!rec.IsTerminated || !rec.AutomationWorker || rec.ProjectID != run.WorktreeProjectID || rec.AutomationRunID == nil || *rec.AutomationRunID != runID {
 		return domain.ErrSessionChanged
 	}
 	pending, err := m.invocationRecovery(id, runID)
@@ -147,7 +135,14 @@ func (m *Manager) ReclaimAutomation(ctx context.Context, id domain.SessionID, ru
 		}
 		path = pending.WorkspacePath
 	}
-	if path != "" {
+	if run.WorktreeProjectID != "" {
+		if pending.WorkspacePath != "" {
+			return domain.ErrSessionChanged
+		}
+		if err := gitworktree.ReclaimAutomation(ctx, m.automationWorktreeBase(), rec, run.Repositories); err != nil {
+			return err
+		}
+	} else if path != "" {
 		workspace, err := m.invocationWorkspace()
 		if err != nil {
 			return err
@@ -162,4 +157,31 @@ func (m *Manager) ReclaimAutomation(ctx context.Context, id domain.SessionID, ru
 		}
 	}
 	return nil
+}
+
+func (m *Manager) provisionAutomationScratch(turnCtx context.Context, rec domain.SessionRecord, cfg ports.SpawnConfig) (string, error) {
+	workspace, err := m.invocationWorkspace()
+	if err != nil {
+		return "", err
+	}
+	ws, err := workspace.CreateInvocation(rec.ID)
+	if err != nil {
+		return "", err
+	}
+	// Cancellation must not strand a newly reserved directory without an owner.
+	publishCtx, done := spawnRollbackContext(turnCtx)
+	persisted, err := m.store.SetSessionProvisionedWorkspace(publishCtx, rec.ID, "", ws.Path, "", m.clock())
+	done()
+	if err != nil || !persisted {
+		rollbackCtx, cancelRollback := spawnRollbackContext(turnCtx)
+		defer cancelRollback()
+		cleanupErr := workspace.DestroyInvocation(rollbackCtx, ws)
+		if cleanupErr != nil {
+			keepErr := m.retainInvocation(invocationRecovery{RunID: *cfg.AutomationRunID, SessionID: rec.ID, WorkspacePath: ws.Path})
+			return "", errors.Join(domain.ErrSessionChanged, err, cleanupErr, keepErr)
+		}
+		return "", errors.Join(domain.ErrSessionChanged, err)
+	}
+
+	return ws.Path, nil
 }

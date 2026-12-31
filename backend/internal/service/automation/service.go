@@ -110,7 +110,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		return domain.Automation{}, apierr.Internal("AUTOMATION_CREATE_FAILED", "Failed to create automation")
 	}
 	var req domain.AutomationRequest
-	if input.Target == domain.AutomationStandalone {
+	if domain.RestrictedAutomation(input.Target) {
 		var saved domain.Automation
 		var replay bool
 		var err error
@@ -119,7 +119,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 			return saved, err
 		}
 	} else if input.Target != "" && input.Target != domain.AutomationProject || input.AccountID != "" || input.RequestID != "" {
-		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone for restricted Chat workers", nil)
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone or worktree for restricted Chat workers", nil)
 	}
 	if input.TemplateID == "" {
 		input.TemplateID = domain.AutomationTemplateCustom
@@ -168,7 +168,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		enabled = *input.Enabled
 	}
 	rec := domain.Automation{
-		Target: input.Target, AccountID: input.AccountID, AutomationWorker: input.Target == domain.AutomationStandalone,
+		Target: input.Target, AccountID: input.AccountID, AutomationWorker: domain.RestrictedAutomation(input.Target),
 		ID:          domain.AutomationID("automation-" + s.newID()),
 		ProjectID:   input.ProjectID,
 		DisplayName: displayName,
@@ -187,8 +187,8 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
-	if rec.Target == domain.AutomationStandalone {
-		if err := s.validateProfile(ctx, rec); err != nil {
+	if domain.RestrictedAutomation(rec.Target) {
+		if err := s.validateRestricted(ctx, rec); err != nil {
 			return domain.Automation{}, err
 		}
 		return s.save(ctx, req, rec, nil, false)
@@ -269,9 +269,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, err
 	}
 	var req domain.AutomationRequest
-	if rec.Target == domain.AutomationStandalone {
+	if domain.RestrictedAutomation(rec.Target) {
 		if input.ExpectedRevision == nil {
-			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_REVISION", "Standalone edits require expectedRevision", nil)
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_REVISION", "Restricted edits require expectedRevision", nil)
 		}
 		var saved domain.Automation
 		var replay bool
@@ -351,13 +351,13 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 			expectedNext = &original.NextRunAt
 		}
 	}
-	if rec.Target == domain.AutomationStandalone {
+	if domain.RestrictedAutomation(rec.Target) {
 		// Pausing must remain possible if the selected credential disappeared.
 		pauseOnly := input.Enabled != nil && !*input.Enabled
 		withoutPause := rec
 		withoutPause.Enabled = original.Enabled
 		if !pauseOnly || withoutPause != original {
-			if err := s.validateProfile(ctx, rec); err != nil {
+			if err := s.validateRestricted(ctx, rec); err != nil {
 				return domain.Automation{}, err
 			}
 		}
@@ -407,6 +407,7 @@ func (s *Service) Versions(ctx context.Context, id domain.AutomationID, before, 
 
 // PreviewInput can describe a new schedule or a partial edit to an existing one.
 type PreviewInput struct {
+	ProjectID                        domain.ProjectID
 	Target, AccountID, Model, Effort string
 	Harness                          domain.AgentHarness
 	AutomationID                     domain.AutomationID
@@ -419,6 +420,7 @@ type PreviewInput struct {
 type PreviewResult struct {
 	Schedule
 	WorkerInstructions string
+	Repositories       []domain.AutomationRepository
 }
 
 // Preview is read-only. It uses the same clock, edit semantics and recurrence
@@ -439,10 +441,12 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 			return PreviewResult{}, err
 		}
 	}
-	var instructions string
-	if input.Target == domain.AutomationStandalone || rec.Target == domain.AutomationStandalone {
-		instructions = WorkerInstructions
-		if input.AutomationID != "" && rec.Target != domain.AutomationStandalone || input.Target != "" && input.Target != domain.AutomationStandalone {
+	var result PreviewResult
+	if domain.RestrictedAutomation(input.Target) || domain.RestrictedAutomation(rec.Target) {
+		result.WorkerInstructions = WorkerInstructions
+		if input.AutomationID == "" {
+			rec.Target, rec.ProjectID = input.Target, input.ProjectID
+		} else if input.Target != "" && input.Target != rec.Target || input.ProjectID != "" && input.ProjectID != rec.ProjectID {
 			return PreviewResult{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Cannot change the automation target", nil)
 		}
 		rec.Kind = domain.KindWorker
@@ -461,15 +465,22 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 		if err := s.validateProfile(ctx, rec); err != nil {
 			return PreviewResult{}, err
 		}
-	} else if input.Target != "" && input.Target != domain.AutomationProject || input.AccountID != "" || input.Harness != "" || input.Model != "" || input.Effort != "" {
-		return PreviewResult{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone to preview a restricted worker", nil)
+	} else if input.ProjectID != "" || input.Target != "" && input.Target != domain.AutomationProject || input.AccountID != "" || input.Harness != "" || input.Model != "" || input.Effort != "" {
+		return PreviewResult{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone or worktree to preview a restricted worker", nil)
 	}
 	schedule, err := scheduleForEdit(rec, input.RRule, input.Cron, input.Timezone, s.clock().UTC())
 	if err != nil {
 		return PreviewResult{}, err
 	}
+	if rec.Target == domain.AutomationWorktree {
+		result.Repositories, err = s.previewWorktree(ctx, rec.ProjectID)
+		if err != nil {
+			return PreviewResult{}, err
+		}
+	}
 	schedule.NextRuns = schedule.NextRuns[:min(count, len(schedule.NextRuns))]
-	return PreviewResult{Schedule: schedule, WorkerInstructions: instructions}, nil
+	result.Schedule = schedule
+	return result, nil
 }
 
 func scheduleForEdit(rec domain.Automation, rule, cron, zone *string, now time.Time) (Schedule, error) {
@@ -502,8 +513,8 @@ func (s *Service) Delete(ctx context.Context, id domain.AutomationID) error {
 	if err != nil {
 		return err
 	}
-	if rec.Target == domain.AutomationStandalone {
-		return apierr.Conflict("AUTOMATION_PAUSE_REQUIRED", "Pause standalone automations with a guarded edit to preserve their run history", nil)
+	if domain.RestrictedAutomation(rec.Target) {
+		return apierr.Conflict("AUTOMATION_PAUSE_REQUIRED", "Pause restricted automations with a guarded edit to preserve their run history", nil)
 	}
 	ok, err := s.store.DeleteAutomation(ctx, id)
 	if err != nil {

@@ -103,10 +103,12 @@ type AutomationPage struct {
 
 // AutomationRun is the durable execution record for one scheduled occurrence.
 type AutomationRun struct {
-	Standalone bool   `json:"-"`
-	Held       bool   `json:"held,omitempty"`
-	Stage      string `json:"stage,omitempty"`
-	TurnResult string `json:"-"`
+	WorktreeProjectID ProjectID              `json:"worktreeProjectId,omitempty"`
+	Repositories      []AutomationRepository `json:"repositories,omitempty"`
+	Standalone        bool                   `json:"-"`
+	Held              bool                   `json:"held,omitempty"`
+	Stage             string                 `json:"stage,omitempty"`
+	TurnResult        string                 `json:"-"`
 
 	Revision       *int64              `json:"revision,omitempty"` // Unknown for pre-upgrade occurrences.
 	ID             AutomationRunID     `json:"id"`
@@ -172,6 +174,7 @@ type AutomationVersionPage struct {
 const (
 	AutomationProject    = "project"
 	AutomationStandalone = "standalone"
+	AutomationWorktree   = "worktree"
 )
 
 // AutomationProfile is an explicit, isolated Chat inference choice.
@@ -207,3 +210,21 @@ type AutomationRequest struct {
 }
 
 var ErrAutomationRequestConflict = errors.New("automation request identity has already been used")
+
+// AutomationRepository describes a selected registered repository. Only runs
+// carry commit evidence. Never include a remote URL or host checkout path.
+type AutomationRepository struct {
+	Name         string `json:"name"`
+	RelativePath string `json:"relativePath"`
+	Remote       string `json:"remote"`
+	Branch       string `json:"branch"`
+	SHA          string `json:"sha,omitempty"`
+}
+
+func RestrictedAutomation(target string) bool {
+	return target == AutomationStandalone || target == AutomationWorktree
+}
+
+func (r AutomationRun) Restricted() bool {
+	return r.Standalone || r.WorktreeProjectID != ""
+}
