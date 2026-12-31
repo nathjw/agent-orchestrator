@@ -26,8 +26,12 @@ type automationClaims interface {
 func (m *Manager) AutomationAgent(ctx context.Context, id domain.ProjectID, h domain.AgentHarness) domain.AutomationAgent {
 	a := domain.AutomationAgent{Harness: h, Unavailable: "Chat is unavailable for this agent on this host", MemoryStatus: "unavailable"}
 	project, err := m.loadProject(ctx, id)
+	if err != nil || id != "" && (project.ID != string(id) || !project.ArchivedAt.IsZero()) {
+		a.Unavailable = "The selected project is unavailable"
+		return a
+	}
 	catalog, ok := m.chat.(unattendedCatalog)
-	if err != nil || !ok || m.agents == nil || !m.chat.SupportsChat(h) {
+	if !ok || m.agents == nil || !m.chat.SupportsChat(h) {
 		return a
 	}
 	if _, ok := m.agents.Agent(h); !ok {

@@ -62,11 +62,16 @@ func scheduledManager(store sessionmanager.Store, st *sqlite.Store, root string,
 	if err != nil {
 		panic(err)
 	}
-	mgr := sessionmanager.New(sessionmanager.Deps{Workspace: workspace, DataDir: root, Store: store, Chat: chatLauncher{svc: runtime}, Clock: clock, Lifecycle: life, Agents: cachedBinaryAgents{d.Harness(): scheduledAgent{}}, Defaults: d.defaults})
+	if d.workspace == nil {
+		d.workspace = workspace
+	}
+	mgr := sessionmanager.New(sessionmanager.Deps{Workspace: d.workspace, AgentCLI: d.broker, DataDir: root, Store: store, Chat: chatLauncher{svc: runtime}, Clock: clock, Lifecycle: life, Agents: cachedBinaryAgents{d.Harness(): scheduledAgent{}}, Defaults: d.defaults})
 	return mgr, runtime
 }
 
 type scheduledDriver struct {
+	broker          *agentcli.Broker
+	workspace       ports.Workspace
 	chatStore       chat.Store
 	prepare         bool
 	ackAfterDenial  func(string)
@@ -216,13 +221,30 @@ func (c *scheduledConversation) SendTurn(_ context.Context, msg ports.ChatUserMe
 	return ports.ChatTurnRef{ProviderTurnID: "opening"}, nil
 }
 
+func scheduledTestInput(t *testing.T, st *sqlite.Store, project bool) automation.CreateInput {
+	t.Helper()
+	input := standaloneInput()
+	if project {
+		human := filepath.Join(t.TempDir(), "human")
+		worktreeRemote(t, human)
+		require.NoError(t, st.UpsertProject(t.Context(), domain.ProjectRecord{ID: "p", Path: human, RegisteredAt: time.Now()}))
+		input.ProjectID, input.Target = "p", domain.AutomationWorktree
+	}
+	return input
+}
+
 func TestAutomationUnexpectedApproval(t *testing.T) {
+	t.Run("standalone", func(t *testing.T) { testAutomationUnexpectedApproval(t, false) })
+	t.Run("project", func(t *testing.T) { testAutomationUnexpectedApproval(t, true) })
+}
+
+func testAutomationUnexpectedApproval(t *testing.T, project bool) {
 	ctx := t.Context()
 	st := sqlitetest.MustOpen(t)
 	denied := make(chan string, 1)
 	sessions := standaloneSessions(st, t.TempDir(), scheduledDriver{deny: denied})
 	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager})
-	a, err := svc.Create(ctx, standaloneInput())
+	a, err := svc.Create(ctx, scheduledTestInput(t, st, project))
 	require.NoError(t, err)
 	require.NoError(t, svc.Tick(ctx, a.NextRunAt))
 	select {
@@ -406,6 +428,11 @@ func TestAutomationLoginAndPolicy(t *testing.T) {
 }
 
 func TestAutomationStopDuringProviderStartup(t *testing.T) {
+	t.Run("standalone", func(t *testing.T) { testAutomationStopDuringProviderStartup(t, false) })
+	t.Run("project", func(t *testing.T) { testAutomationStopDuringProviderStartup(t, true) })
+}
+
+func testAutomationStopDuringProviderStartup(t *testing.T, project bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	st := sqlitetest.MustOpen(t)
@@ -417,7 +444,7 @@ func TestAutomationStopDuringProviderStartup(t *testing.T) {
 	}}
 	sessions := standaloneSessions(st, t.TempDir(), driver)
 	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager})
-	a, err := svc.Create(ctx, standaloneInput())
+	a, err := svc.Create(ctx, scheduledTestInput(t, st, project))
 	require.NoError(t, err)
 	finished := make(chan error, 1)
 	go func() { finished <- svc.Tick(ctx, a.NextRunAt) }()

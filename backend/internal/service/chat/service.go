@@ -613,6 +613,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	}
 	if cfg.AutomationInvocation {
 		if !sessionFound || !sessionRecord.AutomationInvocation || sessionRecord.AutomationRunID == nil || sessionRecord.IsTerminated || !sessionRecord.ProvisionState.IsProvisioning() ||
+			cfg.ProjectID != sessionRecord.ProjectID || cfg.WorkspacePath == "" || cfg.WorkspacePath != sessionRecord.Metadata.WorkspacePath ||
 			sessionRecord.Metadata.ControllerGeneration != "" || cfg.ProviderConversationID != "" || cfg.ProviderSwitch != nil || cfg.ProviderHandoff != nil ||
 			cfg.Harness != sessionRecord.Harness || !cfg.CheckLaunchApproval || cfg.Permissions != sessionRecord.Metadata.Permissions || !unattendedPolicy(cfg.Harness, cfg.Permissions, caps) {
 			return nil, ErrApprovalChanged

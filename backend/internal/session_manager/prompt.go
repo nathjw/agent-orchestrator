@@ -39,6 +39,7 @@ type taskPromptConfig struct {
 }
 
 type systemPromptConfig struct {
+	ScheduledProject      bool
 	Guidance              domain.PromptGuidance
 	Role                  sessionPromptRole
 	TaskType              domain.TaskType
@@ -55,6 +56,8 @@ type systemPromptConfig struct {
 
 // Spawn resolves this before prepared-row promotion; restore reads saved policy.
 type promptTaskPolicy struct {
+	ScheduledProject  bool
+	Workspace         string
 	ExpectedMemoryKey string
 	UseMemories       bool
 	Harness           domain.AgentHarness
@@ -66,6 +69,7 @@ type promptTaskPolicy struct {
 // rules file. It backs both AgentRules/AgentRulesFile (worker role) and
 // OrchestratorRules/OrchestratorRulesFile (orchestrator role), so the field names stay role-neutral.
 type projectRulesConfig struct {
+	Confined    bool
 	ProjectPath string
 	Rules       string
 	RulesFile   string
@@ -150,6 +154,13 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 			sections = append(sections, "## Project-Specific Orchestrator Rules\n"+rules)
 		}
 	case sessionPromptRoleWorker:
+		if cfg.ScheduledProject {
+			sections = append(sections, fmt.Sprintf("## Scheduled project\n\nProject %s (%s). Work only in the disposable checkout at `%s`. The task lists the exact remote, branch and detached commit for each relative path. Save files you want to keep in the session artifact directory and register them before this turn ends. Queue actions require a separate grant.", projectName(cfg.Project), cfg.Project.ID, cfg.Project.Path), workerContainerLabelPrompt())
+			if rules := strings.TrimSpace(cfg.ProjectRules); rules != "" {
+				sections = append(sections, "## Project Rules\n"+rules)
+			}
+			break
+		}
 		if workflow := taskWorkflowPrompt(cfg.TaskType); workflow != "" {
 			sections = append(sections, workflow)
 		}
@@ -188,10 +199,13 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 			sections = append(sections, domain.GuidanceSection("Implementation", guidance.Implementation))
 		}
 	}
-	if !cfg.Standalone && cfg.Project.ID != "" {
+	if !cfg.ScheduledProject && !cfg.Standalone && cfg.Project.ID != "" {
 		sections = append(sections, queueAgentDraftPrompt)
 	}
-	sections = append(sections, userOrientationPrompt(), externalCommunicationPrompt(), publishingScopePrompt())
+	sections = append(sections, userOrientationPrompt(), externalCommunicationPrompt())
+	if !cfg.ScheduledProject {
+		sections = append(sections, publishingScopePrompt())
+	}
 	if zone := timeZonePrompt(cfg.TimeZone); zone != "" {
 		sections = append(sections, zone)
 	}
@@ -247,7 +261,18 @@ func buildProjectRules(cfg projectRulesConfig) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", cfg.RulesFileField, err)
 		}
-		data, err := os.ReadFile(path) //nolint:gosec // path is project config validated as repo-relative
+		var data []byte
+		if cfg.Confined {
+			// Even a reviewed relative name can be a symlink in a new commit.
+			root, openErr := os.OpenRoot(cfg.ProjectPath)
+			if openErr != nil {
+				return "", openErr
+			}
+			defer root.Close()
+			data, err = root.ReadFile(filepath.Clean(rel))
+		} else {
+			data, err = os.ReadFile(path) //nolint:gosec // path is project config validated as repo-relative
+		}
 		if err != nil {
 			return "", fmt.Errorf("read %s %s: %w", cfg.RulesFileField, rel, err)
 		}

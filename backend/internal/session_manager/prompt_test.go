@@ -237,3 +237,18 @@ func TestBuildTaskPrompt_StackedTaskNamesItsBase(t *testing.T) {
 		t.Fatalf("empty prompt = %q", got)
 	}
 }
+
+func TestBuildProjectRules_AutomationCannotReadOutsideCheckout(t *testing.T) {
+	checkout := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "rules.md")
+	if err := os.WriteFile(outside, []byte("unrelated guidance"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(checkout, "rules.md")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	got, err := buildProjectRules(projectRulesConfig{ProjectPath: checkout, Confined: true, RulesFile: "rules.md", RulesFileField: "agentRulesFile"})
+	if err == nil || got != "" {
+		t.Fatalf("read rules outside the pinned workspace: %q, %v", got, err)
+	}
+}
