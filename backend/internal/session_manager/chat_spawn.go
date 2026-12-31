@@ -222,13 +222,18 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	}
 
 	var diffBaseSHA, diffBaseRef string
-	if in.projectKind == domain.ProjectKindSingleRepo {
+	if in.cfg.AutomationInvocation && in.cfg.ProjectID != "" {
+		diffBaseSHA, diffBaseRef = in.workspace.BaseSHA, in.workspace.BaseRef
+	} else if in.projectKind == domain.ProjectKindSingleRepo {
 		diffBaseSHA, diffBaseRef = resolveSpawnDiffBase(
 			ctx, in.workspace.Path, in.workspace.BaseRef)
 	}
 	// Chat Service retains this unprivileged base environment. The bearer is
 	// minted inside its per-session launch gate and is never cached for reuse.
-	env := m.runtimeEnvForHarness(id, in.record.ProjectID, in.record.IssueID, in.project.Config.Env, in.record.Harness)
+	env, err := m.chatLaunchEnv(in.record, in.project.Config.Env, in.cfg.AgentAccountID)
+	if err != nil {
+		return domain.SessionRecord{}, wrapSpawnStage(id, err, nil)
+	}
 	if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 		m.augmentAgentRuntimeEnv(agent, env)
 		// Chat launches go through the same workspace preparation as terminal
@@ -307,7 +312,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(
-				launchCtx, in.record, in.project.Config.Env, expected,
+				launchCtx, in.record, in.project.Config.Env, expected, in.cfg.AgentAccountID,
 			)
 			if prepareErr != nil {
 				return nil, fmt.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
@@ -656,7 +661,7 @@ func (m *Manager) resumeChatController(
 				return maps.Clone(env), nil
 			}
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(
-				launchCtx, rec, project.Config.Env, expected,
+				launchCtx, rec, project.Config.Env, expected, "",
 			)
 			if prepareErr != nil {
 				return nil, prepareErr

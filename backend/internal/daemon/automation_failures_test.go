@@ -323,3 +323,68 @@ func TestWorktreeAutomationStopBeforeLaunchRegistration(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, entries)
 }
+
+// Only the manager uses this wrapper. Fail the read returning the newly
+// committed launch to Spawn, leaving the scheduler's own reads intact.
+type failReadyRead struct {
+	*sqlite.Store
+	failed atomic.Bool
+}
+
+func (s *failReadyRead) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	rec, found, err := s.Store.GetSession(ctx, id)
+	if err == nil && found && rec.AutomationLaunchCompleted && rec.ProvisionState == domain.SessionProvisionReady && s.failed.CompareAndSwap(false, true) {
+		return domain.SessionRecord{}, false, errors.New("final launch read failed")
+	}
+	return rec, found, err
+}
+
+func TestWorktreeAutomationAdoptsAfterReadyReadFailure(t *testing.T) {
+	ctx := t.Context()
+	st := &failReadyRead{Store: sqlitetest.MustOpen(t)}
+	input := scheduledTestInput(t, st.Store, true)
+	opened := make(chan ports.ChatStartConfig, 1)
+	finish := make(chan struct{})
+	driver := scheduledDriver{generate: func(ctx context.Context, cfg ports.ChatStartConfig, _ string) (string, error) {
+		opened <- cfg
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-finish:
+			return "original answer", nil
+		}
+	}}
+	mgr, runtime := scheduledManager(st, st.Store, t.TempDir(), driver, time.Now)
+	svc := automation.New(automation.Deps{Store: st.Store, Spawner: session.New(mgr, st.Store), Agents: mgr})
+	a, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	require.Error(t, svc.Tick(ctx, a.NextRunAt))
+	require.True(t, st.failed.Load())
+	var cfg ports.ChatStartConfig
+	select {
+	case cfg = <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("opening turn did not start")
+	}
+	defer runtime.StopTaskChat(ctx, cfg.SessionID)
+	require.NoError(t, svc.Reconcile(ctx))
+	rec, found, err := st.GetSession(ctx, cfg.SessionID)
+	require.NoError(t, err)
+	require.True(t, found && rec.AutomationLaunchCompleted)
+	require.Equal(t, domain.SessionProvisionReady, rec.ProvisionState)
+	require.False(t, rec.IsTerminated)
+	require.DirExists(t, cfg.WorkspacePath)
+	detail, err := svc.Detail(ctx, a.ID, *rec.AutomationRunID)
+	require.NoError(t, err)
+	require.Equal(t, domain.AutomationRunRunning, detail.Run.Status)
+	require.Nil(t, detail.Turn)
+	close(finish)
+	waitTurn(t, st.Store, rec.ID)
+	require.NoError(t, svc.Reconcile(ctx))
+	done, err := svc.Detail(ctx, a.ID, detail.Run.ID)
+	require.NoError(t, err)
+	require.Equal(t, domain.AutomationRunCompleted, done.Run.Status)
+	require.Equal(t, detail.Run.ChatTurnID, done.Turn.TurnID)
+	require.Equal(t, "original answer", done.Turn.Answer)
+	require.NoDirExists(t, cfg.WorkspacePath)
+}

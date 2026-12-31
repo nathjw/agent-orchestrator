@@ -151,7 +151,7 @@ func (p AutomationPlan) Materialize(ctx context.Context, root string, pin func([
 			return ErrUnsafePath
 		}
 		if err := os.WriteFile(filepath.Join(bare(i), "ao-registration"), []byte(entries[0].Name()), 0600); err != nil {
-			return err
+			return fmt.Errorf("cannot record private worktree for %q", r.Name)
 		}
 	}
 	return nil

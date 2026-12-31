@@ -174,6 +174,9 @@ func (s *Service) reconcileInvocation(ctx context.Context, store invocationStore
 				if launchErr != nil {
 					turn.Error = runError(launchErr)
 				}
+				if run.WorktreeProjectID != "" && session.ProvisionState == domain.SessionProvisionFailed && session.ProvisionError != "" {
+					turn.Error = runError(errors.New(session.ProvisionError))
+				}
 			}
 		}
 		if err := store.CaptureAutomationTurn(ctx, turn); err != nil {

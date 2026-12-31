@@ -1346,6 +1346,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 
 	asyncChat := cfg.Async && mode == domain.SessionModeChat && m.chat != nil && (cfg.Kind == domain.KindOrchestrator || cfg.Kind == domain.KindWorker)
 	var brief string
+	var invocationCommitted bool
 	commitLaunch := func(ctx context.Context, id domain.SessionID) error {
 		// Async Chat commits its reservation now and the automation marker
 		// with SessionProvisionReady after the opening queue drains.
@@ -1354,6 +1355,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			if err != nil || !ready {
 				return errors.Join(domain.ErrSessionChanged, err)
 			}
+			// A later read failure must leave this opening turn ready for adoption.
+			invocationCommitted = true
 		} else if !asyncChat && cfg.AutomationRunID != nil {
 			if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
 				return err
@@ -1458,7 +1461,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	} else {
 		seed := seedRecord(cfg, project.Config, m.clock())
 		seed.ExpectedLaunchDefaultsKey = checkedDefaults.Key
-		if cfg.AutomationInvocation && cfg.ProjectID == "" {
+		if cfg.AutomationInvocation {
+			// This reservation is already evidence, even if binding the account
+			// fails. Replace the initial brief once all bases have been pinned.
 			seed.Metadata.Prompt = cfg.Prompt
 		}
 		if mode == domain.SessionModeChat {
@@ -1498,7 +1503,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 	}
 	id := rec.ID
-	var invocationPath string
+	var ws ports.WorkspaceInfo
+	var workspaceProject *ports.WorkspaceProjectInfo
 	if cfg.AutomationInvocation {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
@@ -1506,6 +1512,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		rec, err = m.getRecord(ctx, id)
 		if err != nil || rec.IsTerminated || !rec.AutomationInvocation || rec.AutomationRunID == nil || *rec.AutomationRunID != *cfg.AutomationRunID {
 			return domain.SessionRecord{}, 0, 0, domain.ErrSessionChanged
+		}
+		if cfg.ProjectID != "" {
+			defer func() {
+				if !invocationCommitted {
+					m.recordAutomationSetupFailure(ctx, id, resultErr)
+				}
+			}()
 		}
 	}
 	if m.agentAccounts != nil || cfg.AgentAccountID != "" {
@@ -1559,19 +1572,23 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	if cfg.AutomationInvocation {
 		if cfg.ProjectID == "" {
-			invocationPath, err = m.provisionAutomationScratch(ctx, rec, cfg)
+			ws = ports.WorkspaceInfo{SessionID: id, Borrowed: true}
+			ws.Path, err = m.provisionAutomationScratch(ctx, rec, cfg)
 		} else {
-			invocationPath, err = m.provisionAutomationWorktree(ctx, rec, &cfg)
+			workspaceProject, err = m.provisionAutomationWorktree(ctx, rec, &cfg)
+			if err == nil {
+				ws = workspaceProject.Root
+			}
 		}
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, err
 		}
 		rec, err = m.getRecord(ctx, id)
-		if err != nil || rec.IsTerminated || rec.Metadata.WorkspacePath != invocationPath || invocationPath == "" {
+		if err != nil || rec.IsTerminated || rec.Metadata.WorkspacePath != ws.Path || ws.Path == "" {
 			return domain.SessionRecord{}, 0, 0, domain.ErrSessionChanged
 		}
 	}
-	prompt, systemPrompt, err := m.buildSpawnTexts(ctx, cfg, id)
+	prompt, systemPrompt, err := m.buildSpawnTextsAt(ctx, cfg, id, ws.Path)
 	if err != nil {
 		m.cleanupArtifactDir(id)
 		if prep != nil {
@@ -1683,7 +1700,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	branch := cfg.Branch
 	if prep != nil {
 		branch = prep.record.Metadata.Branch
-	} else if branch == "" {
+	} else if branch == "" && !cfg.AutomationInvocation {
 		branch = DefaultSpawnBranch(id, cfg.Kind, project, projectKind, m.dataDir)
 	}
 
@@ -1716,8 +1733,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		return started, promptBytes, systemPromptBytes, err
 	}
 
-	var ws ports.WorkspaceInfo
-	var workspaceProject *ports.WorkspaceProjectInfo
 	if prep != nil {
 		ws, workspaceProject, err = m.awaitTaskPreparation(ctx, prep)
 		if err != nil && ctx.Err() != nil {
@@ -1729,10 +1744,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		// A preparation that failed on its own is not the spawn's failure: the
 		// worktree is created afresh below.
-	}
-	if cfg.AutomationInvocation {
-		// The scheduler alone validates and reclaims its reserved workspace.
-		ws = ports.WorkspaceInfo{Path: invocationPath, SessionID: id, Borrowed: true}
 	}
 	if ws.Path == "" {
 		var baseRefs map[string]string
@@ -6988,6 +6999,10 @@ func appendAttachmentReferences(prompt string, refs []string) string {
 // promptless spawn delivers no user prompt at all: the agent simply lands at an
 // empty input box rather than receiving an auto-generated kickoff turn.
 func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, sessionID domain.SessionID) (prompt, systemPrompt string, err error) {
+	return m.buildSpawnTextsAt(ctx, cfg, sessionID, "")
+}
+
+func (m *Manager) buildSpawnTextsAt(ctx context.Context, cfg ports.SpawnConfig, sessionID domain.SessionID, workspace string) (prompt, systemPrompt string, err error) {
 	prompt = buildPrompt(cfg)
 	if cfg.AutomationInvocation {
 		prompt = cfg.Prompt
@@ -7004,7 +7019,11 @@ func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, se
 	// A prepared task's row is promoted after prompt construction. Use the
 	// launch settings, including queue overrides, rather than that older row.
 	record := seedRecord(cfg, project.Config, m.clock())
-	policy := promptTaskPolicy{ExpectedMemoryKey: cfg.ExpectedMemoryKey, UseMemories: cfg.UseMemories, Harness: cfg.Harness, TaskType: record.TaskType, AutoReviewEnabled: record.AutoReviewEnabled}
+	policy := promptTaskPolicy{
+		ScheduledProject: cfg.AutomationInvocation && cfg.ProjectID != "", Workspace: workspace,
+		ExpectedMemoryKey: cfg.ExpectedMemoryKey, UseMemories: cfg.UseMemories, Harness: cfg.Harness,
+		TaskType: record.TaskType, AutoReviewEnabled: record.AutoReviewEnabled,
+	}
 	systemPrompt, err = m.buildSystemPromptWithTaskPolicy(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, &policy)
 	if err != nil {
 		return "", "", err
@@ -7047,6 +7066,16 @@ func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind doma
 	if policy != nil {
 		cfg.TaskType = policy.TaskType
 		cfg.AutoReviewEnabled = policy.AutoReviewEnabled
+		if policy.ScheduledProject {
+			cfg.ScheduledProject = true
+			// Preflight can run before checkout. Never read a rules file from
+			// the registered human tree, even to estimate prompt size.
+			project.Path = policy.Workspace
+			if project.Path == "" {
+				project.Config.AgentRulesFile = ""
+			}
+			cfg.Project.Path = project.Path
+		}
 	}
 
 	var hostGuidance domain.PromptGuidance
@@ -7101,7 +7130,7 @@ func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind doma
 				cfg.AutoReviewEnabled = rec.TaskType.Eligibility().ImplementationReview && rec.AutoReviewEnabled
 			}
 		}
-		if projectID != "" {
+		if projectID != "" && !cfg.ScheduledProject {
 			orchestratorID, ok, err := m.activeOrchestratorSessionID(ctx, projectID)
 			if err != nil {
 				return "", err
@@ -7110,48 +7139,59 @@ func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind doma
 				cfg.OrchestratorSessionID = string(orchestratorID)
 			}
 		}
-		rules, err := buildProjectRules(projectRulesConfig{
+		rules := projectRulesConfig{
 			ProjectPath:    project.Path,
 			Rules:          project.Config.AgentRules,
 			RulesFile:      project.Config.AgentRulesFile,
 			RulesFileField: "agentRulesFile",
-		})
+		}
+		if cfg.ScheduledProject {
+			cfg.ProjectRules = rules.Rules
+			cfg.RepositoryContext, err = pinnedRulesContext(rules)
+		} else {
+			cfg.ProjectRules, err = buildProjectRules(rules)
+		}
 		if err != nil {
 			return "", err
 		}
-		cfg.ProjectRules = rules
 	default:
 		return "", nil
 	}
 
-	if projectID != "" {
-		workspacePrompt, err := m.workspaceProjectPrompt(ctx, kind, projectID, sessionID)
-		if err != nil {
-			return "", err
+	// The pinned run supplies its own workspace inventory and has no
+	// delegation or workflow authority.
+	if !cfg.ScheduledProject {
+		if projectID != "" {
+			workspacePrompt, err := m.workspaceProjectPrompt(ctx, kind, projectID, sessionID)
+			if err != nil {
+				return "", err
+			}
+			if workspacePrompt != "" {
+				cfg.AdditionalSections = append(cfg.AdditionalSections, workspacePrompt)
+			}
 		}
-		if workspacePrompt != "" {
-			cfg.AdditionalSections = append(cfg.AdditionalSections, workspacePrompt)
+		if kind == domain.KindWorker || kind == domain.KindTaskAgent {
+			if note := m.forkBoundaryPrompt(ctx, sessionID); note != "" {
+				cfg.AdditionalSections = append(cfg.AdditionalSections, note)
+			}
 		}
-	}
-	if kind == domain.KindWorker || kind == domain.KindTaskAgent {
-		if note := m.forkBoundaryPrompt(ctx, sessionID); note != "" {
-			cfg.AdditionalSections = append(cfg.AdditionalSections, note)
+		if projectID != "" && (kind == domain.KindWorker || kind == domain.KindOrchestrator) {
+			cfg.AdditionalSections = append(cfg.AdditionalSections, taskAgentCoordinationPrompt(kind, sessionID))
 		}
-	}
-	if projectID != "" && (kind == domain.KindWorker || kind == domain.KindOrchestrator) {
-		cfg.AdditionalSections = append(cfg.AdditionalSections, taskAgentCoordinationPrompt(kind, sessionID))
-	}
 
-	cfg.AdditionalSections = append(cfg.AdditionalSections, deterministicCoordinationPrompt)
+		cfg.AdditionalSections = append(cfg.AdditionalSections, deterministicCoordinationPrompt)
+	}
 	if m.agentCLI != nil {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, "## AO CLI connection\n\nRun normal ao commands inside the shell: the host supplies a private, scoped transport that works without host PID visibility or general networking. Keep its AO_CLI_* environment intact and private. If a command fails, report its exact error; do not start a daemon, edit run files, disable the sandbox, or retry through a different host.")
 	}
-	queuePrompt, err := m.queueWorkflowPrompt(ctx, kind, projectID, sessionID)
-	if err != nil {
-		return "", err
-	}
-	if queuePrompt != "" {
-		cfg.AdditionalSections = append(cfg.AdditionalSections, queuePrompt)
+	if !cfg.ScheduledProject {
+		queuePrompt, err := m.queueWorkflowPrompt(ctx, kind, projectID, sessionID)
+		if err != nil {
+			return "", err
+		}
+		if queuePrompt != "" {
+			cfg.AdditionalSections = append(cfg.AdditionalSections, queuePrompt)
+		}
 	}
 	if kind == domain.KindWorker && policy == nil && cfg.TaskType.Eligibility().AutoMerge {
 		if st, ok := m.store.(interface {
@@ -7597,7 +7637,10 @@ func (m *Manager) launchRuntimeEnv(id domain.SessionID, project domain.ProjectID
 }
 
 func (m *Manager) launchRuntimeEnvForHarness(id domain.SessionID, project domain.ProjectID, issue domain.IssueID, projectEnv map[string]string, harness domain.AgentHarness) (map[string]string, string, error) {
-	env := m.runtimeEnvForHarness(id, project, issue, projectEnv, harness)
+	return m.issueBrowserCapability(id, m.runtimeEnvForHarness(id, project, issue, projectEnv, harness))
+}
+
+func (m *Manager) issueBrowserCapability(id domain.SessionID, env map[string]string) (map[string]string, string, error) {
 	if m.browserCapabilities == nil {
 		return env, "", nil
 	}
@@ -7631,6 +7674,19 @@ func (m *Manager) prepareWorkerLaunchEnv(
 	return rec, env, nil
 }
 
+// Resolve the selected login both for workspace hooks and under the provider
+// gate. A scheduled login that disappears must never become the host default.
+func (m *Manager) chatLaunchEnv(rec domain.SessionRecord, projectEnv map[string]string, accountID string) (map[string]string, error) {
+	if rec.AutomationInvocation {
+		env, err := m.runtimeEnvChecked(rec.ID, rec.ProjectID, rec.IssueID, projectEnv, accountID, rec.Harness)
+		if err != nil {
+			return nil, ErrSpawnAgentAccount
+		}
+		return env, nil
+	}
+	return m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, projectEnv, rec.Harness), nil
+}
+
 // prepareChatControllerEnv is the Chat launch variant: the service supplies the
 // exact durable owner selected under its controller gate, while Session Manager
 // retains responsibility for issuing and persisting the split credential.
@@ -7639,8 +7695,13 @@ func (m *Manager) prepareChatControllerEnv(
 	rec domain.SessionRecord,
 	projectEnv map[string]string,
 	expected domain.SessionControllerOwner,
+	accountID string,
 ) (domain.SessionRecord, map[string]string, error) {
-	env, verifier, err := m.launchRuntimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, projectEnv, rec.Harness)
+	env, err := m.chatLaunchEnv(rec, projectEnv, accountID)
+	if err != nil {
+		return rec, nil, err
+	}
+	env, verifier, err := m.issueBrowserCapability(rec.ID, env)
 	if err != nil {
 		return rec, nil, err
 	}
