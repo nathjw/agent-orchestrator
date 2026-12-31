@@ -7,6 +7,9 @@ import { useView, type Scope } from "./Workspace";
 export type Schedule = Extract<Detail, { kind: "automation" }>;
 
 export const bridgeIdentifier = (value: string) => typeof value === "string" && /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/.test(value);
+// Match the daemon's validateProjectID rules independently of native path limits.
+const validOwner = (value: string) => value === "" ||
+	typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) && !value.includes("..");
 const date = (value: string) => instant(value) !== undefined;
 const optional = (value?: string) => value === undefined || typeof value === "string";
 
@@ -20,7 +23,7 @@ function validRun(run: AutomationRun) {
 }
 
 function validDefinition(row: Automation) {
-	return row && bridgeIdentifier(row.id) && (row.projectId === "" || bridgeIdentifier(row.projectId)) &&
+	return row && bridgeIdentifier(row.id) && validOwner(row.projectId) &&
 		date(row.createdAt) && date(row.nextRunAt) && typeof row.enabled === "boolean" &&
 		[row.displayName, row.prompt, row.timezone, row.rrule].every(value => typeof value === "string" && value.trim()) &&
 		(row.kind === "worker" || row.kind === "orchestrator") &&

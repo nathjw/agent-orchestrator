@@ -39,10 +39,10 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 	const [filter, choose] = useView(scope, "project", "*");
 	const [search, find] = useView(scope, "search", "");
 	const list = { ...scope, version: filter };
-	// Empty projectId means no filter to the daemon. General Chat is a
-	// separate local selection and must never adopt project-owned records.
+	// General Chat (empty ID) and IDs beyond the bridge limit both need
+	// local filtering over the host's unfiltered pages.
 	const query = useAutomationPages(client, list, (api, signal, cursor) =>
-		definitions(api, signal, cursor, filter === "*" ? undefined : filter));
+		definitions(api, signal, cursor, bridgeIdentifier(filter) ? filter : undefined));
 	const term = search.trim().toLowerCase();
 	const rows = query.value?.rows.filter(row => (filter === "*" || row.projectId === filter) &&
 		row.displayName.toLowerCase().includes(term)) ?? [];
@@ -126,7 +126,7 @@ function RunSheet({ row, definition, host, client, changed, close, open, source 
 		{row.errorMessage && <p role="alert">{row.errorMessage}</p>}
 		{row.status === "completed" && <div className="hint"><Info />This host recorded the session ending. The task outcome and original settings are unavailable.</div>}
 		{changed ? <p role="alert">The run changed. Close this record and choose the run again.</p> :
-			!sessionId ? <p>No session was linked to this run.</p> :
+			!sessionId ? <p>No session link is available for this run.</p> :
 			!supported ? <p>Android can’t open this session ID. Check the linked session on Desktop.</p> :
 			!client ? <p>Reconnect to verify the linked session.</p> :
 			linked.error?.status === 404 || linked.error?.status === 410 ?

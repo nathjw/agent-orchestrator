@@ -3387,6 +3387,9 @@ it("distinguishes unsupported, empty, malformed and mismatched project schedules
 	app.rerender(b.view());
 	fireEvent.click(button(/General Chat/));
 	menu("Automations");
+	await b.respond("listAutomations", { automations: [{ ...schedule, projectId: "a..b" }] });
+	expect(screen.getByText(/invalid data/)).toBeVisible();
+	fireEvent.click(button("Retry automations"));
 	await b.respond("listAutomations", { automations: [] });
 	expect(screen.getByText("No automations yet")).toBeVisible();
 	fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "same" } });
@@ -3514,4 +3517,36 @@ it("keeps a mixed page readable when one linked session ID exceeds the native ro
 	expect(calls.at(-1)?.args).toEqual({ sessionId: task.id });
 	await respond("getSession", { session: { ...task, projectId: id } });
 	expect(button(/Open linked session/)).toBeVisible();
+});
+
+it("keeps long project IDs readable and filters their automation pages locally", async () => {
+	const { view, respond, calls } = paired();
+	const id = "p".repeat(129);
+	const paused = { ...schedule, id: "weekly", projectId: id, enabled: false, displayName: "Weekly digest" };
+	const mixed = { automations: [schedule, paused] };
+	render(view([project, { ...project, id, name: "Park" }]));
+	fireEvent.click(button(/General Chat/));
+	menu("Automations");
+	await respond("listAutomations", mixed);
+	expect(button(/Morning survey/)).toBeVisible();
+	expect(button(/Weekly digest/)).toHaveTextContent("Park");
+
+	const filter = screen.getByRole("combobox", { name: "Project" });
+	fireEvent.change(filter, { target: { value: id } });
+	expect(calls.at(-1)).toMatchObject({ op: "listAutomations", args: { cursor: "", limit: 25 } });
+	expect(calls.at(-1)?.args).not.toHaveProperty("projectId");
+	await respond("listAutomations", { ...mixed, nextCursor: "Mg" });
+	expect(screen.queryByText("Morning survey")).toBeNull();
+	expect(button(/Weekly digest/)).toBeVisible();
+	fireEvent.click(button("Load more automations"));
+	expect(calls.at(-1)?.args).toEqual({ cursor: "Mg", limit: 25 });
+	await respond("listAutomations", { automations: [{ ...schedule, id: "other", displayName: "Other survey" }] });
+	expect(screen.queryByText("Other survey")).toBeNull();
+	fireEvent.click(button(/Weekly digest/));
+	await respond("getAutomation", { automation: paused });
+	expect(screen.getByText("No upcoming runs")).toBeVisible();
+	expect(screen.getByText("No runs yet.")).toBeVisible();
+	back();
+	expect(filter).toHaveValue(id);
+	expect(button(/Weekly digest/)).toHaveFocus();
 });

@@ -85,7 +85,7 @@ export async function checkAutomations({ page, button, before, capture, back, un
 	await button("All").tap();
 	await shot("history");
 	await button(/Failed/).last().tap();
-	await page.getByText("No session was linked to this run.").waitFor();
+	await page.getByText("No session link is available for this run.").waitFor();
 	await back();
 	await back();
 	assert.equal(await project.inputValue(), "lab-0");
