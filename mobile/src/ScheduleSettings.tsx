@@ -30,8 +30,11 @@ function AgentSettings({ draft, agent, change, refresh }: Settings) {
 		{installed && <>
 			<ProviderFields settings={{ account: accountId, model, effort }} options={options} supportedEffortOnly
 				showAccount={harness === "codex" || harness === "claude-code" || !!accountId} model={current?.selected}
-				patch={patch => change({ ...draft, resolved: undefined, profile: { ...p, accountId: patch.account ?? accountId,
-					model: patch.model ?? model, effort: patch.effort ?? effort } })} />
+				patch={patch => {
+					const profile = { ...p, accountId: patch.account ?? accountId, model: patch.model ?? model, effort: patch.effort ?? effort };
+					const resolved = profile.accountId === accountId ? agent.resolveModel(profile) : undefined;
+					change({ ...draft, profile, resolved });
+				}} />
 			{!accountId && <small>Use the signed-in {agent.name} account on this host.</small>}
 			<LaunchApproval scheduled policy={policy} recipient="Future runs" model={join(current?.login?.email || accountId, agent.modelLabel)}
 				available={!!options} refresh={refresh} change={pick => update({ ...p, approvalMode: pick?.mode ?? "" })} />

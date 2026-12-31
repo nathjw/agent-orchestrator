@@ -99,7 +99,7 @@ const reviews = new WeakMap<ScheduleDraft, DraftReview>();
 
 export function AutomationEditor({ author, draft, host, row, current, saved, refresh }: {
 	author: Author; draft: ScheduleDraft; host: string; row?: Automation; current: boolean;
-	saved: (row: Automation) => void; refresh: () => void;
+	saved: (row: Automation, memoryKey?: string) => void; refresh: () => void;
 }) {
 	const { scope, client, ready, c, catalog, title, rename, prompt, store: save, clear, close, target } = author;
 	const { base, timing, profile, pending } = draft;
@@ -200,7 +200,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 				receipt.revision !== (base?.revision ?? 0) + 1 && receipt.revision !== base?.revision) throw new Error();
 			clear();
 			client.invalidate();
-			saved(receipt);
+			saved(receipt, reviewed.memory);
 		} catch (cause) {
 			if (signal.aborted) return;
 			const outcome = classify(cause);

@@ -267,7 +267,11 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 			refresh={query.refresh} confirmed={nav.confirmed} />}
 		{overview && author.draft && !canEdit && <button className="secondary" onClick={() => author.start()}>Continue editing</button>}
 		{author.visible && <AutomationEditor author={author} draft={author.visible} host={host.label} row={definition}
-			current={query.verified} refresh={query.refresh} saved={() => { query.refresh(); nav.confirmed("Automation saved"); }} />}
+			current={query.verified} refresh={query.refresh} saved={(_, memoryKey) => {
+				agent.recordSavedMemory(memoryKey);
+				query.refresh();
+				nav.confirmed("Automation saved");
+			}} />}
 		{selected && definition && <RunSheet source={selected.source} row={matching ?? selected.row} host={host} definition={definition}
 			client={ready && matching ? client : undefined} changed={ready && !matching} open={nav.open} close={() => select(undefined)} />}
 	</>;

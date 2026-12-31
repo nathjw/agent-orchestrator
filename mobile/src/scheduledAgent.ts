@@ -54,8 +54,8 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 	const [observed, observe] = useState<string>();
 	useLayoutEffect(() => {
 		if (!observing) observe(undefined);
-		else if (!observed && memory.key) observe(memory.key);
-	}, [observing, memory.key, observed]);
+		else if (memory.key) observe(previous => previous ?? memory.key);
+	}, [observing, memory.key]);
 	const changed = !!review?.resolved && !!current && !current.issue && current.resolved !== review.resolved;
 	const memoryChanged = useMemories && (review ? memory.key !== review.memory : !!observed && memory.key !== observed);
 	const deviceChanged = !!review?.resolved && !!current && current.device !== review.device;
@@ -90,6 +90,12 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 			next.approvalMode = "auto";
 		return next;
 	}
+	// A model or effort edit can update a verified selection, but cannot
+	// reset the login or silently accept an unrelated change to defaults.
+	function resolveModel(next: WorkerProfile) {
+		if (!options || !review?.resolved || current?.resolved !== review.resolved) return review?.resolved;
+		return selection(next, options).resolved;
+	}
 	function refresh() {
 		roster.refresh();
 		config.refresh();
@@ -107,7 +113,7 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 		return scheduledPolicy(harness, approvalMode, row?.approvalModes ?? [], offer).effective === approvalMode;
 	}
 	const canConfirm = !!review && !!current && !current.issue && !changed && !config.loading && !roster.loading;
-	return { agents, options, current, recipient, modelLabel, name, policy, memory,
+	return { agents, options, current, recipient, modelLabel, name, policy, memory, resolveModel, recordSavedMemory: observe,
 		confirmDevice: canConfirm && deviceChanged, confirmMemory: canConfirm && memoryChanged && !!memory.key,
 		unconfigured: agent?.memoryStatus === "unconfigured", issue, valid, changed, choose, refresh, recheck };
 }

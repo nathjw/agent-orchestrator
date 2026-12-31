@@ -39,7 +39,7 @@ function paired(label = "Home", editor = false, saved = "", generation = "g", sc
 	const scope = { handle: label, generation };
 	const data = { ...scope, projects: [project], synced: 100 };
 	const inbox = { manual: false };
-	const scheduleHost = { failPolicy: false, memory: "a".repeat(64), holdModels: false };
+	const scheduleHost = { failPolicy: false, memory: "a".repeat(64), holdModels: false, deviceEmail: "" };
 	const modes = ["default", "accept-edits", "auto"];
 	const launch = { workersRequestReview: false, models: [
 		{ id: "ridge", label: "Ridge", efforts: ["low", "xhigh"] },
@@ -60,14 +60,20 @@ function paired(label = "Home", editor = false, saved = "", generation = "g", sc
 		}
 		const receiver = clientPort.onmessage!;
 		if (scheduled) {
-			const agent = "deepseek-harness";
+			const agent = scheduleHost.deviceEmail ? "codex" : "deepseek-harness";
 			const ready = { agents: [{ id: agent, installation: { state: "installed" }, effectiveReadiness: "ready" }] };
 			const body = ({
 				getStandaloneLaunch: { worker: request.args.worker, chatHarnesses: [agent],
 					memories: { status: "available", source: "host", key: scheduleHost.memory } },
 				getAgentReadiness: ready, ensureAgentReadiness: ready,
-				getAgentModels: { agentId: agent, models: [] },
-				listChatPermissionModes: { launchApprovalCheck: true, agents: [{ agent, modes: ["auto", "bypass-permissions"] }] },
+				getAgentModels: { agentId: agent, models: agent === "codex" ? [
+					{ id: "large", label: "Large", isDefault: true, efforts: ["high"] }, { id: "small", label: "Small" },
+				] : [] },
+				listAgentAccounts: { accounts: [
+					{ provider: "codex", id: "device-codex", device: true, loggedIn: true, default: true, email: scheduleHost.deviceEmail },
+					{ provider: "codex", id: "work", signedIn: true },
+				] },
+				listChatPermissionModes: { launchApprovalCheck: true, agents: [{ agent, modes: ["default", "auto", "bypass-permissions"] }] },
 			} as Record<string, object>)[request.op];
 			if (body && !(scheduleHost.holdModels && request.op === "getAgentModels")) {
 				const status = scheduleHost.failPolicy && request.op === "listChatPermissionModes" ? 503 : 200;
@@ -3577,24 +3583,99 @@ const authoring = {
 const reviewCaps = { ...authoring, agents: [{ ...authoring.agents[0], approvalModes: ["auto", "bypass-permissions"],
 	memoryStatus: "available", memoryScope: "host" }] };
 
-async function openOverview(failPolicy = false) {
+async function openOverview({ failPolicy = false, deviceEmail = "" } = {}) {
 	const api = paired("Home", false, "", "g", true);
 	api.scheduleHost.failPolicy = failPolicy;
+	api.scheduleHost.deviceEmail = deviceEmail;
 	api.client.reconciled(0);
 	const row = { ...schedule, templateId: "custom", target: "standalone", projectId: "", enabled: false, revision: 1,
-		harness: "deepseek-harness", approvalMode: "bypass-permissions", useMemories: true, memoryScope: "host" };
-	render(api.view());
+		...(deviceEmail ? { harness: "codex", approvalMode: "default", useMemories: false, memoryScope: "" } :
+			{ harness: "deepseek-harness", approvalMode: "bypass-permissions", useMemories: true, memoryScope: "host" }) };
+	const caps = deviceEmail ? { ...authoring, agents: [
+		{ harness: "codex", approvalModes: ["default"], memoryStatus: "available", memoryScope: "host" },
+	] } : reviewCaps;
+	const app = render(api.view());
 	fireEvent.click(button(/General Chat/));
 	menu("Automations");
 	await api.respond("listAutomations", { automations: [row] });
 	fireEvent.click(button(/Morning survey/));
 	await api.respond("getAutomation", { automation: row });
-	await api.respond("getAutomationCapabilities", reviewCaps);
-	return { ...api, row };
+	await api.respond("getAutomationCapabilities", caps);
+	const preview = { ...row, anchor: task.createdAt, nextRuns: ["2099-01-01T00:00:00Z"] };
+	return { ...api, row, app, caps, preview };
 }
 
+it.each([["Effort", "high"], ["Model", "small"]])("keeps restored device login unconfirmed after changing %s", async (field, value) => {
+	const api = await openOverview({ deviceEmail: "First" });
+	vi.useFakeTimers();
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", api.preview);
+	expect(button("Save changes")).toBeEnabled();
+	api.app.unmount();
+	api.scheduleHost.deviceEmail = "Second";
+	render(api.view());
+	await api.respond("listAutomations", { automations: [api.row] });
+	await api.respond("getAutomation", { automation: api.row });
+	await api.respond("getAutomationCapabilities", api.caps);
+	expect(button(/Confirm login .*Second/)).toBeVisible();
+	fireEvent.click(button(/^Codex · Default · Second/));
+	fireEvent.change(screen.getByLabelText(field), { target: { value } });
+	back();
+	await act(async () => {});
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	expect(api.calls.filter(call => call.op === "previewAutomation")).toHaveLength(1);
+	expect(button("Save changes")).toBeDisabled();
+	expect(button(/Confirm login .*Second/)).toBeVisible();
+	if (field === "Effort") fireEvent.click(button(/Confirm login .*Second/));
+	else {
+		fireEvent.click(button(/^Codex · Default · Second/));
+		fireEvent.change(screen.getByLabelText("Account"), { target: { value: "work" } });
+		back();
+	}
+	await act(async () => {});
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", api.preview);
+	expect(button("Save changes")).toBeEnabled();
+	expect(JSON.stringify(phone.get("Home")) + api.saved()).not.toMatch(/First|Second/);
+});
+
+it.each(["b", "c"])("checks the confirmed folder against folder %s after saving at the same revision", async folder => {
+	const api = await openOverview();
+	vi.useFakeTimers();
+	expect(button("Resume")).toBeEnabled();
+	api.scheduleHost.memory = "b".repeat(64);
+	pull("Schedule");
+	await api.respond("getAutomation", { automation: api.row });
+	await api.respond("getAutomationCapabilities", api.caps);
+	expect(button("Resume")).toBeDisabled();
+	expect(screen.getByText(/AO memories changed/)).toBeVisible();
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	fireEvent.click(button(/Confirm host memories/));
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", api.preview);
+	await act(async () => { fireEvent.click(button("Save changes")); });
+	await api.respond("getAutomationCapabilities", api.caps);
+	// The folder may change again while the host is returning its receipt.
+	api.scheduleHost.memory = folder.repeat(64);
+	await api.respond("updateAutomation", { automation: api.row });
+	await api.respond("getAutomation", { automation: api.row });
+	expect(screen.queryByText("Save changes")).toBeNull();
+	if (folder === "c") {
+		expect(screen.getByText(/AO memories changed/)).toBeVisible();
+		expect(button("Resume")).toBeDisabled();
+		expect(button("Preview full brief")).toBeDisabled();
+		return;
+	}
+	expect(screen.queryByText(/AO memories changed/)).toBeNull();
+	expect(button("Resume")).toBeEnabled();
+	expect(button("Preview full brief")).toBeEnabled();
+});
+
 it("schedule review retries a failed policy read on overview refresh", async () => {
-	const api = await openOverview(true);
+	const api = await openOverview({ failPolicy: true });
 	expect(screen.getByText(/Couldn’t confirm approval policies/)).toBeVisible();
 	expect(button("Resume")).toBeDisabled();
 	api.scheduleHost.failPolicy = false;
@@ -3609,7 +3690,7 @@ it("schedule review keeps the saved brief open during passive invalidation", asy
 	vi.useFakeTimers();
 	fireEvent.click(button("Preview full brief"));
 	await act(() => vi.advanceTimersByTimeAsync(300));
-	await api.respond("previewAutomation", { ...api.row, anchor: task.createdAt, nextRuns: ["2099-01-01T00:00:00Z"] });
+	await api.respond("previewAutomation", api.preview);
 	const brief = screen.getByText("Your instructions");
 	api.scheduleHost.holdModels = true;
 	await act(async () => { api.client.invalidate("periodic"); await vi.advanceTimersByTimeAsync(600); });
