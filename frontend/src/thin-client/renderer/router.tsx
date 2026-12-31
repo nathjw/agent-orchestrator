@@ -14,6 +14,7 @@ import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ThinShell } from "./Shell";
 import { ThinBackNavigation } from "./BackNavigation";
+import { AutomationLibrary } from "./AutomationLibrary";
 import { ArtifactLibrary } from "./ArtifactLibrary";
 import { recoveryScope } from "../../renderer/lib/workflow-recovery";
 import { boardFilters } from "../../renderer/lib/board-filters";
@@ -103,7 +104,7 @@ const newChat = createRoute({
 });
 
 // Keep upstream's remote URLs and lazily reuse its views. Local sessions,
-// cloud, usage and automation routes are absent from this application.
+// cloud and usage routes are absent from this application.
 const project = createRoute({
 	getParentRoute: () => shell,
 	path: "/host/$hostId/project/$projectId",
@@ -217,6 +218,14 @@ const projectSession = createRoute({
 		);
 	},
 });
+const automations = createRoute({
+	getParentRoute: () => shell,
+	path: "/host/$hostId/automations",
+	component: function HostAutomations() {
+		const { hostId } = automations.useParams();
+		return <AutomationLibrary key={hostId} hostId={hostId} />;
+	},
+});
 const artifactSearch = (search: Record<string, unknown>) => ({
 	owner: typeof search.owner === "string" ? search.owner : undefined,
 	path: typeof search.path === "string" ? search.path : undefined,
@@ -225,7 +234,7 @@ const artifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/arti
 const projectArtifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/project/$projectId/artifacts",validateSearch:artifactSearch,component:function ProjectArtifacts(){const {hostId,projectId}=projectArtifacts.useParams();const selection=projectArtifacts.useSearch() as ReturnType<typeof artifactSearch>;return <ArtifactLibrary key={`${hostId}:${projectId}`} hostId={hostId} projectId={projectId} {...selection}/>;}});
 const queue = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/project/$projectId/queue",validateSearch:(search:Record<string,unknown>)=>({item:typeof search.item === "string" ? search.item : undefined}),component:function ProjectQueue(){const {hostId,projectId}=queue.useParams();const {item}=queue.useSearch();return <WorkQueue initialItemId={item} key={`${hostId}:${projectId}`} hostId={hostId} projectId={projectId}/>;}});
 const routeTree = root.addChildren([
-	shell.addChildren([home, newChat, project, session, projectSession, artifacts, projectArtifacts, queue]),
+	shell.addChildren([home, newChat, project, session, projectSession, automations, artifacts, projectArtifacts, queue]),
 ]);
 
 export function createThinRouter(queryClient: QueryClient) {

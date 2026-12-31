@@ -75,6 +75,7 @@ export function ThinShell() {
 		cachedHostIds: hosts.map((host) => host.hostId),
 	});
 	const route = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
+	const automationsRoute = useRouterState({ select: state => state.location.pathname === `/host/${encodeURIComponent(route.hostId ?? "")}/automations` });
 	const queueRoute=useRouterState({select:state=>state.location.pathname.endsWith("/queue")});
  const artifactRoute=useRouterState({select:state=>state.location.pathname.endsWith("/artifacts")});
 	const filters = useRouterState({ select: state => boardFilters(state.location.search) });
@@ -364,6 +365,12 @@ export function ThinShell() {
 					onSelectHost={selectHost}
 					revealHost={revealHost}
 					onPanel={openPanel}
+					activeAutomations={automationsRoute && !panel && !settings}
+					onAutomations={target => afterDefaultsSaved(() => {
+						setPanel(null);
+						closeSettings();
+						void navigate({ to: "/host/$hostId/automations", params: { hostId: target } });
+					})}
 					onProject={openProject}
 					onSession={openSession}
  activeQueue={!panel && queueRoute ? route.projectId : undefined}
