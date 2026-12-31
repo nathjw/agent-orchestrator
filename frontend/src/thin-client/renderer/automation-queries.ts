@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useLayoutEffect } from "react";
 import { create } from "zustand";
 import type { components } from "../../api/schema";
@@ -8,6 +8,11 @@ import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 
 export type Automation = components["schemas"]["AutomationResponse"];
 export type Run = components["schemas"]["AutomationRunSummaryResponse"];
+
+// Overview can open a list summary before a full history row is available.
+export type HistoryRun = Run & Partial<Pick<components["schemas"]["AutomationRunResponse"], "attemptCount" | "claimedAt" | "updatedAt">>;
+export type RunDetail = components["schemas"]["AutomationRunDetailResponse"];
+export type Version = components["schemas"]["AutomationVersionResponse"];
 
 export class UnsupportedRead extends Error {}
 export class MissingAutomation extends Error {}
@@ -43,6 +48,7 @@ function read<T>(host: RemoteHost, result: { data?: T; error?: unknown; response
 	}
 	if (result.data) return result.data;
 	const code = apiErrorCode(result.error);
+	if (code === "AUTOMATION_RUN_NOT_FOUND") throw new MissingAutomation("This run is no longer available.");
 	if (code === "AUTOMATION_NOT_FOUND") throw new MissingAutomation("This automation is no longer available.");
 	if (code === "NOT_IMPLEMENTED" || [404, 405, 501].includes(result.response.status)) {
 		throw new UnsupportedRead("This host does not support the required operation. Reconnect after updating the daemon.");
@@ -99,15 +105,15 @@ export function useAutomation(host: RemoteHost, automationId: string, enabled = 
 	});
 }
 
-export function useAutomationRuns(host: RemoteHost, automationId: string) {
+export function useAutomationRuns(host: RemoteHost, automationId: string, limit?: number) {
 	const base = options(host);
 	return useInfiniteQuery({
 		...base,
-		queryKey: [...base.queryKey, automationId, "runs"],
+		queryKey: [...base.queryKey, automationId, "runs", limit],
 		initialPageParam: undefined as string | undefined,
 		queryFn: async ({ signal, pageParam }) => {
 			const page = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/{automationId}/runs", {
-				signal, params: { path: { automationId }, query: { cursor: pageParam } },
+				signal, params: { path: { automationId }, query: { cursor: pageParam, limit } },
 			}));
 			if (page.runs.some(run => run.automationId !== automationId)) throw new Error("The host returned unrelated runs.");
 			if (page.nextCursor && page.nextCursor === pageParam) throw new Error("The host repeated a run cursor.");
@@ -115,6 +121,61 @@ export function useAutomationRuns(host: RemoteHost, automationId: string) {
 		},
 		getNextPageParam: (page, _pages, _cursor, cursors) =>
 			page.nextCursor && !cursors.includes(page.nextCursor) ? page.nextCursor : undefined,
+	});
+}
+
+export function useAutomationVersions(host: RemoteHost, automationId: string) {
+	const base = options(host);
+	return useInfiniteQuery({
+		...base,
+		queryKey: [...base.queryKey, automationId, "versions"],
+		initialPageParam: undefined as string | undefined,
+		queryFn: async ({ signal, pageParam }) => {
+			const page = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/{automationId}/versions", {
+				signal, params: { path: { automationId }, query: { cursor: pageParam } },
+			}));
+			if (page.versions.some(v => v.automationId !== automationId)) throw new Error("The host returned unrelated versions.");
+			if (page.nextCursor && page.nextCursor === pageParam) throw new Error("The host repeated a version cursor.");
+			return page;
+		},
+		getNextPageParam: (page, _pages, _cursor, cursors) =>
+			page.nextCursor && !cursors.includes(page.nextCursor) ? page.nextCursor : undefined,
+	});
+}
+
+export function terminal(run: Run) {
+	return run.status === "completed" || run.status === "failed";
+}
+
+// History summaries omit the assigned turn, including cancellation. Share the
+// receipt between the row, Overview and inspector. Only live records need polling.
+export function runDetailOptions(host: RemoteHost, item: Pick<Automation, "id" | "projectId">, run: Run) {
+	const automationId = item.id;
+	const base = options(host);
+	return queryOptions({
+		...base,
+		queryKey: [...base.queryKey, automationId, "run", run.id, run.status, run.stage, run.revision, run.sessionId],
+		staleTime: terminal(run) ? Infinity : 0,
+		refetchInterval: terminal(run) ? false : base.refetchInterval,
+		queryFn: async ({ signal }) => {
+			const detail = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/{automationId}/runs/{runId}", {
+				signal, params: { path: { automationId, runId: run.id } },
+			}));
+			const { run: record, settings, turn } = detail;
+			// Deleting a worker clears the run link, even between the history
+			// and detail reads. The assigned turn retains the original owner.
+			const unlinked = record && terminal(record) && !record.sessionId;
+			const owner = record?.sessionId || run.sessionId;
+			if (record?.automationId !== automationId || record.id !== run.id ||
+				(record.revision ?? null) !== (run.revision ?? null) || (terminal(run) && record.status !== run.status) ||
+				(!unlinked && run.sessionId && run.sessionId !== record.sessionId) ||
+				(settings && (settings.automationId !== automationId || settings.projectId !== item.projectId || !record.revision || settings.revision !== record.revision)) ||
+				(turn && (turn.id !== record.id || !turn.sessionId || (!unlinked && !record.sessionId) ||
+					(owner && turn.sessionId !== owner)))) {
+				throw new Error("The host returned a different run or settings.");
+			}
+			return detail;
+		},
 	});
 }
 

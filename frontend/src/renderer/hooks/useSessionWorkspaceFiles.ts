@@ -70,7 +70,7 @@ export type FilesSource =
 	| { kind: "workspace"; linkedWorktree?: boolean; recordedChange?: boolean }
  | { kind: "snapshot"; view?: WorkspaceViewParams; commitShas?: readonly string[]; label: string }
 	| { kind: "pull_request"; number: number; url: string; label: string; snapshot?: string }
-	| { kind: "artifact"; rawUrl?: string; readOnly?: boolean; artifactRoot?: string; savedVersion?: number };
+	| { kind: "artifact"; rawUrl?: string; readOnly?: boolean; disableFeedback?: boolean; artifactRoot?: string; savedVersion?: number };
 
 /** The branch the Files review reads. Only the checked-out branch reads the worktree; the others read revisions. */
 export type FilesBranchTarget =

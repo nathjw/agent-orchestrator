@@ -1,9 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
 	AlertTriangle, ArrowLeft, Bot, CalendarClock, ChevronDown, CircleAlert, Clock, History,
-	LoaderCircle, MessageSquare, Pause, Pencil, Plus, Search, Server, Zap,
+	Pause, Pencil, Plus, Search, Zap,
 } from "../../renderer/components/app-icons";
 import { noDragStyle, PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
 import { formatDuration } from "../../renderer/components/SessionMemoryPanel";
@@ -14,80 +14,29 @@ import {
 } from "../../renderer/components/ui/dialog";
 import { Input } from "../../renderer/components/ui/input";
 import { Pressable } from "../../renderer/components/ui/pressable";
-import { Skeleton } from "../../renderer/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../renderer/components/ui/tabs";
-import { useHostConnection } from "../../renderer/hooks/useHostConnection";
 import { agentLabel } from "../../renderer/lib/agent-options";
 import { useBackNavigation } from "../../renderer/lib/back-navigation";
 import { remoteHostStatus, type RemoteHost } from "../../renderer/lib/remote-hosts";
 import { useShell } from "../../renderer/lib/shell-context";
-import { referenceOwnerQuery } from "../../renderer/lib/use-artifact-reference";
 import { cn } from "../../renderer/lib/utils";
 import { useUiStore } from "../../renderer/stores/ui-store";
+import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import {
-	MissingAutomation, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useAutomationRuns, useAutomations, type Automation, type Capabilities, type Run,
+	MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useAutomationRuns, useAutomations, type Automation, type Capabilities, type HistoryRun, type Run,
 } from "./automation-queries";
 import { editable, matchingProfile, previewInput, startEditing, supported, type Editing } from "./automation-draft";
 import { AutomationEditor } from "./AutomationEditor";
 import { AgentSummary } from "./AutomationAgent";
 import { Upcoming, WeekStrip } from "./AutomationSchedule";
-import { useArchivedProjects } from "./Archive";
+import { launchFailed, LinkedSession, outcome, RunButton, RunRecord } from "./AutomationRun";
+import { Versions } from "./AutomationVersions";
 import { RemoteHomeContext } from "./RemoteHome";
+import { emptyClass, Filters, Loading, ReadError, rowClass, schedule, time, timestamp } from "./AutomationShared";
 
-const rowClass = "flex w-full min-w-0 items-center gap-2.5 rounded-md p-2.5 hover:bg-interactive-hover focus-visible:bg-interactive-hover";
-const emptyClass = "flex min-h-64 flex-col items-center justify-center gap-3 text-center text-muted-foreground";
 const status = (item: Automation) => item.enabled ? "Active" : "Paused";
 const result = (run: Run) => run.held ? "Held" : run.status === "completed" ? "Completed · Session ended"
 	: run.status.slice(0, 1).toUpperCase() + run.status.slice(1);
-
-function timestamp(value?: string | null) {
-	return value && !value.startsWith("0001-") ? Date.parse(value) : NaN;
-}
-
-function time(value: string, zone: string, exact = false) {
-	if (!Number.isFinite(timestamp(value))) return "Time unavailable";
-	try {
-		if (!zone) return value;
-		return new Date(value).toLocaleString("en-AU", { timeZone: zone, dateStyle: "medium", timeStyle: exact ? "long" : "short" });
-	} catch {
-		return value;
-	}
-}
-
-// Only abbreviate the exact daily/weekly forms saved by the daemon's cron converter.
-function schedule(rule: string) {
-	const days: Record<string, string> = {
-		MO: "Mondays", TU: "Tuesdays", WE: "Wednesdays", TH: "Thursdays", FR: "Fridays",
-		SA: "Saturdays", SU: "Sundays", "MO,TU,WE,TH,FR": "Weekdays",
-	};
-	const match = /^(?:DTSTART[^\n]*\n)?(?:RRULE:)?FREQ=(?:DAILY|WEEKLY;BYDAY=([A-Z,]+));BYHOUR=(\d+);BYMINUTE=(\d+);BYSECOND=0$/.exec(rule);
-	if (!match || (match[1] && !days[match[1]])) return rule;
-	return `${match[1] ? days[match[1]] : "Daily"} · ${match[2].padStart(2, "0")}:${match[3].padStart(2, "0")}`;
-}
-
-function Loading({ label }: { label: string }) {
-	return <div role="status" className="space-y-3">
-		<span className="flex items-center gap-2 text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />Loading {label}…</span>
-		{[1, 2, 3].map(i => <Skeleton key={i} className="h-14 motion-reduce:animate-none" />)}
-	</div>;
-}
-
-function ReadError({ error, retry, cached }: { error: Error; retry: () => void; cached?: boolean }) {
-	const unsupported = error instanceof UnsupportedRead;
-	return <div role="alert" className={cached ? "mb-4 flex flex-wrap items-center gap-2 rounded-lg bg-warning/10 p-3 text-warning" : emptyClass}>
-		{unsupported ? <Server /> : <AlertTriangle />}
-		{unsupported && <strong>Automations unavailable</strong>}
-		<span>{error.message} {cached && "Showing last known data."}</span>
-		<Button variant="secondary" onClick={retry}>Try again</Button>
-	</div>;
-}
-
-function Filters<T extends string>({ choices, value, change }: { choices: T[]; value: T; change: (v: T) => void }) {
-	return <div className="flex flex-wrap gap-1.5">
-		{choices.map(choice => <Button key={choice} variant="outline" aria-pressed={choice === value}
-			className="aria-pressed:border-ring aria-pressed:bg-interactive-active" onClick={() => change(choice)}>{choice}</Button>)}
-	</div>;
-}
 
 type View = {
 	search: string;
@@ -95,9 +44,9 @@ type View = {
 	id?: string;
 	tab: string;
 	pages: number;
-	runs: "All" | "Completed" | "Failed";
+	runs: "All" | "Completed" | "Failed" | "Succeeded" | "Cancelled";
 };
-type RunTarget = Pick<Run, "id" | "scheduledFor">;
+type RunTarget = Pick<Run, "id" | "scheduledFor"> & { offset?: number };
 type Position = { top: number; focus?: string; run?: RunTarget };
 type Snapshot = { edit?: Editing; view: View; list: Position; detail: Position; rail: number };
 
@@ -146,7 +95,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 	const newButton = useRef<HTMLButtonElement>(null);
 	const restore = useRef<"new" | "edit" | undefined>(undefined);
 	const railTop = useRef(saved?.rail ?? 0);
-	const [waitingForRuns, setWaitingForRuns] = useState(!!saved?.view.id && saved.view.tab === "Runs");
+	const [waitingForRuns, setWaitingForRuns] = useState(!!saved?.view.id && (saved.view.tab === "Runs" || !!saved.detail.run));
 	const [view, setView] = useState<View>(saved?.view ?? { search: "", filter: "All", tab: "Overview", runs: "All", pages: 1 });
 	const list = useRef<Position>({ top: 0, ...saved?.list });
 	const detail = useRef<Position>({ top: 0, ...saved?.detail });
@@ -158,22 +107,36 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 		setWaitingForRuns(false);
 		setView(current => ({ ...current, ...patch }));
 	};
-	const leave = () => update({ id: undefined });
+	const [selectedRun, setSelectedRun] = useState<HistoryRun>();
+	const inspect = (run: HistoryRun) => {
+		const root = pane.current;
+		const row = Array.from(root?.querySelectorAll<HTMLElement>("[data-row]") ?? [])
+			.find(node => node.dataset.row === "run-" + run.id);
+		const offset = root && row ? row.getBoundingClientRect().top - root.getBoundingClientRect().top : undefined;
+		detail.current = { top: root?.scrollTop ?? 0, run: { id: run.id, scheduledFor: run.scheduledFor, offset } };
+		setSelectedRun(run);
+	};
+	const leave = () => {
+		if (!selectedRun) return update({ id: undefined });
+		setSelectedRun(undefined);
+		setWaitingForRuns(true);
+	};
 	useBackNavigation(!!view.id && !edit, leave);
 	const select = (id: string, fromRail: boolean) => {
 		if (id === view.id) return;
+		setSelectedRun(undefined);
 		if (!view.id) list.current = { top: pane.current?.scrollTop ?? 0, focus: (fromRail ? "rail-" : "list-") + id };
 		detail.current = { top: 0 };
 		update({ id, tab: "Overview", runs: "All", pages: 1 });
 	};
 	const linked = (item: Automation, run: Run) => {
 		if (!run.sessionId) return;
-		detail.current.run = { id: run.id, scheduledFor: run.scheduledFor };
-		openSession(item.projectId, run.sessionId, host.hostId);
+		if (detail.current.run?.id !== run.id) detail.current.run = { id: run.id, scheduledFor: run.scheduledFor };
+		openSession(item.projectId || STANDALONE_WORKSPACE_ID, run.sessionId, host.hostId);
 	};
 	const remember = useEffectEvent(() => {
 		const position = view.id ? detail.current : list.current;
-		position.top = pane.current?.scrollTop ?? position.top;
+		if (!selectedRun) position.top = pane.current?.scrollTop ?? position.top;
 		save({ view, edit, list: list.current, detail: detail.current, rail: rail.current?.scrollTop ?? railTop.current });
 	});
 	useLayoutEffect(() => () => remember(), []);
@@ -183,6 +146,11 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 	}, [editing, waitingForList]);
 	useLayoutEffect(() => {
 		if (editing || waitingForList || waitingForRuns) return;
+		if (selectedRun) {
+			if (pane.current) pane.current.scrollTop = 0;
+			pane.current?.querySelector<HTMLButtonElement>("[data-run-back]")?.focus();
+			return;
+		}
 		const position = view.id ? detail.current : list.current;
 		if (pane.current) pane.current.scrollTop = position.top;
 		const frame = requestAnimationFrame(() => {
@@ -193,16 +161,23 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 			const trigger = restore.current === "new" ? newButton.current
 				: restore.current === "edit" ? pane.current?.querySelector<HTMLButtonElement>("[data-edit]") : undefined;
 			restore.current = undefined;
+			const disclosure = row && row.closest("details");
+			if (disclosure) disclosure.open = true;
 			((!trigger?.disabled && trigger) || row || (view.id ? back.current : search.current))?.focus({ preventScroll: true });
-			if (!trigger && row && position.run) row.scrollIntoView({ block: "nearest" });
+			if (!trigger && row && position.run) {
+				if (root && position.run.offset !== undefined) {
+					root.scrollTop += row.getBoundingClientRect().top - root.getBoundingClientRect().top - position.run.offset;
+				}
+				row.scrollIntoView({ block: "nearest" });
+			}
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [editing, view.id, waitingForList, waitingForRuns]);
+	}, [editing, view.id, waitingForList, waitingForRuns, selectedRun]);
 
 	const openEditor = (item?: Automation, toggle = false) => {
 		if (!canWrite || !caps) return;
 		const position = view.id ? detail.current : list.current;
-		position.top = pane.current?.scrollTop ?? 0;
+		if (!selectedRun) position.top = pane.current?.scrollTop ?? 0;
 		railTop.current = rail.current?.scrollTop ?? 0;
 		setEdit(startEditing(caps, item, toggle));
 	};
@@ -213,6 +188,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 			if (edit.toggle) return;
 			restore.current = edit.base ? "edit" : "new";
 			if (item && item.id !== view.id) {
+				setSelectedRun(undefined);
 				detail.current = { top: 0 };
 				restore.current = undefined;
 				update({ id: item.id, tab: "Overview", runs: "All", pages: 1 });
@@ -227,7 +203,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 	const selected = query.data?.find(item => item.id === view.id);
 	return <>
 		<PageTopbar lead={<>
-			{view.id && <Button ref={back} style={noDragStyle} variant="quiet" size="icon-sm" aria-label="Back to automations" onClick={leave}><ArrowLeft /></Button>}
+			{view.id && <Button ref={back} style={noDragStyle} variant="quiet" size="icon-sm" aria-label={selectedRun ? "Close run inspector" : "Back to automations"} onClick={leave}><ArrowLeft /></Button>}
 			<PageTopbarTitle icon={<Zap className="size-4" />}>Automations</PageTopbarTitle>
 			<span className="truncate text-xs text-muted-foreground">/ {host.label}</span>
 		</>} actions={<Button ref={newButton} disabled={!canWrite || !caps?.standaloneProfiles?.length}
@@ -268,8 +244,17 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 							})}>Host harness settings</Button>}
 							<Button variant="quiet" onClick={() => void capabilities.refetch()}>Refresh availability</Button>
 						</div>}
-					{!unsupported && (view.id ? <Detail key={view.id} host={host} id={view.id} fallback={selected} caps={canWrite ? caps : undefined} openEditor={openEditor}
-						project={project} view={view} update={update} linked={linked} target={waitingForRuns ? saved?.detail.run : undefined} runsReady={pages => {
+					{!unsupported && (view.id ? <Detail key={view.id} host={host} id={view.id} fallback={selected} caps={caps} canWrite={canWrite} openEditor={openEditor}
+						loadingCaps={connected && capabilities.isPending} selectedRun={selectedRun} inspect={inspect} close={leave}
+						project={project} view={view} update={patch => {
+							if (patch.tab || patch.runs) {
+								setSelectedRun(undefined);
+								detail.current = { top: 0 };
+							}
+							update(patch);
+						}} linked={linked} target={waitingForRuns ? detail.current.run : undefined} seekHistory={() => {
+							setView(current => ({ ...current, tab: "Runs", runs: "All" }));
+						}} runsReady={pages => {
 							setWaitingForRuns(false);
 							if (pages > view.pages) update({ pages });
 						}} /> : <>
@@ -316,6 +301,11 @@ type DetailProps = {
 	id: string;
 	fallback?: Automation;
 	caps?: Capabilities;
+	canWrite: boolean;
+	loadingCaps: boolean;
+	selectedRun?: HistoryRun;
+	inspect: (run: HistoryRun) => void;
+	close: () => void;
 	openEditor: (item: Automation, toggle?: boolean) => void;
 	project: LibraryProps["project"];
 	view: View;
@@ -323,9 +313,13 @@ type DetailProps = {
 	linked: (item: Automation, run: Run) => void;
 	target?: RunTarget;
 	runsReady: (pages: number) => void;
+	seekHistory: () => void;
 };
 
-function Detail({ host, id, fallback, caps, openEditor, project, view, update, linked, target, runsReady }: DetailProps) {
+function Detail({
+	host, id, fallback, caps, canWrite, loadingCaps, selectedRun, inspect, close, openEditor, project,
+	view, update, linked, target, runsReady, seekHistory,
+}: DetailProps) {
 	const query = useAutomation(host, id);
 	const connected = host.status === "connected";
 	const item = fallback && query.data && fallback.revision > query.data.revision ? fallback : query.data ?? fallback;
@@ -333,10 +327,11 @@ function Detail({ host, id, fallback, caps, openEditor, project, view, update, l
 		return <ReadError error={query.error} retry={() => void query.refetch()} />;
 	}
 	if (!item) return connected ? <Loading label="automation" /> : <p>Reconnect to see this automation.</p>;
-	const runProps = { host, item, linked };
+	const runProps = { host, item, linked, inspect: caps?.runDetail ? inspect : undefined };
+	const tab = view.tab === "Versions" && !caps?.versions ? "Overview" : view.tab;
 	const standalone = editable(item);
-	const canEdit = !!caps && item === query.data && !query.error;
-	const profileValid = caps && matchingProfile(caps.standaloneProfiles, item)?.efforts.includes(item.effort ?? "");
+	const canEdit = canWrite && item === query.data && !query.error;
+	const profileValid = caps?.standaloneProfiles && matchingProfile(caps.standaloneProfiles, item)?.efforts.includes(item.effort ?? "");
 	return <>
 		{connected && query.error && <ReadError error={query.error} retry={() => void query.refetch()} cached />}
 		<div className="flex flex-wrap items-start gap-2">
@@ -356,14 +351,18 @@ function Detail({ host, id, fallback, caps, openEditor, project, view, update, l
 			</>}
 		</div>
 		{standalone && canEdit && !profileValid && <p className="text-warning">The saved account, model or effort is unavailable. Edit to choose another profile.</p>}
-		<Tabs value={view.tab} onValueChange={tab => update({ tab })}>
+		<Tabs value={tab} onValueChange={tab => update({ tab })}>
 			<div className="mb-5 border-b">
 				<TabsList aria-label="Automation details" className="gap-4 rounded-none bg-transparent p-0">
-					{["Overview", "Runs"].map(tab => <TabsTrigger key={tab} value={tab}
+					{["Overview", "Runs", ...(caps?.versions ? ["Versions"] : [])].map(tab => <TabsTrigger key={tab} value={tab}
 						className="rounded-none border-0 border-b-2 px-0 data-[state=active]:border-foreground data-[state=active]:bg-transparent dark:data-[state=active]:border-foreground dark:data-[state=active]:bg-transparent">{tab}</TabsTrigger>)}
 				</TabsList>
 			</div>
-			<div className="grid gap-6 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+			{selectedRun ? <TabsContent value={tab} className="space-y-4">
+				<Button data-run-back variant="quiet" onClick={close}><ArrowLeft />Back to {tab.toLowerCase()}</Button>
+				{caps?.runDetail ? <RunRecord host={host} item={item} linked={linked} run={selectedRun} />
+					: <p>Run details unavailable on this host.</p>}
+			</TabsContent> : <div className="grid gap-6 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
 				<div className="min-w-0">
 					<TabsContent value="Overview" className="space-y-4">
 						<div className="space-y-2 rounded-xl border bg-muted/50 p-4">
@@ -374,14 +373,16 @@ function Detail({ host, id, fallback, caps, openEditor, project, view, update, l
 							<p className="text-xs text-muted-foreground">{item.timezone}</p>
 							{standalone && item.enabled && caps && canEdit && profileValid && <SavedPreview host={host} item={item} caps={caps} />}
 						</div>
-						{standalone && <HeldRuns host={host} item={item} show={() => update({ tab: "Runs", runs: "All" })} />}
-						<h2 className="font-semibold">Latest run</h2>
-						{item.latestRun ? <RunRow key={item.latestRun.id} {...runProps} run={item.latestRun} /> : <p className="text-muted-foreground">No runs recorded.</p>}
+						{caps?.runDetail || standalone || target
+							? <OverviewRuns {...runProps} target={target} runsReady={runsReady} seekHistory={seekHistory} loadingCaps={loadingCaps} />
+							: <><h2 className="font-semibold">Latest run</h2>
+								{item.latestRun ? <RunRow key={item.latestRun.id} {...runProps} run={item.latestRun} /> : <p className="text-muted-foreground">No runs recorded.</p>}</>}
 						<Button variant="quiet" onClick={() => update({ tab: "Runs" })}><History />View run history</Button>
 					</TabsContent>
 					<TabsContent value="Runs">
-						<HistoryList {...runProps} view={view} update={update} target={target} runsReady={runsReady} />
+						{!loadingCaps && <HistoryList {...runProps} view={view} update={update} target={target} runsReady={runsReady} />}
 					</TabsContent>
+					{caps?.versions && <TabsContent value="Versions"><Versions host={host} item={item} /></TabsContent>}
 				</div>
 				<aside className="min-w-0 space-y-4 border-t pt-5 @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-6">
 					<h2 className="font-semibold">Agent instructions</h2>
@@ -399,7 +400,7 @@ function Detail({ host, id, fallback, caps, openEditor, project, view, update, l
 						</div>
 					</div>
 				</aside>
-			</div>
+			</div>}
 		</Tabs>
 	</>;
 }
@@ -414,26 +415,77 @@ function SavedPreview({ item, caps, host }: { item: Automation; caps: Capabiliti
 	</>;
 }
 
-function HeldRuns({ host, item, show }: { host: RemoteHost; item: Automation; show: () => void }) {
+type RunProps = { host: RemoteHost; item: Automation; linked: DetailProps["linked"]; inspect?: DetailProps["inspect"] };
+
+function OverviewRuns(props: RunProps & Pick<DetailProps, "target" | "runsReady" | "seekHistory" | "loadingCaps">) {
+	const { host, item, inspect } = props;
 	const history = useAutomationRuns(host, item.id);
-	const held = history.data?.pages.flatMap(page => page.runs).filter(run => run.held) ?? [];
-	if (!held.length) return null;
-	return <div className="space-y-2 rounded-lg bg-warning/10 p-3">
-		<strong>Runs held</strong>
-		<p>Resuming leaves these runs on hold.</p>
-		{held.slice(0, 3).map(run => <p key={run.id}>{time(run.scheduledFor, item.timezone)} · Held{run.revision && " · v" + run.revision}</p>)}
-		<Button variant="quiet" onClick={show}>View runs</Button>
-	</div>;
+	const unavailable = !history.data && (host.status !== "connected" || history.isError);
+	const fallback = unavailable ? item.latestRun : undefined;
+	const records = history.data?.pages.flatMap(page => page.runs) ?? [];
+	const runs = [...new Map(records.map(run => [run.id, run])).values()];
+	const finished = runs.find(terminal);
+	const current = runs.filter(run => run.status === "running" || run.status === "spawning");
+	const waiting = runs.filter(run => run.status === "pending" && !run.held);
+	const held = runs.filter(run => run.held);
+	const { hasNextPage, isFetching, isError, fetchNextPage } = history;
+	// A backlog can fill the first page. Keep looking for the last result.
+	useEffect(() => {
+		if (host.status === "connected" && !finished && hasNextPage && !isFetching && !isError) void fetchNextPage();
+	}, [host.status, finished, hasNextPage, isFetching, isError, fetchNextPage]);
+	// A newer result may have displaced the overview row while a reader was
+	// open. In that case use the same history cursor search as Back from Runs.
+	const restore = useEffectEvent(() => {
+		const id = props.target?.id;
+		if (id && history.data && finished?.id !== id && !runs.some(run => run.id === id && !terminal(run))) {
+			props.seekHistory();
+		} else {
+			props.runsReady(0);
+		}
+	});
+	useEffect(() => {
+		if (!props.target || props.loadingCaps) return;
+		if (host.status === "connected" && !isError && (isFetching || (!finished && hasNextPage))) return;
+		restore();
+	}, [props.target, props.loadingCaps, host.status, isError, isFetching, finished, hasNextPage]);
+	const row = (run: HistoryRun) => inspect ? <RunButton key={run.id} run={run} inspect={inspect} />
+		: <RunRow key={run.id} {...props} run={run} />;
+	return <>
+		{host.status === "connected" && history.error && <ReadError error={history.error} cached={!!history.data || !!fallback} retry={() => void history.refetch()} />}
+		{fallback && !terminal(fallback) && row(fallback)}
+		{current.map(row)}
+		{waiting.length > 0 && <details>
+			<summary className="cursor-pointer font-semibold">{waiting.length} waiting</summary>
+			{waiting.map(row)}
+		</details>}
+		{held.length > 0 && <details className="space-y-2 rounded-lg bg-warning/10 p-3">
+			<summary className="cursor-pointer font-semibold">Runs held</summary>
+			<p>Resuming leaves these runs on hold.</p>
+			{held.map(row)}
+		</details>}
+		<h2 className="border-t pt-4 font-semibold">Last finished</h2>
+		{finished ? inspect ? <RunRecord key={finished.id} {...props} run={finished} /> : row(finished)
+			: fallback && terminal(fallback) ? row(fallback)
+			: unavailable ? <p className="text-muted-foreground">Last finished run unavailable.</p>
+			: history.data && !hasNextPage ? <p className="text-muted-foreground">{runs.length ? "No finished runs yet." : "No runs recorded."}</p>
+			: isFetching && <p role="status">Checking run history…</p>}
+	</>;
 }
 
-type RunProps = { host: RemoteHost; item: Automation; linked: DetailProps["linked"] };
-
 function HistoryList({ view, update, target, runsReady, ...props }: RunProps & Pick<DetailProps, "view" | "update" | "target" | "runsReady">) {
-	const query = useAutomationRuns(props.host, props.item.id);
+	const query = useAutomationRuns(props.host, props.item.id, props.inspect ? 10 : undefined);
 	const online = props.host.status === "connected";
 	const filter = view.runs;
 	const records = query.data?.pages.flatMap(page => page.runs) ?? [];
 	const pages = query.data?.pages.length ?? 0;
+	const unique = [...new Map(records.map(run => [run.id, run])).values()];
+	// Only standalone runs carry assigned turns. Keep history requests bounded
+	// to the small pages the reader has explicitly loaded.
+	const finished = props.inspect && props.item.target === "standalone"
+		? unique.filter(run => terminal(run) && run.revision) : [];
+	const receipts = useQueries({ queries: finished.map(run => runDetailOptions(props.host, props.item, run)) });
+	const details = new Map(finished.map((run, i) => [run.id, receipts[i].data]));
+	const reading = receipts.some(receipt => receipt.isFetching);
 	// New occurrences can push the selected run past the old offset. Follow fresh
 	// cursors until its ID appears or the newest-first history passes its time.
 	const oldest = records.at(-1);
@@ -443,20 +495,24 @@ function HistoryList({ view, update, target, runsReady, ...props }: RunProps & P
 	const { fetchNextPage, isFetching, isPending, isError } = query;
 	const ready = useEffectEvent(runsReady);
 	useEffect(() => {
-		if (online && !isError && (isPending || more || (target && isFetching))) {
+		if (online && !isError && (isPending || more || (target && (isFetching || reading)))) {
 			if (more && !isFetching) void fetchNextPage();
 			return;
 		}
 		ready(pages);
-	}, [online, isError, isPending, pages, more, target, isFetching, fetchNextPage]);
-	const runs = [...new Map(records.map(run => [run.id, run])).values()]
-		.filter(run => filter === "All" || filter.toLowerCase() === run.status);
+	}, [online, isError, isPending, pages, more, target, isFetching, reading, fetchNextPage]);
+	const choices: View["runs"][] = props.inspect && props.item.target === "standalone" ? ["All", "Succeeded", "Failed", "Cancelled", "Completed"] : ["All", "Completed", "Failed"];
+	const runs = unique.filter(run => !choices.includes(filter) || filter === "All" || outcome(run, details.get(run.id)) === filter);
 	return <div className="space-y-3">
-		<Filters choices={["All", "Completed", "Failed"]} value={filter} change={runs => update({ runs })} />
+		<Filters choices={choices} value={choices.includes(filter) ? filter : "All"} change={runs => update({ runs })} />
 		{online && query.isPending && <Loading label="runs" />}
 		{!online && !query.data && <p>Reconnect to see run history.</p>}
-		{query.data && !runs.length && <p className="text-muted-foreground">{records.length ? "No matches in loaded runs." : "No runs recorded."}</p>}
-		<div className="divide-y">{runs.map(run => <RunRow key={run.id} {...props} run={run} />)}</div>
+		{reading && <p className="sr-only" role="status">Checking results…</p>}
+		{receipts.some(receipt => receipt.isError) && <p className="text-warning">Some results are unavailable. Showing recorded run states.</p>}
+		{query.data && !reading && !runs.length && <p className="text-muted-foreground">{records.length ? "No matches in loaded runs." : "No runs recorded."}</p>}
+		<div className="divide-y">{runs.map(run => props.inspect
+			? <RunButton key={run.id} run={run} detail={details.get(run.id)} inspect={props.inspect} />
+			: <RunRow key={run.id} {...props} run={run} />)}</div>
 		{online && query.error && <ReadError error={query.error} cached={!!query.data}
 			retry={() => query.isFetchNextPageError ? void query.fetchNextPage() : void query.refetch()} />}
 		{online && query.hasNextPage && !query.error && <Button variant="quiet" disabled={query.isFetching}
@@ -466,7 +522,7 @@ function HistoryList({ view, update, target, runsReady, ...props }: RunProps & P
 
 function RunRow({ run, ...props }: RunProps & { run: Run }) {
 	const [open, setOpen] = useState(false);
-	const duration = timestamp(run.finishedAt) - timestamp(run.startedAt);
+	const duration = launchFailed(run) ? NaN : timestamp(run.finishedAt) - timestamp(run.startedAt);
 	const failed = run.status === "failed";
 	const Icon = failed ? CircleAlert : Clock;
 	return <Dialog open={open} onOpenChange={setOpen}>
@@ -474,7 +530,7 @@ function RunRow({ run, ...props }: RunProps & { run: Run }) {
 			<Pressable data-row={"run-" + run.id} className={rowClass}>
 				<Icon className={cn("size-4 shrink-0", failed ? "text-destructive" : "text-muted-foreground")} />
 				<span className="min-w-0 flex-1">
-					<span className="block font-medium">{time(run.scheduledFor, props.item.timezone)}</span>
+					<span className="block font-medium">{time(run.scheduledFor, "UTC", true)}</span>
 					<span className="block truncate text-xs text-muted-foreground">{result(run)}{run.revision && " · v" + run.revision}{run.errorMessage && " · " + run.errorMessage}</span>
 				</span>
 				{duration >= 0 && <span className="text-xs text-muted-foreground">{formatDuration(duration)}</span>}
@@ -484,11 +540,13 @@ function RunRow({ run, ...props }: RunProps & { run: Run }) {
 			<DialogTitle className={cn(settingsDialogHeaderClass, "break-all")}>Run {run.id}</DialogTitle>
 			<div className={cn(settingsDialogBodyClass, "[overflow-wrap:anywhere]")}>
 				<DialogDescription>{result(run)}</DialogDescription>
-				{run.revision ? <strong>Saved configuration v{run.revision}</strong> : <strong>{props.item.displayName}</strong>}
-				<p>Scheduled for {time(run.scheduledFor, props.item.timezone)} · {props.item.timezone}</p>
-				{run.startedAt && Number.isFinite(timestamp(run.startedAt)) && <p>Started {time(run.startedAt, props.item.timezone)}</p>}
-				{run.finishedAt && Number.isFinite(timestamp(run.finishedAt)) && <p>Ended {time(run.finishedAt, props.item.timezone)}</p>}
-				{run.errorMessage && <p className="text-destructive">{run.errorMessage}</p>}
+				{run.revision ? <strong>Saved configuration v{run.revision}</strong> : <strong>Original settings unavailable</strong>}
+				<p>Scheduled for {time(run.scheduledFor, "UTC", true)}</p>
+				{!launchFailed(run) && run.startedAt && Number.isFinite(timestamp(run.startedAt)) && <p>Started {time(run.startedAt, "UTC", true)}</p>}
+				{run.finishedAt && Number.isFinite(timestamp(run.finishedAt)) && <p>Ended {time(run.finishedAt, "UTC", true)}</p>}
+				{launchFailed(run) && <p className="text-destructive">Launch blocked</p>}
+				{run.errorMessage && <details><summary className="cursor-pointer">Show diagnostics</summary>
+					<p className="select-text whitespace-pre-wrap">{run.errorMessage}</p></details>}
 				{run.status === "completed" && <p className="rounded-lg bg-muted p-3">
 					{run.revision ? "This host recorded the session ending. This summary does not show the task outcome."
 						: "This host recorded the session ending. The task outcome and original settings are unavailable."}
@@ -500,31 +558,4 @@ function RunRow({ run, ...props }: RunProps & { run: Run }) {
 			<div className={settingsDialogFooterClass}><DialogClose asChild><Button>Done</Button></DialogClose></div>
 		</DialogContent>}
 	</Dialog>;
-}
-
-function LinkedSession({ host, item, sessionId, open }: Pick<RunProps, "host" | "item"> & { sessionId: string; open: () => void }) {
-	const connection = useHostConnection(host.hostId);
-	const home = useContext(RemoteHomeContext);
-	const active = home?.workspaces.some(w => w.hostId === host.hostId && w.id === item.projectId);
-	const query = useQuery({
-		...referenceOwnerQuery({ hostId: host.hostId, projectId: item.projectId, sessionId }, connection.baseUrl, host.revision),
-		enabled: !!connection.baseUrl,
-		staleTime: 0,
-	});
-	const archived = useArchivedProjects(host.hostId, !!connection.baseUrl && !!query.data && !active);
-	if (!connection.baseUrl) return <p>Reconnect to open the linked session.</p>;
-	if (query.isFetching) return <p role="status">Checking linked session…</p>;
-	if (query.error) return <div role="alert" className="flex items-center gap-2">
-		Could not check the linked session.
-		<Button variant="secondary" onClick={() => void query.refetch()}>Try again</Button>
-	</div>;
-	if (!query.data) return <p className="text-warning">The linked session is no longer available on this host. The run record is still here.</p>;
-	if (!active) {
-		if (archived.isFetching) return <p role="status">Checking project…</p>;
-		if (!archived.isError && archived.data?.some(project => project.id === item.projectId)) {
-			return <p className="text-warning">Restore the archived project before opening its linked session.</p>;
-		}
-		return <p className="text-warning">The linked project is unavailable on this host.</p>;
-	}
-	return <Button variant="ghost" className="justify-start" onClick={open}><MessageSquare />Open linked session</Button>;
 }

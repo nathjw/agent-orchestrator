@@ -1,0 +1,247 @@
+import { useQuery } from "@tanstack/react-query";
+import { useContext } from "react";
+import {
+	Bot, CalendarClock, ChevronRight, CircleAlert, CircleCheck, CircleStop, Clock, FileText, History, MessageSquare,
+} from "../../renderer/components/app-icons";
+import { ArtifactFileView } from "../../renderer/components/ArtifactFileView";
+import { formatDuration } from "../../renderer/components/SessionMemoryPanel";
+import { Button } from "../../renderer/components/ui/button";
+import {
+	Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger,
+	settingsDialogBodyClass, settingsDialogContentClass, settingsDialogFooterClass, settingsDialogHeaderClass,
+} from "../../renderer/components/ui/dialog";
+import { Pressable } from "../../renderer/components/ui/pressable";
+import { useHostConnection } from "../../renderer/hooks/useHostConnection";
+import { agentLabel } from "../../renderer/lib/agent-options";
+import type { RemoteHost } from "../../renderer/lib/remote-hosts";
+import { referenceOwnerQuery, useArtifactReference } from "../../renderer/lib/use-artifact-reference";
+import { cn } from "../../renderer/lib/utils";
+import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
+import { useArchivedProjects } from "./Archive";
+import { runDetailOptions, terminal, type Automation, type HistoryRun, type Run, type RunDetail } from "./automation-queries";
+import { Loading, ReadError, rowClass, schedule, time, timestamp } from "./AutomationShared";
+import { SavedSettings } from "./AutomationVersions";
+import { InspectionMarkdown } from "./inspection-content";
+import { RemoteHomeContext } from "./RemoteHome";
+
+type Props = {
+	host: RemoteHost;
+	item: Automation;
+	run: HistoryRun;
+	linked: (item: Automation, run: Run) => void;
+};
+
+export function outcome(run: Run, detail?: RunDetail) {
+	if (run.held) return "Held";
+	if (run.status === "failed") return detail?.turn?.outcome === "cancelled" ? "Cancelled" : "Failed";
+	if (run.status === "completed") {
+		return detail?.turn?.outcome === "completed" && detail.turn.answer?.trim() ? "Succeeded" : "Completed";
+	}
+	if (run.status === "pending") return "Waiting";
+	return run.status === "spawning" ? "Launching" : "Running";
+}
+
+const stages: Record<string, string> = {
+	spawn: "Launch", provision: "Worker setup", ownership: "Session verification", adopt: "Session recovery",
+	capture: "Saving the result", turn: "Agent turn", stop: "Stopping the worker", cleanup: "Workspace cleanup",
+	completed: "Run finished",
+};
+
+export function launchFailed(run: Run) {
+	return run.status === "failed" && (run.stage === "spawn" || run.stage === "provision");
+}
+
+function summary(run: Run, detail?: RunDetail) {
+	if (launchFailed(run)) return run.stage === "provision" ? "Worker setup failed. No agent start was confirmed." : "Launch failed. The agent did not start.";
+	switch (outcome(run, detail)) {
+		case "Cancelled": return "The assigned turn was cancelled. No successful result was recorded.";
+		case "Failed": return run.errorMessage || detail?.turn?.error
+			? "The run failed. See diagnostics for the recorded error." : "The run failed. No reason was recorded.";
+		case "Completed": return "The session ended. The task outcome is unavailable.";
+		case "Held": return "This run will stay on hold after the schedule resumes.";
+		case "Waiting": return "Waiting for the host to launch this run.";
+		case "Launching": return "The host is preparing the session.";
+		case "Running": return run.stage ? stages[run.stage] ?? run.stage : "The run is in progress.";
+		case "Succeeded": return detail?.turn?.answer?.split("\n").find(line => line.trim())?.replace(/^#+\s*/, "").slice(0, 140);
+	}
+}
+
+export function RunButton({ run, detail, inspect, overview }: {
+	run: HistoryRun; detail?: RunDetail; inspect: (run: HistoryRun) => void; overview?: boolean;
+}) {
+	const label = outcome(run, detail);
+	const Icon = label === "Succeeded" ? CircleCheck : label === "Failed" ? CircleAlert : label === "Cancelled" ? CircleStop : Clock;
+	const duration = timestamp(run.finishedAt) - timestamp(run.startedAt);
+	const title = overview && detail?.turn?.answer ? "View run" : summary(run, detail);
+	return <Pressable data-row={"run-" + run.id} className={rowClass} onClick={() => inspect(run)}>
+		<Icon className={cn("size-4 shrink-0", label === "Succeeded" ? "text-success" : label === "Failed" ? "text-destructive" : "text-muted-foreground")} />
+		<span className="min-w-0 flex-1">
+			<span className="block truncate font-medium">{title}</span>
+			<span className="block text-xs text-muted-foreground">
+				{time(run.scheduledFor, detail?.settings?.timezone || "UTC", true)} · {label}{label === "Completed" && " · Session ended"}{run.revision && " · v" + run.revision}
+			</span>
+		</span>
+		{duration >= 0 && !launchFailed(run) && <span className="text-xs text-muted-foreground">{formatDuration(duration)}</span>}
+		<ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+	</Pressable>;
+}
+
+function FrozenBrief({ detail }: { detail: RunDetail }) {
+	const { settings, brief, run } = detail;
+	if (!settings && !brief) return <p className="rounded-lg bg-muted p-3">Original settings and brief unavailable.</p>;
+	return <Dialog>
+		<DialogTrigger asChild><Button variant="ghost"><FileText />Exact settings{run.revision && " · v" + run.revision}</Button></DialogTrigger>
+		<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
+			<DialogTitle className={settingsDialogHeaderClass}>Agent brief</DialogTitle>
+			<div className={cn(settingsDialogBodyClass, "[overflow-wrap:anywhere]")}>
+				<DialogDescription>Run {run.id}{run.revision && " · Version " + run.revision}</DialogDescription>
+				<strong>Your instructions</strong>
+				<p className="select-text whitespace-pre-wrap">{settings?.prompt || "Unavailable"}</p>
+				<strong className="border-t pt-4">Schedule trigger</strong>
+				<p className="select-text">{run.automationId} · {time(run.scheduledFor, settings?.timezone || "UTC", true)}</p>
+				{brief ? <details className="space-y-2">
+					<summary className="cursor-pointer font-medium">Frozen brief and trigger</summary>
+					<pre className="select-text text-xs whitespace-pre-wrap">{brief}</pre>
+				</details> : <p>Frozen brief unavailable.</p>}
+				{settings && <SavedSettings version={settings} />}
+			</div>
+			<div className={settingsDialogFooterClass}><DialogClose asChild><Button>Done</Button></DialogClose></div>
+		</DialogContent>
+	</Dialog>;
+}
+
+function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
+	const settings = detail?.settings;
+	const turn = detail?.turn;
+	const when = (value?: string | null) => time(value ?? "", settings?.timezone || "UTC", true);
+	const failedLaunch = launchFailed(run);
+	const agent = settings?.harness && agentLabel(settings.harness);
+	return <aside className="min-w-0 space-y-4 border-t pt-5 @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-6">
+		<h2 className="font-semibold">What happened</h2>
+		<ol className="space-y-4 text-xs text-muted-foreground [&_li]:flex [&_li]:gap-2 [&_strong]:block [&_strong]:text-sm [&_strong]:text-foreground [&_svg]:size-4 [&_svg]:shrink-0">
+			<li><CalendarClock /><div>
+				<strong>Scheduled · {when(run.scheduledFor)}</strong>
+				{settings ? <>{schedule(settings.rrule)} · {settings.timezone} · v{settings.revision}</> : <>Original schedule unavailable{run.revision && " · v" + run.revision}</>}
+			</div></li>
+			<li><History /><div>
+				<strong>Attempts · {run.attemptCount ?? "Unavailable"}</strong>
+				{run.claimedAt && <p>Claimed · {when(run.claimedAt)}</p>}
+				{failedLaunch ? <p className="text-destructive">Launch blocked</p> : <p>Start time · {when(run.startedAt)}</p>}
+			</div></li>
+			<li><Bot /><div>
+				<strong>{failedLaunch || !Number.isFinite(timestamp(run.startedAt)) ? "Configured agent" : "Effective agent"}</strong>
+				{settings ? <>
+					<p>{agent || "Harness unavailable"} · {settings.model || "Model unavailable"}</p>
+					<p>Effort · {settings.effort || "Unavailable"}</p>
+					<p>Account · {settings.accountId || "Unavailable"}</p>
+				</> : "Unavailable"}
+			</div></li>
+			{turn && !failedLaunch && <li><MessageSquare /><div>
+				<strong>Assigned turn · {turn.outcome}</strong>
+				{when(turn.startedAt)} – {when(turn.finishedAt)}
+			</div></li>}
+			<li><Clock /><div>
+				<strong>{run.stage ? stages[run.stage] ?? run.stage : "Stage unavailable"}</strong>
+				{terminal(run) ? "Finished · " + when(run.finishedAt) : "Updated · " + when(run.updatedAt)}
+			</div></li>
+		</ol>
+		{detail && <FrozenBrief detail={detail} />}
+	</aside>;
+}
+
+type Artifact = NonNullable<RunDetail["turn"]>["artifacts"][number];
+function RunArtifact({ host, item, run, file, sessionId, linked }: Props & { file: Artifact; sessionId: string }) {
+	const { resolution, contentUrl, retry } = useArtifactReference({
+		kind: "artifact", hostId: host.hostId, projectId: item.projectId || undefined, sessionId,
+		artifactId: file.id, path: file.path,
+	});
+	if (resolution.status === "loading") return <p role="status">Checking {file.path}…</p>;
+	if (resolution.status !== "resolved" || !contentUrl) return <p className="text-warning">
+		{file.path} is unavailable on this host. <Button variant="quiet" onClick={retry}>Try again</Button>
+	</p>;
+	const resource = resolution.resource;
+	return <Dialog>
+		<DialogTrigger asChild>
+			<Pressable className={rowClass}><FileText className="size-4 shrink-0" />
+				<span className="min-w-0 flex-1">{file.path}</span><ChevronRight className="size-4 shrink-0" />
+			</Pressable>
+		</DialogTrigger>
+		<DialogContent className={cn(settingsDialogContentClass, "h-[80vh] w-[min(56rem,95vw)]")} showCloseButton={false}>
+			<DialogTitle className={cn(settingsDialogHeaderClass, "break-all")}>{resource.path}</DialogTitle>
+			<DialogDescription className="px-5 py-2">Live file · Run {run.id}{run.revision && " · Automation revision " + run.revision} · {host.label}</DialogDescription>
+			<div className="min-h-0 flex-1">
+				<ArtifactFileView readOnly disableFeedback artifactName={resource.displayName} path={resource.path} hostId={host.hostId}
+					sessionId={resource.sessionId} rawUrl={contentUrl} />
+			</div>
+			<div className={settingsDialogFooterClass}>
+				<LinkedSession host={host} item={item} sessionId={resource.sessionId} open={() => linked(item, run)} />
+				<DialogClose asChild><Button>Done</Button></DialogClose>
+			</div>
+		</DialogContent>
+	</Dialog>;
+}
+
+export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: HistoryRun) => void }) {
+	const { host, item, linked } = props;
+	const query = useQuery(runDetailOptions(host, item, props.run));
+	const detail = query.data;
+	const run = detail?.run ?? props.run;
+	const turn = detail?.turn;
+	const label = outcome(run, detail);
+	const files = turn?.artifacts.filter(file => file.id && file.path) ?? [];
+	const online = host.status === "connected";
+	return <div className={cn("min-w-0", !inspect && "grid gap-6 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]")}>
+		<div className="min-w-0 space-y-4">
+			{inspect ? <RunButton overview run={run} detail={detail} inspect={inspect} /> : <div>
+				<h2 className="select-text text-lg font-semibold">Run {run.id}</h2>
+				<p className={cn("font-medium", label === "Succeeded" ? "text-success" : label === "Failed" ? "text-destructive" : "text-muted-foreground")}>{label}</p>
+			</div>}
+			{online && query.error && <ReadError error={query.error} cached={!!detail} retry={() => void query.refetch()} />}
+			{!online && !detail && <p>Reconnect to read run details.</p>}
+			{online && query.isPending && <Loading label="run details" />}
+			{!inspect && label !== "Succeeded" && <p>{summary(run, detail)}</p>}
+			{turn?.answer && <div className={inspect ? "max-h-52 overflow-y-auto" : undefined}>
+				<InspectionMarkdown value={turn.answer} />
+			</div>}
+			{turn?.truncated && <p className="text-warning">The host saved only part of this answer.</p>}
+			{!online && run.sessionId && <p>Reconnect to open linked files and sessions.</p>}
+			{files.map(file => !run.sessionId
+				? <p key={file.id} className="text-warning">{file.path} is unavailable on this host.</p>
+				: online && <RunArtifact key={file.id} {...props} run={run} sessionId={run.sessionId} file={file} />)}
+			{!inspect && detail && (!run.sessionId ? <p>No linked session recorded.</p> : online &&
+				<LinkedSession host={host} item={item} sessionId={run.sessionId} open={() => linked(item, run)} />)}
+			{!inspect && (run.errorMessage || turn?.error) && <details className="space-y-2 border-t pt-3">
+				<summary className="cursor-pointer font-medium">Show diagnostics</summary>
+				<pre className="select-text text-xs whitespace-pre-wrap">{[...new Set([run.errorMessage, turn?.error].filter(Boolean))].join("\n")}</pre>
+			</details>}
+		</div>
+		{!inspect && <Timeline run={run} detail={detail} />}
+	</div>;
+}
+
+export function LinkedSession({ host, item, sessionId, open }: Pick<Props, "host" | "item"> & { sessionId: string; open: () => void }) {
+	const connection = useHostConnection(host.hostId);
+	const home = useContext(RemoteHomeContext);
+	const active = !item.projectId || item.projectId === STANDALONE_WORKSPACE_ID || home?.workspaces.some(w => w.hostId === host.hostId && w.id === item.projectId);
+	const query = useQuery({
+		...referenceOwnerQuery({ hostId: host.hostId, projectId: item.projectId || undefined, sessionId }, connection.baseUrl, host.revision),
+		enabled: !!connection.baseUrl,
+		staleTime: 0,
+	});
+	const archived = useArchivedProjects(host.hostId, !!connection.baseUrl && !!query.data && !active);
+	if (!connection.baseUrl) return <p>Reconnect to open the linked session.</p>;
+	if (query.isFetching) return <p role="status">Checking linked session…</p>;
+	if (query.error) return <div role="alert" className="flex items-center gap-2">
+		Could not check the linked session.
+		<Button variant="secondary" onClick={() => void query.refetch()}>Try again</Button>
+	</div>;
+	if (!query.data) return <p className="text-warning">The linked session is no longer available on this host. The run record is still here.</p>;
+	if (!active) {
+		if (archived.isFetching) return <p role="status">Checking project…</p>;
+		if (!archived.isError && archived.data?.some(project => project.id === item.projectId)) {
+			return <p className="text-warning">Restore the archived project before opening its linked session.</p>;
+		}
+		return <p className="text-warning">The linked project is unavailable on this host.</p>;
+	}
+	return <Button variant="ghost" className="justify-start" onClick={open}><MessageSquare />Open linked session</Button>;
+}
