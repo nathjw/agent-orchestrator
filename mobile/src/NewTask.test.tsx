@@ -32,7 +32,7 @@ function fixture(initial?: string) {
 		automation: undefined as typeof policies | undefined, merge: false, eligibility: { implementationReview: true, autoMerge: true },
 		capabilities: { launchInputs: true, launchChecks: true }, agent, defaults, panel, catalog, session, noReceipt: false, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false, timeout: false,
 		hold: "", release: undefined as (() => void) | undefined,
-		saved: initial, modelError: false, missing: false, retired: false, legacy: false, signedIn: true, rejected: false,
+		saved: initial, modelError: false, missing: false, retired: false, launchStatus: 200, signedIn: true, rejected: false,
 		readerKey: "b".repeat(64), holdSave: false, acknowledge: undefined as (() => void) | undefined,
 		publisher: { id: 12, login: "field" }, requests: [] as Array<{ op: string; args: Record<string, unknown> }> };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
@@ -48,7 +48,7 @@ function fixture(initial?: string) {
 			state.release = deliver;
 		};
 		if (op === "listProjects") return reply({ projects: [{ id: "lab", folderMissing: state.missing }] });
-		if (op === "getTaskLaunch") return state.legacy ? reply({}, 501) :
+		if (op === "getTaskLaunch") return state.launchStatus !== 200 ? reply({}, state.launchStatus) :
 			reply({ defaults, automation: state.automation, chatHarnesses: ["codex"], reviewerHarnesses: state.reviewerHarnesses, outputs: ["plan", "exploration"] });
 		if (op === "getTaskTypes") return reply({ types: [{ type: "implementation", eligibility: state.eligibility }, { type: "planning" }, { type: "pr_review" }] });
 		if (op === "getWorkflowCatalogue") return reply({ ...state.capabilities, definitions: [
@@ -164,15 +164,63 @@ it("keeps quick task checks silent and shows a slow approval check as progress w
 	expect(writes()).toEqual([]);
 });
 
-it("blocks Start when the approval policy is no longer confirmed at review", async () => {
+it.each(["omitted", "rejected"])("invalidates approval through Edit when the policy is %s at review", async failure => {
 	const { view, state, writes } = fixture();
 	render(view);
 	fireEvent.change(brief(), { target: { value: "Compare routes" } });
 	await waitFor(() => expect(button("Review & start")).toBeEnabled());
-	state.modes = [];
+	state.hold = "listChatPermissionModes";
+	if (failure === "omitted") state.modes = [];
+	else state.modeStatus = 503;
 	fireEvent.click(button("Review & start"));
+	await waitFor(() => expect(state.release).toBeDefined());
+	const releaseReview = state.release!;
+	state.release = undefined;
+	state.modes = ["auto"];
+	state.modeStatus = 200;
+	state.hold = "listChatPermissionModes";
+	await act(async () => releaseReview());
 	await screen.findByRole("button", { name: /^Fix Approval policy.*Couldn’t confirm/ });
 	expect(button("Start task")).toBeDisabled();
+	fireEvent.click(button("Edit"));
+	expect(button("Review & start")).toBeDisabled();
+	fireEvent.click(taskSettings());
+	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
+	const field = sheet().getByRole("button", { name: /^Approval policy/ });
+	expect(field).toHaveAccessibleName(/Unconfirmed/);
+	await act(async () => state.release!());
+	expect(field).toHaveAccessibleName(/Project default/);
+	fireEvent.click(button("Close Settings"));
+	expect(button("Review & start")).toBeEnabled();
+	expect(writes()).toEqual([]);
+});
+
+it.each([503, 501])("handles a failed task settings read (%i) inside the approval picker", async status => {
+	const { view, state, writes } = fixture();
+	state.launchStatus = status;
+	render(view);
+	fireEvent.change(brief(), { target: { value: "Compare routes" } });
+	const message = status === 501 ? /Update AO on the host/ : /Couldn’t confirm the host response/;
+	await screen.findByText(message);
+	expect(button("Review & start")).toBeDisabled();
+	await editApproval();
+	const picker = within(screen.getByRole("dialog", { name: "Approval policy" }));
+	expect(picker.getByRole("status")).toHaveTextContent(message);
+	expect(state.requests.some(req => req.op === "listChatPermissionModes")).toBe(false);
+	if (status === 501) {
+		expect(picker.queryByRole("button", { name: "Retry" })).toBeNull();
+		return;
+	}
+	state.launchStatus = 200;
+	state.hold = "getTaskLaunch";
+	fireEvent.click(picker.getByRole("button", { name: "Retry" }));
+	await picker.findByText("Loading policies…");
+	expect(picker.queryByRole("button", { name: "Retry" })).toBeNull();
+	await act(async () => state.release!());
+	expect(await picker.findByRole("radio", { name: /^Project default/ })).toBeChecked();
+	fireEvent.click(button("Close Approval policy"));
+	fireEvent.click(button("Close Settings"));
+	expect(button("Review & start")).toBeEnabled();
 	expect(writes()).toEqual([]);
 });
 
@@ -477,7 +525,7 @@ it.each(["publisher", "reviewers", "default", "retired", "missing folder", "read
 
 it.each(["legacy", "rejected", "signedOut"])("keeps the draft during %s recovery", async failure => {
 	const { view, state, replace } = fixture();
-	state.legacy = failure === "legacy";
+	if (failure === "legacy") state.launchStatus = 501;
 	state.rejected = failure === "rejected";
 	state.signedIn = failure !== "signedOut";
 	render(view);
@@ -485,7 +533,7 @@ it.each(["legacy", "rejected", "signedOut"])("keeps the draft during %s recovery
 		await prepare();
 		fireEvent.click(button("Start task"));
 	} else fireEvent.change(brief(), { target: { value: "Compare routes" } });
-	await screen.findByText(state.legacy ? /Update AO on the host/ : /Restore the provider sign-in|or sign in on Desktop/i);
+	await screen.findByText(failure === "legacy" ? /Update AO on the host/ : /Restore the provider sign-in|or sign in on Desktop/i);
 	expect(brief().value).toBe("Compare routes");
 	expect(replace).not.toHaveBeenCalled();
 });

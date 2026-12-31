@@ -177,8 +177,9 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	const previewKey = JSON.stringify([client?.scope, draftKey, options && reviewSettings(settings, options), reviewNumber]);
 	const check = useLive(reviewing ? client : undefined, project, previewKey, async (api, signal) => {
 		const result = await reviewLaunch(api, address, brief, signal);
-		if (result.policy?.effective && policy.effective && result.policy.identity !== policy.identity) {
-			result.issues.push("Approval policy changed. Choose Edit and check the new policy.");
+		if (result.policy && policy.effective && result.policy.identity !== policy.identity) {
+			// An unconfirmed or rejected offer already has a specific review issue.
+			if (result.policy.effective) result.issues.push("Approval policy changed. Choose Edit and check the new policy.");
 			modes.refresh();
 		}
 		if (attempt?.draft && await digest(draftKey) !== attempt.draft)
@@ -428,7 +429,8 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 			expired={access === "expired"} preview={open} pending={picking} status={pick}
 			change={next => { setFiles(next); report(""); }} />}
 		settingsSummary={taskSummary + " · Memories " + (settings.useMemories === true ? "On" : "Off")}
-		sections={launchSections({ mode: "direct", scope, settings, options, client, memory, policy, refresh, change: next => { change(next); report(""); } })}
+		sections={launchSections({ mode: "direct", scope, settings, options, client, memory, policy, settingsError,
+			refresh: config.error?.unsupported ? undefined : refresh, change: next => { change(next); report(""); } })}
 		edited={() => report("")}
 		issue={!settingsError && (invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget) ? invalid : undefined}
 		more={hide => <>

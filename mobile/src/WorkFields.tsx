@@ -65,6 +65,7 @@ interface Controls {
 	options?: WorkOptions;
 	memory?: MemoryChoice;
 	policy?: LaunchPolicy;
+	settingsError?: string;
 	refresh?: () => void;
 	change: (next: WorkSettings) => void;
 }
@@ -148,8 +149,8 @@ export function AgentFields(props: Controls & { children?: ReactNode }) {
 			change={worker => patch({ worker: worker as WorkSettings["worker"], model: "", effort: "", account: "" })} />
 		<ProviderFields settings={s} patch={patch} options={options} showAccount={mode === "direct"}
 			defaultModel={defaults?.config.model} model={selected?.model} />
-		{mode === "direct" && props.policy && props.refresh && <LaunchApproval policy={props.policy} recipient="Lead agent"
-			available={!!props.client && (!options || !!defaults?.worker)}
+		{mode === "direct" && props.policy && <LaunchApproval policy={props.policy} recipient="Lead agent"
+			settingsError={props.settingsError} available={!!props.client && (!options || !!defaults?.worker)}
 			model={selected?.modelId || selected?.model?.id || s.model}
 			change={approval => patch({ approval })} refresh={props.refresh} />}
 		{props.children ?? memorySwitch(props)}
