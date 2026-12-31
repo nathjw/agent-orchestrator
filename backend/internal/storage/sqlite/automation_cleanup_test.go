@@ -32,7 +32,8 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
  VALUES('done','a',1,'completed',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,1,'',''),
  ('unsafe','a',2,'completed',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,1,'',''),
  ('live','b',1,'running',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,0,'p','[{"relativePath":".","sha":"pinned"}]'),
- ('partial','b',2,'spawning',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,0,'p','')`)
+ ('partial','b',2,'spawning',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,0,'p',''),
+ ('unverified','b',3,'spawning',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,0,'p','')`)
 	ws, err := scratch.New(scratch.Options{ManagedRoot: filepath.Join(root, "automation-workers")})
 	require.NoError(t, err)
 	gone, err := ws.CreateInvocation("scratch")
@@ -47,6 +48,11 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 	partial, err := gitworktree.ReserveAutomation(filepath.Join(root, "automation-worktrees"), domain.SessionRecord{ID: "partial", ProjectID: "p", AutomationRunID: &partialID, CreatedAt: created})
 	require.NoError(t, err)
 	require.NoError(t, os.Mkdir(filepath.Join(partial, "git-0"), 0700))
+
+	unverifiedID := domain.AutomationRunID("unverified")
+	unverified, err := gitworktree.ReserveAutomation(filepath.Join(root, "automation-worktrees"), domain.SessionRecord{ID: "unverified", ProjectID: "p", AutomationRunID: &unverifiedID, CreatedAt: created})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(unverified, "owner"), []byte("wrong"), 0600))
 
 	// Only the private registration and its backlinks are consulted on removal.
 	checkout, repo := filepath.Join(owner, "checkout"), filepath.Join(owner, "git-0")
@@ -64,6 +70,8 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 	forkExec(t, db, seed, "scratch", nil, gone.Path, created, "done", true)
 	forkExec(t, db, `UPDATE automation_runs SET session_id=CASE id WHEN 'live' THEN 'owned' ELSE 'scratch' END WHERE id IN ('live','done')`)
 	forkExec(t, db, seed, "partial", "p", "", created, "partial", false)
+	forkExec(t, db, seed, "unverified", "p", "", created, "unverified", false)
+	forkExec(t, db, `INSERT INTO session_artifacts(id,session_id,path,created_at) VALUES('saved','unverified','notes',CURRENT_TIMESTAMP)`)
 	// Matching the session prefix is insufficient outside the managed root.
 	userDir := filepath.Join(t.TempDir(), "foreign-files")
 	require.NoError(t, os.Mkdir(userDir, 0700))
@@ -84,7 +92,7 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 	require.NoError(t, os.WriteFile(recovery, []byte(validTurn), 0600))
 	require.NoError(t, goose.UpTo(db, "migrations", 20261231141726352))
 	forkCount(t, db, "SELECT count(*) FROM automation_runs", 0)
-	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 4)
+	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 5)
 	rec := domain.SessionRecord{ID: "owned", ProjectID: "p", CreatedAt: created, AutomationRunID: &run, AutomationInvocation: true, IsTerminated: true}
 	rec.Metadata.WorkspacePath = checkout
 	release := func() error { return purgeReservation(ctx, root, rec, `[{"relativePath":".","sha":"pinned"}]`, false) }
@@ -110,7 +118,7 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 	require.ErrorContains(t, migrate(db), "lost release")
 	require.NoDirExists(t, owner)
 	require.NoFileExists(t, recovery)
-	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 4)
+	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 5)
 	forkExec(t, db, "DROP TRIGGER lose_release")
 	st, mgr := open()
 	require.NoDirExists(t, partial)
@@ -124,6 +132,35 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 		require.Equal(t, domain.DispositionRemoved, facts.WorkspaceDisposition)
 		require.EqualValues(t, 3, facts.SessionGeneration)
 	}
+	// Neither unpublished reservation has a path or worktree row. Only the
+	// verified one can be released for retention or direct deletion.
+	checkReservations := func(partialReleased bool) {
+		t.Helper()
+		require.DirExists(t, unverified)
+		forkCount(t, db, "SELECT count(*) FROM session_artifacts WHERE session_id='unverified'", 1)
+		facts, found, err := st.GetSessionCleanupFacts(ctx, "unverified")
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, domain.DispositionFailed, facts.WorkspaceDisposition)
+		require.EqualValues(t, 3, facts.SessionGeneration)
+		released, err := st.ListReleasedArchivedSessions(ctx)
+		require.NoError(t, err)
+		var partialListed bool
+		for _, row := range released {
+			require.NotEqual(t, domain.SessionID("unverified"), row.ID)
+			if row.ID == "partial" {
+				partialListed = true
+			}
+		}
+		require.Equal(t, partialReleased, partialListed)
+	}
+	checkReservations(true)
+	for _, cleanup := range []bool{false, true} {
+		require.ErrorIs(t, mgr.DeleteSession(ctx, "unverified", cleanup), sessionmanager.ErrWorkspaceNotReleased)
+	}
+	_, err = mgr.Cleanup(ctx, "p")
+	require.NoError(t, err)
+	checkReservations(true)
 	require.NoError(t, mgr.DeleteSession(ctx, "scratch", false))
 	require.NoError(t, mgr.DeleteSession(ctx, "partial", false))
 	// Later files are unrelated, even if their names match a former receipt.
@@ -131,6 +168,7 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 	require.NoError(t, st.Close())
 	st, mgr = open()
 	require.NoError(t, mgr.ReconcileWorkspaceCleanup(ctx))
+	checkReservations(false)
 	require.FileExists(t, sentinel)
 	require.FileExists(t, recovery)
 	rec, found, err := st.GetSession(ctx, "owned")

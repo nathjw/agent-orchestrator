@@ -495,7 +495,8 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 	if !rec.IsTerminated {
 		return fmt.Errorf("delete %s: %w", id, ErrSessionNotTerminated)
 	}
-	if rec.Metadata.WorkspacePath != "" && !m.workspaceCleanupSettled(ctx, rec) {
+	// A scheduled session can reserve a workspace before publishing its path.
+	if (rec.AutomationInvocation || rec.Metadata.WorkspacePath != "") && !m.workspaceCleanupSettled(ctx, rec) {
 		return fmt.Errorf("delete %s: %w", id, ErrWorkspaceNotReleased)
 	}
 	if rows, err := m.store.ListSessionWorktrees(ctx, id); err != nil {

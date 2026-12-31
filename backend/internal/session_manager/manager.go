@@ -6478,7 +6478,7 @@ func (m *Manager) Cleanup(ctx context.Context, project domain.ProjectID) (Cleanu
 			continue
 		}
 		ws := workspaceInfo(rec)
-		if ws.Path == "" {
+		if ws.Path == "" && !rec.AutomationInvocation {
 			m.cleanupAgentWorkspace(ctx, rec, "")
 			m.cleanupSystemPromptDir(rec.ID)
 			m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable)
@@ -6520,10 +6520,9 @@ func (m *Manager) Cleanup(ctx context.Context, project domain.ProjectID) (Cleanu
 // Returns no refusal when the workspace was reclaimed; a refusal means it was
 // left alone this run and the reclaim value is undefined.
 func (m *Manager) cleanupWorkspaceUnderGate(ctx context.Context, rec domain.SessionRecord, ws ports.WorkspaceInfo) (ports.WorkspaceReclaim, cleanupRefusal) {
-	// Only the scheduler can validate and release a project automation
-	// worker's private checkout. Never start ordinary teardown or reset its
-	// cleanup facts, even if a sweep raced the scheduler's release.
-	if rec.AutomationInvocation && ws.Path != "" {
+	// Only the scheduler can validate a private reservation, including
+	// one whose path was never published. Preserve its cleanup facts.
+	if rec.AutomationInvocation {
 		return ports.WorkspaceReclaimRemoved, cleanupRefusal{domain.CleanupSkipAlreadyRunning, "the automation scheduler owns workspace cleanup"}
 	}
 	// A preceding session's cleanup commands can outlive the request deadline.

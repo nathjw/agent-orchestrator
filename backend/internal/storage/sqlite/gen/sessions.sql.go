@@ -1080,7 +1080,7 @@ const listReleasedArchivedSessions = `-- name: ListReleasedArchivedSessions :man
 SELECT s.id, s.terminated_at, s.updated_at FROM sessions s
 WHERE s.is_terminated = 1 AND s.is_task_preparation = 0
     AND NOT EXISTS (SELECT 1 FROM sessions child WHERE child.task_parent_id = s.id)
-    AND (s.workspace_path = '' OR EXISTS (
+    AND ((s.workspace_path = '' AND NOT s.automation_invocation) OR EXISTS (
         SELECT 1 FROM session_cleanup_facts f
         WHERE f.session_id = s.id AND f.session_generation = s.cleanup_generation
             AND f.workspace_disposition IN ('removed', 'not_applicable')
@@ -1105,7 +1105,8 @@ type ListReleasedArchivedSessionsRow struct {
 }
 
 // Archived sessions retention may delete: the worktree is released for the
-// current generation, or there never was one. A row archived before
+// current generation, or there never was one. A scheduled session can own
+// a private reservation before it publishes a path. A row archived before
 // terminated_at existed counts from its last update. Sessions in another
 // session's conversation history are left out, as DeleteTerminatedSession
 // refuses them, so retention does not retry them on every pass.
