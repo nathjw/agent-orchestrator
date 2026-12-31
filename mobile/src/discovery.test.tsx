@@ -3550,3 +3550,102 @@ it("keeps long project IDs readable and filters their automation pages locally",
 	expect(filter).toHaveValue(id);
 	expect(button(/Weekly digest/)).toHaveFocus();
 });
+
+const authoring = {
+	standalone: true, preview: true, conditionalUpdates: true, kinds: ["worker"], timezoneFormat: "IANA",
+	minimumIntervalSeconds: 60, maxPreviewCount: 3, rruleFrequencies: ["DAILY", "WEEKLY"],
+	standaloneProfiles: [{ accountId: "personal", harness: "codex", model: "demo", efforts: ["high"] }],
+};
+
+async function startSchedule() {
+	const api = paired();
+	api.client.reconciled(0);
+	render(api.view());
+	fireEvent.click(button(/General Chat/));
+	menu("Automations");
+	await api.respond("listAutomations", { automations: [] });
+	await api.respond("getAutomationCapabilities", authoring);
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date("2026-12-16T22:29:55Z"));
+	header("New automation");
+	fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Digest" } });
+	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Review the map" } });
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	const previews = () => api.calls.filter(call => call.op === "previewAutomation");
+	const writes = () => api.calls.filter(call => call.op === "createAutomation");
+	const preview = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, anchor: "2026-12-16T22:30:00Z",
+		rrule: "DTSTART:20261216T223000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=8;BYMINUTE=30",
+		nextRuns: ["2026-12-16T22:30:00Z", "2026-12-17T22:30:00Z"] };
+	await api.respond("previewAutomation", preview);
+	expect(button("Create automation")).toBeEnabled();
+	return { ...api, previews, writes, preview };
+}
+
+it.each(["CANCELLED", "429", "removed profile"])("recovers a lost schedule save after %s with exactly the original intent", async failure => {
+	const { respond, writes, preview } = await startSchedule();
+	const profiles = failure === "removed profile" ? { ...authoring, standaloneProfiles: [] } : authoring;
+	async function submit(label: string, caps: typeof authoring) {
+		expect(button(label)).toBeEnabled();
+		await act(async () => { fireEvent.click(button(label)); });
+		await respond("getAutomationCapabilities", caps);
+	}
+	async function refresh() {
+		await respond("listAutomations", { automations: [] });
+		await respond("getAutomationCapabilities", profiles);
+	}
+	await submit("Create automation", authoring);
+	const first = writes()[0].args;
+	expect(first.body).toMatchObject({ requestId: expect.any(String), rrule: preview.rrule });
+	await respond("createAutomation", {}, 504);
+	await refresh();
+	if (failure !== "removed profile") {
+		await submit("Retry save", profiles);
+		await act(async () => writes()[1].reply({}, failure === "429" ? 429 : 0, failure === "429" ? undefined : failure));
+		await refresh();
+	}
+	expect(screen.getByLabelText("Instructions")).toHaveAttribute("readonly");
+	await submit("Retry save", profiles);
+	expect(writes()).toHaveLength(failure === "removed profile" ? 2 : 3);
+	for (const request of writes()) expect(request.args).toEqual(first);
+	await respond("createAutomation", { automation: { ...schedule, ...preview, displayName: "Digest", target: "standalone",
+		accountId: "personal", harness: "codex", model: "demo", effort: "high",
+		projectId: "", revision: 1, templateId: "custom" } }, 201);
+	expect(screen.queryByText("Retry save")).toBeNull();
+	expect(screen.queryByLabelText("Instructions")).toBeNull();
+});
+
+it("refreshes elapsed schedule previews with the reviewed anchor and withholds save until confirmed", async () => {
+	const { previews, preview, respond } = await startSchedule();
+	fireEvent.click(button(/^Schedule/));
+	expect(screen.getByText("Upcoming runs")).toBeVisible();
+	await act(() => vi.advanceTimersByTimeAsync(5500));
+	expect(screen.queryByText("Upcoming runs")).toBeNull();
+	back();
+	expect(button("Create automation")).toBeDisabled();
+	expect(previews()).toHaveLength(2);
+	expect(previews()[1].args.body).toMatchObject({ rrule: preview.rrule });
+	await respond("previewAutomation", { ...preview, nextRuns: preview.nextRuns.slice(1) });
+	expect(button("Create automation")).toBeEnabled();
+	expect(screen.getByLabelText("Instructions")).toHaveValue("Review the map");
+});
+
+it("checks profile availability again before sending a fresh schedule", async () => {
+	const { respond, writes } = await startSchedule();
+	await act(async () => { fireEvent.click(button("Create automation")); });
+	const removed = { ...authoring, standaloneProfiles: [] };
+	await respond("getAutomationCapabilities", removed); // preflight
+	await respond("getAutomationCapabilities", removed); // refreshed settings
+	expect(writes()).toHaveLength(0);
+	expect(screen.getByLabelText("Instructions")).not.toHaveAttribute("readonly");
+	expect(button("Create automation")).toBeDisabled();
+});
+
+it("stops refreshing when the host repeatedly returns an elapsed instant", async () => {
+	const { previews, preview, respond } = await startSchedule();
+	await act(() => vi.advanceTimersByTimeAsync(5000));
+	await respond("previewAutomation", preview);
+	await act(() => vi.advanceTimersByTimeAsync(5000));
+	expect(previews()).toHaveLength(2);
+	expect(button("Create automation")).toBeDisabled();
+	expect(button(/Refresh the preview/)).toBeVisible();
+});

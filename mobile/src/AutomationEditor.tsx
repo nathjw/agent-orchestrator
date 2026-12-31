@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
 import { BriefEditor } from "./BriefEditor";
 import { AgentBrief, scheduleSections, timingLabel } from "./ScheduleSettings";
@@ -8,7 +8,7 @@ import { effortLabel } from "./ModelEffort";
 import { SettingSwitch } from "./SettingSwitch";
 import { WorkTitle } from "./WorkFields";
 import { agentName, join } from "./WorkFacts";
-import { HostError, type Automation, type PairedClient, type PreviewFields } from "./client";
+import { HostError, type Automation, type AutomationPreview, type PairedClient, type PreviewFields } from "./client";
 import { useLive, useWriteState } from "./discovery";
 import { available, capabilities, changes, checkReceipt, editable, initialDraft, modes, previewSchedule, profileOf,
 	ruleText, scheduleIssue, writingIssue, type ScheduleDraft } from "./schedule";
@@ -45,17 +45,50 @@ export function useAuthoring(client?: PairedClient, target?: Schedule) {
 
 type Author = ReturnType<typeof useAuthoring>;
 
-function usePreview(client: PairedClient | undefined, draft: ScheduleDraft, fields?: PreviewFields) {
-	// The query identity changes immediately, before the debounce. A late
-	// response from a different selection or connection cannot enable Save.
-	const key = JSON.stringify([draft.base, fields]);
-	return useLive(fields ? client : undefined, "", key, async (api, signal) => {
-		await new Promise<void>(resolve => {
+export function useSchedulePreview(client: PairedClient | undefined, revision: number | undefined, zone: string, fields?: PreviewFields) {
+	// Change identity before debouncing. A late read for a different selection
+	// or connection must never enable Save.
+	const key = JSON.stringify([revision, zone, fields]);
+	const query = useLive<AutomationPreview>(fields ? client : undefined, "", key, async (api, signal, previous) => {
+		if (!fields) throw new HostError("previewAutomation");
+		if (!previous) await new Promise<void>(resolve => {
 			const timer = setTimeout(resolve, 250);
 			signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
 		});
-		return previewSchedule(api, signal, fields!, draft.timing.timezone);
+		// Refresh the reviewed DTSTART, including for cron conversions. An
+		// untouched definition still inherits its anchor on the host.
+		const input = previous && (fields.rrule || fields.cron) ? { ...fields, cron: undefined, rrule: previous.rrule } : fields;
+		const result = await previewSchedule(api, signal, input, zone);
+		// Bound automatic retries if the phone and host clocks disagree.
+		if (previous && Date.parse(result.nextRuns[0]) <= Date.now()) throw new HostError("previewAutomation");
+		return result;
 	}, { watch: false });
+	const refresh = useEffectEvent(query.refreshIfIdle);
+	const expires = query.verified && query.value ? Date.parse(query.value.nextRuns[0]) : 0;
+	useEffect(() => {
+		if (!expires || query.loading) return;
+		let timer: ReturnType<typeof setTimeout>;
+		function check() {
+			clearTimeout(timer);
+			const delay = expires - Date.now();
+			if (delay <= 0) void refresh();
+			else timer = setTimeout(check, Math.min(delay, 2_147_483_647));
+		}
+		check();
+		document.addEventListener("visibilitychange", check);
+		return () => {
+			clearTimeout(timer);
+			document.removeEventListener("visibilitychange", check);
+		};
+	}, [expires, query.loading]);
+	return { ...query, verified: expires > Date.now() };
+}
+
+function receiptChecked(cause: unknown) {
+	if (!(cause instanceof HostError)) return false;
+	const code = cause.body?.code;
+	return cause.status === 400 && (code === "INVALID_AUTOMATION_PROFILE" || code === "INVALID_AUTOMATION_SCHEDULE") ||
+		cause.status === 409 && (code === "AUTOMATION_REVISION_CONFLICT" || code === "AUTOMATION_SCHEDULE_ADVANCED");
 }
 
 export function AutomationEditor({ author, draft, host, row, current, saved, refresh }: {
@@ -82,7 +115,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	const fields: PreviewFields | undefined = supported && !unavailable && !invalid && !conflict && !pending ?
 		{ target: "standalone", count: Math.min(3, c.maxPreviewCount), ...profile, ...changes(draft),
 			...(target && { automationId: target.automationId }) } : undefined;
-	const query = usePreview(client, draft, fields);
+	const query = useSchedulePreview(client, base?.revision, timing.timezone, fields);
 	const preview = fields && query.verified ? query.value : undefined;
 	const problem = invalid || (fields && query.error && (query.error.status === 400 ?
 		query.error.body?.message || "Check the rule, time zone and agent." : "Couldn’t check the schedule. Refresh the preview."));
@@ -90,7 +123,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	const writing = writingIssue(title, prompt);
 	const disabled = saving || !!pending;
 	const allowed = !saving && supported && ready && !invalid && !!title.trim() && !!prompt.trim() && !writing &&
-		!unavailable && (!!pending || !!preview && !conflict);
+		(!!pending || !unavailable && !!preview && !conflict);
 	function cancel() {
 		if (lock.current) return;
 		if (pending || !c?.standaloneProfiles.length || title !== (row?.displayName ?? "") || prompt !== (row?.prompt ?? "") ||
@@ -115,7 +148,9 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			store({ ...draft, pending: attempt });
 			await durable();
 			const fresh = await capabilities(client, signal);
-			if (!available(fresh, profile) || scheduleIssue(fresh, timing) || row && !editable(row, fresh) || !guard.current()) throw new Error();
+			// Only the frozen request can recover a receipt after profile removal.
+			if (!pending && (!available(fresh, profile) || Date.parse(preview!.nextRuns[0]) <= Date.now())) throw new Error();
+			if (scheduleIssue(fresh, timing) || row && !editable(row, fresh) || !guard.current()) throw new Error();
 			const result = base && target ?
 				await client.write("updateAutomation", { automationId: target.automationId, body: {
 					...body, expectedRevision: base.revision, timezone: changed.timezone, rrule: attempt.rrule,
@@ -133,7 +168,9 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		} catch (cause) {
 			if (signal.aborted) return;
 			const outcome = classify(cause);
-			if (!sent && !pending || sent && (outcome === "conflict" || outcome === "rejected")) {
+			// A refused retry says nothing about the original dispatch. Only a
+			// definitive response after the daemon's receipt lookup can unlock it.
+			if (pending ? sent && receiptChecked(cause) : !sent || outcome === "conflict" || outcome === "rejected") {
 				store({ ...draft, pending: undefined });
 				report(outcome === "conflict" ? "The automation changed. Check the current version before saving again." :
 					cause instanceof HostError && cause.status === 400 ? cause.body?.message || "Check the instructions and schedule." :
@@ -176,7 +213,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			<button className="ghost" disabled={!preview || !prompt.trim()} onClick={() => { done(); show("brief"); }}><FileText />Preview full brief</button>
 			<button className="ghost danger" disabled={saving} onClick={() => { done(); show("discard"); }}><Trash2 />Discard edits</button>
 		</>}>
-		{panel === "brief" && preview && <AgentBrief enabled={draft.enabled} prompt={prompt} preview={preview} close={dismiss} />}
+		{panel === "brief" && (preview ? <AgentBrief enabled={draft.enabled} prompt={prompt} preview={preview} close={dismiss} /> :
+			<Sheet title="Agent brief" close={dismiss}><p role="status">{problem || "Checking schedule…"}</p></Sheet>)}
 		{panel === "discard" && <Confirmation title="Discard changes?" cancelLabel="Keep editing" cancel={dismiss}
 			confirmLabel="Discard edits" confirm={clear}>
 			{pending ? "The save may already have succeeded. Discarding removes the phone copy and its retry ID." :

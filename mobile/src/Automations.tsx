@@ -11,9 +11,9 @@ import { QueryState } from "./TaskList";
 import { Sheet } from "./Surface";
 import { agentName, capitalise, Fact, join } from "./WorkFacts";
 import { ReadingPane, useView } from "./Workspace";
-import { AutomationEditor, ScheduleState, useAuthoring } from "./AutomationEditor";
+import { AutomationEditor, ScheduleState, useAuthoring, useSchedulePreview } from "./AutomationEditor";
 import { AgentBrief } from "./ScheduleSettings";
-import { available, editable, modes, previewSchedule, profileOf } from "./schedule";
+import { available, editable, modes, profileOf } from "./schedule";
 import "./automations.css";
 
 interface Context {
@@ -161,9 +161,8 @@ function RunSheet({ row, definition, host, client, changed, close, open, source 
 
 function SavedBrief({ row, client }: { row: Automation; client?: PairedClient }) {
 	const [open, show] = useState(false);
-	const preview = useLive(open ? client : undefined, "", JSON.stringify([row.id, row.revision]), (api, signal) =>
-		previewSchedule(api, signal, { ...profileOf(row), target: "standalone", count: 1, automationId: row.id }, row.timezone),
-		{ watch: false });
+	const preview = useSchedulePreview(open ? client : undefined, row.revision, row.timezone,
+		{ ...profileOf(row), target: "standalone", count: 1, automationId: row.id });
 	const close = () => show(false);
 	return <>
 		<button className="ghost" disabled={!client} onClick={() => show(true)}><FileText />Preview full brief</button>
