@@ -29,7 +29,8 @@ export async function checkProjects({ page, button, back, before, capture }) {
 		await menu.click();
 		await shot("drawer", size);
 		const drawer = page.getByRole("dialog", { name: "Menu" });
-		assert.equal(await drawer.getByRole("button").count(), 10); // Includes Projects & hosts.
+		assert.equal(await drawer.getByRole("button").count(), before ? 10 : 11);
+		if (!before) assert.ok(await drawer.getByRole("button", { name: "Automations", exact: true }).isVisible());
 		await button(/Switch project or host · River Atlas · Linux lab · Verified/).click();
 		await shot("chooser", size);
 		const selected = button(/^River Atlas/);
