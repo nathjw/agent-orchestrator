@@ -528,30 +528,37 @@ it("creates paused, enables and edits future runs while retaining held history a
 	expect(new Set(writes.map(w => w.requestId)).size).toBe(4);
 });
 
-it("compares a rejected revision with the retained draft and rebases only local edits on request", async () => {
+it.each(["Save changes", "Check save"])("rebases only local edits after a revision conflict on %s", async action => {
 	const { user, writes, server } = await authoring(standalone);
 	await user.click(await screen.findByText("Edit"));
 	input("Instructions", "My text");
-	server.save.mockImplementationOnce(async () => {
-		server.item = { ...standalone, displayName: "Changed name", prompt: "Other text", revision: 4 };
-		return json({ code: "AUTOMATION_REVISION_CONFLICT", message: "Changed" }, 409);
-	});
 	await waitFor(() => expect(button("Save changes")).toBeEnabled());
-	await user.click(button("Save changes"));
+	if (action === "Check save") {
+		server.save.mockRejectedValueOnce(new TypeError("connection lost"));
+		await user.click(button("Save changes"));
+		await screen.findByText(/Save unconfirmed/);
+		expect(screen.getByLabelText("Instructions")).toBeDisabled();
+	}
+	server.item = { ...standalone, displayName: "Changed name", prompt: "Other text", revision: 4 };
+	server.save.mockResolvedValueOnce(json({ code: "AUTOMATION_REVISION_CONFLICT", message: "Changed" }, 409));
+	await user.click(button(action));
 	const dialog = within(await screen.findByRole("dialog"));
+	if (action === "Check save") expect(writes[1]).toEqual(writes[0]);
 	await dialog.findByText("Other text");
 	expect(dialog.getByText("My text")).toBeVisible();
 	await user.click(dialog.getByText("Keep editing"));
+	expect(screen.getByLabelText("Instructions")).toBeEnabled();
 	expect(screen.getByLabelText("Instructions")).toHaveValue("My text");
 	expect(button("Save changes")).toBeDisabled();
 	await user.click(button("Compare"));
 	await user.click(button("Apply my edits to latest"));
 	expect(screen.getByLabelText("Name")).toHaveValue("Changed name");
 	await waitFor(() => expect(button("Save changes")).toBeEnabled());
-	expect(writes).toHaveLength(1);
+	expect(writes).toHaveLength(action === "Check save" ? 2 : 1);
 	await user.click(button("Save changes"));
 	await screen.findByText("My text");
-	expect(writes[1]).toEqual({ prompt: "My text", expectedRevision: 4, requestId: expect.any(String) });
+	expect(writes.at(-1)).toEqual({ prompt: "My text", expectedRevision: 4, requestId: expect.any(String) });
+	expect(writes.at(-1)?.requestId).not.toBe(writes[0].requestId);
 });
 
 it("withholds stale and invalid previews, validates prompt bytes and asks before discarding", async () => {

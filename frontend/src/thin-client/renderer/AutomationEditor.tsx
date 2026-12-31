@@ -106,15 +106,13 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 			close(saved);
 		} catch (failure) {
 			if (failure instanceof SaveRejected) {
-				// A proxy can reject a receipt check before it reaches the host.
-				// Only a successful receipt or explicit discard ends recovery.
-				if (pending) {
-					setError(failure.message);
-					return;
-				}
-				setEdit({ ...edit, pending: undefined });
 				setError(failure.message);
-				if (failure.code === "AUTOMATION_REVISION_CONFLICT") {
+				// The host checks PATCH receipts before revisions. A revision conflict
+				// rules out a committed edit, while a proxy rejection leaves it uncertain.
+				const revisionConflict = write.id !== undefined && failure.code === "AUTOMATION_REVISION_CONFLICT";
+				if (pending && !revisionConflict) return;
+				setEdit({ ...edit, pending: undefined });
+				if (revisionConflict) {
 					setConflict(true);
 					setComparing(true);
 				}
