@@ -163,10 +163,18 @@ func (m *Manager) runAutomationWorker(turnCtx context.Context, rec domain.Sessio
 }
 
 func (m *Manager) stopAutomationWorker(ctx context.Context, rec domain.SessionRecord) (domain.SessionRecord, error) {
-	if err := m.cancelAsyncChatSpawn(ctx, rec.ID); err != nil {
+	registered, err := m.cancelChatLaunch(ctx, rec.ID)
+	if err != nil {
 		return domain.SessionRecord{}, err
 	}
-	return m.finishAutomationWorker(ctx, rec, "", false)
+	stopped, err := m.finishAutomationWorker(ctx, rec, "", false)
+	if err == nil && !registered {
+		// The session is visible before trackChatLaunch. Drain any launch
+		// registered during the write. A later registration will read the
+		// terminated row in runAutomationWorker before calling the driver.
+		_, err = m.cancelChatLaunch(ctx, rec.ID)
+	}
+	return stopped, err
 }
 
 func (m *Manager) finishAutomationWorker(ctx context.Context, rec domain.SessionRecord, answer string, completed bool) (domain.SessionRecord, error) {

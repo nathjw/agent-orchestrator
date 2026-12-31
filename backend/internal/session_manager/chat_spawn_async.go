@@ -647,17 +647,26 @@ func waitForWorkers(ctx context.Context, workers *sync.WaitGroup) error {
 	}
 }
 
-func (m *Manager) cancelAsyncChatSpawn(ctx context.Context, id domain.SessionID) error {
+// cancelChatLaunch reports whether a launch was registered at lookup time.
+func (m *Manager) cancelChatLaunch(ctx context.Context, id domain.SessionID) (bool, error) {
 	m.asyncChatSpawnsMu.Lock()
 	run := m.asyncChatSpawns[id]
 	m.asyncChatSpawnsMu.Unlock()
-	if run != nil {
-		run.cancel()
-		select {
-		case <-run.done:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	if run == nil {
+		return false, nil
+	}
+	run.cancel()
+	select {
+	case <-run.done:
+		return true, nil
+	case <-ctx.Done():
+		return true, ctx.Err()
+	}
+}
+
+func (m *Manager) cancelAsyncChatSpawn(ctx context.Context, id domain.SessionID) error {
+	if _, err := m.cancelChatLaunch(ctx, id); err != nil {
+		return err
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil || !ok || !rec.ProvisionState.IsProvisioning() {
