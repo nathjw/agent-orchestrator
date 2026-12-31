@@ -35,6 +35,7 @@ class ZipArchiveTest {
 
     @After fun clean() {
         previews.clear()
+        previews.discard()
         assertTrue(outputs.all { !it.channel.isOpen })
         assertTrue(temp.root.listFiles()!!.isEmpty())
     }
@@ -90,7 +91,7 @@ class ZipArchiveTest {
         val listing = download(bytes, name = "arbitrary.bin")
         assertEquals("archive", listing["kind"])
         assertEquals(10, listing.rows().size)
-        assertTrue(listing.rows().all { it.keys == setOf("kind", "id", "parent", "name", "bytes") })
+        assertTrue(listing.rows().all { it.keys == setOf("kind", "id", "parent", "name", "bytes", "exportable") })
         assertTrue(listing.rows().none { (it["name"] as String).contains('/') })
         assertTrue(outputs.isEmpty())
         assertFalse(json.toJson(listing).contains("Creek"))
@@ -114,6 +115,23 @@ class ZipArchiveTest {
         assertTrue(outputs.all { !it.channel.isOpen })
         rejects(Status.STALE) { previews.region(crop, Work()) }
         rejects(Status.STALE) { previews.member(listing.args("guide.md", "Notes"), Work()) }
+    }
+
+    @Test fun memberRendererMemoryPressureIsNotAnAccessDenial() {
+        val reader = Previews(Documents(temp.root)) { _, output, _, _, _ ->
+            outputs.add(output)
+            RasterResult(-1)
+        }
+        val data = zip("map.pdf" to "%PDF-1.7", "site.jpg" to "", "fake.pdf" to "<html>")
+        val spec = Preview("survey.zip", 0, data.toByteString().sha256().hex(), data.size)
+        val listing = reader.download(spec, Buffer().write(data), Work("reader"), Headers.headersOf())
+        try {
+            for (name in listOf("map.pdf", "site.jpg")) {
+                rejects(Status.RENDER_FAILED) { reader.member(listing.args(name), Work()) }
+            }
+            rejects(Status.DENIED) { reader.member(listing.args("fake.pdf"), Work()) }
+            assertEquals(2, outputs.size)
+        } finally { reader.clear() }
     }
 
     @Test fun verifiedSavedQueueAndPickerAreIndependent() {
@@ -150,11 +168,56 @@ class ZipArchiveTest {
         val listing = download(data)
         for ((name, kind) in mapOf("private.txt" to "encrypted", "Export.bin" to "unsupported",
             "more.zip" to "nested", "x.htm" to "html", "ratio.txt" to "limit")) {
-            assertEquals(kind, listing.rows().single { it["name"] == name }["kind"])
+            val row = listing.rows().single { it["name"] == name }
+            assertEquals(kind, row["kind"])
+            assertEquals(kind !in listOf("limit", "encrypted"), row["exportable"])
             rejects(if (kind == "limit") Status.LIMIT else Status.DENIED) { previews.member(listing.args(name), Work()) }
         }
         rejects(Status.DENIED) { previews.member(listing.args("x.txt"), Work()) }
         assertEquals("package main", previews.member(listing.args("safe.go"), Work())["text"])
+    }
+
+    @Test fun extractionIsIndependentOfRenderingAndNeverVisitsSiblings() {
+        val data = zip("bad.bin" to "broken", "left/site.txt" to "North", "right/site.txt" to "South",
+            "empty.bin" to "", "data.bin" to "x\u0000y", "link.html" to "<script>throw 1</script>",
+            "inner.zip" to "PK\u0003\u0004", stored = true).change { put(37, 1) }
+        scratch(temp.root).use { file ->
+            file.write(data)
+            val archive = ZipArchive("one", ArchiveFile(file, null), Work())
+            val index = archive.listing()
+            fun token(name: String, parent: String? = null) = index.args(name, parent)["entry"] as String
+            fun extract(name: String, parent: String? = null) = scratch(temp.root).use { out ->
+                assertEquals(name, archive.export(token(name, parent), out, Work()))
+                out.seek(0)
+                ByteArray(out.length().toInt()).also { out.readFully(it) }.decodeToString()
+            }
+            assertEquals("South", extract("site.txt", "right"))
+            assertEquals("North", extract("site.txt", "left"))
+            assertEquals("", extract("empty.bin"))
+            assertEquals("PK\u0003\u0004", extract("inner.zip"))
+            assertEquals("<script>throw 1</script>", extract("link.html"))
+            rejects(Status.MALFORMED) { extract("bad.bin") }
+            rejects(Status.STALE) { extract("left") }
+            assertEquals("x\u0000y", extract("data.bin"))
+            assertTrue(outputs.isEmpty())
+        }
+    }
+
+    @Test fun unsupportedMethodsAreNotUnknownFileTypes() {
+        val data = zip("data.bin" to "opaque", "safe.bin" to "allowed", stored = true).change {
+            putShort(8, 12)
+            putShort(it + 10, 12)
+        }
+        scratch(temp.root).use { file ->
+            file.write(data)
+            val archive = ZipArchive("one", ArchiveFile(file, null), Work())
+            val index = archive.listing()
+            assertEquals(listOf(false, true), index.rows().map { it["exportable"] })
+            scratch(temp.root).use { out ->
+                rejects(Status.DENIED) { archive.export(index.args("data.bin")["entry"] as String, out, Work()) }
+                assertEquals(0L, out.length())
+            }
+        }
     }
 
     @Test fun allowJavaGenericsInSource() {
@@ -252,9 +315,9 @@ class ZipArchiveTest {
         output.use {
             scratch(temp.root).use { file ->
                 file.write(data)
-                val archive = ZipArchive("a", file, work)
+                val archive = ZipArchive("a", ArchiveFile(file, null), work)
                 val token = archive.listing().args("samples.txt")["entry"] as String
-                rejects(Status.CANCELLED) { archive.read(token, output, work) }
+                rejects(Status.CANCELLED) { archive.export(token, output, work) }
                 assertTrue(output.length() in 1..32768L)
             }
         }
@@ -265,7 +328,7 @@ class ZipArchiveTest {
         val cancelled = Work().apply { cancel() }
         scratch(temp.root).use { file ->
             file.write(data)
-            rejects(Status.CANCELLED) { ZipArchive("a", file, cancelled) }
+            rejects(Status.CANCELLED) { ZipArchive("a", ArchiveFile(file, null), cancelled) }
         }
         val args = download(data).args("image.jpg")
         rejects(Status.CANCELLED) { previews.member(args, cancelled) }

@@ -417,7 +417,7 @@ class MainActivity : Activity() {
                 }
             }
             data = operations
-            val downloads = DocumentSave(applicationContext, { registry(applicationContext).selected() }, { host ->
+            val downloads = DocumentSave(applicationContext, previews, { registry(applicationContext).selected() }, { host ->
                 val event = registry(applicationContext).revokeDownload(host)
                 runOnUiThread {
                     if (data === operations && registry(applicationContext).selected()?.handle == host.handle) {
@@ -558,6 +558,8 @@ class MainActivity : Activity() {
         (lastNonConfigurationInstance as? Retained)?.let {
             it.documents?.close()
             it.documents = null
+            (it.chooser?.source as? ArchiveDownload)?.close()
+            it.chooser = null
         }
         bridge?.close()
         bridge = null

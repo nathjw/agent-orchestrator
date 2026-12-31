@@ -5553,6 +5553,42 @@ it("saves only the chosen projected document without opening a preview or sendin
 	expect(calls).toHaveLength(0);
 });
 
+it.each([404, 409])("identifies an unavailable chat ZIP as an archive (%s)", async status => {
+	const { state, view, connect, calls } = fixture();
+	const file = { ...promptImage, name: "Bundle.zip", mimeType: "application/zip" };
+	state.chat.messages = [{ ...message(1, "Compare", "desk"), promptFiles: [file] }];
+	render(view(connect()));
+	fireEvent.click((await screen.findByText(file.name)).closest("summary")!);
+	fireEvent.click(screen.getByLabelText("Open Bundle.zip · 1 of 1"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(status, {}));
+	expect(await screen.findByText(/Original ZIP unavailable/)).toBeVisible();
+});
+
+it("opens a token-authorized chat ZIP only on request and saves its selected entry", async () => {
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	const file = { ...promptImage, name: "Bundle.zip", mimeType: "application/zip" };
+	state.chat.messages = [{ ...message(1, "Compare", "desk"), promptFiles: [file] }];
+	const postMessage = vi.fn();
+	window.aoDownloads = { postMessage, onmessage: null };
+	onTestFinished(() => { delete window.aoDownloads; });
+	render(<DownloadProvider client={client}>{view(client)}</DownloadProvider>);
+	fireEvent.click((await screen.findByText(file.name)).closest("summary")!);
+	expect(calls).toHaveLength(0);
+	fireEvent.click(screen.getByLabelText("Open Bundle.zip · 1 of 1"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toMatchObject({ sessionId: "one", sequence: 1, token: file.token, thumbnail: false });
+	await act(async () => calls[0].respond(200, { kind: "archive", archive: "bundle", entries: [
+		{ name: "Site.bin", kind: "unsupported", id: "entry", exportable: true, bytes: 0 },
+	] }));
+	fireEvent.click(await screen.findByText("Site.bin"));
+	fireEvent.click(screen.getByLabelText("Download file · Site.bin"));
+	expect(JSON.parse(postMessage.mock.calls[0][0]).source).toMatchObject({ kind: "archive", archive: "bundle",
+		entry: "entry", bytes: 0, original: { kind: "prompt", sessionId: "one", sequence: 1, token: file.token } });
+	expect(calls).toHaveLength(1);
+});
+
 it.each(["child", "reviewer"])("binds the %s image action to its recorded owner through a picker return", async kind => {
 	vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
 	onTestFinished(() => { vi.unstubAllGlobals(); });

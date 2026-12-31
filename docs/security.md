@@ -241,9 +241,19 @@ declared lengths and CRC before reaching the existing readers.
 
 The WebView receives names and metadata with random identifiers. A member
 request takes the archive ID, entry ID and page. No file is extracted by
-name. Closing the reader or losing the binding releases the snapshot and
-derived raster tickets. Nested archives, encrypted files and HTML members
-remain unavailable. A ZIP member has no independent report registration.
+name. Closing the reader or losing the binding retires its handles and
+derived raster tickets. An accepted Save job holds the verified descriptor
+through the picker. Only the same pairing and exact preview request can
+reclaim the descriptor with fresh handles. An unclaimed copy expires 30
+seconds after the job finishes. The writer rechecks the original owner and
+revision before opening the destination.
+
+Download ZIP copies the complete source. Download file inflates only the
+selected safe member into private scratch and checks its lengths and CRC
+before writing. The same expansion limits include safe files without a
+renderer. Nested archives and HTML can be saved as inert bytes. They never
+open a renderer or another archive reader. Encrypted members, links and
+unsupported compression cannot be exported individually.
 
 Registered HTML artifacts open on explicit request from Chat, Files, Team,
 Results and workflow evidence. Live links resolve to an exact saved revision.

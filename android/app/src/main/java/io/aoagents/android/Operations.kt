@@ -335,7 +335,9 @@ internal class Operation private constructor(
                 val token = args.text("token")
                 require(revisionKey.matches(token))
                 val raster = mime in setOf("image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp")
-                require(raster || save && "reviewId" !in args)
+                val archive = !thumbnail && name.endsWith(".zip", true) &&
+                    mime.lowercase() in setOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+                require(raster || (save || archive) && "reviewId" !in args)
                 val route = if (raster && "reviewId" !in args) "image" else "attachment"
                 url.addPathSegments("sessions/${args.identifier("sessionId")}/conversation/$route")
                     .addQueryParameter("sequence", args.positive("sequence").toString())

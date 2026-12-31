@@ -293,9 +293,10 @@ class AndroidTransportTest {
                 documents.remove(bundle.scope, bundle.id)
                 val attachment = (item["attachments"] as List<*>).single() as Map<*, *>
                 val pin = mapOf("itemId" to item["id"]!!, "revision" to item["revision"]!!)
-                send("712", download, pin + mapOf("projectId" to "lab", "createdAt" to item["createdAt"]!!,
+                val zipPin = pin + mapOf("projectId" to "lab", "createdAt" to item["createdAt"]!!,
                     "attachmentId" to attachment["path"]!!, "name" to attachment["name"]!!,
-                    "mimeType" to attachment["mimeType"]!!, "bytes" to attachment["bytes"]!!, "page" to 1))
+                    "mimeType" to attachment["mimeType"]!!, "bytes" to attachment["bytes"]!!)
+                send("712", download, zipPin + ("page" to 1))
                 val archive = next("712")["body"] as Map<*, *>
                 assertEquals("archive", archive["kind"])
                 val zipRows = (archive["entries"] as List<*>).filterIsInstance<Map<*, *>>()
@@ -304,7 +305,16 @@ class AndroidTransportTest {
                 val member = mapOf("archive" to archive["archive"]!!, "entry" to entry["id"]!!, "page" to 1)
                 send("713", "previewMember", member)
                 assertEquals("# Saved field notes", (next("713")["body"] as Map<*, *>)["text"])
+                val saveMember = member - "page" + mapOf("kind" to "archive", "name" to entry["name"],
+                    "bytes" to entry["bytes"], "original" to zipPin + ("kind" to "queue"))
+                previews.downloadSource(saveMember, host, Work()).use { selected ->
+                    assertEquals("guide.md", selected.verify())
+                    val output = ByteArrayOutputStream()
+                    saveOriginal(temp.root, selected, {}, {}) { output }
+                    assertArrayEquals("# Saved field notes".toByteArray(), output.toByteArray())
+                }
                 send("712", "cancel")
+                assertThrows(Failure::class.java) { previews.downloadSource(saveMember, host, Work()) }
                 send("714", "previewMember", member)
                 assertEquals("STALE", next("714")["failure"])
                 queue("deleteWorkQueueItem", pin)

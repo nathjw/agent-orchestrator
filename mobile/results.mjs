@@ -376,10 +376,22 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await page.setViewportSize({ width: 351, height: 758 });
 		await settle(page);
 		await capture("zip-folded-actions");
-		await reach(button("Reply in Chat"), button("Done"));
+		const downloadZip = button("Download ZIP · comparisons.zip");
+		await reach(downloadZip, button("Reply in Chat"), button("File details"));
 		await back();
 		await reach(button("File actions"), button("Close comparisons.zip"));
 		assert.ok(await button("File actions").evaluate(el => document.activeElement === el));
+		await button("File actions").tap();
+		await downloadZip.tap();
+		const zipSource = await page.evaluate(() => window.downloadSource);
+		assert.equal(zipSource.kind, "archive");
+		assert.equal(zipSource.archive, await page.evaluate(() => window.snapshot.archive));
+		assert.equal(zipSource.entry, undefined);
+		assert.equal(zipSource.original.sessionId, "reader");
+		assert.equal(zipSource.original.path, "comparisons.zip");
+		assert.equal(zipSource.original.version, 2);
+		assert.equal(zipSource.original.fingerprint, "2".repeat(64));
+		await page.evaluate(() => window.downloadReply("CANCELLED"));
 		await button("Close comparisons.zip").tap();
 		await detail.waitFor();
 		assert.deepEqual(await page.evaluate(() => window.archiveCalls.map(p => [p.path, p.version])),

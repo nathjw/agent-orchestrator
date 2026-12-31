@@ -52,7 +52,7 @@ export interface ImageSource { source: string; width: number; height: number }
 export interface ImageRegion { left: number; top: number; right: number; bottom: number; sample: number }
 export const rasterUrl = (src: string) => /^https:\/\/appassets\.androidplatform\.net\/preview\/[a-f0-9-]{36}$/.test(src);
 export interface ArchiveEntry {
-	id: string; parent?: string | null; name: string; bytes: number;
+	id: string; parent?: string | null; name: string; bytes: number; exportable: boolean;
 	kind: "folder" | "image" | "pdf" | "text" | "markdown" | "encrypted" | "unsupported" | "limit" | "html" | "nested";
 }
 export interface Archive { kind: "archive"; archive: string; entries: ArchiveEntry[] }

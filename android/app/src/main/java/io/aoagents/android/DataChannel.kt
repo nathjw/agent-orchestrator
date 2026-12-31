@@ -254,6 +254,7 @@ internal class DataChannel(
 
     override fun close() {
         bind(null)
+        previews?.discard()
         regions.shutdownNow()
         workers.shutdownNow()
     }

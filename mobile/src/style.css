@@ -1045,8 +1045,11 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 .archive-reader .action-row:has(> small:last-child) > svg { color: var(--muted-foreground); }
 .archive-reader .action-row small { max-width: 38%; }
 .archive-reader .action-row bdi { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.archive-reader .action-list + p { margin-top: .75rem; font-size: .8125rem; }
-.archive-reader .action-list > p { padding: .625rem .75rem; font-size: .8125rem; }
+.archive-reader .action-list + p, .archive-notice { margin-top: .75rem; font-size: .8125rem; }
+.archive-notice p { margin: 0; font-size: .8125rem; color: var(--muted-foreground); }
+.action-list > .archive-notice { margin: 0; padding: .625rem .75rem; }
+.archive-notice .download-fallback { min-height: 48px; gap: .625rem; }
+.files .download-row small:has(bdi) { flex-shrink: 0; min-width: 0; max-width: 48%; overflow-wrap: anywhere; text-align: end; }
 
 .report-versions { max-height: 60dvh; overflow: auto; overscroll-behavior: contain; }
 .report-versions > div { display: flex; align-items: center; border-radius: var(--radius); padding-inline-end: 2px; }

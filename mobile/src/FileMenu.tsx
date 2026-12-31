@@ -49,9 +49,9 @@ export function UnavailablePreview({ download, children }: { download: DownloadS
 	</div>;
 }
 
-export function FileMenu({ controls, scope, content, image, imageAnchor, source, toggleSource, download, stale, versions, status, details, action, onAction }: FileOptions & {
+export function FileMenu({ controls, scope, content, image, imageAnchor, source, toggleSource, download, stale, versions, status, details, action, onAction, archive }: FileOptions & {
 	controls: ReturnType<typeof useFileMenu>; scope: Scope; content?: ReadingText; image?: boolean; imageAnchor?: RefObject<HTMLButtonElement | null>;
-	source?: boolean; toggleSource?: () => void; onAction?: () => void;
+	archive?: { reading?: boolean; toggleReading?: () => void }; source?: boolean; toggleSource?: () => void; onAction?: () => void;
 }) {
 	const { menu, show, dismiss, open, bar } = controls;
 	useLayoutEffect(() => {
@@ -61,7 +61,7 @@ export function FileMenu({ controls, scope, content, image, imageAnchor, source,
 	if (menu === "Copy") return content && <CopyPreview content={content} close={dismiss} />;
 	if (menu === "File information") return <Sheet small title={menu} close={dismiss}>{details}</Sheet>;
 	const extra = action && <div onClick={() => { dismiss(); onAction?.(); }}>{action}</div>;
-	return <Sheet key={menu} panel="files" anchorBar={image ? imageAnchor : bar} title={menu} close={menu === "File actions" ? dismiss : open}>
+	return <Sheet key={menu} panel="files" anchorBar={image ? imageAnchor : imageAnchor ?? bar} title={menu} close={menu === "File actions" ? dismiss : open}>
 		<div className="panel-list">
 			{menu === "File actions" ? <>
 				{download && <Download source={download} display="row" stale={stale} close={dismiss} />}
@@ -71,13 +71,18 @@ export function FileMenu({ controls, scope, content, image, imageAnchor, source,
 						<FileCode />{source ? "Show Markdown" : "View source"}
 					</button> : <button className="ghost" onClick={() => show("Reading controls")}><FileText />Reading controls</button>}
 				</>}
-				{image ? <>
+				{archive?.toggleReading && <button className="ghost" onClick={() => { dismiss(); archive.toggleReading?.(); }}>
+					<FileText />{archive.reading ? "Hide reading controls" : "Reading controls"}
+				</button>}
+				{image || archive ? <>
 					{versions?.map(row => <button className="ghost" key={row.version} aria-pressed={row.selected} disabled={!row.choose}
 						onClick={() => { dismiss(); row.choose?.(); }}>
 						{row.selected ? <Check /> : <History />}Version {row.version}{row.latest && <small>Latest</small>}
 					</button>)}
 					{extra}
-					<button className="ghost" onClick={() => show("File information")}><Info />File information</button>
+					<button className="ghost" onClick={() => show(archive ? "File details" : "File information")}>
+						<Info />{archive ? "File details" : "File information"}
+					</button>
 				</> : <>
 					{!!versions?.length && <button className="ghost" onClick={() => show("Saved versions")}>
 						<History />Saved versions<small>{status}</small>
@@ -86,7 +91,7 @@ export function FileMenu({ controls, scope, content, image, imageAnchor, source,
 				</>}
 			</> : <>
 				<strong>{menu}</strong>
-				{menu === "File details" ? <>{details}{extra}</> :
+				{menu === "File details" ? <>{details}{!archive && extra}</> :
 					menu === "Reading controls" ? <ZoomControls scope={scope} /> : versions?.map(row =>
 						<div className="file-version" key={row.version}>
 							<button className="ghost" aria-pressed={row.selected} disabled={!row.choose} onClick={() => { dismiss(); row.choose?.(); }}>
