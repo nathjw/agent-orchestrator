@@ -66,6 +66,9 @@ func TestAutomationStandaloneAuthoring(t *testing.T) {
 	require.False(t, created.Automation.Enabled)
 	require.Equal(t, preview.NextRuns[0], created.Automation.NextRunAt)
 	path := "/" + created.Automation.ID
+	var inherited PreviewAutomationResponse
+	call("POST", "/preview", `{"automationId":"`+created.Automation.ID+`"}`, 200, &inherited)
+	require.Equal(t, automation.WorkerInstructions, inherited.WorkerInstructions)
 	now = now.Add(time.Hour)
 	require.NoError(t, svc.Reconcile(ctx))
 	call("PATCH", path, `{"enabled":true}`, 400, nil)

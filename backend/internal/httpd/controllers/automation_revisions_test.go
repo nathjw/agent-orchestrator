@@ -51,6 +51,7 @@ func TestAutomationRevisionHTTP(t *testing.T) {
 	var preview PreviewAutomationResponse
 	call("POST", "/preview", `{"automationId":"automation-test","count":3}`, 200, &preview)
 	require.Equal(t, created.Automation.RRule, preview.RRule)
+	require.Empty(t, preview.WorkerInstructions)
 	require.Equal(t, now, preview.Anchor)
 	require.Equal(t, "UTC", preview.Timezone)
 	require.Equal(t, []time.Time{now.Add(7 * time.Minute), now.Add(14 * time.Minute), now.Add(21 * time.Minute)}, preview.NextRuns)
