@@ -177,10 +177,11 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	const previewKey = JSON.stringify([client?.scope, draftKey, options && reviewSettings(settings, options), reviewNumber]);
 	const check = useLive(reviewing ? client : undefined, project, previewKey, async (api, signal) => {
 		const result = await reviewLaunch(api, address, brief, signal);
-		if (result.policy && policy.effective && result.policy.identity !== policy.identity) {
-			// An unconfirmed or rejected offer already has a specific review issue.
-			if (result.policy.effective) result.issues.push("Approval policy changed. Choose Edit and check the new policy.");
-			modes.refresh();
+		if (result.policy) {
+			const changed = result.policy.effective && policy.effective && result.policy.identity !== policy.identity;
+			if (changed) result.issues.push("Approval policy changed. Choose Edit and check the new policy.");
+			// Retry preview may have confirmed the editor's policy while this review was pending.
+			if (!result.policy.effective || changed) modes.refresh();
 		}
 		if (attempt?.draft && await digest(draftKey) !== attempt.draft)
 			result.issues.push("This request changed. Restore the original or prepare a separate draft.");

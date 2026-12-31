@@ -164,15 +164,34 @@ it("keeps quick task checks silent and shows a slow approval check as progress w
 	expect(writes()).toEqual([]);
 });
 
-it.each(["omitted", "rejected"])("invalidates approval through Edit when the policy is %s at review", async failure => {
+it.each([
+	["omitted", "Review"], ["rejected", "Review"],
+	["omitted", "Retry preview"], ["rejected", "Retry preview"],
+])("invalidates approval through Edit when the policy is %s during %s", async (failure, stage) => {
 	const { view, state, writes } = fixture();
 	render(view);
 	fireEvent.change(brief(), { target: { value: "Compare routes" } });
-	await waitFor(() => expect(button("Review & start")).toBeEnabled());
+	const review = button("Review & start");
+	await waitFor(() => expect(review).toBeEnabled());
+	if (stage === "Retry preview") {
+		state.modeStatus = 503;
+		fireEvent.click(review);
+		const retry = await screen.findByRole("button", { name: "Retry preview" });
+		expect(review).toBeDisabled();
+		// Hold only the preview so the editor confirms its policy first.
+		state.modeStatus = 200;
+		state.hold = "ensureAgentReadiness";
+		fireEvent.click(retry);
+		await waitFor(() => expect(state.release).toBeDefined());
+		await waitFor(() => expect(review).toBeEnabled());
+	}
+	const resumePreview = state.release;
+	state.release = undefined;
 	state.hold = "listChatPermissionModes";
 	if (failure === "omitted") state.modes = [];
 	else state.modeStatus = 503;
-	fireEvent.click(button("Review & start"));
+	if (resumePreview) await act(async () => resumePreview());
+	else fireEvent.click(review);
 	await waitFor(() => expect(state.release).toBeDefined());
 	const releaseReview = state.release!;
 	state.release = undefined;
@@ -184,6 +203,7 @@ it.each(["omitted", "rejected"])("invalidates approval through Edit when the pol
 	expect(button("Start task")).toBeDisabled();
 	fireEvent.click(button("Edit"));
 	expect(button("Review & start")).toBeDisabled();
+	expect(state.release).toBeDefined();
 	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
 	const field = sheet().getByRole("button", { name: /^Approval policy/ });
