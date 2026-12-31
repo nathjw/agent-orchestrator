@@ -1346,6 +1346,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 
 	asyncChat := cfg.Async && mode == domain.SessionModeChat && m.chat != nil && (cfg.Kind == domain.KindOrchestrator || cfg.Kind == domain.KindWorker)
 	var brief string
+	var invocationCommitted bool
 	commitLaunch := func(ctx context.Context, id domain.SessionID) error {
 		// Async Chat commits its reservation now and the automation marker
 		// with SessionProvisionReady after the opening queue drains.
@@ -1354,6 +1355,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			if err != nil || !ready {
 				return errors.Join(domain.ErrSessionChanged, err)
 			}
+			// A later read failure must leave this opening turn ready for adoption.
+			invocationCommitted = true
 		} else if !asyncChat && cfg.AutomationRunID != nil {
 			if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
 				return err
@@ -1511,7 +1514,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, domain.ErrSessionChanged
 		}
 		if cfg.ProjectID != "" {
-			defer func() { m.recordAutomationSetupFailure(ctx, id, resultErr) }()
+			defer func() {
+				if !invocationCommitted {
+					m.recordAutomationSetupFailure(ctx, id, resultErr)
+				}
+			}()
 		}
 	}
 	if m.agentAccounts != nil || cfg.AgentAccountID != "" {
@@ -7132,17 +7139,21 @@ func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind doma
 				cfg.OrchestratorSessionID = string(orchestratorID)
 			}
 		}
-		rules, err := buildProjectRules(projectRulesConfig{
+		rules := projectRulesConfig{
 			ProjectPath:    project.Path,
-			Confined:       cfg.ScheduledProject,
 			Rules:          project.Config.AgentRules,
 			RulesFile:      project.Config.AgentRulesFile,
 			RulesFileField: "agentRulesFile",
-		})
+		}
+		if cfg.ScheduledProject {
+			cfg.ProjectRules = rules.Rules
+			cfg.RepositoryContext, err = pinnedRulesContext(rules)
+		} else {
+			cfg.ProjectRules, err = buildProjectRules(rules)
+		}
 		if err != nil {
 			return "", err
 		}
-		cfg.ProjectRules = rules
 	default:
 		return "", nil
 	}
