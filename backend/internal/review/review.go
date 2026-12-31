@@ -1225,6 +1225,9 @@ func (e *Engine) SwitchReviewer(
 		return SessionReviews{}, err
 	}
 	if ok, err := e.store.SetSessionReviewerConfig(ctx, workerID, harness, config, e.clock()); err != nil {
+		if errors.Is(err, domain.ErrWorkflowReviewRunning) {
+			return SessionReviews{}, ErrReviewAlreadyRunning
+		}
 		return SessionReviews{}, err
 	} else if !ok {
 		return SessionReviews{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)

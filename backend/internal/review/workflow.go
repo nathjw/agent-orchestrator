@@ -9,7 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-const WorkflowPrefix = "workflow-"
+const WorkflowPrefix = domain.WorkflowReviewPrefix
 
 // ErrWorkflowTargetUnavailable is returned before a pass is inserted.
 var ErrWorkflowTargetUnavailable = errors.New("review target unavailable")

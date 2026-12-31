@@ -62,7 +62,7 @@ func (e *Engine) TaskReviewerSettings(ctx context.Context, id domain.SessionID) 
 
 func workflowReviewRunning(runs []domain.ReviewRun) bool {
 	for _, run := range runs {
-		if run.ParentRunID == "" && run.Status == domain.ReviewRunRunning && strings.HasPrefix(run.ID, WorkflowPrefix) {
+		if run.ReservesReviewerSettings() {
 			return true
 		}
 	}

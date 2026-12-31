@@ -1097,6 +1097,17 @@ func (s *Store) SetSessionReviewerConfig(
 	updatedAt time.Time,
 ) (bool, error) {
 	return taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		// Both primary-only setters change the effective roster. Check the
+		// reservation in the same transaction that would change inheritance.
+		runs, err := q.ListRunningReviewRunsBySession(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		for _, run := range runs {
+			if reviewRunFromRow(run).ReservesReviewerSettings() {
+				return false, domain.ErrWorkflowReviewRunning
+			}
+		}
 		encoded, err := marshalAgentConfig(config)
 		if err != nil {
 			return false, fmt.Errorf("set reviewer config for %s: %w", id, err)

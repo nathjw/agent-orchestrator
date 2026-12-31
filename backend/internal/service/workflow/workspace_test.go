@@ -16,9 +16,11 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -366,6 +368,15 @@ func TestWorkflowReservationProtectsReviewerSettings(t *testing.T) {
 	require.NoError(t, a.Plan.CheckReviewers(roster.Reviewers))
 	_, err = a.Review.SaveTaskReviewerSettings(h.ctx, h.id.Root, roster)
 	require.ErrorIs(t, err, reviews.ErrReviewAlreadyRunning)
+	// Older clients can still set the primary without sending a full roster.
+	_, err = a.Review.SwitchReviewer(h.ctx, h.id.Root, domain.ReviewerCodex, domain.AgentConfig{Model: "other"})
+	require.ErrorIs(t, err, reviews.ErrReviewAlreadyRunning)
+	sessions := session.NewWithDeps(session.Deps{Store: h.Store})
+	_, err = sessions.SetReviewerHarness(h.ctx, h.id.Root, "", domain.AgentConfig{})
+	var conflict *apierr.Error
+	require.ErrorAs(t, err, &conflict)
+	require.Equal(t, apierr.KindConflict, conflict.Kind)
+	require.Equal(t, "REVIEW_ALREADY_RUNNING", conflict.Code)
 	got, err := a.Review.TaskReviewerSettings(h.ctx, h.id.Root)
 	must(t, err)
 	require.Equal(t, a.Panel.Roster.Reviewers, got.Reviewers)

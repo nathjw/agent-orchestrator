@@ -1354,6 +1354,9 @@ func (s *Service) SetReviewerHarness(ctx context.Context, id domain.SessionID, h
 		return domain.Session{}, apierr.Invalid("INVALID_REVIEWER_CONFIG", "Invalid reviewer config", map[string]any{"detail": err.Error()})
 	}
 	updated, err := s.store.SetSessionReviewerConfig(ctx, id, harness, config, time.Now().UTC())
+	if errors.Is(err, domain.ErrWorkflowReviewRunning) {
+		return domain.Session{}, apierr.Conflict("REVIEW_ALREADY_RUNNING", err.Error(), nil)
+	}
 	if err != nil {
 		return domain.Session{}, fmt.Errorf("set reviewer config %s: %w", id, err)
 	}
