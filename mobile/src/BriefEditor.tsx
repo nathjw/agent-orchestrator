@@ -2,7 +2,7 @@ import { Connection, ConnectionSpinner, reconnecting } from "./Header";
 import { Bot, Expand, Layers, ListChecks, SlidersHorizontal, UserRoundCheck, Workflow } from "lucide-react";
 import { Pull } from "./Pull";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
+import { CheckIcon, ChevronIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
 import { Sheet } from "./Surface";
 import { useWindow } from "./window";
 import type { FieldIssue } from "./workSettings";
@@ -177,7 +177,7 @@ export function BriefEditor({ refresh, title, subtitle, label, close, heading, b
 				{more(() => show(false))}
 			</div>
 		</Sheet>}
-		{settings !== undefined && <Sheet title="Settings" close={() => configure(undefined)}>
+		{settings !== undefined && <Sheet title="Settings" closeIcon={taskType ? <CheckIcon /> : undefined} close={() => configure(undefined)}>
 			<div className="brief-settings">{summaries(true)}</div>
 			<Pull name="settings" read={refresh} />
 		</Sheet>}

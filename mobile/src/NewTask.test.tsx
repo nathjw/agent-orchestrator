@@ -1126,7 +1126,9 @@ it("uses one task type opener and rechecks a draft approval choice against the n
 	await waitFor(() => expect(taskSettings()).toHaveAccessibleName("Settings · Implementation"));
 	expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
 	expect(taskSettings()).toHaveAttribute("aria-haspopup", "dialog");
+	expect(button("Close New task").querySelector("svg.icon-x")).toBeVisible();
 	fireEvent.click(taskSettings());
+	expect(button("Close Settings").querySelector("svg.icon-check")).toBeVisible();
 	fireEvent.change(sheet().getByLabelText("Task type"), { target: { value: "planning" } });
 	const agent = sheet().getByRole("button", { name: /Unlimited/ });
 	fireEvent.click(agent);
