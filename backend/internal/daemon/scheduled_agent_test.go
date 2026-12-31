@@ -484,7 +484,6 @@ func compareCodexLaunch(t *testing.T, useMemories bool) {
 	cfg := <-launched
 	require.Equal(t, home, cfg.Env["CODEX_HOME"])
 	require.Empty(t, cfg.Env["ANTHROPIC_API_KEY"])
-	require.Empty(t, cfg.Env["OPENAI_API_KEY"])
 	waitTurn(t, st, cfg.SessionID)
 	require.NoError(t, svc.Reconcile(ctx))
 	ordinary, _, _, err := sessions.Spawn(ctx, ports.SpawnConfig{
@@ -497,7 +496,12 @@ func compareCodexLaunch(t *testing.T, useMemories bool) {
 	regular := <-launched
 	require.Equal(t, ordinary.ID, regular.SessionID)
 	require.Equal(t, cfg.Env["CODEX_HOME"], regular.Env["CODEX_HOME"])
-	for _, id := range []domain.SessionID{cfg.SessionID, regular.SessionID} {
+	// A missing overlay entry would inherit the daemon's API key.
+	for _, launch := range []ports.ChatStartConfig{cfg, regular} {
+		id := launch.SessionID
+		key, present := launch.Env["OPENAI_API_KEY"]
+		require.True(t, present, "missing API key override for session %s", id)
+		require.True(t, key == "", "expected an empty API key override for session %s", id)
 		binding, found, err := st.GetSessionAgentAccount(ctx, id, domain.AgentAccountProviderCodex)
 		require.NoError(t, err)
 		require.True(t, found)
