@@ -1238,6 +1238,30 @@ func TestWorkflowDirectAutomationPanel(t *testing.T) {
 	require.NotEmpty(t, choice.PanelKey)
 	require.Equal(t, "Project reviewers", active.Panel.Source)
 	require.Equal(t, &publisher, choice.Publisher)
+	t.Run("explicit reviewers must match the approved panel", func(t *testing.T) {
+		review := *choice.Review
+		review.Reviewers = active.Panel.Reviewers
+		review.Launch = &flow.LaunchCheck{Task: domain.TaskImplementation, Merge: true, PromptProvided: true}
+		v, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", def, &review)
+		must(t, err)
+		require.Equal(t, "Task reviewers", v.Panel.Source)
+		require.True(t, v.Panel.Matches)
+		require.NotEqual(t, choice.ReaderKey, v.ReaderKey)
+		explicit := choice
+		review.Launch = nil
+		explicit.Review, explicit.ReaderKey, explicit.PanelKey = &review, v.ReaderKey, v.Panel.Key
+		launch, err := h.Store.ResolveWorkflow(h.ctx, "project", explicit)
+		must(t, err)
+		require.Len(t, launch.Reviewers.Reviewers, len(review.Reviewers))
+		require.Equal(t, publisher, launch.Publisher)
+		explicit.Publisher = nil
+		_, err = h.Store.ResolveWorkflow(h.ctx, "project", explicit)
+		require.ErrorIs(t, err, domain.ErrPublisherMissing)
+		explicit.Publisher = &publisher
+		review.Reviewers = project.Reviewers
+		_, err = h.Store.ResolveWorkflow(h.ctx, "project", explicit)
+		require.ErrorIs(t, err, domain.ErrPanelChanged)
+	})
 	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", choice)
 	must(t, err)
 	require.NotNil(t, launch.Reviewers)

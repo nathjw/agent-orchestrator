@@ -5,10 +5,11 @@ import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import type { PairedClient } from "./client";
 import type { SettingSection } from "./BriefEditor";
-import { types, useLive } from "./discovery";
+import { types } from "./discovery";
 import { modelLabels } from "./modelLabels";
 import { leadMemories, type Item, type Queue } from "./queue";
-import { cycleTargets, dependencyLabel, reviewerSources, rolePreferences, updateFields, workFields, type QueueForm } from "./queueItemForm";
+import { cycleTargets, dependencyLabel, reviewerSources, updateFields, workFields, type QueueForm } from "./queueItemForm";
+import { ReviewerFields } from "./ReviewerFields";
 import { QueueApproval } from "./QueueApproval";
 import { reviewerName, rolePolicy } from "./queuePolicy";
 import { SettingSwitch } from "./SettingSwitch";
@@ -198,36 +199,6 @@ function ReviewerSummary({ form, options, models }: {
 				</span>;
 			})}
 		</span>}
-	</>;
-}
-
-function ReviewerFields({ value, label, options, client, reselect, change, remember }: {
-	remember?: ReviewerModels["remember"];
-	value: Reviewer; label: string; options?: WorkOptions; client?: PairedClient; reselect: boolean; change: (value: Reviewer, selected?: boolean) => void;
-}) {
-	const agent = value.harness;
-	const query = useLive(agent ? client : undefined, options?.project ?? "", "reviewer/" + agent,
-		async (api, signal) => (await api.read("getAgentModels", { agent }, signal)).body);
-	useEffect(() => {
-		if (query.value?.agentId === agent) remember?.(query.value);
-	}, [query.value, agent, remember]);
-	const models = query.value?.agentId === agent ? query.value.models : [];
-	const config = value.agentConfig ?? {};
-	const model = models.find(m => config.model ? m.id === config.model : m.isDefault);
-	return <>
-		<Choice label={label} wide value={agent} rows={[["", "Choose reviewer", true], ...(options?.agents ?? []).map(a =>
-			[a.id, getAgentIdentity(a.id).label, a.installation.state === "not_installed"] as [string, string, boolean])]}
-			change={harness => change({ ...value, harness, agentConfig: rolePreferences(value.agentConfig) })} />
-		<Choice label={label + " model"} value={config.model ?? ""} rows={[["", "Default"],
-			...models.map(m => [m.id, m.label || m.id, !!(m.unavailableReason || m.requiresVersion)] as [string, string, boolean])]}
-			change={model => change({ ...value, agentConfig: { ...config, model: model || undefined, effort: undefined } })} />
-		<Choice label={label + " effort"} value={config.effort ?? ""} rows={[["", "Default"],
-			...(model?.efforts ?? []).map(e => [e, e] as [string, string])]}
-			change={effort => change({ ...value, agentConfig: { ...config, effort: effort || undefined } })} />
-		{agent && <QueueApproval name={label} harness={agent} reviewer client={client} project={options?.project ?? ""}
-			model={config.model || model?.id} value={config.permissions} reselect={reselect}
-			change={permissions => change({ ...value, agentConfig: { ...config, permissions } }, true)} />}
-		{query.error && <p role="alert">Can’t load reviewer models. Saved settings are kept.</p>}
 	</>;
 }
 

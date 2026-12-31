@@ -3066,7 +3066,7 @@ export interface paths {
         /** List sessions with optional compact rows, standalone Chat scope and project task ordering */
         get: operations["listSessions"];
         put?: never;
-        /** Spawn a session with optional memories (task agents default on when configured) */
+        /** Spawn a session with optional task reviewers and memories (task agent memories default on when configured) */
         post: operations["spawnSession"];
         delete?: never;
         options?: never;
@@ -7505,6 +7505,8 @@ export interface components {
             chatHarnesses: string[];
             defaults: components["schemas"]["SessionManagerTaskLaunchDefaults"];
             outputs: string[];
+            /** @description Supported task reviewer overrides for a paired Implementation launch. Omit reviewers when absent. */
+            reviewerHarnesses?: string[];
         };
         ControllersTaskReceiptResponse: {
             clientRequestId: string;
@@ -10654,6 +10656,8 @@ export interface components {
             /** @enum {string} */
             requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
             review?: components["schemas"]["DomainReviewLaunch"];
+            /** @description Paired direct Implementation launch only. Primary then supporting reviewers for this task. Preview the same list for workflowReaderKey. Omit to inherit project reviewers. */
+            reviewers?: components["schemas"]["DomainReviewerConfig"][];
             taskGroup?: components["schemas"]["TaskGroupLaunch"];
             taskParentId?: string;
             /** @enum {string} */

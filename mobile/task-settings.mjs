@@ -7,6 +7,10 @@ export function settingsHost() {
 	window.writes = [];
 	window.settingsReply = ({ op, args, handle }, row, reply) => {
 		const lab = window.settings = hosts[handle] ??= {
+			reviewers: [
+				{ id: "primary", harness: "codex", agentConfig: { model: "atlas", effort: "high" }, disabled: false },
+				{ id: "additional-1", harness: "claude-code", agentConfig: {}, disabled: false },
+			],
 			reviews: {}, policy: { taskId: row.id, enabled: false, owner: "task", revision: 0, state: "off", reason: "Daemon Auto Merge is off" },
 		};
 		const { reviews, policy } = lab;
@@ -25,6 +29,21 @@ export function settingsHost() {
 			reply({ status: 200, body: { queue: { projectId: row.projectId, revision: 10, running: false }, lanes: [],
 				items: [{ id: "survey", title: "Survey crossings", projectId: row.projectId, leadSessionId: row.id,
 					revision: 8, state: "completed", outcome: "cancelled", createdAt: row.createdAt }] } });
+		} else if (op === "getTaskReviewerSettings" || op === "setTaskReviewerSettings") {
+			if (op === "setTaskReviewerSettings") lab.reviewers = args.reviewers;
+			reply({ status: 200, body: { reviewers: lab.reviewers } });
+		} else if (op === "getAgentReadiness") {
+			reply({ status: 200, body: { agents: ["codex", "claude-code"].map(id => ({
+				id, installation: { state: "installed" }, authentication: { state: "configured" },
+			})) } });
+		} else if (op === "getAgentModels") {
+			reply({ status: 200, body: { agentId: args.agent, models: [
+				{ id: "atlas", label: "Atlas", efforts: ["low", "high"] },
+				{ id: "stream", label: "Stream", efforts: ["low", "medium"] },
+			] } });
+		} else if (op === "getTaskLaunch") {
+			reply({ status: 200, body: { defaults: { projectId: args.projectId, worker: args.worker,
+				memories: { status: "available", source: "host", key: "c".repeat(64) } } } });
 		} else if (op === "getTaskAutoMerge") {
 			lab.read = args.sessionId;
 			reply(lab.unsupported ? { status: 501 } : { status: 200, body: policy });
@@ -255,10 +274,25 @@ export async function checkSettings({ page, button, before, capture, metrics, ba
 	await settle(page);
 	await both(false, false);
 	assert.equal((await writes()).length, expected.length + 1);
+	await button("Reviewers").tap();
+	await page.getByLabel("Primary reviewer model", { exact: true }).selectOption("stream");
+	await page.getByLabel("Primary reviewer effort", { exact: true }).selectOption("medium");
+	await record("reviewers");
+	await button(/^Supporting reviewer 1/).tap();
+	await page.getByRole("switch", { name: "Require supporting reviewer 1" }).tap();
+	await button("Apply").tap();
+	await both(false, false);
+	assert.deepEqual((await writes()).at(-1).args, { sessionId: lead, reviewers: [
+		{ id: "primary", harness: "codex", agentConfig: { model: "stream", effort: "medium" }, disabled: false },
+		{ id: "additional-1", harness: "claude-code", agentConfig: {}, disabled: true },
+	] });
+	await button("Reviewers").tap();
+	await button(/^Supporting reviewer 1 · Skipped/).waitFor();
+	await button("Cancel").tap();
 	await page.evaluate(() => { window.settings.unsupported = true; window.ordered("lab-0"); });
 	await page.getByText("Auto Merge unavailable").waitFor();
 	assert.equal(await merge.count(), 0);
 	assert.ok(await review.isEnabled());
-	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => !/^(get|list|events|setTaskAutoMerge|setSessionAutoReview)/.test(op))), []);
+	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => !/^(get|list|events|setTaskAutoMerge|setSessionAutoReview|setTaskReviewerSettings)/.test(op))), []);
 	console.log("Task settings · cover and inner · session review, root merge, conflict, lost response and host switch");
 }

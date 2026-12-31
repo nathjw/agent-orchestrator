@@ -23,9 +23,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate/updatetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/taskbudget"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -319,8 +321,9 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	services := launchServices(t, store, t.TempDir())
 	attachmentDir := t.TempDir()
 	tasks := &androidSessions{launch: services.sessions, store: store, files: attachmentstore.New(attachmentDir)}
+	reviews := reviewsvc.New(review.New(review.Deps{Store: store, Sessions: store, Projects: store}), store)
 	deps := APIDeps{
-		Reviews: &androidPasses{active: "run-b"}, Workflows: workflows, TaskAutoMerge: store, WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidReviewer{androidChat: &androidChat{store: store}}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
+		Reviews: &androidPasses{Manager: reviews, active: "run-b"}, Workflows: workflows, TaskAutoMerge: store, WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidReviewer{androidChat: &androidChat{store: store}}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
 	}
 	// The test pipe alone advances the fake installer. Reopen its durable

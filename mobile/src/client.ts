@@ -28,6 +28,8 @@ export type ModelEffort = Schema["ConversationModelEffortResponse"];
 export type Conversation = Schema["ConversationSnapshotResponse"];
 export type Excerpt = Pick<Schema["ConversationExcerptReferenceRequest"], "conversationId" | "messageId" | "revision" | "text">;
 export type AutoMerge = Output<"getTaskAutoMerge">;
+export type TaskReviewer = Schema["TaskReviewer"];
+export type ReviewerConfig = Schema["DomainReviewerConfig"];
 export type TaskCounts = Schema["SessionTaskCounts"];
 export type StopSelection = { scope: "agent" | "task"; sessionId: string } | { scope: "project"; projectId: string };
 export type StoppedAgent = Schema["StoppedAgent"];
@@ -85,7 +87,7 @@ export type LaunchBody = Required<Pick<Schema["SpawnSessionRequest"], "prompt" |
 	{ useMemories: NonNullable<Schema["SpawnSessionRequest"]["useMemories"]>;
 		autoReview?: NonNullable<Schema["SpawnSessionRequest"]["autoReview"]> } &
 	Pick<Schema["SpawnSessionRequest"], "approvalMode" | "expectedApprovalMode" | "autoMerge" | "expectedMemoryKey" | "displayName" | "taskGroup" | "accountId" | "model" | "effort" | "maxCostUsd" |
-		"requestedOutput" | "expectedDefaultAccountId" | "workflowReaderKey" | "workflowRef" | "workflowPublisher" | "workflowPanelKey"> & { taskType: "implementation" | "planning" };
+		"requestedOutput" | "expectedDefaultAccountId" | "workflowReaderKey" | "workflowRef" | "workflowPublisher" | "workflowPanelKey" | "reviewers"> & { taskType: "implementation" | "planning" };
 export type StandaloneBody = Pick<LaunchBody, "approvalMode" | "expectedApprovalMode" | "prompt" | "clientRequestId" | "harness" | "useMemories" |
 	"expectedMemoryKey" | "accountId" | "expectedDefaultAccountId" | "model" | "effort" | "displayName">;
 export type StandaloneScope = FileScope & { project: ""; owner: "standalone"; kind: "standalone"; draft: "first"; version: "1" };
@@ -142,6 +144,7 @@ interface TaskWrites {
 	switchToImplementation: Path<"switchToImplementation"> & Pick<Schema["ControllersSwitchToImplementationRequest"], "expectedRevision">;
 	renameSession: Path<"renameSession"> & { body: Schema["RenameSessionRequest"] };
 	setSessionAutoReview: Path<"setSessionAutoReview"> & Schema["ControllersSetSessionAutoReviewRequest"];
+	setTaskReviewerSettings: Path<"setTaskReviewerSettings"> & Schema["TaskReviewerSettings"];
 	setTaskAutoMerge: Path<"setTaskAutoMerge"> & Schema["SetTaskAutoMergeRequest"];
 	decideWorkflowGate: Path<"decideWorkflowGate"> & GateInput;
 	resolveSessionConversationInput: Path<"resolveSessionConversationInput"> & Interaction &
@@ -169,6 +172,7 @@ interface Reads {
 		Pick<NonNullable<operations["getReviewerConversation"]["parameters"]["query"]>, "beforeSequence" | "limit">;
 	listReviewerConversationModels: Path<"listReviewerConversationModels">;
 	getTaskAutoMerge: Path<"getTaskAutoMerge">;
+	getTaskReviewerSettings: Path<"getTaskReviewerSettings">;
 	getInbox: Required<NonNullable<operations["getInbox"]["parameters"]["query"]>>;
 	listSessionPRs: Path<"listSessionPRs">;
 	listReviews: Path<"listReviews">;
@@ -190,7 +194,7 @@ interface Reads {
 	getWorkflowCatalogue: Path<"getWorkflowCatalogue">;
 	previewWorkflow: Path<"editWorkflow"> & Pick<Schema["WorkflowLaunchCheck"], "fileCount" | "promptProvided"> &
 		Pick<LaunchBody, "taskType"> & { workflowRef: string; worker: string;
-			direct?: { autoReview: boolean; autoMerge: boolean };
+			direct?: { autoReview: boolean; autoMerge: boolean; reviewers?: ReviewerConfig[] };
 			queue?: { draft: boolean; autoMerge: boolean; autoReview: boolean; reviewers: QueueReviewer[] } };
 	getTaskCostLimit: Path<"getTaskCostLimit">;
 	listTaskGroupCosts: Path<"listTaskGroupCosts">;
@@ -269,7 +273,7 @@ export class HostError extends Error {
 			// Decoding can fail after a write committed. Only an explicit
 			// missing route should disable further guarded edits.
 			this.failure === "INCOMPATIBLE" &&
-			!["compactSessionConversation", "listChatPermissionModes", "renameSession", "updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation",
+			!["compactSessionConversation", "listChatPermissionModes", "renameSession", "updateWorkQueueLane", "setSessionAutoReview", "setTaskReviewerSettings", "setTaskAutoMerge", "switchToImplementation",
 					"stopAgents", "spawnOrchestrator", "resumeMember", "resumeOrchestrator", "resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(this.operation);
 	}
 }

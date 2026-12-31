@@ -2905,6 +2905,88 @@ async function settings(lead = implementation, merge = {}, review = {}) {
 	return phone;
 }
 
+const roster = { reviewers: [
+	{ id: "primary", harness: "codex", disabled: false, agentConfig: { model: "ridge", effort: "low", useMemories: true } },
+	{ id: "additional-1", harness: "claude-code", disabled: false, agentConfig: { model: "ridge" } },
+] };
+const reviewerAgents = { agents: ["codex", "claude-code"].map(id => ({
+	id, installation: { state: "installed" }, authentication: { state: "configured" },
+})) };
+const reviewerModels = { agentId: "codex", models: [{ id: "ridge", efforts: ["low", "high"] }] };
+async function openReviewers() {
+	const phone = await settings();
+	fireEvent.click(button("Reviewers"));
+	await phone.respond("getTaskReviewerSettings", roster);
+	await phone.respond("getAgentReadiness", reviewerAgents);
+	await phone.respond("getAgentModels", reviewerModels);
+	return phone;
+}
+
+it("applies one complete reviewer edit while Auto Review is off, preserving IDs and skipped slots", async () => {
+	const { calls, respond } = await openReviewers();
+	expect(button("Apply")).toBeDisabled();
+	fireEvent.change(screen.getByLabelText("Primary reviewer effort"), { target: { value: "high" } });
+	fireEvent.click(button(/^Supporting reviewer 1/));
+	fireEvent.click(setting("Require supporting reviewer 1"));
+	expect(screen.getByText(/releases the primary reviewer/)).toBeVisible();
+	fireEvent.click(button("Add supporting reviewer"));
+	fireEvent.change(screen.getByLabelText("Supporting reviewer 2"), { target: { value: "claude-code" } });
+	const apply = button("Apply");
+	act(() => { apply.click(); apply.click(); });
+	await respond("getSession", { session: implementation });
+	await respond("getAgentModels", reviewerModels);
+	await respond("getTaskReviewerSettings", roster);
+	const writes = calls.filter(r => r.op.startsWith("set"));
+	expect(writes).toHaveLength(1);
+	expect(writes[0]).toMatchObject({ op: "setTaskReviewerSettings", args: { sessionId: implementation.id, reviewers: [
+		{ ...roster.reviewers[0], agentConfig: { ...roster.reviewers[0].agentConfig, effort: "high" } },
+		{ ...roster.reviewers[1], disabled: true },
+		{ id: expect.stringMatching(/^[0-9a-f-]{36}$/), harness: "claude-code", disabled: false, agentConfig: {} },
+	] } });
+	await respond("setTaskReviewerSettings", { reviewers: writes[0].args.reviewers });
+	expect(screen.queryByRole("dialog", { name: "Reviewers" })).toBeNull();
+	expect(setting("Auto Review")).toHaveAttribute("aria-checked", "false");
+});
+
+it("refuses to replace reviewers changed on desktop during an edit", async () => {
+	const { calls, respond } = await openReviewers();
+	fireEvent.click(button(/^Supporting reviewer 1/));
+	fireEvent.click(setting("Require supporting reviewer 1"));
+	fireEvent.click(button("Apply"));
+	await respond("getSession", { session: implementation });
+	const changed = { reviewers: [{ ...roster.reviewers[0], agentConfig: { model: "another" } }, roster.reviewers[1]] };
+	await respond("getTaskReviewerSettings", changed);
+	await respond("getTaskReviewerSettings", changed);
+	await respond("getAgentReadiness", reviewerAgents);
+	expect(screen.getByText(/Reviewers changed on the host/)).toBeVisible();
+	expect(button("Apply")).toBeDisabled();
+	expect(calls.some(r => r.op.startsWith("set"))).toBe(false);
+});
+
+it("rechecks reviewers after a lost reply without replaying the write", async () => {
+	const { calls, respond } = await openReviewers();
+	fireEvent.click(button(/^Supporting reviewer 1/));
+	fireEvent.click(setting("Require supporting reviewer 1"));
+	fireEvent.click(button("Apply"));
+	await respond("getSession", { session: implementation });
+	await respond("getTaskReviewerSettings", roster);
+	await respond("setTaskReviewerSettings", {}, 502);
+	expect(button("Apply")).toBeDisabled();
+	await respond("getTaskReviewerSettings", { reviewers: [roster.reviewers[0], { ...roster.reviewers[1], disabled: true }] });
+	await respond("getAgentReadiness", reviewerAgents);
+	expect(screen.getByText("The host now shows your changes.")).toBeVisible();
+	expect(screen.queryByText(/Save unconfirmed/)).toBeNull();
+	expect(calls.filter(r => r.op.startsWith("set"))).toHaveLength(1);
+});
+
+it("rejects ambiguous reviewer identities before offering a replacement", async () => {
+	const { respond } = await settings();
+	fireEvent.click(button("Reviewers"));
+	await respond("getTaskReviewerSettings", { reviewers: [roster.reviewers[0], roster.reviewers[0]] });
+	expect(screen.getByText(/Couldn’t check the reviewers/)).toBeVisible();
+	expect(button("Apply")).toBeDisabled();
+});
+
 it("discards a press when only the policy revision changes, then accepts a new activation", () => {
 	const change = vi.fn();
 	const toggle = (revision: number) => <SettingSwitch label="Auto Merge PRs" enabled revision={revision}

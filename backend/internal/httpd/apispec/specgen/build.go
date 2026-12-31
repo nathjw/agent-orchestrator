@@ -3220,7 +3220,7 @@ func sessionOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions", id: "spawnSession", tag: "sessions",
-			summary: "Spawn a session with optional memories (task agents default on when configured)",
+			summary: "Spawn a session with optional task reviewers and memories (task agent memories default on when configured)",
 			reqBody: controllers.SpawnSessionRequest{},
 			resps: []respUnit{
 				{http.StatusCreated, controllers.SpawnSessionResponse{}},

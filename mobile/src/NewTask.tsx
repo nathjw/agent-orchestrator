@@ -275,7 +275,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 		setAside(false);
 		try {
 			// The checkpoint waits for draft writes before retiring the receipt.
-			change({ ...settings, autoReview: undefined, autoMerge: undefined, approval: undefined });
+			change({ ...settings, autoReview: undefined, autoMerge: undefined, reviewers: undefined, approval: undefined });
 			await commitAttempt(undefined, controller.signal);
 			report("");
 		} catch {
@@ -413,7 +413,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 			expired={access === "expired"} preview={open} pending={picking} status={pick}
 			change={next => { setFiles(next); report(""); }} />}
 		settingsSummary={taskSummary + " · Memories " + (settings.useMemories === true ? "On" : "Off")}
-		sections={launchSections({ mode: "direct", scope, settings, options, memory, policy, refresh, change: next => { change(next); report(""); } })}
+		sections={launchSections({ mode: "direct", scope, settings, options, client, memory, policy, refresh, change: next => { change(next); report(""); } })}
 		edited={() => report("")}
 		issue={invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget ? invalid : undefined}
 		more={hide => <>

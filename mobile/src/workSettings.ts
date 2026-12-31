@@ -22,6 +22,7 @@ export interface WorkSettings {
 	approval?: ApprovalPick;
 	autoReview?: boolean;
 	autoMerge?: boolean;
+	reviewers?: LaunchBody["reviewers"];
 	// Only newly seeded direct drafts can request the initial host default.
 	useMemories?: boolean | "fresh";
 	taskType: TaskType;
@@ -50,6 +51,7 @@ export interface WorkOptions {
 	outputs: Output[];
 	groups: Group[];
 	agents: Schema["AgentReadinessSnapshot"][];
+	reviewerAgents?: Schema["AgentReadinessSnapshot"][];
 	accounts: Schema["AgentAccountResponse"][];
 	models: Schema["AgentModelInfo"][];
 	customModelEntry: Schema["AgentModelsResponse"]["customModelEntry"];
@@ -111,6 +113,8 @@ export async function workOptions(api: PairedClient, projectId: string, worker: 
 	const agent = defaults.worker;
 	const options: WorkOptions = {
 		...library, project: projectId, defaults, agents,
+		reviewerAgents: Array.isArray(body.reviewerHarnesses) ?
+			ready.agents.filter(a => known(a.id) && body.reviewerHarnesses!.includes(a.id)) : undefined,
 		automation: Array.isArray(body.automation) ? body.automation : undefined,
 		outputs: body.outputs.filter((o): o is Output => Object.hasOwn(outputs, o)),
 		groups: groups.groups.filter(g => g.projectId === projectId),
@@ -207,6 +211,11 @@ export function workIssue(brief: Brief, options: WorkOptions, mode: "direct" | "
 	if (effectiveWorkflow(s) && !workflow) return { section: "Task", field: "Workflow", message: "This version is unavailable. Update AO on the host or choose a published version." };
 	if (mode === "direct" && s.taskType === "implementation") {
 		const { choiceKey, autoReview, autoMerge } = launchAutomation(s, options);
+		if (s.reviewers && (!choiceKey || !options.reviewerAgents || options.eligibility?.implementationReview === false))
+			return { section: "Reviewers", field: "Review", message: "Update AO on the host or use project reviewers for this task." };
+		if (s.reviewers && (!s.reviewers.length || s.reviewers.length > 9 || s.reviewers.some(r =>
+			!options.reviewerAgents?.some(a => a.id === r.harness))))
+			return { section: "Reviewers", field: "Review", message: "Choose available reviewers or use project reviewers." };
 		if (!choiceKey && (s.autoReview !== undefined || autoMerge))
 			return { section: "Reviewers", field: "Review", message: "Update AO on the host or reset the unsupported PR choices." };
 		if (autoReview && options.eligibility?.implementationReview === false || autoMerge && options.eligibility?.autoMerge === false)
@@ -244,7 +253,7 @@ export function previewIssues(preview?: Preview, draft = false) {
 	if (preview.panelRoles?.length && !panel) issues.push("Update AO on the host to verify the review panel.");
 	if (panel?.active) {
 		if (!panel.matches || !panel.key || !panel.reviewers?.length || panel.blocker || panel.currentIssue || panel.rows?.some(r => r.blocker))
-			issues.push("Check the ordered reviewers and account settings on Desktop. Only a matching panel can start here.");
+			issues.push("Check the ordered reviewers and their accounts. Only a matching panel can start here.");
 		if (!draft && (!publisher?.login || !Number.isSafeInteger(publisher.id) || publisher.id <= 0))
 			issues.push("Sign in to GitHub on the host, then retry the preview.");
 	}

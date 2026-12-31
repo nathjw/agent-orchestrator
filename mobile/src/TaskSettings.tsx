@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { implementationTask, mergeLabels } from "../../packages/product-ui/src/task-automation";
-import { HostError, type AutoMerge, type PairedClient, type Session, type WriteGuard } from "./client";
+import { HostError, type AutoMerge, type PairedClient, type Session, type TaskReviewer, type WriteGuard } from "./client";
 import { restriction } from "./conversation";
 import { instance, title, useWriteState, valid } from "./discovery";
-import { LockKeyhole } from "lucide-react";
+import { ChevronRight, LockKeyhole, UserRoundCheck } from "lucide-react";
+import { ReviewerEditor } from "./ReviewerFields";
+import { checkedReviewers, rosterKey, verifyReviewerChoices } from "./reviewerSettings";
+import { known } from "./workSettings";
 import { SettingSwitch } from "./SettingSwitch";
 import { Sheet } from "./Surface";
 import { refused, useTaskRead, useTaskReview } from "./taskReview";
 
 interface Target { lead: Session; row: Session }
+
+class ReviewerChoiceError extends Error {}
 
 export function hasTaskSettings({ lead, row }: Target) {
 	return lead.kind === "worker" && !lead.taskParentId && implementationTask(lead.taskType) &&
@@ -53,7 +58,7 @@ async function readSession(api: PairedClient, signal: AbortSignal, expected: Ses
 }
 
 // A tap authorizes one value on this pairing and these exact task instances.
-// Recheck the session because Auto Review has no server revision guard.
+// Auto Review and the reviewer list have no server revision guard.
 function useChange<T>(client: PairedClient | undefined, target: Target, intent: string | undefined,
 	save: (api: PairedClient, fresh: Target, guard: WriteGuard, signal: AbortSignal, sent: () => void) => Promise<T>,
 	query: { verified: boolean; afterAttempt: () => void }, refreshTask: () => void) {
@@ -68,7 +73,7 @@ function useChange<T>(client: PairedClient | undefined, target: Target, intent: 
 	// A validated reply bridges only the read immediately after its write.
 	useEffect(() => { if (query.verified) setReceipt(undefined); }, [query.verified]);
 	async function change() {
-		if (!client || !intent || active.current || unsupported === client) return;
+		if (!client || !intent || active.current || unsupported === client) return false;
 		const controller = new AbortController();
 		active.current = controller;
 		setPending(true);
@@ -82,12 +87,15 @@ function useChange<T>(client: PairedClient | undefined, target: Target, intent: 
 				return save(client, { lead: root, row: selected }, guard, controller.signal, () => { sent = true; });
 			});
 			setReceipt(result);
+			return !controller.signal.aborted && !client.signal.aborted;
 		} catch (e) {
-			if (sent && refused(e) && e.unsupported) disable(client);
+			if (e instanceof ReviewerChoiceError) report(e.message);
+			else if (sent && refused(e) && e.unsupported) disable(client);
 			else if (!sent) report("Couldn’t verify this choice. Nothing sent. Check the latest settings.");
 			else if (refused(e)) report(e.status === 409 ? "Settings or access changed. Check the latest values." :
 				"The host refused this change. Check task access.");
 			else report("Save unconfirmed. Check the current setting before changing it again.");
+			return false;
 		} finally {
 			active.current = undefined;
 			setPending(false);
@@ -102,6 +110,62 @@ function useChange<T>(client: PairedClient | undefined, target: Target, intent: 
 		message: unavailable ? "Update AO on the host to change this setting." : error };
 }
 
+async function readReviewers(api: PairedClient, sessionId: string, signal: AbortSignal) {
+	return checkedReviewers((await api.read("getTaskReviewerSettings", { sessionId }, signal)).body.reviewers);
+}
+
+function ReviewerSettings({ client, lead, row, ready, refreshTask, close }: Target & {
+	client?: PairedClient; ready: boolean; refreshTask: () => void; close: () => void;
+}) {
+	const project = lead.projectId ?? "";
+	const query = useTaskRead(client, project, instance(lead), async (api, signal) => {
+		const [rows, { body }] = await Promise.all([
+			readReviewers(api, lead.id, signal), api.read("getAgentReadiness", {}, signal),
+		]);
+		return { rows, agents: body.agents.filter(a => known(a.id)) };
+	});
+	const [edit, update] = useState<{ original: TaskReviewer[]; rows: TaskReviewer[] }>();
+	const current = query.value?.rows;
+	const rows = edit?.rows ?? current;
+	const original = edit?.original ?? current;
+	const dirty = !!edit && rosterKey(edit.rows) !== rosterKey(edit.original);
+	const conflict = edit && current && rosterKey(edit.original) !== rosterKey(current);
+	const applied = conflict && rosterKey(current) === rosterKey(edit.rows);
+	const intent = ready && query.verified && dirty && !conflict && edit ? JSON.stringify(edit) : undefined;
+	const save = useChange(client, { lead, row }, intent, async (api, fresh, guard, signal, sent) => {
+		if (!edit || reviewBlock(fresh)) throw new HostError("getSession");
+		const { rows, original } = edit;
+		const issue = await verifyReviewerChoices(api, project, rows, original, signal);
+		if (issue) throw new ReviewerChoiceError(issue);
+		if (rosterKey(await readReviewers(api, lead.id, signal)) !== rosterKey(original)) throw new HostError("getTaskReviewerSettings");
+		const { body } = await api.write("setTaskReviewerSettings", { sessionId: lead.id, reviewers: rows }, guard, signal, sent);
+		if (rosterKey(checkedReviewers(body.reviewers)) !== rosterKey(rows)) throw new Error();
+		return body;
+	}, query, refreshTask);
+	const reload = () => { update(undefined); save.clear(); query.refresh(); };
+	return <Sheet small title="Reviewers" close={close} dismissDisabled={save.pending} dirty={dirty}
+		actions={<>
+			<button className="secondary" disabled={save.pending} onClick={close}>Cancel</button>
+			<button disabled={save.disabled} onClick={async () => { if (await save.change()) close(); }}>
+				{save.pending ? "Applying…" : "Apply"}</button>
+		</>}>
+		<small>Changes apply to retries and future reviews. Current attempts keep their settings.</small>
+		{!ready && <small role="status">Waiting for verified task access.</small>}
+		{query.error ? <p role="alert">{query.error.unsupported ? "Update AO on the host to edit reviewers." :
+			"Couldn’t check the reviewers on this task."}</p> :
+			!query.verified && <small role="status">Checking reviewers…</small>}
+		{applied ? <p role="status">The host now shows your changes.</p> :
+			conflict ? <p role="alert">Reviewers changed on the host. Load the latest settings before editing again.</p> :
+			save.message && <p role="alert">{save.message}</p>}
+		{(query.error || save.message || conflict) && <button className="secondary" disabled={save.pending || !client}
+			onClick={reload}>Load latest reviewers</button>}
+		{rows && original && query.value && <fieldset className="reviewer-settings" disabled={!ready || !query.verified || save.pending || conflict}>
+			<ReviewerEditor client={client} project={project} agents={query.value.agents} rows={rows} saved={original.length}
+				change={rows => update({ original, rows })} />
+		</fieldset>}
+	</Sheet>;
+}
+
 export function TaskSettings({ lead, row, client, stale, refreshTask, close, open, reply, switched, onQueueOwner }: Target & {
 	client?: PairedClient; stale: boolean; refreshTask: () => void; close: () => void; onQueueOwner?: (owned: boolean) => void; open: boolean; reply?: HTMLTextAreaElement; switched?: string;
 }) {
@@ -110,6 +174,7 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, ope
 	const ready = useWriteState(api) === "ready" && !stale;
 	// Require new reads on each opening.
 	const [cycle, advance] = useState(0);
+	const [reviewers, showReviewers] = useState(false);
 	const readKey = JSON.stringify([cycle, client?.scope.generation]);
 	const merge = useTaskRead(api, project, readKey, async (api, signal) =>
 		checkedPolicy((await api.read("getTaskAutoMerge", { sessionId: row.id }, signal)).body, lead));
@@ -164,6 +229,7 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, ope
 	}
 	function dismiss() {
 		clearErrors();
+		showReviewers(false);
 		advance(n => n + 1);
 		close();
 	}
@@ -177,7 +243,13 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, ope
 				<strong role="status">{review.loading ? "Loading Auto Review…" : "Auto Review unavailable"}</strong>}
 			{reviewReason && <small>{reviewReason}</small>}
 			{autoReview.message && <small role="alert">{autoReview.message}</small>}
+			{row.id === lead.id && <button className="inline-action" aria-haspopup="dialog"
+				disabled={!ready || !review.verified || !!reviewReason || saving} onClick={() => showReviewers(true)}>
+				<UserRoundCheck />Reviewers<ChevronRight />
+			</button>}
 		</div>
+		{reviewers && <ReviewerSettings key={JSON.stringify([api?.scope, instance(lead)])} client={api} lead={lead} row={row} refreshTask={refreshTask}
+			ready={ready && review.verified && !reviewReason} close={() => showReviewers(false)} />}
 		<div className="task-settings">
 			{current ? <>
 				<SettingSwitch label="Auto Merge PRs" enabled={current.enabled} revision={current.revision} disabled={autoMerge.disabled} change={autoMerge.change}

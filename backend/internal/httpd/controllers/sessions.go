@@ -368,7 +368,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	standaloneRequest := in.ProjectID == "" && in.TaskParentID == "" && in.ClientRequestID != ""
-	if (in.AutoReview != nil || in.ExpectedMemoryKey != "" || in.ExpectedApprovalMode != "" || standaloneRequest) && !allowLaunchControl(w, r) {
+	if (in.AutoReview != nil || in.Reviewers != nil || in.ExpectedMemoryKey != "" || in.ExpectedApprovalMode != "" || standaloneRequest) && !allowLaunchControl(w, r) {
 		return
 	}
 	pairedTask := pairedDevice(r.Context()) && launchOperator(r) &&
@@ -376,13 +376,18 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		in.TaskParentID == "" && in.ParentSessionID == "" && (in.Kind == "" || in.Kind == domain.KindWorker) &&
 		in.TaskType.WithDefault() == domain.TaskImplementation && in.Review == nil && in.Harness.IsKnown() &&
 		in.ExpectedLaunchKey != "" && in.WorkflowReaderKey != ""
-	if in.AutoReview != nil {
+	if in.AutoReview != nil || in.Reviewers != nil {
 		if !pairedDevice(r.Context()) {
 			envelope.WriteAPIError(w, r, 403, "forbidden", "DEVICE_REQUIRED", "A paired device is required", nil)
 			return
 		}
 		if !pairedTask {
 			envelope.WriteError(w, r, apierr.Invalid("INVALID_TASK_AUTOMATION", "Review the worker, workflow and PR settings for a direct project Implementation task", nil))
+			return
+		}
+		if rows := in.Reviewers; rows != nil && (len(rows) == 0 || !rows[0].Harness.IsKnown() ||
+			rows[0].AgentConfig.Validate() != nil || domain.ValidateAdditionalReviewers(rows[1:]) != nil) {
+			envelope.WriteError(w, r, apierr.Invalid("INVALID_REVIEW_SETTINGS", "Choose a primary reviewer and up to eight supporting reviewers", nil))
 			return
 		}
 	}
@@ -491,6 +496,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		ExpectedApprovalMode: in.ExpectedApprovalMode,
 		ExpectedMemoryKey:    in.ExpectedMemoryKey,
 		PairedTaskLaunch:     pairedTask,
+		TaskReviewers:        in.Reviewers,
 		ExpectedLaunchKey:    in.ExpectedLaunchKey,
 		WorkflowReaderKey:    in.WorkflowReaderKey,
 		UseMemoriesOverride:  in.UseMemories,

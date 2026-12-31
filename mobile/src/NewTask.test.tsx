@@ -27,6 +27,7 @@ function fixture(initial?: string) {
 	const session = { id: "lab-9", projectId: "lab", kind: "worker", mode: "chat", prs: [], createdAt: "1", updatedAt: "2" };
 	const catalog = { agentId: agent.id, customModelEntry: "none", models: [{ id: "survey", label: "Survey", efforts: ["low"] }] };
 	const state = { modes: ["default", "auto", "accept-edits", "bypass-permissions"], modeStatus: 200,
+		reviewerHarnesses: undefined as string[] | undefined,
 		automation: undefined as typeof policies | undefined, merge: false, eligibility: { implementationReview: true, autoMerge: true },
 		capabilities: { launchInputs: true, launchChecks: true }, agent, defaults, panel, catalog, session, noReceipt: false, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false, timeout: false,
 		hold: "", release: undefined as (() => void) | undefined,
@@ -47,7 +48,7 @@ function fixture(initial?: string) {
 		};
 		if (op === "listProjects") return reply({ projects: [{ id: "lab", folderMissing: state.missing }] });
 		if (op === "getTaskLaunch") return state.legacy ? reply({}, 501) :
-			reply({ defaults, automation: state.automation, chatHarnesses: ["codex"], outputs: ["plan", "exploration"] });
+			reply({ defaults, automation: state.automation, chatHarnesses: ["codex"], reviewerHarnesses: state.reviewerHarnesses, outputs: ["plan", "exploration"] });
 		if (op === "getTaskTypes") return reply({ types: [{ type: "implementation", eligibility: state.eligibility }, { type: "planning" }, { type: "pr_review" }] });
 		if (op === "getWorkflowCatalogue") return reply({ ...state.capabilities, definitions: [
 			{ ...definition, ref:"ao.implementation@1" }, ...state.retired ? [] : [definition], { ...definition, ref: "lab.design@3" },
@@ -825,6 +826,68 @@ async function automationSettings() {
 	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 }
+
+it.each([true, false])("previews and starts with task-specific reviewers when Auto Review is %s", async autoReview => {
+	const { view, state, writes, replace } = fixture();
+	state.automation = policies;
+	state.reviewerHarnesses = ["codex", "claude-code"];
+	Object.assign(state.defaults, { autoReview, memories: available });
+	render(view);
+	await automationSettings();
+	fireEvent.click(sheet().getByRole("button", { name: /^Primary reviewer/ }));
+	await sheet().findByRole("option", { name: "Survey" });
+	fireEvent.change(sheet().getByLabelText("Primary reviewer model"), { target: { value: "survey" } });
+	fireEvent.change(sheet().getByLabelText("Primary reviewer effort"), { target: { value: "low" } });
+	await waitFor(() => expect(sheet().getByRole("switch", { name: "Use memories" })).toBeEnabled());
+	fireEvent.click(sheet().getByRole("switch", { name: "Use memories" }));
+	fireEvent.click(sheet().getByRole("button", { name: /^Approval policy · Primary reviewer/ }));
+	fireEvent.click(await screen.findByRole("radio", { name: /^Auto/ }));
+	fireEvent.click(button("Add supporting reviewer"));
+	fireEvent.change(sheet().getByLabelText("Supporting reviewer 1"), { target: { value: "claude-code" } });
+	expect(sheet().getByText(/Fixed by Claude Code/)).toBeVisible();
+	fireEvent.click(button("Close Settings"));
+	await prepare();
+	const reviewers = [
+		{ harness: "codex", agentConfig: { model: "survey", effort: "low", permissions: "auto", useMemories: true } },
+		{ harness: "claude-code", agentConfig: {} },
+	];
+	expect(within(document.querySelector<HTMLElement>(".execution-facts")!).getByText("Supporting reviewer 1")).toBeVisible();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()).toHaveLength(1);
+	expect(writes()[0].args.body).toMatchObject({ reviewers, autoMerge: false });
+	expect(state.requests.find(r => r.op === "ensureAgentReadiness")?.args.agentIds)
+		.toEqual(autoReview ? ["codex", "claude-code"] : ["codex"]);
+	expect(state.requests.find(r => r.op === "previewWorkflow")?.args.direct).toEqual({ autoReview, autoMerge: false, reviewers });
+	expect(state.requests.some(r => r.op.startsWith("set"))).toBe(false);
+	expect(state.defaults.reviewers).toEqual([{ harness: "codex" }]);
+});
+
+it("restores a reviewer draft on an older host and requires explicit reset to project reviewers", async () => {
+	const first = fixture();
+	first.state.automation = policies;
+	first.state.reviewerHarnesses = ["codex"];
+	const { unmount } = render(first.view);
+	await automationSettings();
+	fireEvent.click(button("Add supporting reviewer"));
+	fireEvent.click(button("Remove supporting reviewer 1"));
+	expect(screen.queryByText("Supporting reviewer 1")).toBeNull();
+	fireEvent.click(button("Add supporting reviewer"));
+	fireEvent.click(button("Close Settings"));
+	await waitFor(() => expect(phone.get("home")?.[legacyKey("settings")]).toContain('"reviewers"'));
+	unmount();
+	const { view, state, writes, replace } = fixture(first.state.saved);
+	state.automation = policies;
+	render(view);
+	fireEvent.click(await screen.findByRole("button", { name: /^Fix .*use project reviewers/ }));
+	expect(sheet().getByText(/Supporting reviewer 1/)).toBeVisible();
+	fireEvent.click(button("Use project reviewers"));
+	fireEvent.click(button("Close Settings"));
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()[0].args.body).not.toHaveProperty("reviewers");
+});
 
 it.each([true, false])("shows the manual review instruction only when effective Auto Review is off (toggled to %s)", async enabled => {
 	const { view, state } = fixture();

@@ -2,6 +2,7 @@ import { effectiveWorkflow } from "../../packages/product-ui/src/workflow-defaul
 import { HostError, type GroupCost, type LaunchBody, type PairedClient, type QueueBody, type Session } from "./client";
 import { launchPolicy, readLaunchModes, type LaunchPolicy } from "./launchPolicy";
 import { valid } from "./discovery";
+import { verifyReviewerChoices } from "./reviewerSettings";
 import { local, validateSelection, type Address } from "./files";
 import { known, launchAutomation, taskMemories, previewIssues, selection, workIssue, workOptions, type Brief, type FieldIssue, type Preview, type WorkOptions } from "./workSettings";
 
@@ -17,6 +18,8 @@ export interface LaunchReview {
 
 export function problem(error: unknown, policy?: string) {
 	if (error instanceof HostError) {
+		if (["INVALID_REVIEW_SETTINGS", "REVIEWER_UNAVAILABLE"].includes(error.body?.code ?? ""))
+			return "Check the reviewers and their sign-in under Settings → Review.";
 		if (["CHAT_PERMISSION_MODE_UNSUPPORTED", "INVALID_APPROVAL_MODE"].includes(error.body?.code ?? ""))
 			return (policy || "Approval policy") + " is unavailable. Check the agent and model in Settings before trying again.";
 		if (error.unsupported || error.status === 404) return "Update AO on the host to support task launches, then reconnect.";
@@ -71,9 +74,15 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	if (invalid) return { options, issues: [invalid.message], fieldIssue: invalid, identity: "" };
 	const direct = !queue && s.taskType === "implementation" ? launchAutomation(s, options) : undefined;
 	const active = direct ? direct.autoReview : s.taskType === "implementation" && defaults.autoReview;
+	const reviewers = direct && s.reviewers ? s.reviewers : defaults.reviewers;
+	if (direct && s.reviewers) {
+		const issue = await verifyReviewerChoices(api, projectId, s.reviewers, defaults.reviewers, signal);
+		if (issue) return { options, issues: [issue], identity: "",
+			fieldIssue: { section: "Reviewers", field: "Review", message: issue } };
+	}
 	const preview = workflow ? (await api.read("previewWorkflow", {
 		projectId, workflowRef: workflow.ref, worker, taskType: s.taskType, fileCount: files.length, promptProvided: !!prompt.trim(),
-		direct: direct?.choiceKey ? { autoReview: direct.autoReview, autoMerge: direct.autoMerge } : undefined,
+		direct: direct?.choiceKey ? { autoReview: direct.autoReview, autoMerge: direct.autoMerge, reviewers: s.reviewers } : undefined,
 		queue: queue && { draft: queue.draft, autoReview: defaults.autoReview, autoMerge: !!queue.settings.autoMerge,
 			reviewers: [queue.settings.reviewer, ...queue.settings.additionalReviewers ?? []] },
 	}, signal)).body : undefined;
@@ -83,11 +92,11 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	if (workflow && (!preview?.definition?.published || preview.definition.ref !== workflow.ref ||
 		preview.definition.revision !== workflow.revision || preview.definition.taskType !== s.taskType || !preview.digest))
 		issues.push("The host could not verify this exact version. Refresh published workflows.");
-	if (preview?.panel && preview.panel.active !== active || active && !defaults.reviewers.length)
+	if (preview?.panel && preview.panel.active !== active || active && !reviewers.length)
 		issues.push("The review policy changed. Check the reviewers again.");
 	if (queue?.draft) return { options, preview, issues, identity: "" };
 	// Queue presets are available to the lead on demand. Only check the launch team.
-	const ids = [...new Set([worker, ...(active ? defaults.reviewers.map(r => r.harness) : [])])];
+	const ids = [...new Set([worker, ...(active ? reviewers.map(r => r.harness) : [])])];
 	if (!ids.every(known)) return { options, preview, issues: ["Check the saved agent and reviewer choices on Desktop."], identity: "" };
 	const [{ body }, costs] = await Promise.all([
 		api.read("ensureAgentReadiness", { agentIds: ids }, signal),
@@ -101,7 +110,7 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	const readiness = ids.map(id => {
 		const a = body.agents.find(row => row.id === id);
 		const selectedLogin = id === worker && account?.signedIn && !account.device &&
-			!(active && defaults.reviewers.some(r => r.harness === id));
+			!(active && reviewers.some(r => r.harness === id));
 		if (a?.installation.state !== "installed") issues.push("Install or check " + id + " in Desktop → Host settings → Harnesses.");
 		else if (!selectedLogin && a.effectiveReadiness !== "ready" && a.authentication.state !== "configured")
 			issues.push("Verify sign-in for " + id + " in Desktop → Host settings → Harnesses.");
@@ -124,7 +133,7 @@ export function launchBody(brief: Brief, review: LaunchReview, consent: string, 
 	const automation = launchAutomation(s, options);
 	// A pre-automation attempt must reproduce the original body byte for byte.
 	const choiceKey = legacyRetry ? undefined : automation.choiceKey;
-	if (!choiceKey && s.taskType === "implementation" && (s.autoReview !== undefined || automation.autoMerge))
+	if (!choiceKey && s.taskType === "implementation" && (s.autoReview !== undefined || automation.autoMerge || s.reviewers))
 		throw new HostError("spawnSession", 409);
 	const { group, account } = selection(s, options);
 	const useMemories = s.useMemories === true;
@@ -135,7 +144,7 @@ export function launchBody(brief: Brief, review: LaunchReview, consent: string, 
 	return {
 		...review.policy.fields,
 		prompt, taskType: s.taskType, expectedLaunchKey: choiceKey ?? key, harness: worker, useMemories, expectedMemoryKey,
-		...(choiceKey && { autoReview: s.autoReview, autoMerge: automation.autoMerge }),
+		...(choiceKey && { autoReview: s.autoReview, autoMerge: automation.autoMerge, reviewers: s.reviewers }),
 		displayName: title.trim() || undefined, requestedOutput: s.output || undefined,
 		model: s.model || undefined, effort: s.effort || undefined,
 		// Explicit account picks require a subscription. A CLI device login

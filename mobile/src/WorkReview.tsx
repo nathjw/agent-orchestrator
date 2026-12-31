@@ -117,7 +117,8 @@ export function WorkSummary(props: ReviewProps) {
 	// In an outgoing queue request, omitting agentConfig means the editor left
 	// the overrides at Default. Normalize only the display copy.
 	const reviewers = saved ? [saved.reviewer, ...saved.additionalReviewers ?? []].map(
-		({ harness, agentConfig = {} }) => ({ harness, agentConfig })) : defaults.reviewers;
+		({ harness, agentConfig = {} }) => ({ harness, agentConfig })) : s.reviewers ?? defaults.reviewers;
+	const customReviewers = !queue && !planning && !!s.reviewers;
 	const panel = preview?.panel;
 	const warnings = new Set([panel?.blocker, panel?.currentIssue, ...panel?.rows?.map(row => row.blocker) ?? []]);
 	return <section className="launch-summary">
@@ -148,7 +149,7 @@ export function WorkSummary(props: ReviewProps) {
 			{group && <Fact name="Group limit" icon={Gauge}>{group.name} · {!groupCost ? "Unknown" :
 				groupCost.maxCostUsd == null ? "Unlimited" : "$" + groupCost.maxCostUsd + " USD"} · Shared</Fact>}
 			<AgentFacts agents={saved?.taskAgents} />
-			{active && <ReviewerFacts reviewers={reviewers} panel={panel} />}
+			{(active || customReviewers) && <ReviewerFacts reviewers={reviewers} inactive={!active} panel={panel} />}
 			{!planning && !autoReview && defaults.workersRequestReview && <Fact name="Lead instruction" icon={UserCheck}>Request PR reviews</Fact>}
 		</ExecutionFacts>
 		<ExecutionDetails>
@@ -158,7 +159,8 @@ export function WorkSummary(props: ReviewProps) {
 			</>}>{workflow ? join(workflow.ref, "Revision " + workflow.revision) : workflowTitle}</Fact>
 			{!planning && <Fact name="Auto Review" icon={UserCheck}>{queue ? "Work item" : s.autoReview === undefined ? "Project default" : "Task override"}</Fact>}
 			<Fact name="Account" icon={CircleUserRound} stack>{join(lead, login, account?.email && account.id, !s.account && "Host default")}</Fact>
-			{(queue || active) && <ReviewerFacts reviewers={reviewers} inactive={!active} panel={panel} agents={options.agents} />}
+			{(queue || active || customReviewers) && <ReviewerFacts reviewers={reviewers} inactive={!active} panel={panel}
+				agents={active ? options.agents : options.reviewerAgents ?? options.agents} />}
 			{[...warnings].map(warning => warning && <Fact key={warning} name="Review panel" icon={ShieldCheck} stack>
 				<span role="alert">{warning}</span>
 			</Fact>)}

@@ -35,7 +35,8 @@ export function launchHost() {
 		if (op === "getTaskTypes") return finish({ types: ["planning", "implementation", "pr_review"].map(type => ({ type })) });
 		if (op === "getAgentReadiness" || op === "ensureAgentReadiness") return finish({ agents });
 		if (op === "getStandaloneLaunch") return finish({ worker: args.worker, chatHarnesses: ["codex"], memories: lab.memories });
-		if (op === "getTaskLaunch") return finish({ automation: lab.automation, chatHarnesses: agents.map(a => a.id), outputs: ["plan", "artifact"],
+		if (op === "getTaskLaunch") return finish({ automation: lab.automation, chatHarnesses: agents.map(a => a.id),
+			reviewerHarnesses: agents.map(a => a.id), outputs: ["plan", "artifact"],
 			defaults: { worker: args.worker || lab.worker, defaultWorker: lab.worker, projectId: args.projectId, key: lab.worker.repeat(8),
 				memories: (args.worker || lab.worker) === "claude-code" ? { status: "unsupported" } : lab.memories,
 				config: { permissions: lab.permissions ?? "auto", model: lab.alias }, reviewers, autoReview: lab.autoReview } });
@@ -731,6 +732,13 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 			} else await toggle.tap();
 			if (m) await page.getByRole("switch", { name: "Auto Merge PRs" }).tap();
 			await both(r, m);
+			if (r && m) {
+				await sheet.getByRole("button", { name: /^Primary reviewer/ }).tap();
+				const model = sheet.getByLabel("Primary reviewer model", { exact: true });
+				await model.selectOption("stream");
+				await sheet.getByLabel("Primary reviewer effort", { exact: true }).selectOption("medium");
+				await captureBoth("reviewers", model);
+			}
 		}
 		if (!r && m) await captureBoth("review", review);
 		await back();
@@ -770,7 +778,11 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 		assert.equal(sent.body.autoMerge, m);
 		assert.equal(choice.autoReview, r);
 		assert.equal(choice.autoMerge, m);
-		assert.deepEqual(preview.direct, { autoReview: r, autoMerge: m });
+		const reviewers = r && m ? [
+			{ harness: "codex", agentConfig: { model: "stream", effort: "medium" } }, { harness: "claude-code", agentConfig: {} },
+		] : undefined;
+		assert.deepEqual(sent.body.reviewers, reviewers);
+		assert.deepEqual(preview.direct, { autoReview: r, autoMerge: m, ...(reviewers && { reviewers }) });
 		assert.ok(!("queue" in preview));
 		if (!r && m) assert.deepEqual(sent.ids, ["one", "two"]);
 		await button("More").tap();

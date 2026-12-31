@@ -180,3 +180,65 @@ func TestAndroidTaskAutomationScope(t *testing.T) {
 	require.Empty(t, h.provider.starts)
 	require.Empty(t, h.provider.sends)
 }
+
+func TestAndroidTaskReviewers(t *testing.T) {
+	for _, auto := range []bool{true, false} {
+		t.Run(fmt.Sprint(auto), func(t *testing.T) {
+			ctx := t.Context()
+			h := newLaunchHost(t, "alpha")
+			project := domain.ProjectRecord{ID: "lab", Path: t.TempDir(), RegisteredAt: time.Now(), Config: domain.ProjectConfig{
+				Worker: domain.RoleOverride{Harness: domain.HarnessCodex}, AutoReview: auto,
+			}}
+			require.NoError(t, h.store.UpsertProject(ctx, project))
+			var defaults controllers.TaskLaunchResponse
+			require.NoError(t, json.Unmarshal([]byte(h.check(t, "projects/lab/task-launch?worker=codex", "", 200)), &defaults))
+			require.Equal(t, domain.AllReviewerHarnesses, defaults.ReviewerHarnesses)
+			const rows = `[{"harness":"claude-code","agentConfig":{"model":"first"}},{"harness":"codex","agentConfig":{"effort":"high","permissions":"auto","useMemories":true}}]`
+			var preview workflow.Preview
+			check := fmt.Sprintf(`{"operation":"preview","definition":{"ref":"ao.implementation@1"},"review":{"worker":"codex","autoReview":%t,"reviewers":%s},"launch":{"taskType":"implementation","queued":false,"draft":false,"autoMerge":false,"fileCount":0,"promptProvided":true}}`, auto, rows)
+			require.NoError(t, json.Unmarshal([]byte(h.check(t, "projects/lab/workflows", check, 200)), &preview))
+			require.NotEmpty(t, preview.ReaderKey)
+			key := defaults.Defaults.AutomationKey(nil, false)
+			body := fmt.Sprintf(`{"projectId":"lab","clientRequestId":"one","branch":"lab-task","mode":"chat","harness":"codex","prompt":"Review","taskType":"implementation","expectedLaunchKey":%q,"workflowReaderKey":%q,"reviewers":%s}`, key, preview.ReaderKey, rows)
+			for _, bad := range []string{`[]`, `[{"harness":"unknown"}]`, `[{"harness":"codex","agentConfig":{"permissions":"invalid"}}]`,
+				"[" + strings.Repeat(`{"harness":"codex"},`, 9) + `{"harness":"codex"}]`} {
+				h.check(t, "sessions", strings.Replace(body, rows, bad, 1), 400)
+			}
+			for _, bad := range []string{strings.Replace(body, "high", "low", 1), strings.Replace(body, key, defaults.Defaults.Key, 1),
+				strings.Replace(body, `,"reviewers":`+rows, "", 1)} {
+				require.Contains(t, h.check(t, "sessions", bad, 409), "TASK_CHANGED")
+			}
+			for _, field := range []string{`"taskParentId":"lab-1"`, `"parentSessionId":"lab-1"`, `"kind":"orchestrator"`} {
+				h.check(t, "sessions", strings.Replace(body, "{", "{"+field+",", 1), 400)
+			}
+			h.check(t, "sessions", strings.Replace(body, "implementation", "planning", 1), 400)
+			require.Equal(t, 403, h.request("sessions", body, func(r *http.Request) { r.Header.Set(caller.Header, "lab-1") }).Code)
+			require.Empty(t, h.provider.starts)
+			h.provider.beforeStart = func(id domain.SessionID) error {
+				roster, ok, err := h.store.GetTaskReviewerSettings(ctx, id)
+				if err != nil || !ok || len(roster.Reviewers) != 2 {
+					return fmt.Errorf("missing initial reviewers: %v", err)
+				}
+				return nil
+			}
+			var result controllers.SpawnSessionResponse
+			require.NoError(t, json.Unmarshal([]byte(h.check(t, "sessions", body, 201)), &result))
+			id := result.Session.ID
+			roster, ok, err := h.store.GetTaskReviewerSettings(ctx, id)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, []domain.TaskReviewer{
+				{ID: "primary", Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: "first"}},
+				{ID: "additional-1", Harness: domain.ReviewerCodex, AgentConfig: domain.AgentConfig{Effort: "high", Permissions: "auto", UseMemories: new(true)}},
+			}, roster.Reviewers)
+			require.Equal(t, auto, result.Session.AutoReviewEnabled)
+			require.Contains(t, h.check(t, "sessions", strings.Replace(body, "high", "low", 1), 409), "CLIENT_REQUEST_CONFLICT")
+			require.Contains(t, h.check(t, "sessions", body, 201), string(id))
+			require.Len(t, h.provider.starts, 1)
+			got, _, err := h.store.GetProject(ctx, "lab")
+			require.NoError(t, err)
+			require.Empty(t, got.Config.Reviewers)
+			require.Empty(t, got.Config.AdditionalReviewers)
+		})
+	}
+}

@@ -1371,7 +1371,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				ReviewedAutomation: reviewedAutomation,
 				ReaderKey:          cfg.WorkflowReaderKey, PanelKey: cfg.WorkflowPanelKey,
 				Fork: cfg.Fork != nil, Publisher: cfg.WorkflowPublisher,
-				Review: &flow.ReviewerSelection{AutoReview: cfg.AutoReviewOverride, Worker: string(cfg.Harness), Override: cfg.ReviewerOverride},
+				Review: &flow.ReviewerSelection{AutoReview: cfg.AutoReviewOverride, Worker: string(cfg.Harness), Override: cfg.ReviewerOverride, Reviewers: cfg.TaskReviewers},
 				Ref:    cfg.WorkflowRef, Task: cfg.TaskType, Harness: string(cfg.Harness),
 				Model: effective.Model, Effort: effective.Effort, Permissions: string(effective.Permissions),
 				Merge: cfg.AutoMergeEnabled,

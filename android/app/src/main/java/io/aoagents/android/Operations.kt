@@ -138,12 +138,13 @@ private fun launchFields(body: Map<*, *>): Map<*, *> {
     require(body.keys.all { it in chatStrings.keys || it in setOf("prompt", "taskType", "clientRequestId",
         "expectedLaunchKey", "useMemories", "expectedMemoryKey", "harness", "taskGroup", "requestedOutput", "maxCostUsd",
         "workflowRef", "workflowPublisher", "workflowPanelKey", "workflowReaderKey", "autoReview", "autoMerge",
-        "approvalMode", "expectedApprovalMode") })
+        "approvalMode", "expectedApprovalMode", "reviewers") })
     require(body.text("taskType") in taskKinds)
-    if ("autoReview" in body || "autoMerge" in body) {
+    if ("autoReview" in body || "autoMerge" in body || "reviewers" in body) {
         require(body["taskType"] == "implementation" && "workflowRef" in body)
         require(body["autoMerge"] is Boolean && ("autoReview" !in body || body["autoReview"] is Boolean))
         require(body["autoReview"] != false || "workflowPublisher" !in body && "workflowPanelKey" !in body)
+        if ("reviewers" in body) checkTaskReviewers(body["reviewers"] as List<*>)
     }
     require(body.text("expectedLaunchKey").matches(Regex("[0-9a-f]{64}")))
     checkChatFields(body)
@@ -188,6 +189,28 @@ private fun checkReviewers(rows: List<*>) {
         require(row.keys.all { it == "harness" || it == "agentConfig" })
         require(row.text("harness") in chatAgents || row.text("harness").isEmpty())
         if ("agentConfig" in row) checkConfig(row["agentConfig"] as Map<*, *>, reviewer = true)
+    }
+}
+
+// A task always has a primary. Only an existing task sends stable slot
+// identities and skip decisions, which can release a waiting review.
+private fun checkTaskReviewers(rows: List<*>, saved: Boolean = false) {
+    require(rows.size in 1..9)
+    val ids = mutableSetOf<String>()
+    for ((index, entry) in rows.withIndex()) {
+        val row = entry as Map<*, *>
+        if (saved) {
+            require(row.keys == setOf("id", "harness", "agentConfig", "disabled"))
+            val id = row.identifier("id")
+            require(ids.add(id) && (index != 0 || id == "primary"))
+            require(row["disabled"] is Boolean && (index != 0 || row["disabled"] == false))
+        } else require(row.keys.all { it == "harness" || it == "agentConfig" })
+        require(row.text("harness") in chatAgents)
+        if ("agentConfig" in row) {
+            val config = row["agentConfig"] as Map<*, *>
+            checkConfig(config, reviewer = true)
+            if ("mode" in config) require(config["mode"] in setOf("", "low", "medium", "high", "ultra"))
+        }
     }
 }
 
@@ -477,9 +500,14 @@ internal class Operation private constructor(
                         review["autoReview"] = queue["autoReview"] as Boolean
                         review["reviewers"] = queue["reviewers"] as List<*>
                     } else if (direct != null) {
-                        require(args["taskType"] == "implementation" && direct.keys == setOf("autoReview", "autoMerge"))
+                        require(args["taskType"] == "implementation" && direct.keys - "reviewers" == setOf("autoReview", "autoMerge"))
                         require(direct["autoMerge"] is Boolean)
                         review["autoReview"] = direct["autoReview"] as Boolean
+                        if ("reviewers" in direct) {
+                            val rows = direct["reviewers"] as List<*>
+                            checkTaskReviewers(rows)
+                            review["reviewers"] = rows
+                        }
                     }
                     val count = if (args["fileCount"] == 0.0) 0L else args.positive("fileCount")
                     require(count <= 8 && args.text("taskType") in taskKinds && args.text("worker") in chatAgents)
@@ -597,6 +625,17 @@ internal class Operation private constructor(
                     Operation(route("work-requests").newBuilder()
                         .addQueryParameter("callerSessionId", args.identifier("callerSessionId"))
                         .addQueryParameter("limit", "100").build())
+                }
+                "getTaskReviewerSettings" -> {
+                    fields("sessionId")
+                    Operation(route("sessions/${args.identifier("sessionId")}/reviews/settings"))
+                }
+                "setTaskReviewerSettings" -> {
+                    fields("sessionId", "reviewers")
+                    val rows = args["reviewers"] as List<*>
+                    checkTaskReviewers(rows, saved = true)
+                    Operation(route("sessions/${args.identifier("sessionId")}/reviews/settings"),
+                        json.toJson(mapOf("reviewers" to rows)), put = true)
                 }
                 "getTaskAutoMerge" -> {
                     fields("sessionId")

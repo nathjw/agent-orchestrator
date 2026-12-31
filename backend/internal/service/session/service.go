@@ -503,7 +503,11 @@ func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, pr
 		automatic = reviewedAutomation && *cfg.AutoReviewOverride
 	}
 	if reviewedAutomation && automatic && cfg.WorkflowPanelKey == "" {
-		if err := s.checkLaunchReviewers(ctx, checkedDefaults.Reviewers); err != nil {
+		reviewers := checkedDefaults.Reviewers
+		if cfg.TaskReviewers != nil {
+			reviewers = cfg.TaskReviewers
+		}
+		if err := s.checkLaunchReviewers(ctx, reviewers); err != nil {
 			return domain.SessionRecord{}, 0, 0, err
 		}
 	}

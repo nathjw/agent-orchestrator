@@ -109,7 +109,11 @@ func selectWorkflow(ctx context.Context, q *gen.Queries, rec domain.SessionRecor
 		}
 	}
 	if l.Reviewers != nil {
-		if attach || l.Item != "" || !rec.AutoReviewEnabled || !l.Publisher.Approved() || len(l.Reviewers.Reviewers) == 0 {
+		// A checked direct launch can also pin native reviewers, including
+		// with Auto Review off. Panel adoption still requires its publisher.
+		if attach || l.Item != "" || rec.TaskType.WithDefault() != domain.TaskImplementation || len(l.Reviewers.Reviewers) == 0 ||
+			l.NativeReviewers && rec.ExpectedLaunchDefaultsKey == "" ||
+			!l.NativeReviewers && (!rec.AutoReviewEnabled || !l.Publisher.Approved()) {
 			return domain.ErrPanelChanged
 		}
 		if err := writeTaskReviewers(ctx, q, rec.ID, *l.Reviewers); err != nil {

@@ -9460,8 +9460,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
-      summary: Spawn a session with optional memories (task agents default on when
-        configured)
+      summary: Spawn a session with optional task reviewers and memories (task agent
+        memories default on when configured)
       tags:
       - sessions
   /api/v1/sessions/{sessionId}:
@@ -23118,6 +23118,12 @@ components:
           items:
             type: string
           type: array
+        reviewerHarnesses:
+          description: Supported task reviewer overrides for a paired Implementation
+            launch. Omit reviewers when absent.
+          items:
+            type: string
+          type: array
       required:
       - chatHarnesses
       - defaults
@@ -31227,6 +31233,15 @@ components:
           type: string
         review:
           $ref: '#/components/schemas/DomainReviewLaunch'
+        reviewers:
+          description: Paired direct Implementation launch only. Primary then supporting
+            reviewers for this task. Preview the same list for workflowReaderKey.
+            Omit to inherit project reviewers.
+          items:
+            $ref: '#/components/schemas/DomainReviewerConfig'
+          maxItems: 9
+          minItems: 1
+          type: array
         taskGroup:
           $ref: '#/components/schemas/TaskGroupLaunch'
         taskParentId:

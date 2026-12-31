@@ -21,6 +21,7 @@ type SpawnConfig struct {
 	// PairedTaskLaunch marks a direct operator launch eligible to use a
 	// choice-specific expected key. Never inferred from client-supplied keys.
 	PairedTaskLaunch  bool
+	TaskReviewers     []domain.ReviewerConfig
 	ExpectedLaunchKey string
 	ExpectedMemoryKey string
 	WorkflowReaderKey string
