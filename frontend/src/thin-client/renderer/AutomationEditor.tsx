@@ -1,0 +1,229 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useBlocker } from "@tanstack/react-router";
+import { useRef, useState } from "react";
+import { ArrowLeft, Pencil } from "../../renderer/components/app-icons";
+import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
+import { noDragStyle, PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
+import { Button } from "../../renderer/components/ui/button";
+import { Input } from "../../renderer/components/ui/input";
+import { Switch } from "../../renderer/components/ui/switch";
+import { useBackNavigation } from "../../renderer/lib/back-navigation";
+import type { RemoteHost } from "../../renderer/lib/remote-hosts";
+import { AgentFields, AgentSummary } from "./AutomationAgent";
+import { control, field, multiline, ScheduleFields, Upcoming } from "./AutomationSchedule";
+import {
+	changes, describe, editable, matchingProfile, mutation, previewInput, rebase, scheduleError, startEditing, supported,
+	type Draft, type Editing,
+} from "./automation-draft";
+import {
+	SaveRejected, saveAutomation, useAutomation, useAutomationPreview, type Automation, type Capabilities,
+} from "./automation-queries";
+
+type Props = {
+	host: RemoteHost;
+	caps?: Capabilities;
+	edit: Editing;
+	setEdit: (edit: Editing) => void;
+	close: (saved?: Automation) => void;
+	refresh: () => void;
+	reconnect?: () => void;
+};
+
+function Comparison({ label, draft }: { label: string; draft: Draft }) {
+	return <section className="min-w-0 space-y-1 text-sm select-text [overflow-wrap:anywhere]">
+		<h3 className="font-semibold">{label}</h3>
+		<p>{draft.displayName} · {draft.enabled ? "Active" : "Paused"}</p>
+		<p className="whitespace-pre-wrap">{describe(draft)} · {draft.timezone}</p>
+		<p>{[draft.harness, draft.accountId, draft.model, draft.effort].join(" · ")}</p>
+		<p className="whitespace-pre-wrap">{draft.prompt}</p>
+	</section>;
+}
+
+export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, reconnect }: Props) {
+	const { base, draft, pending, toggle } = edit;
+	const cache = useQueryClient();
+	const current = useAutomation(host, base?.id ?? "", !!base);
+	const [comparing, setComparing] = useState(false);
+	const [conflict, setConflict] = useState(false);
+	const [error, setError] = useState("");
+	const [busy, setBusy] = useState(false);
+	const sending = useRef(false);
+	const [discard, setDiscard] = useState<{ resolve?: (blocked: boolean) => void }>();
+	const summary = changes(edit);
+	// Include text retained in inactive fields, but switching editor modes
+	// without changing the schedule needs no discard confirmation.
+	const dirty = !!pending || (!toggle && (summary.length > 0 ||
+		JSON.stringify({ ...draft, repeat: edit.initial.repeat }) !== JSON.stringify(edit.initial)));
+	const leave = () => {
+		if (sending.current) return;
+		if (dirty) setDiscard({});
+		else close();
+	};
+	useBackNavigation(!toggle, leave, 1);
+	useBlocker({
+		disabled: !dirty && !busy,
+		enableBeforeUnload: dirty || busy,
+		shouldBlockFn: () => sending.current || !!discard || new Promise<boolean>(resolve => setDiscard({ resolve })),
+	});
+
+	const online = host.status === "connected";
+	const available = online && supported(caps);
+	const options = caps ?? edit.capabilities;
+	const profiles = options.standaloneProfiles;
+	const profileValid = matchingProfile(profiles, draft)?.efforts.includes(draft.effort);
+	const stale = conflict || !!(base && current.data && current.data.revision !== base.revision);
+	const invalid = caps && scheduleError(draft, caps);
+	const pausing = toggle && !draft.enabled;
+	const preview = useAutomationPreview(host,
+		available && !pausing && !pending && !stale && !invalid && profileValid && caps ? previewInput(edit, caps) : undefined, base);
+	const result = preview.isEnabled && !preview.error ? preview.data : undefined;
+	const bytes = new TextEncoder().encode(draft.prompt.trim()).length;
+	const validName = !!draft.displayName.trim() && [...draft.displayName.trim()].length <= 120;
+	const validFields = validName && bytes > 0 && bytes <= 4096 && !!result;
+	const validBase = !base || (!!current.data && !current.error && editable(current.data) && summary.length > 0);
+	const ready = available && (!!pending || (!stale && validBase && (pausing || validFields)));
+	const change = (patch: Partial<Draft>) => {
+		if (sending.current || pending) return;
+		setError("");
+		setEdit({ ...edit, draft: { ...draft, ...patch } });
+	};
+	const submit = async () => {
+		if (!ready || sending.current) return;
+		const write = pending ?? mutation(edit, result);
+		sending.current = true;
+		setBusy(true);
+		setError("");
+		setEdit({ ...edit, pending: write });
+		try {
+			const saved = await saveAutomation(host, write);
+			const key = ["automations", host.hostId, host.url, host.revision];
+			// An idempotent replay returns the original receipt even if another
+			// client has since made further changes. Never roll back a newer read.
+			await cache.cancelQueries({ queryKey: key });
+			cache.setQueryData<Automation>([...key, saved.id], previous =>
+				previous && previous.revision >= saved.revision ? previous : { ...saved, latestRun: saved.latestRun ?? previous?.latestRun });
+			void cache.invalidateQueries({ queryKey: key });
+			close(saved);
+		} catch (failure) {
+			if (failure instanceof SaveRejected) {
+				setError(failure.message);
+				// The host checks PATCH receipts before revisions. A revision conflict
+				// rules out a committed edit, while a proxy rejection leaves it uncertain.
+				const revisionConflict = write.id !== undefined && failure.code === "AUTOMATION_REVISION_CONFLICT";
+				if (pending && !revisionConflict) return;
+				setEdit({ ...edit, pending: undefined });
+				if (revisionConflict) {
+					setConflict(true);
+					setComparing(true);
+				}
+				refresh();
+				if (base) void current.refetch();
+			}
+		} finally {
+			sending.current = false;
+			setBusy(false);
+		}
+	};
+	const action = busy ? "Saving…" : pending ? "Check save" : toggle ? draft.enabled ? "Resume" : "Pause"
+		: base ? "Save changes" : "Create automation";
+	const problem = !online ? "Host offline. Reconnect to continue." : !available ? "Editing is unavailable on this host."
+		: pending ? error : stale ? "Automation changed. Your edits have been kept."
+		: current.error?.message ?? (error || (!pausing && !profileValid ? "The selected account, model or effort is unavailable. Choose an available standalone profile." : ""));
+	const feedback = <>
+		{problem && <div role="alert" className="space-x-2 rounded-md bg-warning/10 p-3 text-warning">
+			{problem} {!online && reconnect && <Button variant="secondary" onClick={reconnect}>Reconnect</Button>}
+			{online && !pending && (stale && !toggle ? <Button variant="secondary" onClick={() => setComparing(true)}>Compare</Button>
+				: !stale && <Button variant="secondary" onClick={() => { refresh(); if (base) void current.refetch(); }}>Refresh</Button>)}
+		</div>}
+		{busy ? <p role="status">Saving changes… Checking the host for confirmation.</p> : pending &&
+			<p role="alert" className="rounded-md bg-warning/10 p-3 text-warning">Save unconfirmed. Check save resends the same request ID to recover the result without duplicating it.</p>}
+	</>;
+	const confirmation = <ConfirmDialog open={!!discard} title="Discard changes?" confirmLabel="Discard edits" cancelLabel="Keep editing"
+		description={pending ? "The host may already have saved this change. Discarding loses the request ID needed to check it." :
+			"The saved automation and previous runs will stay as they are."}
+		onOpenChange={open => { if (!open) { discard?.resolve?.(true); setDiscard(undefined); } }}
+		onConfirm={() => { discard?.resolve?.(false); close(); }} />;
+	if (toggle && base) return <>
+		<ConfirmDialog open title={pausing ? "Pause this automation?" : "Resume this automation?"}
+			description={pausing ? "No new runs will start automatically. The current run can finish. Pending runs will be held."
+				: "Only future runs will start. Earlier held runs will remain held."}
+			busy={busy} confirmDisabled={!ready} confirmLabel={action} onConfirm={submit} onOpenChange={open => { if (!open) leave(); }}>
+			<strong>{base.displayName}</strong>
+			<p>{describe(draft)} · {draft.timezone}</p>
+			{feedback}
+			{result && <Upcoming preview={result} />}
+			{!pending && preview.error && <p role="alert">{preview.error.message}</p>}
+		</ConfirmDialog>
+		{confirmation}
+	</>;
+	const latest = current.data;
+	const compareReady = caps && latest && base && editable(latest) && latest.revision > base.revision && !current.error;
+	return <>
+		<PageTopbar lead={<>
+			<Button style={noDragStyle} variant="quiet" size="icon-sm" aria-label="Back" disabled={busy} onClick={leave}><ArrowLeft /></Button>
+			<PageTopbarTitle>{base ? "Edit automation" : "New automation"}</PageTopbarTitle>
+			<span className="truncate text-xs text-muted-foreground">/ {host.label}</span>
+		</>} actions={<>
+			<Button variant="secondary" disabled={busy} onClick={leave}>Cancel</Button>
+			<Button disabled={busy || !ready} onClick={submit}>{action}</Button>
+		</>} />
+		<div className="@container min-h-0 flex-1 overflow-y-auto text-sm [overflow-wrap:anywhere]">
+			<div className="mx-auto grid max-w-6xl items-start gap-6 p-5 @3xl:grid-cols-[minmax(0,8fr)_minmax(0,5fr)] @3xl:p-8 @5xl:gap-12">
+				<div className="min-w-0 space-y-4">
+					{feedback}
+					<fieldset disabled={busy || !!pending} className="min-w-0 space-y-4">
+						<label className={field}>Name
+							<Input autoFocus className={control} placeholder="Name your automation" value={draft.displayName}
+								onChange={e => change({ displayName: e.target.value })} />
+						</label>
+						{draft.displayName && !validName && <p role="alert">Enter a name of 1 to 120 characters.</p>}
+						<label className={field}>Instructions
+							<textarea className={multiline} value={draft.prompt} placeholder="What should the agent do each time?"
+								onChange={e => change({ prompt: e.target.value })} />
+						</label>
+						{draft.prompt && (!bytes || bytes > 4096) && <p role="alert" className="text-destructive">Instructions must be 1 to 4096 bytes. Currently {bytes}.</p>}
+						<fieldset disabled={!available} className="min-w-0 space-y-4">
+							<AgentFields hostId={host.hostId} agent={draft} profiles={profiles} change={change} />
+							<ScheduleFields draft={draft} change={change} caps={options} preview={result}
+								error={invalid || preview.error?.message} />
+						</fieldset>
+						<div className="flex items-center justify-between gap-2">
+							<div>Keep paused<p className="text-xs text-muted-foreground">Only run after you resume. Earlier held runs stay held.</p></div>
+							<Switch aria-label="Keep paused" disabled={!available} checked={!draft.enabled} onCheckedChange={paused => change({ enabled: !paused })} />
+						</div>
+					</fieldset>
+				</div>
+				<aside className="min-w-0 space-y-5 rounded-xl border bg-muted/50 p-5 @3xl:sticky @3xl:top-6">
+					<div aria-live="polite" className="space-y-3 border-b pb-4">
+						<h2 className="font-semibold">{draft.enabled ? "Upcoming runs" : "Schedule preview · Paused"}</h2>
+						{result ? <><Upcoming preview={result} /><p className="text-xs text-muted-foreground">{result.timezone} · {draft.repeat}</p></>
+							: invalid || preview.error ? <p className="text-warning">Fix the schedule to see upcoming runs.</p>
+								: <p className="text-muted-foreground">{preview.isFetching ? "Checking schedule…" : "Preview unavailable"}</p>}
+						{preview.error && <Button variant="secondary" disabled={!preview.isEnabled} onClick={() => void preview.refetch()}>Retry preview</Button>}
+					</div>
+					<AgentSummary agent={draft} />
+					{base && <div aria-live="polite" className="space-y-2 border-t pt-4">
+						<h2 className="font-semibold">Changes for future runs</h2>
+						{!summary.length && <p className="text-muted-foreground">No changes yet</p>}
+						{summary.map(line => <p key={line} className="flex gap-2 text-xs"><Pencil className="size-4 shrink-0" />{line}</p>)}
+						<p className="text-xs text-muted-foreground">Existing runs keep their original settings.</p>
+					</div>}
+				</aside>
+			</div>
+		</div>
+		{confirmation}
+		{base && comparing && <ConfirmDialog open title="Automation changed" confirmLabel="Apply my edits to latest" cancelLabel="Keep editing"
+			description="Compare both versions. Applying your edits replaces the fields you changed. Review the result before saving."
+			confirmDisabled={!compareReady || !available} onOpenChange={setComparing} onConfirm={() => {
+				if (!compareReady || !caps || !latest) return;
+				setEdit(rebase(edit, latest, caps));
+				setComparing(false);
+				setConflict(false);
+				setError("");
+			}}>
+			{compareReady && caps && latest ? <Comparison label={`Current on host · v${latest.revision}`} draft={startEditing(caps, latest).draft} />
+				: <Button variant="secondary" disabled={current.isFetching || !online} onClick={() => void current.refetch()}>Refresh host version</Button>}
+			<Comparison label={`Your edits · based on v${base.revision}`} draft={draft} />
+		</ConfirmDialog>}
+	</>;
+}

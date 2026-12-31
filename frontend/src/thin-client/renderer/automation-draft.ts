@@ -1,0 +1,207 @@
+import { fallbackEffort } from "../../renderer/lib/effort";
+import type { Automation, Capabilities, Preview, PreviewInput, Write } from "./automation-queries";
+
+export type Profile = Capabilities["standaloneProfiles"][number];
+export type Agent = Pick<Profile, "accountId" | "harness" | "model"> & { effort: string };
+export const repeats = ["Daily", "Weekdays", "Selected days", "Interval", "Cron", "RRULE"] as const;
+type Repeat = typeof repeats[number];
+export const days = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+const weekdays = days.slice(0, 5);
+
+export type Draft = Agent & {
+	displayName: string;
+	prompt: string;
+	enabled: boolean;
+	timezone: string;
+	repeat: Repeat;
+	at: string;
+	selected: string[];
+	minutes: string;
+	cron: string;
+	rrule: string;
+};
+
+export type Editing = {
+	capabilities: Capabilities;
+	base?: Automation;
+	initial: Draft;
+	draft: Draft;
+	toggle?: boolean;
+	pending?: Write;
+};
+
+export function supported(caps?: Capabilities) {
+	return !!(caps?.standalone && caps.preview && caps.conditionalUpdates && caps.kinds?.includes("worker") &&
+		caps.maxPreviewCount >= 3 && Array.isArray(caps.standaloneProfiles));
+}
+
+export function editable(item: Automation) {
+	return item.target === "standalone" && item.kind === "worker" && !item.projectId && !item.mode &&
+		Number.isSafeInteger(item.revision) && item.revision > 0;
+}
+
+export function offers(caps: Capabilities, repeat: Repeat) {
+	const frequencies = caps.rruleFrequencies ?? [];
+	switch (repeat) {
+		case "Cron": return caps.cron?.minute === "fixed" && caps.cron.hour === "fixed";
+		case "Interval": return caps.rruleInterval && frequencies.includes("MINUTELY");
+		case "RRULE": return !!frequencies.length;
+		case "Daily": return frequencies.includes("DAILY");
+		default: return frequencies.includes("WEEKLY");
+	}
+}
+
+export function agentFor(profile?: Profile): Agent {
+	return {
+		harness: profile?.harness ?? "", accountId: profile?.accountId ?? "", model: profile?.model ?? "",
+		effort: fallbackEffort(profile?.efforts ?? []) ?? "",
+	};
+}
+
+export function matchingProfile(profiles: Profile[], agent: Partial<Agent>) {
+	return profiles.find(p => p.harness === agent.harness && p.accountId === agent.accountId && p.model === agent.model);
+}
+
+// Recognize only the exact presets we can edit losslessly. DTSTART and all
+// other forms stay on the host unless the person explicitly changes the rule.
+export function preset(rule: string): Partial<Draft> {
+	const bare = rule.replace(/^(?:DTSTART[^\n]*\n)?(?:RRULE:)?/, "");
+	const interval = /^FREQ=MINUTELY;INTERVAL=(\d+)$/.exec(bare);
+	if (interval) return { repeat: "Interval", minutes: interval[1] };
+	const match = /^FREQ=(?:DAILY|WEEKLY;BYDAY=([A-Z,]+));BYHOUR=(\d+);BYMINUTE=(\d+);BYSECOND=0$/.exec(bare);
+	if (!match) return { repeat: "RRULE" };
+	const selected = match[1]?.split(",") ?? weekdays;
+	if (selected.some(day => !days.includes(day))) return { repeat: "RRULE" };
+	return {
+		repeat: !match[1] ? "Daily" : match[1] === weekdays.join(",") ? "Weekdays" : "Selected days",
+		at: match[2].padStart(2, "0") + ":" + match[3].padStart(2, "0"), selected,
+	};
+}
+
+export function startEditing(caps: Capabilities, base?: Automation, toggle = false): Editing {
+	const draft: Draft = {
+		displayName: "", prompt: "", enabled: true, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+		repeat: offers(caps, "Weekdays") ? "Weekdays" : repeats.find(value => offers(caps, value)) ?? "RRULE",
+		at: "08:30", selected: weekdays, minutes: "60", cron: "30 8 * * 1-5", rrule: "",
+		...agentFor(caps.standaloneProfiles[0]),
+		...(base && {
+			displayName: base.displayName, prompt: base.prompt, enabled: base.enabled, timezone: base.timezone,
+			harness: base.harness ?? "", accountId: base.accountId ?? "", model: base.model ?? "", effort: base.effort ?? "",
+			rrule: base.rrule, ...preset(base.rrule),
+		}),
+	};
+	return { base, capabilities: caps, initial: draft, draft: toggle ? { ...draft, enabled: !draft.enabled } : draft, toggle };
+}
+
+export function plain(repeat: Repeat) {
+	return repeat === "Daily" || repeat === "Weekdays" || repeat === "Selected days";
+}
+
+export function ruleInput(draft: Draft, original?: string) {
+	const { repeat, at, minutes, selected, cron, rrule } = draft;
+	if (repeat === "Cron") return { cron: cron.trim() };
+	if (repeat === "RRULE") return { rrule: rrule.trim() };
+	// A preset edits the recurrence, not its start constraint. Keep the host's
+	// exact prefix so viewing the same rule in Advanced is also a no-op.
+	const prefix = original?.match(/^(?:DTSTART[^\n]*\n)?RRULE:/)?.[0] ?? "";
+	if (repeat === "Interval") return { rrule: prefix + "FREQ=MINUTELY;INTERVAL=" + minutes };
+	const [hour, minute] = at.split(":");
+	const frequency = repeat === "Daily" ? "DAILY" : "WEEKLY;BYDAY=" + (repeat === "Weekdays" ? weekdays : selected).join(",");
+	return { rrule: `${prefix}FREQ=${frequency};BYHOUR=${Number(hour)};BYMINUTE=${Number(minute)};BYSECOND=0` };
+}
+
+function ruleChanged({ draft, initial, base }: Editing) {
+	if (draft.repeat === "RRULE" && base && draft.rrule === base.rrule) return false;
+	const before = ruleInput(initial, base?.rrule);
+	const after = ruleInput(draft, base?.rrule);
+	return before.rrule !== after.rrule || before.cron !== after.cron;
+}
+
+function agentChanged({ draft, initial }: Editing) {
+	return draft.accountId !== initial.accountId || draft.harness !== initial.harness ||
+		draft.model !== initial.model || draft.effort !== initial.effort;
+}
+
+export function scheduleError(draft: Draft, caps: Capabilities) {
+	if (!offers(caps, draft.repeat)) return "This host does not support that schedule.";
+	if (!draft.timezone.trim()) return "Enter an IANA time zone.";
+	if (plain(draft.repeat) && !draft.at) return "Choose a time.";
+	if (draft.repeat === "Selected days" && !draft.selected.length) return "Choose at least one day.";
+	if (draft.repeat === "Interval" && (!/^\d+$/.test(draft.minutes) || Number(draft.minutes) * 60 < caps.minimumIntervalSeconds))
+		return `Enter a whole number of minutes (minimum ${Math.ceil(caps.minimumIntervalSeconds / 60)}).`;
+	if (draft.repeat === "Cron" && !draft.cron.trim()) return "Enter a five-field cron schedule.";
+	if (draft.repeat === "RRULE" && !draft.rrule.trim()) return "Enter a recurrence rule.";
+	return undefined;
+}
+
+function agentFields({ harness, accountId, model, effort }: Agent) {
+	return { harness, accountId, model, effort };
+}
+
+export function previewInput(edit: Editing, caps: Capabilities): PreviewInput {
+	const { draft, base } = edit;
+	return {
+		target: "standalone", automationId: base?.id, ...agentFields(draft),
+		count: draft.repeat !== "Interval" && caps.maxPreviewCount >= 7 ? 7 : 3,
+		...(!base || ruleChanged(edit) ? ruleInput(draft, base?.rrule) : {}),
+		...(!base || draft.timezone !== base.timezone ? { timezone: draft.timezone.trim() } : {}),
+	};
+}
+
+const fields = { displayName: "Name", prompt: "Instructions", harness: "Harness", accountId: "Account", model: "Model", effort: "Effort", timezone: "Time zone", enabled: "Status" };
+export function changes(edit: Editing) {
+	const { draft, initial } = edit;
+	const show = (value: string | boolean) => typeof value === "boolean" ? value ? "Active" : "Paused" : value;
+	const lines: string[] = [];
+	for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
+		if (draft[key] === initial[key]) continue;
+		lines.push(key === "prompt" ? "Instructions updated" : `${fields[key]} · ${show(initial[key])} → ${show(draft[key])}`);
+	}
+	if (ruleChanged(edit)) lines.push(`Schedule · ${describe(initial)} → ${describe(draft)}`);
+	return lines;
+}
+
+export function describe(draft: Draft) {
+	if (draft.repeat === "Interval") return `Every ${draft.minutes} minutes`;
+	if (!plain(draft.repeat)) return draft.repeat === "Cron" ? draft.cron : draft.rrule;
+	return (draft.repeat === "Selected days" ? draft.selected.join(", ") : draft.repeat) + " · " + draft.at;
+}
+
+// Apply only the fields explicitly changed in the draft after comparison.
+// Agent choices and schedule controls each form one coherent selection.
+export function rebase(edit: Editing, current: Automation, caps: Capabilities) {
+	const next = startEditing(caps, current);
+	next.draft = { ...next.initial };
+	const { draft, initial } = edit;
+	for (const key of ["displayName", "prompt", "timezone", "enabled"] as const) {
+		if (draft[key] !== initial[key]) Object.assign(next.draft, { [key]: draft[key] });
+	}
+	if (agentChanged(edit)) next.draft = { ...next.draft, ...agentFields(draft) };
+	if (ruleChanged(edit)) {
+		const { repeat, at, selected, minutes, cron, rrule } = draft;
+		next.draft = { ...next.draft, repeat, at, selected, minutes, cron, rrule };
+	}
+	return next;
+}
+
+export function mutation(edit: Editing, preview?: Preview): Write {
+	const { draft, base, initial } = edit;
+	const requestId = crypto.randomUUID();
+	const { displayName, prompt, enabled, timezone } = draft;
+	if (!base) {
+		if (!preview) throw new Error("Missing preview");
+		return { body: {
+			requestId, target: "standalone", kind: "worker", displayName, prompt, enabled, ...agentFields(draft),
+			rrule: preview.rrule, timezone: preview.timezone,
+		} };
+	}
+	return { id: base.id, body: {
+		requestId, expectedRevision: base.revision,
+		...(enabled !== initial.enabled && { enabled }),
+		...(displayName !== initial.displayName && { displayName }),
+		...(prompt !== initial.prompt && { prompt }),
+		...(agentChanged(edit) && agentFields(draft)),
+		...(timezone !== initial.timezone && { timezone: timezone.trim() }),
+		...(ruleChanged(edit) && { rrule: preview?.rrule }),
+	} };
+}

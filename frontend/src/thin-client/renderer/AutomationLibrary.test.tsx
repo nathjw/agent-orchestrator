@@ -8,7 +8,7 @@ import { connectHost, connectedHosts, connectionRevisionForHost, disconnectHost 
 import { sessionNavigateTarget } from "../../renderer/lib/navigate-to-session";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { ShellProvider } from "../../renderer/lib/shell-context";
-import type { Automation, Run } from "./automation-queries";
+import type { Automation, Capabilities, Run } from "./automation-queries";
 import { RemoteHomeContext } from "./RemoteHome";
 import { useHosts } from "./useHosts";
 import { createThinRouter } from "./router";
@@ -51,11 +51,13 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
-async function setup(read: (url: URL) => Response | Promise<Response>) {
+async function setup(read: (url: URL, request: Request) => Response | Promise<Response>, capabilities?: () => Response) {
 	const calls: string[] = [];
 	vi.stubGlobal("fetch", async (request: Request) => {
 		calls.push(request.method + " " + request.url);
-		return read(new URL(request.url));
+		const url = new URL(request.url);
+		if (url.pathname === path + "/capabilities") return capabilities?.() ?? json({ code: "NOT_IMPLEMENTED" }, 404);
+		return read(url, request);
 	});
 	vi.spyOn(aoBridge.remotes, "connect").mockImplementation(async (url, id) => ({
 		hostId: id!, url, base: url, label: id!,
@@ -102,7 +104,7 @@ it("follows opaque cursors, finds an existing CLI schedule by name or project an
 		return json({ automation: morning });
 	});
 	await screen.findByText("2 automations");
-	expect(new URL(calls[1].slice(4)).searchParams.get("cursor")).toBe("a+/=");
+	expect(new URL(calls[2].slice(4)).searchParams.get("cursor")).toBe("a+/=");
 	const input = screen.getByRole("searchbox");
 	await user.type(input, "project B");
 	expect(screen.getByText("No matches")).toBeVisible();
@@ -128,6 +130,7 @@ it("follows opaque cursors, finds an existing CLI schedule by name or project an
 	expect(screen.getByRole("button", { name: "Active" })).toHaveAttribute("aria-pressed", "true");
 	expect(calls).toEqual([
 		"GET https://a.test/api/v1/automations?limit=100",
+		"GET https://a.test/api/v1/automations/capabilities",
 		"GET https://a.test/api/v1/automations?cursor=a%2B%2F%3D&limit=100",
 		"GET https://a.test/api/v1/automations/automation-1",
 	]);
@@ -267,7 +270,7 @@ it("keeps cached results when disconnected and rejects a late response from the 
 	const { user, disconnect, calls } = await setup(url => url.pathname === path ? json({ automations: [morning] }) : late.promise);
 	await screen.findByText("1 automation");
 	await user.click(row(/Morning/));
-	await waitFor(() => expect(calls.length).toBe(2));
+	await waitFor(() => expect(calls.length).toBe(3));
 	await disconnect();
 	await act(async () => { late.resolve(json({ automation: { ...morning, prompt: "Stale reply" } })); });
 	expect(await screen.findByText(/Host offline.*last known/)).toBeVisible();
@@ -279,7 +282,7 @@ it("keeps cached results when disconnected and rejects a late response from the 
 	expect(row(/Morning/)).toBeVisible();
 	await user.click(row(/Morning/));
 	expect(screen.getByText("Review")).toBeVisible();
-	expect(calls.length).toBe(2);
+	expect(calls.length).toBe(3);
 });
 
 it("distinguishes first load, unsupported hosts, request failures and empty results", async () => {
@@ -425,4 +428,348 @@ it("explains why a verified terminated session in an archived project cannot ope
 	expect(screen.queryByText("Open linked session")).toBeNull();
 	expect(screen.getByRole("dialog")).toHaveTextContent("Session ended");
 	expect(onSession).not.toHaveBeenCalled();
+});
+
+const profile = { harness: "codex", accountId: "personal", model: "demo", efforts: ["low", "medium", "high"] };
+const capabilities: Capabilities = {
+	standalone: true, preview: true, conditionalUpdates: true, standaloneProfiles: [profile],
+	kinds: ["worker"], maxPreviewCount: 16, minimumIntervalSeconds: 60, timezoneFormat: "IANA",
+	rruleInterval: true, rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], versions: true, runDetail: true, finiteRules: false,
+	cron: { minute: "fixed", hour: "fixed", dayOfMonth: "*", month: "*", weekday: ["*", "number", "list", "range"], weekdayMin: 0, weekdayMax: 7 },
+};
+const standalone: Automation = {
+	...morning, target: "standalone", projectId: "", accountId: profile.accountId, harness: profile.harness,
+	model: profile.model, effort: "medium", timezone: "UTC", rrule: "DTSTART:20260825T090000Z\nRRULE:FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0",
+};
+const preview = {
+	rrule: standalone.rrule, timezone: "UTC", anchor: "2026-08-25T09:00:00Z",
+	nextRuns: Array.from({ length: 7 }, (_, i) => `2026-09-0${i + 1}T09:00:00Z`),
+};
+const button = (name: string) => screen.getByRole("button", { name });
+const input = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+async function authoring(initial?: Automation) {
+	const writes: Record<string, unknown>[] = [];
+	const previews: Record<string, unknown>[] = [];
+	const server = {
+		item: initial, caps: capabilities,
+		preview: vi.fn(async (_body: Record<string, unknown>) => json(preview)),
+		save: vi.fn(async (body: Record<string, unknown>) => {
+			server.item = { ...(server.item ?? standalone), ...body, revision: (server.item?.revision ?? 0) + 1 };
+			return json({ automation: server.item });
+		}),
+	};
+	const actions = await setup(async (url, request) => {
+		expect(url.host).toBe("a.test");
+		if (url.pathname.endsWith("/preview")) {
+			const body = await request.json();
+			previews.push(body);
+			return server.preview(body);
+		}
+		if (request.method !== "GET") {
+			expect(request.method).toBe(server.item ? "PATCH" : "POST");
+			expect(url.pathname).toBe(path + (server.item ? "/" + server.item.id : ""));
+			const body = await request.json();
+			writes.push(body);
+			return server.save(body);
+		}
+		if (url.pathname === path) return json({ automations: server.item ? [server.item] : [] });
+		if (url.pathname.endsWith("/runs")) return json({ runs: server.item?.latestRun ? [{ ...server.item.latestRun, automationId: server.item.id }] : [] });
+		return json({ automation: server.item });
+	}, () => json(server.caps));
+	await screen.findByText(initial ? "1 automation" : "No automations yet");
+	if (initial) await actions.user.click(row(/Morning/));
+	return { ...actions, server, writes, previews };
+}
+
+it("creates paused, enables and edits future runs while retaining held history and the original anchor", async () => {
+	const { user, writes, previews, server } = await authoring();
+	await user.click(button("New automation"));
+	expect(screen.getByLabelText("Name")).toHaveFocus();
+	expect(button("Create automation")).toBeDisabled();
+	input("Name", "Digest");
+	input("Instructions", "Write a summary");
+	await user.click(screen.getByRole("switch", { name: "Keep paused" }));
+	await user.click(button("Preview full brief"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Write a summary");
+	back();
+	await screen.findByLabelText("Week from next occurrence");
+	expect(screen.getByRole("complementary").querySelectorAll("time")).toHaveLength(3);
+	expect(previews[0]).toMatchObject({ target: "standalone", model: "demo", effort: "medium", count: 7, rrule: expect.stringMatching(/^FREQ=WEEKLY/) });
+	await user.click(button("Create automation"));
+	await screen.findByText("No upcoming runs");
+	expect(writes[0]).toEqual({ target: "standalone", kind: "worker", displayName: "Digest", prompt: "Write a summary",
+		enabled: false, accountId: "personal", harness: "codex", model: "demo", effort: "medium", timezone: "UTC",
+		rrule: preview.rrule, requestId: expect.any(String) });
+	await user.click(button("Resume"));
+	const resume = within(screen.getByRole("dialog")).getByRole("button", { name: "Resume" });
+	await waitFor(() => expect(resume).toBeEnabled());
+	await user.click(resume);
+	await screen.findByText("Next run");
+	expect(writes[1]).toEqual({ enabled: true, expectedRevision: 1, requestId: expect.any(String) });
+	server.item = { ...server.item!, latestRun: { ...completed, revision: 2 }, rrule: "DTSTART:20260825T090000Z\nRRULE:FREQ=YEARLY;BYMONTH=4;BYDAY=TU" };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations"] }); });
+	await screen.findByText(/Session ended · v2/);
+	await user.click(button("Edit"));
+	expect(screen.getByLabelText("RRULE")).toHaveValue(server.item.rrule);
+	input("Instructions", "New instructions");
+	await screen.findByText("Instructions updated");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(previews.at(-1)).not.toHaveProperty("rrule");
+	await user.click(button("Save changes"));
+	await screen.findByText("New instructions");
+	expect(writes[2]).toEqual({ prompt: "New instructions", expectedRevision: 2, requestId: expect.any(String) });
+	expect(screen.getByText(/Session ended · v2/)).toBeVisible();
+	server.item = { ...server.item!, latestRun: { ...completed, revision: 2, held: true, status: "pending" } };
+	await user.click(button("Pause"));
+	await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Pause" }));
+	await screen.findByText("Runs held");
+	expect(writes[3]).toEqual({ enabled: false, expectedRevision: 3, requestId: expect.any(String) });
+	expect(new Set(writes.map(w => w.requestId)).size).toBe(4);
+});
+
+it.each(["Save changes", "Check save"])("rebases only local edits after a revision conflict on %s", async action => {
+	const { user, writes, server } = await authoring(standalone);
+	await user.click(await screen.findByText("Edit"));
+	input("Instructions", "My text");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	if (action === "Check save") {
+		server.save.mockRejectedValueOnce(new TypeError("connection lost"));
+		await user.click(button("Save changes"));
+		await screen.findByText(/Save unconfirmed/);
+		expect(screen.getByLabelText("Instructions")).toBeDisabled();
+	}
+	server.item = { ...standalone, displayName: "Changed name", prompt: "Other text", revision: 4 };
+	server.save.mockResolvedValueOnce(json({ code: "AUTOMATION_REVISION_CONFLICT", message: "Changed" }, 409));
+	await user.click(button(action));
+	const dialog = within(await screen.findByRole("dialog"));
+	if (action === "Check save") expect(writes[1]).toEqual(writes[0]);
+	await dialog.findByText("Other text");
+	expect(dialog.getByText("My text")).toBeVisible();
+	await user.click(dialog.getByText("Keep editing"));
+	expect(screen.getByLabelText("Instructions")).toBeEnabled();
+	expect(screen.getByLabelText("Instructions")).toHaveValue("My text");
+	expect(button("Save changes")).toBeDisabled();
+	await user.click(button("Compare"));
+	await user.click(button("Apply my edits to latest"));
+	expect(screen.getByLabelText("Name")).toHaveValue("Changed name");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(writes).toHaveLength(action === "Check save" ? 2 : 1);
+	await user.click(button("Save changes"));
+	await screen.findByText("My text");
+	expect(writes.at(-1)).toEqual({ prompt: "My text", expectedRevision: 4, requestId: expect.any(String) });
+	expect(writes.at(-1)?.requestId).not.toBe(writes[0].requestId);
+});
+
+it("withholds stale and invalid previews, validates prompt bytes and asks before discarding", async () => {
+	const { user, previews, server, writes } = await authoring();
+	const late = Promise.withResolvers<Response>();
+	server.preview.mockImplementationOnce(() => late.promise);
+	await user.click(button("New automation"));
+	input("Name", "Digest");
+	input("Instructions", "Text");
+	await waitFor(() => expect(previews).toHaveLength(1));
+	await user.click(button("Repeat"));
+	await user.click(await screen.findByRole("menuitem", { name: "Cron" }));
+	input("Five-field cron", "5 10 * * 1");
+	await screen.findByText("Edit equivalent RRULE");
+	await act(async () => late.resolve(json({ ...preview, nextRuns: ["2030-01-02T10:00:00Z"] })));
+	expect(screen.queryByText(/2030/)).toBeNull();
+	expect(previews.at(-1)).toMatchObject({ cron: "5 10 * * 1" });
+	server.preview.mockResolvedValueOnce(json({ message: "Fixed minute required", code: "INVALID_AUTOMATION_SCHEDULE" }, 400));
+	input("Five-field cron", "*/5 * * * *");
+	expect(button("Create automation")).toBeDisabled();
+	expect(screen.queryByText("Edit equivalent RRULE")).toBeNull();
+	await screen.findByText("Fixed minute required");
+	expect(screen.getByRole("complementary").querySelector("time")).toBeNull();
+	await user.click(button("Switch to interval"));
+	input("Minutes", "0");
+	expect(await screen.findByText(/whole number/)).toBeVisible();
+	input("Minutes", "45");
+	input("Instructions", "🙂".repeat(1025));
+	await screen.findByText(/4100/);
+	await waitFor(() => expect(previews.at(-1)).toMatchObject({ rrule: "FREQ=MINUTELY;INTERVAL=45" }));
+	expect(button("Create automation")).toBeDisabled();
+	back();
+	await screen.findByText("Discard changes?");
+	back();
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(screen.getByLabelText("Minutes")).toHaveValue(45);
+	await user.click(button("Cancel"));
+	await user.click(button("Discard edits"));
+	await waitFor(() => expect(button("New automation")).toHaveFocus());
+	expect(writes).toHaveLength(0);
+});
+
+it("keeps missing models explicit and preserves offline edits until the profile is available", async () => {
+	const { user, server, disconnect, reconnect, writes } = await authoring({ ...standalone, model: "absent", enabled: false });
+	await screen.findByText(/saved account, model or effort is unavailable/);
+	expect(button("Resume")).toBeDisabled();
+	await user.click(button("Edit"));
+	input("Instructions", "My draft");
+	expect(button("Save changes")).toBeDisabled();
+	await disconnect();
+	expect(await screen.findByText(/Host offline/)).toBeVisible();
+	expect(screen.getByLabelText("Instructions")).toHaveValue("My draft");
+	expect(button("Save changes")).toBeDisabled();
+	server.caps = { ...capabilities, standaloneProfiles: [{ ...profile, model: "absent" }] };
+	await reconnect();
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(screen.getByLabelText("Instructions")).toHaveValue("My draft");
+	expect(writes).toHaveLength(0);
+});
+
+it("locks during save and recovers an uncertain create only with the identical request", async () => {
+	const { user, writes, server } = await authoring();
+	const late = Promise.withResolvers<Response>();
+	server.save.mockImplementationOnce(() => late.promise)
+		.mockResolvedValueOnce(json({ message: "Too many requests" }, 429));
+	await user.click(button("New automation"));
+	input("Name", "Digest");
+	input("Instructions", "Text");
+	await waitFor(() => expect(button("Create automation")).toBeEnabled());
+	await user.dblClick(button("Create automation"));
+	expect(button("Saving…")).toBeDisabled();
+	expect(screen.getByLabelText("Instructions")).toBeDisabled();
+	back();
+	expect(writes).toHaveLength(1);
+	await act(async () => late.reject(new TypeError("connection lost")));
+	await screen.findByText(/Save unconfirmed/);
+	expect(screen.getByLabelText("Name")).toBeDisabled();
+	expect(writes).toHaveLength(1);
+	await user.click(button("Check save"));
+	await screen.findByText(/Too many requests/);
+	expect(screen.getByText(/Save unconfirmed/)).toBeVisible();
+	expect(screen.getByLabelText("Instructions")).toBeDisabled();
+	await user.click(button("Check save"));
+	await screen.findByText("Next run");
+	expect(writes).toEqual([writes[0], writes[0], writes[0]]);
+});
+
+it("respects capability limits and still allows a pause without a usable credential", async () => {
+	const { server, user, writes, previews } = await authoring(standalone);
+	server.caps = { ...capabilities, conditionalUpdates: false };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations"] }); });
+	await waitFor(() => expect(button("Edit")).toBeDisabled());
+	expect(button("New automation")).toBeDisabled();
+	expect(button("Pause")).toBeDisabled();
+	server.caps = { ...capabilities, standaloneProfiles: [] };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations"] }); });
+	await screen.findByText("Host harness settings");
+	expect(button("New automation")).toBeDisabled();
+	const before = previews.length;
+	await user.click(button("Pause"));
+	await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Pause" }));
+	await screen.findByText("No upcoming runs");
+	expect(previews).toHaveLength(before);
+	expect(button("Resume")).toBeDisabled();
+	expect(writes[0]).toEqual({ expectedRevision: 1, enabled: false, requestId: expect.any(String) });
+});
+
+it("previews selected days and sends zone-only edits without replacing the stored rule", async () => {
+	const { user, previews, writes, server } = await authoring(standalone);
+	const moved = "DTSTART;TZID=Australia/Brisbane:20260825T090000\nRRULE:";
+	server.preview.mockImplementation(async body => json({
+		...preview, timezone: body.timezone ?? "UTC",
+		rrule: body.rrule ?? (body.timezone ? moved + "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0" : standalone.rrule),
+	}));
+	await user.click(await screen.findByText("Edit"));
+	await user.click(button("Repeat"));
+	await user.click(await screen.findByRole("menuitem", { name: "Selected days" }));
+	await user.click(button("Monday"));
+	input("At", "10:15");
+	input("Time zone", "Australia/Brisbane");
+	await waitFor(() => expect(previews.at(-1)).toMatchObject({
+		automationId: standalone.id, timezone: "Australia/Brisbane",
+		rrule: moved + "FREQ=WEEKLY;BYDAY=TU,WE,TH,FR;BYHOUR=10;BYMINUTE=15;BYSECOND=0",
+	}));
+	await user.click(button("Repeat"));
+	await user.click(await screen.findByRole("menuitem", { name: "Daily" }));
+	input("At", "09:00");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(previews.at(-1)).not.toHaveProperty("rrule");
+	await user.click(button("Save changes"));
+	await waitFor(() => expect(writes).toHaveLength(1));
+	expect(writes[0]).toEqual({ requestId: expect.any(String), expectedRevision: 1, timezone: "Australia/Brisbane" });
+});
+
+it("guards navigation to another host and restores focus after explicit discard", async () => {
+	const { user, writes } = await authoring(standalone);
+	await user.click(await screen.findByText("Edit"));
+	input("Instructions", "Keep me");
+	act(() => { void router.navigate({ to: "/host/$hostId/automations", params: { hostId: "b" } }); });
+	await screen.findByText("Discard changes?");
+	await user.click(button("Keep editing"));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(router.state.location.pathname).toBe("/host/a/automations");
+	expect(screen.getByLabelText("Instructions")).toHaveValue("Keep me");
+	back();
+	await user.click(button("Discard edits"));
+	await waitFor(() => expect(button("Edit")).toHaveFocus());
+	expect(writes).toHaveLength(0);
+});
+
+it("uses the selected account's model and effort for preview and the guarded update", async () => {
+	const { server, previews, writes, user } = await authoring(standalone);
+	server.caps = { ...capabilities, standaloneProfiles: [
+		profile, { ...profile, accountId: "team", model: "first" },
+		{ ...profile, accountId: "team", model: "second", efforts: ["low", "high"] },
+	] };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations"] }); });
+	await user.click(button("Edit"));
+	await user.click(button("Account"));
+	await user.click(await screen.findByRole("menuitem", { name: "team" }));
+	await user.click(button("Model"));
+	await user.click(await screen.findByRole("menuitem", { name: /second/i }));
+	await user.click(button("Reasoning effort"));
+	expect(screen.queryByRole("menuitemradio", { name: "Medium" })).toBeNull();
+	await user.click(await screen.findByRole("menuitemradio", { name: "High" }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	const selected = { harness: "codex", accountId: "team", model: "second", effort: "high" };
+	expect(previews.at(-1)).toMatchObject(selected);
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toEqual({ ...selected, expectedRevision: 1, requestId: expect.any(String) });
+});
+
+it("leaves a concurrent schedule change intact when Advanced RRULE was only opened for inspection", async () => {
+	const { user, writes, server } = await authoring(standalone);
+	await user.click(await screen.findByText("Edit"));
+	await user.click(button("Repeat"));
+	await user.click(await screen.findByRole("menuitem", { name: "Advanced RRULE" }));
+	expect(screen.getByLabelText("RRULE")).toHaveValue(standalone.rrule);
+	expect(screen.getByText("No changes yet")).toBeVisible();
+	input("Instructions", "Only my instructions");
+	server.save.mockImplementationOnce(async () => {
+		server.item = { ...standalone, revision: 2, rrule: standalone.rrule.replace("BYHOUR=9", "BYHOUR=11") };
+		return json({ code: "AUTOMATION_REVISION_CONFLICT", message: "Changed" }, 409);
+	});
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText(/Current on host · v2/);
+	await user.click(button("Apply my edits to latest"));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText("Only my instructions");
+	expect(writes).toEqual([1, 2].map(expectedRevision => ({
+		expectedRevision, requestId: expect.any(String), prompt: "Only my instructions",
+	})));
+	expect(server.item?.rrule).toContain("BYHOUR=11");
+});
+
+it("preserves a future DTSTART when editing a daily preset time", async () => {
+	const rrule = standalone.rrule.replace("20260825", "20990401");
+	const { user, writes, previews, server } = await authoring({ ...standalone, rrule });
+	const replacement = rrule.replace("BYHOUR=9", "BYHOUR=10");
+	server.preview.mockImplementation(async body => json({
+		...preview, rrule: body.rrule ?? rrule, anchor: "2099-04-01T09:00:00Z",
+		nextRuns: ["2099-04-01T10:00:00Z", "2099-04-02T10:00:00Z", "2099-04-03T10:00:00Z"],
+	}));
+	await user.click(await screen.findByText("Edit"));
+	input("At", "10:00");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(previews.at(-1)?.rrule).toBe(replacement);
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toEqual({ expectedRevision: 1, requestId: expect.any(String), rrule: replacement });
 });
