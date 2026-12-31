@@ -1,8 +1,8 @@
 -- name: InsertAutomation :exec
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, automation_worker, account_id, target
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, account_id, target, approval_mode, use_memories, memory_scope
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetAutomation :one
 SELECT * FROM automations
@@ -25,7 +25,8 @@ WHERE (sqlc.arg(archived) AND archived_at IS NOT NULL OR NOT sqlc.arg(archived) 
 
 -- name: UpdateAutomation :one
 UPDATE automations
-SET account_id = sqlc.arg(account_id), display_name = sqlc.arg(display_name), prompt = sqlc.arg(prompt),
+SET approval_mode=sqlc.arg(approval_mode), use_memories=sqlc.arg(use_memories), memory_scope=sqlc.arg(memory_scope),
+    account_id = sqlc.arg(account_id), display_name = sqlc.arg(display_name), prompt = sqlc.arg(prompt),
     kind = sqlc.arg(kind), harness = sqlc.arg(harness), model = sqlc.arg(model),
     mode = sqlc.arg(mode), effort = sqlc.arg(effort), rrule_text = sqlc.arg(rrule_text),
     timezone = sqlc.arg(timezone), enabled = sqlc.arg(enabled), updated_at = sqlc.arg(updated_at), use_case = sqlc.arg(use_case), revision = revision + 1,
@@ -202,7 +203,7 @@ UPDATE automation_runs SET turn_result=?, session_id=sqlc.arg(session_id),
     started_at=sqlc.arg(started_at), updated_at=sqlc.arg(updated_at)
 WHERE automation_runs.id=sqlc.arg(id) AND (standalone OR worktree_project_id<>'') AND turn_result='' AND status IN ('spawning','running')
 AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(session_id)
-    AND s.automation_run_id=automation_runs.id AND s.automation_worker AND COALESCE(s.project_id,'')=automation_runs.worktree_project_id);
+    AND s.automation_run_id=automation_runs.id AND s.automation_invocation AND COALESCE(s.project_id,'')=automation_runs.worktree_project_id);
 
 -- name: RecordAutomationStage :execrows
 UPDATE automation_runs SET stage=?, error_message=?, updated_at=sqlc.arg(updated_at),
@@ -232,7 +233,7 @@ UPDATE automation_runs SET repository_pins=sqlc.arg(repository_pins), updated_at
 WHERE automation_runs.id=sqlc.arg(id) AND status='spawning' AND NOT stop_requested AND repository_pins='' AND worktree_project_id<>''
   AND EXISTS (SELECT 1 FROM sessions s JOIN projects p ON p.id=s.project_id
     WHERE s.id=sqlc.arg(session_id) AND s.automation_run_id=automation_runs.id
-      AND s.automation_worker AND s.project_id=automation_runs.worktree_project_id
+      AND s.automation_invocation AND s.project_id=automation_runs.worktree_project_id
       AND NOT s.is_terminated AND s.provision_state='provisioning' AND p.archived_at IS NULL);
 
 -- name: AutomationFeed :many
@@ -304,5 +305,13 @@ SELECT EXISTS(SELECT 1 FROM automation_runs WHERE automation_id=? AND held);
 SELECT EXISTS (
     SELECT 1 FROM sessions s JOIN automation_runs r ON r.id=s.automation_run_id
     WHERE s.id=? AND r.status IN ('spawning','running')
-        AND (r.stop_requested OR (s.automation_worker AND (r.standalone OR r.worktree_project_id<>'')))
+        AND (r.stop_requested OR (s.automation_invocation AND (r.standalone OR r.worktree_project_id<>'')))
 );
+
+-- name: BindAutomationTurn :execrows
+UPDATE automation_runs SET chat_turn_id=sqlc.arg(turn_id)
+WHERE automation_runs.id=sqlc.arg(run_id) AND status='spawning' AND chat_turn_id='' AND NOT stop_requested
+AND EXISTS (SELECT 1 FROM conversation_turns t WHERE t.id=sqlc.arg(turn_id)
+    AND t.handled_by_session_id=sqlc.arg(owner_id) AND t.handled_by_review_id IS NULL)
+AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(owner_id)
+    AND s.automation_run_id=automation_runs.id AND s.automation_invocation AND NOT s.is_terminated);

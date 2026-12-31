@@ -57,6 +57,9 @@ func (s *Service) withApprovalPolicy(ctx context.Context, id domain.SessionID, c
 		return ApprovalPolicy{}, err
 	}
 	defer release()
+	if rec.AutomationInvocation && (change != nil || commit != nil) {
+		return ApprovalPolicy{}, ErrApprovalChanged
+	}
 	if c.reviewID != "" || rec.TaskType == domain.TaskPRReview {
 		return ApprovalPolicy{}, ErrReviewerPermissionsFixed
 	}
@@ -240,14 +243,21 @@ func (c *Controller) reconnectedApprovalUnconfirmed(ctx context.Context) bool {
 	return false
 }
 
+func unattendedPolicy(h domain.AgentHarness, mode ports.PermissionMode, caps ports.ChatCapabilities) bool {
+	return ports.UnattendedPermission(h, mode) && (mode != ports.PermissionModeAuto || caps[ports.ChatCapabilityUnattendedAuto])
+}
+
 // Some providers expose model-dependent permissions only after session/new.
 // Check their selected mode before publishing the controller or sending a turn.
-func launchApprovalMatches(ctx context.Context, harness domain.AgentHarness, conv ports.ChatConversation, expected ports.PermissionMode) bool {
+func launchApprovalMatches(ctx context.Context, harness domain.AgentHarness, conv ports.ChatConversation, expected ports.PermissionMode, unattended bool) bool {
+	if unattended && !unattendedPolicy(harness, expected, conv.Capabilities()) {
+		return false
+	}
 	if harness != domain.HarnessClaudeCode && harness != domain.HarnessOpenCodeV2 {
 		return true
 	}
 	if !conv.Capabilities()[ports.ChatCapabilityConfigOptions] {
-		return true
+		return !unattended
 	}
 	config, ok := conv.(ports.ChatConfigOptionController)
 	if !ok {
@@ -257,14 +267,20 @@ func launchApprovalMatches(ctx context.Context, harness domain.AgentHarness, con
 	if err != nil {
 		return false
 	}
+	matched := false
 	for _, option := range permissionConfigOptions(harness, options) {
-		if option.ID == "mode" && option.Category != "model" && option.Type == ports.ChatConfigOptionSelect &&
-			slices.ContainsFunc(option.Choices, func(c ports.ChatConfigOptionChoice) bool { return c.PermissionMode != "" }) &&
-			selectedPermission(option, option.Current.Select) != expected {
+		if option.ID != "mode" || option.Category == "model" || option.Type != ports.ChatConfigOptionSelect {
+			continue
+		}
+		if !unattended && !slices.ContainsFunc(option.Choices, func(c ports.ChatConfigOptionChoice) bool { return c.PermissionMode != "" }) {
+			continue
+		}
+		if selectedPermission(option, option.Current.Select) != expected {
 			return false
 		}
+		matched = true
 	}
-	return true
+	return !unattended || matched
 }
 
 func selectedPermission(option ports.ChatConfigOption, value string) domain.PermissionMode {

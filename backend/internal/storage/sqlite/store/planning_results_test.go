@@ -159,7 +159,7 @@ func TestPlanningConversationDeliveryRequiresCompletedAssistantResponse(t *testi
 			if err = s.BindTurnToProvider(t.Context(), "turn", "provider-turn", time.Now()); err != nil {
 				t.Fatal(err)
 			}
-			if err = s.SettleAssistantMessage(t.Context(), conv.ID, "response", "provider-turn", "Findings: use the existing queue", "response", time.Now()); err != nil {
+			if err = s.SettleAssistantMessage(t.Context(), conv.ID, "response", "provider-turn", "Findings: use the existing queue", "response", "", time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			if taskWorkflow(t, s, rec.ID).OutputReady {

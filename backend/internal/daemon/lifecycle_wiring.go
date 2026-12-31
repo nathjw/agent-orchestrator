@@ -877,12 +877,12 @@ func (c chatLauncher) FenceTaskStop(ctx context.Context, id domain.SessionID) (f
 	return c.svc.FenceTaskStop(ctx, id)
 }
 
-func (c chatLauncher) AutomationDriver(ctx context.Context, harness domain.AgentHarness) (ports.AutomationChatDriver, error) {
-	return c.svc.AutomationDriver(ctx, harness)
-}
-
 func (c chatLauncher) SupportsChat(harness domain.AgentHarness) bool {
 	return c.svc.SupportsChat(harness)
+}
+
+func (c chatLauncher) UnattendedPermissionModes(ctx context.Context, h domain.AgentHarness) ([]ports.PermissionMode, error) {
+	return c.svc.UnattendedPermissionModes(ctx, h)
 }
 
 func (c chatLauncher) PermissionModes(ctx context.Context, harness domain.AgentHarness) ([]ports.PermissionMode, error) {

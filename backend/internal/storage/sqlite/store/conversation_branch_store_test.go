@@ -53,7 +53,7 @@ func seedBranchTurns(t *testing.T, s *sqlite.Store, session domain.SessionRecord
 	if err := s.BindTurnToProvider(ctx, "turn-1", "provider-turn-1", testNow); err != nil {
 		t.Fatalf("BindTurnToProvider turn-1: %v", err)
 	}
-	if err := s.SettleAssistantMessage(ctx, conversation.ID, "assistant-1", "provider-turn-1", "first answer", "message-assistant-1", testNow); err != nil {
+	if err := s.SettleAssistantMessage(ctx, conversation.ID, "assistant-1", "provider-turn-1", "first answer", "message-assistant-1", "", testNow); err != nil {
 		t.Fatalf("SettleAssistantMessage turn-1: %v", err)
 	}
 	created, err = s.AppendUserMessage(ctx, conversation.ID, session.ID, "generation-root", domain.ConversationMessage{

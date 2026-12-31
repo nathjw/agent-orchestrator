@@ -3554,7 +3554,7 @@ it("keeps long project IDs readable and filters their automation pages locally",
 const authoring = {
 	standalone: true, preview: true, conditionalUpdates: true, kinds: ["worker"], timezoneFormat: "IANA",
 	minimumIntervalSeconds: 60, maxPreviewCount: 3, rruleFrequencies: ["DAILY", "WEEKLY"],
-	standaloneProfiles: [{ accountId: "personal", harness: "codex", model: "demo", efforts: ["high"] }],
+	agents: [{ harness: "deepseek-harness", approvalModes: ["auto"], memoryStatus: "unconfigured" }],
 };
 
 async function startSchedule() {
@@ -3583,7 +3583,7 @@ async function startSchedule() {
 
 it.each(["CANCELLED", "429", "removed profile"])("recovers a lost schedule save after %s with exactly the original intent", async failure => {
 	const { respond, writes, preview } = await startSchedule();
-	const profiles = failure === "removed profile" ? { ...authoring, standaloneProfiles: [] } : authoring;
+	const profiles = failure === "removed profile" ? { ...authoring, agents: [] } : authoring;
 	async function submit(label: string, caps: typeof authoring) {
 		expect(button(label)).toBeEnabled();
 		await act(async () => { fireEvent.click(button(label)); });
@@ -3608,7 +3608,7 @@ it.each(["CANCELLED", "429", "removed profile"])("recovers a lost schedule save 
 	expect(writes()).toHaveLength(failure === "removed profile" ? 2 : 3);
 	for (const request of writes()) expect(request.args).toEqual(first);
 	await respond("createAutomation", { automation: { ...schedule, ...preview, displayName: "Digest", target: "standalone",
-		accountId: "personal", harness: "codex", model: "demo", effort: "high",
+		harness: "deepseek-harness", approvalMode: "auto", accountId: undefined, model: undefined, effort: undefined,
 		projectId: "", revision: 1, templateId: "custom" } }, 201);
 	expect(screen.queryByText("Retry save")).toBeNull();
 	expect(screen.queryByLabelText("Instructions")).toBeNull();
@@ -3632,7 +3632,7 @@ it("refreshes elapsed schedule previews with the reviewed anchor and withholds s
 it("checks profile availability again before sending a fresh schedule", async () => {
 	const { respond, writes } = await startSchedule();
 	await act(async () => { fireEvent.click(button("Create automation")); });
-	const removed = { ...authoring, standaloneProfiles: [] };
+	const removed = { ...authoring, agents: [] };
 	await respond("getAutomationCapabilities", removed); // preflight
 	await respond("getAutomationCapabilities", removed); // refreshed settings
 	expect(writes()).toHaveLength(0);

@@ -57,7 +57,7 @@ func TestAutomationRetryInterruptedRemoval(t *testing.T) {
 	ctx := t.Context()
 	base := t.TempDir()
 	run := domain.AutomationRunID("occurrence")
-	rec := domain.SessionRecord{ID: "s", ProjectID: "p", AutomationWorker: true, AutomationRunID: &run, IsTerminated: true}
+	rec := domain.SessionRecord{ID: "s", ProjectID: "p", AutomationInvocation: true, AutomationRunID: &run, IsTerminated: true}
 	root, err := ReserveAutomation(base, rec)
 	require.NoError(t, err)
 	rec.Metadata.WorkspacePath = filepath.Join(root, "checkout")
@@ -89,7 +89,7 @@ func TestAutomationRetryFinalUnlink(t *testing.T) {
 	ctx := t.Context()
 	base := t.TempDir()
 	run := domain.AutomationRunID("occurrence")
-	rec := domain.SessionRecord{ID: "s", ProjectID: "p", AutomationWorker: true, AutomationRunID: &run, IsTerminated: true}
+	rec := domain.SessionRecord{ID: "s", ProjectID: "p", AutomationInvocation: true, AutomationRunID: &run, IsTerminated: true}
 	root, err := ReserveAutomation(base, rec)
 	require.NoError(t, err)
 	pending := root + ".removing"
@@ -107,7 +107,7 @@ func TestAutomationRetryFinalUnlink(t *testing.T) {
 
 func TestAutomationBaseOwnership(t *testing.T) {
 	run := domain.AutomationRunID("occurrence")
-	rec := domain.SessionRecord{ID: "s", ProjectID: "p", AutomationWorker: true, AutomationRunID: &run, IsTerminated: true}
+	rec := domain.SessionRecord{ID: "s", ProjectID: "p", AutomationInvocation: true, AutomationRunID: &run, IsTerminated: true}
 	parent := t.TempDir()
 	base := filepath.Join(parent, "Managed")
 	root, err := ReserveAutomation(base, rec)

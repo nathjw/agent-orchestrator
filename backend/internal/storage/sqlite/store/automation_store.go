@@ -108,7 +108,7 @@ func updateAutomation(ctx context.Context, q *gen.Queries, rec domain.Automation
 		newNext = timePtrToNullTime(&rec.NextRunAt)
 	}
 	row, err := q.UpdateAutomation(ctx, gen.UpdateAutomationParams{
-		AccountID:   rec.AccountID,
+		AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 		DisplayName: rec.DisplayName, Prompt: rec.Prompt, UseCase: rec.UseCase,
 		Kind: rec.Kind, Harness: rec.Harness, Model: rec.Model, Mode: rec.Mode, Effort: rec.Effort,
 		RruleText: rec.RRuleText, Timezone: rec.Timezone, Enabled: rec.Enabled,
@@ -135,7 +135,7 @@ func updateAutomation(ctx context.Context, q *gen.Queries, rec domain.Automation
 
 func automationVersionFromGen(row gen.AutomationVersion) domain.AutomationVersion {
 	return domain.AutomationVersion{
-		AutomationWorker: row.AutomationWorker, Target: row.Target, AccountID: row.AccountID,
+		ApprovalMode: domain.PermissionMode(row.ApprovalMode), UseMemories: row.UseMemories, MemoryScope: row.MemoryScope, Target: row.Target, AccountID: row.AccountID,
 
 		AutomationID: domain.AutomationID(row.AutomationID), Revision: row.Revision, ProjectID: domain.ProjectID(row.ProjectID),
 		DisplayName: row.DisplayName, Prompt: row.Prompt, Kind: domain.SessionKind(row.Kind), Harness: domain.AgentHarness(row.Harness),
@@ -280,8 +280,7 @@ func (s *Store) ClaimNextAutomationRun(ctx context.Context, now, leaseExpiresAt 
 
 func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 	return gen.InsertAutomationParams{
-		Target: rec.Target, AccountID: rec.AccountID,
-		AutomationWorker: rec.AutomationWorker,
+		Target: rec.Target, AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 
 		TemplateID:  rec.TemplateID,
 		ID:          rec.ID,
@@ -306,7 +305,7 @@ func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 
 func automationFromGen(row gen.Automation) domain.Automation {
 	return domain.Automation{
-		ArchivedAt: nullTimeToTimePtr(row.ArchivedAt), AutomationWorker: row.AutomationWorker, Target: row.Target, AccountID: row.AccountID,
+		ArchivedAt: nullTimeToTimePtr(row.ArchivedAt), ApprovalMode: domain.PermissionMode(row.ApprovalMode), UseMemories: row.UseMemories, MemoryScope: row.MemoryScope, Target: row.Target, AccountID: row.AccountID,
 
 		Revision:    row.Revision,
 		ID:          row.ID,
@@ -449,7 +448,7 @@ func automationRunFromGen(row gen.AutomationRun) domain.AutomationRun {
 	run := domain.AutomationRun{
 		Sequence: row.Sequence, Source: row.Source, RequestID: row.RequestID.String, RetryOf: domain.AutomationRunID(row.RetryOf.String), ReleasedFrom: nullInt64Ptr(row.ReleasedFrom), StopRequested: row.StopRequested,
 		WorktreeProjectID: domain.ProjectID(row.WorktreeProjectID),
-		Revision:          nullInt64Ptr(row.Revision), Standalone: row.Standalone, Held: row.Held, Stage: row.Stage, TurnResult: row.TurnResult,
+		Revision:          nullInt64Ptr(row.Revision), Standalone: row.Standalone, Held: row.Held, Stage: row.Stage, TurnResult: row.TurnResult, ChatTurnID: row.ChatTurnID,
 		ID:             row.ID,
 		AutomationID:   row.AutomationID,
 		ScheduledFor:   row.ScheduledFor,

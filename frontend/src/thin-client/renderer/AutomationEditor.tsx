@@ -69,8 +69,8 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 	const online = host.status === "connected";
 	const available = online && supported(caps);
 	const options = caps ?? edit.capabilities;
-	const profiles = options.standaloneProfiles;
-	const profileValid = matchingProfile(profiles, draft)?.efforts.includes(draft.effort);
+	const profiles = options.agents;
+	const profileValid = matchingProfile(profiles, draft);
 	const stale = conflict || !!(base && current.data && current.data.revision !== base.revision);
 	const invalid = caps && scheduleError(draft, caps);
 	const pausing = toggle && !draft.enabled;
@@ -128,7 +128,7 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 		: base ? "Save changes" : "Create automation";
 	const problem = !online ? "Host offline. Reconnect to continue." : !available ? "Editing is unavailable on this host."
 		: pending ? error : stale ? "Automation changed. Your edits have been kept."
-		: current.error?.message ?? (error || (!pausing && !profileValid ? "The selected account, model or effort is unavailable. Choose an available standalone profile." : ""));
+		: current.error?.message ?? (error || (!pausing && !profileValid ? "The selected agent or approval policy is unavailable." : ""));
 	const feedback = <>
 		{problem && <div role="alert" className="space-x-2 rounded-md bg-warning/10 p-3 text-warning">
 			{problem} {!online && reconnect && <Button variant="secondary" onClick={reconnect}>Reconnect</Button>}
@@ -183,7 +183,7 @@ export function AutomationEditor({ host, caps, edit, setEdit, close, refresh, re
 						</label>
 						{draft.prompt && (!bytes || bytes > 4096) && <p role="alert" className="text-destructive">Instructions must be 1 to 4096 bytes. Currently {bytes}.</p>}
 						<fieldset disabled={!available} className="min-w-0 space-y-4">
-							<AgentFields hostId={host.hostId} agent={draft} profiles={profiles} change={change} />
+							<AgentFields agent={draft} profiles={profiles} change={change} />
 							<ScheduleFields draft={draft} change={change} caps={options} preview={result}
 								error={invalid || preview.error?.message} />
 						</fieldset>

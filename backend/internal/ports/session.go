@@ -47,10 +47,10 @@ type SpawnConfig struct {
 	TaskParentID domain.SessionID
 	ProjectID    domain.ProjectID
 	IssueID      domain.IssueID
-	// AutomationWorker selects the isolated one-shot profile, never inferred from origin.
-	AutomationWorker   bool
-	AutomationWorktree bool
-	AutoMergeOverride  *bool
+	// AutomationInvocation fences the scheduler-owned lifecycle, independently of the agent.
+	AutomationInvocation  bool
+	AutomationMemoryScope string
+	AutoMergeOverride     *bool
 	// AutomationRunID makes one scheduled occurrence idempotent across daemon
 	// restarts. Ordinary interactive spawns leave this unset.
 	AutomationRunID *domain.AutomationRunID
@@ -216,4 +216,26 @@ type SpawnAttachment struct {
 	// inferred from the attachment's declared MIME type, or ".bin" for unknown types.
 	Ext  string
 	Data []byte
+}
+
+// UnattendedPermission describes provider behavior, not availability. Callers
+// must also check the host catalog and the negotiated controller. Codex Auto
+// can escalate to a human. Claude Auto and OpenCode's selective approval
+// callback can also ask. DSH Auto additionally requires an explicit
+// ChatCapabilityUnattendedAuto guarantee: its ordinary ACP callback can
+// fall through when the request has no allow-once option.
+func UnattendedPermission(h domain.AgentHarness, mode PermissionMode) bool {
+	switch h {
+	case domain.HarnessCodex:
+		return mode == PermissionModeDefault
+	case domain.HarnessDeepSeek:
+		return mode == PermissionModeAuto || mode == PermissionModeBypassPermissions
+	case domain.HarnessClaudeCode:
+		return mode == PermissionModeBypassPermissions
+	case domain.HarnessOpenCodeV2:
+		// Build/Plan cannot verify Bypass. The ACP callback can also
+		// fall through when no allow-once choice exists.
+		return false
+	}
+	return false
 }

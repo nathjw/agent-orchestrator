@@ -15,7 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -56,7 +56,7 @@ func TestWorktreeAutomationArchiveDuringCheckout(t *testing.T) {
 		_, err := svc.Control(ctx, "archive", domain.AutomationControl{Action: domain.AutomationArchive, AutomationID: a.ID, ExpectedRevision: a.Revision})
 		require.NoError(t, err)
 	}
-	require.ErrorContains(t, svc.Tick(ctx, a.NextRunAt), domain.ErrSessionChanged.Error())
+	require.Error(t, svc.Tick(ctx, a.NextRunAt))
 	require.Zero(t, st.calls.Load())
 	saved, err := svc.Get(ctx, a.ID)
 	require.NoError(t, err)
@@ -90,13 +90,12 @@ func (s *invocationFaults) SetSessionProvisionedWorkspace(ctx context.Context, i
 }
 
 func (s *invocationFaults) worker(root string, clock func() time.Time) (*automation.Service, *sessionmanager.Manager) {
-	d := isolatedDriver{generate: func(context.Context, ports.ChatStartConfig, string) (string, error) {
+	d := scheduledDriver{generate: func(context.Context, ports.ChatStartConfig, string) (string, error) {
 		s.calls.Add(1)
 		return "original answer", nil
 	}}
-	runtime := chat.New(chat.Options{Drivers: workerRegistry{driver: d}, Sessions: s.Store})
-	mgr := sessionmanager.New(sessionmanager.Deps{DataDir: root, Store: s, Clock: clock, Chat: chatLauncher{svc: runtime}})
-	return automation.New(automation.Deps{Store: s, Spawner: session.New(mgr, s.Store), Clock: clock, Profiles: standaloneProfiles}), mgr
+	mgr, _ := scheduledManager(s, s.Store, root, d, clock)
+	return automation.New(automation.Deps{Store: s, Spawner: session.New(mgr, s.Store), Clock: clock, Agents: mgr}), mgr
 }
 
 func TestStandaloneAutomationCaptureRetry(t *testing.T) {
@@ -112,7 +111,7 @@ func TestStandaloneAutomationCaptureRetry(t *testing.T) {
 				return nil
 			}
 			root := t.TempDir()
-			svc, mgr := st.worker(root, time.Now)
+			svc, _ := st.worker(root, time.Now)
 			a, err := svc.Create(ctx, standaloneInput())
 			require.NoError(t, err)
 			require.NoError(t, svc.Tick(ctx, a.NextRunAt))
@@ -120,9 +119,9 @@ func TestStandaloneAutomationCaptureRetry(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, rows, 1)
 			rec := rows[0]
-			require.Eventually(t, func() bool { return !mgr.LaunchInFlight(rec.ID) }, 3*time.Second, time.Millisecond)
+			waitTurn(t, st.Store, rec.ID)
 			restarted, _ := st.worker(root, time.Now)
-			if failures > 0 {
+			for failures > 0 {
 				require.ErrorContains(t, restarted.Reconcile(ctx), "capture unavailable")
 				d, err := svc.Detail(ctx, a.ID, *rec.AutomationRunID)
 				require.NoError(t, err)
@@ -143,52 +142,6 @@ func TestStandaloneAutomationCaptureRetry(t *testing.T) {
 			require.Empty(t, files)
 		})
 	}
-}
-
-func TestStandaloneAutomationShutdownDrain(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	st := &invocationFaults{Store: sqlitetest.MustOpen(t)}
-	writing := make(chan domain.AutomationTurn, 1)
-	release := make(chan struct{})
-	defer func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-	}()
-	st.capture = func(ctx context.Context, turn domain.AutomationTurn) error {
-		writing <- turn
-		select {
-		case <-release:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	svc, mgr := st.worker(t.TempDir(), time.Now)
-	a, err := svc.Create(ctx, standaloneInput())
-	require.NoError(t, err)
-	require.NoError(t, svc.Tick(ctx, a.NextRunAt))
-	var turn domain.AutomationTurn
-	select {
-	case turn = <-writing:
-	case <-time.After(3 * time.Second):
-		t.Fatal("capture did not start")
-	}
-	cancel()
-	deadline, done := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer done()
-	err = mgr.WaitBackgroundWorkers(deadline)
-	close(release)
-	require.Eventually(t, func() bool { return !mgr.LaunchInFlight(turn.SessionID) }, 3*time.Second, time.Millisecond)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.NoError(t, mgr.WaitBackgroundWorkers(t.Context()))
-	d, err := svc.Detail(t.Context(), a.ID, turn.ID)
-	require.NoError(t, err)
-	require.NotNil(t, d.Turn)
-	require.Equal(t, "original answer", d.Turn.Answer)
 }
 
 func TestStandaloneAutomationWorkspacePublication(t *testing.T) {
@@ -227,17 +180,6 @@ func TestStandaloneAutomationWorkspacePublication(t *testing.T) {
 			require.Len(t, rows, 1)
 			d, err := svc.Detail(ctx, a.ID, *rows[0].AutomationRunID)
 			require.NoError(t, err)
-			if scenario == "dirty" {
-				require.FileExists(t, filepath.Join(path, "keep"))
-				require.Equal(t, "cleanup", d.Run.Stage)
-				require.Nil(t, d.Run.FinishedAt)
-				restarted, _ := st.worker(root, clock)
-				require.Error(t, restarted.Reconcile(ctx))
-				require.NoError(t, os.Remove(filepath.Join(path, "keep")))
-				require.NoError(t, restarted.Reconcile(ctx))
-				require.NoDirExists(t, path)
-				return
-			}
 			require.Equal(t, domain.AutomationRunFailed, d.Run.Status)
 			require.NotNil(t, d.Turn)
 			if scenario == "failure-time" || scenario == "clock-skew" {
@@ -287,7 +229,7 @@ func TestWorktreeAutomationReleaseRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	rec := rows[0]
-	require.Eventually(t, func() bool { return !mgr.LaunchInFlight(rec.ID) }, 3*time.Second, time.Millisecond)
+	waitTurn(t, st.Store, rec.ID)
 	// Pause the ordinary sweep after selection, before the scheduler
 	// reclaims the private worktree and records its release.
 	_, err = mgr.Kill(ctx, rec.ID)
@@ -347,13 +289,12 @@ func TestWorktreeAutomationStopBeforeLaunchRegistration(t *testing.T) {
 	st := &workerStore{Store: sqlitetest.MustOpen(t)}
 	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: human, RegisteredAt: time.Now()}))
 	var calls atomic.Int32
-	driver := isolatedDriver{generate: func(context.Context, ports.ChatStartConfig, string) (string, error) {
+	driver := scheduledDriver{generate: func(context.Context, ports.ChatStartConfig, string) (string, error) {
 		calls.Add(1)
 		return "unexpected", nil
 	}}
-	runtime := chat.New(chat.Options{Drivers: workerRegistry{driver: driver}, Sessions: st.Store})
-	mgr := sessionmanager.New(sessionmanager.Deps{DataDir: root, Store: st, Chat: chatLauncher{svc: runtime}})
-	svc := automation.New(automation.Deps{Store: st.Store, Spawner: session.New(mgr, st.Store), Profiles: standaloneProfiles})
+	mgr, _ := scheduledManager(st, st.Store, root, driver, time.Now)
+	svc := automation.New(automation.Deps{Store: st.Store, Spawner: session.New(mgr, st.Store), Agents: mgr})
 	input := standaloneInput()
 	input.ProjectID, input.Target = "p", domain.AutomationWorktree
 	a, err := svc.Create(ctx, input)

@@ -52,7 +52,7 @@ func (s *Service) presentArtifacts(ctx context.Context, id domain.SessionID, in 
 		if err != nil {
 			return result, err
 		}
-		if found && rec.AutomationWorker && (id != rec.ID || pin || !workerArtifactOwner(ctx, rec)) {
+		if found && rec.AutomationInvocation && (id != rec.ID || in.Show || len(in.Results) != 0 || !workerArtifactOwner(ctx, rec)) {
 			return result, automationForbidden()
 		}
 	}

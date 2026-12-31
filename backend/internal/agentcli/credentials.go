@@ -94,7 +94,7 @@ func (b *Broker) Env(ctx context.Context, p Principal) (map[string]string, error
 	if actor, found, err := b.store.GetSession(ctx, domain.SessionID(p.SessionID)); err != nil {
 		return nil, err
 	} else if found {
-		if actor.AutomationWorker {
+		if actor.AutomationInvocation {
 			if actor.AutomationRunID == nil || actor.IsTerminated || p.ReviewID != "" || string(actor.ProjectID) != p.ProjectID || actor.CreatedAt.IsZero() {
 				return nil, fmt.Errorf("agent CLI: automation invocation unavailable")
 			}

@@ -121,7 +121,7 @@ internal fun checkLaunchModes(agent: String, body: Map<*, *>) {
         modes.distinct().size != modes.size) fail(Status.INCOMPATIBLE)
 }
 
-// Only isolated worker definitions cross this bridge. A state change is
+// Only standalone schedules cross this bridge. A state change is
 // intentionally a separate patch so a pause survives credential removal.
 private fun automationBody(name: String, body: Map<*, *>): String {
     val preview = name == "previewAutomation"
@@ -164,9 +164,15 @@ private fun automationBody(name: String, body: Map<*, *>): String {
     if (!patch || "enabled" !in body) {
         fields.add("harness")
         require(body["harness"] in chatAgents)
-        bounded("model", 256)
-        bounded("accountId", 128)
-        bounded("effort", 32)
+        fields.add("approvalMode")
+        require(body["approvalMode"] in approvalModes)
+        for ((key, limit) in mapOf("model" to 256, "accountId" to 128, "effort" to 32)) {
+            if (key in body) {
+                fields.add(key)
+                val value = body.text(key)
+                require(value.length <= limit && value == value.trim() && value.none { it.isISOControl() })
+            }
+        }
         if (!preview) {
             fields.addAll(listOf("displayName", "prompt"))
             val title = body.text("displayName")

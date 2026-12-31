@@ -186,13 +186,17 @@ const (
 	ChatCapabilityStreaming ChatCapability = "streaming"
 	ChatCapabilityTools     ChatCapability = "tools"
 	ChatCapabilityApprovals ChatCapability = "approvals"
-	ChatCapabilityInterrupt ChatCapability = "interrupt"
-	ChatCapabilitySteer     ChatCapability = "steer"
-	ChatCapabilityResume    ChatCapability = "resume"
-	ChatCapabilityHistory   ChatCapability = "history"
-	ChatCapabilityUsage     ChatCapability = "usage"
-	ChatCapabilityDiffs     ChatCapability = "diffs"
-	ChatCapabilityPlans     ChatCapability = "plans"
+
+	// ChatCapabilityUnattendedAuto guarantees that Auto has no human
+	// fallback, even for an unknown operation or missing allow-once option.
+	ChatCapabilityUnattendedAuto ChatCapability = "unattended-auto"
+	ChatCapabilityInterrupt      ChatCapability = "interrupt"
+	ChatCapabilitySteer          ChatCapability = "steer"
+	ChatCapabilityResume         ChatCapability = "resume"
+	ChatCapabilityHistory        ChatCapability = "history"
+	ChatCapabilityUsage          ChatCapability = "usage"
+	ChatCapabilityDiffs          ChatCapability = "diffs"
+	ChatCapabilityPlans          ChatCapability = "plans"
 	// ChatCapabilityPlanMode is a plan mode AO switches per turn, for a
 	// provider that does not offer one as a session setting of its own.
 	ChatCapabilityPlanMode ChatCapability = "plan_mode"
@@ -305,9 +309,7 @@ var PermissionModesStrictestFirst = []PermissionMode{
 
 // ChatStartConfig is what a driver needs to open a new provider conversation.
 type ChatStartConfig struct {
-	// AutomationAccountID pins a one-shot inference credential, never its secret.
-	AutomationAccountID string
-	SessionID           domain.SessionID
+	SessionID domain.SessionID
 	// DataDir is AO's state root. Provider bindings may write process-scoped
 	// configuration beneath it, but must never use the worktree or an OS-default
 	// application-data directory for AO-owned state.
@@ -1163,6 +1165,9 @@ type ChatEvent struct {
 	ProviderConversationID string
 	// ProviderItemID identifies the message or activity being reported.
 	ProviderItemID string
+	// AssistantPhase is set on completed messages when the provider
+	// distinguishes progress commentary from a final answer.
+	AssistantPhase string
 	// ProviderItemAliases carries replay-only historical identities that referred
 	// to the same item before an adapter introduced stronger namespacing. They are
 	// reconciliation hints, not new durable provider identities.
@@ -1402,16 +1407,4 @@ type ChatDriverRegistry interface {
 	// SupportsChat reports whether a harness has a Chat driver registered at
 	// all, without probing the local install.
 	SupportsChat(harness domain.AgentHarness) bool
-}
-
-// AutomationChatDriver is a separate, opt-in runtime contract. Ordinary Start,
-// background generation and a request to disable tools are not enforcement.
-// Preflight must reject unsupported hosts. Generate must enforce the same
-// isolation at launch, consume only the supplied environment and scratch root,
-// use fresh provider state and one inference credential, and expose no tools,
-// hooks, network, host files, config, history or secrets to the model.
-// It must release the runtime before returning, including on cancellation.
-type AutomationChatDriver interface {
-	PreflightAutomation(context.Context) error
-	GenerateAutomation(context.Context, ChatStartConfig, string) (string, error)
 }

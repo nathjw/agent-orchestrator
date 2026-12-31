@@ -91,7 +91,7 @@ func appendUserMessage(t *testing.T, store *sqlite.Store, session domain.Session
 func settleAssistantMessage(t *testing.T, store *sqlite.Store, conversationID, messageID, turnID, text string) {
 	t.Helper()
 	if err := store.SettleAssistantMessage(context.Background(), conversationID, messageID,
-		"provider-"+turnID, text, "assistant-"+messageID, testNow); err != nil {
+		"provider-"+turnID, text, "assistant-"+messageID, "", testNow); err != nil {
 		t.Fatalf("SettleAssistantMessage %s: %v", messageID, err)
 	}
 }

@@ -3,7 +3,6 @@ import { CalendarClock, Clock, ShieldCheck } from "lucide-react";
 import type { AutomationCapabilities, AutomationPreview, WorkerProfile } from "./client";
 import { Choice } from "./Choice";
 import { effortLabel } from "./ModelEffort";
-import { modelLabels } from "./modelLabels";
 import { agentName, join } from "./WorkFacts";
 import { scheduleClock, scheduleLabel } from "./automationModel";
 import { days, modes, ruleText, type Repeat, type ScheduleDraft, type Timing } from "./schedule";
@@ -17,24 +16,11 @@ const dayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Satur
 function AgentSettings({ c, profile: p, change }: {
 	c: AutomationCapabilities; profile: WorkerProfile; change: (p: WorkerProfile) => void;
 }) {
-	const rows = c.standaloneProfiles;
-	const harnesses = rows.filter(r => r.harness === p.harness);
-	const accounts = harnesses.filter(r => r.accountId === p.accountId);
-	const models = modelLabels(unique(accounts.map(r => r.model)).map(value => ({ value, name: value })));
-	const efforts = unique(accounts.filter(r => r.model === p.model).flatMap(r => r.efforts));
-	function select(r: typeof rows[number]) {
-		change({ harness: r.harness, accountId: r.accountId, model: r.model,
-			effort: r.efforts.includes(p.effort) ? p.effort : r.efforts[0] });
-	}
+	const rows = c.agents.filter(r => r.approvalModes.includes("auto") || r.harness === p.harness);
 	return <>
-		<Choice label="Harness" value={p.harness} rows={unique(rows.map(r => r.harness)).map(v => [v, agentName(v)])}
-			change={v => select(rows.find(r => r.harness === v)!)} />
-		<Choice label="Account" value={p.accountId} rows={unique(harnesses.map(r => r.accountId)).map(v => [v, v])}
-			change={v => select(harnesses.find(r => r.accountId === v)!)} />
-		<Choice label="Model" value={p.model} rows={models.map(m => [m.value, m.name])}
-			change={v => select(accounts.find(r => r.model === v)!)} />
-		<Choice label="Reasoning effort" value={p.effort} rows={efforts.map(e => [e, effortLabel(e)])}
-			change={effort => change({ ...p, effort })} />
+		<Choice label="Harness" value={p.harness} rows={rows.map(r => [r.harness, agentName(r.harness)])}
+			change={harness => harness !== p.harness && change({ harness, accountId: "", model: "", effort: "", approvalMode: "auto" })} />
+		<small>{join(p.accountId || "Default login", p.model || "Default model", p.approvalMode === "default" ? "Full access" : p.approvalMode)}</small>
 	</>;
 }
 
@@ -100,12 +86,12 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 	const { c, draft, change } = settings;
 	const { model, effort } = draft.profile;
 	return [
-		{ name: "Agent", summary: "Agent", detail: join(model, effortLabel(effort)),
+		{ name: "Agent", summary: "Agent", detail: join(model || "Default model", effortLabel(effort)),
 			fields: <AgentSettings c={c} profile={draft.profile} change={profile => change({ ...draft, profile })} /> },
 		{ name: "Schedule", summary: "Schedule", detail: join(timingLabel(draft.timing), !draft.enabled && "Paused"),
 			fields: <ScheduleSettings {...settings} /> },
 		{ name: "Workspace", summary: "Workspace", detail: "Standalone · No repository", fields: <>
-			<p>Each run starts a fresh conversation in an empty temporary folder. No shared history, memories, repository or queue.</p>
+			<p>Each run starts a fresh conversation in an empty temporary folder. No shared history, repository or queue. AO memories require opt-in.</p>
 			<small><ShieldCheck /> Auto Review and Auto Merge off</small>
 		</> },
 	];

@@ -386,15 +386,15 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	if err := s.checkOrdinaryCaller(ctx, cfg.ParentSessionID, source); err != nil {
 		return domain.Session{}, 0, 0, err
 	}
-	if cfg.AutomationWorker {
-		return s.SpawnAutomationWorker(ctx, cfg)
+	if cfg.AutomationRunID != nil && (caller.HasAgentScope(ctx) || caller.From(ctx) != "") {
+		return domain.Session{}, 0, 0, automationForbidden()
 	}
 	if cfg.TaskParentID != "" {
 		parent, err := s.GetRecord(ctx, cfg.TaskParentID)
 		if err != nil {
 			return domain.Session{}, 0, 0, err
 		}
-		if parent.AutomationWorker || parent.Kind != domain.KindWorker || parent.TaskParentID != "" || parent.IsTerminated || parent.IsTaskPreparation || parent.ProvisionState == domain.SessionProvisionFailed || parent.ProvisionState.IsProvisioning() || parent.Metadata.WorkspacePath == "" {
+		if parent.AutomationInvocation || parent.Kind != domain.KindWorker || parent.TaskParentID != "" || parent.IsTerminated || parent.IsTaskPreparation || parent.ProvisionState == domain.SessionProvisionFailed || parent.ProvisionState.IsProvisioning() || parent.Metadata.WorkspacePath == "" {
 			return domain.Session{}, 0, 0, apierr.Conflict("TASK_AGENT_PARENT_UNAVAILABLE", "Additional agents need an active session with a ready workspace", nil)
 		}
 		if strings.TrimSpace(cfg.DisplayName) == "" {
@@ -566,7 +566,7 @@ func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, pr
 		}
 	}
 	// CLI and orchestrator workers use this same naming policy as desktop tasks.
-	if !cfg.NameFromPrompt && cfg.Kind == domain.KindWorker && project.ID != "" &&
+	if !cfg.AutomationInvocation && !cfg.NameFromPrompt && cfg.Kind == domain.KindWorker && project.ID != "" &&
 		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" && strings.TrimSpace(cfg.Prompt) != "" {
 		cfg.NameFromPrompt = true
 		cfg.KeepDisplayName = cfg.DisplayName != ""
@@ -1707,13 +1707,21 @@ func (s *Service) GetRecord(ctx context.Context, id domain.SessionID) (domain.Se
 // Get returns one session as an enriched display model, or an apierr.NotFound
 // (SESSION_NOT_FOUND) if it is absent.
 func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
-	if err := s.checkOrdinaryCaller(ctx); err != nil {
+	signedRun := caller.HasAutomationScope(ctx)
+	if signedRun {
+		if caller.AgentSession(ctx) != string(id) || (caller.From(ctx) != "" && caller.From(ctx) != string(id)) {
+			return domain.Session{}, automationForbidden()
+		}
+	} else if err := s.checkOrdinaryCaller(ctx); err != nil {
 		return domain.Session{}, err
 	}
 	recoveryRevision := s.statusRecoveryRevision()
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
 		return domain.Session{}, fmt.Errorf("get %s: %w", id, err)
+	}
+	if signedRun && (!ok || !rec.AutomationInvocation || !workerArtifactOwner(ctx, rec)) {
+		return domain.Session{}, automationForbidden()
 	}
 	if !ok {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")

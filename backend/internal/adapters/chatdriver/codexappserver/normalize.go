@@ -1029,7 +1029,12 @@ func normalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
 			// with no text adds nothing.
 			return nil
 		}
+		phase := ""
+		if it.Phase != nil {
+			phase = string(*it.Phase)
+		}
 		return []ports.ChatEvent{{
+			AssistantPhase: phase,
 			Kind:           ports.ChatEventMessageCompleted,
 			ProviderTurnID: p.TurnID,
 			ProviderItemID: it.itemID(),

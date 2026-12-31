@@ -36,7 +36,7 @@ func insertAutomationReceipt(ctx context.Context, q *gen.Queries, req domain.Aut
 func automationReceipt(ctx context.Context, q *gen.Queries, req domain.AutomationRequest) (domain.Automation, bool, error) {
 	var saved domain.Automation
 	found, err := readAutomationReceipt(ctx, q, req, &saved)
-	saved.AutomationWorker = domain.RestrictedAutomation(saved.Target)
+
 	return saved, found, err
 }
 
@@ -86,12 +86,20 @@ func (s *Store) RunVersion(ctx context.Context, id domain.AutomationRunID) (doma
 	return automationVersionFromGen(row), err
 }
 
-// CaptureAutomationTurn binds the one-shot driver receipt and registered
+// CaptureAutomationTurn binds the Chat turn receipt and registered
 // artifacts to the unique owner before any stop or workspace cleanup.
 func (s *Store) CaptureAutomationTurn(ctx context.Context, turn domain.AutomationTurn) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "capture automation turn", func(q *gen.Queries) error {
+		run, err := q.GetAutomationRun(ctx, turn.ID)
+		if err != nil {
+			return err
+		}
+		if turn.TurnID != "" && turn.TurnID != run.ChatTurnID {
+			return domain.ErrSessionChanged
+		}
+		turn.TurnID = run.ChatTurnID
 		rows, err := q.ListSessionArtifacts(ctx, turn.SessionID)
 		if err != nil {
 			return err
@@ -124,5 +132,15 @@ func (s *Store) RecoverInvocationClaim(ctx context.Context, run domain.Automatio
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := s.qw.RecoverInvocationClaim(ctx, gen.RecoverInvocationClaimParams{ID: run.ID, AttemptCount: run.AttemptCount, UpdatedAt: now})
+	return err
+}
+
+func (s *Store) BindAutomationTurn(ctx context.Context, run domain.AutomationRunID, owner domain.SessionID, turn string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.BindAutomationTurn(ctx, gen.BindAutomationTurnParams{RunID: run, OwnerID: owner, TurnID: turn})
+	if err == nil && n != 1 {
+		return domain.ErrSessionChanged
+	}
 	return err
 }

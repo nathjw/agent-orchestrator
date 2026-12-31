@@ -102,51 +102,55 @@ type ArtifactOperation struct {
 }
 
 type Automation struct {
-	ID               domain.AutomationID
-	DisplayName      string
-	Prompt           string
-	Kind             domain.SessionKind
-	Harness          domain.AgentHarness
-	RruleText        string
-	Timezone         string
-	Enabled          bool
-	NextRunAt        time.Time
-	LastRunAt        sql.NullTime
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	Model            string
-	Mode             string
-	Effort           string
-	TemplateID       string
-	UseCase          string
-	Revision         int64
-	AutomationWorker bool
-	ProjectID        *domain.ProjectID
-	AccountID        string
-	Target           string
-	ArchivedAt       sql.NullTime
+	ID           domain.AutomationID
+	DisplayName  string
+	Prompt       string
+	Kind         domain.SessionKind
+	Harness      domain.AgentHarness
+	RruleText    string
+	Timezone     string
+	Enabled      bool
+	NextRunAt    time.Time
+	LastRunAt    sql.NullTime
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	Model        string
+	Mode         string
+	Effort       string
+	TemplateID   string
+	UseCase      string
+	Revision     int64
+	ProjectID    *domain.ProjectID
+	AccountID    string
+	Target       string
+	ArchivedAt   sql.NullTime
+	ApprovalMode string
+	UseMemories  bool
+	MemoryScope  string
 }
 
 type AutomationConfig struct {
-	AutomationID     string
-	Revision         int64
-	ProjectID        string
-	DisplayName      string
-	Prompt           string
-	Kind             string
-	Harness          string
-	Model            string
-	Mode             string
-	Effort           string
-	TemplateID       string
-	UseCase          string
-	RruleText        string
-	Timezone         string
-	Enabled          bool
-	SavedAt          time.Time
-	AutomationWorker bool
-	AccountID        string
-	Target           string
+	AutomationID string
+	Revision     int64
+	ProjectID    string
+	DisplayName  string
+	Prompt       string
+	Kind         string
+	Harness      string
+	Model        string
+	Mode         string
+	Effort       string
+	TemplateID   string
+	UseCase      string
+	RruleText    string
+	Timezone     string
+	Enabled      bool
+	SavedAt      time.Time
+	AccountID    string
+	Target       string
+	ApprovalMode string
+	UseMemories  bool
+	MemoryScope  string
 }
 
 type AutomationRequest struct {
@@ -184,28 +188,31 @@ type AutomationRun struct {
 	ReleasedFrom      sql.NullInt64
 	StopRequested     bool
 	HoldOnRelease     bool
+	ChatTurnID        string
 }
 
 type AutomationVersion struct {
-	AutomationID     string
-	Revision         int64
-	ProjectID        string
-	DisplayName      string
-	Prompt           string
-	Kind             string
-	Harness          string
-	Model            string
-	Mode             string
-	Effort           string
-	TemplateID       string
-	UseCase          string
-	RruleText        string
-	Timezone         string
-	Enabled          bool
-	SavedAt          time.Time
-	AutomationWorker bool
-	AccountID        string
-	Target           string
+	AutomationID string
+	Revision     int64
+	ProjectID    string
+	DisplayName  string
+	Prompt       string
+	Kind         string
+	Harness      string
+	Model        string
+	Mode         string
+	Effort       string
+	TemplateID   string
+	UseCase      string
+	RruleText    string
+	Timezone     string
+	Enabled      bool
+	SavedAt      time.Time
+	AccountID    string
+	Target       string
+	ApprovalMode string
+	UseMemories  bool
+	MemoryScope  string
 }
 
 type AwakeState struct {
@@ -385,6 +392,7 @@ type ConversationMessage struct {
 	Continuation        int64
 	AuthoredByUser      int64
 	MessageMetadataJson string
+	AssistantPhase      string
 }
 
 type ConversationMessagesFt struct {
@@ -600,6 +608,16 @@ type InboxVersion struct {
 	Ref     string
 	Project string
 	Version int64
+}
+
+type InvocationCleanup struct {
+	SessionID         string
+	RunID             string
+	ProjectID         string
+	SessionCreatedAt  time.Time
+	SessionGeneration int64
+	WorkspacePath     string
+	RepositoryPins    string
 }
 
 type ManagedHarnessRelease struct {
@@ -1070,7 +1088,7 @@ type Session struct {
 	TaskAgentTerminalGeneration      string
 	TaskType                         string
 	UseMemories                      bool
-	AutomationWorker                 bool
+	AutomationInvocation             bool
 }
 
 type SessionAgentAccount struct {

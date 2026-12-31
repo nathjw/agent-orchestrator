@@ -75,11 +75,11 @@ func TestWorktreeAutomationFreshMain(t *testing.T) {
 		input string
 	}
 	calls := make(chan call, 2)
-	sessions := standaloneSessions(st, root, isolatedDriver{generate: func(_ context.Context, c ports.ChatStartConfig, input string) (string, error) {
+	sessions := standaloneSessions(st, root, scheduledDriver{generate: func(_ context.Context, c ports.ChatStartConfig, input string) (string, error) {
 		calls <- call{c, input}
 		return "done", nil
 	}})
-	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Profiles: standaloneProfiles, Clock: func() time.Time { return now }})
+	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager, Clock: func() time.Time { return now }})
 	input := standaloneInput()
 	input.ProjectID, input.Target = "p", domain.AutomationWorktree
 	a, err := svc.Create(ctx, input)
@@ -96,14 +96,14 @@ func TestWorktreeAutomationFreshMain(t *testing.T) {
 			t.Fatal("missing invocation")
 		}
 		c := launch.c
-		waitWorker(t, sessions, c.SessionID)
+		waitTurn(t, st, c.SessionID)
 		rec, err := sessions.GetRecord(ctx, c.SessionID)
 		require.NoError(t, err)
-		require.True(t, c.Ephemeral && c.DisableNetwork && c.DisableTools && c.ReadOnly)
+		require.False(t, c.Ephemeral || c.DisableNetwork || c.DisableTools || c.ReadOnly)
 		require.Equal(t, ports.PermissionModeDefault, c.Permissions)
-		require.NotContains(t, c.Env, "GH_TOKEN")
+		require.Equal(t, "secret", c.Env["GH_TOKEN"])
 		require.NotEqual(t, c.WorkspacePath, c.Env["HOME"])
-		require.NotContains(t, c.SystemPrompt, "do not inherit")
+		require.Contains(t, c.SystemPrompt, automation.WorkerInstructions)
 		require.False(t, rec.AutoMergeEnabled || rec.AutoReviewEnabled || rec.AutoInjectReview || rec.AutoInjectCI || rec.UseMemories)
 		require.Equal(t, rec.Metadata.Prompt, launch.input)
 		require.Contains(t, launch.input, sha)
@@ -124,7 +124,7 @@ func TestWorktreeAutomationFreshMain(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(previous, file), []byte("discard"), 0600))
 		}
 		if i == 0 {
-			unknown := automation.New(automation.Deps{Store: st, Spawner: unconfirmedOwner{sessions}, Profiles: standaloneProfiles})
+			unknown := automation.New(automation.Deps{Store: st, Spawner: unconfirmedOwner{sessions}, Agents: sessions.manager})
 			require.Error(t, unknown.Reconcile(ctx))
 			run, _, err := st.GetAutomationRun(ctx, *rec.AutomationRunID)
 			require.NoError(t, err)
@@ -182,15 +182,15 @@ func TestWorktreeAutomationWorkspace(t *testing.T) {
 			}
 			require.NoError(t, st.UpsertWorkspaceProject(ctx, project, children))
 			calls := make(chan ports.ChatStartConfig, 1)
-			d := isolatedDriver{generate: func(_ context.Context, c ports.ChatStartConfig, _ string) (string, error) {
+			d := scheduledDriver{generate: func(_ context.Context, c ports.ChatStartConfig, _ string) (string, error) {
 				calls <- c
 				return "done", nil
 			}}
 			if scenario == "unsupported" {
-				d.unavailable = domain.ErrSessionChanged
+				d.startErr = domain.ErrSessionChanged
 			}
 			sessions := standaloneSessions(st, root, d)
-			svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Profiles: standaloneProfiles, Clock: func() time.Time { return now }})
+			svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager, Clock: func() time.Time { return now }})
 			input := standaloneInput()
 			input.ProjectID, input.Target = "p", domain.AutomationWorktree
 			a, err := svc.Create(ctx, input)
@@ -240,7 +240,7 @@ func TestWorktreeAutomationWorkspace(t *testing.T) {
 				case <-time.After(3 * time.Second):
 					t.Fatal("no launch")
 				}
-				waitWorker(t, sessions, c.SessionID)
+				waitTurn(t, st, c.SessionID)
 				for _, repo := range run.Repositories {
 					require.Equal(t, repo.SHA, automationGit(t, filepath.Join(c.WorkspacePath, repo.RelativePath), "rev-parse", "HEAD"))
 				}
@@ -273,7 +273,7 @@ func TestWorktreeAutomationWorkspace(t *testing.T) {
 				require.Error(t, tickErr)
 				require.Empty(t, calls)
 				require.Equal(t, domain.AutomationRunFailed, run.Status, run.ErrorMessage)
-				if scenario == "partial" {
+				if scenario == "partial" || scenario == "unsupported" {
 					require.Len(t, run.Repositories, 2)
 				} else {
 					require.Empty(t, run.Repositories)

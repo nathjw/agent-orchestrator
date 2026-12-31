@@ -80,7 +80,8 @@ func (s *Store) ListSessionCleanupFactsForSessions(ctx context.Context, ids []do
 // facts stale relative to the session's cleanup_generation, or a pending cleanup
 // due for retry at or before now. Terminal dispositions (removed / preserved_dirty
 // / failed / not_applicable) are excluded; only a user-triggered retry revisits
-// preserved_dirty / failed. The restorable-marker exclusion and terminal re-check
+// preserved_dirty / failed. An outstanding invocation release is always retried,
+// even if its facts were committed. The restore marker and terminal checks
 // are applied by the Go finalizer under the per-session lock, not in SQL.
 //
 // It runs as raw SQL rather than a sqlc query because sqlc 1.31's SQLite parser
@@ -93,7 +94,8 @@ FROM sessions s
 LEFT JOIN session_cleanup_facts f ON f.session_id = s.id
 WHERE s.is_terminated = 1
   AND (
-      f.session_id IS NULL
+      EXISTS (SELECT 1 FROM invocation_cleanup i WHERE i.session_id = s.id)
+      OR f.session_id IS NULL
       OR f.session_generation < s.cleanup_generation
       OR (
           f.workspace_disposition = 'pending'
@@ -137,4 +139,39 @@ func sessionCleanupFromGen(row gen.SessionCleanupFact) domain.SessionCleanupReco
 		FailureCode:          row.FailureCode,
 		ReportOnly:           row.ReportOnly,
 	}
+}
+
+// InvocationCleanup retrieves deletion evidence only for the unchanged
+// reservation. This identity is never written back to the detached session.
+func (s *Store) InvocationCleanup(ctx context.Context, rec domain.SessionRecord) (domain.AutomationRunID, []domain.AutomationRepository, error) {
+	row, err := s.qr.GetInvocationCleanup(ctx, string(rec.ID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	if row.RunID == "" || row.ProjectID != string(rec.ProjectID) || !row.SessionCreatedAt.Equal(rec.CreatedAt) ||
+		row.SessionGeneration != rec.CleanupGeneration || row.WorkspacePath != rec.Metadata.WorkspacePath {
+		return "", nil, domain.ErrSessionChanged
+	}
+	var pins []domain.AutomationRepository
+	if row.RepositoryPins != "" {
+		if err := json.Unmarshal([]byte(row.RepositoryPins), &pins); err != nil {
+			return "", nil, err
+		}
+	}
+	return domain.AutomationRunID(row.RunID), pins, nil
+}
+
+// FinishInvocationCleanup requires a matching durable release. A failed
+// write leaves the reservation in the next sweep even if facts were saved.
+func (s *Store) FinishInvocationCleanup(ctx context.Context, id domain.SessionID, run domain.AutomationRunID) error {
+	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
+		n, err := q.FinishInvocationCleanup(ctx, gen.FinishInvocationCleanupParams{SessionID: string(id), RunID: string(run)})
+		if err == nil && n != 1 {
+			return domain.ErrSessionChanged
+		}
+		return err
+	})
 }

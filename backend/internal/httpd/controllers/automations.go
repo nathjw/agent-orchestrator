@@ -61,16 +61,20 @@ func (c *AutomationsController) capabilities(w http.ResponseWriter, r *http.Requ
 		apispec.NotImplemented(w, r, "GET", "/api/v1/automations/capabilities")
 		return
 	}
-	profiles := []AutomationProfileResponse{}
+	agents := []AutomationAgentResponse{}
 	if svc, ok := c.Svc.(interface {
-		Profiles(context.Context) []domain.AutomationProfile
+		Agents(context.Context, domain.ProjectID) []domain.AutomationAgent
 	}); ok && launchOperator(r) {
-		for _, p := range svc.Profiles(r.Context()) {
-			profiles = append(profiles, AutomationProfileResponse{AccountID: p.AccountID, Harness: string(p.Harness), Model: p.Model, Efforts: p.Efforts})
+		for _, a := range svc.Agents(r.Context(), domain.ProjectID(r.URL.Query().Get("projectId"))) {
+			modes := []string{}
+			for _, mode := range a.ApprovalModes {
+				modes = append(modes, string(mode))
+			}
+			agents = append(agents, AutomationAgentResponse{Harness: string(a.Harness), ApprovalModes: modes, Unavailable: a.Unavailable, MemoryStatus: a.MemoryStatus, MemoryScope: a.MemoryScope})
 		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, AutomationCapabilitiesResponse{
-		RunControls: launchOperator(r), Worktree: true, Standalone: true, StandaloneProfiles: profiles, RunDetail: true,
+		RunControls: launchOperator(r), Worktree: true, Standalone: true, Agents: agents, RunDetail: true,
 		Kinds:              []string{string(domain.KindWorker), string(domain.KindOrchestrator)},
 		ConditionalUpdates: true, Versions: true, Preview: true, MaxPreviewCount: automationsvc.MaxPreviewCount,
 		MinimumIntervalSeconds: 60, TimezoneFormat: "IANA", RRuleInterval: true, FiniteRules: false,
@@ -100,7 +104,9 @@ func (c *AutomationsController) preview(w http.ResponseWriter, r *http.Request) 
 	}
 	result, err := c.Svc.Preview(r.Context(), automationsvc.PreviewInput{
 		ProjectID: domain.ProjectID(req.ProjectID),
-		Target:    req.Target, AccountID: req.AccountID, Harness: domain.AgentHarness(req.Harness), Model: req.Model, Effort: req.Effort, AutomationID: domain.AutomationID(req.AutomationID), RRule: req.RRule, Cron: req.Cron,
+		Target:    req.Target, AccountID: req.AccountID, ApprovalMode: (*domain.PermissionMode)(req.ApprovalMode),
+		UseMemories: req.UseMemories, MemoryScope: req.MemoryScope, Harness: (*domain.AgentHarness)(req.Harness),
+		Model: req.Model, Effort: req.Effort, AutomationID: domain.AutomationID(req.AutomationID), RRule: req.RRule, Cron: req.Cron,
 		Timezone: req.Timezone, Count: req.Count,
 	})
 	if err != nil {
@@ -154,7 +160,7 @@ func (c *AutomationsController) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, err := c.Svc.Create(r.Context(), automationsvc.CreateInput{
-		Target: req.Target, RequestID: req.RequestID, AccountID: req.AccountID,
+		Target: req.Target, RequestID: req.RequestID, AccountID: req.AccountID, ApprovalMode: domain.PermissionMode(req.ApprovalMode), UseMemories: req.UseMemories, MemoryScope: req.MemoryScope,
 		ProjectID: domain.ProjectID(req.ProjectID), DisplayName: req.DisplayName, Prompt: req.Prompt, TemplateID: req.TemplateID, UseCase: req.UseCase,
 		Kind: domain.SessionKind(req.Kind), Harness: domain.AgentHarness(req.Harness), RRule: req.RRule,
 		Cron: req.Cron, Timezone: req.Timezone, Enabled: req.Enabled,
@@ -240,11 +246,11 @@ func (c *AutomationsController) update(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if (req.Enabled != nil || req.RequestID != "" || req.AccountID != nil) && !allowLaunchControl(w, r) {
+	if (req.Enabled != nil || req.RequestID != "" || req.AccountID != nil || req.ApprovalMode != nil || req.UseMemories != nil || req.MemoryScope != nil) && !allowLaunchControl(w, r) {
 		return
 	}
 	input := automationsvc.UpdateInput{
-		RequestID: req.RequestID, AccountID: req.AccountID,
+		RequestID: req.RequestID, AccountID: req.AccountID, ApprovalMode: (*domain.PermissionMode)(req.ApprovalMode), UseMemories: req.UseMemories, MemoryScope: req.MemoryScope,
 		ExpectedRevision: req.ExpectedRevision, UseCase: req.UseCase, Model: req.Model,
 		Mode: req.Mode, Effort: req.Effort, DisplayName: req.DisplayName,
 		Prompt: req.Prompt, RRule: req.RRule, Cron: req.Cron,
@@ -311,7 +317,7 @@ func automationResponse(rec domain.Automation) AutomationResponse {
 		latest = &response
 	}
 	return AutomationResponse{
-		ArchivedAt: rec.ArchivedAt, Target: rec.Target, AccountID: rec.AccountID,
+		ArchivedAt: rec.ArchivedAt, Target: rec.Target, AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 		Revision: rec.Revision, ID: string(rec.ID), ProjectID: string(rec.ProjectID),
 		DisplayName: rec.DisplayName, Prompt: rec.Prompt, TemplateID: rec.TemplateID,
 		UseCase: rec.UseCase, Kind: string(rec.Kind), Harness: string(rec.Harness),
@@ -384,7 +390,7 @@ func encodeAutomationCursor(offset int64) string {
 
 func automationVersionResponse(v domain.AutomationVersion) AutomationVersionResponse {
 	return AutomationVersionResponse{
-		Target: v.Target, AccountID: v.AccountID,
+		Target: v.Target, AccountID: v.AccountID, ApprovalMode: string(v.ApprovalMode), UseMemories: v.UseMemories, MemoryScope: v.MemoryScope,
 		AutomationID: string(v.AutomationID), Revision: v.Revision, ProjectID: string(v.ProjectID), DisplayName: v.DisplayName, Prompt: v.Prompt,
 		Kind: string(v.Kind), Harness: string(v.Harness), Model: v.Model, Mode: v.Mode, Effort: v.Effort,
 		TemplateID: v.TemplateID, UseCase: v.UseCase, RRule: v.RRuleText, Timezone: v.Timezone, Enabled: v.Enabled, SavedAt: v.SavedAt,
@@ -410,7 +416,7 @@ func (c *AutomationsController) detail(w http.ResponseWriter, r *http.Request) {
 		res.Settings = &v
 	}
 	if t := detail.Turn; t != nil {
-		res.Turn = &AutomationTurnResponse{ID: string(t.ID), SessionID: string(t.SessionID), StartedAt: t.StartedAt, FinishedAt: t.FinishedAt, Outcome: t.Outcome, Answer: t.Answer, Truncated: t.Truncated, Error: t.Error, Artifacts: []AutomationArtifactResponse{}}
+		res.Turn = &AutomationTurnResponse{TurnID: t.TurnID, EffectiveApprovalMode: string(t.EffectiveApprovalMode), ID: string(t.ID), SessionID: string(t.SessionID), StartedAt: t.StartedAt, FinishedAt: t.FinishedAt, Outcome: t.Outcome, Answer: t.Answer, Truncated: t.Truncated, Error: t.Error, Artifacts: []AutomationArtifactResponse{}}
 		for _, a := range t.Artifacts {
 			res.Turn.Artifacts = append(res.Turn.Artifacts, AutomationArtifactResponse{ID: a.ID, Path: a.Path})
 		}

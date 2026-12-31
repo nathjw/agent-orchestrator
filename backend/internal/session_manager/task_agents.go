@@ -24,7 +24,7 @@ func (m *Manager) taskAgentParent(ctx context.Context, id domain.SessionID) (dom
 	if !ok {
 		return rec, ErrNotFound
 	}
-	if rec.AutomationWorker || rec.Kind != domain.KindWorker || rec.TaskParentID != "" || rec.IsTerminated || rec.IsTaskPreparation || rec.ProvisionState.IsProvisioning() || rec.ProvisionState == domain.SessionProvisionFailed {
+	if rec.AutomationInvocation || rec.Kind != domain.KindWorker || rec.TaskParentID != "" || rec.IsTerminated || rec.IsTaskPreparation || rec.ProvisionState.IsProvisioning() || rec.ProvisionState == domain.SessionProvisionFailed {
 		return rec, fmt.Errorf("additional agents require an active session with a ready workspace")
 	}
 	info, err := os.Stat(rec.Metadata.WorkspacePath)

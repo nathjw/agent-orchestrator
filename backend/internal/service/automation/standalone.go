@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type receiptStore interface {
@@ -19,23 +19,33 @@ type receiptStore interface {
 	SaveAutomationWithReceipt(context.Context, domain.AutomationRequest, domain.Automation, *time.Time, bool) (domain.Automation, bool, error)
 }
 
-func (s *Service) Profiles(ctx context.Context) []domain.AutomationProfile {
-	if s.profiles == nil {
-		return nil
-	}
-	return s.profiles(ctx)
+type AgentSettings interface {
+	AutomationAgent(context.Context, domain.ProjectID, domain.AgentHarness) domain.AutomationAgent
+	ValidateAutomationAgent(context.Context, domain.Automation) error
 }
 
-func (s *Service) validateProfile(ctx context.Context, rec domain.Automation) error {
-	validTarget := rec.Target == domain.AutomationStandalone && rec.ProjectID == "" || rec.Target == domain.AutomationWorktree && rec.ProjectID != ""
-	if validTarget && rec.Kind == domain.KindWorker && rec.Mode == "" && rec.AccountID != "" && rec.Harness.IsKnown() && rec.Model != "" && rec.Effort != "" {
-		for _, p := range s.Profiles(ctx) {
-			if p.AccountID == rec.AccountID && p.Harness == rec.Harness && p.Model == rec.Model && slices.Contains(p.Efforts, rec.Effort) {
-				return nil
-			}
+func (s *Service) Agents(ctx context.Context, project domain.ProjectID) []domain.AutomationAgent {
+	var result []domain.AutomationAgent
+	if s.agents != nil {
+		for _, h := range domain.AllHarnesses {
+			result = append(result, s.agents.AutomationAgent(ctx, project, h))
 		}
 	}
-	return apierr.Invalid("INVALID_AUTOMATION_PROFILE", "Select an available isolated Chat worker account, harness, model and effort for this target without mode overrides", nil)
+	return result
+}
+
+func (s *Service) validateAgent(ctx context.Context, rec domain.Automation) error {
+	validTarget := rec.Target == domain.AutomationStandalone && rec.ProjectID == "" || rec.Target == domain.AutomationWorktree && rec.ProjectID != ""
+	if !validTarget || rec.Kind != domain.KindWorker || rec.Mode != "" || !rec.Harness.IsKnown() || s.agents == nil || strings.TrimSpace(rec.AccountID) != rec.AccountID {
+		return apierr.Invalid("INVALID_AUTOMATION_AGENT", "Select an available Chat agent for this workspace", nil)
+	}
+	if !ports.UnattendedPermission(rec.Harness, rec.ApprovalMode) {
+		return apierr.Invalid("INVALID_AUTOMATION_APPROVAL", "Explicitly choose a supported approval policy that never asks a person", nil)
+	}
+	if rec.UseMemories && rec.MemoryScope != "host" && rec.MemoryScope != "project" || !rec.UseMemories && rec.MemoryScope != "" {
+		return apierr.Invalid("INVALID_AUTOMATION_MEMORIES", "Review the memory source or turn memories off", nil)
+	}
+	return s.agents.ValidateAutomationAgent(ctx, rec)
 }
 
 func requestError(err error) error {

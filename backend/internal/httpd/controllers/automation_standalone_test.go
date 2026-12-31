@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -22,12 +23,7 @@ func TestAutomationStandaloneAuthoring(t *testing.T) {
 	st := sqlitetest.MustOpen(t)
 	now := time.Date(2026, 3, 6, 8, 0, 0, 0, time.UTC)
 	available := true
-	svc := automation.New(automation.Deps{Store: st, Clock: func() time.Time { return now }, Profiles: func(context.Context) []domain.AutomationProfile {
-		if !available {
-			return nil
-		}
-		return []domain.AutomationProfile{{AccountID: "test", Harness: domain.HarnessCodex, Model: "demo", Efforts: []string{"low"}}}
-	}})
+	svc := automation.New(automation.Deps{Store: st, Clock: func() time.Time { return now }, Agents: testScheduledAgents{available: &available}})
 	router := automationTestRouter(svc)
 	call := func(method, path, body string, status int, out any) string {
 		t.Helper()
@@ -42,10 +38,17 @@ func TestAutomationStandaloneAuthoring(t *testing.T) {
 	var caps AutomationCapabilitiesResponse
 	call("GET", "/capabilities", "", 200, &caps)
 	require.True(t, caps.Standalone && caps.RunDetail)
-	require.Len(t, caps.StandaloneProfiles, 1)
-	const profile = `"target":"standalone","harness":"codex","accountId":"test","model":"demo","effort":"low","rrule":"FREQ=MINUTELY","timezone":"UTC"`
+	require.Len(t, caps.Agents, len(domain.AllHarnesses))
+	const profile = `"target":"standalone","harness":"codex","approvalMode":"default","accountId":"test","model":"demo","effort":"low","rrule":"FREQ=MINUTELY","timezone":"UTC"`
 	const body = `{` + profile + `,"displayName":"One","prompt":"hello","kind":"worker","requestId":"create","enabled":false}`
 	call("POST", "", body+"{}", 400, nil)
+	for _, mode := range []string{"", "auto", "ask", "accept-edits", "bypass-permissions", "unknown"} {
+		forged := strings.Replace(profile, "default", mode, 1)
+		call("POST", "/preview", "{"+forged+"}", 400, nil)
+		call("POST", "", strings.Replace(body, profile, forged, 1), 400, nil)
+	}
+	call("POST", "/preview", "{"+profile+`,"useMemories":true}`, 400, nil)
+	call("POST", "", strings.Replace(body, profile, profile+`,"useMemories":true`, 1), 400, nil)
 	req := httptest.NewRequest("POST", "/automations", strings.NewReader(body))
 	req.Header.Set(caller.Header, "some-agent")
 	w := httptest.NewRecorder()
@@ -67,6 +70,8 @@ func TestAutomationStandaloneAuthoring(t *testing.T) {
 	require.False(t, created.Automation.Enabled)
 	require.Equal(t, preview.NextRuns[0], created.Automation.NextRunAt)
 	path := "/" + created.Automation.ID
+	call("PATCH", path, `{"requestId":"edit","expectedRevision":1,"approvalMode":"auto"}`, 400, nil)
+	call("POST", "/preview", `{"automationId":"`+created.Automation.ID+`","approvalMode":""}`, 400, nil)
 	var inherited PreviewAutomationResponse
 	call("POST", "/preview", `{"automationId":"`+created.Automation.ID+`"}`, 200, &inherited)
 	require.Equal(t, automation.WorkerInstructions, inherited.WorkerInstructions)
@@ -136,4 +141,16 @@ func TestAutomationStandaloneAuthoring(t *testing.T) {
 	call("GET", path+"/runs", "", 200, &history)
 	require.Len(t, history.Runs, 3)
 	call("DELETE", path, "", 409, nil)
+}
+
+type testScheduledAgents struct{ available *bool }
+
+func (a testScheduledAgents) AutomationAgent(_ context.Context, _ domain.ProjectID, h domain.AgentHarness) domain.AutomationAgent {
+	return domain.AutomationAgent{Harness: h, ApprovalModes: []domain.PermissionMode{domain.PermissionModeDefault}}
+}
+func (a testScheduledAgents) ValidateAutomationAgent(_ context.Context, r domain.Automation) error {
+	if a.available != nil && !*a.available || r.AccountID != "test" || r.Model != "demo" || r.Effort != "low" {
+		return apierr.Invalid("INVALID_AUTOMATION_AGENT", "Unavailable", nil)
+	}
+	return nil
 }

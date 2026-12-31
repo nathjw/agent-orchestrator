@@ -292,9 +292,7 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	live := &fakeEventSubscriber{}
 	queue, store := androidQueue(t)
 	projects.Manager = project.New(store)
-	schedules := automation.New(automation.Deps{Store: store, Profiles: func(context.Context) []domain.AutomationProfile {
-		return []domain.AutomationProfile{{AccountID: "test", Harness: domain.HarnessCodex, Model: "demo", Efforts: []string{"low"}}}
-	}})
+	schedules := automation.New(automation.Deps{Store: store, Agents: testScheduledAgents{}})
 	schedule, err := schedules.Create(t.Context(), automation.CreateInput{
 		ProjectID: "lab", DisplayName: "Survey", Prompt: "Review routes", Kind: domain.KindWorker,
 		RRule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=30", Timezone: "UTC",
@@ -551,4 +549,13 @@ func (s *androidSessions) GetWorkspaceSelectionFileRevision(ctx context.Context,
 	return session.WorkspaceFileRevision{SessionID: id, Path: input.Path, Side: input.Side, OriginalPath: input.Path,
 		FileFingerprint: input.ExpectedFileFingerprint, WorkspaceVersion: strings.Repeat("f", 64), Exists: true,
 		Size: int64(len(original)), Content: original, Encoding: "utf-8", Revision: digest}, nil
+}
+
+type testScheduledAgents struct{ available *bool }
+
+func (a testScheduledAgents) AutomationAgent(_ context.Context, _ domain.ProjectID, h domain.AgentHarness) domain.AutomationAgent {
+	return domain.AutomationAgent{Harness: h, ApprovalModes: []domain.PermissionMode{domain.PermissionModeDefault}}
+}
+func (a testScheduledAgents) ValidateAutomationAgent(_ context.Context, r domain.Automation) error {
+	return nil
 }

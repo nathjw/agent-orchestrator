@@ -207,8 +207,8 @@ func ReserveAutomation(base string, rec domain.SessionRecord) (string, error) {
 }
 
 func ReclaimAutomation(ctx context.Context, base string, rec domain.SessionRecord, pins []domain.AutomationRepository) error {
-	if !rec.IsTerminated || !rec.AutomationWorker || rec.AutomationRunID == nil ||
-		rec.Metadata.RuntimeHandleID != "" || rec.Metadata.RuntimeLaunchID != "" || rec.Metadata.ProviderConversationID != "" {
+	if !rec.IsTerminated || !rec.AutomationInvocation || rec.AutomationRunID == nil ||
+		rec.Metadata.RuntimeHandleID != "" || rec.Metadata.RuntimeLaunchID != "" {
 		return ErrUnsafePath
 	}
 	physical, err := automationBase(base)

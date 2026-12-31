@@ -255,7 +255,7 @@ func TestDeferredReceiptPreservesAnnotationsOnHumanCarrierAndReply(t *testing.T)
 	if err := s.CompleteQueuedBatch(ctx, conversation, []string{"agent", "result"}, "provider", "", at); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SettleAssistantMessage(ctx, conversation, "item", "provider", "Done", "reply", at); err != nil {
+	if err := s.SettleAssistantMessage(ctx, conversation, "item", "provider", "Done", "reply", "", at); err != nil {
 		t.Fatal(err)
 	}
 	read := func() []domain.ConversationMessage {

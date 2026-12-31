@@ -30,7 +30,7 @@ func (s *Service) Raise(ctx context.Context, project domain.ProjectID, actorID d
 	if err != nil {
 		return domain.WorkQueueItem{}, err
 	}
-	if actorID == "" || !found || actor.AutomationWorker || project == "" || actor.ProjectID != project || actor.IsTerminated || actor.TaskAgentLocked || actor.TaskAgentArchived {
+	if actorID == "" || !found || actor.AutomationInvocation || project == "" || actor.ProjectID != project || actor.IsTerminated || actor.TaskAgentLocked || actor.TaskAgentArchived {
 		return domain.WorkQueueItem{}, apierr.Forbidden("WORK_QUEUE_AGENT_REQUIRED", "A live agent in this project is required to raise a draft")
 	}
 

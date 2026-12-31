@@ -461,8 +461,8 @@ type SessionRecord struct {
 	TaskAgentTerminalGeneration string    `json:"-"`
 	ID                          SessionID `json:"id"`
 	ProjectID                   ProjectID `json:"projectId,omitempty"`
-	// AutomationWorker stays restricted even if the schedule is deleted.
-	AutomationWorker bool `json:"-"`
+	// AutomationInvocation retains scheduler ownership even if the run is detached.
+	AutomationInvocation bool `json:"-"`
 	// AutomationRunID is the optional durable origin for an unattended spawn.
 	// It is internal lifecycle data, not part of the session API read model.
 	AutomationRunID *AutomationRunID `json:"-"`
@@ -625,7 +625,7 @@ type SessionProvisionStep struct {
 
 // ExecutionBlocked is independent of activity: reading history never clears it.
 func (s SessionRecord) ExecutionBlocked() bool {
-	return s.AutomationWorker || s.TaskCostLimitReached || (s.TaskLifecycle != "" && s.TaskLifecycle != TaskOpen) || s.TaskOperationID != "" || s.TaskAgentLocked || s.TaskAgentArchived || s.TaskAgentStopPending || s.WorkQueueHeld
+	return s.AutomationInvocation || s.TaskCostLimitReached || (s.TaskLifecycle != "" && s.TaskLifecycle != TaskOpen) || s.TaskOperationID != "" || s.TaskAgentLocked || s.TaskAgentArchived || s.TaskAgentStopPending || s.WorkQueueHeld
 }
 
 // EligibleForChatHibernation is the cheap durable-fact filter. The chat service

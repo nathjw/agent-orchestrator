@@ -32,7 +32,7 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 	const query = useAutomationPages(client, list, (api, signal, cursor) =>
 		definitions(api, signal, cursor, bridgeIdentifier(filter) ? filter : undefined));
 	const author = useAuthoring(client);
-	const create = author.c && modes(author.c).length > 0 && author.c.standaloneProfiles.length > 0;
+	const create = author.c && modes(author.c).length > 0 && author.c.agents.some(p => p.approvalModes.includes("auto"));
 	const term = search.trim().toLowerCase();
 	const rows = query.value?.rows.filter(row => (filter === "*" || row.projectId === filter) &&
 		row.displayName.toLowerCase().includes(term)) ?? [];
@@ -47,7 +47,7 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 		<ReadingPane key={JSON.stringify([filter, search])} scope={{ ...list, agent: search }} label="Automation list" refresh={query.refreshFromHead}>
 			<section className="schedules">
 				<Choice label="Project" value={filter} change={choose} rows={[["*", "All projects"], ...names]} />
-				{author.c && !create && <p className="hint">This host has no available standalone profile or schedule.</p>}
+				{author.c && !create && <p className="hint">This host has no available unattended agent or schedule.</p>}
 				<ReadStatus query={query} name="automations" client={client} reconnect={reconnect} />
 				{query.verified && !rows.length && <div className="schedule-empty" role="status">
 					{filtered ? <Search /> : <CalendarClock />}
@@ -222,7 +222,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 					{standalone && (!definition.enabled || latest?.held) &&
 						<p>Earlier held matches stay held on resume. Only future matches can start.</p>}
 					{canEdit && !available(author.c!, profileOf(definition)) &&
-						<p role="alert">The saved agent is unavailable. Edit to choose an available account and model.</p>}
+						<p role="alert">The saved agent is unavailable. Check the login and approval policy on the host.</p>}
 					{standalone && author.c && !canEdit && <small>Read-only on this phone. The saved settings are unsupported.</small>}
 					{listWork && <>
 						<ReadStatus query={history} name="run history" client={client} />
@@ -250,7 +250,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 						{join(definition.model || "Default model", definition.effort && capitalise(definition.effort))}</Fact>
 					{standalone ? <>
 						<Fact icon={Folder} name="Standalone" note="No repository or queue">Temporary folder</Fact>
-						<Fact icon={MessageSquare} name="New conversation" note="Auto Review and Auto Merge off">No shared history or memories</Fact>
+						<Fact icon={MessageSquare} name="New conversation" note="Auto Review and Auto Merge off">No shared history</Fact>
 					</> : <Fact icon={Folder} name="Project" note={capitalise(definition.kind)}>{projectLabel}</Fact>}
 					<Fact icon={CalendarClock} name="Schedule" note={definition.timezone}><span className="schedule-prompt">{scheduleLabel(definition.rrule)}</span></Fact>
 				</dl>

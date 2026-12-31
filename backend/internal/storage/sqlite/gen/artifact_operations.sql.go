@@ -18,6 +18,9 @@ JOIN conversations c ON c.id=t.conversation_id JOIN sessions s ON s.id=t.handled
 WHERE t.id=?1 AND t.handled_by_session_id=?2
 AND t.state='running' AND s.session_mode='chat' AND c.current_session_id=s.id
 AND c.active_branch_id=t.branch_id
+AND (NOT s.automation_invocation OR EXISTS(
+    SELECT 1 FROM automation_runs r WHERE r.id=s.automation_run_id AND r.chat_turn_id=t.id
+    AND r.status IN ('spawning','running') AND NOT r.stop_requested AND r.turn_result=''))
 `
 
 type ArtifactOperationTurnParams struct {
@@ -108,6 +111,9 @@ VALUES(?1, ?2, ?3, (
  WHERE t.handled_by_session_id=?1 AND s.session_mode='chat'
  AND t.state='running' AND t.provider_turn_id<>'' AND t.handled_by_review_id IS NULL
  AND c.current_session_id=s.id AND c.active_branch_id=t.branch_id
+ AND (NOT s.automation_invocation OR EXISTS(
+    SELECT 1 FROM automation_runs r WHERE r.id=s.automation_run_id AND r.chat_turn_id=t.id
+    AND r.status IN ('spawning','running') AND NOT r.stop_requested AND r.turn_result=''))
  ORDER BY t.started_at DESC LIMIT 1
 )) ON CONFLICT(session_id,request_id) DO NOTHING
 `

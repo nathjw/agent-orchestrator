@@ -212,6 +212,7 @@ func changedFields(a domain.Automation, v domain.AutomationVersion) []string {
 	}{
 		{"displayName", a.DisplayName != v.DisplayName}, {"prompt", a.Prompt != v.Prompt}, {"kind", a.Kind != v.Kind},
 		{"harness", a.Harness != v.Harness}, {"model", a.Model != v.Model}, {"mode", a.Mode != v.Mode}, {"effort", a.Effort != v.Effort},
+		{"approvalMode", a.ApprovalMode != v.ApprovalMode}, {"useMemories", a.UseMemories != v.UseMemories}, {"memoryScope", a.MemoryScope != v.MemoryScope},
 		{"accountId", a.AccountID != v.AccountID}, {"useCase", a.UseCase != v.UseCase}, {"rrule", a.RRuleText != v.RRuleText},
 		{"timezone", a.Timezone != v.Timezone}, {"enabled", a.Enabled != v.Enabled},
 	} {

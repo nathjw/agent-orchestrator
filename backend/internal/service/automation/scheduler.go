@@ -171,30 +171,14 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		EffortOverride: definition.Model != "" || definition.Effort != "",
 		Prompt:         definition.Prompt, DisplayName: definition.DisplayName, DisplayNameExplicit: definition.DisplayName != "", AutomationRunID: &run.ID,
 	}
-	spawn := s.spawner.Spawn
-	if definition.AutomationWorker {
-		isolated, ok := s.spawner.(interface {
-			SpawnAutomationWorker(context.Context, ports.SpawnConfig) (domain.Session, int, int, error)
-		})
-		if !ok {
-			err := errors.New("session service cannot enforce isolated automation workers")
-			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, err.Error(), now)
-			return errors.Join(err, markErr)
-		}
-		cfg = WorkerConfig(definition, run)
-		spawn = isolated.SpawnAutomationWorker
-	} else {
-		// A synchronous terminal launch reserves the session before it can
-		// publish the runtime handle. Drain this entire dispatch before Kill
-		// reads that owner. Isolated workers have their own cancellable launch.
-		done := make(chan struct{})
-		if _, busy := s.projectLaunches.LoadOrStore(run.ID, done); busy {
-			return nil
-		}
-		defer s.projectLaunches.Delete(run.ID)
-		defer close(done)
+	// Drain synchronous project launches before stopping their owners.
+	done := make(chan struct{})
+	if _, busy := s.projectLaunches.LoadOrStore(run.ID, done); busy {
+		return nil
 	}
-	session, _, _, spawnErr := spawn(ctx, cfg)
+	defer s.projectLaunches.Delete(run.ID)
+	defer close(done)
+	session, _, _, spawnErr := s.spawner.Spawn(ctx, cfg)
 	if spawnErr != nil {
 		var apiError *apierr.Error
 		if session, ok, lookupErr := store.GetSessionByAutomationRunID(context.WithoutCancel(ctx), run.ID); lookupErr != nil {
@@ -288,7 +272,7 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 		if run.Status == domain.AutomationRunSpawning {
 			expired := run.LeaseExpiresAt != nil && !run.LeaseExpiresAt.After(now)
 			session, ok, lookupErr := store.GetSessionByAutomationRunID(ctx, run.ID)
-			if lookupErr == nil && ok && expired && !session.IsTerminated && (session.AutomationWorker || session.ProvisionState.IsProvisioning()) {
+			if lookupErr == nil && ok && expired && !session.IsTerminated && session.ProvisionState.IsProvisioning() {
 				// A slow start can outlast the lease. A provisioning row alone
 				// can also survive a failed startup scan with no live owner.
 				if s.spawner != nil && s.spawner.LaunchInFlight(session.ID) {

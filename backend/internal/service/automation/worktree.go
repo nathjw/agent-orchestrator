@@ -9,7 +9,7 @@ import (
 )
 
 func (s *Service) validateRestricted(ctx context.Context, rec domain.Automation) error {
-	if err := s.validateProfile(ctx, rec); err != nil {
+	if err := s.validateAgent(ctx, rec); err != nil {
 		return err
 	}
 	if rec.Target == domain.AutomationWorktree {

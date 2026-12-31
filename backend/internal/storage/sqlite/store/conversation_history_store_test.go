@@ -954,7 +954,7 @@ func TestConversationSnapshotPageKeepsQueuedPromptsWithTheirTurns(t *testing.T) 
 				if err := s.BindTurnToProvider(ctx, id, "provider-"+id, histClock); err != nil {
 					t.Fatal(err)
 				}
-				if err := s.SettleAssistantMessage(ctx, conversation, id+"-reply", "provider-"+id, id+" reply", id+"-reply", histClock); err != nil {
+				if err := s.SettleAssistantMessage(ctx, conversation, id+"-reply", "provider-"+id, id+" reply", id+"-reply", "", histClock); err != nil {
 					t.Fatal(err)
 				}
 				if err := s.SettleTurn(ctx, conversation, "provider-"+id, domain.TurnStateCompleted, "", histClock); err != nil {
@@ -1014,7 +1014,7 @@ func TestConversationSnapshotPageReachesPastTheActivityBoundForAPrompt(t *testin
 	}
 	finish := func(id string) {
 		t.Helper()
-		if err := s.SettleAssistantMessage(ctx, conversation, id+"-reply", "provider-"+id, id+" reply", id+"-reply", histClock); err != nil {
+		if err := s.SettleAssistantMessage(ctx, conversation, id+"-reply", "provider-"+id, id+" reply", id+"-reply", "", histClock); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.SettleTurn(ctx, conversation, "provider-"+id, domain.TurnStateCompleted, "", histClock); err != nil {

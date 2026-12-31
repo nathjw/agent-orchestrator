@@ -47,7 +47,7 @@ func (s *Service) draftActor(ctx context.Context, project domain.ProjectID, acto
 	if err != nil {
 		return err
 	}
-	if !found || a.AutomationWorker || a.ProjectID != project || a.IsTerminated || a.TaskAgentLocked || a.TaskAgentArchived {
+	if !found || a.AutomationInvocation || a.ProjectID != project || a.IsTerminated || a.TaskAgentLocked || a.TaskAgentArchived {
 		return apierr.Forbidden("WORK_QUEUE_AGENT_REQUIRED", "A live unlocked agent in this project is required")
 	}
 	_, err = s.project(ctx, project, true)

@@ -74,7 +74,7 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 	if !ok {
 		return ClaimPRResult{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
-	if rec.AutomationWorker {
+	if rec.AutomationInvocation {
 		return ClaimPRResult{}, automationForbidden()
 	}
 	if opts.Review {

@@ -183,12 +183,12 @@ func TestDraftHTTPRaiseCompatibility(t *testing.T) {
 	}
 }
 
-func TestAutomationWorkerCannotManageQueue(t *testing.T) {
+func TestAutomationInvocationCannotManageQueue(t *testing.T) {
 	ctx := t.Context()
 	st := sqlitetest.MustOpen(t)
 	now := time.Now().UTC()
 	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: now}))
-	a, err := st.CreateAutomation(ctx, domain.Automation{AutomationWorker: true, ID: "a", ProjectID: "p", DisplayName: "Worker", Prompt: "Summarize", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Enabled: true, NextRunAt: now, CreatedAt: now, UpdatedAt: now, RRuleText: "FREQ=DAILY", Timezone: "UTC"})
+	a, err := st.CreateAutomation(ctx, domain.Automation{Target: domain.AutomationWorktree, ApprovalMode: domain.PermissionModeDefault, ID: "a", ProjectID: "p", DisplayName: "Worker", Prompt: "Summarize", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Enabled: true, NextRunAt: now, CreatedAt: now, UpdatedAt: now, RRuleText: "FREQ=DAILY", Timezone: "UTC"})
 	require.NoError(t, err)
 	run, _, err := st.CreateAutomationRun(ctx, domain.AutomationRun{ID: "r", AutomationID: a.ID, ScheduledFor: now, Status: domain.AutomationRunSpawning, CreatedAt: now, UpdatedAt: now})
 	require.NoError(t, err)
@@ -198,7 +198,7 @@ func TestAutomationWorkerCannotManageQueue(t *testing.T) {
 	seed.AutomationRunID = &run.ID
 	_, err = st.CreateSession(ctx, seed)
 	require.ErrorIs(t, err, domain.ErrSessionChanged)
-	seed.AutomationWorker = true
+	seed.AutomationInvocation = true
 	worker, err := st.CreateSession(ctx, seed)
 	require.NoError(t, err)
 	settings := domain.WorkQueueSettings{TaskType: domain.TaskPlanning, Mode: domain.SessionModeChat, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}}

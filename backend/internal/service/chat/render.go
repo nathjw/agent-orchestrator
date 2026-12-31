@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -78,6 +79,39 @@ type RenderResult struct {
 	Artifact           domain.ArtifactReference
 }
 
+// Render publication and retention are permitted only to the signed
+// invocation on its running turn. The ordinary Chat input fence stays closed.
+func (s *Service) requireRenderSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	rec, err := s.readSessionForChat(ctx, id)
+	if err != nil {
+		return domain.SessionRecord{}, err
+	}
+	if !rec.AutomationInvocation {
+		return requireChatAccess(rec)
+	}
+	if rec.AutomationRunID == nil || rec.Mode != domain.SessionModeChat ||
+		!caller.AutomationScopeMatches(ctx, string(id), string(rec.ProjectID), rec.CreatedAt.UTC().Format(time.RFC3339Nano), string(*rec.AutomationRunID)) {
+		return domain.SessionRecord{}, domain.ErrTaskAgentReadOnly
+	}
+	c, err := s.Controller(id)
+	if err != nil {
+		return domain.SessionRecord{}, err
+	}
+	run, err := c.scheduledRun(ctx, rec)
+	if err != nil {
+		return domain.SessionRecord{}, err
+	}
+	turn, err := s.store.TurnByID(ctx, run.ChatTurnID)
+	if err != nil {
+		return domain.SessionRecord{}, err
+	}
+	if turn.HandledBySessionID != id || turn.HandledByReviewID != "" || turn.State != domain.TurnStateRunning ||
+		turn.RolledBackAt != nil || turn.ProviderTurnID == "" || turn.ConversationID != c.conversation.ID {
+		return domain.SessionRecord{}, ErrNoActiveTurn
+	}
+	return rec, nil
+}
+
 // PublishRender stores an agent's HTML page and shows it in the turn the agent
 // is running, above its final reply.
 func (s *Service) PublishRender(ctx context.Context, id domain.SessionID, in RenderInput) (RenderResult, error) {
@@ -106,6 +140,9 @@ func (s *Service) PublishRender(ctx context.Context, id domain.SessionID, in Ren
 	if !ok {
 		return RenderResult{}, errors.New("render operation storage unavailable")
 	}
+	if _, err := s.requireRenderSession(ctx, id); err != nil {
+		return RenderResult{}, err
+	}
 	key := "publish:" + in.RequestID
 	payload, _ := json.Marshal(in)
 	hash := fmt.Sprintf(`"%x"`, sha256.Sum256(payload))
@@ -122,9 +159,6 @@ func (s *Service) PublishRender(ctx context.Context, id domain.SessionID, in Ren
 			return result, nil
 		}
 	} else {
-		if _, err := s.requireChatSession(ctx, id); err != nil {
-			return result, err
-		}
 		controller, err := s.Controller(id)
 		if err != nil {
 			return result, err
@@ -234,7 +268,7 @@ func (s *Service) SaveRenderAsArtifact(ctx context.Context, id domain.SessionID,
 	if s.renders == nil {
 		return RenderArtifact{}, errors.New("render storage is not configured")
 	}
-	record, err := s.requireChatSession(ctx, id)
+	record, err := s.requireRenderSession(ctx, id)
 	if err != nil {
 		return RenderArtifact{}, err
 	}

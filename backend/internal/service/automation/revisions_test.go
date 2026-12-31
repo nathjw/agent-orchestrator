@@ -308,10 +308,8 @@ func TestAutomationArchivedTicksBoundCatchupOnRestore(t *testing.T) {
 func TestStandaloneRequestRaces(t *testing.T) {
 	ctx := t.Context()
 	st := sqlitetest.MustOpen(t)
-	svc := New(Deps{Store: st, Profiles: func(context.Context) []domain.AutomationProfile {
-		return []domain.AutomationProfile{{Harness: domain.HarnessClaudeCode, Model: "one", AccountID: "test", Efforts: []string{"low"}}}
-	}})
-	input := CreateInput{Target: domain.AutomationStandalone, RequestID: "once", DisplayName: "Daily", Prompt: "hello", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, AccountID: "test", Model: "one", Effort: "low", RRule: "FREQ=MINUTELY", Timezone: "UTC"}
+	svc := New(Deps{Store: st, Agents: testScheduledAgents{}})
+	input := CreateInput{Target: domain.AutomationStandalone, ApprovalMode: domain.PermissionModeBypassPermissions, RequestID: "once", DisplayName: "Daily", Prompt: "hello", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, AccountID: "test", Model: "one", Effort: "low", RRule: "FREQ=MINUTELY", Timezone: "UTC"}
 	type result struct {
 		a   domain.Automation
 		err error
@@ -354,4 +352,13 @@ func TestStandaloneRequestRaces(t *testing.T) {
 	page, err := svc.Versions(ctx, first.a.ID, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, page.Items, 2)
+}
+
+type testScheduledAgents struct{ available *bool }
+
+func (a testScheduledAgents) AutomationAgent(_ context.Context, _ domain.ProjectID, h domain.AgentHarness) domain.AutomationAgent {
+	return domain.AutomationAgent{Harness: h, ApprovalModes: []domain.PermissionMode{domain.PermissionModeDefault}}
+}
+func (a testScheduledAgents) ValidateAutomationAgent(_ context.Context, r domain.Automation) error {
+	return nil
 }

@@ -50,7 +50,7 @@ func sessionSearchFixture(t *testing.T) (*sqlite.Store, domain.ConversationRecor
 		t.Fatalf("BindTurnToProvider: %v", err)
 	}
 	if err := s.SettleAssistantMessage(ctx, conversation.ID, "assistant-search-1", "provider-turn-search-1",
-		"I found the flaky login test and awaited the promise", "message-assistant-1", testNow); err != nil {
+		"I found the flaky login test and awaited the promise", "message-assistant-1", "", testNow); err != nil {
 		t.Fatalf("SettleAssistantMessage: %v", err)
 	}
 	return s, conversation

@@ -714,7 +714,7 @@ func (m *Manager) cancelTaskProvisioning(ctx context.Context, root domain.Sessio
 }
 
 // trackChatLaunch lets Stop and the scheduler observe a pending Chat launch,
-// including an isolated invocation with no persistent controller.
+// including the opening turn of a scheduled session.
 func (m *Manager) trackChatLaunch(id domain.SessionID, cancel context.CancelFunc) func() {
 	run := &asyncChatSpawnRun{cancel: cancel, done: make(chan struct{})}
 	m.asyncChatSpawnsMu.Lock()

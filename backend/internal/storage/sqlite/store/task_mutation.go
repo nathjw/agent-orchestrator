@@ -282,6 +282,16 @@ func requireTaskObservation(ctx context.Context, q *gen.Queries, id domain.Sessi
 	task, err := q.GetTaskWorkflow(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		row, readErr := q.GetSession(ctx, id)
+		if readErr == nil && row.AutomationInvocation && !row.IsTerminated && row.AutomationRunID != nil {
+			run, err := q.GetAutomationRun(ctx, *row.AutomationRunID)
+			if err != nil {
+				return err
+			}
+			if !run.StopRequested && (run.Status == domain.AutomationRunSpawning || run.Status == domain.AutomationRunRunning) {
+				return nil
+			}
+			return domain.ErrTaskExecutionClosed
+		}
 		if readErr == nil && row.Kind == domain.KindOrchestrator {
 			return nil
 		}
@@ -328,7 +338,7 @@ func requireTaskExecution(ctx context.Context, q *gen.Queries, id domain.Session
 	task, err := q.GetTaskWorkflow(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
-	} // requireTaskObservation proved the separate orchestrator workflow
+	} // Observation proved an orchestrator or active scheduler owner.
 	if err != nil {
 		return err
 	}

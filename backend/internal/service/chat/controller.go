@@ -147,7 +147,7 @@ type Store interface {
 	ApplyProviderTitle(ctx context.Context, conversationID string, session domain.SessionID, title string, now time.Time) (bool, error)
 
 	AppendAssistantDelta(ctx context.Context, conversationID, providerItemID, providerTurnID, delta, messageID string, now time.Time) error
-	SettleAssistantMessage(ctx context.Context, conversationID, providerItemID, providerTurnID, text, messageID string, now time.Time) error
+	SettleAssistantMessage(ctx context.Context, conversationID, providerItemID, providerTurnID, text, messageID, phase string, now time.Time) error
 
 	AppendCommandOutput(ctx context.Context, conversationID, providerItemID, delta string, now time.Time) (bool, error)
 	SetTurnDiff(ctx context.Context, conversationID, providerTurnID string, diff domain.ConversationTurnDiff, now time.Time) (bool, error)
@@ -261,6 +261,7 @@ type Controller struct {
 	approvalBlocked bool
 	// Written under sendMu and mu. Either suffices to read.
 	launchApprovalPending bool
+	scheduled             *domain.SessionRecord
 	// Under configMu, a model change acknowledged without a replacement
 	// catalog must not authorize an effort from the cached selector.
 	unconfirmedEfforts []ports.ChatConfigOption
@@ -1984,6 +1985,9 @@ var ErrFullTransferModelFixed = errors.New("full-transfer conversations keep the
 // The row is written first: if that fails, the in-memory copy must not move, or a
 // restart would silently revert a choice the user watched take effect.
 func (c *Controller) SetSettings(ctx context.Context, settings domain.ConversationSettings) error {
+	if c.scheduled != nil {
+		return ErrApprovalChanged
+	}
 	if c.fullTransferModel != "" && settings.Model != c.fullTransferModel {
 		return ErrFullTransferModelFixed
 	}
@@ -2109,6 +2113,19 @@ func (c *Controller) dispatch(
 	}
 	if err := c.taskAgentExecutionAllowed(ctx); err != nil {
 		return domain.ConversationTurn{}, deferUnsent(err)
+	}
+	// Reserve the exact opening turn before any provider I/O. A daemon
+	// crash after SendTurn must not lose its correlation or allow replay.
+	if owner := c.scheduled; owner != nil {
+		st, ok := c.store.(interface {
+			BindAutomationTurn(context.Context, domain.AutomationRunID, domain.SessionID, string) error
+		})
+		if !ok || msg.Text != owner.Metadata.Prompt || len(followers) != 0 {
+			return domain.ConversationTurn{}, domain.ErrSessionChanged
+		}
+		if err := st.BindAutomationTurn(ctx, *owner.AutomationRunID, owner.ID, turnID); err != nil {
+			return domain.ConversationTurn{}, err
+		}
 	}
 	// Every dispatch carries the conversation's choices, including one AO makes on
 	// the user's behalf: a queued message draining, or a relay from `ao send`. A
@@ -3378,6 +3395,22 @@ func (c *Controller) projectUnit(
 	persistent bool,
 ) bool {
 	event := unit[0]
+	if c.scheduled != nil && (event.Kind == ports.ChatEventApprovalRequested || event.Kind == ports.ChatEventInputRequested) {
+		if err := c.rejectScheduledInteraction(ctx, event); err != nil {
+			// Never acknowledge a lost failure or project a later success.
+			c.log.Error("uncommitted scheduled interaction failure", "session", c.sessionID, "error", err)
+			c.mu.Lock()
+			c.state = ports.ChatControllerStopped
+			c.mu.Unlock()
+			return false
+		}
+		if persistent && event.ProviderEventID != "" {
+			if err := acknowledger.AcknowledgeProviderEvent(ctx, event.ProviderEventID); err != nil {
+				c.log.Error("acknowledge rejected scheduled interaction", "session", c.sessionID, "error", err)
+			}
+		}
+		return true
+	}
 	if event.Kind == ports.ChatEventControllerState && event.ControllerState == ports.ChatControllerStopped &&
 		errors.Is(event.Err, ports.ErrChatRecoveryInconclusive) {
 		// A lost attachment is not proof the persistent provider stopped. Keep
@@ -3697,7 +3730,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 
 	case ports.ChatEventMessageCompleted:
 		return c.store.SettleAssistantMessage(ctx, c.conversation.ID,
-			event.ProviderItemID, event.ProviderTurnID, event.Text, c.newID(), now)
+			event.ProviderItemID, event.ProviderTurnID, event.Text, c.newID(), event.AssistantPhase, now)
 
 	case ports.ChatEventCommandOutputDelta:
 		// Appended to the command's own activity row, not added to the timeline: a
@@ -4705,4 +4738,38 @@ func commandDetailMayChangePR(detail []byte) bool {
 		return false
 	}
 	return domain.CommandMayChangePR(d.Command)
+}
+
+// Reject exactly once. A racing provider completion stays behind this
+// projection until the run has a durable, immutable failure receipt.
+func (c *Controller) rejectScheduledInteraction(ctx context.Context, event ports.ChatEvent) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	rec := c.scheduled
+	st, ok := c.store.(interface {
+		CaptureAutomationTurn(context.Context, domain.AutomationTurn) error
+	})
+	turn := domain.AutomationTurn{ID: *rec.AutomationRunID, SessionID: rec.ID, StartedAt: rec.CreatedAt,
+		FinishedAt: c.now(), Outcome: "failed", Error: domain.AutomationInteractionFailure, EffectiveApprovalMode: rec.Metadata.Permissions}
+	var err error = domain.ErrSessionChanged
+	if ok {
+		err = st.CaptureAutomationTurn(ctx, turn)
+	}
+	for _, choice := range event.Decisions {
+		if choice.Kind == ports.ChatDecisionRejectOnce {
+			_ = c.conv.ResolveRequest(ctx, event.RequestID, ports.ChatDecision{ID: choice.ID, Raw: choice.Raw, InteractionToken: event.InteractionToken})
+			break
+		}
+	}
+	_ = c.conv.Interrupt(ctx, event.ProviderTurnID)
+	for attempt := 0; ok && err != nil && attempt < 3; attempt++ {
+		time.Sleep(20 * time.Millisecond)
+		err = st.CaptureAutomationTurn(ctx, turn)
+	}
+	if err != nil && event.ProviderTurnID != "" {
+		// Stop the pump even if this secondary write succeeds. Settlement
+		// alone can be overwritten by a later provider completion.
+		_ = c.store.SettleTurn(ctx, c.conversation.ID, event.ProviderTurnID, domain.TurnStateFailed, turn.Error, c.now())
+	}
+	return err
 }

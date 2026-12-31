@@ -264,8 +264,8 @@ func (w *Workspace) CreateInvocation(id domain.SessionID) (ports.WorkspaceInfo, 
 	return ports.WorkspaceInfo{SessionID: id, Path: path}, err
 }
 
-// DestroyInvocation refuses redirects, another session's directory and dirty
-// scratch. Only the recorded reservation may be reclaimed after a restart.
+// DestroyInvocation refuses redirects and another session's directory.
+// Scheduled agents can leave temporary files. Only the recorded reservation may be reclaimed after a restart.
 func (w *Workspace) DestroyInvocation(ctx context.Context, info ports.WorkspaceInfo) error {
 	physical, err := w.validateManagedPath(info.Path)
 	if err != nil {
@@ -294,8 +294,8 @@ func (w *Workspace) DestroyInvocation(ctx context.Context, info ports.WorkspaceI
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove empty invocation directory: %w", err)
+	if err := root.RemoveAll(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove invocation directory: %w", err)
 	}
 	return nil
 }
