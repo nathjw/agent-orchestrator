@@ -9,20 +9,28 @@ import { ErrorDetails } from "../../renderer/components/ErrorDetails";
 import { remoteWorkspaceQueryKey } from "../../renderer/hooks/useWorkspaceQuery";
 import { useUiStore } from "../../renderer/stores/ui-store";
 
+const archivedProjectsKey = (hostId: string) => ["thin-archived-projects", hostId];
+
+export function useArchivedProjects(hostId: string, enabled: boolean) {
+	return useQuery({
+		queryKey: archivedProjectsKey(hostId), enabled, retry: false, staleTime: 0,
+		queryFn: async ({ signal }) => {
+			const { data, error } = await clientForHost(hostId).GET("/api/v1/projects/archived", { signal });
+			if (error) throw apiErrorException(error);
+			return data?.projects ?? [];
+		},
+	});
+}
+
 export function Archive({ hostId, hostLabel, connected }: { hostId: string; hostLabel: string; connected: boolean }) {
 	const cache = useQueryClient();
 	const [query, setQuery] = useState("");
-	const key = ["thin-archived-projects", hostId];
-	const projects = useQuery({ queryKey: key, enabled: connected, retry: false, queryFn: async () => {
-		const { data, error } = await clientForHost(hostId).GET("/api/v1/projects/archived");
-		if (error) throw apiErrorException(error);
-		return data?.projects ?? [];
-	} });
+	const projects = useArchivedProjects(hostId, connected);
 	const restore = useMutation({ mutationFn: async (id: string) => {
 		const { error } = await clientForHost(hostId).POST("/api/v1/projects/{id}/restore", { params: { path: { id } } });
 		if (error) throw apiErrorException(error);
 	}, onSuccess: async () => {
-		await Promise.all([cache.invalidateQueries({ queryKey: key }), cache.invalidateQueries({ queryKey: remoteWorkspaceQueryKey(hostId) })]);
+		await Promise.all([cache.invalidateQueries({ queryKey: archivedProjectsKey(hostId) }), cache.invalidateQueries({ queryKey: remoteWorkspaceQueryKey(hostId) })]);
 		useUiStore.getState().showGlobalToast("Project restored", "Its sessions remain archived. Restore the sessions you want to resume.", "success");
 	} });
 	return <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-6">

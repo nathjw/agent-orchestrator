@@ -45,6 +45,7 @@ afterEach(async () => {
 	router?.history.destroy();
 	cache?.clear();
 	for (const host of connectedHosts()) await disconnectHost(host);
+	vi.useRealTimers();
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
@@ -80,9 +81,9 @@ async function setup(read: (url: URL) => Response | Promise<Response>) {
 		</ShellProvider>
 	</QueryClientProvider>;
 	const view = render(page());
-	const disconnect = async () => {
+	const disconnect = async (failureReason?: RemoteHost["failureReason"]) => {
 		await act(async () => { await disconnectHost("a"); });
-		hosts[0] = { ...hosts[0], status: "offline" };
+		hosts[0] = { ...hosts[0], status: "offline", failureReason };
 		view.rerender(page());
 	};
 	return { calls, onSession, disconnect, user: userEvent.setup() };
@@ -184,10 +185,18 @@ it("isolates the same automation and run IDs on two hosts and opens the verified
 	}
 });
 
-it("returns from the linked session to the same run, filters and list position", async () => {
+it.each([false, true])("returns to the same run, filters and positions after query eviction = %s", async evict => {
+	const reload = Promise.withResolvers<Response>();
+	let returning = false;
 	const { user, onSession } = await setup(url => {
 		if (url.pathname === path) return json({ automations: [paused, morning] });
-		if (url.pathname.endsWith("/runs")) return json({ runs: [{ ...completed, automationId: paused.id }] });
+		if (url.pathname.endsWith("/runs")) {
+			if (!url.searchParams.has("cursor")) return json({
+				runs: [{ ...completed, automationId: paused.id, id: "newer", status: "running" }], nextCursor: "older",
+			});
+			if (returning && evict) return reload.promise;
+			return json({ runs: [{ ...completed, automationId: paused.id }] });
+		}
 		if (url.pathname.endsWith("/worker")) return json({ session: { id: "worker", projectId: "demo" } });
 		return json({ automation: paused });
 	});
@@ -199,12 +208,28 @@ it("returns from the linked session to the same run, filters and list position",
 	await user.click(row(/Weekly/));
 	await user.click(screen.getByRole("tab", { name: "Runs" }));
 	await user.click(await screen.findByRole("button", { name: "Completed" }));
-	await user.click(await screen.findByRole("button", { name: /Session ended/ }));
-	await user.click(await screen.findByText("Open linked session"));
+	await user.click(await screen.findByText("Load older runs"));
+	const run = await screen.findByRole("button", { name: /Session ended/ });
+	run.closest<HTMLElement>(".overflow-y-auto")!.scrollTop = 385;
+	await user.click(run);
+	const open = await screen.findByText("Open linked session");
+	if (evict) vi.useFakeTimers();
+	await act(async () => { fireEvent.click(open); });
+	if (evict) {
+		await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60_000); });
+		vi.useRealTimers();
+		expect(cache.getQueryCache().findAll({ queryKey: ["automations"] })).toHaveLength(0);
+	}
 	await screen.findByText("Linked transcript");
 	expect(router.history.location.pathname).toBe("/host/a/project/demo/session/worker");
+	returning = true;
 	await act(async () => { router.history.back(); });
+	if (evict) {
+		await screen.findByRole("tab", { name: "Runs", selected: true });
+		reload.resolve(json({ runs: [{ ...completed, automationId: paused.id }] }));
+	}
 	await waitFor(() => expect(screen.getByRole("button", { name: /Session ended/ })).toHaveFocus());
+	expect(document.activeElement?.closest(".overflow-y-auto")?.scrollTop).toBe(385);
 	expect(screen.getByRole("button", { name: "Completed" })).toHaveAttribute("aria-pressed", "true");
 	back();
 	await waitFor(() => expect(row(/Weekly/)).toHaveFocus());
@@ -228,6 +253,8 @@ it("keeps cached results when disconnected and rejects a late response from the 
 	expect(screen.getByText("Reconnect to see run history.")).toBeVisible();
 	back();
 	expect(row(/Morning/)).toBeVisible();
+	await user.click(row(/Morning/));
+	expect(screen.getByText("Review")).toBeVisible();
 	expect(calls.length).toBe(2);
 });
 
@@ -268,4 +295,60 @@ it("labels stale reads, shows only recorded times and rejects a session from ano
 	expect(await screen.findByText(/no longer available on this host/)).toBeVisible();
 	expect(screen.queryByText("Open linked session")).toBeNull();
 	expect(screen.getByRole("dialog")).not.toHaveTextContent(/Started |Ended |Invalid Date|1970|0001/);
+});
+
+it("hides cached schedules, instructions and the open run when the host rejects the device", async () => {
+	const { user, disconnect } = await setup(url => {
+		if (url.pathname === path) return json({ automations: [paused, morning] });
+		if (url.pathname.endsWith("/worker")) return json({ session: { id: "worker", projectId: "demo" } });
+		return json({ automation: paused });
+	});
+	await screen.findByText("2 automations");
+	await user.click(row(/Weekly/));
+	await user.click(await screen.findByRole("button", { name: /Session ended/ }));
+	await screen.findByText("Open linked session");
+	await disconnect("unauthorized");
+	expect(screen.getByText(/Password rejected/)).toBeVisible();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.queryByText("Review")).toBeNull();
+	expect(screen.queryByText("Morning")).toBeNull();
+	expect(screen.queryByText(/Session ended/)).toBeNull();
+});
+
+it("closes the Overview dialog when a newer run replaces the selected occurrence", async () => {
+	let latestRun = completed;
+	const { user, calls } = await setup(url => {
+		if (url.pathname === path) return json({ automations: [paused] });
+		if (url.pathname.startsWith("/api/v1/sessions/")) return json({ session: { id: url.pathname.split("/").pop(), projectId: "demo" } });
+		return json({ automation: { ...paused, latestRun } });
+	});
+	await screen.findByText("1 automation");
+	await user.click(row(/Weekly/));
+	await user.click(await screen.findByRole("button", { name: /Session ended/ }));
+	await screen.findByText("Open linked session");
+	latestRun = { ...completed, id: "run-2", sessionId: "second", status: "running" };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations"] }); });
+	await screen.findAllByText("Running");
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(calls.some(call => call.endsWith("/second"))).toBe(false);
+	await user.click(screen.getByText("Running"));
+	expect(await screen.findByText("Open linked session")).toBeVisible();
+	expect(screen.getByRole("dialog")).toHaveAccessibleName("Run run-2");
+});
+
+it("explains why a verified terminated session in an archived project cannot open", async () => {
+	const item = { ...paused, projectId: "archived" };
+	const { user, onSession } = await setup(url => {
+		if (url.pathname === path) return json({ automations: [item] });
+		if (url.pathname.endsWith("/worker")) return json({ session: { id: "worker", projectId: "archived", isTerminated: true } });
+		if (url.pathname === "/api/v1/projects/archived") return json({ projects: [{ id: "archived" }] });
+		return json({ automation: item });
+	});
+	await screen.findByText("1 automation");
+	await user.click(row(/Weekly/));
+	await user.click(await screen.findByRole("button", { name: /Session ended/ }));
+	expect(await screen.findByText(/Restore the archived project/)).toBeVisible();
+	expect(screen.queryByText("Open linked session")).toBeNull();
+	expect(screen.getByRole("dialog")).toHaveTextContent("Session ended");
+	expect(onSession).not.toHaveBeenCalled();
 });

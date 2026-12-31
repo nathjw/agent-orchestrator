@@ -14,7 +14,7 @@ import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ThinShell } from "./Shell";
 import { ThinBackNavigation } from "./BackNavigation";
-import { AutomationLibrary } from "./AutomationLibrary";
+import { AutomationLibrary, type AutomationViews } from "./AutomationLibrary";
 import { ArtifactLibrary } from "./ArtifactLibrary";
 import { recoveryScope } from "../../renderer/lib/workflow-recovery";
 import { boardFilters } from "../../renderer/lib/board-filters";
@@ -41,7 +41,7 @@ const NewChatPage = lazy(() =>
 	})),
 );
 
-const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+const root = createRootRouteWithContext<{ queryClient: QueryClient; automationViews: AutomationViews }>()({
 	component: () => (
 		<TooltipProvider>
 			<ThinBackNavigation><Outlet /></ThinBackNavigation>
@@ -223,7 +223,8 @@ const automations = createRoute({
 	path: "/host/$hostId/automations",
 	component: function HostAutomations() {
 		const { hostId } = automations.useParams();
-		return <AutomationLibrary key={hostId} hostId={hostId} />;
+		const { automationViews } = automations.useRouteContext();
+		return <AutomationLibrary key={hostId} hostId={hostId} views={automationViews} />;
 	},
 });
 const artifactSearch = (search: Record<string, unknown>) => ({
@@ -240,7 +241,7 @@ const routeTree = root.addChildren([
 export function createThinRouter(queryClient: QueryClient) {
 	return createRouter({
 		routeTree,
-		context: { queryClient },
+		context: { queryClient, automationViews: new Map() },
 		history: createHashHistory(),
 		defaultPreload: "intent",
 		defaultNotFoundComponent: () => (
