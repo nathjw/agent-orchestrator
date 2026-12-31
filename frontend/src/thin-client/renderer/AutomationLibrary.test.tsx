@@ -909,7 +909,20 @@ it("finds the last finished answer past queued and running work and renders only
 	expect(calls.every(call => call.startsWith("GET https://a.test/"))).toBe(true);
 	await user.click(link);
 	expect(await screen.findByRole("dialog", { name: file.path })).toBeVisible();
-	expect(await screen.findByText("Original file contents")).toBeVisible();
+	const contents = await screen.findByText("Original file contents");
+	expect(contents).toBeVisible();
+	const reader = within(screen.getByRole("dialog"));
+	expect(reader.queryByRole("button", { name: "Add feedback" })).toBeNull();
+	vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
+	const range = document.createRange();
+	range.selectNodeContents(contents);
+	window.getSelection()?.removeAllRanges();
+	window.getSelection()?.addRange(range);
+	fireEvent.pointerUp(contents);
+	await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+	window.getSelection()?.removeAllRanges();
+	expect(screen.queryByLabelText("Feedback for report.md · selected text")).toBeNull();
+	expect(reader.getByText(/Live file .*Automation revision 1/)).toBeVisible();
 	back();
 	await waitFor(() => expect(link).toHaveFocus());
 });
@@ -1001,4 +1014,73 @@ it("finds the original Overview row in Runs when another result finishes during 
 	back();
 	await waitFor(() => expect(screen.getByRole("button", { name: /Three findings/ })).toHaveFocus());
 	expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true");
+});
+
+it("keeps the answers, settings and outcomes of deleted sessions without looking up their former files or owners", async () => {
+	const records = [finished, cancelled].map(detail => ({
+		...detail, run: { ...detail.run, sessionId: undefined },
+		turn: { ...detail.turn!, artifacts: [{ id: "retained", path: "report.md" }] },
+	}));
+	const { user, calls } = await historyPage(records);
+	expect(await screen.findByRole("heading", { name: "Three findings" })).toBeVisible();
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(button("Succeeded"));
+	await user.click(await screen.findByRole("button", { name: /Three findings/ }));
+	expect(await screen.findByText(/original-model/)).toBeVisible();
+	expect(screen.getByText(/report.md is unavailable/)).toBeVisible();
+	expect(screen.queryByRole("button", { name: "report.md" })).toBeNull();
+	expect(screen.queryByText("Open linked session")).toBeNull();
+	back();
+	await user.click(button("Cancelled"));
+	expect(await screen.findByRole("button", { name: /assigned turn was cancelled/ })).toBeVisible();
+	expect(calls.some(call => call.includes("/sessions/"))).toBe(false);
+});
+
+it("accepts a deleted session between history and detail, but rejects conflicting turn ownership", async () => {
+	const { user, calls } = await historyPage([finished, cancelled], url => {
+		if (url.pathname.endsWith("/runs/run-1")) return json({ ...finished, run: { ...finished.run, sessionId: undefined } });
+		if (url.pathname.endsWith("/runs/stopped")) return json({ ...cancelled, turn: { ...cancelled.turn, sessionId: "other" } });
+		return undefined;
+	});
+	expect(await screen.findByRole("heading", { name: "Three findings" })).toBeVisible();
+	await user.click(screen.getByText("View run"));
+	expect(await screen.findByText("No linked session recorded.")).toBeVisible();
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(await screen.findByRole("button", { name: /The run failed/ }));
+	expect(await screen.findByText(/host returned a different run/)).toBeVisible();
+	expect(screen.queryByText(/original-model|assigned turn was cancelled/)).toBeNull();
+	expect(calls.some(call => call.includes("/sessions/"))).toBe(false);
+});
+
+it("retains history times, attempts and diagnostics when a run detail read fails", async () => {
+	const { user } = await historyPage([failed], url =>
+		url.pathname.endsWith("/runs/blocked") ? json({ message: "Detail read failed" }, 500) : undefined);
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(await screen.findByRole("button", { name: /agent did not start/ }));
+	expect(await screen.findByText(/Detail read failed/)).toBeVisible();
+	expect(screen.getByText(/Scheduled · .*3:30:00/)).toBeVisible();
+	expect(screen.getByText(/Finished · .*3:33:00/)).toBeVisible();
+	expect(screen.getByText("Attempts · 2")).toBeVisible();
+	expect(screen.getByText("Launch blocked")).toBeVisible();
+	await user.click(screen.getByText("Show diagnostics"));
+	expect(screen.getByText("Invalid account diagnostic")).toBeVisible();
+	expect(screen.queryByText(/Exact settings|original-model|Today's prompt/)).toBeNull();
+});
+
+it("shows the recorded timeline and diagnostics offline before a run has been inspected", async () => {
+	const interrupted = {
+		run: { ...legacy.run, status: "failed" as const, errorMessage: "Worker connection lost" },
+	};
+	const { user, disconnect, calls } = await historyPage([finished, interrupted]);
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await screen.findByRole("button", { name: /The run failed/ });
+	await disconnect();
+	await user.click(screen.getByRole("button", { name: /The run failed/ }));
+	expect(screen.getByText("Reconnect to read run details.")).toBeVisible();
+	expect(screen.getByText(/Start time · .*3:31:00/)).toBeVisible();
+	expect(screen.getByText(/Finished · .*3:33:00/)).toBeVisible();
+	await user.click(screen.getByText("Show diagnostics"));
+	expect(screen.getByText("Worker connection lost")).toBeVisible();
+	expect(screen.queryByText(/Exact settings|original-model|Today's prompt/)).toBeNull();
+	expect(calls.some(call => call.endsWith("/runs/old"))).toBe(false);
 });

@@ -23,7 +23,7 @@ import { cn } from "../../renderer/lib/utils";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import {
-	MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useAutomationRuns, useAutomations, type Automation, type Capabilities, type Run,
+	MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useAutomationRuns, useAutomations, type Automation, type Capabilities, type HistoryRun, type Run,
 } from "./automation-queries";
 import { editable, matchingProfile, previewInput, startEditing, supported, type Editing } from "./automation-draft";
 import { AutomationEditor } from "./AutomationEditor";
@@ -107,8 +107,8 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 		setWaitingForRuns(false);
 		setView(current => ({ ...current, ...patch }));
 	};
-	const [selectedRun, setSelectedRun] = useState<Run>();
-	const inspect = (run: Run) => {
+	const [selectedRun, setSelectedRun] = useState<HistoryRun>();
+	const inspect = (run: HistoryRun) => {
 		const root = pane.current;
 		const row = Array.from(root?.querySelectorAll<HTMLElement>("[data-row]") ?? [])
 			.find(node => node.dataset.row === "run-" + run.id);
@@ -303,8 +303,8 @@ type DetailProps = {
 	caps?: Capabilities;
 	canWrite: boolean;
 	loadingCaps: boolean;
-	selectedRun?: Run;
-	inspect: (run: Run) => void;
+	selectedRun?: HistoryRun;
+	inspect: (run: HistoryRun) => void;
 	close: () => void;
 	openEditor: (item: Automation, toggle?: boolean) => void;
 	project: LibraryProps["project"];
@@ -446,7 +446,7 @@ function OverviewRuns(props: RunProps & Pick<DetailProps, "target" | "runsReady"
 		if (host.status === "connected" && !isError && (isFetching || (!finished && hasNextPage))) return;
 		restore();
 	}, [props.target, props.loadingCaps, host.status, isError, isFetching, finished, hasNextPage]);
-	const row = (run: Run) => inspect ? <RunButton key={run.id} run={run} inspect={inspect} />
+	const row = (run: HistoryRun) => inspect ? <RunButton key={run.id} run={run} inspect={inspect} />
 		: <RunRow key={run.id} {...props} run={run} />;
 	return <>
 		{host.status === "connected" && history.error && <ReadError error={history.error} cached={!!history.data} retry={() => void history.refetch()} />}

@@ -18,7 +18,7 @@ import { referenceOwnerQuery, useArtifactReference } from "../../renderer/lib/us
 import { cn } from "../../renderer/lib/utils";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { useArchivedProjects } from "./Archive";
-import { runDetailOptions, terminal, type Automation, type Run, type RunDetail } from "./automation-queries";
+import { runDetailOptions, terminal, type Automation, type HistoryRun, type Run, type RunDetail } from "./automation-queries";
 import { Loading, ReadError, rowClass, schedule, time, timestamp } from "./AutomationShared";
 import { SavedSettings } from "./AutomationVersions";
 import { InspectionMarkdown } from "./inspection-content";
@@ -27,7 +27,7 @@ import { RemoteHomeContext } from "./RemoteHome";
 type Props = {
 	host: RemoteHost;
 	item: Automation;
-	run: Run;
+	run: HistoryRun;
 	linked: (item: Automation, run: Run) => void;
 };
 
@@ -67,7 +67,7 @@ function summary(run: Run, detail?: RunDetail) {
 }
 
 export function RunButton({ run, detail, inspect, overview }: {
-	run: Run; detail?: RunDetail; inspect: (run: Run) => void; overview?: boolean;
+	run: HistoryRun; detail?: RunDetail; inspect: (run: HistoryRun) => void; overview?: boolean;
 }) {
 	const label = outcome(run, detail);
 	const Icon = label === "Succeeded" ? CircleCheck : label === "Failed" ? CircleAlert : label === "Cancelled" ? CircleStop : Clock;
@@ -110,8 +110,9 @@ function FrozenBrief({ detail }: { detail: RunDetail }) {
 	</Dialog>;
 }
 
-function Timeline({ detail }: { detail: RunDetail }) {
-	const { run, settings, turn } = detail;
+function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
+	const settings = detail?.settings;
+	const turn = detail?.turn;
 	const when = (value?: string | null) => time(value ?? "", settings?.timezone || "UTC", true);
 	const failedLaunch = launchFailed(run);
 	const agent = settings?.harness && agentLabel(settings.harness);
@@ -120,7 +121,7 @@ function Timeline({ detail }: { detail: RunDetail }) {
 		<ol className="space-y-4 text-xs text-muted-foreground [&_li]:flex [&_li]:gap-2 [&_strong]:block [&_strong]:text-sm [&_strong]:text-foreground [&_svg]:size-4 [&_svg]:shrink-0">
 			<li><CalendarClock /><div>
 				<strong>Scheduled · {when(run.scheduledFor)}</strong>
-				{settings ? <>{schedule(settings.rrule)} · {settings.timezone} · v{settings.revision}</> : "Original schedule unavailable"}
+				{settings ? <>{schedule(settings.rrule)} · {settings.timezone} · v{settings.revision}</> : <>Original schedule unavailable{run.revision && " · v" + run.revision}</>}
 			</div></li>
 			<li><History /><div>
 				<strong>Attempts · {run.attemptCount ?? "Unavailable"}</strong>
@@ -144,14 +145,14 @@ function Timeline({ detail }: { detail: RunDetail }) {
 				{terminal(run) ? "Finished · " + when(run.finishedAt) : "Updated · " + when(run.updatedAt)}
 			</div></li>
 		</ol>
-		<FrozenBrief detail={detail} />
+		{detail && <FrozenBrief detail={detail} />}
 	</aside>;
 }
 
 type Artifact = NonNullable<RunDetail["turn"]>["artifacts"][number];
-function RunArtifact({ host, item, run, file, linked }: Props & { file: Artifact }) {
+function RunArtifact({ host, item, run, file, sessionId, linked }: Props & { file: Artifact; sessionId: string }) {
 	const { resolution, contentUrl, retry } = useArtifactReference({
-		kind: "artifact", hostId: host.hostId, projectId: item.projectId || undefined, sessionId: run.sessionId!,
+		kind: "artifact", hostId: host.hostId, projectId: item.projectId || undefined, sessionId,
 		artifactId: file.id, path: file.path,
 	});
 	if (resolution.status === "loading") return <p role="status">Checking {file.path}…</p>;
@@ -167,9 +168,9 @@ function RunArtifact({ host, item, run, file, linked }: Props & { file: Artifact
 		</DialogTrigger>
 		<DialogContent className={cn(settingsDialogContentClass, "h-[80vh] w-[min(56rem,95vw)]")} showCloseButton={false}>
 			<DialogTitle className={cn(settingsDialogHeaderClass, "break-all")}>{resource.path}</DialogTitle>
-			<DialogDescription className="px-5 py-2">Run {run.id}{run.revision && " · Version " + run.revision} · {host.label}</DialogDescription>
+			<DialogDescription className="px-5 py-2">Live file · Run {run.id}{run.revision && " · Automation revision " + run.revision} · {host.label}</DialogDescription>
 			<div className="min-h-0 flex-1">
-				<ArtifactFileView readOnly artifactName={resource.displayName} path={resource.path} hostId={host.hostId}
+				<ArtifactFileView readOnly disableFeedback artifactName={resource.displayName} path={resource.path} hostId={host.hostId}
 					sessionId={resource.sessionId} rawUrl={contentUrl} />
 			</div>
 			<div className={settingsDialogFooterClass}>
@@ -180,7 +181,7 @@ function RunArtifact({ host, item, run, file, linked }: Props & { file: Artifact
 	</Dialog>;
 }
 
-export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: Run) => void }) {
+export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: HistoryRun) => void }) {
 	const { host, item, linked } = props;
 	const query = useQuery(runDetailOptions(host, item, props.run));
 	const detail = query.data;
@@ -196,26 +197,25 @@ export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: Run) 
 				<p className={cn("font-medium", label === "Succeeded" ? "text-success" : label === "Failed" ? "text-destructive" : "text-muted-foreground")}>{label}</p>
 			</div>}
 			{online && query.error && <ReadError error={query.error} cached={!!detail} retry={() => void query.refetch()} />}
-			{query.isPending && (online ? <Loading label="run details" /> : <p>Reconnect to read run details.</p>)}
-			{detail && <>
-				{!inspect && label !== "Succeeded" && <p>{summary(run, detail)}</p>}
-				{turn?.answer && <div className={inspect ? "max-h-52 overflow-y-auto" : undefined}>
-					<InspectionMarkdown value={turn.answer} />
-				</div>}
-				{turn?.truncated && <p className="text-warning">The host saved only part of this answer.</p>}
-				{!online && (files.length > 0 || run.sessionId) && <p>Reconnect to open linked files and sessions.</p>}
-				{online && files.map(file => <RunArtifact key={file.id} {...props} run={run} file={file} />)}
-				{!inspect && <>
-					{!run.sessionId ? <p>No linked session recorded.</p> : online &&
-						<LinkedSession host={host} item={item} sessionId={run.sessionId} open={() => linked(item, run)} />}
-					{(run.errorMessage || turn?.error) && <details className="space-y-2 border-t pt-3">
-						<summary className="cursor-pointer font-medium">Show diagnostics</summary>
-						<pre className="select-text text-xs whitespace-pre-wrap">{[...new Set([run.errorMessage, turn?.error].filter(Boolean))].join("\n")}</pre>
-					</details>}
-				</>}
-			</>}
+			{!online && !detail && <p>Reconnect to read run details.</p>}
+			{online && query.isPending && <Loading label="run details" />}
+			{!inspect && label !== "Succeeded" && <p>{summary(run, detail)}</p>}
+			{turn?.answer && <div className={inspect ? "max-h-52 overflow-y-auto" : undefined}>
+				<InspectionMarkdown value={turn.answer} />
+			</div>}
+			{turn?.truncated && <p className="text-warning">The host saved only part of this answer.</p>}
+			{!online && run.sessionId && <p>Reconnect to open linked files and sessions.</p>}
+			{files.map(file => !run.sessionId
+				? <p key={file.id} className="text-warning">{file.path} is unavailable on this host.</p>
+				: online && <RunArtifact key={file.id} {...props} run={run} sessionId={run.sessionId} file={file} />)}
+			{!inspect && detail && (!run.sessionId ? <p>No linked session recorded.</p> : online &&
+				<LinkedSession host={host} item={item} sessionId={run.sessionId} open={() => linked(item, run)} />)}
+			{!inspect && (run.errorMessage || turn?.error) && <details className="space-y-2 border-t pt-3">
+				<summary className="cursor-pointer font-medium">Show diagnostics</summary>
+				<pre className="select-text text-xs whitespace-pre-wrap">{[...new Set([run.errorMessage, turn?.error].filter(Boolean))].join("\n")}</pre>
+			</details>}
 		</div>
-		{!inspect && detail && <Timeline detail={detail} />}
+		{!inspect && <Timeline run={run} detail={detail} />}
 	</div>;
 }
 

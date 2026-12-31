@@ -220,11 +220,13 @@ function FilePane({
 		enabled: Boolean(path) && !outsideWorkspace && !selectionOrMenuActive,
 	});
 	const query = { ...queryResult, data: useSelectionSnapshot(selectionPane, queryResult.data, selectionIdentity) };
+	const feedbackDisabled = source.kind === "artifact" && source.disableFeedback;
 	const markdownIdentity = useMemo(() => {
+		if (feedbackDisabled) return undefined;
 		const identity = fileReferenceSource(source, commitSha);
 		if (!identity) return undefined;
 		return { ...identity, fileFingerprint: query.data?.fileFingerprint, workspaceVersion: query.data?.workspaceVersion };
-	}, [source, commitSha, query.data?.fileFingerprint, query.data?.workspaceVersion]);
+	}, [feedbackDisabled, source, commitSha, query.data?.fileFingerprint, query.data?.workspaceVersion]);
 
 	const canReadLiveText = Boolean(path) && !fileMediaKind(path ?? "") && !outsideWorkspace && !recordedChange && mode === "file" && !editing && !initialEditing && !selectionOrMenuActive && source.kind === "workspace" && !commitSha && (scope === "combined" || scope === "uncommitted" || scope === "unstaged" || scope === "untracked");
 	const liveTextResult = useQuery({
@@ -538,7 +540,7 @@ function FilePane({
 					) : source.kind === "snapshot" ? (
       <Tooltip><TooltipTrigger asChild><span tabIndex={0}><Button aria-label="Edit file" disabled size="icon-sm" type="button" variant="ghost"><Pencil aria-hidden="true" className="size-icon-sm"/></Button></span></TooltipTrigger><TooltipContent side="bottom">This revision is read-only. Open the workspace copy to edit.</TooltipContent></Tooltip>
      ) : null}
-     <Tooltip>
+					{!feedbackDisabled && <Tooltip>
 						<TooltipTrigger asChild>
 							<Button
 								aria-label="Add feedback"
@@ -552,7 +554,7 @@ function FilePane({
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="bottom">Add feedback</TooltipContent>
-					</Tooltip>
+					</Tooltip>}
 				</div>
 			)}
 		</div>
@@ -567,7 +569,7 @@ function FilePane({
 				id: `mode:${id}`, label, icon, disabled: editing, mode: { checked: effectiveMode === id }, onSelect: () => selectMode(id),
 			})) : []),
 			...(!editing && editable ? [{ id: "edit", label: "Edit file", icon: <Pencil aria-hidden="true" />, onSelect: beginEditing }] : []),
-			...(!editing ? [{
+			...(!editing && !feedbackDisabled ? [{
 				id: "feedback",
 				label: "Add feedback",
 				icon: <MessageSquarePlus aria-hidden="true" />,

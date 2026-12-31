@@ -42,6 +42,7 @@ export function ArtifactFileView(props: Parameters<typeof FileViewer>[0]) {
 
 function FileViewer({
 	artifactName,
+	disableFeedback,
 	feedbackRequestKey,
 	initialEditing = false,
 	hostId,
@@ -55,6 +56,8 @@ function FileViewer({
 	onEditingChange,
 }: {
 	artifactName: string;
+	/** Hide feedback actions when the session cannot receive messages. */
+	disableFeedback?: boolean;
 	feedbackRequestKey?: number;
 	initialEditing?: boolean;
 	hostId?: string;
@@ -73,8 +76,8 @@ function FileViewer({
 }) {
 	const annotation = useFileAnnotation(sessionId, { hostId, source: artifactName });
 	const source = useMemo(
-		() => ({ kind: "artifact" as const, rawUrl, readOnly }),
-		[rawUrl, readOnly],
+		() => ({ kind: "artifact" as const, rawUrl, readOnly, disableFeedback }),
+		[rawUrl, readOnly, disableFeedback],
 	);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	// The Send bar sits under the scrolling content, so the zoom never scales or moves it.
@@ -120,13 +123,13 @@ function FileViewer({
 	}, [zoomController]);
 
 	useEffect(() => {
-		if (feedbackRequestKey === undefined) return;
+		if (disableFeedback || feedbackRequestKey === undefined) return;
 		annotation.begin({ path, side: "file", surface: "focused" });
 		onFeedbackRequestConsumed?.(feedbackRequestKey);
 		// This effect is intentionally keyed to the external one-shot request,
 		// not the annotation model object, which changes when the composer opens.
 		// The SessionView owner clears the feedback bit after this callback.
-	}, [feedbackRequestKey, onFeedbackRequestConsumed, path]);
+	}, [disableFeedback, feedbackRequestKey, onFeedbackRequestConsumed, path]);
 
 	return (
 		<div className={cn("flex h-full min-h-0 flex-col", !fileMediaKind(path) && !isSvgPath(path) ? "ao-document-surface" : "bg-background")}>
@@ -137,7 +140,7 @@ function FileViewer({
 				</div>
 			</div>
 			<div className="shrink-0" ref={setFooterHost} />
-			<ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} path={path} />
+			{!disableFeedback && <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} path={path} />}
 		</div>
 	);
 }

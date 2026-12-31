@@ -9,6 +9,7 @@ import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 export type Automation = components["schemas"]["AutomationResponse"];
 export type Run = components["schemas"]["AutomationRunSummaryResponse"];
 
+export type HistoryRun = components["schemas"]["AutomationRunResponse"];
 export type RunDetail = components["schemas"]["AutomationRunDetailResponse"];
 export type Version = components["schemas"]["AutomationVersionResponse"];
 
@@ -152,7 +153,7 @@ export function runDetailOptions(host: RemoteHost, item: Pick<Automation, "id" |
 	const base = options(host);
 	return queryOptions({
 		...base,
-		queryKey: [...base.queryKey, automationId, "run", run.id, run.status, run.stage, run.revision],
+		queryKey: [...base.queryKey, automationId, "run", run.id, run.status, run.stage, run.revision, run.sessionId],
 		staleTime: terminal(run) ? Infinity : 0,
 		refetchInterval: terminal(run) ? false : base.refetchInterval,
 		queryFn: async ({ signal }) => {
@@ -160,11 +161,16 @@ export function runDetailOptions(host: RemoteHost, item: Pick<Automation, "id" |
 				signal, params: { path: { automationId, runId: run.id } },
 			}));
 			const { run: record, settings, turn } = detail;
+			// Deleting a worker clears the run link, even between the history
+			// and detail reads. The assigned turn retains the original owner.
+			const unlinked = record && terminal(record) && !record.sessionId;
+			const owner = record?.sessionId || run.sessionId;
 			if (record?.automationId !== automationId || record.id !== run.id ||
 				(record.revision ?? null) !== (run.revision ?? null) || (terminal(run) && record.status !== run.status) ||
-				(run.sessionId && run.sessionId !== record.sessionId) ||
+				(!unlinked && run.sessionId && run.sessionId !== record.sessionId) ||
 				(settings && (settings.automationId !== automationId || settings.projectId !== item.projectId || !record.revision || settings.revision !== record.revision)) ||
-				(turn && (turn.id !== record.id || !record.sessionId || turn.sessionId !== record.sessionId))) {
+				(turn && (turn.id !== record.id || !turn.sessionId || (!unlinked && !record.sessionId) ||
+					(owner && turn.sessionId !== owner)))) {
 				throw new Error("The host returned a different run or settings.");
 			}
 			return detail;
