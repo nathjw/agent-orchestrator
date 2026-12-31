@@ -742,6 +742,30 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 			assert.equal(await brief.inputValue(), prompt);
 			await resize(692, 716);
 			await capture("automation-" + (before ? "before" : "after") + "-pane");
+			if (!before) {
+				const notices = page.locator(".editor-notices");
+				const review = button("Review & start");
+				const bounds = await review.boundingBox();
+				await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
+				await page.getByText(/Reconnecting · Drafts only/).waitFor();
+				assert.equal(await notices.locator(":scope > *").count(), 0);
+				assert.ok(await review.isDisabled());
+				assert.deepEqual(await review.boundingBox(), bounds);
+				await capture("task-reconnecting");
+				await page.evaluate(() => {
+					window.holdNext("listChatPermissionModes");
+					window.dispatchEvent(new Event("ao-network"));
+				});
+				await page.locator(".editor .bar").getByRole("status").filter({ hasText: /Checking approval policy/ }).waitFor();
+				assert.equal(await notices.locator(":scope > *").count(), 0);
+				assert.ok(await review.isDisabled());
+				assert.deepEqual(await review.boundingBox(), bounds);
+				await capture("task-checking-policy");
+				await page.evaluate(() => window.held.get("listChatPermissionModes")());
+				await review.tap({ trial: true });
+				assert.deepEqual(await review.boundingBox(), bounds);
+				assert.equal(await notices.locator(":scope > *").count(), 0);
+			}
 			await page.reload();
 			await button(/Preview Field report/).waitFor();
 			assert.equal(await brief.inputValue(), prompt);

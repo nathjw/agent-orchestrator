@@ -1,6 +1,7 @@
 import { Connection, ConnectionSpinner, reconnecting } from "./Header";
 import { Bot, Expand, Layers, ListChecks, SlidersHorizontal, UserRoundCheck, Workflow } from "lucide-react";
 import { Pull } from "./Pull";
+import { DelayedNotice, TaskWarning } from "./Status";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CheckIcon, ChevronIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
 import { Sheet } from "./Surface";
@@ -21,7 +22,7 @@ const sectionIcons = { Lane: Layers, Task: Workflow, Agent: Bot, Prerequisites: 
 interface Props {
 	refresh: () => unknown;
 	title: string;
-	subtitle: string;
+	subtitle: ReactNode;
 	label: string;
 	close: () => void;
 	heading: ReactNode;
@@ -123,6 +124,13 @@ export function BriefEditor({ refresh, title, subtitle, label, close, heading, b
 			{group.map(section => summaryRow(sheet, section))}
 		</div>);
 	};
+	const target = issue?.section ?? issue?.field;
+	const message = issue && (taskType ? <TaskWarning>{issue.message}</TaskWarning> :
+		target ? <span role="alert">{issue.message}</span> : <p role="alert">{issue.message}</p>);
+	const warning = issue && target ? <button className="ghost fix-setting" aria-label={"Fix " + target + " · " + issue.message}
+		disabled={disabled} onClick={() => fix(issue)}>
+		{message}<ChevronIcon direction="right" />
+	</button> : message;
 	return <Sheet panel="editor" title={focused ? "Brief" : title}
 		subtitle={phase === "checking" ? <><ConnectionSpinner />{reconnecting}</> : subtitle} guardEdits={!focused}
 		close={focused ? toggle : close} done={focused} actions={!focused && !taskType && actions} tools={!focused && <>
@@ -166,10 +174,7 @@ export function BriefEditor({ refresh, title, subtitle, label, close, heading, b
 		</div>
 		<div className="editor-notices" hidden={focused}>
 			{notices}
-			{issue && (issue.section || issue.field ? <button className="ghost fix-setting" aria-label={"Fix " + (issue.section ?? issue.field) + " · " + issue.message}
-				disabled={disabled} onClick={() => fix(issue)}>
-				<span role="alert">{issue.message}</span><ChevronIcon direction="right" />
-			</button> : <p role="alert">{issue.message}</p>)}
+			{taskType && issue ? <DelayedNotice key={issue.message}>{warning}</DelayedNotice> : warning}
 		</div>
 		{menu && <Sheet panel="options" title="More" close={() => show(false)}>
 			<div className="panel-list">

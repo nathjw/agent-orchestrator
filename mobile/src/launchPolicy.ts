@@ -7,6 +7,7 @@ import { known } from "./workSettings";
 export type ApprovalPick = { harness: string; mode: ApprovalMode };
 type Offer = { harness: string; modes: ApprovalMode[]; guarded: boolean; legacy?: boolean; pending?: number; error?: string };
 const mapped = (value: unknown): value is ApprovalMode => approvalOrder.some(mode => mode === value);
+const maxAttempts = 10;
 
 export async function readLaunchModes(api: PairedClient, harness: string, signal: AbortSignal): Promise<Offer> {
 	const empty = { harness, modes: [], guarded: false };
@@ -39,7 +40,7 @@ export function useLaunchModes(client: PairedClient | undefined, project: string
 	}, { watch: false });
 	const offer = query.verified ? query.value : undefined;
 	useEffect(() => {
-		if (!offer?.pending || offer.pending >= 10) return;
+		if (!offer?.pending || offer.pending >= maxAttempts) return;
 		const timer = setTimeout(query.refreshIfIdle, 3000);
 		return () => clearTimeout(timer);
 	}, [offer]);
@@ -64,10 +65,11 @@ export function launchPolicy(harness: string, pick: ApprovalPick | undefined, of
 	const effective = pick ? explicit : defaultMode;
 	const label = pick && mapped(pick.mode) ? approvalCopyFor(pick.harness)[pick.mode].label : "";
 	const defaultLabel = native ? copy.default.label : source + (mapped(inherited) ? " · " + copy[inherited].label : "");
+	const checking = !offer || !!offer.pending && offer.pending < maxAttempts;
 	let issue = "";
-	if (!offer || offer.pending) issue = (offer?.pending ?? 0) >= 10 ?
-		"Approval policy still unconfirmed. Refresh settings." : "Checking approval policy…";
-	else if (offer.error) issue = offer.error;
+	if (checking) issue = "Checking approval policy…";
+	else if (offer?.pending) issue = "Approval policy still unconfirmed. Refresh settings.";
+	else if (offer?.error) issue = offer.error;
 	else if (pick && !explicit) issue = (label || "Saved approval policy") + " is unavailable. Choose an approval policy in Settings.";
 	else if (!effective) issue = only === "bypass-permissions" ?
 		"This agent only offers Bypass permissions. Review it in Settings or choose another agent." :
@@ -79,7 +81,7 @@ export function launchPolicy(harness: string, pick: ApprovalPick | undefined, of
 	const identity = JSON.stringify([harness, pick ? "override" : native ? "native" : project ? "project" : "agent",
 		effective, offer?.legacy, offer?.guarded]);
 	return { harness, modes, pick, copy, native, inherited: defaultMode, defaultLabel, legacy: offer?.legacy,
-		summary, issue, effective, fields, identity };
+		summary, checking, issue, effective, fields, identity };
 }
 
 export type LaunchPolicy = ReturnType<typeof launchPolicy>;

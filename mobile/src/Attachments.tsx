@@ -13,6 +13,7 @@ import { activeTurn, ChatChanged, recorded, type DraftQuote } from "./conversati
 import { useWriteState } from "./discovery";
 import { compactBlock, requestCompact, unsupported, useCommands } from "./ChatCommands";
 import { HeaderOptions, useChatMenu } from "./Header";
+import { TaskWarning } from "./Status";
 import { Confirmation, Sheet } from "./Surface";
 import { DraftField, useCommitView, useDraft, useSaveDrafts, useView } from "./Workspace";
 
@@ -187,7 +188,7 @@ export function AttachmentList({ files, address, preview, saved, download, chang
 			<button className="ghost" onClick={cancel}>Cancel</button></div> :
 			allowPick && <button className="secondary" aria-label={error ? "Retry selection" : "Attach files"} disabled={disabled || checking || expired || files.length >= 8} onClick={pick}>
 				<PaperclipIcon />{error ? "Retry selection" : "Attach files"}{stack && files.length > 1 && <small aria-hidden="true">({files.length})</small>}</button>}
-		{error && <p role="alert">{error}</p>}
+		{error && (address.scope.kind === "launch" ? <TaskWarning>{error}</TaskWarning> : <p role="alert">{error}</p>)}
 	</section>;
 }
 

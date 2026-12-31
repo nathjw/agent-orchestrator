@@ -9,9 +9,10 @@ import { StaleWrite, type PairedClient, type Session } from "./client";
 import { taskRoute, types, useLive, useWriteState } from "./discovery";
 import { useEvidence } from "./Evidence";
 import { local, validateSelection, type Address, type FileEntry } from "./files";
-import { Connection, ScreenHeader, connection } from "./Header";
+import { Connection, ConnectionSpinner, ScreenHeader, connection } from "./Header";
 import type { Host } from "./hosts";
 import type { Navigation } from "./Shell";
+import { DelayedNotice, ReadState, TaskWarning } from "./Status";
 import { Confirmation, Sheet } from "./Surface";
 import { launchPolicy, useLaunchModes } from "./launchPolicy";
 import { useTaskReview } from "./taskReview";
@@ -130,6 +131,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	const [editorOpen, setEditorOpen] = useState(false);
 	useLayoutEffect(() => setEditorOpen(true), []);
 	const { phase } = useContext(Connection);
+	const reconnecting = phase === "checking";
 	const state = useWriteState(client);
 	const writable = state === "ready";
 	// JSON storage drops unset switches. Keep their order stable when restored
@@ -166,9 +168,9 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 		selected?.modelId || selected?.model?.id);
 	const policy = launchPolicy(worker, settings.approval, modes.offer, options?.defaults.config.permissions ?? "");
 	const refresh = () => { config.refresh(); modes.refresh(); };
-	const invalid = options && (workIssue(brief, options, "direct") || (policy.issue ?
-		{ section: "Agent" as const, field: "Approval policy", message: policy.issue } : undefined));
-	const blocked = !verified || !options || !!invalid || picking || access !== "ready";
+	const invalid = verified && options ? workIssue(brief, options, "direct") || (!policy.checking && policy.issue ?
+		{ section: "Agent" as const, field: "Approval policy", message: policy.issue } : undefined) : undefined;
+	const blocked = !verified || !options || !policy.effective || !!invalid || picking || access !== "ready";
 	const previewKey = JSON.stringify([client?.scope, draftKey, options && reviewSettings(settings, options), reviewNumber]);
 	const check = useLive(reviewing ? client : undefined, project, previewKey, async (api, signal) => {
 		const result = await reviewLaunch(api, address, brief, signal);
@@ -194,12 +196,16 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	}, [current, consentIdentity, reviewed]);
 
 	useEffect(() => {
-		let live = true;
+		if (!files.length) { setAccess("ready"); return; }
 		setAccess("checking");
+		// The native picker backgrounds the editor. Its document port only
+		// answers in the foreground, so check again once we resume, even offline.
+		if (reconnecting) return;
+		let live = true;
 		void validateSelection(address, files).then(() => { if (live) setAccess("ready"); },
 			() => { if (live) setAccess("expired"); });
 		return () => { live = false; };
-	}, [fileKey, client]);
+	}, [fileKey, client, reconnecting]);
 	useEffect(() => () => active.current?.abort(), []);
 	useEffect(() => {
 		// A click can be queued after the preview renders but before this effect.
@@ -388,9 +394,17 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	const taskSummary = effectiveWorkflow(settings) === implementationRef
 		? workflowLabel(settings)
 		: types[settings.taskType] + " · " + workflowLabel(settings);
+	const progress = phase || !client ? "" : !writable ? "Checking connection…" :
+		config.loading && !verified ? "Checking project settings…" :
+		verified && !invalid && policy.checking ? policy.issue : "";
+	const subtitle = progress ? <DelayedNotice key={progress}>
+		<span role="status"><ConnectionSpinner />{progress}</span>
+	</DelayedNotice> : phase || client ? "" : connection(host);
+	const settingsError = writable && config.error ? problem(config.error) :
+		verified && options && !options.agents.length ? "No Chat agents available. Configure one on Desktop." : "";
 	const notices = <>
 		{origin?.startsWith("research-") && <small>Unsent research draft. Select supporting files again if needed.</small>}
-		{!phase && !writable && <p role="status">{client ? "Checking connection…" : "Reconnect to review and start."}</p>}
+		{!phase && !client && <p role="status">Reconnect to review and start.</p>}
 		{attempt && !sending && <>
 			<p role="status">{missing ? missingMessage :
 				lookup.error ? problem(lookup.error) : "Checking the original launch…"}</p>
@@ -399,14 +413,14 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 				{incomplete ? "Set aside launch" : "Prepare separate draft"}
 			</button>}
 		</>}
-		{access === "expired" && <p role="alert">File access expired. Remove and reselect unavailable files.</p>}
-		{config.loading && !options && <p role="status">Checking project settings…</p>}
-		{config.error && <p role="alert">{problem(config.error)}</p>}
-		{options && !options.agents.length && <p role="alert">No Chat agents available. Configure one on Desktop.</p>}
-		{error && !reviewing && <p role="alert">{error}</p>}
+		{access === "expired" && !reconnecting && <DelayedNotice key={fileKey}>
+			<TaskWarning>Can’t access attachments. Remove and reselect unavailable files.</TaskWarning>
+		</DelayedNotice>}
+		{settingsError && <DelayedNotice key={settingsError}><TaskWarning>{settingsError}</TaskWarning></DelayedNotice>}
+		{error && !reviewing && <TaskWarning>{error}</TaskWarning>}
 	</>;
 	return <BriefEditor refresh={() => Promise.all([config.refreshIfIdle(), modes.refreshIfIdle()])} title="New task" label="Task editor" close={nav.back} disabled={sending} notices={notices}
-		subtitle={phase || client ? "" : connection(host)} taskType={types[settings.taskType]}
+		subtitle={subtitle} taskType={types[settings.taskType]}
 		heading={<WorkTitle mode="direct" scope={scope} title={title} rename={rename} />}
 		brief={<DraftField scope={scope} label="Brief" placeholder="What should the agent do?" />}
 		attachments={<AttachmentList stack files={files} address={address} disabled={sending} checking={access === "checking"}
@@ -415,7 +429,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 		settingsSummary={taskSummary + " · Memories " + (settings.useMemories === true ? "On" : "Off")}
 		sections={launchSections({ mode: "direct", scope, settings, options, memory, policy, refresh, change: next => { change(next); report(""); } })}
 		edited={() => report("")}
-		issue={invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget ? invalid : undefined}
+		issue={!settingsError && (invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget) ? invalid : undefined}
 		more={hide => <>
 			<button className="ghost danger" disabled={!!attempt || picking || sending} onClick={() => { hide(); discard(true); }}><Trash2 />Discard</button>
 			<small>Close keeps this draft on your phone.</small>
@@ -449,7 +463,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 					"Launch details changed. Review the settings and confirm the publisher again." :
 					"Launch details changed. Choose Edit and review the new settings."}</p>}
 				{!writable && <p role="status">Reconnect and review before starting.</p>}
-				{check.loading && !check.verified && <p role="status">Checking agents, accounts and workflow…</p>}
+				{check.loading && !check.verified && <ReadState label="Checking agents, accounts and workflow…" />}
 				{check.error && <p role="alert">{problem(check.error)}</p>}
 				{result && <WorkSummary review={result} retry={!!attempt} brief={brief} host={host}
 					attachments={<AttachmentRows files={files} disabled={sending} preview={file =>
