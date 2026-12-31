@@ -396,7 +396,10 @@ internal class Previews(private val files: Documents,
             input.seek(0)
             val result = raster(input, output, if (thumbnail) THUMBNAIL_PAGE else page, pdf, crop)
             work.check()
-            if (result.pages == -1 && archive == null && (downloaded || source?.pdf == true)) fail(Status.PREVIEW_UNAVAILABLE)
+            if (result.pages == -1) {
+                if (archive != null) fail(Status.RENDER_FAILED)
+                if (downloaded || source?.pdf == true) fail(Status.PREVIEW_UNAVAILABLE)
+            }
             if (result.pages == 0) fail(Status.RENDER_FAILED)
             require(result.pages in (page + 1)..2000 && output.length() in 1L..RASTER_BYTES)
             if (!pdf) dimensions(result.width, result.height)

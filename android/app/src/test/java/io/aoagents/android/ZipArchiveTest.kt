@@ -117,6 +117,23 @@ class ZipArchiveTest {
         rejects(Status.STALE) { previews.member(listing.args("guide.md", "Notes"), Work()) }
     }
 
+    @Test fun memberRendererMemoryPressureIsNotAnAccessDenial() {
+        val reader = Previews(Documents(temp.root)) { _, output, _, _, _ ->
+            outputs.add(output)
+            RasterResult(-1)
+        }
+        val data = zip("map.pdf" to "%PDF-1.7", "site.jpg" to "", "fake.pdf" to "<html>")
+        val spec = Preview("survey.zip", 0, data.toByteString().sha256().hex(), data.size)
+        val listing = reader.download(spec, Buffer().write(data), Work("reader"), Headers.headersOf())
+        try {
+            for (name in listOf("map.pdf", "site.jpg")) {
+                rejects(Status.RENDER_FAILED) { reader.member(listing.args(name), Work()) }
+            }
+            rejects(Status.DENIED) { reader.member(listing.args("fake.pdf"), Work()) }
+            assertEquals(2, outputs.size)
+        } finally { reader.clear() }
+    }
+
     @Test fun verifiedSavedQueueAndPickerAreIndependent() {
         val data = zip("note.md" to "# Selected", "nested.zip" to "no", "drawing.svg" to "<svg/>", stored = true)
         val hash = data.toByteString().sha256().hex()
