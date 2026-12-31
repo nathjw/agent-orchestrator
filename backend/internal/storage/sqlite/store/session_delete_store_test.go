@@ -390,3 +390,36 @@ func TestReleasedArchivedSessionsLeaveOutSharedConversationHistory(t *testing.T)
 		}
 	}
 }
+
+func TestDeleteTerminatedSessionPreservesActiveAutomationHistory(t *testing.T) {
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	ctx, now := t.Context(), time.Now().UTC()
+	seedProject(t, s, "del")
+	sess := terminalSession(t, s, "del", 0)
+	_, err := s.CreateAutomation(ctx, domain.Automation{ID: "a", ProjectID: "del", DisplayName: "Daily", Prompt: "review", Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: now, CreatedAt: now, UpdatedAt: now})
+	mustNoError(t, err)
+	_, _, err = s.CreateAutomationRun(ctx, domain.AutomationRun{ID: "run", AutomationID: "a", ScheduledFor: now, Status: domain.AutomationRunRunning, SessionID: &sess.ID, CreatedAt: now, UpdatedAt: now})
+	mustNoError(t, err)
+	raw := openRawDB(t, dir)
+	_, err = raw.ExecContext(ctx, "UPDATE sessions SET automation_run_id='run' WHERE id=?", sess.ID)
+	mustNoError(t, err)
+	_, err = raw.ExecContext(ctx, "UPDATE automation_runs SET stop_requested=1 WHERE id='run'")
+	mustNoError(t, err)
+	_, err = s.CreateConversation(ctx, "conv", domain.ConversationScopeSession, "del", sess.ID, now)
+	mustNoError(t, err)
+	_, err = raw.ExecContext(ctx, `INSERT INTO conversation_provider_events (conversation_id,session_id,method,payload_json,received_at)
+        VALUES ('conv',?,'message.delta','{}',?)`, sess.ID, now)
+	mustNoError(t, err)
+	_, err = raw.ExecContext(ctx, `INSERT INTO conversation_activities (id,conversation_id,sequence,kind,status,created_at,updated_at)
+        VALUES ('activity','conv',1,'command','completed',?,?)`, now, now)
+	mustNoError(t, err)
+	if deleted, err := s.DeleteTerminatedSession(ctx, sess.ID); deleted || err == nil {
+		t.Fatalf("active automation delete = %v, %v", deleted, err)
+	}
+	for _, table := range []string{"conversation_provider_events", "conversation_activities"} {
+		if n := countRows(t, raw, "SELECT count(*) FROM "+table+" WHERE conversation_id='conv'"); n != 1 {
+			t.Errorf("refused delete left %d rows in %s", n, table)
+		}
+	}
+}

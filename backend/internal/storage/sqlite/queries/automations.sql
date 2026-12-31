@@ -273,6 +273,9 @@ UPDATE automation_runs SET stop_requested=TRUE, updated_at=sqlc.arg(now), stage=
     session_id=COALESCE(session_id, (SELECT s.id FROM sessions s WHERE s.automation_run_id=automation_runs.id))
 WHERE automation_runs.id=sqlc.arg(id) AND attempt_count=sqlc.arg(attempt_count)
     AND status IN ('pending','spawning','running') AND NOT held AND NOT stop_requested AND turn_result=''
+    AND (automation_runs.status<>'running' OR EXISTS (
+        SELECT 1 FROM sessions s WHERE s.id=automation_runs.session_id
+            AND s.automation_run_id=automation_runs.id AND NOT s.is_terminated))
     AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.automation_run_id=automation_runs.id AND s.is_terminated)
 RETURNING *;
 
@@ -292,3 +295,11 @@ WHERE id=? AND attempt_count=? AND stop_requested AND status IN ('spawning','run
 
 -- name: HasHeldAutomationRuns :one
 SELECT EXISTS(SELECT 1 FROM automation_runs WHERE automation_id=? AND held);
+
+-- name: AutomationOwnsSession :one
+-- Mirror the automation_owner_delete trigger before any batched history drains.
+SELECT EXISTS (
+    SELECT 1 FROM sessions s JOIN automation_runs r ON r.id=s.automation_run_id
+    WHERE s.id=? AND r.status IN ('spawning','running')
+        AND (r.stop_requested OR (s.automation_worker AND (r.standalone OR r.worktree_project_id<>'')))
+);

@@ -28,6 +28,49 @@ type invocationFaults struct {
 	publish     func(string) (bool, error)
 	calls       atomic.Int32
 	failRelease bool
+	afterPin    func()
+}
+
+func (s *invocationFaults) PinAutomationRepositories(ctx context.Context, run domain.AutomationRunID, session domain.SessionID, pins []domain.AutomationRepository, now time.Time) error {
+	err := s.Store.PinAutomationRepositories(ctx, run, session, pins, now)
+	if err == nil && s.afterPin != nil {
+		s.afterPin()
+	}
+	return err
+}
+
+func TestWorktreeAutomationArchiveDuringCheckout(t *testing.T) {
+	ctx := t.Context()
+	human := filepath.Join(t.TempDir(), "human")
+	worktreeRemote(t, human)
+	st := &invocationFaults{Store: sqlitetest.MustOpen(t)}
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: human, RegisteredAt: time.Now()}))
+	svc, _ := st.worker(t.TempDir(), time.Now)
+	input := standaloneInput()
+	input.ProjectID, input.Target = "p", domain.AutomationWorktree
+	a, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	// The reservation and fetched pins are durable, but the worker has
+	// not passed the final dispatch check or received a prompt.
+	st.afterPin = func() {
+		_, err := svc.Control(ctx, "archive", domain.AutomationControl{Action: domain.AutomationArchive, AutomationID: a.ID, ExpectedRevision: a.Revision})
+		require.NoError(t, err)
+	}
+	require.ErrorContains(t, svc.Tick(ctx, a.NextRunAt), domain.ErrSessionChanged.Error())
+	require.Zero(t, st.calls.Load())
+	saved, err := svc.Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.NotNil(t, saved.ArchivedAt)
+	require.NotNil(t, saved.LatestRun)
+	run := saved.LatestRun
+	require.Equal(t, domain.AutomationRunFailed, run.Status)
+	require.Equal(t, "provision", run.Stage)
+	require.Len(t, run.Repositories, 1)
+	require.NotNil(t, run.SessionID)
+	facts, found, err := st.GetSessionCleanupFacts(ctx, *run.SessionID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, domain.DispositionRemoved, facts.WorkspaceDisposition)
 }
 
 func (s *invocationFaults) CaptureAutomationTurn(ctx context.Context, turn domain.AutomationTurn) error {

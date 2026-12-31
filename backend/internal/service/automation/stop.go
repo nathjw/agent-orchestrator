@@ -33,6 +33,16 @@ func (s *Service) stopAttempt(ctx context.Context, selected domain.AutomationRun
 	uncertain := func(message string) error {
 		return st.FinishAutomationStop(context.WithoutCancel(ctx), run, message, s.clock().UTC())
 	}
+	// Stop intent already fences any new reservation. Let an existing
+	// synchronous launch finish publishing (or rolling back) its runtime
+	// before reading and stopping the final owner.
+	if done, launching := s.projectLaunches.Load(run.ID); launching {
+		select {
+		case <-done.(chan struct{}):
+		case <-ctx.Done():
+			return uncertain("Waiting for project launch to finish")
+		}
+	}
 	owner, found, err := st.GetSessionByAutomationRunID(ctx, run.ID)
 	if err != nil || !found || run.SessionID == nil || owner.ID != *run.SessionID ||
 		owner.AutomationRunID == nil || *owner.AutomationRunID != run.ID ||

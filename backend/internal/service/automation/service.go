@@ -46,13 +46,14 @@ type Deps struct {
 
 // Service owns automation validation and scheduling behavior.
 type Service struct {
-	stopping     sync.Map
-	profiles     func(context.Context) []domain.AutomationProfile
-	DispatchGate *dispatch.Gate
-	store        Store
-	spawner      SessionSpawner
-	clock        func() time.Time
-	newID        func() string
+	stopping        sync.Map
+	projectLaunches sync.Map // AutomationRunID to completion channel for synchronous project dispatch
+	profiles        func(context.Context) []domain.AutomationProfile
+	DispatchGate    *dispatch.Gate
+	store           Store
+	spawner         SessionSpawner
+	clock           func() time.Time
+	newID           func() string
 }
 
 // New constructs the daemon-owned automation service.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 func selectedControl(a domain.Automation, run domain.AutomationRun, action string) domain.AutomationControl {
@@ -233,4 +234,86 @@ func TestAutomationStopProvisioningAndRecover(t *testing.T) {
 		require.Equal(t, queued.Run.ID, next.ID)
 		require.Len(t, spawner.kills, 1)
 	}
+}
+
+func runningProjectAttempt(t *testing.T) (*Service, *sqlite.Store, domain.Automation, domain.AutomationRun, domain.SessionRecord, domain.AutomationRunID) {
+	t.Helper()
+	ctx, now := t.Context(), time.Now().UTC()
+	svc, st, _ := revisionFixture(t, &now)
+	input := intentInput()
+	input.Kind = domain.KindOrchestrator
+	a, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	cmd := domain.AutomationControl{Action: domain.AutomationRunNow, AutomationID: a.ID, ExpectedRevision: a.Revision}
+	_, err = svc.Control(ctx, "first", cmd)
+	require.NoError(t, err)
+	queued, err := svc.Control(ctx, "next", cmd)
+	require.NoError(t, err)
+	claim, ok, err := st.ClaimNextAutomationRun(ctx, now, now.Add(spawnLease))
+	require.NoError(t, err)
+	require.True(t, ok)
+	owner, _, err := st.CreateAutomationSession(ctx, domain.SessionRecord{
+		ProjectID: a.ProjectID, Kind: a.Kind, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, AutomationRunID: &claim.ID,
+		CreatedAt: now, UpdatedAt: now,
+	})
+	require.NoError(t, err)
+	ok, err = st.MarkAutomationRunRunning(ctx, claim.ID, owner.ID, now)
+	require.NoError(t, err)
+	require.True(t, ok)
+	return svc, st, a, claim, owner, queued.Run.ID
+}
+
+func terminateOwner(t *testing.T, st *sqlite.Store, owner domain.SessionRecord) {
+	t.Helper()
+	ctx := t.Context()
+	_, err := st.MutateSessionRecord(ctx, owner.ID, func(r *domain.SessionRecord) (bool, error) {
+		r.IsTerminated = true
+		r.Activity.State = domain.ActivityExited
+		return true, nil
+	})
+	require.NoError(t, err)
+}
+
+func TestAutomationReleasePreservesRetryEvidenceAfterDeletion(t *testing.T) {
+	ctx := t.Context()
+	svc, st, a, claim, owner, _ := runningProjectAttempt(t)
+	_, err := svc.Control(ctx, "stop", selectedControl(a, claim, domain.AutomationStop))
+	require.NoError(t, err)
+	terminateOwner(t, st, owner)
+	require.NoError(t, svc.Reconcile(ctx))
+	retry, err := svc.Control(ctx, "retry", selectedControl(a, claim, domain.AutomationRetryRun))
+	require.NoError(t, err)
+	require.Equal(t, owner.ID, retry.Run.RetryContext.PriorSessionID)
+	archived, err := svc.Control(ctx, "archive", domain.AutomationControl{Action: domain.AutomationArchive, AutomationID: a.ID, ExpectedRevision: a.Revision})
+	require.NoError(t, err)
+	deleted, err := st.DeleteTerminatedSession(ctx, owner.ID)
+	require.NoError(t, err)
+	require.True(t, deleted)
+	restored, err := svc.Control(ctx, "restore", domain.AutomationControl{Action: domain.AutomationRestore, AutomationID: a.ID, ExpectedRevision: archived.Automation.Revision})
+	require.NoError(t, err)
+	released, err := svc.Control(ctx, "release", selectedControl(*restored.Automation, *retry.Run, domain.AutomationRelease))
+	require.NoError(t, err)
+	want := *retry.Run.RetryContext
+	want.ChangedFields = []string{"enabled"}
+	require.Equal(t, want, *released.Run.RetryContext)
+}
+
+func TestAutomationStopAfterOwnerDeletion(t *testing.T) {
+	ctx, now := t.Context(), time.Now().UTC()
+	svc, st, a, claim, owner, queued := runningProjectAttempt(t)
+	terminateOwner(t, st, owner)
+	deleted, err := st.DeleteTerminatedSession(ctx, owner.ID)
+	require.NoError(t, err)
+	require.True(t, deleted)
+	_, err = svc.Control(ctx, "late-stop", selectedControl(a, claim, domain.AutomationStop))
+	require.True(t, isAPIError(err, apierr.KindConflict), "stop after deletion: %v", err)
+	require.NoError(t, svc.Reconcile(ctx))
+	run, _, err := st.GetAutomationRun(ctx, claim.ID)
+	require.NoError(t, err)
+	require.False(t, run.StopRequested)
+	require.Equal(t, domain.AutomationRunFailed, run.Status)
+	next, ok, err := st.ClaimNextAutomationRun(ctx, now, now.Add(spawnLease))
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, queued, next.ID)
 }

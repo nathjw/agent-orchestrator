@@ -183,6 +183,16 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		}
 		cfg = WorkerConfig(definition, run)
 		spawn = isolated.SpawnAutomationWorker
+	} else {
+		// A synchronous terminal launch reserves the session before it can
+		// publish the runtime handle. Drain this entire dispatch before Kill
+		// reads that owner. Isolated workers have their own cancellable launch.
+		done := make(chan struct{})
+		if _, busy := s.projectLaunches.LoadOrStore(run.ID, done); busy {
+			return nil
+		}
+		defer s.projectLaunches.Delete(run.ID)
+		defer close(done)
 	}
 	session, _, _, spawnErr := spawn(ctx, cfg)
 	if spawnErr != nil {
@@ -270,6 +280,9 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 			if err := s.reconcileInvocation(ctx, st, run, now, nil); err != nil {
 				problems = append(problems, fmt.Errorf("automation run %s: %w", run.ID, err))
 			}
+			continue
+		}
+		if _, launching := s.projectLaunches.Load(run.ID); launching {
 			continue
 		}
 		if run.Status == domain.AutomationRunSpawning {

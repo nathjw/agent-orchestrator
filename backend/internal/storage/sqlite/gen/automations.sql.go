@@ -154,6 +154,22 @@ func (q *Queries) AutomationFeed(ctx context.Context, arg AutomationFeedParams) 
 	return items, nil
 }
 
+const automationOwnsSession = `-- name: AutomationOwnsSession :one
+SELECT EXISTS (
+    SELECT 1 FROM sessions s JOIN automation_runs r ON r.id=s.automation_run_id
+    WHERE s.id=? AND r.status IN ('spawning','running')
+        AND (r.stop_requested OR (s.automation_worker AND (r.standalone OR r.worktree_project_id<>'')))
+)
+`
+
+// Mirror the automation_owner_delete trigger before any batched history drains.
+func (q *Queries) AutomationOwnsSession(ctx context.Context, id domain.SessionID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, automationOwnsSession, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const cancelAutomationRun = `-- name: CancelAutomationRun :one
 UPDATE automation_runs SET status='cancelled', stage='cancelled', error_message=NULL,
     finished_at=?, updated_at=?, claimed_at=NULL, lease_expires_at=NULL
@@ -1420,6 +1436,9 @@ UPDATE automation_runs SET stop_requested=TRUE, updated_at=?1, stage='stopping',
     session_id=COALESCE(session_id, (SELECT s.id FROM sessions s WHERE s.automation_run_id=automation_runs.id))
 WHERE automation_runs.id=?2 AND attempt_count=?3
     AND status IN ('pending','spawning','running') AND NOT held AND NOT stop_requested AND turn_result=''
+    AND (automation_runs.status<>'running' OR EXISTS (
+        SELECT 1 FROM sessions s WHERE s.id=automation_runs.session_id
+            AND s.automation_run_id=automation_runs.id AND NOT s.is_terminated))
     AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.automation_run_id=automation_runs.id AND s.is_terminated)
 RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested
 `

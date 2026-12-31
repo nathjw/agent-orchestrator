@@ -138,10 +138,19 @@ func (s *Service) prepareControl(ctx context.Context, cmd domain.AutomationContr
 			if detail.Run.RetryOf == "" {
 				return next, nil
 			}
-			detail, err = s.Detail(ctx, a.ID, detail.Run.RetryOf)
+			prior := detail.Run.RetryContext
+			if prior == nil {
+				return next, controlError(domain.ErrAutomationChanged)
+			}
+			original, err := s.Detail(ctx, a.ID, prior.OriginalRunID)
 			if err != nil {
 				return next, err
 			}
+			// The source session may have been deleted since the retry
+			// was queued. Its effects and trigger are immutable evidence.
+			prior.ChangedFields = changedFields(a, original.Version)
+			next.RetryContext = prior
+			return next, nil
 		}
 		if detail.Run.Revision == nil || (detail.Run.Status != domain.AutomationRunFailed && detail.Run.Status != domain.AutomationRunCancelled) {
 			return next, controlError(domain.ErrAutomationChanged)
@@ -183,7 +192,7 @@ func (s *Service) retryContext(ctx context.Context, a domain.Automation, previou
 	}
 	v := original.Version
 	r := &domain.AutomationRetry{OriginalRunID: original.Run.ID, OriginalRevision: v.Revision, OriginalScheduledFor: original.Run.ScheduledFor,
-		ChangedFields: []string{}, PriorStatus: previous.Run.Status, PriorEffects: "Earlier effects may persist. Retrying does not undo them."}
+		ChangedFields: changedFields(a, v), PriorStatus: previous.Run.Status, PriorEffects: "Earlier effects may persist. Retrying does not undo them."}
 	if previous.Run.SessionID != nil {
 		r.PriorSessionID = *previous.Run.SessionID
 	}
@@ -192,6 +201,11 @@ func (s *Service) retryContext(ctx context.Context, a domain.Automation, previou
 		r.PriorArtifactCount = len(previous.Turn.Artifacts)
 		r.PriorSessionID = previous.Turn.SessionID
 	}
+	return r, nil
+}
+
+func changedFields(a domain.Automation, v domain.AutomationVersion) []string {
+	changed := []string{}
 	for _, field := range []struct {
 		name    string
 		changed bool
@@ -202,10 +216,10 @@ func (s *Service) retryContext(ctx context.Context, a domain.Automation, previou
 		{"timezone", a.Timezone != v.Timezone}, {"enabled", a.Enabled != v.Enabled},
 	} {
 		if field.changed {
-			r.ChangedFields = append(r.ChangedFields, field.name)
+			changed = append(changed, field.name)
 		}
 	}
-	return r, nil
+	return changed
 }
 
 // Feed pages by insertion sequence. A later catch-up can have an earlier
