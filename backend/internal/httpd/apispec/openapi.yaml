@@ -2882,7 +2882,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Get supported recurring schedules and editing features
+      summary: Get recurring schedule features, Chat agents, unattended policies and
+        memory sources
       tags:
       - automations
   /api/v1/automations/preview:
@@ -21694,7 +21695,7 @@ components:
     AutomationRunDetailResponse:
       properties:
         brief:
-          description: Exact standalone task and trigger envelope.
+          description: Exact task and trigger instructions for this scheduled session.
           type: string
         run:
           $ref: '#/components/schemas/AutomationRunResponse'

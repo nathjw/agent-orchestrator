@@ -2584,7 +2584,7 @@ type AutomationTurnResponse struct {
 type AutomationRunDetailResponse struct {
 	Run      AutomationRunResponse      `json:"run"`
 	Settings *AutomationVersionResponse `json:"settings,omitempty" description:"Pinned settings. Absent for unversioned legacy runs."`
-	Brief    string                     `json:"brief,omitempty" description:"Exact standalone task and trigger envelope."`
+	Brief    string                     `json:"brief,omitempty" description:"Exact task and trigger instructions for this scheduled session."`
 	Turn     *AutomationTurnResponse    `json:"turn,omitempty"`
 }
 

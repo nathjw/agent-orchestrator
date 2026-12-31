@@ -2,10 +2,12 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,6 +99,19 @@ func saveAutomationMarker(ctx context.Context, c ports.ChatStartConfig) (string,
 	return strings.TrimSpace(string(output)), nil
 }
 
+func scheduleRequest(t *testing.T, router http.Handler, method, path, body string, status int, out any) string {
+	t.Helper()
+	req := httptest.NewRequest(method, "/api/v1/"+path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, status, w.Code, w.Body.String())
+	if out != nil {
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), out))
+	}
+	return w.Body.String()
+}
+
 func TestWorktreeAutomationFreshMain(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Minute)
@@ -140,16 +155,19 @@ func TestWorktreeAutomationFreshMain(t *testing.T) {
 	router := chi.NewRouter()
 	controller := &controllers.SessionsController{Svc: sessions.Service, DataDir: root}
 	router.Use(caller.Middleware, controller.TaskAgentMutationGuard)
-	router.Route("/api/v1", controller.Register)
+	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager, Clock: func() time.Time { return now }})
+	router.Route("/api/v1", func(r chi.Router) {
+		controller.Register(r)
+		(&controllers.ConversationsController{Svc: sessions.runtime, Sessions: sessions.Service}).Register(r)
+		(&controllers.AutomationsController{Svc: svc}).Register(r)
+	})
 	brokerCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); _ = broker.Serve(brokerCtx, router) }()
 	defer func() { stop(); <-done }()
-	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager, Clock: func() time.Time { return now }})
-	input := standaloneInput()
-	input.ProjectID, input.Target = "p", domain.AutomationWorktree
-	input.UseMemories, input.MemoryScope = true, "project"
-	a, err := svc.Create(ctx, input)
+	var created controllers.AutomationEnvelope
+	scheduleRequest(t, router, "POST", "automations", `{"requestId":"create","target":"worktree","projectId":"p","displayName":"Daily","kind":"worker","harness":"codex","approvalMode":"default","model":"model","effort":"low","prompt":"summarize","useMemories":true,"memoryScope":"project","rrule":"FREQ=MINUTELY","timezone":"UTC"}`, 201, &created)
+	a, err := svc.Get(ctx, domain.AutomationID(created.Automation.ID))
 	require.NoError(t, err)
 	var previous string
 	var first automation.RunDetail
@@ -225,6 +243,23 @@ func TestWorktreeAutomationFreshMain(t *testing.T) {
 		require.Equal(t, content, detail.Turn.Answer)
 		require.Len(t, detail.Turn.Artifacts, 1)
 		require.NotEmpty(t, detail.Turn.Artifacts[0].ID)
+		var evidence controllers.AutomationRunDetailResponse
+		scheduleRequest(t, router, "GET", "automations/"+string(a.ID)+"/runs/"+string(detail.Run.ID), "", 200, &evidence)
+		require.NotNil(t, evidence.Turn)
+		require.NotNil(t, evidence.Settings)
+		require.NotEmpty(t, evidence.Turn.TurnID)
+		require.Equal(t, detail.Run.ChatTurnID, evidence.Turn.TurnID)
+		require.Equal(t, string(rec.Metadata.Permissions), evidence.Turn.EffectiveApprovalMode)
+		require.Equal(t, rec.UseMemories, evidence.Settings.UseMemories)
+		require.Equal(t, "project", evidence.Settings.MemoryScope)
+		require.Equal(t, string(rec.ID), evidence.Turn.SessionID)
+		sessionURL := "sessions/" + evidence.Turn.SessionID
+		conversation := scheduleRequest(t, router, "GET", sessionURL+"/conversation", "", 200, nil)
+		require.Contains(t, conversation, evidence.Turn.TurnID)
+		require.Contains(t, conversation, content)
+		require.Len(t, evidence.Turn.Artifacts, 1)
+		output := scheduleRequest(t, router, "GET", sessionURL+"/artifact-files/"+evidence.Turn.Artifacts[0].Path, "", 200, nil)
+		require.Equal(t, content, strings.TrimSpace(output))
 		saved, err := os.ReadFile(filepath.Join(rec.Metadata.ArtifactDir, detail.Turn.Artifacts[0].Path))
 		require.NoError(t, err)
 		require.Equal(t, content, strings.TrimSpace(string(saved)))

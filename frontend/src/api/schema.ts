@@ -1021,7 +1021,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get supported recurring schedules and editing features */
+        /** Get recurring schedule features, Chat agents, unattended policies and memory sources */
         get: operations["getAutomationCapabilities"];
         put?: never;
         post?: never;
@@ -6863,7 +6863,7 @@ export interface components {
             priorTurnOutcome?: string;
         };
         AutomationRunDetailResponse: {
-            /** @description Exact standalone task and trigger envelope. */
+            /** @description Exact task and trigger instructions for this scheduled session. */
             brief?: string;
             run: components["schemas"]["AutomationRunResponse"];
             /** @description Pinned settings. Absent for unversioned legacy runs. */
