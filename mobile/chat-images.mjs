@@ -22,8 +22,14 @@ export function imageHost(before) {
 		})) : undefined,
 	});
 	const context = "Keep the writing area clear on both displays and preserve drafts while settings are open. Use the attached examples for the screen layout.";
+	const source = { kind: "conversation_message", id: "img4" };
+	const presentation = { version: 1, direction: "incoming", source, text: { ...source, field: "text" },
+		metadata: { version: 1, sourceKind: "queue_notice", intent: "task_start_request", emitter: { kind: "daemon" },
+			workflow: { state: "start_requested", title: "Review the new task screen" } },
+		delivery: { state: "processed", evidence: "provider_input_receipt", processedAt: "2026-11-01T08:00:01Z" } };
 	const [brief, left, right, notes] = files(4);
-	Object.assign(brief, { name: "Brief.md", mimeType: "text/markdown" });
+	const markdown = "# Screen layout\n\nKeep the writing area clear.";
+	Object.assign(brief, { name: "Brief.md", mimeType: "text/markdown", bytes: markdown.length });
 	Object.assign(notes, { name: "Notes.txt", mimeType: "text/plain" });
 	left.name = right.name = "Screen.png";
 	const mixed = (sequence, promptFiles, content) => ({
@@ -35,7 +41,7 @@ export function imageHost(before) {
 		m(1, "Check the initial screen.", files(1)),
 		m(2, "Review all examples.", files(60)),
 		m(3, "Earlier notes\n\n".repeat(24)),
-		m(4, context, files(5, true), true),
+		{ ...m(4, context, files(5, true), true), revision: 1, presentation },
 		m(5, "I’ll check the branch and mobile guidance, then inspect the offline comparisons at both display sizes."),
 		m(6, "I’ll keep this change in the Android client and use synthetic drafts and screenshots."),
 		m(7, "Further notes\n\n".repeat(20)),
@@ -59,6 +65,8 @@ export function imageHost(before) {
 		if (args.sessionId !== "river-200" || !file || args.identity !== file.identity || args.name !== file.name || args.path) throw Error("Wrong image");
 		const src = "https://appassets.androidplatform.net/preview/" + crypto.randomUUID();
 		window.imageReads.push({ ...args, src });
+		if (file.name === "Brief.md" && !args.thumbnail)
+			return { kind: "text", text: markdown, size: markdown.length, offset: 0, next: markdown.length, truncated: false };
 		if (args.sequence === 15 && args.thumbnail) return { kind: "image", src: "" };
 		return { kind: "image", pages: 1, src, frameOnly: false };
 	};
@@ -113,6 +121,11 @@ export async function checkImages({ page, button, back, capture, before }) {
 			const tiles = row.locator(".prompt-tile");
 			if (!before) {
 				assert.equal(await tiles.count(), id === 9 ? 3 : 4);
+				if (id === 4 && !process.argv.includes("--originals-base")) {
+					const card = row.getByRole("article", { name: "From Orchestrator daemon · Processed" });
+					assert.equal(await card.locator(".prompt-tile").count(), 4);
+					assert.ok(await card.getByText("Review the new task screen").isVisible());
+				}
 				await tiles.last().locator("img").waitFor();
 				await tiles.evaluateAll(nodes => Promise.all(nodes.map(n => n.querySelector("img").decode())));
 				assert.ok(await tiles.evaluateAll(nodes => nodes.every(n => n.clientWidth >= 48 && n.clientHeight >= 48)));
@@ -244,7 +257,13 @@ export async function checkImages({ page, button, back, capture, before }) {
 					const file = row.locator(".prompt-file summary").first();
 					await file.tap();
 					await shot("document");
-					if (!base) await download("Brief.md", 0);
+					if (!base) {
+						await row.getByRole("button", { name: "Open Brief.md · 1 of 4" }).tap();
+						await page.getByRole("heading", { name: "Screen layout" }).waitFor();
+						await shot("markdown");
+						await back();
+						await download("Brief.md", 0);
+					}
 					await file.tap();
 					await tiles.first().tap();
 					await button("Expand image").waitFor();

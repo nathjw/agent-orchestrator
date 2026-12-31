@@ -120,19 +120,20 @@ type Props = {
 export function Coordination(props: Props) {
 	const { item, projection: p, files, tools } = props;
 	const sources = p.metadata.sources?.length ? p.metadata.sources : [p.metadata];
+	const assignment = p.metadata.intent === "task_start_request" && sources.length === 1;
 	// Keep the bottoms of all scroll anchors in document order. ReadingPane
 	// binary-searches them, including when a command has just been replaced.
 	return <div className="coordination">
 		{tools?.map(tool => <div key={tool.id} data-anchor={tool.id} data-sequence={tool.sequence} />)}
 		<div data-anchor={p.embedded ? undefined : item.id} data-sequence={p.embedded ? undefined : item.sequence}>
 			{sources.map((source, i) => <Post key={JSON.stringify([item.revision, source.reportId, i])}
-				{...props} source={source} report={p.reports?.find(r => r.id === source.reportId)} />)}
-			{files}
+				{...props} files={assignment ? files : undefined} source={source} report={p.reports?.find(r => r.id === source.reportId)} />)}
+			{!assignment && files}
 		</div>
 	</div>;
 }
 
-function Post({ item, projection: p, source, report, tools, clock, handle, visit, preview }: Props & { source: Metadata; report?: Report }) {
+function Post({ item, projection: p, source, report, tools, clock, handle, visit, preview, files }: Props & { source: Metadata; report?: Report }) {
 	const [expanded, expand] = useState(false);
 	const [raw, inspect] = useState(false);
 	const outgoing = p.direction === "outgoing";
@@ -193,6 +194,7 @@ function Post({ item, projection: p, source, report, tools, clock, handle, visit
 		{!!detail?.deliveredBeforeDelete && <small>Received before it could be deleted.</small>}
 		<ArtifactLinks handle={handle} open={preview} reports={links}
 			text={excerpt ? undefined : body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")} />
+		{files}
 		{more && <button className="ghost ao-toggle" {...action}>Details<ChevronDown aria-hidden /></button>}
 		{expanded && <>
 			{intent.explanation && <small>{intent.explanation}</small>}

@@ -5317,6 +5317,36 @@ it("keeps a decision in an accepted steer visible and separates passive pauses, 
 	expect(screen.getAllByRole("article", { name: "From Say hi · Recorded" })).toHaveLength(2);
 });
 
+it("keeps verified files on the formatted work item before and after expanding Details", async () => {
+	const { state, view, connect, calls } = fixture();
+	const presentation = notice(1, { sourceKind: "queue_notice", intent: "task_start_request",
+		workflow: { state: "start_requested", title: "Review the map" } });
+	const document = { ...brief, opening: true, identity: "attachment-" + "d".repeat(64) + ".md", token: "e".repeat(64) };
+	state.chat.messages = [{ ...automation(1, "Compare the two routes."), presentation,
+		promptFiles: [{ ...promptImage, opening: true }, document] }];
+	render(view(connect()));
+	const post = await screen.findByRole("article", { name: "From Orchestrator daemon · Processed" });
+	const card = within(post);
+	expect(card.getByText("Review the map")).toBeVisible();
+	expect(post).not.toHaveTextContent("Compare the two routes.");
+	const image = card.getByRole("button", { name: "Open Shared name.png · 1 of 2" });
+	expect(image).toBeVisible();
+	fireEvent.click(card.getByText("Brief.md").closest("summary")!);
+	fireEvent.click(card.getByRole("button", { name: /Details/ }));
+	expect(post).toHaveTextContent("Compare the two routes.");
+	expect(card.getByRole("button", { name: /Open Shared/ })).toBe(image);
+	expect(card.getByRole("button", { name: "Download Brief.md" })).toBeVisible();
+	expect(calls).toHaveLength(0);
+	fireEvent.click(card.getByRole("button", { name: "Open Brief.md · 2 of 2" }));
+	await waitFor(() => expect(calls[0]?.args).toMatchObject({ sessionId: "one", sequence: 1, token: document.token, thumbnail: false }));
+	await act(async () => calls[0].respond(200, { kind: "text", text: "# North path", size: 12, offset: 0, next: 12, truncated: false }));
+	expect(await screen.findByRole("heading", { name: "North path" })).toBeVisible();
+	fireEvent.click(button("Close Brief.md"));
+	fireEvent.click(card.getByRole("button", { name: /Details/ }));
+	fireEvent.click(image);
+	await waitFor(() => expect(calls[1]?.args).toMatchObject({ sessionId: "one", sequence: 1, token: promptImage.token, thumbnail: false }));
+});
+
 it("attributes a parent opening assignment despite its retry origin and preserves genuine human prompts", async () => {
 	const { state, view, connect } = fixture();
 	const sender = { kind: "session", sessionId: "parent", projectId: "park", displayName: "Survey lead" };

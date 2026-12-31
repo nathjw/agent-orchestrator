@@ -20,8 +20,17 @@ func (s *Service) PromptFiles(ctx context.Context, owner domain.SessionRecord, m
 	if owner.Kind != domain.KindWorker || owner.TaskParentID != "" || owner.ProjectID == "" || meta == nil ||
 		meta.SourceKind != domain.MessageSourceQueue || meta.Intent != domain.MessageIntentTaskStartRequest || meta.WorkItemID == "" ||
 		meta.RequestID != domain.WorkQueueLeadRequestID(meta.WorkItemID) || msg.ClientMessageID != domain.CoordinationWorkDeliveryID(meta.RequestID) ||
-		owner.ClientRequestID != msg.ClientMessageID || msg.Revision != 0 {
+		owner.ClientRequestID != msg.ClientMessageID {
 		return nil, "", ""
+	}
+	// The first provider input receipt invalidates the queue notice once,
+	// without changing its text. Reject edits and any other revision.
+	if msg.Revision != 0 {
+		p := msg.Presentation
+		if msg.Revision != 1 || p == nil || p.Delivery.Evidence != "provider_input_receipt" ||
+			p.Delivery.ProcessedAt == nil || !msg.UpdatedAt.Equal(*p.Delivery.ProcessedAt) {
+			return nil, "", ""
+		}
 	}
 	store, ok := s.d.Store.(interface {
 		GetCoordinationWork(context.Context, string) (domain.CoordinationWork, bool, error)

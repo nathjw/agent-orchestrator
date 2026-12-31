@@ -41,6 +41,15 @@ export const PromptRefresh = createContext<((sequence: number, token: string) =>
 export interface PromptTarget { handle: string; project: string; prompt: PromptAttachment }
 type Target = Artifact | LocalFile | QueueFile | PromptTarget;
 
+export function promptDocumentKind(file: PromptAttachment) {
+	if (file.reviewId) return;
+	const mime = file.mimeType.toLowerCase();
+	if (/\.zip$/i.test(file.name) && ["application/zip", "application/x-zip-compressed", "application/octet-stream"].includes(mime)) return "ZIP";
+	if (/\.(md|markdown)$/i.test(file.name) &&
+		["text/markdown", "text/plain", "text/x-markdown", "application/octet-stream"].includes(mime.split(";")[0].trim())) return "Markdown";
+	return undefined;
+}
+
 const changed = "The item or saved file changed. Return to the queue and select the file again.";
 
 function matches(target: QueueFile, selection?: QueueSelection) {
@@ -163,12 +172,13 @@ export async function versions(api: PairedClient, target: Artifact, signal: Abor
 		artifactId: file.id, owner: instance(session), versions: body.versions, current: file.sha256 };
 }
 
-function errorLabel(error: unknown, saved = false, archive = false) {
+function errorLabel(error: unknown, { saved, archive, markdown }: SnapshotOptions = {}) {
 	if (error instanceof HostError) {
 		if ([401, 403].includes(error.status) || error.failure === "REVOKED") return "Access revoked or denied. Check the pairing.";
-		if (error.operation === "downloadConversationImage" && (error.status === 409 || error.status === 404 || error.failure === "STALE"))
-			return archive ? "Original ZIP unavailable or changed. Return to the conversation and select the ZIP again." :
-				"Original image unavailable or changed. Return to the conversation and select the image again.";
+		if (error.operation === "downloadConversationImage" && (error.status === 409 || error.status === 404 || error.failure === "STALE")) {
+			const kind = archive ? "ZIP" : markdown ? "document" : "image";
+			return `Original ${kind} unavailable or changed. Return to the conversation and select the ${kind} again.`;
+		}
 		if (saved) {
 			if (error.unsupported) return "This host doesn’t support saved attachment previews. Update AO on the host or check Desktop.";
 			if (error.status === 409 || error.failure === "STALE") return changed;
@@ -188,9 +198,10 @@ function errorLabel(error: unknown, saved = false, archive = false) {
 type LoadedPreview = ReadingText |
 	(Exclude<MemberPreview, { kind: "text" }> & { image: HTMLImageElement });
 
-type SnapshotOptions = { bytes?: number; retainImage?: boolean; saved?: boolean; archive?: boolean; memberPage?: number; onConflict?: () => void };
+type SnapshotOptions = { bytes?: number; retainImage?: boolean; saved?: boolean; archive?: boolean; markdown?: boolean; memberPage?: number; onConflict?: () => void };
 
-function previewError(error: unknown, { saved, archive, memberPage }: SnapshotOptions) {
+function previewError(error: unknown, options: SnapshotOptions) {
+	const { archive, memberPage } = options;
 	const host = error instanceof HostError ? error : undefined;
 	const failure = host?.failure;
 	if (failure === "PREVIEW_UNAVAILABLE" && host?.status !== 413)
@@ -208,7 +219,7 @@ function previewError(error: unknown, { saved, archive, memberPage }: SnapshotOp
 	}
 	if (failure === "MALFORMED") return archive ? "This ZIP is damaged or contains unsafe entries." : "This file is malformed.";
 	if (archive && failure === "LIMIT") return "This ZIP exceeds the archive preview limits.";
-	return errorLabel(error, saved, archive);
+	return errorLabel(error, options);
 }
 
 function useSnapshot(api: PairedClient | undefined, key: string,
@@ -287,6 +298,7 @@ function usePreview({ api, target, version, onConflict, actions, menuAnchor }: {
 	const local = "file" in target;
 	const saved = "download" in target;
 	const prompt = "prompt" in target;
+	const promptKind = prompt ? promptDocumentKind(target.prompt) : undefined;
 	const name = prompt ? target.prompt.name : local ? target.name : saved ? target.download.name : target.path;
 	const scope: Scope = prompt ? { project: target.project, form: "chat-image", instance: target.prompt.token } : saved ? { project: target.download.projectId, form: "files/queue",
 		instance: JSON.stringify([target.download.itemId, target.download.createdAt, target.download.attachmentId]),
@@ -300,14 +312,16 @@ function usePreview({ api, target, version, onConflict, actions, menuAnchor }: {
 		if (version && version.size > 50 * 1048576) throw new HostError("previewVersion", 413, undefined, undefined, "PREVIEW_UNAVAILABLE");
 		if (prompt) {
 			const result = await client.read("downloadConversationImage", { ...target.prompt, thumbnail: false }, signal);
-			if (result.body.kind !== "image" && result.body.kind !== "archive") throw new HostError("downloadConversationImage", 409);
+			const expected = promptKind === "Markdown" ? "text" : promptKind === "ZIP" ? "archive" : "image";
+			if (result.body.kind !== expected) throw new HostError("downloadConversationImage", 409);
 			return result;
 		}
 		return saved ? client.read("downloadWorkQueueAttachment", { ...target.download, page: outerPage }, signal) :
 			local ? client.read("previewLocal", { scope: target.scope, file: target.file, page: outerPage }, signal) :
 			client.read("previewVersion", { path: name, sessionId: target.sessionId, version: version!.version,
 				fingerprint: version!.fileFingerprint, size: version!.size, page: outerPage }, signal);
-	}, { onConflict, saved, retainImage: prompt, bytes: saved ? target.download.bytes : local ? target.bytes : version?.size, archive: /\.zip$/i.test(name) }, outerPage);
+	}, { onConflict, saved, retainImage: prompt && promptKind !== "Markdown", markdown: promptKind === "Markdown",
+		bytes: prompt ? target.prompt.bytes : saved ? target.download.bytes : local ? target.bytes : version?.size, archive: /\.zip$/i.test(name) }, outerPage);
 	const source = outer.loaded?.value;
 	const archive = useArchive(api && source?.kind === "archive" ? source : undefined, scope, name, key);
 	const member = archive?.member;
@@ -338,7 +352,7 @@ function usePreview({ api, target, version, onConflict, actions, menuAnchor }: {
 	}, [api, key, loaded, media]);
 	const title = member?.name ?? (name.split("/").pop() || name);
 	const open = media && (() => expand({ key: viewKey, position: {} }));
-	const markdown = !prompt && !archive && !media && (saved && target.download.mimeType === "text/markdown" ||
+	const markdown = prompt ? promptKind === "Markdown" : !archive && !media && (saved && target.download.mimeType === "text/markdown" ||
 		local && target.mimeType === "text/markdown" || /\.(md|markdown)$/i.test(name));
 	useLayoutEffect(() => {
 		if (!media) return;
