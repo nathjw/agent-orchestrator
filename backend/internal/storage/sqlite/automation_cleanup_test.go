@@ -15,7 +15,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/scratch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -31,6 +30,7 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 	forkExec(t, db, insert, "b", "worktree", "p")
 	forkExec(t, db, `INSERT INTO automation_runs(id,automation_id,scheduled_for,status,created_at,updated_at,revision,standalone,worktree_project_id,repository_pins)
  VALUES('done','a',1,'completed',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,1,'',''),
+ ('unsafe','a',2,'completed',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,1,'',''),
  ('live','b',1,'running',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,0,'p','[{"relativePath":".","sha":"pinned"}]'),
  ('partial','b',2,'spawning',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,0,'p','')`)
 	ws, err := scratch.New(scratch.Options{ManagedRoot: filepath.Join(root, "automation-workers")})
@@ -62,8 +62,15 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
  VALUES(?,?,(SELECT count(*)+1 FROM sessions),'worker','claude-code','chat',?,CURRENT_TIMESTAMP,?,CURRENT_TIMESTAMP,'planning',1,?,0,0,?,3)`
 	forkExec(t, db, seed, "owned", "p", checkout, created, "live", false)
 	forkExec(t, db, seed, "scratch", nil, gone.Path, created, "done", true)
-	forkExec(t, db, `UPDATE automation_runs SET session_id=CASE id WHEN 'live' THEN 'owned' ELSE 'scratch' END WHERE id<>'partial'`)
+	forkExec(t, db, `UPDATE automation_runs SET session_id=CASE id WHEN 'live' THEN 'owned' ELSE 'scratch' END WHERE id IN ('live','done')`)
 	forkExec(t, db, seed, "partial", "p", "", created, "partial", false)
+	// Matching the session prefix is insufficient outside the managed root.
+	userDir := filepath.Join(t.TempDir(), "foreign-files")
+	require.NoError(t, os.Mkdir(userDir, 0700))
+	sentinel := filepath.Join(userDir, "notes")
+	require.NoError(t, os.WriteFile(sentinel, []byte("keep"), 0600))
+	forkExec(t, db, seed, "foreign", nil, userDir, created, "unsafe", true)
+	forkExec(t, db, `UPDATE automation_runs SET session_id='foreign' WHERE id='unsafe'`)
 	open := func() (*Store, *sessionmanager.Manager) {
 		st, err := Open(root)
 		require.NoError(t, err)
@@ -77,20 +84,11 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 	require.NoError(t, os.WriteFile(recovery, []byte(validTurn), 0600))
 	require.NoError(t, goose.UpTo(db, "migrations", 20261231141726352))
 	forkCount(t, db, "SELECT count(*) FROM automation_runs", 0)
-	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 3)
+	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 4)
 	rec := domain.SessionRecord{ID: "owned", ProjectID: "p", CreatedAt: created, AutomationRunID: &run, AutomationInvocation: true, IsTerminated: true}
 	rec.Metadata.WorkspacePath = checkout
 	release := func() error { return purgeReservation(ctx, root, rec, `[{"relativePath":".","sha":"pinned"}]`, false) }
 	require.ErrorIs(t, release(), gitworktree.ErrUnsafePath)
-	// Matching the session prefix is insufficient outside the managed root.
-	userDir := filepath.Join(t.TempDir(), "scratch-files")
-	require.NoError(t, os.Mkdir(userDir, 0700))
-	sentinel := filepath.Join(userDir, "notes")
-	require.NoError(t, os.WriteFile(sentinel, []byte("keep"), 0600))
-	unrelated := domain.SessionRecord{ID: "scratch", AutomationRunID: new(domain.AutomationRunID("done"))}
-	unrelated.Metadata.WorkspacePath = userDir
-	require.ErrorIs(t, purgeReservation(ctx, root, unrelated, "", false), ports.ErrWorkspaceUnsafePath)
-	require.FileExists(t, sentinel)
 	require.DirExists(t, checkout)
 	require.FileExists(t, recovery)
 	require.NoError(t, os.WriteFile(marker, []byte("checkout"), 0600))
@@ -112,10 +110,12 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 	require.ErrorContains(t, migrate(db), "lost release")
 	require.NoDirExists(t, owner)
 	require.NoFileExists(t, recovery)
-	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 3)
+	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 4)
 	forkExec(t, db, "DROP TRIGGER lose_release")
 	st, mgr := open()
 	require.NoDirExists(t, partial)
+	require.FileExists(t, sentinel)
+	require.ErrorIs(t, mgr.DeleteSession(ctx, "foreign", false), sessionmanager.ErrWorkspaceNotReleased)
 	forkCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name='invocation_cleanup'", 0)
 	for _, id := range []domain.SessionID{"scratch", "partial", "owned"} {
 		facts, found, err := st.GetSessionCleanupFacts(ctx, id)
@@ -131,6 +131,7 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 	require.NoError(t, st.Close())
 	st, mgr = open()
 	require.NoError(t, mgr.ReconcileWorkspaceCleanup(ctx))
+	require.FileExists(t, sentinel)
 	require.FileExists(t, recovery)
 	rec, found, err := st.GetSession(ctx, "owned")
 	require.NoError(t, err)
