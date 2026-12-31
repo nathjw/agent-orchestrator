@@ -6447,6 +6447,12 @@ func (m *Manager) Cleanup(ctx context.Context, project domain.ProjectID) (Cleanu
 // Returns no refusal when the workspace was reclaimed; a refusal means it was
 // left alone this run and the reclaim value is undefined.
 func (m *Manager) cleanupWorkspaceUnderGate(ctx context.Context, rec domain.SessionRecord, ws ports.WorkspaceInfo) (ports.WorkspaceReclaim, cleanupRefusal) {
+	// Only the scheduler can validate and release a project automation
+	// worker's private checkout. Never start ordinary teardown or reset its
+	// cleanup facts, even if a sweep raced the scheduler's release.
+	if rec.AutomationWorker && rec.ProjectID != "" && ws.Path != "" {
+		return ports.WorkspaceReclaimRemoved, cleanupRefusal{domain.CleanupSkipAlreadyRunning, "the automation scheduler owns workspace cleanup"}
+	}
 	// A preceding session's cleanup commands can outlive the request deadline.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
 	defer cancel()

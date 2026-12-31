@@ -34,14 +34,14 @@ func (s *Store) AutomationReceipt(ctx context.Context, req domain.AutomationRequ
 	return automationReceipt(ctx, s.qr, req)
 }
 
-// SaveStandalone commits the exact response with the write. Check again under
+// SaveRestrictedAutomation commits the exact response with the write. Check again under
 // the writer lock so concurrent deliveries cannot both advance a revision.
-func (s *Store) SaveStandalone(ctx context.Context, req domain.AutomationRequest, rec domain.Automation, expectedNext *time.Time, unchanged bool) (domain.Automation, bool, error) {
+func (s *Store) SaveRestrictedAutomation(ctx context.Context, req domain.AutomationRequest, rec domain.Automation, expectedNext *time.Time, unchanged bool) (domain.Automation, bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var saved domain.Automation
 	var ok bool
-	err := s.inTx(ctx, "save standalone automation", func(q *gen.Queries) error {
+	err := s.inTx(ctx, "save restricted automation", func(q *gen.Queries) error {
 		var err error
 		saved, ok, err = automationReceipt(ctx, q, req)
 		if err != nil || ok {
@@ -114,9 +114,9 @@ func (s *Store) RecordAutomationStage(ctx context.Context, run domain.Automation
 	_, err := s.qw.RecordAutomationStage(ctx, gen.RecordAutomationStageParams{ID: run.ID, AttemptCount: run.AttemptCount, Stage: stage, ErrorMessage: nullableString(message), UpdatedAt: now, FinalStatus: final})
 	return err
 }
-func (s *Store) RecoverStandaloneClaim(ctx context.Context, run domain.AutomationRun, now time.Time) error {
+func (s *Store) RecoverInvocationClaim(ctx context.Context, run domain.AutomationRun, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, err := s.qw.RecoverStandaloneClaim(ctx, gen.RecoverStandaloneClaimParams{ID: run.ID, AttemptCount: run.AttemptCount, UpdatedAt: now})
+	_, err := s.qw.RecoverInvocationClaim(ctx, gen.RecoverInvocationClaimParams{ID: run.ID, AttemptCount: run.AttemptCount, UpdatedAt: now})
 	return err
 }

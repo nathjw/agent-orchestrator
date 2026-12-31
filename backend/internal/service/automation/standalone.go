@@ -14,9 +14,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
-type standaloneStore interface {
+type restrictedStore interface {
 	AutomationReceipt(context.Context, domain.AutomationRequest) (domain.Automation, bool, error)
-	SaveStandalone(context.Context, domain.AutomationRequest, domain.Automation, *time.Time, bool) (domain.Automation, bool, error)
+	SaveRestrictedAutomation(context.Context, domain.AutomationRequest, domain.Automation, *time.Time, bool) (domain.Automation, bool, error)
 }
 
 func (s *Service) Profiles(ctx context.Context) []domain.AutomationProfile {
@@ -27,21 +27,22 @@ func (s *Service) Profiles(ctx context.Context) []domain.AutomationProfile {
 }
 
 func (s *Service) validateProfile(ctx context.Context, rec domain.Automation) error {
-	if rec.ProjectID == "" && rec.Kind == domain.KindWorker && rec.Mode == "" && rec.AccountID != "" && rec.Harness.IsKnown() && rec.Model != "" && rec.Effort != "" {
+	validTarget := rec.Target == domain.AutomationStandalone && rec.ProjectID == "" || rec.Target == domain.AutomationWorktree && rec.ProjectID != ""
+	if validTarget && rec.Kind == domain.KindWorker && rec.Mode == "" && rec.AccountID != "" && rec.Harness.IsKnown() && rec.Model != "" && rec.Effort != "" {
 		for _, p := range s.Profiles(ctx) {
 			if p.AccountID == rec.AccountID && p.Harness == rec.Harness && p.Model == rec.Model && slices.Contains(p.Efforts, rec.Effort) {
 				return nil
 			}
 		}
 	}
-	return apierr.Invalid("INVALID_AUTOMATION_PROFILE", "Select an available standalone Chat worker account, harness, model and effort without project or mode overrides", nil)
+	return apierr.Invalid("INVALID_AUTOMATION_PROFILE", "Select an available isolated Chat worker account, harness, model and effort for this target without mode overrides", nil)
 }
 
 func requestError(err error) error {
 	if errors.Is(err, domain.ErrAutomationRequestConflict) {
 		return apierr.Conflict("AUTOMATION_REQUEST_CONFLICT", "Request ID already used for a different operation", nil)
 	}
-	return apierr.Internal("AUTOMATION_SAVE_FAILED", "Failed to save standalone automation")
+	return apierr.Internal("AUTOMATION_SAVE_FAILED", "Failed to save restricted automation")
 }
 
 func (s *Service) request(ctx context.Context, key string, id domain.AutomationID, input any) (domain.AutomationRequest, domain.Automation, bool, error) {
@@ -49,7 +50,7 @@ func (s *Service) request(ctx context.Context, key string, id domain.AutomationI
 	if key == "" || strings.TrimSpace(key) != key || len(key) > 128 || strings.ContainsAny(key, "\n\r\x00") {
 		return req, domain.Automation{}, false, apierr.Invalid("INVALID_AUTOMATION_REQUEST", "Provide a requestId of 1 to 128 bytes", nil)
 	}
-	store, ok := s.store.(standaloneStore)
+	store, ok := s.store.(restrictedStore)
 	if !ok {
 		return req, domain.Automation{}, false, requestError(nil)
 	}
@@ -63,7 +64,7 @@ func (s *Service) request(ctx context.Context, key string, id domain.AutomationI
 }
 
 func (s *Service) save(ctx context.Context, req domain.AutomationRequest, rec domain.Automation, next *time.Time, unchanged bool) (domain.Automation, error) {
-	saved, ok, err := s.store.(standaloneStore).SaveStandalone(ctx, req, rec, next, unchanged)
+	saved, ok, err := s.store.(restrictedStore).SaveRestrictedAutomation(ctx, req, rec, next, unchanged)
 	if err != nil {
 		return domain.Automation{}, requestError(err)
 	}
@@ -109,7 +110,7 @@ func (s *Service) Detail(ctx context.Context, id domain.AutomationID, runID doma
 		if err != nil {
 			return RunDetail{}, failure
 		}
-		if run.Standalone {
+		if run.Restricted() {
 			detail.Brief = WorkerConfig(detail.Version, run).Prompt
 		}
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
@@ -23,9 +24,10 @@ import (
 
 type invocationFaults struct {
 	*sqlite.Store
-	capture func(context.Context, domain.AutomationTurn) error
-	publish func(string) (bool, error)
-	calls   atomic.Int32
+	capture     func(context.Context, domain.AutomationTurn) error
+	publish     func(string) (bool, error)
+	calls       atomic.Int32
+	failRelease bool
 }
 
 func (s *invocationFaults) CaptureAutomationTurn(ctx context.Context, turn domain.AutomationTurn) error {
@@ -207,4 +209,86 @@ func TestStandaloneAutomationWorkspacePublication(t *testing.T) {
 			require.NoDirExists(t, path)
 		})
 	}
+}
+
+func (s *invocationFaults) UpsertSessionCleanupFacts(ctx context.Context, facts domain.SessionCleanupRecord) error {
+	if s.failRelease && facts.WorkspaceDisposition == domain.DispositionRemoved {
+		return errors.New("cleanup facts unavailable")
+	}
+	return s.Store.UpsertSessionCleanupFacts(ctx, facts)
+}
+
+type capturedCleanupCandidates struct {
+	*sqlite.Store
+	ids []domain.SessionID
+}
+
+func (s capturedCleanupCandidates) ListTerminalCleanupCandidates(context.Context, time.Time) ([]domain.SessionID, error) {
+	return s.ids, nil
+}
+
+func TestWorktreeAutomationReleaseRetry(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	human := filepath.Join(t.TempDir(), "human")
+	worktreeRemote(t, human)
+	st := &invocationFaults{Store: sqlitetest.MustOpen(t), failRelease: true}
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: human, RegisteredAt: time.Now()}))
+	svc, mgr := st.worker(root, time.Now)
+	input := standaloneInput()
+	input.ProjectID, input.Target = "p", domain.AutomationWorktree
+	a, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	require.NoError(t, svc.Tick(ctx, a.NextRunAt))
+	rows, err := st.ListAllSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	rec := rows[0]
+	require.Eventually(t, func() bool { return !mgr.LaunchInFlight(rec.ID) }, 3*time.Second, time.Millisecond)
+	// Pause the ordinary sweep after selection, before the scheduler
+	// reclaims the private worktree and records its release.
+	_, err = mgr.Kill(ctx, rec.ID)
+	require.NoError(t, err)
+	ids, err := st.ListTerminalCleanupCandidates(ctx, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, []domain.SessionID{rec.ID}, ids)
+	require.DirExists(t, rec.Metadata.WorkspacePath)
+	ordinary, err := gitworktree.New(gitworktree.Options{
+		ManagedRoot:  filepath.Join(root, "worktrees"),
+		RepoResolver: gitworktree.StaticRepoResolver{"p": human},
+	})
+	require.NoError(t, err)
+	sweep := sessionmanager.New(sessionmanager.Deps{DataDir: root, Store: capturedCleanupCandidates{st.Store, ids}, Workspace: ordinary})
+
+	require.ErrorContains(t, svc.Reconcile(ctx), "cleanup facts unavailable")
+	require.NoDirExists(t, rec.Metadata.WorkspacePath)
+	// An absent checkout is not a release receipt. The scheduler still owns
+	// the retry and the ordinary sweep must leave the facts untouched.
+	require.NoError(t, sweep.ReconcileWorkspaceCleanup(ctx))
+	_, recorded, err := st.GetSessionCleanupFacts(ctx, rec.ID)
+	require.NoError(t, err)
+	require.False(t, recorded)
+	detail, err := svc.Detail(ctx, a.ID, *rec.AutomationRunID)
+	require.NoError(t, err)
+	require.Equal(t, "cleanup", detail.Run.Stage)
+	require.Equal(t, domain.AutomationRunRunning, detail.Run.Status)
+	st.failRelease = false
+	restarted, manager := st.worker(root, time.Now)
+	require.NoError(t, restarted.Reconcile(ctx))
+	facts, ok, err := st.GetSessionCleanupFacts(ctx, rec.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, rec.CleanupGeneration, facts.SessionGeneration)
+	require.Equal(t, domain.DispositionRemoved, facts.WorkspaceDisposition)
+	require.NoError(t, sweep.ReconcileWorkspaceCleanup(ctx))
+	afterSweep, ok, err := st.GetSessionCleanupFacts(ctx, rec.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, facts, afterSweep)
+	require.EqualValues(t, 1, st.calls.Load())
+	require.NoError(t, manager.DeleteSession(ctx, rec.ID, false))
+	after, err := restarted.Detail(ctx, a.ID, *rec.AutomationRunID)
+	require.NoError(t, err)
+	require.Equal(t, domain.AutomationRunCompleted, after.Run.Status)
+	require.Equal(t, detail.Run.Repositories, after.Run.Repositories)
 }

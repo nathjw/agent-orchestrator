@@ -921,7 +921,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Validate a schedule and preview future instants without saving */
+        /** Preview schedule instants and worktree scope without saving */
         post: operations["previewAutomation"];
         delete?: never;
         options?: never;
@@ -6621,6 +6621,8 @@ export interface components {
             standaloneProfiles: components["schemas"]["AutomationProfileResponse"][];
             timezoneFormat: string;
             versions: boolean;
+            /** @description Use target worktree with a projectId and standaloneProfiles choice. Each run fetches the configured default branch for the root and every registered child. Local changes are discarded. */
+            worktree: boolean;
         };
         AutomationCronCapabilities: {
             dayOfMonth: string;
@@ -6639,6 +6641,13 @@ export interface components {
             efforts: string[];
             harness: string;
             model: string;
+        };
+        AutomationRepositoryResponse: {
+            branch: string;
+            name: string;
+            relativePath: string;
+            remote: string;
+            sha?: string;
         };
         AutomationResponse: {
             accountId?: string;
@@ -6664,7 +6673,7 @@ export interface components {
             revision: number;
             rrule: string;
             /** @enum {string} */
-            target?: "project" | "standalone";
+            target?: "project" | "standalone" | "worktree";
             /** @enum {string} */
             templateId: "custom" | "daily_pr_review_v1" | "daily_issue_triage_v1" | "weekly_release_notes_v1";
             timezone: string;
@@ -6697,6 +6706,8 @@ export interface components {
             id: string;
             /** Format: date-time */
             leaseExpiresAt?: null | string;
+            /** @description Exact commits pinned before checkout, retained after local changes are discarded. */
+            repositories?: components["schemas"]["AutomationRepositoryResponse"][];
             /** @description Configuration revision at materialization. Absent for legacy runs. */
             revision?: null | number;
             /** Format: date-time */
@@ -6762,7 +6773,7 @@ export interface components {
             /** Format: date-time */
             savedAt: string;
             /** @enum {string} */
-            target?: "project" | "standalone";
+            target?: "project" | "standalone" | "worktree";
             templateId: string;
             timezone: string;
             useCase: string;
@@ -8349,14 +8360,14 @@ export interface components {
             kind: "worker" | "orchestrator";
             mode?: string;
             model?: string;
-            /** @description Required for project automations and forbidden for standalone workers. */
+            /** @description Required for project and worktree targets. Omit for standalone. */
             projectId?: string;
             prompt: string;
-            /** @description Required for standalone writes. Replay the same request with this ID to recover its original response. */
+            /** @description Required for standalone and worktree writes. Replay the same request with this ID to recover its original response. */
             requestId?: string;
             rrule?: string;
             /** @enum {string} */
-            target?: "project" | "standalone";
+            target?: "project" | "standalone" | "worktree";
             /** @enum {string} */
             templateId?: "custom" | "daily_pr_review_v1" | "daily_issue_triage_v1" | "weekly_release_notes_v1";
             timezone: string;
@@ -9526,18 +9537,22 @@ export interface components {
             effort?: string;
             harness?: string;
             model?: string;
+            /** @description Registered repository or workspace for the worktree target. */
+            projectId?: string;
             rrule?: null | string;
             /** @enum {string} */
-            target?: "project" | "standalone";
+            target?: "project" | "standalone" | "worktree";
             timezone?: null | string;
         };
         PreviewAutomationResponse: {
             /** Format: date-time */
             anchor: string;
             nextRuns: string[];
+            /** @description Worktree scope and configured branches. Commits are fetched and pinned at launch. */
+            repositories?: components["schemas"]["AutomationRepositoryResponse"][];
             rrule: string;
             timezone: string;
-            /** @description Standing system instructions for a standalone worker. The saved task and occurrence metadata are sent separately. */
+            /** @description Standing system instructions for a restricted worker. The saved task and occurrence metadata are sent separately. */
             workerInstructions?: string;
         };
         PrewarmChatAgentResponse: {
@@ -11347,7 +11362,7 @@ export interface components {
             mode?: null | string;
             model?: null | string;
             prompt?: null | string;
-            /** @description Required for standalone writes. Replay the same request with this ID to recover its original response. */
+            /** @description Required for standalone and worktree writes. Replay the same request with this ID to recover its original response. */
             requestId?: string;
             rrule?: null | string;
             timezone?: null | string;
@@ -15872,6 +15887,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

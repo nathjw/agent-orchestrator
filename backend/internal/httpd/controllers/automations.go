@@ -61,7 +61,7 @@ func (c *AutomationsController) capabilities(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, AutomationCapabilitiesResponse{
-		Standalone: true, StandaloneProfiles: profiles, RunDetail: true,
+		Worktree: true, Standalone: true, StandaloneProfiles: profiles, RunDetail: true,
 		Kinds:              []string{string(domain.KindWorker), string(domain.KindOrchestrator)},
 		ConditionalUpdates: true, Versions: true, Preview: true, MaxPreviewCount: automationsvc.MaxPreviewCount,
 		MinimumIntervalSeconds: 60, TimezoneFormat: "IANA", RRuleInterval: true, FiniteRules: false,
@@ -86,8 +86,12 @@ func (c *AutomationsController) preview(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	if (req.Target == domain.AutomationWorktree || req.ProjectID != "" || req.AutomationID != "") && !allowLaunchControl(w, r) {
+		return
+	}
 	result, err := c.Svc.Preview(r.Context(), automationsvc.PreviewInput{
-		Target: req.Target, AccountID: req.AccountID, Harness: domain.AgentHarness(req.Harness), Model: req.Model, Effort: req.Effort, AutomationID: domain.AutomationID(req.AutomationID), RRule: req.RRule, Cron: req.Cron,
+		ProjectID: domain.ProjectID(req.ProjectID),
+		Target:    req.Target, AccountID: req.AccountID, Harness: domain.AgentHarness(req.Harness), Model: req.Model, Effort: req.Effort, AutomationID: domain.AutomationID(req.AutomationID), RRule: req.RRule, Cron: req.Cron,
 		Timezone: req.Timezone, Count: req.Count,
 	})
 	if err != nil {
@@ -96,6 +100,7 @@ func (c *AutomationsController) preview(w http.ResponseWriter, r *http.Request) 
 	}
 	envelope.WriteJSON(w, http.StatusOK, PreviewAutomationResponse{
 		WorkerInstructions: result.WorkerInstructions,
+		Repositories:       automationRepositories(result.Repositories),
 		RRule:              result.RRuleText, Timezone: result.Timezone, Anchor: result.Anchor,
 		NextRuns: result.NextRuns,
 	})
@@ -136,7 +141,7 @@ func (c *AutomationsController) create(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if req.Target == domain.AutomationStandalone && !allowLaunchControl(w, r) {
+	if domain.RestrictedAutomation(req.Target) && !allowLaunchControl(w, r) {
 		return
 	}
 	rec, err := c.Svc.Create(r.Context(), automationsvc.CreateInput{
@@ -310,7 +315,8 @@ func automationRunSummaryResponse(run domain.AutomationRun) AutomationRunSummary
 }
 func automationRunResponse(run domain.AutomationRun) AutomationRunResponse {
 	response := AutomationRunResponse{
-		Held: run.Held, Stage: run.Stage, Revision: run.Revision, ID: string(run.ID), AutomationID: string(run.AutomationID),
+		Repositories: automationRepositories(run.Repositories),
+		Held:         run.Held, Stage: run.Stage, Revision: run.Revision, ID: string(run.ID), AutomationID: string(run.AutomationID),
 		ScheduledFor: run.ScheduledFor, Status: string(run.Status), AttemptCount: run.AttemptCount,
 		ClaimedAt: run.ClaimedAt, LeaseExpiresAt: run.LeaseExpiresAt, StartedAt: run.StartedAt,
 		FinishedAt: run.FinishedAt, ErrorMessage: run.ErrorMessage, CreatedAt: run.CreatedAt,
@@ -382,4 +388,12 @@ func (c *AutomationsController) detail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, res)
+}
+
+func automationRepositories(repos []domain.AutomationRepository) []AutomationRepositoryResponse {
+	var out []AutomationRepositoryResponse
+	for _, r := range repos {
+		out = append(out, AutomationRepositoryResponse(r))
+	}
+	return out
 }

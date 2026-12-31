@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type invocationStore interface {
@@ -14,24 +15,25 @@ type invocationStore interface {
 	GetAutomationRun(context.Context, domain.AutomationRunID) (domain.AutomationRun, bool, error)
 	CaptureAutomationTurn(context.Context, domain.AutomationTurn) error
 	RecordAutomationStage(context.Context, domain.AutomationRun, string, string, domain.AutomationRunStatus, time.Time) error
-	RecoverStandaloneClaim(context.Context, domain.AutomationRun, time.Time) error
+	RecoverInvocationClaim(context.Context, domain.AutomationRun, time.Time) error
 }
 
 type invocationOwner interface {
 	SessionSpawner
+	SpawnAutomationWorker(context.Context, ports.SpawnConfig) (domain.Session, int, int, error)
 	PendingAutomationTurn(context.Context, domain.SessionID, domain.AutomationRunID) (*domain.AutomationTurn, error)
 	ReclaimAutomation(context.Context, domain.SessionID, domain.AutomationRunID) error
 }
 
-func (s *Service) dispatchStandalone(ctx context.Context, store invocationStore, v domain.AutomationVersion, run domain.AutomationRun, now time.Time) error {
+func (s *Service) dispatchInvocation(ctx context.Context, store invocationStore, v domain.AutomationVersion, run domain.AutomationRun, now time.Time) error {
 	var launchErr error
 	owner, ok := s.spawner.(invocationOwner)
-	if !ok || !v.AutomationWorker || v.Target != domain.AutomationStandalone {
-		launchErr = errors.New("isolated standalone Chat unavailable")
-	} else if err := s.validateProfile(ctx, domain.Automation{ProjectID: v.ProjectID, Kind: v.Kind, Harness: v.Harness, AccountID: v.AccountID, Model: v.Model, Mode: v.Mode, Effort: v.Effort}); err != nil {
+	if !ok || !v.AutomationWorker || !domain.RestrictedAutomation(v.Target) || v.ProjectID != run.WorktreeProjectID || (v.Target == domain.AutomationStandalone) != run.Standalone {
+		launchErr = errors.New("isolated automation Chat unavailable")
+	} else if err := s.validateProfile(ctx, domain.Automation{Target: v.Target, ProjectID: v.ProjectID, Kind: v.Kind, Harness: v.Harness, AccountID: v.AccountID, Model: v.Model, Mode: v.Mode, Effort: v.Effort}); err != nil {
 		launchErr = err
 	} else {
-		session, _, _, err := owner.Spawn(ctx, WorkerConfig(v, run))
+		session, _, _, err := owner.SpawnAutomationWorker(ctx, WorkerConfig(v, run))
 		launchErr = err
 		if err == nil {
 			if !session.AutomationLaunchCompleted || session.ProvisionState.WithDefault() != domain.SessionProvisionReady {
@@ -47,18 +49,20 @@ func (s *Service) dispatchStandalone(ctx context.Context, store invocationStore,
 	if failedAt := s.clock().UTC(); failedAt.After(now) {
 		now = failedAt
 	}
-	return errors.Join(launchErr, s.reconcileStandalone(context.WithoutCancel(ctx), store, run, now, launchErr))
+	return errors.Join(launchErr, s.reconcileInvocation(context.WithoutCancel(ctx), store, run, now, launchErr))
 }
 
 func ownsRun(rec domain.SessionRecord, run domain.AutomationRun) bool {
-	return rec.AutomationWorker && rec.ID != "" && rec.ProjectID == "" && rec.Mode == domain.SessionModeChat &&
+	return rec.AutomationWorker && rec.ID != "" && rec.ProjectID == run.WorktreeProjectID && rec.Mode == domain.SessionModeChat &&
+		rec.Kind == domain.KindWorker && rec.TaskParentID == "" && rec.Metadata.RuntimeHandleID == "" &&
+		rec.Metadata.RuntimeLaunchID == "" && rec.Metadata.ProviderConversationID == "" &&
 		rec.AutomationRunID != nil && *rec.AutomationRunID == run.ID && (run.SessionID == nil || *run.SessionID == rec.ID)
 }
 
 // A live registered launch owns the invocation, even past lease expiry. The
 // one-shot driver cannot outlive its daemon or return with a running provider.
 // After it drains, only its durable turn receipt is evidence of success.
-func (s *Service) reconcileStandalone(ctx context.Context, store invocationStore, run domain.AutomationRun, now time.Time, launchErr error) error {
+func (s *Service) reconcileInvocation(ctx context.Context, store invocationStore, run domain.AutomationRun, now time.Time, launchErr error) error {
 	block := func(stage string, cause error) error {
 		return errors.Join(cause, store.RecordAutomationStage(ctx, run, stage, runError(cause), "", now))
 	}
@@ -68,20 +72,20 @@ func (s *Service) reconcileStandalone(ctx context.Context, store invocationStore
 	}
 	expired := run.LeaseExpiresAt != nil && !run.LeaseExpiresAt.After(now)
 	if !found {
-		if run.SessionID != nil || run.TurnResult != "" || run.Status == domain.AutomationRunRunning {
+		if run.SessionID != nil || run.TurnResult != "" || len(run.Repositories) > 0 || run.Status == domain.AutomationRunRunning {
 			return block("ownership", errors.New("Linked worker is missing"))
 		}
 		if launchErr != nil {
 			return store.RecordAutomationStage(ctx, run, "spawn", runError(launchErr), domain.AutomationRunFailed, now)
 		}
 		if expired {
-			return store.RecoverStandaloneClaim(ctx, run, now)
+			return store.RecoverInvocationClaim(ctx, run, now)
 		}
 		return nil
 	}
 	owner, ok := s.spawner.(invocationOwner)
 	if !ok || !ownsRun(session, run) {
-		return block("ownership", errors.New("Cannot confirm standalone worker ownership"))
+		return block("ownership", errors.New("Cannot confirm automation worker ownership"))
 	}
 	if owner.LaunchInFlight(session.ID) {
 		return nil
@@ -101,7 +105,7 @@ func (s *Service) reconcileStandalone(ctx context.Context, store invocationStore
 		return block("ownership", err)
 	}
 	if !found || !ownsRun(session, run) {
-		return block("ownership", errors.New("Standalone worker changed"))
+		return block("ownership", errors.New("Automation worker changed"))
 	}
 	if owner.LaunchInFlight(session.ID) {
 		return nil
@@ -109,6 +113,9 @@ func (s *Service) reconcileStandalone(ctx context.Context, store invocationStore
 	ready := session.AutomationLaunchCompleted && session.ProvisionState.WithDefault() == domain.SessionProvisionReady
 	if !ready && !expired && !session.IsTerminated && launchErr == nil {
 		return nil
+	}
+	if ready && run.WorktreeProjectID != "" && (session.Metadata.WorkspacePath == "" || len(run.Repositories) == 0) {
+		return block("ownership", errors.New("Missing worktree reservation or repository evidence"))
 	}
 	if ready && run.Status == domain.AutomationRunSpawning {
 		if _, err = store.MarkAutomationRunRunning(ctx, run.ID, session.ID, session.CreatedAt); err != nil {
@@ -141,6 +148,10 @@ func (s *Service) reconcileStandalone(ctx context.Context, store invocationStore
 			}
 			turn = domain.AutomationTurn{Brief: session.Metadata.Prompt, ID: run.ID, SessionID: session.ID, StartedAt: session.CreatedAt, FinishedAt: now, Outcome: "cancelled", Error: "Assigned Chat turn interrupted before result capture"}
 			if launchErr != nil || !ready {
+				// A failed checkout can have durable pins but no delivered prompt.
+				if !ready && run.WorktreeProjectID != "" {
+					turn.Brief = ""
+				}
 				turn.Outcome, turn.Error = "failed", "Worker provisioning interrupted"
 				if launchErr != nil {
 					turn.Error = runError(launchErr)

@@ -155,24 +155,26 @@ type AutomationRequest struct {
 }
 
 type AutomationRun struct {
-	ID             domain.AutomationRunID
-	AutomationID   domain.AutomationID
-	ScheduledFor   time.Time
-	SessionID      *domain.SessionID
-	Status         domain.AutomationRunStatus
-	AttemptCount   int64
-	ClaimedAt      sql.NullTime
-	LeaseExpiresAt sql.NullTime
-	StartedAt      sql.NullTime
-	FinishedAt     sql.NullTime
-	ErrorMessage   sql.NullString
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	Revision       sql.NullInt64
-	Standalone     bool
-	Held           bool
-	TurnResult     string
-	Stage          string
+	ID                domain.AutomationRunID
+	AutomationID      domain.AutomationID
+	ScheduledFor      time.Time
+	SessionID         *domain.SessionID
+	Status            domain.AutomationRunStatus
+	AttemptCount      int64
+	ClaimedAt         sql.NullTime
+	LeaseExpiresAt    sql.NullTime
+	StartedAt         sql.NullTime
+	FinishedAt        sql.NullTime
+	ErrorMessage      sql.NullString
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	Revision          sql.NullInt64
+	Standalone        bool
+	Held              bool
+	TurnResult        string
+	Stage             string
+	WorktreeProjectID string
+	RepositoryPins    string
 }
 
 type AutomationVersion struct {

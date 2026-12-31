@@ -66,7 +66,7 @@ func (m *Manager) automationDriver(ctx context.Context, cfg ports.SpawnConfig) (
 }
 
 // SpawnAutomationWorker deliberately bypasses task setup, agent accounts,
-// worktrees, environment augmentation, MCP, hooks and resumable controllers.
+// ordinary worktrees, environment augmentation, MCP, hooks and resumable controllers.
 // The input and result pass directly through the one-shot Chat call. No AO
 // credential (including a project token) needs to enter the runtime.
 func (m *Manager) SpawnAutomationWorker(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
@@ -86,8 +86,8 @@ func (m *Manager) SpawnAutomationWorker(ctx context.Context, cfg ports.SpawnConf
 	if err != nil {
 		return empty, 0, 0, err
 	}
-	if cfg.ProjectID == "" {
-		return m.spawnStandalone(ctx, cfg, driver, release)
+	if cfg.ProjectID == "" || cfg.AutomationWorktree {
+		return m.spawnInvocation(ctx, cfg, driver, release)
 	}
 	defer release()
 
@@ -154,9 +154,17 @@ func (m *Manager) runAutomationWorker(turnCtx context.Context, rec domain.Sessio
 	} else if !updated {
 		return "", domain.ErrSessionChanged
 	}
+	home := root
+	if cfg.AutomationWorktree {
+		// Never treat checked-out dotfiles as driver settings.
+		home = filepath.Join(filepath.Dir(root), "home")
+		if err := os.Mkdir(home, 0700); err != nil {
+			return "", err
+		}
+	}
 	return driver.GenerateAutomation(turnCtx, ports.ChatStartConfig{
 		AutomationAccountID: cfg.AgentAccountID, SessionID: rec.ID, ProviderScopeID: uuid.NewString(), ProviderIDsScoped: true, Ephemeral: true,
-		WorkspacePath: root, DataDir: root, Env: map[string]string{"HOME": root, "TMPDIR": root, "USERPROFILE": root, "TEMP": root, "TMP": root},
+		WorkspacePath: root, DataDir: home, Env: map[string]string{"HOME": home, "TMPDIR": home, "USERPROFILE": home, "TEMP": home, "TMP": home},
 		SystemPrompt: automation.WorkerInstructions, Model: cfg.AgentConfig.Model, Effort: cfg.AgentConfig.Effort,
 		Permissions: ports.PermissionModeDefault, ReadOnly: true, DisableNetwork: true, DisableTools: true,
 	}, cfg.Prompt)

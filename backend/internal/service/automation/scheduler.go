@@ -142,15 +142,15 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	// A claim can wait behind other launches. Check revocations again here,
 	// but never substitute the current prompt or launch settings.
 	definition, allowed, err := store.GetAutomationDispatch(ctx, run.ID)
-	if run.Standalone {
+	if run.Restricted() {
 		st, ok := store.(invocationStore)
 		if !ok {
-			return errors.New("standalone scheduler storage is unavailable")
+			return errors.New("restricted scheduler storage is unavailable")
 		}
 		if err != nil || !allowed {
-			return errors.Join(err, st.RecoverStandaloneClaim(context.WithoutCancel(ctx), run, now))
+			return errors.Join(err, st.RecoverInvocationClaim(context.WithoutCancel(ctx), run, now))
 		}
-		return s.dispatchStandalone(ctx, st, definition, run, now)
+		return s.dispatchInvocation(ctx, st, definition, run, now)
 	}
 	if err != nil || !allowed {
 		message := "Automation dispatch revoked"
@@ -255,13 +255,13 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 	}
 	var problems []error
 	for _, run := range runs {
-		if run.Standalone {
+		if run.Restricted() {
 			st, ok := store.(invocationStore)
 			if !ok {
-				problems = append(problems, errors.New("standalone scheduler storage is unavailable"))
+				problems = append(problems, errors.New("restricted scheduler storage is unavailable"))
 				continue
 			}
-			if err := s.reconcileStandalone(ctx, st, run, now, nil); err != nil {
+			if err := s.reconcileInvocation(ctx, st, run, now, nil); err != nil {
 				problems = append(problems, fmt.Errorf("automation run %s: %w", run.ID, err))
 			}
 			continue

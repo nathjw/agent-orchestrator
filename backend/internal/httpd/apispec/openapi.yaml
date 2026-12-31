@@ -2427,6 +2427,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -2445,7 +2451,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Validate a schedule and preview future instants without saving
+      summary: Preview schedule instants and worktree scope without saving
       tags:
       - automations
   /api/v1/awake:
@@ -20878,7 +20884,13 @@ components:
           type: string
         versions:
           type: boolean
+        worktree:
+          description: Use target worktree with a projectId and standaloneProfiles
+            choice. Each run fetches the configured default branch for the root and
+            every registered child. Local changes are discarded.
+          type: boolean
       required:
+      - worktree
       - standalone
       - standaloneProfiles
       - runDetail
@@ -20946,6 +20958,24 @@ components:
       - model
       - efforts
       type: object
+    AutomationRepositoryResponse:
+      properties:
+        branch:
+          type: string
+        name:
+          type: string
+        relativePath:
+          type: string
+        remote:
+          type: string
+        sha:
+          type: string
+      required:
+      - name
+      - relativePath
+      - remote
+      - branch
+      type: object
     AutomationResponse:
       properties:
         accountId:
@@ -20996,6 +21026,7 @@ components:
           enum:
           - project
           - standalone
+          - worktree
           type: string
         templateId:
           enum:
@@ -21085,6 +21116,12 @@ components:
           type:
           - "null"
           - string
+        repositories:
+          description: Exact commits pinned before checkout, retained after local
+            changes are discarded.
+          items:
+            $ref: '#/components/schemas/AutomationRepositoryResponse'
+          type: array
         revision:
           description: Configuration revision at materialization. Absent for legacy
             runs.
@@ -21245,6 +21282,7 @@ components:
           enum:
           - project
           - standalone
+          - worktree
           type: string
         templateId:
           type: string
@@ -25440,14 +25478,13 @@ components:
         model:
           type: string
         projectId:
-          description: Required for project automations and forbidden for standalone
-            workers.
+          description: Required for project and worktree targets. Omit for standalone.
           type: string
         prompt:
           type: string
         requestId:
-          description: Required for standalone writes. Replay the same request with
-            this ID to recover its original response.
+          description: Required for standalone and worktree writes. Replay the same
+            request with this ID to recover its original response.
           maxLength: 128
           type: string
         rrule:
@@ -25456,6 +25493,7 @@ components:
           enum:
           - project
           - standalone
+          - worktree
           type: string
         templateId:
           enum:
@@ -28483,6 +28521,9 @@ components:
           type: string
         model:
           type: string
+        projectId:
+          description: Registered repository or workspace for the worktree target.
+          type: string
         rrule:
           type:
           - "null"
@@ -28491,6 +28532,7 @@ components:
           enum:
           - project
           - standalone
+          - worktree
           type: string
         timezone:
           type:
@@ -28507,12 +28549,18 @@ components:
             format: date-time
             type: string
           type: array
+        repositories:
+          description: Worktree scope and configured branches. Commits are fetched
+            and pinned at launch.
+          items:
+            $ref: '#/components/schemas/AutomationRepositoryResponse'
+          type: array
         rrule:
           type: string
         timezone:
           type: string
         workerInstructions:
-          description: Standing system instructions for a standalone worker. The saved
+          description: Standing system instructions for a restricted worker. The saved
             task and occurrence metadata are sent separately.
           type: string
       required:
@@ -33140,8 +33188,8 @@ components:
           - "null"
           - string
         requestId:
-          description: Required for standalone writes. Replay the same request with
-            this ID to recover its original response.
+          description: Required for standalone and worktree writes. Replay the same
+            request with this ID to recover its original response.
           maxLength: 128
           type: string
         rrule:

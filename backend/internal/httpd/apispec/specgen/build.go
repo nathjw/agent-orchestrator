@@ -390,6 +390,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSteerConversationResponse":                 "SteerConversationResponse",
 	"ControllersSteerOrSendConversationResponse":           "SteerOrSendConversationResponse",
 	"ControllersPromoteQueuedTurnResponse":                 "PromoteQueuedTurnResponse",
+	"ControllersAutomationRepositoryResponse":              "AutomationRepositoryResponse",
 	"ControllersAutomationProfileResponse":                 "AutomationProfileResponse",
 	"ControllersAutomationRunIDParam":                      "AutomationRunIDParam",
 	"ControllersAutomationArtifactResponse":                "AutomationArtifactResponse",
@@ -952,7 +953,7 @@ func automationOperations() []operation {
 	}
 	return []operation{
 		{method: http.MethodGet, path: "/api/v1/automations/capabilities", id: "getAutomationCapabilities", tag: "automations", summary: "Get supported recurring schedules and editing features", resps: append([]respUnit{{http.StatusOK, controllers.AutomationCapabilitiesResponse{}}}, commonErrors...)},
-		{method: http.MethodPost, path: "/api/v1/automations/preview", id: "previewAutomation", tag: "automations", summary: "Validate a schedule and preview future instants without saving", reqBody: controllers.PreviewAutomationRequest{}, resps: append([]respUnit{{http.StatusOK, controllers.PreviewAutomationResponse{}}}, commonErrors...)},
+		{method: http.MethodPost, path: "/api/v1/automations/preview", id: "previewAutomation", tag: "automations", summary: "Preview schedule instants and worktree scope without saving", reqBody: controllers.PreviewAutomationRequest{}, resps: append([]respUnit{{http.StatusOK, controllers.PreviewAutomationResponse{}}, {http.StatusForbidden, envelope.APIError{}}}, commonErrors...)},
 		{method: http.MethodGet, path: "/api/v1/automations/{automationId}/versions", id: "listAutomationVersions", tag: "automations", summary: "List immutable automation configurations newest first", pathParams: []any{controllers.AutomationIDParam{}, controllers.ListAutomationRunsQuery{}}, resps: append([]respUnit{{http.StatusOK, controllers.ListAutomationVersionsResponse{}}}, commonErrors...)},
 		{method: http.MethodGet, path: "/api/v1/automations", id: "listAutomations", tag: "automations", summary: "List recurring automations", pathParams: []any{controllers.ListAutomationsQuery{}}, resps: append([]respUnit{{http.StatusOK, controllers.ListAutomationsResponse{}}}, commonErrors...)},
 		{method: http.MethodPost, path: "/api/v1/automations", id: "createAutomation", tag: "automations", summary: "Create a recurring automation", reqBody: controllers.CreateAutomationRequest{}, resps: append([]respUnit{{http.StatusCreated, controllers.AutomationEnvelope{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}}, commonErrors...)},

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -377,4 +378,61 @@ func ConfiguredBaseRefCandidates(defaultBranch string) []string {
 	// still wins when present, but a remoteless repo can base new branches
 	// on its local default branch instead of failing BRANCH_NOT_FETCHED.
 	return []string{"origin/" + defaultBranch, "refs/heads/" + defaultBranch}
+}
+
+// LiveBranch resolves a single transport URL for both the live HEAD probe
+// and the subsequent private fetch. No Git transport runs in the human repo.
+// Callers must keep the URL out of logs, settings and return values to clients.
+func (r *Resolver) LiveBranch(ctx context.Context, repo, configured string, workspaceChild bool) (Resolution, string, error) {
+	remote, branch := "", strings.TrimSpace(configured)
+	if prefix, rest, ok := strings.Cut(branch, "/"); ok {
+		out, err := r.run(ctx, r.binary, "-C", repo, "remote")
+		if err != nil {
+			return Resolution{}, "", ErrUnresolved
+		}
+		if contains(nonEmptyLines(string(out)), prefix) {
+			remote, branch = prefix, rest
+			if branch == "" {
+				return Resolution{}, "", ErrUnresolved
+			}
+		}
+	}
+	if remote == "" {
+		// A project override without a qualifier means origin. Registration
+		// stores only the branch from Inspect for a workspace child, so repeat
+		// its primary-remote selection even when the branch is already known.
+		remote = "origin"
+		if branch == "" || workspaceChild {
+			selected, _, err := r.selectRemote(ctx, repo)
+			if err != nil || selected == "" {
+				return Resolution{}, "", ErrUnresolved
+			}
+			remote = selected
+		}
+	}
+	out, err := r.run(ctx, r.binary, "-C", repo, "remote", "get-url", "--", remote)
+	url := strings.TrimSuffix(strings.TrimSuffix(string(out), "\n"), "\r")
+	if err != nil || url == "" || strings.ContainsAny(url, "\r\n") || strings.HasPrefix(url, "-") {
+		return Resolution{}, "", ErrUnresolved
+	}
+	if !filepath.IsAbs(url) && !strings.Contains(url, ":") {
+		url = filepath.Join(repo, url)
+	}
+	if branch == "" {
+		out, err = r.run(ctx, r.binary, "ls-remote", "--symref", "--", url, "HEAD")
+		if err != nil {
+			return Resolution{}, "", ErrUnresolved
+		}
+		branch, err = parseRemoteHEAD(string(out))
+		if err != nil {
+			return Resolution{}, "", ErrUnresolved
+		}
+	}
+	if strings.HasPrefix(remote, "-") || strings.HasPrefix(branch, "-") || strings.HasPrefix(branch, "refs/") {
+		return Resolution{}, "", ErrUnresolved
+	}
+	if _, err := r.run(ctx, r.binary, "check-ref-format", "refs/heads/"+branch); err != nil {
+		return Resolution{}, "", ErrUnresolved
+	}
+	return Resolution{Remote: remote, Branch: branch, Ref: "refs/heads/" + branch}, url, nil
 }
