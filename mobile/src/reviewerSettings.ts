@@ -35,7 +35,8 @@ export function rosterKey(rows: (ReviewerConfig & { id?: string; disabled?: bool
 // Workflow task agents only take the reviewer's model and effort. Keep
 // native-only choices in the draft if the user switches back before launch.
 export function panelReviewer({ harness, agentConfig }: ReviewerConfig): ReviewerConfig {
-	return { harness, agentConfig: { model: agentConfig?.model, effort: agentConfig?.effort } };
+	if (!agentConfig) return { harness };
+	return { harness, agentConfig: { model: agentConfig.model, effort: agentConfig.effort } };
 }
 
 // Supporting reviewers may share an agent. Read each catalogue at most

@@ -27,7 +27,7 @@ export function launchHost() {
 	const automation = [undefined, false, true].flatMap((autoReview, i) => [false, true].map(autoMerge => ({
 		autoReview, autoMerge, key: String(2 + i * 2 + Number(autoMerge)).repeat(64),
 	})));
-	window.launchLab = { autoReview: true, automation, workflows, design, reviewers, login: "field-review", worker: "codex",
+	window.launchLab = { autoReview: true, automation, workflows, design, reviewers, agents, login: "field-review", worker: "codex",
 		memories: { status: "available", source: "host", key: "c".repeat(64) }, writes: [], checks: [], fail: "" };
 	window.launchReply = (op, args, tasks, reply) => {
 		const lab = window.launchLab;
@@ -56,7 +56,8 @@ export function launchHost() {
 			const active = args.direct?.autoReview ?? args.queue?.autoReview ?? lab.autoReview;
 			const definition = workflows.find(w => w.ref === args.workflowRef);
 			return finish({ definition, actions: lab.workflowActions, readerKey: lab.readerKey ?? "b".repeat(64), digest: definition.ref, readers: [{ role: "Reader", harness: "codex", model: "Atlas" }],
-				maxTurns: 4, ...(definition === design && { panel: { active, matches: true, key: lab.panelKey ?? "panel", reviewers },
+				maxTurns: 4, ...(definition === design && { panel: { active, matches: true, key: lab.panelKey ?? "panel",
+					reviewers: args.queue?.reviewers ?? args.direct?.reviewers ?? reviewers },
 					workflowPublisher: active ? { id: 14, login: lab.login } : undefined, humanSteps: ["approve-design"] }) });
 		}
 		if (op === "getTaskAutoMerge" && sessionStorage.created && args.sessionId === tasks[0].id) {

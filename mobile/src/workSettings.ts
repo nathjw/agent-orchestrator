@@ -171,9 +171,13 @@ export function taskMemories(options: WorkOptions) {
 	return memoryChoice(worker, memories);
 }
 
+export function selectedWorkflow(s: WorkSettings, options: WorkOptions) {
+	return options.workflows.find(d => d.ref === effectiveWorkflow(s) && d.taskType === s.taskType);
+}
+
 export function selection(s: WorkSettings, options: WorkOptions) {
 	const { defaults, models, accounts } = options;
-	const workflow = options.workflows.find(d => d.ref === effectiveWorkflow(s) && d.taskType === s.taskType);
+	const workflow = selectedWorkflow(s, options);
 	const agent = options.agents.find(a => a.id === defaults.worker);
 	const group = options.groups.find(g => g.id === s.group);
 	const account = accounts.find(a => s.account ? a.id === s.account : a.default);

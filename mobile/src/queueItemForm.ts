@@ -4,8 +4,9 @@ import { local, validateSelection, type Address } from "./files";
 import { eligibility, laneState, readItem, readQueue, type Item, type Queue } from "./queue";
 import { itemContent, sameItem, sameRequest } from "./queueActions";
 import { checkedPolicies, checkOffers, policyIssue, reviewerName, type ReviewerSource } from "./queuePolicy";
+import { panelReviewer } from "./reviewerSettings";
 import { reviewLaunch, type LaunchReview } from "./taskLaunch";
-import { initialSettings, known, supported, type Brief, type FieldIssue, type WorkOptions, type WorkSettings } from "./workSettings";
+import { initialSettings, known, selectedWorkflow, supported, type Brief, type FieldIssue, type WorkOptions, type WorkSettings } from "./workSettings";
 
 type Settings = Item["settings"];
 export interface QueueForm {
@@ -111,7 +112,21 @@ export function reviewerSources(form: QueueForm): ReviewerSource[] {
 	}));
 }
 
+// Validate and submit the same roles. Keep native policies and their original
+// harnesses in the editor in case the user switches back before saving.
+function forSubmission(form: QueueForm, options: WorkOptions): QueueForm {
+	const q = form.settings;
+	if (!q.autoReview || !selectedWorkflow(workFields(form), options)?.reviewPanel) return form;
+	return { ...form, reviewerSources: undefined, settings: {
+		...q, reviewer: panelReviewer(q.reviewer), additionalReviewers: q.additionalReviewers?.map(panelReviewer),
+	} };
+}
+
 export function approvalIssue(form: QueueForm, options: WorkOptions): FieldIssue | undefined {
+	return checkApprovals(forSubmission(form, options), options);
+}
+
+function checkApprovals(form: QueueForm, options: WorkOptions): FieldIssue | undefined {
 	const q = form.settings;
 	if (form.leadPolicyFor !== undefined && form.leadPolicyFor !== (q.lead.agent || options.defaults.worker))
 		return { section: "Agent", field: "Lead approval policy", message: "Choose the lead approval policy again for this agent." };
@@ -158,8 +173,9 @@ export function consequence(view: Queue, form: Pick<QueueForm, "laneId" | "depen
 
 export function bodyFor(form: QueueForm, brief: Brief, options: WorkOptions, item?: Item): QueueBody {
 	const { laneId, category, parallelisable, draft, dependencyIds } = form;
-	if (approvalIssue(form, options)) throw new Error("POLICY");
-	const settings = structuredClone(form.settings);
+	const submitted = forSubmission(form, options);
+	if (checkApprovals(submitted, options)) throw new Error("POLICY");
+	const settings = structuredClone(submitted.settings);
 	const selected = options.groups.find(g => g.id === form.group);
 	const group = selected ? { id: selected.id, revision: selected.revision } : { id: "", revision: 0 };
 	if (form.group && !selected) throw new HostError("listTaskGroups", 409);
