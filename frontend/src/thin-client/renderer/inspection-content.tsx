@@ -14,6 +14,12 @@ const markdownComponents: Components = {
 };
 const markdownPlugins = [remarkGfm];
 
+export function InspectionMarkdown({ value }: { value: string }) {
+	return <div className="markdown-body ao-markdown min-w-0 select-text break-words [&_ul]:list-disc [&_ol]:list-decimal" style={{ padding: 0, maxWidth: "none", backgroundColor: "transparent" }}>
+		<Markdown remarkPlugins={markdownPlugins} components={markdownComponents}>{value}</Markdown>
+	</div>;
+}
+
 const types = {
 	request: { label: "Request", icon: User, group: "requests" },
 	model_request: { label: "Model request", icon: ArrowUp, group: "requests" },
@@ -120,9 +126,7 @@ export function InspectionContent({
 		<section className="mt-4" key={label}>
 			<h3 className="mb-2 text-xs font-medium text-muted-foreground">{label}</h3>
 			{renderMarkdown && prose ? (
-				<div className="markdown-body ao-markdown min-w-0 select-text break-words [&_ul]:list-disc [&_ol]:list-decimal" style={{ padding: 0, maxWidth: "none", backgroundColor: "transparent" }}>
-					<Markdown remarkPlugins={markdownPlugins} components={markdownComponents}>{value}</Markdown>
-				</div>
+				<InspectionMarkdown value={value} />
 			) : (
 				<pre className="select-text whitespace-pre-wrap break-words font-mono text-xs leading-6">{value}</pre>
 			)}

@@ -8,7 +8,7 @@ import { connectHost, connectedHosts, connectionRevisionForHost, disconnectHost 
 import { sessionNavigateTarget } from "../../renderer/lib/navigate-to-session";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { ShellProvider } from "../../renderer/lib/shell-context";
-import type { Automation, Capabilities, Run } from "./automation-queries";
+import type { Automation, Capabilities, Run, RunDetail, Version } from "./automation-queries";
 import { RemoteHomeContext } from "./RemoteHome";
 import { useHosts } from "./useHosts";
 import { createThinRouter } from "./router";
@@ -53,7 +53,8 @@ afterEach(async () => {
 
 async function setup(read: (url: URL, request: Request) => Response | Promise<Response>, capabilities?: () => Response) {
 	const calls: string[] = [];
-	vi.stubGlobal("fetch", async (request: Request) => {
+	vi.stubGlobal("fetch", async (input: Request | string) => {
+		const request = typeof input === "string" ? new Request(input) : input;
 		calls.push(request.method + " " + request.url);
 		const url = new URL(request.url);
 		if (url.pathname === path + "/capabilities") return capabilities?.() ?? json({ code: "NOT_IMPLEMENTED" }, 404);
@@ -449,6 +450,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 const input = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
 async function authoring(initial?: Automation) {
+	const versions: Version[] = [];
 	const writes: Record<string, unknown>[] = [];
 	const previews: Record<string, unknown>[] = [];
 	const server = {
@@ -456,6 +458,7 @@ async function authoring(initial?: Automation) {
 		preview: vi.fn(async (_body: Record<string, unknown>) => json(preview)),
 		save: vi.fn(async (body: Record<string, unknown>) => {
 			server.item = { ...(server.item ?? standalone), ...body, revision: (server.item?.revision ?? 0) + 1 };
+			versions.unshift({ ...server.item, automationId: server.item.id, savedAt: server.item.updatedAt });
 			return json({ automation: server.item });
 		}),
 	};
@@ -474,6 +477,11 @@ async function authoring(initial?: Automation) {
 			return server.save(body);
 		}
 		if (url.pathname === path) return json({ automations: server.item ? [server.item] : [] });
+		if (url.pathname.endsWith("/versions")) return json({ versions });
+		if (url.pathname.endsWith("/runs/run-1")) return json({
+			run: { ...server.item?.latestRun, automationId: server.item?.id },
+			settings: versions.find(version => version.revision === server.item?.latestRun?.revision),
+		});
 		if (url.pathname.endsWith("/runs")) return json({ runs: server.item?.latestRun ? [{ ...server.item.latestRun, automationId: server.item.id }] : [] });
 		return json({ automation: server.item });
 	}, () => json(server.caps));
@@ -510,6 +518,8 @@ it("creates paused, enables and edits future runs while retaining held history a
 	server.item = { ...server.item!, latestRun: { ...completed, revision: 2 }, rrule: "DTSTART:20260825T090000Z\nRRULE:FREQ=YEARLY;BYMONTH=4;BYDAY=TU" };
 	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations"] }); });
 	await screen.findByText(/Session ended · v2/);
+	await user.click(screen.getByRole("tab", { name: "Versions" }));
+	expect(await screen.findByRole("button", { name: /Version 2.*Current/ })).toBeVisible();
 	await user.click(button("Edit"));
 	expect(screen.getByLabelText("RRULE")).toHaveValue(server.item.rrule);
 	input("Instructions", "New instructions");
@@ -519,7 +529,18 @@ it("creates paused, enables and edits future runs while retaining held history a
 	await user.click(button("Save changes"));
 	await screen.findByText("New instructions");
 	expect(writes[2]).toEqual({ prompt: "New instructions", expectedRevision: 2, requestId: expect.any(String) });
-	expect(screen.getByText(/Session ended · v2/)).toBeVisible();
+	await user.click(await screen.findByRole("button", { name: /Version 3.*Current/ }));
+	const comparison = within(screen.getByRole("dialog"));
+	expect(comparison.getByText("Write a summary")).toBeVisible();
+	expect(comparison.getByText("New instructions")).toBeVisible();
+	back();
+	await user.click(screen.getByRole("tab", { name: "Overview" }));
+	await user.click(await screen.findByText(/Session ended · v2/));
+	await user.click(await screen.findByText("Exact settings · v2"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Write a summary");
+	expect(screen.getByRole("dialog")).not.toHaveTextContent("New instructions");
+	back();
+	await user.click(button("Back to overview"));
 	server.item = { ...server.item!, latestRun: { ...completed, revision: 2, held: true, status: "pending" } };
 	await user.click(button("Pause"));
 	await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Pause" }));
@@ -772,4 +793,212 @@ it("preserves a future DTSTART when editing a daily preset time", async () => {
 	await user.click(button("Save changes"));
 	await screen.findByText("Next run");
 	expect(writes[0]).toEqual({ expectedRevision: 1, requestId: expect.any(String), rrule: replacement });
+});
+
+const saved: Version = {
+	...standalone, automationId: standalone.id, savedAt: standalone.createdAt, prompt: "Original task", model: "original-model",
+};
+const edited = { ...standalone, enabled: false, revision: 2, prompt: "Today's prompt", effort: "high" };
+const finished: RunDetail = {
+	run: {
+		...completed, automationId: standalone.id, revision: 1, attemptCount: 2, stage: "completed",
+		startedAt: "2026-08-25T03:31:00Z", finishedAt: "2026-08-25T03:33:00Z",
+		createdAt: completed.scheduledFor, updatedAt: "2026-08-25T03:33:00Z",
+	},
+	brief: '{"task":"Original task","trigger":{"runId":"run-1"}}',
+	settings: saved,
+	turn: {
+		id: completed.id, sessionId: "worker", outcome: "completed", truncated: false, artifacts: [],
+		startedAt: "2026-08-25T03:31:00Z", finishedAt: "2026-08-25T03:32:00Z",
+		answer: "## Three findings\n\nReviewed **ten** articles.",
+	},
+};
+const failed: RunDetail = {
+	settings: saved,
+	run: {
+		...finished.run, id: "blocked", status: "failed", stage: "spawn", sessionId: undefined, startedAt: undefined,
+		errorMessage: "Invalid account diagnostic",
+	},
+};
+const cancelled: RunDetail = {
+	settings: saved,
+	run: { ...finished.run, id: "stopped", status: "failed", stage: "turn" },
+	turn: { ...finished.turn!, id: "stopped", outcome: "cancelled", answer: undefined },
+};
+const legacy: RunDetail = {
+	run: { ...finished.run, id: "old", revision: null, stage: undefined },
+};
+
+async function historyPage(records: RunDetail[], extra?: (url: URL) => Response | Promise<Response> | undefined, caps = capabilities) {
+	const actions = await setup(url => {
+		const response = extra?.(url);
+		if (response) return response;
+		if (url.pathname === path) return json({ automations: [edited] });
+		if (url.pathname === path + "/" + edited.id) return json({ automation: edited });
+		if (url.pathname.endsWith("/runs")) return json({ runs: records.map(detail => detail.run) });
+		if (url.pathname.endsWith("/worker")) return json({ session: { id: "worker", isTerminated: true } });
+		const detail = records.find(d => url.pathname.endsWith("/runs/" + d.run.id));
+		return detail ? json(detail) : json({ code: "NOT_IMPLEMENTED" }, 404);
+	}, () => json(caps));
+	await screen.findByText("1 automation");
+	await actions.user.click(row(/Morning/));
+	await screen.findByText(edited.prompt);
+	return actions;
+}
+
+it("compares paged versions after an edit and keeps the original brief, schedule and agent on the run", async () => {
+	const { user, calls } = await historyPage([finished], url => {
+		if (url.pathname.endsWith("/versions")) return json(url.searchParams.has("cursor")
+			? { versions: [saved] } : { versions: [{ ...saved, ...edited }], nextCursor: "earlier" });
+		return undefined;
+	}, { ...capabilities, conditionalUpdates: false });
+	await user.click(screen.getByRole("tab", { name: "Versions" }));
+	await user.click(await screen.findByText("Load older versions"));
+	await user.click(await screen.findByText(/Model, Reasoning effort, Instructions/));
+	const comparison = within(await screen.findByRole("dialog"));
+	expect(comparison.getByText("medium → high")).toBeVisible();
+	expect(comparison.getByText("Original task")).toBeVisible();
+	expect(comparison.getByText(edited.prompt)).toBeVisible();
+	back();
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(await screen.findByRole("button", { name: /Three findings/ }));
+	expect(await screen.findByText("Attempts · 2")).toBeVisible();
+	expect(screen.getByText(/original-model/)).toBeVisible();
+	expect(screen.getByText(/Scheduled · .*3:30:00/)).toBeVisible();
+	expect(screen.getByText(/Start time · .*3:31:00/)).toBeVisible();
+	expect(screen.getByText(/Finished · .*3:33:00/)).toBeVisible();
+	const before = calls.length;
+	await user.click(button("Exact settings · v1"));
+	await user.click(screen.getByText("Frozen brief and trigger"));
+	expect(screen.getByText(finished.brief!)).toBeVisible();
+	expect(screen.queryByText(edited.prompt)).toBeNull();
+	expect(calls.slice(before).every(call => call.endsWith("/worker"))).toBe(true);
+	back();
+	await waitFor(() => expect(button("Exact settings · v1")).toHaveFocus());
+	back();
+	await waitFor(() => expect(screen.getByRole("button", { name: /Three findings/ })).toHaveFocus());
+});
+
+it("finds the last finished answer past queued and running work and renders only registered, still present artifacts", async () => {
+	const pending = { ...finished.run, status: "pending", id: "pending", sessionId: undefined };
+	const current = { ...finished.run, status: "running", id: "live", stage: undefined };
+	const file = { path: "report.md", id: "file-1" };
+	const missing = { path: "gone.md", id: "file-2" };
+	const record = { ...finished, turn: { ...finished.turn!, artifacts: [file, missing], truncated: true,
+		answer: finished.turn!.answer + "\n\n[phantom](ao://sessions/demo/worker/artifacts/phantom.md)" } };
+	const previewUrl = vi.spyOn(aoBridge.remotes, "previewUrl").mockResolvedValue("https://a.test/report.md");
+	const { user, calls } = await historyPage([record], url => {
+		if (url.pathname.endsWith("/runs") && !url.searchParams.has("cursor")) return json({ runs: [pending, current], nextCursor: "next" });
+		if (url.pathname === "/report.md") return new Response("## Original file contents");
+		if (url.pathname.endsWith("/worker")) return json({ session: { id: "worker", artifactFiles: [
+			{ ...file, name: file.path, kind: "markdown", rawUrl: "http://host/report.md" },
+			{ ...missing, id: "replacement", rawUrl: "http://host/gone.md" },
+		] } });
+		return undefined;
+	});
+	expect(await screen.findByRole("heading", { name: "Three findings" })).toBeVisible();
+	expect(screen.getByText("ten").tagName).toBe("STRONG");
+	expect(screen.getByText("1 waiting")).toBeVisible();
+	expect(screen.getByRole("button", { name: /Running/ })).toBeVisible();
+	expect(screen.getByText(/only part of this answer/)).toBeVisible();
+	expect(await screen.findByText(/gone.md is unavailable/)).toBeVisible();
+	expect(screen.queryByRole("link", { name: "phantom" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "gone.md" })).toBeNull();
+	const link = await screen.findByRole("button", { name: file.path });
+	expect(previewUrl).toHaveBeenCalledExactlyOnceWith("a", "worker", "http://host/report.md");
+	expect(calls.every(call => call.startsWith("GET https://a.test/"))).toBe(true);
+	await user.click(link);
+	expect(await screen.findByRole("dialog", { name: file.path })).toBeVisible();
+	expect(await screen.findByText("Original file contents")).toBeVisible();
+	back();
+	await waitFor(() => expect(link).toHaveFocus());
+});
+
+it("separates launch failures, cancelled turns and legacy session endings without guessing missing fields", async () => {
+	const { user, calls } = await historyPage([failed, cancelled, legacy, finished]);
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await screen.findByRole("button", { name: /assigned turn was cancelled/ });
+	await user.click(button("Failed"));
+	expect(screen.queryByText(/assigned turn was cancelled/)).toBeNull();
+	await user.click(screen.getByRole("button", { name: /agent did not start/ }));
+	expect(await screen.findByText("Launch blocked")).toBeVisible();
+	expect(screen.queryByText(/Started|Start time|Effective agent|Succeeded|Open linked session/)).toBeNull();
+	expect(screen.getByText("Invalid account diagnostic")).not.toBeVisible();
+	await user.click(screen.getByText("Show diagnostics"));
+	expect(screen.getByText("Invalid account diagnostic")).toBeVisible();
+	back();
+	await user.click(button("Cancelled"));
+	await user.click(screen.getByRole("button", { name: /assigned turn was cancelled/ }));
+	expect(await screen.findByText("Cancelled")).toBeVisible();
+	expect(screen.queryByText("Succeeded")).toBeNull();
+	back();
+	await user.click(button("Completed"));
+	await user.click(screen.getByRole("button", { name: /Session ended/ }));
+	expect(await screen.findByText(/Original settings and brief unavailable/)).toBeVisible();
+	expect(screen.getByText(/task outcome is unavailable/)).toBeVisible();
+	expect(screen.queryByText(edited.prompt)).toBeNull();
+	expect(screen.queryByText(/original-model|Succeeded/)).toBeNull();
+	expect(calls.filter(call => call.endsWith("/" + edited.id))).toHaveLength(1);
+	expect(calls.some(call => /preview|versions/.test(call))).toBe(false);
+});
+
+it("restores a filtered standalone run after a session visit and a refresh pushes the row onto another page", async () => {
+	let shifted = false;
+	const { user, onSession } = await historyPage([finished, failed], url => {
+		if (shifted && url.pathname.endsWith("/runs") && !url.searchParams.has("cursor")) return json({ runs: [failed.run], nextCursor: "later" });
+		return undefined;
+	});
+	onSession.mockImplementation((projectId, sessionId, hostId) => router.navigate(sessionNavigateTarget(projectId, sessionId, hostId)));
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(button("Succeeded"));
+	const run = await screen.findByRole("button", { name: /Three findings/ });
+	run.closest<HTMLElement>(".overflow-y-auto")!.scrollTop = 418;
+	await user.click(run);
+	await user.click(await screen.findByText("Open linked session"));
+	await screen.findByText("Linked transcript");
+	expect(router.history.location.pathname).toBe("/host/a/session/worker");
+	shifted = true;
+	await act(async () => { router.history.back(); });
+	await waitFor(() => expect(screen.getByRole("button", { name: /Three findings/ })).toHaveFocus());
+	expect(button("Succeeded")).toHaveAttribute("aria-pressed", "true");
+	expect(document.activeElement?.closest(".overflow-y-auto")?.scrollTop).toBe(418);
+});
+
+it("does not request unsupported versions or run details", async () => {
+	const { user, calls } = await historyPage([finished], undefined, { ...capabilities, versions: false, runDetail: false });
+	expect(screen.queryByRole("tab", { name: "Versions" })).toBeNull();
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(await screen.findByRole("button", { name: /Session ended/ }));
+	expect(await screen.findByText("Open linked session")).toBeVisible();
+	expect(calls.some(call => /versions|runs\//.test(call))).toBe(false);
+});
+
+it("rejects a different revision and ignores an inspector response after switching hosts", async () => {
+	const late = Promise.withResolvers<Response>();
+	const { user, calls } = await historyPage([finished, legacy], url => {
+		if (url.pathname.endsWith("/runs/run-1")) return json({ ...finished, settings: { ...saved, revision: 2 } });
+		if (url.pathname.endsWith("/runs/old")) return late.promise;
+		return undefined;
+	});
+	await screen.findByText(/host returned a different run/);
+	expect(screen.queryByText("Three findings")).toBeNull();
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click((await screen.findAllByRole("button", { name: /Session ended/ })).at(-1)!);
+	await waitFor(() => expect(calls.some(call => call.endsWith("/runs/old"))).toBe(true));
+	await act(async () => { await router.navigate({ to: "/host/$hostId/automations", params: { hostId: "b" } }); });
+	await screen.findByText("1 automation");
+	await act(async () => { late.resolve(json({ ...legacy, brief: "Other host" })); });
+	expect(screen.queryByText("Other host")).toBeNull();
+	expect(calls.some(call => call.endsWith("/worker"))).toBe(false);
+});
+
+it("finds the original Overview row in Runs when another result finishes during inspection", async () => {
+	const records = [finished];
+	const { user } = await historyPage(records);
+	await user.click(await screen.findByText("View run"));
+	await screen.findByText("What happened");
+	records.unshift(failed);
+	back();
+	await waitFor(() => expect(screen.getByRole("button", { name: /Three findings/ })).toHaveFocus());
+	expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true");
 });
