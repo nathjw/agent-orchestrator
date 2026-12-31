@@ -194,7 +194,7 @@ export function validateWork(brief: Brief, options: WorkOptions, mode: "direct" 
 
 export interface FieldIssue {
 	message: string;
-	section?: "Lane" | "Task" | "Prerequisites" | "Agent" | "Reviewers";
+	section?: "Schedule" | "Workspace" | "Lane" | "Task" | "Prerequisites" | "Agent" | "Reviewers";
 	field?: string;
 }
 

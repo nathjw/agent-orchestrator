@@ -414,27 +414,36 @@ type PreviewInput struct {
 	Count                            *int
 }
 
+// PreviewResult includes the policy for the resolved worker, including
+// partial edits that inherit the target from an existing definition.
+type PreviewResult struct {
+	Schedule
+	WorkerInstructions string
+}
+
 // Preview is read-only. It uses the same clock, edit semantics and recurrence
 // calculation as a save, without allocating an occurrence or advancing a cursor.
-func (s *Service) Preview(ctx context.Context, input PreviewInput) (Schedule, error) {
+func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResult, error) {
 	count := 5
 	if input.Count != nil {
 		count = *input.Count
 	}
 	if count < 1 || count > MaxPreviewCount {
-		return Schedule{}, apierr.Invalid("INVALID_PREVIEW_COUNT", "Invalid number of occurrences", nil)
+		return PreviewResult{}, apierr.Invalid("INVALID_PREVIEW_COUNT", "Invalid number of occurrences", nil)
 	}
 	var rec domain.Automation
 	if input.AutomationID != "" {
 		var err error
 		rec, err = s.readDefinition(ctx, input.AutomationID)
 		if err != nil {
-			return Schedule{}, err
+			return PreviewResult{}, err
 		}
 	}
+	var instructions string
 	if input.Target == domain.AutomationStandalone || rec.Target == domain.AutomationStandalone {
+		instructions = WorkerInstructions
 		if input.AutomationID != "" && rec.Target != domain.AutomationStandalone || input.Target != "" && input.Target != domain.AutomationStandalone {
-			return Schedule{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Cannot change the automation target", nil)
+			return PreviewResult{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Cannot change the automation target", nil)
 		}
 		rec.Kind = domain.KindWorker
 		if input.AccountID != "" {
@@ -450,17 +459,17 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (Schedule, er
 			rec.Effort = input.Effort
 		}
 		if err := s.validateProfile(ctx, rec); err != nil {
-			return Schedule{}, err
+			return PreviewResult{}, err
 		}
 	} else if input.Target != "" && input.Target != domain.AutomationProject || input.AccountID != "" || input.Harness != "" || input.Model != "" || input.Effort != "" {
-		return Schedule{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone to preview a restricted worker", nil)
+		return PreviewResult{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone to preview a restricted worker", nil)
 	}
 	schedule, err := scheduleForEdit(rec, input.RRule, input.Cron, input.Timezone, s.clock().UTC())
 	if err != nil {
-		return Schedule{}, err
+		return PreviewResult{}, err
 	}
 	schedule.NextRuns = schedule.NextRuns[:min(count, len(schedule.NextRuns))]
-	return schedule, nil
+	return PreviewResult{Schedule: schedule, WorkerInstructions: instructions}, nil
 }
 
 func scheduleForEdit(rec domain.Automation, rule, cron, zone *string, now time.Time) (Schedule, error) {

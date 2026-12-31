@@ -28511,6 +28511,10 @@ components:
           type: string
         timezone:
           type: string
+        workerInstructions:
+          description: Standing system instructions for a standalone worker. The saved
+            task and occurrence metadata are sent separately.
+          type: string
       required:
       - rrule
       - timezone

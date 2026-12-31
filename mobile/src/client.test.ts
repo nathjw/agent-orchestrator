@@ -721,3 +721,28 @@ it("scopes named schedule reads to one pairing generation and remembers an unsup
 	expect(f.ops()).toEqual(["listAutomations", "getAutomation", "listAutomationRuns"]);
 	client.close();
 });
+
+it("rejects stale schedule writes and drops retired previews without replaying uncertain creates", async () => {
+	const f = fixture(), next = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	const replacement = new PairedClient(next.port, { ...a, generation: b.generation }, vi.fn());
+	client.reconciled(0);
+	replacement.reconciled(0);
+	const profile = { target: "standalone" as const, accountId: "a", harness: "codex", model: "demo", effort: "high",
+		timezone: "UTC", rrule: "FREQ=DAILY" };
+	const preview = client.read("previewAutomation", { body: { ...profile, count: 3 } });
+	f.deliver({ generation: b.generation, status: 200, body: { timezone: "Other" } });
+	f.reply({ timezone: "UTC" });
+	expect((await preview).body.timezone).toBe("UTC");
+	const guard = client.guard("", []);
+	const create = client.write("createAutomation", { body: { ...profile, kind: "worker", enabled: false,
+		displayName: "Digest", prompt: "Read", requestId: "once" } }, guard);
+	expect(f.sent.at(-1)).toMatchObject({ ...a, op: "createAutomation", args: { body: { requestId: "once" } } });
+	client.close();
+	await expect(create).rejects.toMatchObject({ name: "AbortError" });
+	expect(() => replacement.write("updateAutomation", { automationId: "a",
+		body: { expectedRevision: 1, enabled: true, requestId: "resume" } }, guard)).toThrow(HostError);
+	expect(next.ops()).toEqual([]);
+	guard.dispose();
+	replacement.close();
+});

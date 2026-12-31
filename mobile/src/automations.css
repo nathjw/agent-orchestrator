@@ -16,3 +16,23 @@
 .next-schedule > span { display: flex; gap: .5rem; align-items: center; font-size: .875rem; }
 .schedule-instructions { border-top: 1px solid var(--border); padding-top: var(--pad); }
 .schedule-prompt { white-space: pre-wrap; }
+
+.editor-summaries { flex: none; }
+.editor-summaries .setting-summary { padding-block: .625rem; }
+.editor-summaries .setting-summary span, .schedule-prompt { overflow-wrap: anywhere; }
+.editor-summaries > button { max-width: 100%; text-align: left; padding-inline: .25rem; }
+.editor-summaries:empty { display: none; }
+.automation-days { display: grid; grid-template-columns: repeat(4, minmax(48px, 1fr)); gap: .25rem; }
+.setting-fields:has(.automation-days) { container-type: inline-size; }
+@container (min-width: 312px) {
+	.automation-days { grid-template-columns: repeat(7, 1fr); gap: 0; margin-inline: -.75rem; }
+}
+@container (max-width: 210px) {
+	.automation-days { grid-template-columns: repeat(3, minmax(48px, 1fr)); }
+}
+.automation-days button { min-width: 48px; padding-inline: .375rem; border: 1px solid var(--border); color: inherit; }
+.automation-days button[aria-pressed="true"] { border-color: var(--blue); background: var(--selected); color: var(--blue); }
+.automation-instant { display: flex; align-items: center; gap: .5rem; }
+.automation-instant svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
+.editor:has(.editor-summaries) > .sheet-content > .actions button:last-child { flex-grow: 1.65; }
+.automation-pause { padding: 0 .875rem .875rem; }

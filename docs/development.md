@@ -357,6 +357,26 @@ throughout a transfer.
    only editable fields in the encrypted workspace. Add duplicate tap,
    conflict and interrupted response cases to `client.test.ts`.
 
+#### Android standalone automations
+
+From **Automations**, use **New automation** on a host offering a standalone
+worker profile. Open **Schedule** for the host preview and **Keep paused**.
+The tick and Back return to the phone draft. **More → Preview full brief**
+shows the task and the host’s worker instructions. A run uses a fresh
+conversation and scratch folder. Resume schedules future matches and leaves
+held matches alone.
+
+The encrypted draft retains the original revision and, during an uncertain
+save, the request ID and previewed rule. Check the list before using **Retry
+save**. Only this explicit action can repeat that request. A rule left alone
+is omitted on PATCH so the daemon retains its anchor, including on zone edits.
+
+Run `node mobile/discovery.mjs --automations` after building the mobile bundle.
+For the paired WebView, set `AO_ANDROID_FIXTURE` as above and run
+`bash android/emulator-smoke.sh automations android/gradlew -p android assembleDebug`.
+The disposable emulator checks the keyboard, settings tick, cold start,
+Android Back and creation through the authenticated secondary.
+
 #### Android daemon updates
 
 Run `npm --prefix mobile test -- src/DaemonUpdates.test.tsx` for selected-host

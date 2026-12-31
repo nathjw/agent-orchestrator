@@ -5,7 +5,7 @@ type Intent = { [K in keyof Writes]: { operation: K; args: Writes[K] } }[keyof W
 type State = "ready" | "sending" | "confirmed" | "recorded" | "conflict" | "uncertain" | "rejected";
 type Item = components["schemas"]["WorkQueueItem"];
 
-function classify(error: unknown): State {
+export function classify(error: unknown): State {
 	if (!(error instanceof HostError)) return "uncertain";
 	if (error.status === 409) return "conflict";
 	if (error.status >= 400 && error.status < 500 && error.status !== 408) return "rejected";

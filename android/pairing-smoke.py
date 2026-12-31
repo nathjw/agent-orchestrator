@@ -670,6 +670,38 @@ def secondary(emulator):
             return api((Path(scratch) / name).read_text(), "remote-host/devices",
                        {"platform": platform, "name": platform})["token"]
 
+        def check_automations():
+            destination("Automations")
+            tap(control("New automation"))
+            field = lambda n: n["class"] == "android.widget.EditText"
+            tap(find("automation name", field))
+            type_value("Digest")
+            adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
+            tap(find("instructions", field, index=1))
+            type_value("Summarise")
+            find("draft under IME", field, text="Summarise", index=1, visible=("Create automation",))
+            tap(control("Settings"))
+            tap(control("Close Automation settings", visible=("Account", "Model")))
+            find("draft after tick", field, text="Summarise", index=1)
+            adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
+            adb("shell", "am", "start", "-W", "-S", "-n", component)
+            # Cold starts deliberately land in Tasks. Return through the host drawer.
+            destination("Automations", visible=("Tasks",))
+            find("recovered instructions", field, text="Summarise", index=1)
+            # WebView can restore focus to the prompt while the IME closes.
+            # Either the folded Settings button or the Agent summary opens the same sheet.
+            tap(find("agent settings", lambda n: n["class"] == "android.widget.Button" and
+                     (has_text(n, "Agent") or "Settings" in (n["text"], n["content-desc"]))))
+            control("Close Automation settings", visible=("Account", "Model"))
+            key("BACK")
+            find("draft after Back", field, text="Summarise", index=1)
+            tap(find("create automation", lambda n: n["class"] == "android.widget.Button" and
+                     "Create automation" in (n["text"], n["content-desc"]) and n["enabled"] == "true"))
+            text("Next run", visible=("Digest", "Pause"))
+            saved, = (item for item in api(desktop, "automations")["automations"] if item.get("target") == "standalone")
+            assert saved["prompt"] == "Summarise" and saved["enabled"] and not saved["projectId"]
+            print("Android standalone schedule, IME, Settings tick, recovery, Back and paired create passed")
+
         def check_updates():
             destination("Settings")
             tap(text("Daemon updates", visible=("v1.0.0 installed",)))
@@ -735,6 +767,9 @@ def secondary(emulator):
                 text("Pair a host")
                 pair(reverse, (Path(scratch) / "pairing").read_text())
                 tap(text("Lab 0"))
+                if sys.argv[1:] == ["--automations"]:
+                    check_automations()
+                    return
                 if sys.argv[1:] == ["--updates"]:
                     check_updates()
                     command("count", "2")
@@ -1187,7 +1222,7 @@ def check_upgrade():
 
 # Exercise app Back with the AVD hardware keyboard, without an IME consuming it first.
 adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
-if sys.argv[1:] in (["--live"], ["--policy"], ["--updates"]):
+if sys.argv[1:] in (["--live"], ["--policy"], ["--updates"], ["--automations"]):
     secondary(True)
     sys.exit(0)
 if upgrade:

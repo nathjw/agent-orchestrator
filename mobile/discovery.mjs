@@ -70,7 +70,10 @@ try {
 	if (inbox) await page.addInitScript(inboxHost);
 	const mode = process.argv[2];
 	const automations = mode === "--automations";
-	if (automations) await page.addInitScript(automationHost);
+	if (automations) {
+		await page.clock.setFixedTime(new Date("2026-12-16T22:29:00Z"));
+		await page.addInitScript(automationHost);
+	}
 	const updates = mode === "--updates";
 	if (updates) await page.addInitScript(updateHost);
 	const details = mode === "--details";
@@ -489,7 +492,7 @@ try {
 		await checkProjects({ page, button, back, before, capture });
 	}
 	if (automations) {
-		await checkAutomations({ page, button, before, capture, back, unfold });
+		await checkAutomations({ page, button, before, capture, back, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (updates) {
 		await checkUpdates({ page, button, before, capture, back });

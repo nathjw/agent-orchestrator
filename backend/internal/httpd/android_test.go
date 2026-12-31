@@ -292,7 +292,9 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	live := &fakeEventSubscriber{}
 	queue, store := androidQueue(t)
 	projects.Manager = project.New(store)
-	schedules := automation.New(automation.Deps{Store: store})
+	schedules := automation.New(automation.Deps{Store: store, Profiles: func(context.Context) []domain.AutomationProfile {
+		return []domain.AutomationProfile{{AccountID: "test", Harness: domain.HarnessCodex, Model: "demo", Efforts: []string{"low"}}}
+	}})
 	schedule, err := schedules.Create(t.Context(), automation.CreateInput{
 		ProjectID: "lab", DisplayName: "Survey", Prompt: "Review routes", Kind: domain.KindWorker,
 		RRule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=30", Timezone: "UTC",

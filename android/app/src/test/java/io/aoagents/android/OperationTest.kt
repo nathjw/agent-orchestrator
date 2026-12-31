@@ -37,6 +37,35 @@ class OperationTest {
         assertThrows(Exception::class.java) { Operation.from(url, "deleteAutomation", owner) }
     }
 
+    @Test fun standaloneAutomationCallsAreNarrowAndConditional() {
+        val profile = mapOf("harness" to "codex", "accountId" to "test", "model" to "demo", "effort" to "low")
+        val preview = profile + mapOf("target" to "standalone", "count" to 3.0, "cron" to "30 8 * * 1-5", "timezone" to "UTC")
+        val create = preview - "count" - "cron" + mapOf("kind" to "worker", "enabled" to false, "requestId" to "a",
+            "displayName" to "Digest", "prompt" to "Read", "rrule" to "FREQ=DAILY")
+        val owner = mapOf("automationId" to "digest")
+        val pause = mapOf("enabled" to false, "expectedRevision" to 2.0, "requestId" to "p")
+        val edit = pause - "enabled" + profile + mapOf("prompt" to "Write", "displayName" to "Report")
+        fun call(name: String, body: Map<String, Any>) = Operation.from(url, name,
+            (if (name == "updateAutomation") owner else emptyMap()) + ("body" to body))
+        assertEquals("/api/v1/automations/capabilities", operation("getAutomationCapabilities").url.encodedPath)
+        assertThrows(Exception::class.java) { Operation.from(url, "getAutomationCapabilities", owner) }
+        assertTrue(call("previewAutomation", preview).jsonRead)
+        assertFalse(call("createAutomation", create).jsonRead)
+        assertTrue(call("updateAutomation", pause).patchSettings)
+        assertTrue(call("updateAutomation", edit).patchSettings)
+        for ((op, body) in listOf("previewAutomation" to preview, "createAutomation" to create, "updateAutomation" to edit)) {
+            for (bad in listOf("projectId" to "lab", "mode" to "chat", "useMemories" to true, "target" to "project",
+                "accountId" to "", "model" to "x".repeat(257), "prompt" to "é".repeat(2049), "expectedRevision" to 1.5,
+                "requestId" to "", "count" to 17.0, "automationId" to "../other")) {
+                assertThrows(Exception::class.java) { call(op, body + bad) }
+            }
+        }
+        assertThrows(Exception::class.java) { call("previewAutomation", preview + ("rrule" to "FREQ=DAILY")) }
+        assertThrows(Exception::class.java) { call("updateAutomation", pause - "expectedRevision") }
+        assertThrows(Exception::class.java) { call("updateAutomation", pause + ("prompt" to "other")) }
+        assertThrows(Exception::class.java) { Operation.from(url, "updateAutomation", mapOf("automationId" to "..", "body" to pause)) }
+    }
+
     @Test fun conversationImageIsARevisionNotAPath() {
         val token = "a".repeat(64)
         val request = mapOf("sessionId" to "task", "sequence" to 5.0, "token" to token, "bytes" to 11.0,

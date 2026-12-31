@@ -1,0 +1,61 @@
+import { expect, it } from "vitest";
+import type { Automation, AutomationCapabilities } from "./client";
+import { available, changes, checkReceipt, editable, initialDraft, modes, ruleText, scheduleIssue, writingIssue } from "./schedule";
+
+const profile = { harness: "codex", model: "demo", accountId: "work", efforts: ["high", "low"] };
+const c: AutomationCapabilities = {
+	standalone: true, conditionalUpdates: true, standaloneProfiles: [profile], timezoneFormat: "IANA",
+	maxPreviewCount: 16, minimumIntervalSeconds: 60, preview: true, rruleInterval: true, finiteRules: false,
+	kinds: ["worker"], versions: true, runDetail: true, rruleFrequencies: ["WEEKLY", "DAILY", "MINUTELY", "YEARLY"],
+	cron: { minute: "fixed", hour: "fixed", dayOfMonth: "*", month: "*", weekday: ["*", "number"], weekdayMax: 7, weekdayMin: 0 },
+};
+const date = "2026-12-10T10:00:00Z";
+const row: Automation = {
+	...profile, id: "a", projectId: "", revision: 7, createdAt: date, updatedAt: date, nextRunAt: date, prompt: "Read",
+	displayName: "Daily", enabled: true, kind: "worker", target: "standalone", templateId: "custom", useCase: "other",
+	rrule: "DTSTART:20261210T100000Z\nRRULE:FREQ=MINUTELY;INTERVAL=17", timezone: "UTC", effort: "high",
+};
+
+it.each(["FREQ=DAILY;BYHOUR=8;BYMINUTE=30;BYSECOND=0", "FREQ=MINUTELY;INTERVAL=17",
+	"FREQ=WEEKLY;BYHOUR=8;BYMINUTE=30;BYSECOND=0;BYDAY=MO,WE", "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29"])(
+	"does not replace the host anchor after a run or a zone-only edit to %s", rule => {
+		const draft = initialDraft(c, { ...row, rrule: "DTSTART:20261210T100000Z\nRRULE:" + rule, lastRunAt: date });
+		expect(changes(draft)).toEqual({});
+		draft.timing.timezone = "Australia/Brisbane";
+		expect(changes(draft)).toEqual({ timezone: "Australia/Brisbane" });
+	});
+
+it("limits the phone to conditional standalone workers and supported agents", () => {
+	expect(editable(row, c)).toBe(true);
+	for (const replacement of [{ target: "project" }, { projectId: "project" }, { kind: "orchestrator" }, { mode: "chat" },
+		{ revision: 0 }, { rrule: "FREQ=SECONDLY" }, { templateId: "daily_issue_triage_v1" }]) {
+		expect(editable({ ...row, ...replacement } as Automation, c)).toBeFalsy();
+	}
+	expect(editable(row, { ...c, conditionalUpdates: false })).toBeFalsy();
+	expect(modes({ ...c, rruleInterval: false })).not.toContain("Interval");
+	expect(available(c, { ...profile, effort: "medium" })).toBe(false);
+	expect(available(c, { ...profile, effort: "high", accountId: "other" })).toBe(false);
+	expect(() => checkReceipt({ ...row, createdAt: "2026-12-11T10:00:00Z" }, row)).toThrow();
+});
+
+it("preserves invalid input, constrains intervals and encodes selected days in host time", () => {
+	const draft = initialDraft(c);
+	const t = draft.timing;
+	t.repeat = "Selected days";
+	t.days = [];
+	expect(scheduleIssue(c, t)).toMatch(/day/);
+	t.days = ["MO", "WE"];
+	expect(ruleText(t)).toBe("FREQ=WEEKLY;BYDAY=MO,WE;BYHOUR=8;BYMINUTE=30;BYSECOND=0");
+	t.repeat = "Cron";
+	t.cron = "*/5 * * * *";
+	expect(scheduleIssue(c, t)).toMatch(/Interval/);
+	t.cron = "30 8 * * 1-5";
+	expect(changes(draft)).toEqual({ timezone: t.timezone, cron: t.cron });
+	t.repeat = "Interval";
+	t.minutes = "5";
+	expect(scheduleIssue({ ...c, minimumIntervalSeconds: 360 }, t)).toMatch(/6/);
+	t.repeat = "RRULE";
+	t.rule = "FREQ=DAILY;COUNT=3";
+	expect(scheduleIssue(c, t)).toMatch(/RRULE/);
+	expect(writingIssue("Name", "😀".repeat(1025))).toMatch(/bytes/);
+});

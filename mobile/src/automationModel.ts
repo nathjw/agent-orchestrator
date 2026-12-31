@@ -18,16 +18,17 @@ function validRun(run: AutomationRun) {
 	// outgrow the bridge's path segment limit without invalidating its run.
 	return run && bridgeIdentifier(run.id) && date(run.scheduledFor) &&
 		["pending", "spawning", "running", "completed", "failed"].includes(run.status) &&
-		optional(run.sessionId) && optional(run.errorMessage) &&
+		optional(run.sessionId) && optional(run.errorMessage) && (run.held === undefined || typeof run.held === "boolean") &&
+		(run.revision == null || Number.isSafeInteger(run.revision) && run.revision > 0) &&
 		(run.startedAt == null || date(run.startedAt)) && (run.finishedAt == null || date(run.finishedAt));
 }
 
-function validDefinition(row: Automation) {
+export function validDefinition(row: Automation) {
 	return row && bridgeIdentifier(row.id) && validOwner(row.projectId) &&
 		date(row.createdAt) && date(row.nextRunAt) && typeof row.enabled === "boolean" &&
 		[row.displayName, row.prompt, row.timezone, row.rrule].every(value => typeof value === "string" && value.trim()) &&
 		(row.kind === "worker" || row.kind === "orchestrator") &&
-		[row.model, row.mode, row.effort, row.harness].every(optional) && (row.latestRun === undefined || validRun(row.latestRun));
+		[row.model, row.mode, row.effort, row.harness, row.accountId].every(optional) && (row.latestRun === undefined || validRun(row.latestRun));
 }
 
 const malformed = (operation: string) => new HostError(operation, 0, undefined, undefined, "MALFORMED");

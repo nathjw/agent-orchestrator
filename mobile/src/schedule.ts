@@ -1,0 +1,154 @@
+import { HostError, type Automation, type AutomationCapabilities, type PairedClient, type PreviewFields,
+	type ScheduleFields, type WorkerProfile } from "./client";
+import { validDefinition } from "./automationModel";
+import { instant } from "./ChatTime";
+import { known } from "./workSettings";
+
+export const days = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+const weekdays = days.slice(0, 5);
+export type Repeat = "Daily" | "Weekdays" | "Selected days" | "Interval" | "Cron" | "RRULE";
+export interface Timing {
+	repeat: Repeat; time: string; days: string[]; minutes: string; cron: string; rule: string; timezone: string;
+}
+
+export interface ScheduleDraft {
+	profile: WorkerProfile;
+	timing: Timing;
+	enabled: boolean;
+	base?: { revision: number; rrule: string; timezone: string };
+	// Bind an interrupted save to the locked draft and the exact previewed
+	// anchor. Reopening this copy never authorizes dispatch.
+	pending?: { requestId: string; rrule?: string };
+}
+
+const bounded = (value: string | undefined, limit: number) => typeof value === "string" && !!value.trim() && value.length <= limit && !/[\x00-\x1f\x7f-\x9f]/.test(value);
+export async function capabilities(api: PairedClient, signal: AbortSignal) {
+	const { body: c } = await api.read("getAutomationCapabilities", {}, signal);
+	if (c.standalone !== true || c.preview !== true || !Array.isArray(c.kinds) || !c.kinds.includes("worker") ||
+		c.timezoneFormat !== "IANA" || !Number.isInteger(c.maxPreviewCount) || c.maxPreviewCount < 1 ||
+		!Number.isInteger(c.minimumIntervalSeconds) || c.minimumIntervalSeconds < 1 ||
+		!Array.isArray(c.rruleFrequencies) || !Array.isArray(c.standaloneProfiles)) throw new HostError("getAutomationCapabilities", 501);
+	return { ...c, standaloneProfiles: c.standaloneProfiles.filter(p => p && known(p.harness) && bounded(p.model, 256) &&
+		bounded(p.accountId, 128) && Array.isArray(p.efforts) && p.efforts.length && p.efforts.every(e => bounded(e, 32))) };
+}
+
+export function modes(c: AutomationCapabilities): Repeat[] {
+	const choices: Repeat[] = [];
+	if (c.rruleFrequencies.includes("DAILY")) choices.push("Daily");
+	if (c.rruleFrequencies.includes("WEEKLY")) choices.push("Weekdays", "Selected days");
+	if (c.rruleFrequencies.includes("MINUTELY") && c.rruleInterval) choices.push("Interval");
+	if (c.cron?.minute === "fixed" && c.cron.hour === "fixed" && c.cron.month === "*" && c.cron.dayOfMonth === "*") choices.push("Cron");
+	if (c.rruleFrequencies.length) choices.push("RRULE");
+	return choices;
+}
+
+export function available(c: AutomationCapabilities, profile: WorkerProfile) {
+	return c.standaloneProfiles.some(p => p.accountId === profile.accountId && p.harness === profile.harness &&
+		p.model === profile.model && p.efforts.includes(profile.effort));
+}
+
+function supportedRule(c: AutomationCapabilities, rule: string) {
+	const lines = rule.split(/\r?\n/);
+	if (lines.length > 2 || lines.length === 2 && !/^DTSTART(?:;TZID=[^:]+)?:\d{8}T\d{6}Z?$/.test(lines[0])) return false;
+	const freq = /(?:^|;)FREQ=([A-Z]+)(?:;|$)/.exec(lines.at(-1)!.replace(/^RRULE:/, ""))?.[1];
+	return rule.length <= 8192 && !!freq && c.rruleFrequencies.includes(freq) &&
+		(c.finiteRules || !/;(COUNT|UNTIL)=/.test(rule)) && (c.rruleInterval || !/;INTERVAL=/.test(rule));
+}
+
+export function editable(row: Automation, c: AutomationCapabilities) {
+	return c.conditionalUpdates === true && row.target === "standalone" && row.projectId === "" &&
+		row.kind === "worker" && !row.mode && row.templateId === "custom" &&
+		Number.isSafeInteger(row.revision) && row.revision > 0 && known(row.harness ?? "") &&
+		bounded(row.model, 256) && bounded(row.accountId, 128) && bounded(row.effort, 32) &&
+		bounded(row.timezone, 128) && supportedRule(c, row.rrule);
+}
+
+export function profileOf({ harness, model, accountId, effort }: Automation): WorkerProfile {
+	return { harness: harness!, model: model!, accountId: accountId!, effort: effort! };
+}
+
+export function timingFor(rule: string, timezone: string): Timing {
+	const timing: Timing = { repeat: rule ? "RRULE" : "Weekdays", time: "08:30", days: weekdays,
+		minutes: "60", cron: "30 8 * * 1-5", rule, timezone };
+	// Convert only lossless presets. Keep the original text (including
+	// DTSTART) for advanced rules and for detecting unchanged schedules.
+	const bare = rule.split("\n").at(-1)!.replace(/^RRULE:/, "");
+	const interval = /^FREQ=MINUTELY(?:;INTERVAL=(\d+))?$/.exec(bare);
+	if (interval) return { ...timing, repeat: "Interval", minutes: interval[1] ?? "1" };
+	const simple = /^FREQ=(DAILY|WEEKLY);((?:BYDAY=[A-Z,]+;)?BYHOUR=\d+;BYMINUTE=\d+(?:;BYSECOND=0)?(?:;BYDAY=[A-Z,]+)?)$/.exec(bare);
+	if (!simple) return timing;
+	const fields = new Map(simple[2].split(";").map(pair => pair.split("=") as [string, string]));
+	const selected = fields.get("BYDAY")?.split(",");
+	if ((simple[1] === "WEEKLY") !== !!selected || selected?.some(day => !days.includes(day))) return timing;
+	return { ...timing, repeat: !selected ? "Daily" : selected.join() === weekdays.join() ? "Weekdays" : "Selected days",
+		days: selected ?? weekdays, time: fields.get("BYHOUR")!.padStart(2, "0") + ":" + fields.get("BYMINUTE")!.padStart(2, "0") };
+}
+
+export function initialDraft(c: AutomationCapabilities, row?: Automation): ScheduleDraft {
+	const p = c.standaloneProfiles[0];
+	const timing = timingFor(row?.rrule ?? "", row?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+	const choices = modes(c);
+	if (!row && !choices.includes(timing.repeat)) timing.repeat = choices[0];
+	return { timing, enabled: row?.enabled ?? true,
+		profile: row ? profileOf(row) : { accountId: p.accountId, harness: p.harness, model: p.model, effort: p.efforts[0] },
+		base: row && { revision: row.revision, rrule: row.rrule, timezone: row.timezone } };
+}
+
+export function ruleText(t: Timing) {
+	if (t.repeat === "Cron") return t.cron.trim();
+	if (t.repeat === "RRULE") return t.rule.trim();
+	if (t.repeat === "Interval") return "FREQ=MINUTELY;INTERVAL=" + t.minutes;
+	const [hour, minute] = t.time.split(":");
+	const freq = t.repeat === "Daily" ? "DAILY" : "WEEKLY;BYDAY=" + (t.repeat === "Weekdays" ? weekdays : t.days).join();
+	return "FREQ=" + freq + ";BYHOUR=" + Number(hour) + ";BYMINUTE=" + Number(minute) + ";BYSECOND=0";
+}
+
+export function changes({ timing: t, base }: ScheduleDraft): ScheduleFields {
+	const text = ruleText(t);
+	const fields: ScheduleFields = {};
+	if (t.timezone !== base?.timezone) fields.timezone = t.timezone;
+	if (!base || text !== base.rrule && text !== ruleText(timingFor(base.rrule, base.timezone))) {
+		if (t.repeat === "Cron") fields.cron = text;
+		else fields.rrule = text;
+	}
+	return fields;
+}
+
+export function scheduleIssue(c: AutomationCapabilities, t: Timing) {
+	if (!modes(c).includes(t.repeat)) return "Choose a schedule supported by this host.";
+	if (!bounded(t.timezone, 128)) return "Enter an IANA time zone.";
+	if (t.repeat === "Selected days" && !t.days.length) return "Select at least one day.";
+	if (t.repeat === "Interval") {
+		const min = Math.ceil(c.minimumIntervalSeconds / 60);
+		if (!/^\d+$/.test(t.minutes) || Number(t.minutes) < min || Number(t.minutes) > 2147483647)
+			return "Enter a whole number of minutes of at least " + min + ".";
+	} else if (t.repeat === "Cron") {
+		if (!/^\d+\s+\d+\s+\*\s+\*\s+\S+$/.test(t.cron.trim())) return "Choose a fixed minute and hour. Use Interval for repeated minutes.";
+	} else if (t.repeat === "RRULE") {
+		if (!supportedRule(c, ruleText(t))) return "Enter a supported recurring RRULE. Check FREQ, INTERVAL and any end date.";
+	} else if (!t.time) return "Choose a time.";
+	return undefined;
+}
+
+export function writingIssue(title: string, prompt: string) {
+	if ([...title.trim()].length > 120) return "Use up to 120 characters for the name.";
+	if (new TextEncoder().encode(prompt.trim()).length > 4096) return "Shorten instructions to 4,096 bytes or less.";
+	return undefined;
+}
+
+export async function previewSchedule(api: PairedClient, signal: AbortSignal, fields: PreviewFields, zone: string) {
+	const { body } = await api.read("previewAutomation", { body: fields }, signal);
+	if (body.timezone !== zone || instant(body.anchor) === undefined || typeof body.rrule !== "string" || !body.rrule.trim() ||
+		body.rrule.length > 8192 || !Array.isArray(body.nextRuns) || !body.nextRuns.length || body.nextRuns.length > fields.count ||
+		body.nextRuns.some((run, i, rows) => instant(run) === undefined || i > 0 && Date.parse(run) <= Date.parse(rows[i - 1])) ||
+		body.workerInstructions !== undefined && typeof body.workerInstructions !== "string")
+		throw new HostError("previewAutomation", 0);
+	return body;
+}
+
+export function checkReceipt(row: Automation, prior?: Automation) {
+	if (!validDefinition(row) || row.target !== "standalone" || row.projectId || row.kind !== "worker" ||
+		!Number.isSafeInteger(row.revision) || row.revision < 1 || prior &&
+		(row.id !== prior.id || row.createdAt !== prior.createdAt)) throw new Error("Unexpected automation receipt");
+	return row;
+}

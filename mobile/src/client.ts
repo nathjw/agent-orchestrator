@@ -38,6 +38,16 @@ export type Group = Schema["TaskGroup"];
 export type Projects = Output<"listProjects">;
 export type Automation = Schema["AutomationResponse"];
 export type AutomationRun = Schema["AutomationRunSummaryResponse"];
+export type AutomationCapabilities = Schema["AutomationCapabilitiesResponse"];
+export type AutomationPreview = Schema["PreviewAutomationResponse"];
+export type WorkerProfile = Required<Pick<Automation, "accountId" | "harness" | "model" | "effort">>;
+export type ScheduleFields = { timezone?: string; rrule?: string; cron?: string };
+export type PreviewFields = WorkerProfile & ScheduleFields & { target: "standalone"; count: number; automationId?: string };
+type Authored = WorkerProfile & Pick<Automation, "displayName" | "prompt"> & { requestId: string };
+export type NewAutomation = Authored & Required<Pick<Automation, "timezone" | "rrule" | "enabled">> &
+	{ target: "standalone"; kind: "worker" };
+export type AutomationPatch = { requestId: string; expectedRevision: number } &
+	({ enabled: boolean } | Authored & Pick<ScheduleFields, "timezone" | "rrule">);
 type AutomationPage = Required<Pick<NonNullable<operations["listAutomationRuns"]["parameters"]["query"]>, "limit" | "cursor">>;
 export type Scope = Readonly<{ handle: string; generation: string }>;
 export type Change = { type: string; seq: string; projectId: string; sessionId: string };
@@ -229,6 +239,8 @@ interface Reads {
 	listTaskAgents: Path<"listTaskAgents">;
 	listTaskGroups: Path<"listTaskGroups">;
 	listProjects: Record<string, never>;
+	getAutomationCapabilities: Record<string, never>;
+	previewAutomation: { body: PreviewFields };
 	listAutomations: AutomationPage & { projectId?: string };
 	getAutomation: Path<"getAutomation">;
 	listAutomationRuns: Path<"listAutomationRuns"> & AutomationPage;
@@ -244,7 +256,10 @@ export interface Writes {
 	createDraft: Path<"createWorkQueueItem"> & { body: Draft };
 	moveWorkQueueItem: Path<"moveWorkQueueItem"> & { body: Input<"moveWorkQueueItem"> };
 }
-type Mutations = Writes & FileWrites & TaskWrites & QueueWrites & { requestDaemonUpdate: UpdateDecision };
+type Mutations = {
+	createAutomation: { body: NewAutomation };
+	updateAutomation: Path<"updateAutomation"> & { body: AutomationPatch };
+} & Writes & FileWrites & TaskWrites & QueueWrites & { requestDaemonUpdate: UpdateDecision };
 type Args = Reads & Mutations & { events: Record<string, never>; openPullRequest: { url: string } };
 type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openPullRequest" ? Record<string, never> :
 	K extends "setProjectPermissions" | "forgetProjectPermissions" ? Record<string, never> :
@@ -279,7 +294,7 @@ export class HostError extends Error {
 			// Decoding can fail after a write committed. Only an explicit
 			// missing route should disable further guarded edits.
 			this.failure === "INCOMPATIBLE" &&
-			!["compactSessionConversation", "listChatPermissionModes", "renameSession", "updateWorkQueueLane", "setSessionAutoReview", "setTaskReviewerSettings", "setTaskAutoMerge", "switchToImplementation",
+			!["createAutomation", "updateAutomation", "compactSessionConversation", "listChatPermissionModes", "renameSession", "updateWorkQueueLane", "setSessionAutoReview", "setTaskReviewerSettings", "setTaskAutoMerge", "switchToImplementation",
 					"stopAgents", "spawnOrchestrator", "resumeMember", "resumeOrchestrator", "resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(this.operation);
 	}
 }

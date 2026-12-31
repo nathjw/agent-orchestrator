@@ -20,7 +20,7 @@ import (
 // AutomationService defines the automation operations exposed over HTTP.
 type AutomationService interface {
 	Detail(context.Context, domain.AutomationID, domain.AutomationRunID) (automationsvc.RunDetail, error)
-	Preview(context.Context, automationsvc.PreviewInput) (automationsvc.Schedule, error)
+	Preview(context.Context, automationsvc.PreviewInput) (automationsvc.PreviewResult, error)
 	Versions(context.Context, domain.AutomationID, int64, int64) (domain.AutomationVersionPage, error)
 	Create(context.Context, automationsvc.CreateInput) (domain.Automation, error)
 	Get(context.Context, domain.AutomationID) (domain.Automation, error)
@@ -95,7 +95,8 @@ func (c *AutomationsController) preview(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, PreviewAutomationResponse{
-		RRule: result.RRuleText, Timezone: result.Timezone, Anchor: result.Anchor,
+		WorkerInstructions: result.WorkerInstructions,
+		RRule:              result.RRuleText, Timezone: result.Timezone, Anchor: result.Anchor,
 		NextRuns: result.NextRuns,
 	})
 }
