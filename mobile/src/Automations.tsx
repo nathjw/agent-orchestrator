@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { Bot, CalendarClock, ChevronDown, ChevronRight, CircleAlert, CirclePause, Clock, Folder, History, Info, MessageSquare, Search } from "lucide-react";
-import { definitions, historyPage, readAutomation, scheduleClock, scheduleLabel, useAutomationPages, type Schedule } from "./automationModel";
+import { bridgeIdentifier, definitions, historyPage, readAutomation, scheduleClock, scheduleLabel, useAutomationPages, type Schedule } from "./automationModel";
 import { HostError, type Automation, type AutomationRun, type PairedClient } from "./client";
 import { taskRoute, useLive, valid, type Query } from "./discovery";
 import type { Host } from "./hosts";
@@ -101,12 +101,13 @@ function RunSheet({ row, definition, host, client, changed, close, open, source 
 	source: HTMLButtonElement; open: Navigation["open"]; changed: boolean;
 }) {
 	const { sessionId } = row;
+	const supported = sessionId && bridgeIdentifier(sessionId);
 	const project = definition.projectId;
 	const time = scheduleClock(definition.timezone);
 	// The legacy run only has an ID. Once resolved, never let a live
 	// refresh redirect this open sheet to a replacement with the same ID.
 	const pinned = useRef<string>(undefined);
-	const linked = useLive(sessionId ? client : undefined, project, JSON.stringify([row.id, sessionId]), async (api, signal) => {
+	const linked = useLive(supported ? client : undefined, project, JSON.stringify([row.id, sessionId]), async (api, signal) => {
 		const { body: { session } } = await api.read("getSession", { sessionId: sessionId! }, signal);
 		if (!valid(session) || session.id !== sessionId || (session.projectId ?? "") !== project || session.taskParentId ||
 			!["worker", "orchestrator"].includes(session.kind) || (!project && (session.kind !== "worker" || session.mode !== "chat")))
@@ -125,7 +126,9 @@ function RunSheet({ row, definition, host, client, changed, close, open, source 
 		{row.errorMessage && <p role="alert">{row.errorMessage}</p>}
 		{row.status === "completed" && <div className="hint"><Info />This host recorded the session ending. The task outcome and original settings are unavailable.</div>}
 		{changed ? <p role="alert">The run changed. Close this record and choose the run again.</p> :
-			!sessionId ? <p>No session was linked to this run.</p> : !client ? <p>Reconnect to verify the linked session.</p> :
+			!sessionId ? <p>No session was linked to this run.</p> :
+			!supported ? <p>Android can’t open this session ID. Check the linked session on Desktop.</p> :
+			!client ? <p>Reconnect to verify the linked session.</p> :
 			linked.error?.status === 404 || linked.error?.status === 410 ?
 				<p role="alert">The linked session is unavailable on this host. The run record is still here.</p> :
 				<ReadStatus query={linked} client={client} name="linked session" />}
@@ -157,8 +160,8 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const latest = definition?.latestRun;
 	const current = runs ? rows.find(row => row.id === selected?.row.id) : latest;
 	const ready = query.verified && (!runs || history.verified);
-	const verified = ready && current && current.id === selected?.row.id &&
-		current.sessionId === selected.row.sessionId && current.scheduledFor === selected.row.scheduledFor;
+	const matching = current && current.id === selected?.row.id && current.sessionId === selected.row.sessionId &&
+		current.scheduledFor === selected.row.scheduledFor ? current : undefined;
 	function runRow(row: AutomationRun) {
 		return <button key={row.id} className="task-row" data-anchor={row.id} data-created={row.scheduledFor}
 			data-destination={row.sessionId} onClick={event => select({ row, source: event.currentTarget })}>
@@ -209,7 +212,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 				</dl>
 			</section>}
 		</ReadingPane>
-		{selected && definition && <RunSheet {...selected} row={verified ? current : selected.row} host={host} definition={definition}
-			client={verified ? client : undefined} changed={ready && !verified} open={nav.open} close={() => select(undefined)} />}
+		{selected && definition && <RunSheet source={selected.source} row={matching ?? selected.row} host={host} definition={definition}
+			client={ready && matching ? client : undefined} changed={ready && !matching} open={nav.open} close={() => select(undefined)} />}
 	</>;
 }

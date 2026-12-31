@@ -301,7 +301,8 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 					if (next.agent !== next.sessionId || prior.agent === prior.sessionId) break;
 				}
 			}
-			save([...before, { page: route.page, detail: next, compare: next.kind === "task" && next.tab !== "Chat" && compare }]);
+			save([...before, { page: route.page, detail: next, automation: route.automation,
+				compare: next.kind === "task" && next.tab !== "Chat" && compare }]);
 		},
 		compare: () => save([...before, { ...route, compare: !compare }]),
 	};

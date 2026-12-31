@@ -75,6 +75,9 @@ export async function checkAutomations({ page, button, before, capture, back, un
 	await shot("run");
 	await button(/Open linked session/).tap();
 	await page.getByRole("heading", { name: "Survey creek crossings" }).waitFor();
+	await button(/^Choose view/).tap();
+	await button("Results").tap();
+	await page.getByText(/Field report.md/).waitFor();
 	await back();
 	await page.waitForFunction(() => document.activeElement.dataset.anchor === "first");
 	assert.equal(await button("Completed").getAttribute("aria-pressed"), "true");

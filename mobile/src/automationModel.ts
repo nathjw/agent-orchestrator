@@ -6,19 +6,21 @@ import { useView, type Scope } from "./Workspace";
 
 export type Schedule = Extract<Detail, { kind: "automation" }>;
 
-const identifier = (value: string) => typeof value === "string" && /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/.test(value);
+export const bridgeIdentifier = (value: string) => typeof value === "string" && /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/.test(value);
 const date = (value: string) => instant(value) !== undefined;
 const optional = (value?: string) => value === undefined || typeof value === "string";
 
 function validRun(run: AutomationRun) {
-	return run && identifier(run.id) && date(run.scheduledFor) &&
+	// The daemon appends a sequence to the project ID, so a session can
+	// outgrow the bridge's path segment limit without invalidating its run.
+	return run && bridgeIdentifier(run.id) && date(run.scheduledFor) &&
 		["pending", "spawning", "running", "completed", "failed"].includes(run.status) &&
-		(run.sessionId === undefined || identifier(run.sessionId)) && optional(run.errorMessage) &&
+		optional(run.sessionId) && optional(run.errorMessage) &&
 		(run.startedAt == null || date(run.startedAt)) && (run.finishedAt == null || date(run.finishedAt));
 }
 
 function validDefinition(row: Automation) {
-	return row && identifier(row.id) && (row.projectId === "" || identifier(row.projectId)) &&
+	return row && bridgeIdentifier(row.id) && (row.projectId === "" || bridgeIdentifier(row.projectId)) &&
 		date(row.createdAt) && date(row.nextRunAt) && typeof row.enabled === "boolean" &&
 		[row.displayName, row.prompt, row.timezone, row.rrule].every(value => typeof value === "string" && value.trim()) &&
 		(row.kind === "worker" || row.kind === "orchestrator") &&

@@ -3463,3 +3463,55 @@ it("reaches an empty automation library on a host with no projects", async () =>
 	await respond("listAutomations", { automations: [] });
 	expect(screen.getByText("No automations yet")).toBeVisible();
 });
+
+it("keeps the latest matching run in an open sheet after disconnect without enabling its session", async () => {
+	vi.useFakeTimers();
+	const { view, respond, client } = paired();
+	const app = render(view());
+	fireEvent.click(button(/Atlas/));
+	menu("Automations");
+	const automation = { ...schedule, latestRun: { ...occurrence, status: "running" } };
+	await respond("listAutomations", { automations: [automation] });
+	fireEvent.click(button(/Morning survey/));
+	await respond("getAutomation", { automation });
+	fireEvent.click(button(/Running/));
+	await respond("getSession", { session: task });
+	const sheet = within(screen.getByRole("dialog", { name: /Automation run/ }));
+	expect(sheet.getByText("Running")).toBeVisible();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await respond("getAutomation", { automation: { ...schedule, latestRun: { ...occurrence, finishedAt: "2026-01-01T00:02:00Z" } } });
+	expect(sheet.getByText("Completed · Session ended")).toBeVisible();
+	expect(sheet.getByText("Finished")).toBeVisible();
+	expect(sheet.getByText("Open linked session")).toBeVisible();
+	app.rerender(view(undefined, false));
+	expect(sheet.getByText("Completed · Session ended")).toBeVisible();
+	expect(sheet.getByText("Finished")).toBeVisible();
+	expect(sheet.queryByText("Open linked session")).toBeNull();
+});
+
+it("keeps a mixed page readable when one linked session ID exceeds the native route limit", async () => {
+	const { view, respond, calls } = paired();
+	const id = "a".repeat(127);
+	const long = { ...occurrence, sessionId: id + "-1" };
+	const automation = { ...schedule, projectId: id, latestRun: long };
+	render(view([{ ...project, id }]));
+	fireEvent.click(button(/Atlas/));
+	menu("Automations");
+	await respond("listAutomations", { automations: [automation, { ...schedule, id: "other", displayName: "Other survey" }] });
+	expect(button(/Other survey/)).toBeVisible();
+	fireEvent.click(button(/Morning survey/));
+	await respond("getAutomation", { automation });
+	fireEvent.click(button(/Completed · Session ended/));
+	expect(screen.getByText(/can’t open this session ID/)).toBeVisible();
+	back();
+	fireEvent.click(button("Runs"));
+	await respond("listAutomationRuns", { runs: [long, { ...occurrence, id: "second", status: "running" }] });
+	fireEvent.click(button(/Completed · Session ended/));
+	expect(screen.getByText(/can’t open this session ID/)).toBeVisible();
+	expect(calls.filter(c => c.op === "getSession")).toHaveLength(0);
+	back();
+	fireEvent.click(button(/Running/));
+	expect(calls.at(-1)?.args).toEqual({ sessionId: task.id });
+	await respond("getSession", { session: { ...task, projectId: id } });
+	expect(button(/Open linked session/)).toBeVisible();
+});
