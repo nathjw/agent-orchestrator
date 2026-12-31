@@ -5,7 +5,7 @@ import { Sheet } from "./Surface";
 // Conversation timestamps are RFC 3339 instants. Date.parse alone accepts
 // local dates, rolls invalid days forward and treats short numbers as years.
 const goZeroTime = Date.parse("0001-01-01T00:00:00Z");
-function instant(at?: string | null) {
+export function instant(at?: string | null) {
 	if (typeof at !== "string" || !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(at)) return;
 	const day = at.slice(0, 10);
 	const ms = Date.parse(at);

@@ -1,4 +1,5 @@
 import { Startup } from "./Startup";
+import { AutomationList } from "./Automations";
 import { CloudOff, Check, Folders, Settings, Workflow } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Inbox, type InboxSource } from "./Inbox";
@@ -189,10 +190,17 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 			<div className="workspace">{banner}{projects}</div>
 		</Frame>
 	</Connection>;
-	const detail = (target: Detail, nav: Navigation) =>
-		target.kind === "settings" && target.page === "orchestrator" ? <Orchestrator project={id} nav={nav} client={live} /> :
-		<Destination key={target.kind} project={id} projectLabel={label} host={displayHost} client={live}
+	const names = new Map(active.map(p => [p.id, name(p)]));
+	names.set("", "General Chat");
+	const detail = (target: Detail, nav: Navigation) => {
+		if (target.kind === "settings" && target.page === "orchestrator")
+			return <Orchestrator project={id} nav={nav} client={live} />;
+		const owner = nav.automation?.projectId ?? id;
+		const content = <Destination key={target.kind} project={owner} projectLabel={names.get(owner) ?? owner} host={displayHost} client={live}
 			target={target} nav={nav} manage={() => manage("settings")} inbox={inbox} />;
+		return owner === id ? content :
+			<QueueProvider key={owner} project={owner} client={live} observe={inbox.observeQueue}>{content}</QueueProvider>;
+	};
 	const switchProject = () => show(true);
 	return <Connection value={{ phase, background, editor, setEditor, banner }}><QueueProvider key={id} project={id} client={live} observe={inbox.observeQueue}>
 		<Shell host={displayHost} client={live} attentionCount={inbox.value ? own.length : undefined} otherCount={entries.length - own.length}
@@ -210,6 +218,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 					other={other} switchProject={(next, inboxSource) => save({ id: next, from: id, inboxSource })} />, detail },
 				Tasks: { list: nav => <TaskList attention={inbox} nav={nav} project={id} client={live} />, detail },
 				Queue: id ? { list: nav => <QueueList nav={nav} />, detail } : undefined,
+				Automations: { list: nav => <AutomationList project={id} host={displayHost} names={names} client={live} nav={nav} reconnect={reconnect} />, detail },
 			}} />
 	</QueueProvider></Connection>;
 }

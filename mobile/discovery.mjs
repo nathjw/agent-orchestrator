@@ -1,3 +1,4 @@
+import { automationHost, checkAutomations } from "./automations.mjs";
 import { checkStates } from "./states.mjs";
 import { checkRename, renameHost } from "./rename.mjs";
 import { updateHost, checkUpdates } from "./daemon-updates.mjs";
@@ -68,6 +69,8 @@ try {
 	const inbox = process.argv.includes("--inbox");
 	if (inbox) await page.addInitScript(inboxHost);
 	const mode = process.argv[2];
+	const automations = mode === "--automations";
+	if (automations) await page.addInitScript(automationHost);
 	const updates = mode === "--updates";
 	if (updates) await page.addInitScript(updateHost);
 	const details = mode === "--details";
@@ -137,7 +140,7 @@ try {
 	const gestures = process.argv.includes("--gestures");
 	if (mode === "--files" || saved) await page.addInitScript(archiveHost);
 	const downloads = mode === "--downloads";
-	const files = updates || downloads || details || agents || gestures || routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
+	const files = automations || updates || downloads || details || agents || gestures || routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (navigation || run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost, screens);
 	const before = process.argv.includes("--baseline");
@@ -224,6 +227,7 @@ try {
 		const artifactSize = path => path === "comparisons.zip" ? 8912896 : 1842;
 		const taskFile = (path, id) => ({ path, id, registered: true, size: artifactSize(path), sha256: "3".repeat(64) });
 		if (files) tasks[0].artifactFiles = [{ path: "Field report.md", size: 1842, sha256: "3".repeat(64) }];
+		if (window.automationReply) tasks[0].taskType = "implementation";
 		if (downloads) {
 			tasks[0].artifactFiles = ["Survey.html", "Review.md", "Cover.png", "Checks.pdf", "comparisons.zip", "Notes.txt", "Design.bin"]
 				.map((path, i) => taskFile(path, "file-" + i));
@@ -381,6 +385,7 @@ try {
 			if (window.settingsReply?.(request, tasks[0], reply)) return;
 			if (window.htmlReply?.(op, args, tasks, reply)) return;
 			if (window.renameReply?.(op, args, reply)) return;
+			if (window.automationReply?.(op, args, reply)) return;
 			if (window.generalReply?.(op, args, reply)) return;
 			if ((window.attentionReply ?? window.inboxReply)?.(op, args, tasks, reply)) return;
 			if (window.changesReply?.(op, args, tasks, reply)) return;
@@ -483,7 +488,10 @@ try {
 		await page.reload();
 		await checkProjects({ page, button, back, before, capture });
 	}
-	if (updates) {
+	if (automations) {
+		await checkAutomations({ page, button, before, capture, back, unfold });
+		assert.deepEqual(errors, []);
+	} else if (updates) {
 		await checkUpdates({ page, button, before, capture, back });
 		assert.deepEqual(errors, []);
 	} else if (downloads) {

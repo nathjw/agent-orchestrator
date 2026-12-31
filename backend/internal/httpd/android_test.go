@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate/updatetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -291,8 +292,22 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	live := &fakeEventSubscriber{}
 	queue, store := androidQueue(t)
 	projects.Manager = project.New(store)
+	schedules := automation.New(automation.Deps{Store: store})
+	schedule, err := schedules.Create(t.Context(), automation.CreateInput{
+		ProjectID: "lab", DisplayName: "Survey", Prompt: "Review routes", Kind: domain.KindWorker,
+		RRule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=30", Timezone: "UTC",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	workflows := androidRun(t, store)
 	now := time.Now()
+	if _, _, err := store.CreateAutomationRun(t.Context(), domain.AutomationRun{
+		ID: "survey-run", AutomationID: schedule.ID, ScheduledFor: now, Status: domain.AutomationRunFailed,
+		CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// Convert a stored Planning team before editing its automation. The launch fixture above
 	// returns a synthetic Planning session for lab-1.
 	lead, err := store.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "lab", Kind: domain.KindWorker,
@@ -323,7 +338,8 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	tasks := &androidSessions{launch: services.sessions, store: store, files: attachmentstore.New(attachmentDir)}
 	reviews := reviewsvc.New(review.New(review.Deps{Store: store, Sessions: store, Projects: store}), store)
 	deps := APIDeps{
-		Reviews: &androidPasses{Manager: reviews, active: "run-b"}, Workflows: workflows, TaskAutoMerge: store, WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidReviewer{androidChat: &androidChat{store: store}}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
+		Automations: schedules,
+		Reviews:     &androidPasses{Manager: reviews, active: "run-b"}, Workflows: workflows, TaskAutoMerge: store, WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidReviewer{androidChat: &androidChat{store: store}}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
 	}
 	// The test pipe alone advances the fake installer. Reopen its durable

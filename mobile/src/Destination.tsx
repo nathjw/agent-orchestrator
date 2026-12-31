@@ -1,4 +1,5 @@
 import { DaemonUpdateEntry } from "./DaemonUpdates";
+import { AutomationDetail } from "./Automations";
 import { AgentActions } from "./AgentActions";
 import { capitalise, Disclosure, ExecutionFacts, Fact, join } from "./WorkFacts";
 import logo from "../../frontend/assets/ao-logo.svg";
@@ -490,6 +491,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 export function Destination({ target, nav, manage, inbox, ...context }: Context & {
 	target: Detail; nav: Navigation; manage: () => void; inbox?: InboxQuery;
 }) {
+	if (target.kind === "automation") return <AutomationDetail key={JSON.stringify(target)} {...context} target={target} nav={nav} />;
 	if (target.kind === "newChat") return context.project === "" ? <NewChat host={context.host} client={context.client} nav={nav} /> : null;
 	if (target.kind === "task") return <TaskDetail key={JSON.stringify([context.host.handle, context.project, target.instance, target.agent, target.agentInstance])}
 		inbox={inbox}

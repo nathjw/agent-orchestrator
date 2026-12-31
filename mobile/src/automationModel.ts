@@ -1,0 +1,120 @@
+import { HostError, type Automation, type AutomationRun, type PairedClient } from "./client";
+import { instant, localClock } from "./ChatTime";
+import { useLive } from "./discovery";
+import type { Detail } from "./Shell";
+import { useView, type Scope } from "./Workspace";
+
+export type Schedule = Extract<Detail, { kind: "automation" }>;
+
+export const bridgeIdentifier = (value: string) => typeof value === "string" && /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/.test(value);
+// Match the daemon's validateProjectID rules independently of native path limits.
+const validOwner = (value: string) => value === "" ||
+	typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) && !value.includes("..");
+const date = (value: string) => instant(value) !== undefined;
+const optional = (value?: string) => value === undefined || typeof value === "string";
+
+function validRun(run: AutomationRun) {
+	// The daemon appends a sequence to the project ID, so a session can
+	// outgrow the bridge's path segment limit without invalidating its run.
+	return run && bridgeIdentifier(run.id) && date(run.scheduledFor) &&
+		["pending", "spawning", "running", "completed", "failed"].includes(run.status) &&
+		optional(run.sessionId) && optional(run.errorMessage) &&
+		(run.startedAt == null || date(run.startedAt)) && (run.finishedAt == null || date(run.finishedAt));
+}
+
+function validDefinition(row: Automation) {
+	return row && bridgeIdentifier(row.id) && validOwner(row.projectId) &&
+		date(row.createdAt) && date(row.nextRunAt) && typeof row.enabled === "boolean" &&
+		[row.displayName, row.prompt, row.timezone, row.rrule].every(value => typeof value === "string" && value.trim()) &&
+		(row.kind === "worker" || row.kind === "orchestrator") &&
+		[row.model, row.mode, row.effort, row.harness].every(optional) && (row.latestRun === undefined || validRun(row.latestRun));
+}
+
+const malformed = (operation: string) => new HostError(operation, 0, undefined, undefined, "MALFORMED");
+
+export async function readAutomation(api: PairedClient, signal: AbortSignal, target: Schedule) {
+	const { body: { automation } } = await api.read("getAutomation", { automationId: target.automationId }, signal);
+	if (!validDefinition(automation) || automation.id !== target.automationId || automation.projectId !== target.projectId ||
+		automation.createdAt !== target.createdAt) throw malformed("getAutomation");
+	return automation;
+}
+
+const limit = 25;
+export async function definitions(api: PairedClient, signal: AbortSignal, cursor: string, projectId?: string) {
+	const { body } = await api.read("listAutomations", { limit, cursor, ...(projectId && { projectId }) }, signal);
+	if (!Array.isArray(body.automations) || !body.automations.every(row => validDefinition(row) &&
+		(!projectId || row.projectId === projectId))) throw malformed("listAutomations");
+	return { rows: body.automations, cursor: body.nextCursor };
+}
+
+export async function historyPage(api: PairedClient, signal: AbortSignal, cursor: string, automationId: string) {
+	const { body } = await api.read("listAutomationRuns", { automationId, limit, cursor }, signal);
+	if (!Array.isArray(body.runs) || !body.runs.every(run => validRun(run) && run.automationId === automationId))
+		throw malformed("listAutomationRuns");
+	return { rows: body.runs, cursor: body.nextCursor };
+}
+
+interface Page<T> {
+	rows: T[]; cursor: string; cursors: Set<string>; pages: number;
+	signal: AbortSignal; version: number; continuity: number; generation: string;
+}
+
+// Save the requested depth, never the daemon cursor. Only an explicit extension
+// of the same verified snapshot may skip the first page.
+export function useAutomationPages<T extends { id: string }>(client: PairedClient | undefined, scope: Scope,
+	read: (api: PairedClient, signal: AbortSignal, cursor: string) => Promise<{ rows: T[]; cursor?: string }>) {
+	const [, save, depth] = useView(scope, "pages", 1);
+	const query = useLive<Page<T>>(client, scope.project, JSON.stringify(scope), async (api, signal, prior) => {
+		const version = api.cacheVersion, continuity = api.continuity, generation = api.scope.generation;
+		const append = prior?.signal === api.signal && prior.generation === generation && prior.continuity === continuity &&
+			prior.version === version && prior.cursor && prior.pages < depth() ? prior : undefined;
+		const rows = new Map(append?.rows.map(row => [row.id, row]));
+		const cursors = new Set(append?.cursors);
+		let cursor = append?.cursor ?? "", pages = append?.pages ?? 0;
+		do {
+			const result = await read(api, signal, cursor);
+			cursor = result.cursor ?? "";
+			if (result.rows.length > limit || typeof cursor !== "string" || !/^[A-Za-z0-9_-]{0,1024}$/.test(cursor) ||
+				cursor && (!result.rows.length || cursors.has(cursor))) throw malformed("automations");
+			cursors.add(cursor);
+			for (const row of result.rows) rows.set(row.id, row);
+			pages++;
+		} while (cursor && pages < depth() && !signal.aborted);
+		return { rows: [...rows.values()], cursor, cursors, pages, version, continuity, generation, signal: api.signal };
+	}, { hostWide: true });
+	return { ...query, more() {
+		if (!query.verified || query.loading || !query.value?.cursor) return;
+		save(query.value.pages + 1);
+		query.refreshIfIdle();
+	} };
+}
+
+const days = { MO: "Mondays", TU: "Tuesdays", WE: "Wednesdays", TH: "Thursdays", FR: "Fridays", SA: "Saturdays", SU: "Sundays" };
+
+// Only abbreviate rules we understand completely. The daemon calculates
+// future occurrences, including DST changes and the persisted DTSTART.
+export function scheduleLabel(rule: string) {
+	const match = /^(?:DTSTART(?:;TZID=[^:\n]+)?:\d{8}T\d{4}00Z?\r?\n)?(?:RRULE:)?(FREQ=[^\r\n]+)$/.exec(rule);
+	if (!match) return rule;
+	const parts = match[1].split(";");
+	const fields = new Map(parts.map(part => part.split("=") as [string, string]));
+	if (fields.size !== parts.length || !parts.every(part => /^(FREQ=(DAILY|WEEKLY)|INTERVAL=1|BYDAY=([A-Z]{2},)*[A-Z]{2}|BYHOUR=([01]?\d|2[0-3])|BYMINUTE=[0-5]?\d|BYSECOND=0)$/.test(part))) return rule;
+	const day = fields.get("BYDAY");
+	const when = day === "MO,TU,WE,TH,FR" ? "Weekdays" : day ? days[day as keyof typeof days] :
+		fields.get("FREQ") === "DAILY" ? "Daily" : undefined;
+	if (!when || !fields.has("BYHOUR") || !fields.has("BYMINUTE")) return rule;
+	const hour = Number(fields.get("BYHOUR"));
+	const minute = fields.get("BYMINUTE")!.padStart(2, "0");
+	if (window.aoWindow?.hour24) return when + " · " + String(hour).padStart(2, "0") + ":" + minute;
+	return when + " · " + (hour % 12 || 12) + ":" + minute + (hour < 12 ? " am" : " pm");
+}
+
+export function scheduleClock(timeZone: string) {
+	try {
+		const { date, clock } = localClock(undefined, timeZone, window.aoWindow?.hour24);
+		return (value: string) => date.format(Date.parse(value)) + ", " + clock.format(Date.parse(value));
+	} catch {
+		// The host may have a newer time zone database than the phone.
+		return (value: string) => value;
+	}
+}

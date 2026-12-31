@@ -601,6 +601,25 @@ internal class Operation private constructor(
                     fields()
                     Operation(route("projects"))
                 }
+                "getAutomation" -> {
+                    fields("automationId")
+                    Operation(route("automations/${args.identifier("automationId")}"))
+                }
+                "listAutomations", "listAutomationRuns" -> {
+                    val runs = name == "listAutomationRuns"
+                    if (runs) fields("automationId", "limit", "cursor")
+                    else if ("projectId" in args) fields("projectId", "limit", "cursor")
+                    else fields("limit", "cursor")
+                    val path = if (runs) "automations/${args.identifier("automationId")}/runs" else "automations"
+                    val limit = args.positive("limit")
+                    require(limit <= 50)
+                    val cursor = args.text("cursor")
+                    require(Regex("[A-Za-z0-9_-]{0,1024}").matches(cursor))
+                    val url = route(path).newBuilder().addQueryParameter("limit", limit.toString())
+                    if ("projectId" in args) url.addQueryParameter("projectId", args.identifier("projectId"))
+                    if (cursor.isNotEmpty()) url.addQueryParameter("cursor", cursor)
+                    Operation(url.build(), largeRead = true)
+                }
                 "listSessions" -> {
                     val ordered = "sort" in args
                     if (ordered) fields("project", "active", "kind", "limit", "cursor", "sort")
