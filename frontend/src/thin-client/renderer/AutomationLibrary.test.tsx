@@ -432,7 +432,7 @@ it("explains why a verified terminated session in an archived project cannot ope
 
 const profile = { harness: "codex", accountId: "personal", model: "demo", efforts: ["low", "medium", "high"] };
 const capabilities: Capabilities = {
-	standalone: true, preview: true, conditionalUpdates: true, standaloneProfiles: [profile],
+	standalone: true, worktree: true, preview: true, conditionalUpdates: true, standaloneProfiles: [profile],
 	kinds: ["worker"], maxPreviewCount: 16, minimumIntervalSeconds: 60, timezoneFormat: "IANA",
 	rruleInterval: true, rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], versions: true, runDetail: true, finiteRules: false,
 	cron: { minute: "fixed", hour: "fixed", dayOfMonth: "*", month: "*", weekday: ["*", "number", "list", "range"], weekdayMin: 0, weekdayMax: 7 },
