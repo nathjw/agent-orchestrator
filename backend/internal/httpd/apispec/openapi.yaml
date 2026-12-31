@@ -1941,6 +1941,12 @@ paths:
     get:
       operationId: listAutomations
       parameters:
+      - description: List only archived definitions instead of current definitions.
+        in: query
+        name: archived
+        schema:
+          description: List only archived definitions instead of current definitions.
+          type: boolean
       - in: query
         name: projectId
         schema:
@@ -1974,6 +1980,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -2202,6 +2214,195 @@ paths:
       summary: Update a recurring automation
       tags:
       - automations
+  /api/v1/automations/{automationId}/archive:
+    post:
+      operationId: archiveAutomation
+      parameters:
+      - description: Automation identifier.
+        in: path
+        name: automationId
+        required: true
+        schema:
+          description: Automation identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutomationControlRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationControlResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pause and archive a definition while preserving history
+      tags:
+      - automations
+  /api/v1/automations/{automationId}/restore:
+    post:
+      operationId: restoreAutomation
+      parameters:
+      - description: Automation identifier.
+        in: path
+        name: automationId
+        required: true
+        schema:
+          description: Automation identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutomationControlRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationControlResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Restore an archived definition paused
+      tags:
+      - automations
+  /api/v1/automations/{automationId}/run-now:
+    post:
+      operationId: runAutomationNow
+      parameters:
+      - description: Automation identifier.
+        in: path
+        name: automationId
+        required: true
+        schema:
+          description: Automation identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutomationControlRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationControlResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Queue one reviewed revision even while paused
+      tags:
+      - automations
   /api/v1/automations/{automationId}/runs:
     get:
       operationId: listAutomationRuns
@@ -2311,6 +2512,278 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Read an occurrence, its immutable settings and assigned turn
+      tags:
+      - automations
+  /api/v1/automations/{automationId}/runs/{runId}/release:
+    post:
+      operationId: releaseAutomationRun
+      parameters:
+      - description: Automation identifier.
+        in: path
+        name: automationId
+        required: true
+        schema:
+          description: Automation identifier.
+          type: string
+      - in: path
+        name: runId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutomationControlRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationControlResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Release held work under reviewed settings
+      tags:
+      - automations
+  /api/v1/automations/{automationId}/runs/{runId}/retry:
+    post:
+      operationId: retryAutomationRun
+      parameters:
+      - description: Automation identifier.
+        in: path
+        name: automationId
+        required: true
+        schema:
+          description: Automation identifier.
+          type: string
+      - in: path
+        name: runId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutomationControlRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationControlResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Queue a linked retry with reviewed settings and original trigger
+      tags:
+      - automations
+  /api/v1/automations/{automationId}/runs/{runId}/skip:
+    post:
+      operationId: skipAutomationRun
+      parameters:
+      - description: Automation identifier.
+        in: path
+        name: automationId
+        required: true
+        schema:
+          description: Automation identifier.
+          type: string
+      - in: path
+        name: runId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutomationControlRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationControlResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Skip a held occurrence with a reason
+      tags:
+      - automations
+  /api/v1/automations/{automationId}/runs/{runId}/stop:
+    post:
+      operationId: stopAutomationRun
+      parameters:
+      - description: Automation identifier.
+        in: path
+        name: automationId
+        required: true
+        schema:
+          description: Automation identifier.
+          type: string
+      - in: path
+        name: runId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutomationControlRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationControlResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop only the selected attempt and reconcile termination
       tags:
       - automations
   /api/v1/automations/{automationId}/versions:
@@ -2452,6 +2925,60 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Preview schedule instants and worktree scope without saving
+      tags:
+      - automations
+  /api/v1/automations/runs:
+    get:
+      operationId: listHostAutomationRuns
+      parameters:
+      - in: query
+        name: limit
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+      - in: query
+        name: cursor
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListAutomationRunsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Page through host runs newest insertion first using an exclusive cursor
       tags:
       - automations
   /api/v1/awake:
@@ -20868,11 +21395,15 @@ components:
           type: array
         rruleInterval:
           type: boolean
+        runControls:
+          description: Operator supports manual runs, stop, retry, held decisions,
+            archive, restore and host run history.
+          type: boolean
         runDetail:
           type: boolean
         standalone:
           description: Supports standalone Chat workers. Writes require requestId
-            and edits also require expectedRevision. Resume leaves held runs pending.
+            and edits also require expectedRevision. Resolve held runs before resume.
           type: boolean
         standaloneProfiles:
           description: Available one-shot, tool-free Chat settings. Empty when no
@@ -20905,6 +21436,40 @@ components:
       - rruleInterval
       - finiteRules
       - cron
+      type: object
+    AutomationControlRequest:
+      properties:
+        expectedAttempt:
+          description: Required for stop, retry, release and skip. Copy the selected
+            run's attemptCount.
+          minimum: 0
+          type:
+          - "null"
+          - integer
+        expectedRevision:
+          description: Current definition revision reviewed by the operator.
+          format: int64
+          minimum: 1
+          type: integer
+        reason:
+          description: Required only for skip. Maximum 512 bytes.
+          type: string
+        requestId:
+          description: Unique for each decision. Reuse only for identical redelivery.
+          type: string
+      required:
+      - requestId
+      - expectedRevision
+      type: object
+    AutomationControlResponse:
+      properties:
+        automation:
+          $ref: '#/components/schemas/AutomationResponse'
+          description: Archived or restored definition.
+        run:
+          $ref: '#/components/schemas/AutomationRunResponse'
+          description: Selected or newly queued occurrence. Only a terminal status
+            confirms a stop.
       type: object
     AutomationCronCapabilities:
       properties:
@@ -20980,6 +21545,11 @@ components:
       properties:
         accountId:
           type: string
+        archivedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
         createdAt:
           format: date-time
           type: string
@@ -21069,6 +21639,39 @@ components:
       - createdAt
       - updatedAt
       type: object
+    AutomationRetryResponse:
+      properties:
+        changedFields:
+          items:
+            type: string
+          type: array
+        originalRevision:
+          format: int64
+          type: integer
+        originalRunId:
+          type: string
+        originalScheduledFor:
+          format: date-time
+          type: string
+        priorArtifactCount:
+          type: integer
+        priorEffects:
+          type: string
+        priorSessionId:
+          type: string
+        priorStatus:
+          type: string
+        priorTurnOutcome:
+          type: string
+      required:
+      - originalRunId
+      - originalRevision
+      - originalScheduledFor
+      - changedFields
+      - priorStatus
+      - priorArtifactCount
+      - priorEffects
+      type: object
     AutomationRunDetailResponse:
       properties:
         brief:
@@ -21107,7 +21710,7 @@ components:
           - "null"
           - string
         held:
-          description: Materialized before pause. Will not dispatch on resume.
+          description: Resolve by release or skip before resuming.
           type: boolean
         id:
           type: string
@@ -21116,15 +21719,25 @@ components:
           type:
           - "null"
           - string
+        releasedFrom:
+          description: Previous revision of this held occurrence before release.
+          type:
+          - "null"
+          - integer
         repositories:
           description: Exact commits pinned before checkout, retained after local
             changes are discarded.
           items:
             $ref: '#/components/schemas/AutomationRepositoryResponse'
           type: array
+        requestId:
+          type: string
+        retryContext:
+          $ref: '#/components/schemas/AutomationRetryResponse'
+        retryOf:
+          type: string
         revision:
-          description: Configuration revision at materialization. Absent for legacy
-            runs.
+          description: Pinned configuration revision. Absent for legacy runs.
           type:
           - "null"
           - integer
@@ -21132,6 +21745,12 @@ components:
           format: date-time
           type: string
         sessionId:
+          type: string
+        source:
+          enum:
+          - scheduled
+          - manual
+          - retry
           type: string
         stage:
           type: string
@@ -21147,7 +21766,11 @@ components:
           - running
           - completed
           - failed
+          - cancelled
+          - skipped
           type: string
+        stopRequested:
+          type: boolean
         updatedAt:
           format: date-time
           type: string
@@ -21162,6 +21785,9 @@ components:
       type: object
     AutomationRunSummaryResponse:
       properties:
+        attemptCount:
+          format: int64
+          type: integer
         errorMessage:
           type: string
         finishedAt:
@@ -21170,13 +21796,12 @@ components:
           - "null"
           - string
         held:
-          description: Materialized before pause. Will not dispatch on resume.
+          description: Resolve by release or skip before resuming.
           type: boolean
         id:
           type: string
         revision:
-          description: Configuration revision at materialization. Absent for legacy
-            runs.
+          description: Pinned configuration revision. Absent for legacy runs.
           type:
           - "null"
           - integer
@@ -21184,6 +21809,12 @@ components:
           format: date-time
           type: string
         sessionId:
+          type: string
+        source:
+          enum:
+          - scheduled
+          - manual
+          - retry
           type: string
         stage:
           type: string
@@ -21199,7 +21830,11 @@ components:
           - running
           - completed
           - failed
+          - cancelled
+          - skipped
           type: string
+        stopRequested:
+          type: boolean
       required:
       - id
       - status

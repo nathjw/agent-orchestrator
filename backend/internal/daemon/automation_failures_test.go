@@ -28,6 +28,49 @@ type invocationFaults struct {
 	publish     func(string) (bool, error)
 	calls       atomic.Int32
 	failRelease bool
+	afterPin    func()
+}
+
+func (s *invocationFaults) PinAutomationRepositories(ctx context.Context, run domain.AutomationRunID, session domain.SessionID, pins []domain.AutomationRepository, now time.Time) error {
+	err := s.Store.PinAutomationRepositories(ctx, run, session, pins, now)
+	if err == nil && s.afterPin != nil {
+		s.afterPin()
+	}
+	return err
+}
+
+func TestWorktreeAutomationArchiveDuringCheckout(t *testing.T) {
+	ctx := t.Context()
+	human := filepath.Join(t.TempDir(), "human")
+	worktreeRemote(t, human)
+	st := &invocationFaults{Store: sqlitetest.MustOpen(t)}
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: human, RegisteredAt: time.Now()}))
+	svc, _ := st.worker(t.TempDir(), time.Now)
+	input := standaloneInput()
+	input.ProjectID, input.Target = "p", domain.AutomationWorktree
+	a, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	// The reservation and fetched pins are durable, but the worker has
+	// not passed the final dispatch check or received a prompt.
+	st.afterPin = func() {
+		_, err := svc.Control(ctx, "archive", domain.AutomationControl{Action: domain.AutomationArchive, AutomationID: a.ID, ExpectedRevision: a.Revision})
+		require.NoError(t, err)
+	}
+	require.ErrorContains(t, svc.Tick(ctx, a.NextRunAt), domain.ErrSessionChanged.Error())
+	require.Zero(t, st.calls.Load())
+	saved, err := svc.Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.NotNil(t, saved.ArchivedAt)
+	require.NotNil(t, saved.LatestRun)
+	run := saved.LatestRun
+	require.Equal(t, domain.AutomationRunFailed, run.Status)
+	require.Equal(t, "provision", run.Stage)
+	require.Len(t, run.Repositories, 1)
+	require.NotNil(t, run.SessionID)
+	facts, found, err := st.GetSessionCleanupFacts(ctx, *run.SessionID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, domain.DispositionRemoved, facts.WorkspaceDisposition)
 }
 
 func (s *invocationFaults) CaptureAutomationTurn(ctx context.Context, turn domain.AutomationTurn) error {
@@ -291,4 +334,51 @@ func TestWorktreeAutomationReleaseRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, domain.AutomationRunCompleted, after.Run.Status)
 	require.Equal(t, detail.Run.Repositories, after.Run.Repositories)
+}
+
+func TestWorktreeAutomationStopBeforeLaunchRegistration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	base := filepath.Join(root, "automation-worktrees")
+	require.NoError(t, os.Mkdir(base, 0700))
+	human := filepath.Join(t.TempDir(), "human")
+	worktreeRemote(t, human)
+	st := &workerStore{Store: sqlitetest.MustOpen(t)}
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: human, RegisteredAt: time.Now()}))
+	var calls atomic.Int32
+	driver := isolatedDriver{generate: func(context.Context, ports.ChatStartConfig, string) (string, error) {
+		calls.Add(1)
+		return "unexpected", nil
+	}}
+	runtime := chat.New(chat.Options{Drivers: workerRegistry{driver: driver}, Sessions: st.Store})
+	mgr := sessionmanager.New(sessionmanager.Deps{DataDir: root, Store: st, Chat: chatLauncher{svc: runtime}})
+	svc := automation.New(automation.Deps{Store: st.Store, Spawner: session.New(mgr, st.Store), Profiles: standaloneProfiles})
+	input := standaloneInput()
+	input.ProjectID, input.Target = "p", domain.AutomationWorktree
+	a, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	var stopped bool
+	// Block the return from the committed reservation until Stop has
+	// confirmed termination and reclaimed the still-absent directory.
+	st.afterInsert = func(id domain.SessionID) {
+		require.False(t, mgr.LaunchInFlight(id))
+		rec, found, err := st.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.True(t, found)
+		stop, err := svc.Control(ctx, "stop", domain.AutomationControl{Action: domain.AutomationStop, AutomationID: a.ID, ExpectedRevision: a.Revision, RunID: *rec.AutomationRunID, ExpectedAttempt: new(int64(1))})
+		require.NoError(t, err)
+		require.Equal(t, domain.AutomationRunCancelled, stop.Run.Status)
+		facts, found, err := st.GetSessionCleanupFacts(ctx, id)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, domain.DispositionRemoved, facts.WorkspaceDisposition)
+		stopped = true
+	}
+	require.Error(t, svc.Tick(ctx, a.NextRunAt))
+	require.True(t, stopped)
+	require.Zero(t, calls.Load())
+	entries, err := os.ReadDir(base)
+	require.NoError(t, err)
+	require.Empty(t, entries)
 }

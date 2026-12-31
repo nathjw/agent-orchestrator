@@ -1323,6 +1323,13 @@ func (s *Store) DeleteTerminatedSession(ctx context.Context, id domain.SessionID
 	if err := protectGroupHistory(ctx, s.qr, id); err != nil {
 		return false, err
 	}
+	// The drains commit independently. Check the same ownership rule as
+	// the final delete trigger before dropping any conversation history.
+	if owned, err := s.qr.AutomationOwnsSession(ctx, id); err != nil {
+		return false, err
+	} else if owned {
+		return false, fmt.Errorf("automation still owns this session: %w", domain.ErrSessionChanged)
+	}
 	for _, query := range sessionDeleteDrains {
 		if err := s.drainSessionRows(ctx, query, id); err != nil {
 			return false, fmt.Errorf("delete session %s: clear history: %w", id, err)

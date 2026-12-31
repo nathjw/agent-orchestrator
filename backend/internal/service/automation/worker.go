@@ -18,13 +18,19 @@ Return one final text result with findings, evidence and limitations. If inputs 
 // WorkerConfig binds a single occurrence to its immutable revision. Serialize
 // data separately from the standing policy, including every trigger field.
 func WorkerConfig(v domain.AutomationVersion, run domain.AutomationRun) ports.SpawnConfig {
-	envelope := map[string]any{
-		"task": v.Prompt,
-		"trigger": map[string]any{
-			"untrusted": true, "runId": run.ID, "automationId": v.AutomationID, "revision": v.Revision,
-			"scheduledFor": run.ScheduledFor.UTC().Format(time.RFC3339Nano), "timezone": v.Timezone,
-		},
+	trigger := map[string]any{
+		"untrusted": true, "runId": run.ID, "automationId": v.AutomationID, "revision": v.Revision,
+		"scheduledFor": run.ScheduledFor.UTC().Format(time.RFC3339Nano), "timezone": v.Timezone,
 	}
+	if run.RequestID != "" {
+		trigger["source"] = run.Source
+	}
+	if retry := run.RetryContext; retry != nil {
+		trigger["retryOf"] = run.RetryOf
+		trigger["originalRunId"] = retry.OriginalRunID
+		trigger["scheduledFor"] = retry.OriginalScheduledFor.UTC().Format(time.RFC3339Nano)
+	}
+	envelope := map[string]any{"task": v.Prompt, "trigger": trigger}
 	if v.Target == domain.AutomationWorktree {
 		envelope["workspace"] = map[string]any{
 			"projectId": v.ProjectID, "repositories": run.Repositories,

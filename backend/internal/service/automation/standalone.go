@@ -14,9 +14,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
-type restrictedStore interface {
+type receiptStore interface {
 	AutomationReceipt(context.Context, domain.AutomationRequest) (domain.Automation, bool, error)
-	SaveRestrictedAutomation(context.Context, domain.AutomationRequest, domain.Automation, *time.Time, bool) (domain.Automation, bool, error)
+	SaveAutomationWithReceipt(context.Context, domain.AutomationRequest, domain.Automation, *time.Time, bool) (domain.Automation, bool, error)
 }
 
 func (s *Service) Profiles(ctx context.Context) []domain.AutomationProfile {
@@ -39,23 +39,34 @@ func (s *Service) validateProfile(ctx context.Context, rec domain.Automation) er
 }
 
 func requestError(err error) error {
+	if errors.Is(err, domain.ErrAutomationHeld) {
+		return apierr.Conflict("AUTOMATION_HELD", "Release or skip all held occurrences before resuming", nil)
+	}
 	if errors.Is(err, domain.ErrAutomationRequestConflict) {
 		return apierr.Conflict("AUTOMATION_REQUEST_CONFLICT", "Request ID already used for a different operation", nil)
 	}
-	return apierr.Internal("AUTOMATION_SAVE_FAILED", "Failed to save restricted automation")
+	return apierr.Internal("AUTOMATION_SAVE_FAILED", "Failed to save automation")
 }
 
-func (s *Service) request(ctx context.Context, key string, id domain.AutomationID, input any) (domain.AutomationRequest, domain.Automation, bool, error) {
+func requestIdentity(key string, id domain.AutomationID, input any) (domain.AutomationRequest, error) {
 	var req domain.AutomationRequest
 	if key == "" || strings.TrimSpace(key) != key || len(key) > 128 || strings.ContainsAny(key, "\n\r\x00") {
-		return req, domain.Automation{}, false, apierr.Invalid("INVALID_AUTOMATION_REQUEST", "Provide a requestId of 1 to 128 bytes", nil)
-	}
-	store, ok := s.store.(restrictedStore)
-	if !ok {
-		return req, domain.Automation{}, false, requestError(nil)
+		return req, apierr.Invalid("INVALID_AUTOMATION_REQUEST", "Provide a requestId of 1 to 128 bytes", nil)
 	}
 	data, _ := json.Marshal([]any{id, input})
 	req = domain.AutomationRequest{ID: key, Fingerprint: fmt.Sprintf("%x", sha256.Sum256(data))}
+	return req, nil
+}
+
+func (s *Service) request(ctx context.Context, key string, id domain.AutomationID, input any) (domain.AutomationRequest, domain.Automation, bool, error) {
+	req, err := requestIdentity(key, id, input)
+	if err != nil {
+		return req, domain.Automation{}, false, err
+	}
+	store, ok := s.store.(receiptStore)
+	if !ok {
+		return req, domain.Automation{}, false, requestError(nil)
+	}
 	saved, found, err := store.AutomationReceipt(ctx, req)
 	if err != nil {
 		return req, saved, false, requestError(err)
@@ -64,7 +75,7 @@ func (s *Service) request(ctx context.Context, key string, id domain.AutomationI
 }
 
 func (s *Service) save(ctx context.Context, req domain.AutomationRequest, rec domain.Automation, next *time.Time, unchanged bool) (domain.Automation, error) {
-	saved, ok, err := s.store.(restrictedStore).SaveRestrictedAutomation(ctx, req, rec, next, unchanged)
+	saved, ok, err := s.store.(receiptStore).SaveAutomationWithReceipt(ctx, req, rec, next, unchanged)
 	if err != nil {
 		return domain.Automation{}, requestError(err)
 	}

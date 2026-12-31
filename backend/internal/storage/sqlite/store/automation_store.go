@@ -56,7 +56,7 @@ func (s *Store) ListAutomations(ctx context.Context, filter domain.AutomationFil
 		}
 	}
 	params := gen.ListAutomationsParams{
-		ProjectID: projectID, EnabledFilter: enabledFilter,
+		Archived: filter.Archived, ProjectID: projectID, EnabledFilter: enabledFilter,
 		PageLimit: filter.Limit, PageOffset: filter.Offset,
 	}
 	rows, err := s.qr.ListAutomations(ctx, params)
@@ -64,7 +64,7 @@ func (s *Store) ListAutomations(ctx context.Context, filter domain.AutomationFil
 		return domain.AutomationPage{}, fmt.Errorf("list automations: %w", err)
 	}
 	total, err := s.qr.CountAutomations(ctx, gen.CountAutomationsParams{
-		ProjectID: projectID, EnabledFilter: enabledFilter,
+		Archived: filter.Archived, ProjectID: projectID, EnabledFilter: enabledFilter,
 	})
 	if err != nil {
 		return domain.AutomationPage{}, fmt.Errorf("count automations: %w", err)
@@ -116,6 +116,15 @@ func updateAutomation(ctx context.Context, q *gen.Queries, rec domain.Automation
 		ExpectedNext: timePtrToNullTime(expectedNext), NewNext: newNext,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
+		if rec.Enabled {
+			held, err := q.HasHeldAutomationRuns(ctx, rec.ID)
+			if err != nil {
+				return domain.Automation{}, false, err
+			}
+			if held {
+				return domain.Automation{}, false, domain.ErrAutomationHeld
+			}
+		}
 		return domain.Automation{}, false, nil
 	}
 	if err != nil {
@@ -297,7 +306,7 @@ func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 
 func automationFromGen(row gen.Automation) domain.Automation {
 	return domain.Automation{
-		AutomationWorker: row.AutomationWorker, Target: row.Target, AccountID: row.AccountID,
+		ArchivedAt: nullTimeToTimePtr(row.ArchivedAt), AutomationWorker: row.AutomationWorker, Target: row.Target, AccountID: row.AccountID,
 
 		Revision:    row.Revision,
 		ID:          row.ID,
@@ -438,6 +447,7 @@ func automationRunToInsert(rec domain.AutomationRun) gen.InsertAutomationRunPara
 
 func automationRunFromGen(row gen.AutomationRun) domain.AutomationRun {
 	run := domain.AutomationRun{
+		Sequence: row.Sequence, Source: row.Source, RequestID: row.RequestID.String, RetryOf: domain.AutomationRunID(row.RetryOf.String), ReleasedFrom: nullInt64Ptr(row.ReleasedFrom), StopRequested: row.StopRequested,
 		WorktreeProjectID: domain.ProjectID(row.WorktreeProjectID),
 		Revision:          nullInt64Ptr(row.Revision), Standalone: row.Standalone, Held: row.Held, Stage: row.Stage, TurnResult: row.TurnResult,
 		ID:             row.ID,
@@ -453,6 +463,11 @@ func automationRunFromGen(row gen.AutomationRun) domain.AutomationRun {
 		ErrorMessage:   row.ErrorMessage.String,
 		CreatedAt:      row.CreatedAt,
 		UpdatedAt:      row.UpdatedAt,
+	}
+	if row.RetryContext != "" {
+		if err := json.Unmarshal([]byte(row.RetryContext), &run.RetryContext); err != nil {
+			run.Stage, run.ErrorMessage = "ownership", "Invalid retry context"
+		}
 	}
 	if row.RepositoryPins != "" {
 		if err := json.Unmarshal([]byte(row.RepositoryPins), &run.Repositories); err != nil {

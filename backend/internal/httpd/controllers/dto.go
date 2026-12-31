@@ -2528,8 +2528,9 @@ type InstallStatusResponse = systeminstall.Job
 
 // AutomationCapabilitiesResponse describes the daemon's scheduling and edit contract.
 type AutomationCapabilitiesResponse struct {
+	RunControls            bool                        `json:"runControls,omitempty" description:"Operator supports manual runs, stop, retry, held decisions, archive, restore and host run history."`
 	Worktree               bool                        `json:"worktree" description:"Use target worktree with a projectId and standaloneProfiles choice. Each run fetches the configured default branch for the root and every registered child. Local changes are discarded."`
-	Standalone             bool                        `json:"standalone" description:"Supports standalone Chat workers. Writes require requestId and edits also require expectedRevision. Resume leaves held runs pending."`
+	Standalone             bool                        `json:"standalone" description:"Supports standalone Chat workers. Writes require requestId and edits also require expectedRevision. Resolve held runs before resume."`
 	StandaloneProfiles     []AutomationProfileResponse `json:"standaloneProfiles" description:"Available one-shot, tool-free Chat settings. Empty when no isolated credential is configured."`
 	RunDetail              bool                        `json:"runDetail"`
 	Kinds                  []string                    `json:"kinds"`
@@ -2661,6 +2662,7 @@ type AutomationIDParam struct {
 
 // ListAutomationsQuery describes filters and pagination for automation definitions.
 type ListAutomationsQuery struct {
+	Archived  bool   `query:"archived,omitempty" description:"List only archived definitions instead of current definitions."`
 	ProjectID string `query:"projectId,omitempty"`
 	Enabled   *bool  `query:"enabled,omitempty"`
 	Limit     int    `query:"limit,omitempty" minimum:"1" maximum:"100"`
@@ -2715,20 +2717,24 @@ type UpdateAutomationRequest struct {
 
 // AutomationRunSummaryResponse is the latest-run projection attached to a definition.
 type AutomationRunSummaryResponse struct {
-	Held         bool       `json:"held,omitempty" description:"Materialized before pause. Will not dispatch on resume."`
-	Stage        string     `json:"stage,omitempty"`
-	Revision     *int64     `json:"revision,omitempty" description:"Configuration revision at materialization. Absent for legacy runs."`
-	ID           string     `json:"id"`
-	Status       string     `json:"status" enum:"pending,spawning,running,completed,failed"`
-	ScheduledFor time.Time  `json:"scheduledFor"`
-	SessionID    string     `json:"sessionId,omitempty"`
-	ErrorMessage string     `json:"errorMessage,omitempty"`
-	StartedAt    *time.Time `json:"startedAt,omitempty"`
-	FinishedAt   *time.Time `json:"finishedAt,omitempty"`
+	Source        string     `json:"source,omitempty" enum:"scheduled,manual,retry"`
+	AttemptCount  int64      `json:"attemptCount,omitempty"`
+	StopRequested bool       `json:"stopRequested,omitempty"`
+	Held          bool       `json:"held,omitempty" description:"Resolve by release or skip before resuming."`
+	Stage         string     `json:"stage,omitempty"`
+	Revision      *int64     `json:"revision,omitempty" description:"Pinned configuration revision. Absent for legacy runs."`
+	ID            string     `json:"id"`
+	Status        string     `json:"status" enum:"pending,spawning,running,completed,failed,cancelled,skipped"`
+	ScheduledFor  time.Time  `json:"scheduledFor"`
+	SessionID     string     `json:"sessionId,omitempty"`
+	ErrorMessage  string     `json:"errorMessage,omitempty"`
+	StartedAt     *time.Time `json:"startedAt,omitempty"`
+	FinishedAt    *time.Time `json:"finishedAt,omitempty"`
 }
 
 // AutomationResponse is the API representation of an automation definition.
 type AutomationResponse struct {
+	ArchivedAt  *time.Time                    `json:"archivedAt,omitempty"`
 	Target      string                        `json:"target,omitempty" enum:"project,standalone,worktree"`
 	AccountID   string                        `json:"accountId,omitempty"`
 	Revision    int64                         `json:"revision" minimum:"1"`
@@ -2764,17 +2770,48 @@ type ListAutomationsResponse struct {
 	NextCursor  string               `json:"nextCursor,omitempty"`
 }
 
-// AutomationRunResponse is the API representation of one scheduled occurrence.
+// AutomationControlRequest identifies one confirmed operator action.
+type AutomationControlRequest struct {
+	RequestID        string `json:"requestId" description:"Unique for each decision. Reuse only for identical redelivery."`
+	ExpectedRevision int64  `json:"expectedRevision" minimum:"1" description:"Current definition revision reviewed by the operator."`
+	ExpectedAttempt  *int64 `json:"expectedAttempt,omitempty" minimum:"0" description:"Required for stop, retry, release and skip. Copy the selected run's attemptCount."`
+	Reason           string `json:"reason,omitempty" description:"Required only for skip. Maximum 512 bytes."`
+}
+
+type AutomationControlResponse struct {
+	Automation *AutomationResponse    `json:"automation,omitempty" description:"Archived or restored definition."`
+	Run        *AutomationRunResponse `json:"run,omitempty" description:"Selected or newly queued occurrence. Only a terminal status confirms a stop."`
+}
+
+type AutomationRetryResponse struct {
+	OriginalRunID        string    `json:"originalRunId"`
+	OriginalRevision     int64     `json:"originalRevision"`
+	OriginalScheduledFor time.Time `json:"originalScheduledFor"`
+	ChangedFields        []string  `json:"changedFields"`
+	PriorStatus          string    `json:"priorStatus"`
+	PriorSessionID       string    `json:"priorSessionId,omitempty"`
+	PriorTurnOutcome     string    `json:"priorTurnOutcome,omitempty"`
+	PriorArtifactCount   int       `json:"priorArtifactCount"`
+	PriorEffects         string    `json:"priorEffects"`
+}
+
+// AutomationRunResponse is the API representation of one occurrence.
 type AutomationRunResponse struct {
+	Source         string                         `json:"source,omitempty" enum:"scheduled,manual,retry"`
+	RequestID      string                         `json:"requestId,omitempty"`
+	RetryOf        string                         `json:"retryOf,omitempty"`
+	RetryContext   *AutomationRetryResponse       `json:"retryContext,omitempty"`
+	ReleasedFrom   *int64                         `json:"releasedFrom,omitempty" description:"Previous revision of this held occurrence before release."`
+	StopRequested  bool                           `json:"stopRequested,omitempty"`
 	Repositories   []AutomationRepositoryResponse `json:"repositories,omitempty" description:"Exact commits pinned before checkout, retained after local changes are discarded."`
-	Held           bool                           `json:"held,omitempty" description:"Materialized before pause. Will not dispatch on resume."`
+	Held           bool                           `json:"held,omitempty" description:"Resolve by release or skip before resuming."`
 	Stage          string                         `json:"stage,omitempty"`
-	Revision       *int64                         `json:"revision,omitempty" description:"Configuration revision at materialization. Absent for legacy runs."`
+	Revision       *int64                         `json:"revision,omitempty" description:"Pinned configuration revision. Absent for legacy runs."`
 	ID             string                         `json:"id"`
 	AutomationID   string                         `json:"automationId"`
 	ScheduledFor   time.Time                      `json:"scheduledFor"`
 	SessionID      string                         `json:"sessionId,omitempty"`
-	Status         string                         `json:"status" enum:"pending,spawning,running,completed,failed"`
+	Status         string                         `json:"status" enum:"pending,spawning,running,completed,failed,cancelled,skipped"`
 	AttemptCount   int64                          `json:"attemptCount"`
 	ClaimedAt      *time.Time                     `json:"claimedAt,omitempty"`
 	LeaseExpiresAt *time.Time                     `json:"leaseExpiresAt,omitempty"`

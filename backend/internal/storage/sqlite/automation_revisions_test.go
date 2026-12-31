@@ -96,3 +96,49 @@ func TestAutomationWorktreeUpgrade(t *testing.T) {
 	forkCount(t, db, `SELECT COUNT(*) FROM automation_versions WHERE target='worktree' AND project_id='p' AND account_id='explicit'`, 2)
 	forkCount(t, db, `SELECT COUNT(*) FROM pragma_foreign_key_check`, 0)
 }
+
+func TestAutomationControlsUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20261231120007986))
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkSession(t, db, "s", "claude-code", 1)
+	forkExec(t, db, `INSERT INTO automations(id,project_id,display_name,prompt,kind,rrule_text,timezone,next_run_at,created_at,updated_at,enabled)
+        VALUES('a','p','Daily','review','worker','FREQ=DAILY','UTC',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0)`)
+	forkExec(t, db, `INSERT INTO automation_runs(id,automation_id,scheduled_for,status,attempt_count,lease_expires_at,created_at,updated_at,revision)
+        VALUES('reserved','a','2026-01-01','spawning',2,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1),
+              ('pending','a','2026-01-02','pending',0,NULL,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)`)
+	forkExec(t, db, `UPDATE sessions SET automation_run_id='reserved' WHERE id='s'`)
+	require.NoError(t, migrate(db))
+	forkCount(t, db, `SELECT COUNT(*) FROM sessions s JOIN automation_runs r ON r.id=s.automation_run_id
+        WHERE r.id='reserved' AND r.status='spawning' AND NOT r.held AND r.attempt_count=2 AND r.lease_expires_at IS NOT NULL`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM automation_runs WHERE id='pending' AND held AND source='scheduled'`, 1)
+	const insert = `INSERT INTO automation_runs(id,automation_id,scheduled_for,status,created_at,updated_at,source,request_id)
+        VALUES(?,'a','2026-01-02','pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?,?)`
+	forkExec(t, db, insert, "manual", "manual", "request")
+	_, err := db.Exec(insert, "duplicate", "manual", "request")
+	require.Error(t, err)
+	_, err = db.Exec(insert, "duplicate", "scheduled", nil)
+	require.Error(t, err)
+	forkCount(t, db, `SELECT COUNT(*) FROM pragma_foreign_key_check`, 0)
+}
+
+func TestAutomationReservationHoldUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20261231132247116))
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO automations(id,project_id,display_name,prompt,kind,rrule_text,timezone,next_run_at,created_at,updated_at,enabled,archived_at)
+        VALUES('a','p','Daily','review','worker','FREQ=DAILY','UTC',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,CURRENT_TIMESTAMP),
+              ('b','p','Daily','review','worker','FREQ=DAILY','UTC',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0,NULL)`)
+	forkExec(t, db, `INSERT INTO automation_runs(id,automation_id,scheduled_for,status,created_at,updated_at,source,request_id)
+        VALUES('claim','a',CURRENT_TIMESTAMP,'spawning',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'manual','first'),
+              ('queued','a',CURRENT_TIMESTAMP,'pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'manual','second'),
+              ('paused','b',CURRENT_TIMESTAMP,'spawning',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'manual','third')`)
+	require.NoError(t, migrate(db))
+	forkCount(t, db, `SELECT COUNT(*) FROM automation_runs WHERE id='claim' AND status='spawning' AND hold_on_release AND NOT held`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM automation_runs WHERE id='queued' AND held`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM automation_runs WHERE id='paused' AND NOT hold_on_release AND NOT held`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM pragma_foreign_key_check`, 0)
+	require.Error(t, goose.DownTo(db, "migrations", 20261231132247116))
+	forkExec(t, db, `UPDATE automation_runs SET status='running' WHERE id='claim'`)
+	require.NoError(t, goose.DownTo(db, "migrations", 20261231132247116))
+}

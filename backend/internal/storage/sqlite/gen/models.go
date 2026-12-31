@@ -124,6 +124,7 @@ type Automation struct {
 	ProjectID        *domain.ProjectID
 	AccountID        string
 	Target           string
+	ArchivedAt       sql.NullTime
 }
 
 type AutomationConfig struct {
@@ -155,6 +156,7 @@ type AutomationRequest struct {
 }
 
 type AutomationRun struct {
+	Sequence          int64
 	ID                domain.AutomationRunID
 	AutomationID      domain.AutomationID
 	ScheduledFor      time.Time
@@ -175,6 +177,13 @@ type AutomationRun struct {
 	Stage             string
 	WorktreeProjectID string
 	RepositoryPins    string
+	Source            string
+	RequestID         sql.NullString
+	RetryOf           sql.NullString
+	RetryContext      string
+	ReleasedFrom      sql.NullInt64
+	StopRequested     bool
+	HoldOnRelease     bool
 }
 
 type AutomationVersion struct {
