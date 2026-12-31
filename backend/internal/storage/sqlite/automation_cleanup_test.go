@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/scratch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -74,26 +75,25 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 	recovery := filepath.Join(root, fmt.Sprintf("automation-recovery-%x.json", sha256.Sum256([]byte(run))))
 	const validTurn = `{"SessionID":"owned","RunID":"live","WorkspacePath":"","Turn":{"id":"live","sessionId":"owned","answer":"uncommitted"}}`
 	require.NoError(t, os.WriteFile(recovery, []byte(validTurn), 0600))
-	st, mgr := open()
+	require.NoError(t, goose.UpTo(db, "migrations", 20261231141726352))
 	forkCount(t, db, "SELECT count(*) FROM automation_runs", 0)
 	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 3)
-	err = mgr.ReconcileWorkspaceCleanup(ctx)
-	require.ErrorIs(t, err, gitworktree.ErrUnsafePath)
+	rec := domain.SessionRecord{ID: "owned", ProjectID: "p", CreatedAt: created, AutomationRunID: &run, AutomationInvocation: true, IsTerminated: true}
+	rec.Metadata.WorkspacePath = checkout
+	release := func() error { return purgeReservation(ctx, root, rec, `[{"relativePath":".","sha":"pinned"}]`, false) }
+	require.ErrorIs(t, release(), gitworktree.ErrUnsafePath)
+	// Matching the session prefix is insufficient outside the managed root.
+	userDir := filepath.Join(t.TempDir(), "scratch-files")
+	require.NoError(t, os.Mkdir(userDir, 0700))
+	sentinel := filepath.Join(userDir, "notes")
+	require.NoError(t, os.WriteFile(sentinel, []byte("keep"), 0600))
+	unrelated := domain.SessionRecord{ID: "scratch", AutomationRunID: new(domain.AutomationRunID("done"))}
+	unrelated.Metadata.WorkspacePath = userDir
+	require.ErrorIs(t, purgeReservation(ctx, root, unrelated, "", false), ports.ErrWorkspaceUnsafePath)
+	require.FileExists(t, sentinel)
 	require.DirExists(t, checkout)
 	require.FileExists(t, recovery)
-	require.NoDirExists(t, partial)
-	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 1)
-	require.NoError(t, mgr.DeleteSession(ctx, "partial", false))
-	facts, found, readErr := st.GetSessionCleanupFacts(ctx, "scratch")
-	require.NoError(t, readErr)
-	require.True(t, found)
-	require.Equal(t, domain.DispositionRemoved, facts.WorkspaceDisposition)
-	require.EqualValues(t, 3, facts.SessionGeneration)
-	require.NoError(t, mgr.DeleteSession(ctx, "scratch", false))
-	require.ErrorIs(t, mgr.DeleteSession(ctx, "owned", false), sessionmanager.ErrWorkspaceNotReleased)
-	require.NoError(t, st.Close())
 	require.NoError(t, os.WriteFile(marker, []byte("checkout"), 0600))
-	st, mgr = open()
 	for _, bad := range []string{
 		strings.Replace(validTurn, `"RunID":"live"`, `"RunID":"other"`, 1),
 		strings.Replace(validTurn, `"SessionID":"owned"`, `"SessionID":"foreign"`, 1),
@@ -102,20 +102,36 @@ func TestAutomationUpgradeWorkspaceCleanup(t *testing.T) {
 		strings.Replace(validTurn, `"WorkspacePath":""`, `"WorkspacePath":"override"`, 1),
 	} {
 		require.NoError(t, os.WriteFile(recovery, []byte(bad), 0600))
-		require.ErrorIs(t, mgr.ReconcileWorkspaceCleanup(ctx), domain.ErrSessionChanged)
+		require.ErrorIs(t, release(), domain.ErrSessionChanged)
 		require.DirExists(t, checkout)
 		require.FileExists(t, recovery)
 	}
 	require.NoError(t, os.WriteFile(recovery, []byte(validTurn), 0600))
-	// Simulate losing the final receipt deletion after the facts committed.
-	forkExec(t, db, `CREATE TRIGGER lose_release BEFORE DELETE ON invocation_cleanup BEGIN SELECT RAISE(ABORT,'lost release'); END`)
-	require.ErrorContains(t, mgr.ReconcileWorkspaceCleanup(ctx), "lost release")
+	// A failed write after filesystem removal leaves the migration pending.
+	forkExec(t, db, `CREATE TRIGGER lose_release BEFORE INSERT ON session_cleanup_facts WHEN NEW.session_id='owned' BEGIN SELECT RAISE(ABORT,'lost release'); END`)
+	require.ErrorContains(t, migrate(db), "lost release")
 	require.NoDirExists(t, owner)
 	require.NoFileExists(t, recovery)
-	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 1)
+	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 3)
 	forkExec(t, db, "DROP TRIGGER lose_release")
+	st, mgr := open()
+	require.NoDirExists(t, partial)
+	forkCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name='invocation_cleanup'", 0)
+	for _, id := range []domain.SessionID{"scratch", "partial", "owned"} {
+		facts, found, err := st.GetSessionCleanupFacts(ctx, id)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, domain.DispositionRemoved, facts.WorkspaceDisposition)
+		require.EqualValues(t, 3, facts.SessionGeneration)
+	}
+	require.NoError(t, mgr.DeleteSession(ctx, "scratch", false))
+	require.NoError(t, mgr.DeleteSession(ctx, "partial", false))
+	// Later files are unrelated, even if their names match a former receipt.
+	require.NoError(t, os.WriteFile(recovery, []byte(validTurn), 0600))
+	require.NoError(t, st.Close())
+	st, mgr = open()
 	require.NoError(t, mgr.ReconcileWorkspaceCleanup(ctx))
-	forkCount(t, db, "SELECT count(*) FROM invocation_cleanup", 0)
+	require.FileExists(t, recovery)
 	rec, found, err := st.GetSession(ctx, "owned")
 	require.NoError(t, err)
 	require.True(t, found && rec.IsTerminated && rec.AutomationInvocation)

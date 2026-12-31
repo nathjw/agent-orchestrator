@@ -10,7 +10,7 @@ import (
 )
 
 func automationForbidden() error {
-	return apierr.Forbidden("AUTOMATION_WORKER_RESTRICTED", "This operation is outside the scheduled session")
+	return apierr.Forbidden("AUTOMATION_INVOCATION_RESTRICTED", "This operation is outside the scheduled session")
 }
 
 // Check the durable actor even for internal calls without the CLI broker.

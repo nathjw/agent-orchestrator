@@ -12,54 +12,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-const finishInvocationCleanup = `-- name: FinishInvocationCleanup :execrows
-DELETE FROM invocation_cleanup
-WHERE invocation_cleanup.session_id = ?1 AND invocation_cleanup.run_id = ?2
-  AND EXISTS (SELECT 1 FROM session_cleanup_facts f
-              WHERE f.session_id = invocation_cleanup.session_id
-              AND f.session_generation = invocation_cleanup.session_generation
-              AND f.workspace_disposition = 'removed')
-`
-
-type FinishInvocationCleanupParams struct {
-	SessionID string
-	RunID     string
-}
-
-func (q *Queries) FinishInvocationCleanup(ctx context.Context, arg FinishInvocationCleanupParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, finishInvocationCleanup, arg.SessionID, arg.RunID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const getInvocationCleanup = `-- name: GetInvocationCleanup :one
-
-SELECT session_id, run_id, project_id, session_created_at, session_generation, workspace_path, repository_pins FROM invocation_cleanup WHERE session_id = ?
-`
-
-// NOTE: the coarse sessions-driven candidate scan (ListTerminalCleanupCandidates)
-// is intentionally NOT a sqlc query. sqlc 1.31's SQLite parser strips the trailing
-// clause after the final `?` placeholder (the same bug documented in
-// queries/changelog.sql), and the scan's parameter sits inside a nested WHERE
-// group whose closing parens then get truncated into invalid SQL. The store runs
-// it directly via readDB.QueryContext (see store/session_cleanup_store.go).
-func (q *Queries) GetInvocationCleanup(ctx context.Context, sessionID string) (InvocationCleanup, error) {
-	row := q.db.QueryRowContext(ctx, getInvocationCleanup, sessionID)
-	var i InvocationCleanup
-	err := row.Scan(
-		&i.SessionID,
-		&i.RunID,
-		&i.ProjectID,
-		&i.SessionCreatedAt,
-		&i.SessionGeneration,
-		&i.WorkspacePath,
-		&i.RepositoryPins,
-	)
-	return i, err
-}
-
 const getSessionCleanupFacts = `-- name: GetSessionCleanupFacts :one
 SELECT session_id, session_generation, runtime_released_at, workspace_disposition,
     attempt_count, last_attempt_at, next_attempt_at, failure_code, report_only
