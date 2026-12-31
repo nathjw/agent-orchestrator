@@ -3084,10 +3084,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 		if err != nil {
 			return KillResult{}, err
 		}
-		if found && rec.AutomationWorker {
-			return m.stopAutomationWorker(ctx, rec)
-		}
-		if found && rec.TaskParentID == "" && rec.Kind == domain.KindWorker {
+		if found && !rec.AutomationWorker && rec.TaskParentID == "" && rec.Kind == domain.KindWorker {
 			return m.archiveTask(ctx, rec, backgroundCleanup, completedProjectID)
 		}
 	}
@@ -3099,7 +3096,8 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	if rec, ok, err := m.store.GetSession(ctx, id); err != nil {
 		return KillResult{}, err
 	} else if ok && rec.AutomationWorker {
-		return m.stopAutomationWorker(ctx, rec)
+		_, err := m.stopAutomationWorker(ctx, rec)
+		return KillResult{}, err
 	} else if ok && rec.TaskParentID != "" {
 		if completedProjectID != "" {
 			return KillResult{}, ErrTaskNotSafelyCompleted
@@ -3688,6 +3686,10 @@ func (m *Manager) finishAgentExit(ctx context.Context, rec domain.SessionRecord,
 	id := rec.ID
 	if rec.Activity.State == domain.ActivityExited && !allowExited {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrAgentExited)
+	}
+	if rec.AutomationWorker {
+		// The one-shot invocation owns a launch handle, not a Chat controller.
+		return m.stopAutomationWorker(ctx, rec)
 	}
 	if err := m.retainTaskAgentTerminal(ctx, rec); err != nil {
 		return domain.SessionRecord{}, err

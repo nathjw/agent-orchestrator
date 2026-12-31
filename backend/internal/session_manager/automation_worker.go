@@ -34,14 +34,14 @@ type automationClaims interface {
 func (m *Manager) automationDriver(ctx context.Context, cfg ports.SpawnConfig) (ports.AutomationChatDriver, error) {
 	store, ok := m.store.(automationClaims)
 	if !ok || cfg.AutomationRunID == nil || *cfg.AutomationRunID == "" {
-		return nil, errors.New("a scheduler claim is required")
+		return nil, fmt.Errorf("%w: a scheduler claim is required", ErrAutomationUnavailable)
 	}
 	run, found, err := store.GetAutomationRun(ctx, *cfg.AutomationRunID)
 	if err != nil {
 		return nil, err
 	}
 	if !found || run.Status != domain.AutomationRunSpawning || run.Revision == nil {
-		return nil, errors.New("a versioned spawning occurrence is required")
+		return nil, fmt.Errorf("%w: a versioned spawning occurrence is required", ErrAutomationUnavailable)
 	}
 	v, allowed, err := store.GetAutomationDispatch(ctx, run.ID)
 	if err != nil {
@@ -49,16 +49,20 @@ func (m *Manager) automationDriver(ctx context.Context, cfg ports.SpawnConfig) (
 	}
 	if !allowed || !v.AutomationWorker || v.Kind != domain.KindWorker || run.AutomationID != v.AutomationID ||
 		*run.Revision != v.Revision || !reflect.DeepEqual(cfg, automation.WorkerConfig(v, run)) {
-		return nil, errors.New("launch does not match the isolated worker claim")
+		return nil, fmt.Errorf("%w: launch does not match the isolated worker claim", ErrAutomationUnavailable)
 	}
 	if !cfg.Harness.IsKnown() || v.Mode != "" {
-		return nil, errors.New("choose a supported Chat harness without an agent mode override")
+		return nil, fmt.Errorf("%w: choose a supported Chat harness without an agent mode override", ErrAutomationUnavailable)
 	}
 	chat, ok := m.chat.(automationChat)
 	if !ok || !filepath.IsAbs(m.dataDir) {
-		return nil, errors.New("host lacks an isolated Chat runtime or private data directory")
+		return nil, fmt.Errorf("%w: host lacks an isolated Chat runtime or private data directory", ErrAutomationUnavailable)
 	}
-	return chat.AutomationDriver(ctx, cfg.Harness)
+	driver, err := chat.AutomationDriver(ctx, cfg.Harness)
+	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("%w: %w", ErrAutomationUnavailable, err)
+	}
+	return driver, err
 }
 
 // SpawnAutomationWorker deliberately bypasses task setup, agent accounts,
@@ -73,7 +77,7 @@ func (m *Manager) SpawnAutomationWorker(ctx context.Context, cfg ports.SpawnConf
 	defer m.DispatchGate.Leave()
 	driver, err := m.automationDriver(ctx, cfg)
 	if err != nil {
-		return empty, 0, 0, fmt.Errorf("%w: %w", ErrAutomationUnavailable, err)
+		return empty, 0, 0, err
 	}
 	if driver == nil {
 		return empty, 0, 0, ErrAutomationUnavailable
@@ -117,67 +121,79 @@ func (m *Manager) SpawnAutomationWorker(ctx context.Context, cfg ports.SpawnConf
 	turnCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	finishLaunch := m.trackChatLaunch(rec.ID, cancel)
 	defer finishLaunch()
-	current, err := m.getRecord(turnCtx, rec.ID)
-	if err != nil {
-		return empty, 0, 0, err
-	}
-	if current.IsTerminated || !current.AutomationWorker || current.AutomationRunID == nil || *current.AutomationRunID != *cfg.AutomationRunID {
-		return empty, 0, 0, domain.ErrSessionChanged
-	}
-	// Never adopt a pre-existing directory, including a stale symlink. Keep
-	// artifacts outside scratch and out of the model's environment.
-	artifacts := m.artifactDir(rec.ID)
-	if err := os.MkdirAll(filepath.Dir(artifacts), 0700); err != nil {
-		return empty, 0, 0, err
-	}
-	if err := os.Mkdir(artifacts, 0700); err != nil {
-		return empty, 0, 0, fmt.Errorf("reserve fresh invocation artifacts: %w", err)
-	}
-	if updated, err := m.store.UpdateSessionArtifactOutput(turnCtx, rec.ID, artifacts, domain.SessionOutputNone); err != nil {
-		return empty, 0, 0, err
-	} else if !updated {
-		return empty, 0, 0, domain.ErrSessionChanged
-	}
-	answer, turnErr := driver.GenerateAutomation(turnCtx, ports.ChatStartConfig{
-		SessionID: rec.ID, ProviderScopeID: uuid.NewString(), ProviderIDsScoped: true, Ephemeral: true,
-		WorkspacePath: root, DataDir: root, Env: map[string]string{"HOME": root, "TMPDIR": root, "USERPROFILE": root, "TEMP": root, "TMP": root},
-		SystemPrompt: automation.WorkerInstructions, Model: cfg.AgentConfig.Model, Effort: cfg.AgentConfig.Effort,
-		Permissions: ports.PermissionModeDefault, ReadOnly: true, DisableNetwork: true, DisableTools: true,
-	}, cfg.Prompt)
+	answer, turnErr := m.runAutomationWorker(turnCtx, rec, cfg, driver, root)
 	if turnErr == nil {
 		turnErr = turnCtx.Err()
 	}
 	if turnErr == nil && strings.TrimSpace(answer) == "" {
 		turnErr = errors.New("automation worker returned no result")
 	}
-	rec, err = m.finishAutomationWorker(context.WithoutCancel(ctx), rec, answer, turnErr == nil)
+	rec, err = m.finishAutomationWorker(turnCtx, rec, answer, turnErr == nil)
 	return rec, len(cfg.Prompt), len(automation.WorkerInstructions), errors.Join(turnErr, err)
 }
 
-func (m *Manager) stopAutomationWorker(ctx context.Context, rec domain.SessionRecord) (KillResult, error) {
-	if err := m.cancelAsyncChatSpawn(ctx, rec.ID); err != nil {
-		return KillResult{}, err
+func (m *Manager) runAutomationWorker(turnCtx context.Context, rec domain.SessionRecord, cfg ports.SpawnConfig, driver ports.AutomationChatDriver, root string) (string, error) {
+	current, err := m.getRecord(turnCtx, rec.ID)
+	if err != nil {
+		return "", err
 	}
-	_, err := m.finishAutomationWorker(ctx, rec, "", false)
-	return KillResult{}, err
+	if current.IsTerminated || !current.AutomationWorker || current.AutomationRunID == nil || *current.AutomationRunID != *cfg.AutomationRunID {
+		return "", domain.ErrSessionChanged
+	}
+	// Never adopt a pre-existing directory, including a stale symlink. Keep
+	// artifacts outside scratch and out of the model's environment.
+	artifacts := m.artifactDir(rec.ID)
+	if err := os.MkdirAll(filepath.Dir(artifacts), 0700); err != nil {
+		return "", err
+	}
+	if err := os.Mkdir(artifacts, 0700); err != nil {
+		return "", fmt.Errorf("reserve fresh invocation artifacts: %w", err)
+	}
+	if updated, err := m.store.UpdateSessionArtifactOutput(turnCtx, rec.ID, artifacts, domain.SessionOutputNone); err != nil {
+		return "", err
+	} else if !updated {
+		return "", domain.ErrSessionChanged
+	}
+	return driver.GenerateAutomation(turnCtx, ports.ChatStartConfig{
+		SessionID: rec.ID, ProviderScopeID: uuid.NewString(), ProviderIDsScoped: true, Ephemeral: true,
+		WorkspacePath: root, DataDir: root, Env: map[string]string{"HOME": root, "TMPDIR": root, "USERPROFILE": root, "TEMP": root, "TMP": root},
+		SystemPrompt: automation.WorkerInstructions, Model: cfg.AgentConfig.Model, Effort: cfg.AgentConfig.Effort,
+		Permissions: ports.PermissionModeDefault, ReadOnly: true, DisableNetwork: true, DisableTools: true,
+	}, cfg.Prompt)
+}
+
+func (m *Manager) stopAutomationWorker(ctx context.Context, rec domain.SessionRecord) (domain.SessionRecord, error) {
+	if err := m.cancelAsyncChatSpawn(ctx, rec.ID); err != nil {
+		return domain.SessionRecord{}, err
+	}
+	return m.finishAutomationWorker(ctx, rec, "", false)
 }
 
 func (m *Manager) finishAutomationWorker(ctx context.Context, rec domain.SessionRecord, answer string, completed bool) (domain.SessionRecord, error) {
-	return m.mutateSession(ctx, rec.ID, func(cur *domain.SessionRecord) (bool, error) {
-		if !completed && cur.IsTerminated {
-			return false, nil
-		}
-		if !cur.AutomationWorker || cur.IsTerminated || completed && (cur.AutomationRunID == nil || *cur.AutomationRunID != *rec.AutomationRunID) {
+	// Deleting a schedule clears the run link. Retire the same session even
+	// then, but only publish a result for the live, original occurrence.
+	cleanupCtx, cancel := spawnRollbackContext(ctx)
+	defer cancel()
+	result, err := m.mutateSession(cleanupCtx, rec.ID, func(cur *domain.SessionRecord) (bool, error) {
+		if !cur.AutomationWorker || cur.ProjectID != rec.ProjectID || !cur.CreatedAt.Equal(rec.CreatedAt) ||
+			cur.AutomationRunID != nil && (rec.AutomationRunID == nil || *cur.AutomationRunID != *rec.AutomationRunID) {
 			return false, domain.ErrSessionChanged
+		}
+		if cur.IsTerminated {
+			return false, nil
 		}
 		cur.UpdatedAt = m.clock()
 		cur.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: cur.UpdatedAt}
 		cur.IsTerminated = true
-		if completed {
+		if completed && cur.AutomationRunID != nil && ctx.Err() == nil {
 			cur.Metadata.LatestAssistantUpdate = answer
 			cur.Metadata.LatestAssistantUpdateAt = cur.UpdatedAt
 			cur.AutomationLaunchCompleted = true
 		}
 		return true, nil
 	})
+	if err == nil && completed && !result.AutomationLaunchCompleted {
+		err = domain.ErrSessionChanged
+	}
+	return result, err
 }
