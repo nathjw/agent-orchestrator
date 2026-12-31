@@ -2157,6 +2157,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -2225,6 +2231,141 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: List durable automation run history
+      tags:
+      - automations
+  /api/v1/automations/{automationId}/versions:
+    get:
+      operationId: listAutomationVersions
+      parameters:
+      - description: Automation identifier.
+        in: path
+        name: automationId
+        required: true
+        schema:
+          description: Automation identifier.
+          type: string
+      - in: query
+        name: limit
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+      - in: query
+        name: cursor
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListAutomationVersionsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List immutable automation configurations newest first
+      tags:
+      - automations
+  /api/v1/automations/capabilities:
+    get:
+      operationId: getAutomationCapabilities
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationCapabilitiesResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Get supported recurring schedules and editing features
+      tags:
+      - automations
+  /api/v1/automations/preview:
+    post:
+      operationId: previewAutomation
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewAutomationRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewAutomationResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Validate a schedule and preview future instants without saving
       tags:
       - automations
   /api/v1/awake:
@@ -20607,6 +20748,74 @@ components:
       - failures
       - pausedAt
       type: object
+    AutomationCapabilitiesResponse:
+      properties:
+        conditionalUpdates:
+          type: boolean
+        cron:
+          $ref: '#/components/schemas/AutomationCronCapabilities'
+        finiteRules:
+          type: boolean
+        kinds:
+          items:
+            type: string
+          type: array
+        maxPreviewCount:
+          type: integer
+        minimumIntervalSeconds:
+          type: integer
+        preview:
+          type: boolean
+        rruleFrequencies:
+          items:
+            type: string
+          type: array
+        rruleInterval:
+          type: boolean
+        timezoneFormat:
+          type: string
+        versions:
+          type: boolean
+      required:
+      - kinds
+      - conditionalUpdates
+      - versions
+      - preview
+      - maxPreviewCount
+      - minimumIntervalSeconds
+      - timezoneFormat
+      - rruleFrequencies
+      - rruleInterval
+      - finiteRules
+      - cron
+      type: object
+    AutomationCronCapabilities:
+      properties:
+        dayOfMonth:
+          type: string
+        hour:
+          type: string
+        minute:
+          type: string
+        month:
+          type: string
+        weekday:
+          items:
+            type: string
+          type: array
+        weekdayMax:
+          type: integer
+        weekdayMin:
+          type: integer
+      required:
+      - minute
+      - hour
+      - dayOfMonth
+      - month
+      - weekday
+      - weekdayMin
+      - weekdayMax
+      type: object
     AutomationEnvelope:
       properties:
         automation:
@@ -20652,6 +20861,10 @@ components:
           type: string
         prompt:
           type: string
+        revision:
+          format: int64
+          minimum: 1
+          type: integer
         rrule:
           type: string
         templateId:
@@ -20680,6 +20893,7 @@ components:
           - unknown
           type: string
       required:
+      - revision
       - id
       - projectId
       - displayName
@@ -20723,6 +20937,12 @@ components:
           type:
           - "null"
           - string
+        revision:
+          description: Configuration revision at materialization. Absent for legacy
+            runs.
+          type:
+          - "null"
+          - integer
         scheduledFor:
           format: date-time
           type: string
@@ -20764,6 +20984,12 @@ components:
           - string
         id:
           type: string
+        revision:
+          description: Configuration revision at materialization. Absent for legacy
+            runs.
+          type:
+          - "null"
+          - integer
         scheduledFor:
           format: date-time
           type: string
@@ -20786,6 +21012,59 @@ components:
       - id
       - status
       - scheduledFor
+      type: object
+    AutomationVersionResponse:
+      properties:
+        automationId:
+          type: string
+        displayName:
+          type: string
+        effort:
+          type: string
+        enabled:
+          type: boolean
+        harness:
+          type: string
+        kind:
+          enum:
+          - worker
+          - orchestrator
+          type: string
+        mode:
+          type: string
+        model:
+          type: string
+        projectId:
+          type: string
+        prompt:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        rrule:
+          type: string
+        savedAt:
+          format: date-time
+          type: string
+        templateId:
+          type: string
+        timezone:
+          type: string
+        useCase:
+          type: string
+      required:
+      - automationId
+      - revision
+      - projectId
+      - displayName
+      - prompt
+      - kind
+      - templateId
+      - useCase
+      - rrule
+      - timezone
+      - enabled
+      - savedAt
       type: object
     AwakeApplication:
       properties:
@@ -26763,6 +27042,17 @@ components:
       required:
       - runs
       type: object
+    ListAutomationVersionsResponse:
+      properties:
+        nextCursor:
+          type: string
+        versions:
+          items:
+            $ref: '#/components/schemas/AutomationVersionResponse'
+          type: array
+      required:
+      - versions
+      type: object
     ListAutomationsResponse:
       properties:
         automations:
@@ -27954,6 +28244,52 @@ components:
           type: string
       required:
       - ok
+      type: object
+    PreviewAutomationRequest:
+      properties:
+        automationId:
+          description: Inherit omitted schedule fields and the stored anchor for an
+            existing definition.
+          type: string
+        count:
+          description: Defaults to five future instants.
+          maximum: 16
+          minimum: 1
+          type:
+          - "null"
+          - integer
+        cron:
+          type:
+          - "null"
+          - string
+        rrule:
+          type:
+          - "null"
+          - string
+        timezone:
+          type:
+          - "null"
+          - string
+      type: object
+    PreviewAutomationResponse:
+      properties:
+        anchor:
+          format: date-time
+          type: string
+        nextRuns:
+          items:
+            format: date-time
+            type: string
+          type: array
+        rrule:
+          type: string
+        timezone:
+          type: string
+      required:
+      - rrule
+      - timezone
+      - anchor
+      - nextRuns
       type: object
     PrewarmChatAgentResponse:
       properties:
@@ -32540,6 +32876,12 @@ components:
           type:
           - "null"
           - boolean
+        expectedRevision:
+          description: Reject a stale save with HTTP 409. Omit for legacy clients.
+          minimum: 1
+          type:
+          - "null"
+          - integer
         harness:
           type:
           - "null"

@@ -20,6 +20,7 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 	now := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
 	lastRun := now.Add(-24 * time.Hour)
 	want := domain.Automation{
+		Revision:    1,
 		ID:          "automation-1",
 		ProjectID:   "scheduled",
 		DisplayName: "Morning triage",
@@ -54,16 +55,17 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 
 	want.Model, want.Mode, want.Effort = "capable", "", "low"
 	want.UpdatedAt = now.Add(time.Minute)
-	if updated, err := store.UpdateAutomation(ctx, want); err != nil || !updated {
+	if _, updated, err := store.UpdateAutomation(ctx, want, nil); err != nil || !updated {
 		t.Fatalf("UpdateAutomation: updated=%v err=%v", updated, err)
 	}
+	want.Revision++
 	got, ok, err = store.GetAutomation(ctx, want.ID)
 	if err != nil || !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("updated automation = %#v, want %#v; ok=%v err=%v", got, want, ok, err)
 	}
 	got.TemplateID = "custom" // Store updates must never rewrite origin.
 	got.UseCase = "ci_triage"
-	if ok, err := store.UpdateAutomation(ctx, got); err != nil || !ok {
+	if _, ok, err := store.UpdateAutomation(ctx, got, nil); err != nil || !ok {
 		t.Fatalf("update: %v %v", ok, err)
 	}
 	updated, ok, err := store.GetAutomation(ctx, got.ID)
@@ -315,7 +317,7 @@ func TestAutomationUpdatePersistsAllMutableFields(t *testing.T) {
 	if _, err := store.CreateAutomation(ctx, rec); err != nil {
 		t.Fatalf("CreateAutomation: %v", err)
 	}
-	lastRun := now.Add(time.Hour)
+	rec.Revision = 1
 	rec.DisplayName = "Weekly triage"
 	rec.Prompt = "Review the weekly queue"
 	rec.UseCase = "repo_digest"
@@ -325,9 +327,10 @@ func TestAutomationUpdatePersistsAllMutableFields(t *testing.T) {
 	rec.Timezone = "Asia/Calcutta"
 	rec.Enabled = false
 	rec.NextRunAt = now.Add(7 * 24 * time.Hour)
-	rec.LastRunAt = &lastRun
+
 	rec.UpdatedAt = now.Add(2 * time.Hour)
-	updated, err := store.UpdateAutomation(ctx, rec)
+	_, updated, err := store.UpdateAutomation(ctx, rec, &now)
+	rec.Revision++
 	if err != nil || !updated {
 		t.Fatalf("UpdateAutomation: updated=%v err=%v", updated, err)
 	}
@@ -394,13 +397,13 @@ func TestAutomationMaterializationUsesNextRunCompareAndSwap(t *testing.T) {
 		{ID: "run-2", AutomationID: "automation-1", ScheduledFor: base.Add(time.Hour), Status: domain.AutomationRunPending, CreatedAt: base, UpdatedAt: base},
 	}
 	next := base.Add(2 * time.Hour)
-	applied, err := store.MaterializeAutomationRuns(ctx, "automation-1", base, runs, base.Add(time.Hour), next, base)
+	applied, err := store.MaterializeAutomationRuns(ctx, domain.Automation{ID: "automation-1", Revision: 1, NextRunAt: base}, runs, base.Add(time.Hour), next)
 	if err != nil || !applied {
 		t.Fatalf("MaterializeAutomationRuns: applied=%v err=%v", applied, err)
 	}
-	applied, err = store.MaterializeAutomationRuns(ctx, "automation-1", base, []domain.AutomationRun{{
+	applied, err = store.MaterializeAutomationRuns(ctx, domain.Automation{ID: "automation-1", Revision: 1, NextRunAt: base}, []domain.AutomationRun{{
 		ID: "run-stale", AutomationID: "automation-1", ScheduledFor: base.Add(30 * time.Minute), Status: domain.AutomationRunPending, CreatedAt: base, UpdatedAt: base,
-	}}, base, next, base)
+	}}, base, next)
 	if err != nil || applied {
 		t.Fatalf("stale MaterializeAutomationRuns: applied=%v err=%v", applied, err)
 	}
@@ -457,7 +460,7 @@ func TestAutomationDeleteCascadesRunsButPreservesSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	runID := domain.AutomationRunID("run-1")
-	if _, _, err := store.CreateAutomationRun(ctx, domain.AutomationRun{ID: runID, AutomationID: "automation-1", ScheduledFor: now, Status: domain.AutomationRunRunning, CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, _, err := store.CreateAutomationRun(ctx, domain.AutomationRun{ID: runID, AutomationID: "automation-1", ScheduledFor: now, Status: domain.AutomationRunSpawning, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	rec := sampleRecord("scheduled")
@@ -465,6 +468,9 @@ func TestAutomationDeleteCascadesRunsButPreservesSession(t *testing.T) {
 	session, err := store.CreateSession(ctx, rec)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if ok, err := store.MarkAutomationRunRunning(ctx, runID, session.ID, now); err != nil || !ok {
+		t.Fatalf("mark running: %v %v", ok, err)
 	}
 	deleted, err := store.DeleteAutomation(ctx, "automation-1")
 	if err != nil || !deleted {

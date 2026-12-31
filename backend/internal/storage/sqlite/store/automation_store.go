@@ -24,6 +24,7 @@ func (s *Store) CreateAutomation(ctx context.Context, rec domain.Automation) (do
 	if err := s.qw.InsertAutomation(ctx, automationToInsert(rec)); err != nil {
 		return domain.Automation{}, fmt.Errorf("insert automation %s: %w", rec.ID, err)
 	}
+	rec.Revision = 1
 	return rec, nil
 }
 
@@ -92,31 +93,70 @@ func (s *Store) ListLatestAutomationRuns(ctx context.Context, ids []domain.Autom
 	return out, nil
 }
 
-// UpdateAutomation persists a complete validated mutable definition.
-func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation) (bool, error) {
+// UpdateAutomation compares the configuration revision on every edit. Only
+// a reschedule also compares and replaces the scheduler's next occurrence.
+func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation, expectedNext *time.Time) (domain.Automation, bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.UpdateAutomation(ctx, gen.UpdateAutomationParams{
-		DisplayName: rec.DisplayName,
-		Prompt:      rec.Prompt,
-		UseCase:     rec.UseCase,
-		Kind:        rec.Kind,
-		Harness:     rec.Harness,
-		Model:       rec.Model,
-		Mode:        rec.Mode,
-		Effort:      rec.Effort,
-		RruleText:   rec.RRuleText,
-		Timezone:    rec.Timezone,
-		Enabled:     rec.Enabled,
-		NextRunAt:   rec.NextRunAt,
-		LastRunAt:   timePtrToNullTime(rec.LastRunAt),
-		UpdatedAt:   rec.UpdatedAt,
-		ID:          rec.ID,
-	})
-	if err != nil {
-		return false, fmt.Errorf("update automation %s: %w", rec.ID, err)
+	var newNext sql.NullTime
+	if expectedNext != nil {
+		newNext = timePtrToNullTime(&rec.NextRunAt)
 	}
-	return rows > 0, nil
+	row, err := s.qw.UpdateAutomation(ctx, gen.UpdateAutomationParams{
+		DisplayName: rec.DisplayName, Prompt: rec.Prompt, UseCase: rec.UseCase,
+		Kind: rec.Kind, Harness: rec.Harness, Model: rec.Model, Mode: rec.Mode, Effort: rec.Effort,
+		RruleText: rec.RRuleText, Timezone: rec.Timezone, Enabled: rec.Enabled,
+		UpdatedAt: rec.UpdatedAt, ID: rec.ID, Revision: rec.Revision,
+		ExpectedNext: timePtrToNullTime(expectedNext), NewNext: newNext,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Automation{}, false, nil
+	}
+	if err != nil {
+		return domain.Automation{}, false, fmt.Errorf("update automation %s: %w", rec.ID, err)
+	}
+	return automationFromGen(row), true, nil
+}
+
+func automationVersionFromGen(row gen.AutomationVersion) domain.AutomationVersion {
+	return domain.AutomationVersion{
+		AutomationID: domain.AutomationID(row.AutomationID), Revision: row.Revision, ProjectID: domain.ProjectID(row.ProjectID),
+		DisplayName: row.DisplayName, Prompt: row.Prompt, Kind: domain.SessionKind(row.Kind), Harness: domain.AgentHarness(row.Harness),
+		Model: row.Model, Mode: row.Mode, Effort: row.Effort, TemplateID: row.TemplateID, UseCase: row.UseCase,
+		RRuleText: row.RruleText, Timezone: row.Timezone, Enabled: row.Enabled, SavedAt: row.SavedAt,
+	}
+}
+
+// ListAutomationVersions returns immutable snapshots before the exclusive revision.
+func (s *Store) ListAutomationVersions(ctx context.Context, id domain.AutomationID, before, limit int64) (domain.AutomationVersionPage, error) {
+	if limit < 1 {
+		return domain.AutomationVersionPage{}, fmt.Errorf("version page limit must be positive")
+	}
+	rows, err := s.qr.ListAutomationVersions(ctx, gen.ListAutomationVersionsParams{AutomationID: string(id), BeforeRevision: before, PageLimit: limit + 1})
+	if err != nil {
+		return domain.AutomationVersionPage{}, err
+	}
+	page := domain.AutomationVersionPage{Items: make([]domain.AutomationVersion, 0, len(rows))}
+	if int64(len(rows)) > limit {
+		rows = rows[:limit]
+		page.NextBefore = rows[limit-1].Revision
+	}
+	for _, row := range rows {
+		page.Items = append(page.Items, automationVersionFromGen(row))
+	}
+	return page, nil
+}
+
+// GetAutomationDispatch checks the live gates and loads the occurrence's snapshot in one read.
+func (s *Store) GetAutomationDispatch(ctx context.Context, id domain.AutomationRunID) (domain.AutomationVersion, bool, error) {
+	row, err := s.qr.GetAutomationDispatch(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.AutomationVersion{}, false, nil
+	}
+	if err != nil {
+		return domain.AutomationVersion{}, false, err
+	}
+	return automationVersionFromGen(row), true, nil
 }
 
 // DeleteAutomation removes a definition. Database foreign keys cascade its
@@ -145,16 +185,14 @@ func (s *Store) ListDueAutomations(ctx context.Context, now time.Time, limit int
 }
 
 // MaterializeAutomationRuns atomically inserts a bounded occurrence batch and
-// advances the definition cursor. expectedNext is a compare-and-swap fence
+// advances the definition cursor. Both revision and next time fence
 // against stale or concurrent scheduler passes.
 func (s *Store) MaterializeAutomationRuns(
 	ctx context.Context,
-	id domain.AutomationID,
-	expectedNext time.Time,
+	definition domain.Automation,
 	runs []domain.AutomationRun,
 	lastRunAt time.Time,
 	nextRunAt time.Time,
-	updatedAt time.Time,
 ) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -162,7 +200,7 @@ func (s *Store) MaterializeAutomationRuns(
 	err := s.inTx(ctx, "materialize automation runs", func(q *gen.Queries) error {
 		rows, err := q.AdvanceAutomationSchedule(ctx, gen.AdvanceAutomationScheduleParams{
 			LastRunAt: timePtrToNullTime(&lastRunAt), NextRunAt: nextRunAt,
-			UpdatedAt: updatedAt, ID: id, NextRunAt_2: expectedNext,
+			Revision: definition.Revision, ID: definition.ID, ExpectedNext: definition.NextRunAt,
 		})
 		if err != nil {
 			return err
@@ -171,6 +209,9 @@ func (s *Store) MaterializeAutomationRuns(
 			return nil
 		}
 		for _, run := range runs {
+			if run.AutomationID != definition.ID {
+				return fmt.Errorf("automation run belongs to a different definition")
+			}
 			if _, err := q.InsertAutomationRun(ctx, automationRunToInsert(run)); err != nil {
 				return err
 			}
@@ -179,7 +220,7 @@ func (s *Store) MaterializeAutomationRuns(
 		return nil
 	})
 	if err != nil {
-		return false, fmt.Errorf("materialize automation %s: %w", id, err)
+		return false, fmt.Errorf("materialize automation %s: %w", definition.ID, err)
 	}
 	return applied, nil
 }
@@ -245,6 +286,7 @@ func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 
 func automationFromGen(row gen.Automation) domain.Automation {
 	return domain.Automation{
+		Revision:    row.Revision,
 		ID:          row.ID,
 		ProjectID:   row.ProjectID,
 		DisplayName: row.DisplayName,
@@ -276,9 +318,6 @@ func (s *Store) CreateAutomationRun(ctx context.Context, rec domain.AutomationRu
 	if err != nil {
 		return domain.AutomationRun{}, false, fmt.Errorf("insert automation run %s: %w", rec.ID, err)
 	}
-	if rows > 0 {
-		return rec, true, nil
-	}
 	row, err := s.qw.GetAutomationRunByOccurrence(ctx, gen.GetAutomationRunByOccurrenceParams{
 		AutomationID: rec.AutomationID,
 		ScheduledFor: rec.ScheduledFor,
@@ -286,7 +325,7 @@ func (s *Store) CreateAutomationRun(ctx context.Context, rec domain.AutomationRu
 	if err != nil {
 		return domain.AutomationRun{}, false, fmt.Errorf("read existing automation run occurrence: %w", err)
 	}
-	return automationRunFromGen(row), false, nil
+	return automationRunFromGen(row), rows > 0, nil
 }
 
 // GetAutomationRun returns one durable occurrence by id.
@@ -386,6 +425,7 @@ func automationRunToInsert(rec domain.AutomationRun) gen.InsertAutomationRunPara
 
 func automationRunFromGen(row gen.AutomationRun) domain.AutomationRun {
 	return domain.AutomationRun{
+		Revision:       nullInt64Ptr(row.Revision),
 		ID:             row.ID,
 		AutomationID:   row.AutomationID,
 		ScheduledFor:   row.ScheduledFor,

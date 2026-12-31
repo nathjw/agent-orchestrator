@@ -27,6 +27,7 @@ const (
 // Automation is the durable user-authored recurring definition. RRuleText is
 // canonical; Timezone preserves the wall-clock intent used to advance it.
 type Automation struct {
+	Revision    int64        `json:"revision"`
 	ID          AutomationID `json:"id"`
 	ProjectID   ProjectID    `json:"projectId"`
 	DisplayName string       `json:"displayName"`
@@ -94,6 +95,7 @@ type AutomationPage struct {
 
 // AutomationRun is the durable execution record for one scheduled occurrence.
 type AutomationRun struct {
+	Revision       *int64              `json:"revision,omitempty"` // Unknown for pre-upgrade occurrences.
 	ID             AutomationRunID     `json:"id"`
 	AutomationID   AutomationID        `json:"automationId"`
 	ScheduledFor   time.Time           `json:"scheduledFor"`
@@ -121,4 +123,30 @@ type AutomationRunFilter struct {
 type AutomationRunPage struct {
 	Items []AutomationRun `json:"items"`
 	Total int64           `json:"total"`
+}
+
+// AutomationVersion contains only user configuration, independent of scheduler progress.
+type AutomationVersion struct {
+	AutomationID AutomationID
+	Revision     int64
+	ProjectID    ProjectID
+	DisplayName  string
+	Prompt       string
+	Kind         SessionKind
+	Harness      AgentHarness
+	Model        string
+	Mode         string
+	Effort       string
+	TemplateID   string
+	UseCase      string
+	RRuleText    string
+	Timezone     string
+	Enabled      bool
+	SavedAt      time.Time
+}
+
+// AutomationVersionPage is newest first, with an exclusive cursor stable across saves.
+type AutomationVersionPage struct {
+	Items      []AutomationVersion
+	NextBefore int64
 }

@@ -2526,6 +2526,75 @@ type StartInstallResponse = systeminstall.Job
 // InstallStatusResponse is the body of GET /api/v1/system/install/{target}.
 type InstallStatusResponse = systeminstall.Job
 
+// AutomationCapabilitiesResponse describes the daemon's scheduling and edit contract.
+type AutomationCapabilitiesResponse struct {
+	Kinds                  []string                   `json:"kinds"`
+	ConditionalUpdates     bool                       `json:"conditionalUpdates"`
+	Versions               bool                       `json:"versions"`
+	Preview                bool                       `json:"preview"`
+	MaxPreviewCount        int                        `json:"maxPreviewCount"`
+	MinimumIntervalSeconds int                        `json:"minimumIntervalSeconds"`
+	TimezoneFormat         string                     `json:"timezoneFormat"`
+	RRuleFrequencies       []string                   `json:"rruleFrequencies"`
+	RRuleInterval          bool                       `json:"rruleInterval"`
+	FiniteRules            bool                       `json:"finiteRules"`
+	Cron                   AutomationCronCapabilities `json:"cron"`
+}
+
+// AutomationCronCapabilities describes the five fields accepted by the cron translator.
+type AutomationCronCapabilities struct {
+	Minute     string   `json:"minute"`
+	Hour       string   `json:"hour"`
+	DayOfMonth string   `json:"dayOfMonth"`
+	Month      string   `json:"month"`
+	Weekday    []string `json:"weekday"`
+	WeekdayMin int      `json:"weekdayMin"`
+	WeekdayMax int      `json:"weekdayMax"`
+}
+
+// PreviewAutomationRequest accepts a new schedule or a partial edit.
+type PreviewAutomationRequest struct {
+	AutomationID string  `json:"automationId,omitempty" description:"Inherit omitted schedule fields and the stored anchor for an existing definition."`
+	RRule        *string `json:"rrule,omitempty"`
+	Cron         *string `json:"cron,omitempty"`
+	Timezone     *string `json:"timezone,omitempty"`
+	Count        *int    `json:"count,omitempty" minimum:"1" maximum:"16" description:"Defaults to five future instants."`
+}
+
+// PreviewAutomationResponse uses UTC instants and a rule with its durable DTSTART.
+type PreviewAutomationResponse struct {
+	RRule    string      `json:"rrule"`
+	Timezone string      `json:"timezone"`
+	Anchor   time.Time   `json:"anchor"`
+	NextRuns []time.Time `json:"nextRuns"`
+}
+
+// AutomationVersionResponse is one saved configuration without mutable scheduler state.
+type AutomationVersionResponse struct {
+	AutomationID string    `json:"automationId"`
+	Revision     int64     `json:"revision"`
+	ProjectID    string    `json:"projectId"`
+	DisplayName  string    `json:"displayName"`
+	Prompt       string    `json:"prompt"`
+	Kind         string    `json:"kind" enum:"worker,orchestrator"`
+	Harness      string    `json:"harness,omitempty"`
+	Model        string    `json:"model,omitempty"`
+	Mode         string    `json:"mode,omitempty"`
+	Effort       string    `json:"effort,omitempty"`
+	TemplateID   string    `json:"templateId"`
+	UseCase      string    `json:"useCase"`
+	RRule        string    `json:"rrule"`
+	Timezone     string    `json:"timezone"`
+	Enabled      bool      `json:"enabled"`
+	SavedAt      time.Time `json:"savedAt"`
+}
+
+// ListAutomationVersionsResponse returns newest revisions first.
+type ListAutomationVersionsResponse struct {
+	Versions   []AutomationVersionResponse `json:"versions"`
+	NextCursor string                      `json:"nextCursor,omitempty"`
+}
+
 // AutomationIDParam identifies a recurring definition.
 type AutomationIDParam struct {
 	AutomationID string `path:"automationId" description:"Automation identifier."`
@@ -2565,22 +2634,24 @@ type CreateAutomationRequest struct {
 
 // UpdateAutomationRequest is the partial body accepted when updating an automation.
 type UpdateAutomationRequest struct {
-	DisplayName *string `json:"displayName,omitempty"`
-	Prompt      *string `json:"prompt,omitempty"`
-	UseCase     *string `json:"useCase,omitempty" enum:"pr_review,issue_triage,repo_digest,ci_triage,release_notes,security_audit,dependency_maintenance,docs_maintenance,other,unknown"`
-	Kind        *string `json:"kind,omitempty" enum:"worker,orchestrator"`
-	Harness     *string `json:"harness,omitempty"`
-	RRule       *string `json:"rrule,omitempty"`
-	Cron        *string `json:"cron,omitempty"`
-	Timezone    *string `json:"timezone,omitempty"`
-	Enabled     *bool   `json:"enabled,omitempty"`
-	Model       *string `json:"model,omitempty"`
-	Mode        *string `json:"mode,omitempty"`
-	Effort      *string `json:"effort,omitempty"`
+	ExpectedRevision *int64  `json:"expectedRevision,omitempty" minimum:"1" description:"Reject a stale save with HTTP 409. Omit for legacy clients."`
+	DisplayName      *string `json:"displayName,omitempty"`
+	Prompt           *string `json:"prompt,omitempty"`
+	UseCase          *string `json:"useCase,omitempty" enum:"pr_review,issue_triage,repo_digest,ci_triage,release_notes,security_audit,dependency_maintenance,docs_maintenance,other,unknown"`
+	Kind             *string `json:"kind,omitempty" enum:"worker,orchestrator"`
+	Harness          *string `json:"harness,omitempty"`
+	RRule            *string `json:"rrule,omitempty"`
+	Cron             *string `json:"cron,omitempty"`
+	Timezone         *string `json:"timezone,omitempty"`
+	Enabled          *bool   `json:"enabled,omitempty"`
+	Model            *string `json:"model,omitempty"`
+	Mode             *string `json:"mode,omitempty"`
+	Effort           *string `json:"effort,omitempty"`
 }
 
 // AutomationRunSummaryResponse is the latest-run projection attached to a definition.
 type AutomationRunSummaryResponse struct {
+	Revision     *int64     `json:"revision,omitempty" description:"Configuration revision at materialization. Absent for legacy runs."`
 	ID           string     `json:"id"`
 	Status       string     `json:"status" enum:"pending,spawning,running,completed,failed"`
 	ScheduledFor time.Time  `json:"scheduledFor"`
@@ -2592,6 +2663,7 @@ type AutomationRunSummaryResponse struct {
 
 // AutomationResponse is the API representation of an automation definition.
 type AutomationResponse struct {
+	Revision    int64                         `json:"revision" minimum:"1"`
 	ID          string                        `json:"id"`
 	ProjectID   string                        `json:"projectId"`
 	DisplayName string                        `json:"displayName"`
@@ -2626,6 +2698,7 @@ type ListAutomationsResponse struct {
 
 // AutomationRunResponse is the API representation of one scheduled occurrence.
 type AutomationRunResponse struct {
+	Revision       *int64     `json:"revision,omitempty" description:"Configuration revision at materialization. Absent for legacy runs."`
 	ID             string     `json:"id"`
 	AutomationID   string     `json:"automationId"`
 	ScheduledFor   time.Time  `json:"scheduledFor"`

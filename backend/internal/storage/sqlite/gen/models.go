@@ -120,6 +120,26 @@ type Automation struct {
 	Effort      string
 	TemplateID  string
 	UseCase     string
+	Revision    int64
+}
+
+type AutomationConfig struct {
+	AutomationID string
+	Revision     int64
+	ProjectID    string
+	DisplayName  string
+	Prompt       string
+	Kind         string
+	Harness      string
+	Model        string
+	Mode         string
+	Effort       string
+	TemplateID   string
+	UseCase      string
+	RruleText    string
+	Timezone     string
+	Enabled      bool
+	SavedAt      time.Time
 }
 
 type AutomationRun struct {
@@ -136,6 +156,26 @@ type AutomationRun struct {
 	ErrorMessage   sql.NullString
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	Revision       sql.NullInt64
+}
+
+type AutomationVersion struct {
+	AutomationID string
+	Revision     int64
+	ProjectID    string
+	DisplayName  string
+	Prompt       string
+	Kind         string
+	Harness      string
+	Model        string
+	Mode         string
+	Effort       string
+	TemplateID   string
+	UseCase      string
+	RruleText    string
+	Timezone     string
+	Enabled      bool
+	SavedAt      time.Time
 }
 
 type AwakeState struct {

@@ -194,6 +194,14 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		if !errors.Is(err, sql.ErrNoRows) {
 			return domain.SessionRecord{}, false, fmt.Errorf("find session for automation run %s: %w", *rec.AutomationRunID, err)
 		}
+		// Recheck after launch preflight, in the transaction reserving the session.
+		snapshot, err := q.GetAutomationDispatch(ctx, *rec.AutomationRunID)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && snapshot.ProjectID != string(rec.ProjectID)) {
+			return domain.SessionRecord{}, false, domain.ErrSessionChanged
+		}
+		if err != nil {
+			return domain.SessionRecord{}, false, err
+		}
 	}
 
 	if err := checkLaunchDefaults(ctx, q, rec); err != nil {

@@ -85,6 +85,7 @@ func (f *fakeStore) GetProject(_ context.Context, id string) (domain.ProjectReco
 }
 
 func (f *fakeStore) CreateAutomation(_ context.Context, rec domain.Automation) (domain.Automation, error) {
+	rec.Revision = 1
 	f.automations[rec.ID] = rec
 	return rec, nil
 }
@@ -102,12 +103,17 @@ func (f *fakeStore) ListAutomations(_ context.Context, filter domain.AutomationF
 	return domain.AutomationPage{Items: items, Total: int64(len(items))}, nil
 }
 
-func (f *fakeStore) UpdateAutomation(_ context.Context, rec domain.Automation) (bool, error) {
-	if _, ok := f.automations[rec.ID]; !ok {
-		return false, nil
+func (f *fakeStore) UpdateAutomation(_ context.Context, rec domain.Automation, _ *time.Time) (domain.Automation, bool, error) {
+	if current, ok := f.automations[rec.ID]; !ok || current.Revision != rec.Revision {
+		return domain.Automation{}, false, nil
 	}
+	rec.Revision++
 	f.automations[rec.ID] = rec
-	return true, nil
+	return rec, true, nil
+}
+
+func (f *fakeStore) ListAutomationVersions(context.Context, domain.AutomationID, int64, int64) (domain.AutomationVersionPage, error) {
+	return domain.AutomationVersionPage{}, nil
 }
 
 func (f *fakeStore) DeleteAutomation(_ context.Context, id domain.AutomationID) (bool, error) {
