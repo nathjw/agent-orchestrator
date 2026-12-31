@@ -333,9 +333,18 @@ func testReviewAdmission(t *testing.T, scenario string) {
 }
 
 func TestImplementationSupervisorReceipt(t *testing.T) {
+	t.Run("launcher", func(t *testing.T) { testSupervisorReceipt(t, false) })
+	t.Run("replacement", func(t *testing.T) { testSupervisorReceipt(t, true) })
+}
+
+func testSupervisorReceipt(t *testing.T, replace bool) {
 	h := fixture(t, implementation, false)
-	supervisor, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{ProjectID: "project", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: h.now, UpdatedAt: h.now})
-	must(t, err)
+	newSupervisor := func() domain.SessionRecord {
+		rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{ProjectID: "project", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: h.now, UpdatedAt: h.now})
+		must(t, err)
+		return rec
+	}
+	supervisor := newSupervisor()
 	// Exercise the durable queue binding. Simulation fixtures strip the
 	// snapshot and cannot authorize a new supervisor input.
 	h.id.Root = supervisor.ID
@@ -361,6 +370,13 @@ func TestImplementationSupervisorReceipt(t *testing.T) {
 		return a
 	}
 	a := receiver(f.host)
+	if replace {
+		h.candidates(a, "before replacement")
+		h.dispatch(a)
+		supervisor.IsTerminated = true
+		must(t, h.Store.UpdateSession(h.ctx, supervisor))
+		supervisor = newSupervisor()
+	}
 	h.candidates(a, "idle")
 	c := h.claim("ao.notifySupervisor")
 	if runtime.AttentionScheduled(h.ctx, item, c.Effect.SourceEvidence) {
@@ -369,7 +385,7 @@ func TestImplementationSupervisorReceipt(t *testing.T) {
 	if r := a.Execute(h.ctx, c); r.Unknown || r.Failure != "" {
 		t.Fatal(r)
 	}
-	if !runtime.AttentionScheduled(h.ctx, item, c.Effect.SourceEvidence) {
+	if runtime.AttentionRecipient(h.ctx, item, c.Effect.SourceEvidence) != supervisor.ID {
 		t.Fatal("missing receipt for the original item and supervisor")
 	}
 	foreign := item
@@ -381,6 +397,13 @@ func TestImplementationSupervisorReceipt(t *testing.T) {
 	foreign.ID = "different-item"
 	if runtime.AttentionScheduled(h.ctx, foreign, c.Effect.SourceEvidence) {
 		t.Fatal("accepted a different queue item")
+	}
+	if replace {
+		// Recovery must match the issued command even if the recipient
+		// has itself been replaced before the daemon saves the result.
+		supervisor.IsTerminated = true
+		must(t, h.Store.UpdateSession(h.ctx, supervisor))
+		newSupervisor()
 	}
 	h.restart()
 	a = receiver(liveHost(h, f.sessions, &reactionSink{}, &nativeLauncher{}))

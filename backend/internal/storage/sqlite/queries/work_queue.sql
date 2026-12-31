@@ -48,6 +48,16 @@ INSERT INTO work_queue_items(task_group_id,id,project_id,lane_id,position,title,
 -- name: GetWorkQueueItem :one
 SELECT * FROM work_queue_items WHERE id=?;
 
+-- name: WorkQueueSupervisor :one
+-- A stop suspends delivery without transferring ownership. Select the
+-- supervisor before checking whether its controller can receive input.
+SELECT s.id, s.activity_state, s.hibernated_at FROM work_queue_items i
+JOIN sessions s ON s.project_id = i.project_id
+WHERE i.id = ? AND i.orchestrator_id <> ''
+ AND s.kind = 'orchestrator' AND s.is_terminated = FALSE
+ORDER BY (s.id = i.orchestrator_id) DESC, s.created_at DESC, s.updated_at DESC, s.id DESC
+LIMIT 1;
+
 -- name: FindWorkQueueItemForSession :one
 SELECT i.* FROM work_queue_items i JOIN sessions s ON s.id=sqlc.arg(session_id)
 LEFT JOIN sessions p ON p.id=s.task_parent_id

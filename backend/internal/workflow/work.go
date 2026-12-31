@@ -1,10 +1,15 @@
 package workflow
 
-import "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+import (
+	"slices"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
 
 // RequestSettlement preserves receipt order, including the first pending
 // request masking later uncertain deliveries until it settles.
-func RequestSettlement(item string, lead, supervisor domain.SessionID, requests []domain.CoordinationWork) Check {
+func RequestSettlement(item domain.WorkQueueItem, requests []domain.CoordinationWork, sessions []domain.SessionRecord) Check {
 	if len(requests) > 1000 {
 		return Check{State: Failed, Reason: "request_limit"}
 	}
@@ -14,14 +19,31 @@ func RequestSettlement(item string, lead, supervisor domain.SessionID, requests 
 			return Check{State: Blocked, Reason: "request_active", Evidence: w.ID}
 		case w.Outcome == "delivery_unknown" || w.WakeState == "delivery_unknown":
 			return Check{State: Unknown, Reason: "delivery_unknown", Evidence: w.ID}
-		case item != "" && w.ID == domain.WorkQueueLeadRequestID(item) && w.Operation == "spawn" && w.CallerSessionID == supervisor && w.TargetSessionID == lead:
+		case item.ID != "" && w.ID == domain.WorkQueueLeadRequestID(item.ID) && w.Operation == "spawn" && w.CallerSessionID == item.OrchestratorID && w.TargetSessionID == item.LeadSessionID:
 			// The launch result notice is informational.
+			continue
+		case w.WakeState == "pending" && w.Outcome != "failed" && retiredSupervisorFollowup(item, w, sessions):
+			// Keep the original callback. Failures must wait for the queue's
+			// human intervention path even after the supervisor retires.
 			continue
 		case w.WakeState == "pending" || w.WakeState == "dispatching":
 			return Check{State: Blocked, Reason: "wake_pending", Evidence: w.ID}
 		}
 	}
 	return Check{State: Ready, Reason: "requests_settled"}
+}
+
+func retiredSupervisorFollowup(item domain.WorkQueueItem, w domain.CoordinationWork, sessions []domain.SessionRecord) bool {
+	m := w.MessageMetadata
+	if item.ID == "" || item.LeadSessionID == "" || w.TargetSessionID != item.LeadSessionID ||
+		(w.Operation != "send" && w.Operation != "steer") || !strings.HasPrefix(w.ID, "queue-followup-"+item.ID+"-") ||
+		m == nil || m.SourceKind != domain.MessageSourceQueue || m.Intent != domain.MessageIntentWorkflowFollowup ||
+		m.WorkItemID != item.ID || m.RequestID != w.ID {
+		return false
+	}
+	return slices.ContainsFunc(sessions, func(s domain.SessionRecord) bool {
+		return s.ID == w.CallerSessionID && s.ProjectID == item.ProjectID && s.Kind == domain.KindOrchestrator && s.IsTerminated
+	})
 }
 
 func Activity(id domain.SessionID, state domain.ActivityState, checkpoint bool) Check {

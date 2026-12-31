@@ -34,9 +34,10 @@ type Inspection struct {
 
 // Progress distinguishes proven ended work from active or uncertain ownership.
 type Progress struct {
-	State    string
-	Boundary string
-	Reason   string
+	State      string
+	Boundary   string
+	Reason     string
+	Supervisor domain.SessionID
 }
 
 func (s *Service) supervisionItem(ctx context.Context, id string, caller domain.SessionID, write bool) (domain.WorkQueueItem, error) {
@@ -51,10 +52,18 @@ func (s *Service) supervisionItem(ctx context.Context, id string, caller domain.
 	if err != nil {
 		return item, err
 	}
-	if !found || session.ProjectID != item.ProjectID || (caller == item.OrchestratorID && session.Kind != domain.KindOrchestrator) || (write && (session.IsTerminated || session.TaskAgentLocked || session.TaskAgentArchived)) {
+	if !found || session.ProjectID != item.ProjectID || (write && (session.IsTerminated || session.TaskAgentLocked || session.TaskAgentArchived)) {
 		return item, apierr.Forbidden("WORK_QUEUE_SCOPE", "The caller does not belong to this active queue workflow")
 	}
-	if caller != item.OrchestratorID {
+	if session.Kind == domain.KindOrchestrator {
+		supervisor, err := s.d.Store.WorkQueueSupervisor(ctx, item.ID)
+		if err != nil {
+			return item, err
+		}
+		if caller != supervisor {
+			return item, apierr.Forbidden("WORK_QUEUE_SCOPE", "Only this item's orchestrator can supervise its lead")
+		}
+	} else {
 		owned, found, err := s.d.Store.WorkQueueItemForSession(ctx, caller)
 		if err != nil {
 			return item, err
@@ -111,6 +120,9 @@ func (s *Service) Message(ctx context.Context, id string, caller domain.SessionI
 	if err != nil {
 		return domain.CoordinationWork{}, err
 	}
+	// Attribute this request and its completion callback to the authorized
+	// caller. The persisted item keeps the owner of the original spawn.
+	item.OrchestratorID = caller
 	work, err := s.d.Runtime.Message(ctx, item, requestID, message, delivery)
 	if err == nil {
 		s.WakeProject(item.ProjectID)
@@ -273,7 +285,22 @@ func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (P
 			return unknown, err
 		}
 	}
-	return plan.Attention(item, task, true, turn, requests), nil
+	progress := plan.Attention(item, task, true, turn, requests)
+	if progress.State != "needs_attention" || item.OrchestratorID == "" {
+		return progress, nil
+	}
+	supervisor, err := r.Store.WorkQueueSupervisor(ctx, item.ID)
+	if err != nil || supervisor == "" {
+		return unknown, err
+	}
+	progress.Supervisor = supervisor
+	if supervisor != item.OrchestratorID {
+		// The same unresolved problem needs a new delivery after replacement.
+		// Preserve existing request IDs for the original orchestrator.
+		hash := sha256.Sum256([]byte(progress.Boundary + "\n" + string(supervisor)))
+		progress.Boundary = hex.EncodeToString(hash[:12])
+	}
+	return progress, nil
 }
 
 // Supervision separates the idle/PR and review gates from the durable
@@ -423,11 +450,15 @@ func (r SessionRuntime) notifyAttention(ctx context.Context, item domain.WorkQue
 	if progress.State == "manual_intervention" || strings.HasPrefix(progress.Reason, manualInterventionPrefix) {
 		return fmt.Errorf("application failures require human intervention, not an orchestrator message")
 	}
+	supervisor := progress.supervisor(item)
 	boundary, saved, found, err := r.attentionRequest(ctx, item, progress.Boundary)
 	if err != nil {
 		return err
 	}
 	if found {
+		if saved.TargetSessionID != supervisor {
+			return fmt.Errorf("saved attention notice does not belong to this orchestrator")
+		}
 		if saved.Phase == "pending" || saved.Phase == "dispatching" {
 			return errRecoveryPending
 		}
@@ -441,7 +472,7 @@ func (r SessionRuntime) notifyAttention(ctx context.Context, item domain.WorkQue
 	}
 	guidance := fmt.Sprintf("Use this executable even if PATH has an older ao:\n%s work-queue inspect %s\nThen guide this lead with:\n%s work-queue message %s --request-id followup-%s --message '<next concrete step>' --delivery queue\nUse --delivery steer only for an active Chat correction.", command, item.ID, command, item.ID, progress.Boundary)
 	message := fmt.Sprintf("[AO project work queue: needs attention]\nItem %s, existing lead %s: %s\nA completed prompt is not a completed queue workflow. %s Every message has a completion callback. Inspect the saved completion target and honour human restrictions. Never diagnose or delegate diagnosis of Orchestrator, daemon, reviewer, harness or transport failures; daemon-owned retries are bounded and exhausted failures require human intervention. For a closed PR, explicit restrictions or a permanent permission/model/review blocker, report it to the human instead of reopening, relaxing permissions or repeatedly retrying. If the item is complete, stopped or cancelled, do not send work. Do not poll, sleep, spawn another lead or merely summarize the incomplete result.", item.ID, item.LeadSessionID, progress.Reason, guidance)
-	_, err = r.Coordination.TrackQueueInput(ctx, id, item.OrchestratorID, message, queueFollowupMetadata(item, id, progress.Reason))
+	_, err = r.Coordination.TrackQueueInput(ctx, id, supervisor, message, queueFollowupMetadata(item, id, progress.Reason))
 	if err != nil {
 		return err
 	}
@@ -463,7 +494,7 @@ func (r SessionRuntime) attentionRequest(ctx context.Context, item domain.WorkQu
 		if err != nil || !found {
 			return boundary, saved, found, err
 		}
-		if saved.ID != id || saved.CallerSessionID != item.OrchestratorID || saved.TargetSessionID != item.OrchestratorID || saved.Operation != "send" {
+		if saved.ID != id || saved.CallerSessionID != saved.TargetSessionID || saved.TargetSessionID == "" || saved.Operation != "send" {
 			return boundary, saved, false, fmt.Errorf("saved attention notice does not belong to this orchestrator")
 		}
 		if saved.Phase == "finished" && (saved.Outcome == "failed" || saved.Outcome == "delivery_unknown") {

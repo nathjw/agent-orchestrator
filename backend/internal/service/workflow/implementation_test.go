@@ -820,6 +820,43 @@ func TestImplementationDurableSCM(t *testing.T) {
 	}
 }
 
+func TestImplementationConflictReturnsWhileChecksBlockMerge(t *testing.T) {
+	h := fixture(t, implementation, false)
+	h.start()
+	a := bindPanel(h, nil)
+	sink := &reactionSink{}
+	a.Lifecycle = lifecycle.New(h.Store, sink)
+	_, err := h.Store.SetSessionAutoInjectCI(h.ctx, h.id.Root, true, h.now)
+	must(t, err)
+	pr := domain.PullRequest{Provider: "github", SessionID: h.id.Root, Number: 1, URL: "https://github.com/o/a/pull/1",
+		HeadSHA: "A", BaseSHA: "main-1", CI: domain.CIPassing, Review: domain.ReviewNone, UpdatedAt: h.now}
+	observe := func(source, raw, status string, state domain.Mergeability, want int) {
+		t.Helper()
+		pr.ProviderMergeable, pr.ProviderMergeStateStatus, pr.Mergeability = raw, status, state
+		must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+		saved, _, err := h.Store.GetPR(h.ctx, pr.URL)
+		must(t, err)
+		must(t, a.CaptureSCM(h.ctx, source, scm.RecordedObservation(saved, nil)))
+		must(t, h.Sweep(h.ctx, nil))
+		if len(h.view().Commands) != 0 {
+			h.dispatch(a)
+		}
+		if sink.messages != want || len(h.view().Commands) != 0 {
+			t.Fatalf("%s: got %d conflict messages, want %d", source, sink.messages, want)
+		}
+	}
+	observe("first", "CONFLICTING", "DIRTY", domain.MergeConflicting, 1)
+	pr.HeadSHA, pr.CI = "B", domain.CIPending
+	observe("recomputing", "UNKNOWN", "BLOCKED", domain.MergeBlocked, 1)
+	observe("still conflicting", "CONFLICTING", "DIRTY", domain.MergeConflicting, 1)
+	observe("rebased", "MERGEABLE", "BLOCKED", domain.MergeBlocked, 1)
+	a.Lifecycle = lifecycle.New(h.Store, sink)
+	pr.BaseSHA = "main-2"
+	observe("new conflict", "CONFLICTING", "DIRTY", domain.MergeConflicting, 2)
+	pr.CI = domain.CIPassing
+	observe("checks passed", "CONFLICTING", "DIRTY", domain.MergeConflicting, 2)
+}
+
 type nativeLauncher struct {
 	mu sync.Mutex
 	core.Launcher
