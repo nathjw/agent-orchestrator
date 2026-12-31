@@ -113,7 +113,8 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 	if err != nil {
 		return ClaimPRResult{}, err
 	}
-	if err := s.requireProjectPRRepository(ctx, project, prURL); err != nil {
+	previousURL, err := s.authorizePRRepository(ctx, project, prURL)
+	if err != nil {
 		return ClaimPRResult{}, err
 	}
 	if s.scm == nil || s.prClaimer == nil {
@@ -149,6 +150,9 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 	}
 	now := s.clock().UTC()
 	pr, checks, reviews, threads, comments := claimRowsFromSCM(id, obs, reviewMode, now, rec)
+	// Older claims may have only the registered URL. Keep it separate from
+	// any redirect GitHub returned for the URL the agent requested.
+	pr.ClaimOriginURL = previousURL
 	outcome, err := s.prClaimer.ClaimPR(ctx, pr, checks, reviews, threads, comments, reviewMode, opts.AllowTakeover)
 	if err != nil {
 		s.recordClaimed(ctx, id, pr, actionStatusForError(err), err)
@@ -186,10 +190,11 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 	return res, nil
 }
 
-func (s *Service) requireProjectPRRepository(ctx context.Context, project domain.ProjectRecord, prURL string) error {
+// authorizePRRepository returns the PR's former URL only for a verified transfer.
+func (s *Service) authorizePRRepository(ctx context.Context, project domain.ProjectRecord, prURL string) (string, error) {
 	mismatch := requireSameRepo(prURL, project.RepoOriginURL)
 	if mismatch == nil || (project.Config.CanonicalRepoURL != "" && requireSameRepo(prURL, project.Config.CanonicalRepoURL) == nil) {
-		return nil
+		return "", nil
 	}
 
 	// Check every exact match before looking up transfers. Only registered
@@ -205,31 +210,31 @@ func (s *Service) requireProjectPRRepository(ctx context.Context, project domain
 		}
 		for _, repo := range repos {
 			if requireSameRepo(prURL, repo.RepoOriginURL) == nil {
-				return nil
+				return "", nil
 			}
 			origins = append(origins, repo.RepoOriginURL)
 		}
 	}
-	if s.sameRenamedGitHubRepo(ctx, prURL, origins) {
-		return nil
+	if previousURL := s.previousGitHubPRURL(ctx, prURL, origins); previousURL != "" {
+		return previousURL, nil
 	}
-	return mismatch
+	return "", mismatch
 }
 
-// sameRenamedGitHubRepo accepts a rename or transfer only when GitHub resolves
+// previousGitHubPRURL accepts a rename or transfer only when GitHub resolves
 // a registered github.com origin and the PR repository to the same positive ID.
-func (s *Service) sameRenamedGitHubRepo(ctx context.Context, prURL string, origins []string) bool {
+func (s *Service) previousGitHubPRURL(ctx context.Context, prURL string, origins []string) string {
 	if s.githubRepos == nil {
-		return false
+		return ""
 	}
-	prHost, prOwner, prRepo, _, err := parsePRURL(prURL)
+	prHost, prOwner, prRepo, number, err := parsePRURL(prURL)
 	if err != nil || !strings.EqualFold(prHost, "github.com") {
-		return false
+		return ""
 	}
 	var prID int64
 	for _, origin := range origins {
 		if ctx.Err() != nil {
-			return false
+			return ""
 		}
 		id, err := domain.ParseRepositoryIdentity(strings.TrimSpace(origin))
 		if err != nil || id.Host != "github.com" {
@@ -242,15 +247,15 @@ func (s *Service) sameRenamedGitHubRepo(ctx context.Context, prURL string, origi
 		if prID == 0 {
 			target, err := s.githubRepos.ResolveGitHubRepository(ctx, prOwner, prRepo)
 			if err != nil || target.ID <= 0 {
-				return false
+				return ""
 			}
 			prID = target.ID
 		}
 		if registered.ID == prID {
-			return true
+			return prURLFromParts(id.Host, id.Namespace, id.Name, number)
 		}
 	}
-	return false
+	return ""
 }
 
 func (s *Service) fetchClaimObservation(ctx context.Context, ref ports.SCMPRRef) (ports.SCMObservation, error) {

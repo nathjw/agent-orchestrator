@@ -105,6 +105,13 @@ WHERE pr.url = COALESCE(
     sqlc.arg(url)
 );
 
+-- name: ListGitHubPRAliasTargets :many
+-- A registered GitHub origin can differ in case from the stored PR URL.
+-- Include each spelling so the claim checks every existing owner.
+SELECT url FROM pr WHERE url = sqlc.arg(url) COLLATE NOCASE
+UNION
+SELECT canonical_url AS url FROM pr_url_alias WHERE alias_url = sqlc.arg(url) COLLATE NOCASE;
+
 -- name: GetPRByProviderIdentity :one
 SELECT *
 FROM pr

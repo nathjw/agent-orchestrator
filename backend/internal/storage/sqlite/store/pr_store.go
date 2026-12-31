@@ -134,7 +134,7 @@ func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []dom
 		return ports.ClaimOutcome{}, err
 	}
 
-	initial, err := findPRIdentityCandidates(ctx, s.qr, pr)
+	initial, _, err := findPRIdentityCandidates(ctx, s.qr, pr)
 	if err != nil {
 		return ports.ClaimOutcome{}, err
 	}
@@ -163,7 +163,7 @@ func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []dom
 		if err != nil {
 			return err
 		}
-		candidates, err := findPRIdentityCandidates(ctx, q, pr)
+		candidates, _, err := findPRIdentityCandidates(ctx, q, pr)
 		if err != nil {
 			return err
 		}
@@ -326,7 +326,7 @@ func normalizedPRIdentity(pr domain.PullRequest) domain.PullRequest {
 }
 
 func resolveWeakPRAlias(ctx context.Context, q *gen.Queries, pr domain.PullRequest, rejectReassignment bool) (domain.PullRequest, error) {
-	if pr.ProviderID != "" || pr.URLAlias != "" {
+	if pr.ProviderID != "" || pr.URLAlias != "" || pr.ClaimOriginURL != "" {
 		return pr, nil
 	}
 	existing, err := q.GetPRByURLOrAlias(ctx, pr.URL)
@@ -360,10 +360,10 @@ func resolveWeakPRAlias(ctx context.Context, q *gen.Queries, pr domain.PullReque
 }
 
 func upsertPRWithIdentity(ctx context.Context, q *gen.Queries, pr domain.PullRequest, rejectReassignment bool) error {
-	if pr.ProviderID == "" && pr.URLAlias == "" {
+	if pr.ProviderID == "" && pr.URLAlias == "" && pr.ClaimOriginURL == "" {
 		return q.UpsertPR(ctx, genPRParams(pr))
 	}
-	candidates, err := findPRIdentityCandidates(ctx, q, pr)
+	candidates, alias, err := findPRIdentityCandidates(ctx, q, pr)
 	if err != nil {
 		return err
 	}
@@ -400,15 +400,17 @@ func upsertPRWithIdentity(ctx context.Context, q *gen.Queries, pr domain.PullReq
 			return err
 		}
 	}
-	if pr.URLAlias != "" && pr.URLAlias != pr.URL {
-		if err := q.UpsertPRAlias(ctx, gen.UpsertPRAliasParams{AliasURL: pr.URLAlias, CanonicalURL: pr.URL}); err != nil {
+	if alias != "" && alias != pr.URL {
+		if err := q.UpsertPRAlias(ctx, gen.UpsertPRAliasParams{AliasURL: alias, CanonicalURL: pr.URL}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func findPRIdentityCandidates(ctx context.Context, q *gen.Queries, pr domain.PullRequest) (map[string]gen.PR, error) {
+// Return only an alias that can safely be persisted. A reused repository path
+// must neither move a different PR nor hide it behind the new URL.
+func findPRIdentityCandidates(ctx context.Context, q *gen.Queries, pr domain.PullRequest) (map[string]gen.PR, string, error) {
 	candidates := map[string]gen.PR{}
 	addCandidate := func(row gen.PR, err error) error {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -421,21 +423,43 @@ func findPRIdentityCandidates(ctx context.Context, q *gen.Queries, pr domain.Pul
 		return nil
 	}
 	if err := addCandidate(q.GetPR(ctx, pr.URL)); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if pr.URLAlias != "" && pr.URLAlias != pr.URL {
-		if err := addCandidate(q.GetPRByURLOrAlias(ctx, pr.URLAlias)); err != nil {
-			return nil, err
+	alias := pr.URLAlias
+	for _, previous := range []string{pr.URLAlias, pr.ClaimOriginURL} {
+		if previous == "" || previous == pr.URL {
+			continue
+		}
+		urls, lookup := []string{previous}, q.GetPRByURLOrAlias
+		if pr.Provider == "github" && pr.Host == "github.com" {
+			var err error
+			urls, err = q.ListGitHubPRAliasTargets(ctx, previous)
+			if err != nil {
+				return nil, "", err
+			}
+			lookup = q.GetPR
+		}
+		for _, url := range urls {
+			row, err := lookup(ctx, url)
+			if err == nil && row.ProviderID != "" && pr.ProviderID != "" && row.ProviderID != pr.ProviderID {
+				if previous == alias {
+					alias = ""
+				}
+				continue
+			}
+			if err := addCandidate(row, err); err != nil {
+				return nil, "", err
+			}
 		}
 	}
 	if pr.ProviderID != "" && pr.Provider != "" && pr.Host != "" {
 		if err := addCandidate(q.GetPRByProviderIdentity(ctx, gen.GetPRByProviderIdentityParams{
 			Provider: pr.Provider, Host: pr.Host, ProviderID: pr.ProviderID,
 		})); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
-	return candidates, nil
+	return candidates, alias, nil
 }
 
 func movePRAliasRows(ctx context.Context, q *gen.Queries, previousURL, canonicalURL string) error {

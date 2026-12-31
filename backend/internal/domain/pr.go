@@ -45,6 +45,9 @@ type PRFacts struct {
 // generated sqlite row type so storage details do not leak outside sqlite.
 type PullRequest struct {
 	URL string
+	// ClaimOriginURL identifies an existing claim under a registered GitHub
+	// origin verified by repository ID. It is only a lookup key for the claim.
+	ClaimOriginURL string `json:"-"`
 	// URLAlias is a transient provider-resolved URL that should point at URL.
 	// It is persisted in the alias table, not in the pr row itself.
 	URLAlias     string

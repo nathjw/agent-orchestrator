@@ -92,7 +92,8 @@ func transferredWorkspaceChild(t *testing.T, alias string) (*sqlite.Store, *Serv
 	st := sqlitetest.MustOpen(t)
 	now := time.Now().UTC()
 	project := domain.ProjectRecord{ID: "ws", Path: t.TempDir(), Kind: domain.ProjectKindWorkspace, RegisteredAt: now}
-	repos := []domain.WorkspaceRepoRecord{{Name: "web", RelativePath: "web", RepoOriginURL: "git@github.com:acme/web.git", RegisteredAt: now}}
+	// The remote's casing need not match GitHub's spelling of the old PR URL.
+	repos := []domain.WorkspaceRepoRecord{{Name: "web", RelativePath: "web", RepoOriginURL: "git@github.com:Acme/Web.git", RegisteredAt: now}}
 	if err := st.UpsertWorkspaceProject(t.Context(), project, repos); err != nil {
 		t.Fatal(err)
 	}
@@ -110,9 +111,18 @@ func transferredWorkspaceChild(t *testing.T, alias string) (*sqlite.Store, *Serv
 
 func TestClaimPRTransferredWorkspaceChildPreservesActiveOwner(t *testing.T) {
 	const oldURL = "https://github.com/acme/web/pull/7"
-	for _, tc := range []struct{ name, ref, storedID, alias string }{
-		{"new URL with same PR ID", "https://github.com/new/web/pull/7", "PR_web_7", ""},
-		{"redirected URL with no stored ID", oldURL, "", oldURL},
+	const newURL = "https://github.com/new/web/pull/7"
+	const mixedCaseURL = "https://github.com/New/Web/pull/7"
+	for _, tc := range []struct {
+		name, ref, storedID, alias string
+		distinct                   bool
+	}{
+		{"new URL with same PR ID", newURL, "PR_web_7", "", false},
+		{"redirected URL with no stored ID", oldURL, "", oldURL, false},
+		{"new URL with no stored ID or redirect", newURL, "", "", false},
+		{"new URL with a case-only redirect", mixedCaseURL, "", mixedCaseURL, false},
+		{"new URL with different PR ID", newURL, "PR_other", "", true},
+		{"redirected URL with different PR ID", oldURL, "PR_other", oldURL, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -130,13 +140,26 @@ func TestClaimPRTransferredWorkspaceChildPreservesActiveOwner(t *testing.T) {
 			}
 			owner, claimant := create(), create()
 			// The observer has not yet refreshed the original owner's PR after the transfer.
+			checks := []domain.PullRequestCheck{{Name: "build", CommitHash: "before", Status: domain.PRCheckPassed, CreatedAt: now}}
 			if err := st.WriteSCMObservation(ctx, domain.PullRequest{
 				URL: oldURL, SessionID: owner, Number: 7, Provider: "github", Host: "github.com",
 				Repo: "acme/web", ProviderID: tc.storedID, UpdatedAt: now,
-			}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			}, checks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 				t.Fatal(err)
 			}
 			_, err := svc.ClaimPR(ctx, claimant, tc.ref, ClaimPROptions{AllowTakeover: false})
+			if tc.distinct {
+				if err != nil {
+					t.Fatalf("claim of distinct PR failed: %v", err)
+				}
+				if old, ok, err := st.GetPR(ctx, oldURL); err != nil || !ok || old.URL != oldURL || old.SessionID != owner || old.ProviderID != tc.storedID {
+					t.Fatalf("conflicting PR was replaced or aliased: %+v, err = %v", old, err)
+				}
+				if current, ok, err := st.GetPR(ctx, newURL); err != nil || !ok || current.SessionID != claimant || current.ProviderID != "PR_web_7" {
+					t.Fatalf("current PR = %+v, err = %v", current, err)
+				}
+				return
+			}
 			if !errors.Is(err, ports.ErrPRClaimedByActiveSession) {
 				t.Fatalf("claim error = %v, want active owner rejection", err)
 			}
@@ -145,6 +168,19 @@ func TestClaimPRTransferredWorkspaceChildPreservesActiveOwner(t *testing.T) {
 			}
 			if prs, err := st.ListPRsBySession(ctx, claimant); err != nil || len(prs) != 0 {
 				t.Fatalf("claimant PRs = %+v, err = %v", prs, err)
+			}
+			result, err := svc.ClaimPR(ctx, claimant, tc.ref, ClaimPROptions{AllowTakeover: true})
+			if err != nil || len(result.TakenOverFrom) != 1 || result.TakenOverFrom[0] != owner {
+				t.Fatalf("takeover from %v, want %s, err = %v", result.TakenOverFrom, owner, err)
+			}
+			if moved, ok, err := st.GetPR(ctx, oldURL); err != nil || !ok || moved.URL != newURL || moved.SessionID != claimant {
+				t.Fatalf("previous URL after takeover = %+v, err = %v", moved, err)
+			}
+			if prs, err := st.ListPRsBySession(ctx, owner); err != nil || len(prs) != 0 {
+				t.Fatalf("previous owner still has PRs = %+v, err = %v", prs, err)
+			}
+			if history, err := st.ListChecks(ctx, newURL); err != nil || len(history) != 1 || history[0].CommitHash != "before" {
+				t.Fatalf("check history after takeover = %+v, err = %v", history, err)
 			}
 		})
 	}
