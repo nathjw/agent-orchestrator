@@ -149,6 +149,11 @@ func (s *Service) Preview(ctx context.Context, rawURL string) (Preview, error) {
 	}
 	fetchCtx := context.WithoutCancel(ctx)
 	results := s.flight.DoChan(key, func() (any, error) {
+		// A previous fetch can fill the cache and leave the group between
+		// our initial miss and DoChan starting this new flight.
+		if e, ok := s.lookup(key); ok {
+			return e.result()
+		}
 		detached, cancel := context.WithTimeout(fetchCtx, s.fetchTimeout)
 		defer cancel()
 		p, failure, fetchErr := s.fetchRecovered(detached, pageURL)
