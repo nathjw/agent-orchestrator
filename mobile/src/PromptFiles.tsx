@@ -4,7 +4,7 @@ import { withAttachmentReferences } from "../../frontend/src/renderer/components
 import { Download, canDownload } from "./Download";
 import { FileIcon } from "./ActionRow";
 import { HostError, rasterUrl, type PairedClient, type PromptAttachment, type Session } from "./client";
-import { PromptRefresh, sizeLabel, type PromptTarget } from "./Evidence";
+import { promptDocumentKind, PromptRefresh, sizeLabel, type PromptTarget } from "./Evidence";
 import type { Message } from "./conversation";
 
 // Older hosts put workspace uploads in the prompt text alone. The sending
@@ -128,6 +128,7 @@ export function PromptFiles({ content, files = [], gallery, sequence = 0, pendin
 		}
 		flushGallery();
 		const number = numbered && <span className="prompt-ordinal" aria-hidden="true">{ordinal} </span>;
+		const documentKind = request && promptDocumentKind(request);
 		if (!projected) {
 			rows.push(<small key={i}>
 				<span className="sr-only">{position} · </span>{number}
@@ -138,11 +139,10 @@ export function PromptFiles({ content, files = [], gallery, sequence = 0, pendin
 			</small>);
 		} else rows.push(<details key={i} className="prompt-file">
 			<summary><FileIcon path={file.name} />{number}<bdi>{file.name}</bdi><span className="sr-only"> · {position}</span><ChevronRight /></summary>
-			{request && gallery && !request.reviewId && /\.zip$/i.test(request.name) &&
-				["application/zip", "application/x-zip-compressed", "application/octet-stream"].includes(request.mimeType.toLowerCase()) &&
+			{request && gallery && documentKind &&
 				<button className="ghost" aria-label={"Open " + request.name + " · " + position}
 					onClick={() => gallery.open({ handle: gallery.handle, project: gallery.row.projectId ?? "", prompt: request })}>
-					<FileIcon path={request.name} />Open ZIP
+					<FileIcon path={request.name} />Open {documentKind}
 				</button>}
 			{request && gallery ? <Download source={{ kind: "prompt", handle: gallery.handle, ...request }} display="row"
 				stale={() => refreshEntry?.(sequence, request.token)} /> :

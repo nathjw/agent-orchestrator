@@ -23,7 +23,7 @@ vi.mock("../../renderer/hooks/useWorkspaceQuery", async original => ({
 
 // Same project, prompt, time and zone as TestAutomationCreatePostsDaemonContract.
 const morning: Automation = {
-	id: "automation-1", projectId: "demo", displayName: "Morning", prompt: "Review",
+	id: "automation-1", projectId: "demo", revision: 1, displayName: "Morning", prompt: "Review",
 	rrule: "DTSTART;TZID=Asia/Calcutta:20260825T090000\nRRULE:FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0",
 	timezone: "Asia/Calcutta", nextRunAt: "2026-08-26T03:30:00Z", enabled: true, kind: "worker",
 	templateId: "custom", useCase: "other", createdAt: "2026-08-25T03:30:00Z", updatedAt: "2026-08-25T03:30:00Z",

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -21,6 +22,28 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
+
+func TestQueuePromptFilesSurviveInputReceipt(t *testing.T) {
+	ctx := t.Context()
+	s, st, _, _, driver, item, root := ownedInputFixtureAt(t, t.TempDir(), settingsFixture(),
+		AttachmentInput{Name: "brief.md", MimeType: "text/markdown", Content: []byte("# Brief"), Ext: ".md"})
+	sweep(t, s, 1)
+	owner, found, err := st.GetSession(ctx, root.TargetSessionID)
+	require.NoError(t, err)
+	require.True(t, found)
+	turn := driver.turns[owner.ClientRequestID]
+	require.NoError(t, st.RecordConversationInputReceipt(ctx, turn.provider, turn.provider, time.Now().UTC()))
+	page, err := st.LoadConversationSnapshotPage(ctx, turn.conversation, 0, 1)
+	require.NoError(t, err)
+	require.Len(t, page.Messages, 1)
+	msg := page.Messages[0]
+	require.NotNil(t, msg.Presentation)
+	require.Equal(t, "processed", msg.Presentation.Delivery.State)
+	files, prompt, _ := s.PromptFiles(ctx, owner, msg)
+	require.Equal(t, msg.Text, prompt)
+	require.Len(t, files, 1)
+	require.Equal(t, item.Attachments[0], files[0].Saved)
+}
 
 func TestQueueAttachmentsPersistEditReplayAndScope(t *testing.T) {
 	s, st, _ := fixture(t)

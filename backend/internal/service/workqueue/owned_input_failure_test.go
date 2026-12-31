@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -58,7 +59,7 @@ func (d *ownedInputDriver) Submit(ctx context.Context, target domain.SessionID, 
 	turn := fmt.Sprintf("owned-input-turn-%d", d.submits)
 	now := time.Now().UTC()
 	if _, err := d.store.AppendUserMessage(ctx, conversation.ID, target, "owned-input-generation", domain.ConversationMessage{
-		ID: "message-" + turn, Text: text, ClientMessageID: key, Origin: domain.MessageOriginAutomation,
+		ID: "message-" + turn, Text: text, ClientMessageID: key, Origin: domain.MessageOriginAutomation, MessageMetadata: metadata,
 	}, turn, now); err != nil {
 		return err
 	}
@@ -104,11 +105,16 @@ func ownedInputFixtureWithSettings(t *testing.T, settings domain.WorkQueueSettin
 	return ownedInputFixtureAt(t, t.TempDir(), settings)
 }
 
-func ownedInputFixtureAt(t *testing.T, dir string, settings domain.WorkQueueSettings) (*Service, *sqlite.Store, *SessionRuntime, *coordination.Service, *ownedInputDriver, domain.WorkQueueItem, domain.CoordinationWork) {
+func ownedInputFixtureAt(t *testing.T, dir string, settings domain.WorkQueueSettings, files ...AttachmentInput) (*Service, *sqlite.Store, *SessionRuntime, *coordination.Service, *ownedInputDriver, domain.WorkQueueItem, domain.CoordinationWork) {
 	t.Helper()
 	s, st, _ := fixtureAt(t, dir)
 	s.d.Notifications = notify.New(notify.Deps{Store: st})
-	i, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "owned-input", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement owned-input", Settings: &settings})
+	input := ItemInput{Title: "Test work", ClientRequestID: "owned-input", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement owned-input", Settings: &settings}
+	if len(files) > 0 {
+		s.d.Attachments = attachmentstore.New(dir)
+		input.Attachments = &files
+	}
+	i, err := s.Create(t.Context(), "p", input)
 	if err != nil {
 		t.Fatal(err)
 	}

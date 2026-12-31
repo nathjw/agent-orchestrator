@@ -360,7 +360,9 @@ internal class Operation private constructor(
                 val raster = mime in setOf("image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp")
                 val archive = !thumbnail && name.endsWith(".zip", true) &&
                     mime.lowercase() in setOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
-                require(raster || (save || archive) && "reviewId" !in args)
+                val markdown = !thumbnail && name.substringAfterLast('.', "").lowercase() in setOf("md", "markdown") &&
+                    mime.substringBefore(';').trim().lowercase() in setOf("text/markdown", "text/plain", "text/x-markdown", "application/octet-stream")
+                require(raster || (save || archive || markdown) && "reviewId" !in args)
                 val route = if (raster && "reviewId" !in args) "image" else "attachment"
                 url.addPathSegments("sessions/${args.identifier("sessionId")}/conversation/$route")
                     .addQueryParameter("sequence", args.positive("sequence").toString())

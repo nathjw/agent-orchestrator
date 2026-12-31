@@ -354,11 +354,37 @@ func TestMobilePromptImages(t *testing.T) {
 	queue.work = domain.CoordinationWork{ID: key, CallerSessionID: "boss", Operation: "spawn", TargetSessionID: owner.ID, RequestHash: fmt.Sprintf("%x", sha256.Sum256(payload)), PayloadJSON: string(payload)}
 	owner.ClientRequestID, owner.ClientRequestHash = domain.CoordinationWorkDeliveryID(key), queue.work.RequestHash
 	msg.Text, msg.ClientMessageID, msg.Origin = prompt, owner.ClientRequestID, "automation"
-	msg.MessageMetadata = &domain.MessageMetadata{SourceKind: domain.MessageSourceQueue, WorkItemID: item.ID, RequestID: key, Intent: domain.MessageIntentTaskStartRequest}
+	msg.MessageMetadata = &domain.MessageMetadata{Version: 1, SourceKind: domain.MessageSourceQueue, WorkItemID: item.ID, RequestID: key, Intent: domain.MessageIntentTaskStartRequest}
 	chat.snapshot.Messages[0] = msg
 	row := page().Messages[0]
 	require.Equal(t, "Design\n\nSaved workflow", row.Text)
 	require.Len(t, row.PromptFiles, 3)
+	// Recording provider acceptance bumps the queue notice revision without
+	// editing the assignment. Reissue the files under the new revision only.
+	pending := attachment(row.PromptFiles[0].Token)
+	accepted := time.Now().UTC()
+	msg.Revision++
+	msg.UpdatedAt = accepted
+	chat.snapshot.Messages[0] = msg
+	require.Empty(t, page().Messages[0].PromptFiles, "a revision without a receipt is not a verified opening")
+	msg.Presentation = &domain.MessagePresentation{Version: 1, Direction: "incoming", Metadata: msg.MessageMetadata,
+		Source:   domain.MessagePresentationReference{Kind: "conversation_message", ID: msg.ID},
+		Text:     domain.MessagePresentationReference{Kind: "conversation_message", ID: msg.ID, Field: "text"},
+		Delivery: domain.MessageDelivery{State: "processed", Evidence: "provider_input_receipt", ProcessedAt: &accepted}}
+	chat.snapshot.Messages[0] = msg
+	request(pending, "", 409)
+	row = page().Messages[0]
+	require.Equal(t, "Design\n\nSaved workflow", row.Text)
+	require.Len(t, row.PromptFiles, 3)
+	require.True(t, row.PromptFiles[2].Opening)
+	require.NotNil(t, row.Presentation)
+	require.Equal(t, "processed", row.Presentation.Delivery.State)
+	chat.snapshot.Messages[0].Text = "Edited " + prompt
+	require.Empty(t, page().Messages[0].PromptFiles)
+	chat.snapshot.Messages[0] = msg
+	chat.snapshot.Messages[0].Revision++
+	require.Empty(t, page().Messages[0].PromptFiles)
+	chat.snapshot.Messages[0] = msg
 	require.Equal(t, "<html>", request(attachment(row.PromptFiles[0].Token), "", 200))
 	request(image(row.PromptFiles[0].Token), "", 409)
 	request(image(row.PromptFiles[1].Token), "", 404)
