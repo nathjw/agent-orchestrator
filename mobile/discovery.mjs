@@ -233,6 +233,8 @@ try {
 		if (window.automationReply) {
 			tasks[0].taskType = "implementation";
 			tasks[0].artifactFiles = [taskFile("Field report.md", "output")];
+			tasks.push({ ...tasks[0], id: "digest-session", projectId: "", displayName: "Daily report",
+				taskType: "planning", status: "idle", activity: { state: "idle" } });
 		}
 		if (downloads) {
 			tasks[0].artifactFiles = ["Survey.html", "Review.md", "Cover.png", "Checks.pdf", "comparisons.zip", "Notes.txt", "Design.bin"]

@@ -3,6 +3,12 @@ import type { DraftSession } from "./draftBridge";
 const fields = new Set(["draft", "title", "files", "form", "settings", "changed", "quote", "answers",
 	"choice", "notes", "edits", "new", "Title-range", "Title · optional-range", "Max cost · USD-range"]);
 
+// The old editor saved the title, prompt, selection and retry ID separately.
+// Drop the entire namespace, including partial writes, before reading any value.
+export function retiredEditor(name: string) {
+	return name.startsWith("[") && JSON.parse(name)[3] === "automation/editor";
+}
+
 export function draftField(name: string) {
 	if (!name.startsWith("[")) return false;
 	const parts = JSON.parse(name);
@@ -29,7 +35,8 @@ export class DraftStore {
 		private settled?: () => void) {
 		for (const [key, value] of Object.entries(session.entries)) {
 			if (!draftField(key)) throw new Error("Invalid field");
-			this.values.set(key, JSON.parse(value));
+			if (retiredEditor(key)) this.set(key, undefined);
+			else this.values.set(key, JSON.parse(value));
 		}
 	}
 

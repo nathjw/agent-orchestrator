@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from "react";
 import { ChevronRight, CircleAlert, CircleCheck, CircleStop, Clock, FileText, History, Info, MessageSquare } from "lucide-react";
-import { bridgeIdentifier, readRun, runResult, scheduleClock, type RunPin, type Schedule } from "./automationModel";
+import { bridgeIdentifier, readRun, runResult, scheduleClock, terminalRun, type RunPin, type Schedule } from "./automationModel";
 import { HostError, type Automation, type AutomationDetailRecord, type AutomationRun, type PairedClient } from "./client";
 import { instance, taskRoute, useLive, valid, type Query } from "./discovery";
 import type { Host } from "./hosts";
@@ -145,9 +145,10 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 	const result = run && runResult(run, turn?.outcome);
 	const answer = turn?.answer;
 	const long = answer && (answer.length > 800 || answer.split("\n", 12).length === 12);
-	const error = run?.errorMessage || turn?.error;
+	const error = turn?.error || run?.errorMessage;
+	const interaction = result === "Failed" && error?.includes("unexpectedly requested human approval or input");
 	const blocked = run?.status === "failed" && !run.sessionId && !run.startedAt && run.stage === "spawn";
-	const finished = run?.status === "completed" || run?.status === "failed";
+	const finished = run && terminalRun(run);
 	return <>
 		<ScreenHeader title={"Run " + pin.id} notice={join(host.label, settings?.displayName ?? name)} />
 		<ReadingPane scope={scope} label="Run details" refresh={() => Promise.all([refresh(), query.refreshIfIdle()])}>
@@ -162,6 +163,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				{run.stage && run.stage !== "completed" && <p>Stage · {capitalise(run.stage)}</p>}
 				{turn && !finished && <p>Agent outcome · {capitalise(turn.outcome)}. The run has not finished.</p>}
 				{error && <div className="schedule-error">{error.split("\n")[0].slice(0, 180)}</div>}
+				{interaction && <p>No approval is pending. Earlier actions may have completed. Review the agent and policy before the next run.</p>}
 				{answer ? <>
 					<article className="markdown-body"><FileMarkdown anchor="answer"
 						text={long && !full ? answer.slice(0, 240).split("\n", 4).join("\n").trimEnd() + "…" : answer} /></article>
@@ -171,7 +173,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				{turn?.truncated && <p>The host saved only part of this answer.</p>}
 				<RunLinks row={run} project={target.projectId} client={query.verified ? client : undefined} open={nav.open} files={turn?.artifacts} />
 				<Timeline {...detail} />
-				{settings ? <VersionFacts row={settings} /> : <p>Historical settings unavailable. The original model and instructions are unknown.</p>}
+				{settings ? <VersionFacts row={settings} effective={turn?.effectiveApprovalMode} /> : <p>Historical settings unavailable. The original model and instructions are unknown.</p>}
 				{(detail.brief || settings) && <button className="ghost" data-anchor="brief" onClick={() => show(true)}>
 					<FileText />{detail.brief ? "Agent brief" : "Saved instructions"}{!!run.revision && " · v" + run.revision}</button>}
 				<Disclosure technical open={diagnostics} toggle={() => expand(!diagnostics)}>
@@ -187,6 +189,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				</Disclosure>
 				{brief && <Sheet title="Agent brief" subtitle={join(host.label, !!run.revision && "Version " + run.revision)}
 					close={() => show(false)} actions={<button onClick={() => show(false)}>Done</button>}>
+					{settings && <VersionFacts row={settings} effective={turn?.effectiveApprovalMode} />}
 					{settings && settings.prompt !== detail.brief && <><strong>Saved instructions</strong>
 						<div className="schedule-prompt">{settings.prompt}</div></>}
 					{detail.brief ? <><strong>{turn ? "Prompt as run" : "Prepared prompt"}</strong>

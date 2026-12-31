@@ -1,6 +1,8 @@
 import { useState } from "react";
-import { Bot, CalendarClock, ChevronDown, GitBranch, History } from "lucide-react";
-import type { Automation, AutomationVersion } from "./client";
+import { Bot, CalendarClock, ChevronDown, GitBranch, History, Layers, ShieldCheck } from "lucide-react";
+import { approvalCopyFor, approvalOrder } from "../../packages/product-ui/src/approval";
+import type { ScheduledAgent } from "./scheduledAgent";
+import type { Automation, AutomationVersion, WorkerProfile } from "./client";
 import { scheduleClock, scheduleLabel } from "./automationModel";
 import { Choice } from "./Choice";
 import { Sheet } from "./Surface";
@@ -9,23 +11,51 @@ import { agentName, capitalise, Fact, join } from "./WorkFacts";
 const settings = {
 	displayName: "Title", enabled: "Schedule state", timezone: "Time zone", rrule: "Schedule rule",
 	target: "Target", projectId: "Project", kind: "Agent type", harness: "Harness", accountId: "Account",
+	approvalMode: "Approval policy", useMemories: "Use memories", memoryScope: "Memory source",
 	model: "Model", effort: "Reasoning effort", mode: "Mode", templateId: "Template", useCase: "Use case", prompt: "Instructions",
 };
 
 type Field = keyof typeof settings;
 const fields = Object.keys(settings) as Field[];
+type Launch = AutomationVersion | Automation | WorkerProfile;
+function policyLabel(row: Launch, value = row.approvalMode) {
+	const mode = approvalOrder.find(m => m === value);
+	return mode ? approvalCopyFor(row.harness)[mode].label : value || "Not recorded";
+}
+
+export function LaunchFacts({ row, effective, agent }: { row: Launch; effective?: string; agent?: ScheduledAgent }) {
+	if ("kind" in row && !row.approvalMode && !effective) {
+		return <Fact icon={Bot} name="Model" note={join(row.harness && agentName(row.harness), row.accountId, row.mode)}>
+			{join(row.model || "Model unknown", row.effort && capitalise(row.effort))}
+		</Fact>;
+	}
+	return <>
+		<Fact icon={Bot} name="Agent" note={agent?.modelLabel || join(row.model || "Default model", row.effort && capitalise(row.effort))}>
+			{agent?.recipient || join(row.harness && agentName(row.harness), row.accountId || "Default login")}
+		</Fact>
+		{(row.approvalMode || effective) && <>
+			<Fact icon={ShieldCheck} name="Approval policy" note={effective && effective !== row.approvalMode && "Saved · " + policyLabel(row)}>
+				{policyLabel(row, effective)}</Fact>
+			<Fact icon={Layers} name="AO memories">{row.useMemories ?
+				row.memoryScope === "project" ? "Project memories" : row.memoryScope === "host" ? "Host memories" : "Source unknown" : "Off"}</Fact>
+		</>}
+	</>;
+}
+
 function display(key: Field, row: AutomationVersion) {
 	const value = row[key];
+	if (key === "approvalMode") return policyLabel(row);
+	if (key === "useMemories") return value ? "On" : "Off";
+	if (key === "memoryScope" && !row.useMemories) return "Off";
+	if (key === "target" && value === "standalone") return "No repository";
 	if (typeof value === "boolean") return value ? "Active" : "Paused";
-	if (key === "projectId" && row.target === "standalone") return "No project";
+	if (key === "projectId" && row.target === "standalone") return "No repository";
 	return value || "Not recorded";
 }
 
-export function VersionFacts({ row }: { row: AutomationVersion }) {
+export function VersionFacts({ row, effective }: { row: AutomationVersion; effective?: string }) {
 	return <dl className="review-facts">
-		<Fact icon={Bot} name="Model" note={join(row.harness && agentName(row.harness), row.accountId, row.mode)}>
-			{join(row.model || "Model unknown", row.effort ? capitalise(row.effort) : "Effort unknown")}
-		</Fact>
+		<LaunchFacts row={row} effective={effective} />
 		<Fact icon={CalendarClock} name={"Version " + row.revision} note={row.timezone}>
 			<span className="schedule-prompt">{scheduleLabel(row.rrule)}</span>
 		</Fact>
@@ -73,7 +103,8 @@ export function VersionList({ rows, current, more, disabled, host }: {
 				key={row.revision} onClick={() => compare({ first: row, versions: rows })}>
 				{row.revision === current.revision ? <GitBranch /> : <History />}
 				<span><strong>Version {row.revision}</strong>
-					<small>{join(row.revision === 1 ? "Created" : summary, scheduleClock(row.timezone)(row.savedAt), row.timezone)}</small></span>
+					<small>{join(row.revision === 1 ? "Created" : summary, row.approvalMode && policyLabel(row),
+						row.approvalMode && (row.useMemories ? capitalise(row.memoryScope || "AO") + " memories" : "Memories off"), scheduleClock(row.timezone)(row.savedAt), row.timezone)}</small></span>
 				{current.revision === row.revision && <small>Current</small>}
 			</button>;
 		})}</div>

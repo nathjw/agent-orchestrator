@@ -4,17 +4,18 @@ export function automationHost() {
 	const run = { id: "first", automationId: "morning", scheduledFor: "2026-12-15T22:30:00Z", status: "completed",
 		sessionId: "river-200", startedAt: "2026-12-15T22:30:00Z", finishedAt: "2026-12-15T22:32:14Z" };
 	const morning = { id: "morning", displayName: "Morning issue triage", enabled: true, projectId: "lab-0", latestRun: run,
-		kind: "worker", harness: "codex", model: "GPT-5.4", effort: "high", timezone: "Australia/Brisbane",
+		kind: "worker", target: "worktree", approvalMode: "default", useMemories: true, memoryScope: "project", harness: "codex", model: "GPT-5.4", effort: "high", timezone: "Australia/Brisbane",
 		prompt: "Review new issues and flag regressions. Group duplicates and save a concise report.",
 		rrule: "DTSTART;TZID=Australia/Brisbane:20261201T083000\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=8;BYMINUTE=30",
 		nextRunAt: "2026-12-16T22:30:00Z", createdAt: "2026-10-01T00:00:00Z" };
 	const paused = { ...morning, id: "release", displayName: "Release digest", enabled: false, latestRun: undefined,
 		rrule: "FREQ=DAILY;BYHOUR=18;BYMINUTE=0" };
-	const profile = { harness: "deepseek-harness", approvalModes: ["auto"], memoryStatus: "unconfigured" };
+	const codex = { harness: "codex", approvalModes: ["default"], memoryStatus: "available", memoryScope: "host" };
+	const deepseek = { harness: "deepseek-harness", approvalModes: ["auto", "bypass-permissions"], memoryStatus: "unconfigured" };
 	const store = () => JSON.parse(sessionStorage.schedules || "[]");
 	const save = rows => { sessionStorage.schedules = JSON.stringify(rows); };
 	const version = { ...morning, automationId: morning.id, revision: 2, savedAt: "2026-12-14T00:00:00Z" };
-	const previous = { ...version, revision: 1, savedAt: morning.createdAt, prompt: "Review access reports.", effort: "medium" };
+	const previous = { ...version, revision: 1, useMemories: false, memoryScope: "", savedAt: morning.createdAt, prompt: "Review access reports.", effort: "medium" };
 	const complete = { ...run, revision: 1, attemptCount: 2, stage: "completed", claimedAt: "2026-12-15T22:30:01Z",
 		startedAt: "2026-12-15T22:30:03Z" };
 	const queue = { id: "waiting", automationId: morning.id, scheduledFor: "2026-12-16T22:28:00Z",
@@ -42,6 +43,22 @@ export function automationHost() {
 		let body;
 		const rows = store();
 		const current = rows.find(row => row.id === args.automationId);
+		const workers = window.agentUnavailable ? [] : window.codexOnly ? [codex] : [deepseek, codex];
+		const agents = workers.map(({ harness }) => ({ id: harness, label: harness === "codex" ? "Codex" : "DeepSeek",
+			effectiveReadiness: "ready", installation: { state: "installed" }, authentication: { state: "configured" } }));
+		const provider = {
+			getAgentReadiness: { agents }, ensureAgentReadiness: { agents },
+			getStandaloneLaunch: { chatHarnesses: agents.map(a => a.id), worker: args.worker,
+				memories: args.worker === "codex" ? { status: "available", source: "host", key: "a".repeat(64) } : { status: "unconfigured" } },
+			getAgentModels: { agentId: args.agent, models: args.agent === "codex" ? [
+				{ id: "gpt-5.4", label: "GPT-5.4", efforts: ["low", "high"], defaultEffort: "low", isDefault: true },
+				{ id: "small", label: "Small" }] : [] },
+			listAgentAccounts: { accounts: ["Personal", "Work"].map((email, i) => ({
+				provider: "codex", id: "login-" + i, email, signedIn: true, default: !i })) },
+			listChatPermissionModes: { launchApprovalCheck: true, agents: [{ agent: args.agents,
+				modes: ["default", "accept-edits", "auto", "bypass-permissions"] }] },
+		}[op];
+		if (provider) { reply({ status: 200, body: provider }); return true; }
 		if (op === "getAutomationCapabilities") {
 			if (window.failCapabilities) {
 				reply({ status: 503, body: {} });
@@ -49,7 +66,7 @@ export function automationHost() {
 			}
 			reply({ status: 200, body: { versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, preview: true, kinds: ["worker"], conditionalUpdates: true,
 				timezoneFormat: "IANA", minimumIntervalSeconds: 60, maxPreviewCount: 16, rruleInterval: true,
-				rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], agents: window.agentUnavailable ? [] : [profile, { harness: "codex", approvalModes: ["default"], memoryStatus: "unconfigured" }],
+				rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], agents: workers,
 				cron: { minute: "fixed", hour: "fixed", month: "*", dayOfMonth: "*" } } });
 			return true;
 		}
@@ -72,11 +89,21 @@ export function automationHost() {
 				return true;
 			}
 			const prior = rows.find(row => row.requestId === input.requestId);
-			const automation = prior ?? { ...morning, projectId: "", templateId: "custom", latestRun: undefined, ...current, ...input,
+			const automation = prior ?? { ...morning, projectId: "", templateId: "custom", latestRun: undefined, useMemories: false, memoryScope: "", ...current, ...input,
 				id: current?.id ?? "new-" + rows.length, revision: (current?.revision ?? 0) + 1 };
 			if (!prior) save([...rows.filter(row => row.id !== automation.id), automation]);
 			reply({ status: 200, body: { automation } });
 			return true;
+		}
+		if (window.digest && current?.id === window.digest.id) {
+			const original = window.digest;
+			const run = original.latestRun;
+			if (op === "listAutomationRuns") body = { runs: [run] };
+			if (op === "getAutomationRun") body = { run, settings: original, turn: {
+				id: run.id, sessionId: run.sessionId, startedAt: run.startedAt, finishedAt: run.finishedAt, truncated: false,
+				outcome: "failed", effectiveApprovalMode: original.approvalMode, error: run.errorMessage,
+				artifacts: [{ id: "output", path: "Field report.md" }] } };
+			if (body) { reply({ status: 200, body }); return true; }
 		}
 		if (window.inspection && args.automationId === morning.id) {
 			if (op === "getAutomation") body = { automation: { ...morning, revision: 2, latestRun: queue } };
@@ -396,7 +423,7 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	const title = page.getByRole("textbox", { name: "Title", exact: true });
 	const prompt = page.getByRole("textbox", { name: "Instructions", exact: true });
 	const tick = button("Close Automation settings");
-	const schedule = button(/^Schedule /);
+	const schedule = button(/^Weekdays /);
 	const submit = button("Create automation");
 	const panel = page.locator("dialog[open]").last();
 	await button("New automation").tap();
@@ -412,7 +439,7 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await button("Settings").tap();
 	await metrics(false);
 	await page.setViewportSize({ width: 390, height: 810 });
-	await page.getByLabel("Harness").waitFor();
+	await page.getByLabel("Agent", { exact: true }).waitFor();
 	await shot("agent");
 	await tick.tap();
 	assert.equal(await prompt.inputValue(), "Read engineering updates.");
@@ -451,7 +478,7 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	assert.equal(await prompt.inputValue(), "Read engineering updates.");
 	await page.waitForFunction(() => document.querySelector(".editor > .sheet-content > .actions button:last-child:enabled"));
 	await panel.getByRole("button", { name: "More" }).tap();
-	await button("Preview full brief").tap();
+	await panel.getByRole("button", { name: "Preview full brief" }).tap();
 	await page.getByText(/Treat trigger fields/).waitFor();
 	await shot("brief");
 	await back();
@@ -522,23 +549,112 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await shot("discard");
 	await button("Discard edits").tap();
 	await page.evaluate(() => { window.scheduleConflict = false; window.agentUnavailable = true; window.ordered(""); });
-	await page.getByText(/saved agent is unavailable/).waitFor();
+	await page.getByText(/No Chat agents are installed/).waitFor();
 	await button("Edit").tap();
-	await button(/^Agent /).tap();
+	await button(/^DeepSeek /).tap();
 	await shot("unavailable");
-	assert.equal(await page.getByLabel("Harness").locator("option:checked").isDisabled(), true);
-    await page.evaluate(() => { window.agentUnavailable = false; window.ordered(""); });
+	assert.equal(await page.getByLabel("Agent", { exact: true }).locator("option:checked").isDisabled(), true);
+	await page.evaluate(() => { window.agentUnavailable = false; window.ordered(""); });
 	await tick.tap();
 	await unfold();
 	await page.locator(".writing-area.split").waitFor();
+	await button(/^Approval policy Auto-approve/).waitFor();
 	await shot("editor-split");
 	await back();
 	await back();
+	await page.evaluate(() => { window.codexOnly = true; window.ordered(""); });
+	await page.setViewportSize({ width: 390, height: 810 });
 	await button("New automation").tap();
 	await title.fill("Clean create");
 	await prompt.fill("Write a report.");
+	await button(/Codex · Default · Personal/).waitFor();
+	assert.ok(await submit.isDisabled());
+	await button(/^Approval policy Choose a policy/).waitFor();
+	await shot("codex");
+	assert.ok(await page.locator(".editor button:visible").evaluateAll(nodes => nodes.every(el => el.offsetHeight >= 48 && el.offsetWidth >= 48)));
+	await button(/^Approval policy Choose a policy/).tap();
+	await button(/^Approval policy · Future runs/).tap();
+	assert.equal(await page.getByRole("radio").count(), 1);
+	const full = page.getByRole("radio", { name: /Full access/ });
+	assert.equal(await full.isChecked(), false);
+	await shot("full");
+	await full.check();
+	await shot("confirm");
+	await button("Use full access").tap();
+	const memories = page.getByRole("switch", { name: "Use memories" });
+	assert.equal(await memories.getAttribute("aria-checked"), "false");
+	await memories.tap();
+	await page.getByLabel("Account", { exact: true }).selectOption("login-1");
+	await page.getByLabel("Model", { exact: true }).selectOption("small");
+	await page.getByLabel("Effort", { exact: true }).waitFor({ state: "hidden" });
+	await page.getByLabel("Model", { exact: true }).selectOption("gpt-5.4");
+	await page.getByLabel("Effort", { exact: true }).selectOption("high");
+	await page.getByLabel("Agent", { exact: true }).scrollIntoViewIfNeeded();
+	await shot("codex-settings");
+	const entries = await page.evaluate(async () => {
+		const handle = window.requests.at(-1).handle;
+		return (await window.phoneDrafts({ handle })).entries;
+	});
+	assert.match(JSON.stringify(entries), /login-1/);
+	assert.ok(!JSON.stringify(entries).includes("a".repeat(64)), "memory preview key must stay in memory");
+	assert.ok(!JSON.stringify(entries).includes("Personal"), "login details must stay on the host");
+	await tick.tap();
+	await button("Preview full brief").tap();
+	await page.getByText(/Codex · Work/).last().waitFor();
+	await page.getByText("Host memories", { exact: true }).last().waitFor();
+	await shot("codex-brief");
+	await back();
 	await submit.tap();
 	await button("Pause").waitFor();
-	assert.equal(await page.evaluate(() => window.scheduleWrites.at(-1).enabled), true);
+	const created = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.equal(created.enabled, true);
+	assert.equal(created.accountId, "login-1");
+	assert.equal(created.model, "gpt-5.4");
+	assert.equal(created.effort, "high");
+	assert.equal(created.approvalMode, "default");
+	assert.equal(created.useMemories, true);
+	assert.equal(created.memoryScope, "host");
+	assert.ok(!("expectedMemoryKey" in created));
+	await shot("codex-overview");
+	// Record an unexpected human request, then edit the next launch. The
+	// failed turn and its artifact must still point to the original Chat.
+	await page.evaluate(() => {
+		const rows = JSON.parse(sessionStorage.schedules);
+		const row = rows.at(-1);
+		row.latestRun = { id: "denied", automationId: row.id, status: "failed", sessionId: "digest-session",
+			revision: 1, attemptCount: 1, scheduledFor: row.nextRunAt, startedAt: row.nextRunAt, finishedAt: row.nextRunAt,
+			errorMessage: "Scheduled Chat unexpectedly requested human approval or input. The run was stopped." };
+		window.digest = { ...row, automationId: row.id, savedAt: row.createdAt };
+		sessionStorage.schedules = JSON.stringify(rows);
+		window.inspection = true;
+		window.codexOnly = false;
+		window.ordered("");
+	});
+	await button(/unexpectedly requested/).waitFor();
+	await button("Edit").tap();
+	await button(/^Codex · Work/).tap();
+	await page.getByLabel("Agent", { exact: true }).selectOption("deepseek-harness");
+	await button(/^Approval policy · Future runs .*Auto-approve/).tap();
+	assert.equal(await page.getByRole("radio").count(), 2);
+	await page.getByRole("radio", { name: /Bypass permissions/ }).check();
+	await shot("bypass");
+	await button("Use bypass").tap();
+	assert.equal(await memories.getAttribute("aria-checked"), "false");
+	assert.ok(await memories.isDisabled());
+	await tick.tap();
+	await button("Save changes").tap();
+	await page.getByText("Bypass permissions", { exact: true }).waitFor();
+	await button(/unexpectedly requested/).tap();
+	await page.getByText(/No approval is pending/).waitFor();
+	await page.getByText("Full access", { exact: true }).waitFor();
+	await page.getByText("Host memories", { exact: true }).waitFor();
+	assert.equal(await button(/Approve|Bypass/).count(), 0);
+	await shot("unexpected");
+	await button(/Field report.md/).tap();
+	await page.getByText(/Revision 3 · Northern track/).waitFor();
+	await back();
+	await button(/Open linked session/).tap();
+	await page.getByRole("heading", { name: "Daily report" }).waitFor();
+	await back();
 	console.log("Schedule creation, delayed preview, recovery, conditional edits, conflict, agent availability and pause/resume passed");
 }

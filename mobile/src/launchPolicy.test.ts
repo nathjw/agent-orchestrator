@@ -1,7 +1,8 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { HostError, PairedClient } from "./client";
-import { launchPolicy, readLaunchModes, useLaunchModes } from "./launchPolicy";
+import { approvalOrder } from "../../packages/product-ui/src/approval";
+import { launchPolicy, scheduledPolicy, readLaunchModes, useLaunchModes } from "./launchPolicy";
 
 function host(handle: string) {
 	const client = new PairedClient({ onmessage: null, postMessage() {} }, { handle, generation: "1" }, vi.fn());
@@ -63,5 +64,25 @@ it("does not treat malformed, denied or timed-out catalogs as a legacy host", as
 		const offer = await readLaunchModes(client, "codex", client.signal);
 		expect(launchPolicy("codex", undefined, offer).effective).toBeUndefined();
 		expect(offer.error).toBeTruthy();
+	}
+});
+
+it.each([
+	["codex", ["default"]],
+	["deepseek-harness", ["auto", "bypass-permissions"]],
+	["claude-code", ["bypass-permissions"]],
+	["opencode-v2", []],
+] as const)("restricts %s to explicitly supported unattended policies without inheritance", (harness, allowed) => {
+	const offer = { harness, modes: approvalOrder, guarded: true };
+	const policy = scheduledPolicy(harness, "", approvalOrder, offer);
+	expect(policy.modes).toEqual(allowed);
+	expect(policy.inherited).toBeUndefined();
+	expect(policy.effective).toBeUndefined();
+	for (const mode of approvalOrder) {
+		const picked = scheduledPolicy(harness, mode, approvalOrder, offer);
+		expect(picked.effective).toBe(allowed.some(m => m === mode) ? mode : undefined);
+		expect(scheduledPolicy(harness, mode, [], offer).effective).toBeUndefined();
+		expect(scheduledPolicy(harness, mode, approvalOrder, { ...offer, modes: [] }).effective).toBeUndefined();
+		expect(scheduledPolicy(harness, mode, approvalOrder, { ...offer, guarded: false }).effective).toBeUndefined();
 	}
 });

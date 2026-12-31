@@ -123,3 +123,16 @@ it("ignores a late open from a detached pairing", async () => {
 		expect(fail).not.toHaveBeenCalled();
 	} finally { delete window.aoDrafts; }
 });
+
+it("purges retired automation text, selections and interrupted writes before opening a paired workspace", async () => {
+	const write = vi.fn().mockResolvedValue(undefined);
+	const old = ["settings", "draft", "title", "Title-range"].map(field =>
+		JSON.stringify(["", "removed", null, "automation/editor", "time", field]));
+	const entries = Object.fromEntries(old.map(key => [key, JSON.stringify({ pending: { requestId: "old" } })]));
+	const current = JSON.stringify(["", null, null, "automation/chat", null, "draft"]);
+	entries[current] = JSON.stringify(draft("ordinary"));
+	const store = new DraftStore({ workspace: "", entries, write }, () => "", vi.fn());
+	expect([...store.values]).toEqual([[current, draft("ordinary")]]);
+	await store.durable();
+	expect(write).toHaveBeenCalledWith(Object.fromEntries(old.map(key => [key, ""])), "");
+});

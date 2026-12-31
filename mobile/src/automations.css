@@ -49,3 +49,10 @@
 .schedule-detail .markdown-body p { color: var(--foreground); font-size: 1rem; }
 .schedule-detail .schedule-waiting span { flex: 1; }
 .schedule-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+.setting-summary + .setting-summary { border-top: 1px solid var(--border); }
+.brief-settings .setting-group:has(.direct-fields) { background: transparent; }
+.brief-settings .direct-fields { grid-template-columns: minmax(0, 1fr); padding: 0 0 1rem; }
+.direct-fields .memory-choice { padding: 0 .875rem .75rem; background: var(--card); border-radius: .875rem; }
+.direct-fields :is(input, select, button) { min-height: 48px; }
+.direct-fields + div, .direct-fields + div + div { background: var(--card); }

@@ -42,7 +42,7 @@ class OperationTest {
     }
 
     @Test fun standaloneAutomationCallsAreNarrowAndConditional() {
-        val profile = mapOf("harness" to "codex", "approvalMode" to "default", "accountId" to "test", "model" to "demo", "effort" to "low")
+        val profile = mapOf("harness" to "codex", "approvalMode" to "default", "useMemories" to false, "memoryScope" to "", "accountId" to "test", "model" to "demo", "effort" to "low")
         val preview = profile + mapOf("target" to "standalone", "count" to 3.0, "cron" to "30 8 * * 1-5", "timezone" to "UTC")
         val create = preview - "count" - "cron" + mapOf("kind" to "worker", "enabled" to false, "requestId" to "a",
             "displayName" to "Digest", "prompt" to "Read", "rrule" to "FREQ=DAILY")
@@ -60,7 +60,16 @@ class OperationTest {
         assertTrue(call("updateAutomation", pause).patchSettings)
         assertTrue(call("updateAutomation", edit).patchSettings)
         for ((op, body) in listOf("previewAutomation" to preview, "createAutomation" to create, "updateAutomation" to edit)) {
-            for (bad in listOf("projectId" to "lab", "mode" to "chat", "useMemories" to true, "target" to "project",
+            val memories = body + mapOf("useMemories" to true, "memoryScope" to "host")
+            call(op, memories)
+            call(op, body + mapOf("harness" to "deepseek-harness", "approvalMode" to "auto"))
+            call(op, body + mapOf("harness" to "claude-code", "approvalMode" to "bypass-permissions"))
+            assertThrows(Exception::class.java) { call(op, body - "useMemories" - "memoryScope") }
+            assertThrows(Exception::class.java) { call(op, memories + ("memoryScope" to "project")) }
+            assertThrows(Exception::class.java) { call(op, memories + mapOf("harness" to "claude-code", "approvalMode" to "bypass-permissions")) }
+            for (bad in listOf("approvalMode" to "auto", "approvalMode" to "accept-edits", "approvalMode" to "bypass-permissions",
+                "harness" to "opencode-v2", "memoryScope" to "host", "expectedMemoryKey" to "a".repeat(64),
+                "projectId" to "lab", "mode" to "chat", "useMemories" to true, "target" to "project",
                 "accountId" to " ", "model" to "x".repeat(257), "prompt" to "é".repeat(2049), "expectedRevision" to 1.5,
                 "requestId" to "", "count" to 17.0, "automationId" to "../other")) {
                 assertThrows(Exception::class.java) { call(op, body + bad) }

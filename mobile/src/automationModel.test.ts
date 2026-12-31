@@ -24,6 +24,8 @@ it("accepts read capabilities without requiring authoring or an available profil
 
 it("requires an assigned result for success and separates cancelled turns from failed launches", () => {
 	expect(runResult(run)).toBe("Completed");
+	expect(runResult({ ...run, status: "skipped" })).toBe("Skipped");
+	expect(runResult({ ...run, status: "cancelled" })).toBe("Cancelled");
 	expect(runResult(run, "completed")).toBe("Succeeded");
 	expect(runResult({ ...run, status: "failed" }, "cancelled")).toBe("Cancelled");
 	expect(runResult({ ...run, status: "failed", sessionId: undefined, stage: "spawn" })).toBe("Failed");
