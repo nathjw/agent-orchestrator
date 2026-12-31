@@ -357,7 +357,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 				try {
 					// Retries must retain the original wire version and omitted fields.
 					if (!saved) await commitAttempt(attempt ?? { id, hash, draft: original, version: 2, automation,
-						approval: settings.approval, policy, reviewerKey: body.reviewers && rosterKey(body.reviewers) }, signal);
+						approval: settings.approval, policy, reviewerKey: body.reviewers && settings.reviewers && rosterKey(settings.reviewers) }, signal);
 					saved = true;
 				} catch {
 					confirm("");

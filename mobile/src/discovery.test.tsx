@@ -2916,11 +2916,35 @@ const reviewerModels = { agentId: "codex", models: [{ id: "ridge", efforts: ["lo
 async function openReviewers() {
 	const phone = await settings();
 	fireEvent.click(button("Reviewers"));
-	await phone.respond("getTaskReviewerSettings", roster);
+	await phone.respond("getTaskReviewerSettings", { ...roster, mode: "native" });
 	await phone.respond("getAgentReadiness", reviewerAgents);
 	await phone.respond("getAgentModels", reviewerModels);
 	return phone;
 }
+
+it.each(["panel", "reserved"])("explains and protects a %s workflow roster", async mode => {
+	const { respond, calls } = await settings();
+	fireEvent.click(button("Reviewers"));
+	await respond("getTaskReviewerSettings", { ...roster, mode });
+	expect(screen.getByText(mode === "panel" ? /workflow pins/i : /workflow review is running/i)).toBeVisible();
+	expect(screen.getByText(/project worker permissions/i)).toHaveTextContent(/configured memories/);
+	expect(screen.queryByRole("button", { name: "Add supporting reviewer" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+	expect(screen.queryByLabelText("Primary reviewer model")).toBeNull();
+	expect(calls.some(r => r.op.startsWith("set"))).toBe(false);
+});
+
+it("checks for a new workflow reservation before saving a reviewer edit", async () => {
+	const { respond, calls } = await openReviewers();
+	fireEvent.click(button(/^Supporting reviewer 1/));
+	fireEvent.click(setting("Require supporting reviewer 1"));
+	fireEvent.click(button("Apply"));
+	await respond("getSession", { session: implementation });
+	await respond("getTaskReviewerSettings", { ...roster, mode: "reserved" });
+	expect(screen.getByText(/workflow review is running/i)).toBeVisible();
+	expect(button("Apply")).toBeDisabled();
+	expect(calls.some(r => r.op.startsWith("set"))).toBe(false);
+});
 
 it("applies one complete reviewer edit while Auto Review is off, preserving IDs and skipped slots", async () => {
 	const { calls, respond } = await openReviewers();

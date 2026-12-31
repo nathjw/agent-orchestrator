@@ -16,6 +16,7 @@ export function launchHost() {
 	}));
 	// The workday fixture pins this panel to the revision from the Go inspection.
 	const design = workflows.find(w => w.ref === "field.design@2");
+	design.reviewPanel = true;
 	workflows.push({ ...workflows[1], ref: "lab.research-brief@3", family: { name: "Research brief" },
 		requirements: { question: { type: "Text", nonBlank: true }, documents: { type: "Artifact[]", minItems: 2 } } });
 	workflows.push({ taskType: "implementation", ref: "ao.implementation@1", published: true, revision: 1,
@@ -446,11 +447,17 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await brief.fill("Design and implement a crossing alert.");
 	await settings.tap();
 	await button(/^Review Auto Review/).tap();
+	await page.getByText(/project worker permissions/).waitFor();
+	await button(/^Primary reviewer/).tap();
+	assert.equal(await page.getByRole("switch", { name: "Use memories" }).count(), 0);
+	assert.equal(await button(/^Approval policy · Primary reviewer/).count(), 0);
+	await capture("task-workflow-reviewers");
 	await page.getByRole("switch", { name: "Auto Merge PRs" }).tap();
 	await back();
 	await tapDuringRefresh(page, submit, ["getTaskLaunch"]);
 	const consent = page.getByRole("checkbox");
 	await consent.waitFor();
+	await page.getByText(/project worker permissions/).waitFor();
 	assert.ok(await start.isDisabled());
 	await consent.check();
 	await page.evaluate(() => window.launchLab.reviewers.reverse());

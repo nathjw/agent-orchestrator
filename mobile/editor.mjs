@@ -422,6 +422,9 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await button("Settings").click();
 	await section(/^Implementation/);
 	await field("Workflow").selectOption("field.design@2");
+	await section(/^Reviewers/);
+	await page.getByText(/project worker permissions/).waitFor();
+	assert.equal(await button(/^Approval policy.*Primary reviewer/).count(), 0);
 	await back();
 	const baseline = await page.evaluate(() => {
 		window.holdNext("commitCheckpoint");

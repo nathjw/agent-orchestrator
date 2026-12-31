@@ -13,11 +13,12 @@ import { SettingSwitch } from "./SettingSwitch";
 import { join, roleLabel } from "./WorkFacts";
 import type { WorkOptions } from "./workSettings";
 
-export function ReviewerFields({ value, label, options, client, reselect, change, remember, task }: {
+export function ReviewerFields({ value, label, options, client, reselect, change, remember, task, panel }: {
 	remember?: (result: { agentId: string; models: WorkOptions["models"] }) => void;
 	task?: boolean;
+	panel?: boolean;
 	value: ReviewerConfig; label: string; options?: Pick<WorkOptions, "agents" | "project">; client?: PairedClient;
-	reselect?: boolean; change: (value: ReviewerConfig, selected?: boolean) => void;
+	reselect?: boolean; change: (value: ReviewerConfig, policyChanged?: boolean) => void;
 }) {
 	const agent = value.harness;
 	const query = useLive(agent ? client : undefined, options?.project ?? "", "reviewer/" + agent,
@@ -32,18 +33,18 @@ export function ReviewerFields({ value, label, options, client, reselect, change
 	return <>
 		<Choice label={label} caption={task ? "Agent" : undefined} wide value={agent} rows={[["", "Choose reviewer", true], ...(options?.agents ?? []).map(a =>
 			[a.id, getAgentIdentity(a.id).label, a.installation.state === "not_installed"] as [string, string, boolean])]}
-			change={harness => change({ ...value, harness, agentConfig: task ?
-				{ useMemories: config.useMemories } : rolePreferences(value.agentConfig) })} />
+			change={harness => change({ ...value, harness, agentConfig: panel ? {} : task ?
+				{ useMemories: config.useMemories } : rolePreferences(value.agentConfig) }, panel)} />
 		<Choice label={label + " model"} caption={task ? "Model" : undefined} value={selected} rows={[["", "Default"],
 			...models.map(m => [m.id, m.label || m.id, !!(m.unavailableReason || m.requiresVersion)] as [string, string, boolean])]}
 			change={model => change({ ...value, agentConfig: { ...config, model: model || undefined, effort: undefined, ...(task && { mode: undefined }) } })} />
 		<Choice label={label + " effort"} caption={task ? "Effort" : undefined} value={task && config.effort === "default" ? "" : config.effort ?? ""} rows={[["", "Default"],
 			...(model?.efforts ?? []).map(e => [e, e] as [string, string])]}
 			change={effort => change({ ...value, agentConfig: { ...config, effort: effort || undefined } })} />
-		{agent && <QueueApproval name={label} harness={agent} reviewer task={task} client={client} project={options?.project ?? ""}
+		{agent && !panel && <QueueApproval name={label} harness={agent} reviewer task={task} client={client} project={options?.project ?? ""}
 			model={selected || model?.id} value={config.permissions} reselect={reselect}
 			change={permissions => change({ ...value, agentConfig: { ...config, permissions } }, true)} />}
-		{task && options && agent !== "claude-code" && <ReviewerMemory client={client} project={options.project} agent={agent}
+		{task && !panel && options && agent !== "claude-code" && <ReviewerMemory client={client} project={options.project} agent={agent}
 			enabled={!!config.useMemories} change={useMemories => change({ ...value, agentConfig: { ...config, useMemories } })} />}
 		{query.error && <p className="wide-choice" role="alert">Can’t load reviewer models. Saved settings are kept.
 			<button className="inline-action" onClick={query.refresh}>Retry models</button></p>}
@@ -65,7 +66,7 @@ function ReviewerMemory({ client, project, agent, enabled, change }: {
 	</div>;
 }
 
-type Editor = { client?: PairedClient; project: string; agents: WorkOptions["agents"] } & (
+type Editor = { client?: PairedClient; project: string; agents: WorkOptions["agents"]; panel?: boolean } & (
 	{ saved?: never; rows: ReviewerConfig[]; change: (next: ReviewerConfig[]) => void } |
 	{ saved: number; rows: TaskReviewer[]; change: (next: TaskReviewer[]) => void }
 );
@@ -103,14 +104,14 @@ export function ReviewerEditor(props: Editor) {
 					<span>{label}{r.disabled && " · Skipped"}
 						<small>{roleLabel(r.harness, r.agentConfig)}</small>
 						{login && <small>{login}</small>}
-						{!open && <small>{join(rolePolicy(r.harness, r.agentConfig.permissions, true).summary,
+						{!open && !props.panel && <small>{join(rolePolicy(r.harness, r.agentConfig.permissions, true).summary,
 							r.agentConfig.useMemories && r.harness !== "claude-code" && "Memories on")}</small>}
 					</span>
 					<ChevronIcon direction={open ? "down" : "right"} />
 				</button>
 				{open && <div className="setting-fields">
 					<div className="work-grid">
-						<ReviewerFields task label={label} options={{ agents, project }} value={r}
+						<ReviewerFields task panel={props.panel} label={label} options={{ agents, project }} value={r}
 							client={client} change={next => patch(i, next)} />
 					</div>
 					{i > 0 && (i < saved ? <div>

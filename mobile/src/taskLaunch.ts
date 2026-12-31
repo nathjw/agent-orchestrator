@@ -2,7 +2,7 @@ import { effectiveWorkflow } from "../../packages/product-ui/src/workflow-defaul
 import { HostError, type GroupCost, type LaunchBody, type PairedClient, type QueueBody, type Session } from "./client";
 import { launchPolicy, readLaunchModes, type LaunchPolicy } from "./launchPolicy";
 import { valid } from "./discovery";
-import { verifyReviewerChoices } from "./reviewerSettings";
+import { panelReviewer, verifyReviewerChoices } from "./reviewerSettings";
 import { local, validateSelection, type Address } from "./files";
 import { known, launchAutomation, taskMemories, previewIssues, selection, workIssue, workOptions, type Brief, type FieldIssue, type Preview, type WorkOptions } from "./workSettings";
 
@@ -45,7 +45,12 @@ export function reviewSettings(s: Brief["settings"], options: WorkOptions, queue
 	const automation = !queued && s.taskType === "implementation" && launchAutomation(s, options);
 	return JSON.stringify([defaults, automation, s.useMemories === true && memories, s.useMemories, account?.id, account?.email,
 		account?.orgId, account?.signedIn, account?.device, account?.loggedIn,
-		model?.id, model?.defaultEffort, effort, group, workflow?.ref, workflow?.revision, workflow?.requirements, workflow?.family?.archived]);
+		model?.id, model?.defaultEffort, effort, group, workflow?.ref, workflow?.revision, workflow?.requirements, workflow?.family?.archived, workflow?.reviewPanel]);
+}
+
+function launchReviewers(s: Brief["settings"], options: WorkOptions) {
+	return launchAutomation(s, options).autoReview && selection(s, options).workflow?.reviewPanel ?
+		s.reviewers?.map(panelReviewer) : s.reviewers;
 }
 
 export async function reviewLaunch(api: PairedClient, address: Address, brief: Brief, signal: AbortSignal, queue?: Pick<QueueBody, "draft" | "settings"> & { inheritedPolicy?: boolean }): Promise<LaunchReview> {
@@ -74,15 +79,16 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	if (invalid) return { options, issues: [invalid.message], fieldIssue: invalid, identity: "" };
 	const direct = !queue && s.taskType === "implementation" ? launchAutomation(s, options) : undefined;
 	const active = direct ? direct.autoReview : s.taskType === "implementation" && defaults.autoReview;
-	const reviewers = direct && s.reviewers ? s.reviewers : defaults.reviewers;
-	if (direct && s.reviewers) {
-		const issue = await verifyReviewerChoices(api, projectId, s.reviewers, defaults.reviewers, signal);
+	const explicit = direct && launchReviewers(s, options);
+	const reviewers = explicit ?? defaults.reviewers;
+	if (explicit) {
+		const issue = await verifyReviewerChoices(api, projectId, explicit, defaults.reviewers, signal);
 		if (issue) return { options, issues: [issue], identity: "",
 			fieldIssue: { section: "Reviewers", field: "Review", message: issue } };
 	}
 	const preview = workflow ? (await api.read("previewWorkflow", {
 		projectId, workflowRef: workflow.ref, worker, taskType: s.taskType, fileCount: files.length, promptProvided: !!prompt.trim(),
-		direct: direct?.choiceKey ? { autoReview: direct.autoReview, autoMerge: direct.autoMerge, reviewers: s.reviewers } : undefined,
+		direct: direct?.choiceKey ? { autoReview: direct.autoReview, autoMerge: direct.autoMerge, reviewers: explicit } : undefined,
 		queue: queue && { draft: queue.draft, autoReview: defaults.autoReview, autoMerge: !!queue.settings.autoMerge,
 			reviewers: [queue.settings.reviewer, ...queue.settings.additionalReviewers ?? []] },
 	}, signal)).body : undefined;
@@ -92,7 +98,8 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	if (workflow && (!preview?.definition?.published || preview.definition.ref !== workflow.ref ||
 		preview.definition.revision !== workflow.revision || preview.definition.taskType !== s.taskType || !preview.digest))
 		issues.push("The host could not verify this exact version. Refresh published workflows.");
-	if (preview?.panel && preview.panel.active !== active || active && !reviewers.length)
+	const panelMissing = active && workflow?.reviewPanel && !preview?.panel?.active;
+	if (preview?.panel && preview.panel.active !== active || active && !reviewers.length || panelMissing)
 		issues.push("The review policy changed. Check the reviewers again.");
 	if (queue?.draft) return { options, preview, issues, identity: "" };
 	// Queue presets are available to the lead on demand. Only check the launch team.
@@ -144,7 +151,7 @@ export function launchBody(brief: Brief, review: LaunchReview, consent: string, 
 	return {
 		...review.policy.fields,
 		prompt, taskType: s.taskType, expectedLaunchKey: choiceKey ?? key, harness: worker, useMemories, expectedMemoryKey,
-		...(choiceKey && { autoReview: s.autoReview, autoMerge: automation.autoMerge, reviewers: s.reviewers }),
+		...(choiceKey && { autoReview: s.autoReview, autoMerge: automation.autoMerge, reviewers: launchReviewers(s, options) }),
 		displayName: title.trim() || undefined, requestedOutput: s.output || undefined,
 		model: s.model || undefined, effort: s.effort || undefined,
 		// Explicit account picks require a subscription. A CLI device login

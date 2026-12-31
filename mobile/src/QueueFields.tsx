@@ -16,7 +16,7 @@ import { SettingSwitch } from "./SettingSwitch";
 import { Sheet } from "./Surface";
 import { AgentFields, Choice, TaskFields, TextField } from "./WorkFields";
 import { useView, type Scope } from "./Workspace";
-import { join, reviewersActive, roleDetails } from "./WorkFacts";
+import { join, panelAccess, reviewersActive, roleDetails } from "./WorkFacts";
 import { known, outputs, requirements, selection, type WorkOptions, type WorkSettings } from "./workSettings";
 
 interface Fields {
@@ -52,6 +52,7 @@ export function queueSections({ form, view, change, scope, item, options, client
 	const q = form.settings;
 	const settings = workFields(form);
 	const selected = options && selection(settings, options);
+	const panel = q.autoReview && selected?.workflow?.reviewPanel;
 	const controls = { scope, settings, options, mode: "queue" as const, change: (next: WorkSettings) => {
 		if (settings.taskType !== next.taskType && settings.workflowRef) switchTask(next.taskType);
 		else change(updateFields(form, next));
@@ -112,8 +113,8 @@ export function queueSections({ form, view, change, scope, item, options, client
 			detail: ids.length ? dependencyLabel(view, ids[0], item) + (ids.length > 1 ? " +" + (ids.length - 1) : "") : "None",
 			fields: <Prerequisites scope={scope} form={form} view={view} item={item} change={change} /> },
 		{ name: "Reviewers", summary: "Reviewers",
-			detail: <ReviewerSummary form={form} options={options} models={reviewerModels?.byHarness} />,
-			fields: <ReviewFields form={form} change={change} options={options} client={client} remember={reviewerModels?.remember} /> },
+			detail: <ReviewerSummary panel={panel} form={form} options={options} models={reviewerModels?.byHarness} />,
+			fields: <ReviewFields panel={panel} form={form} change={change} options={options} client={client} remember={reviewerModels?.remember} /> },
 	];
 }
 
@@ -161,7 +162,7 @@ export function Prerequisites({ scope, view, item, form, change }: Fields & { sc
 
 type Reviewer = Item["settings"]["reviewer"];
 
-function reviewerValue({ harness, agentConfig }: Reviewer, active: boolean, policyFor?: string, models?: WorkOptions["models"]) {
+function reviewerValue({ harness, agentConfig }: Reviewer, active: boolean, panel?: boolean, policyFor?: string, models?: WorkOptions["models"]) {
 	if (!harness) return "Not configured";
 	if (!known(harness)) return join(!active && "Inactive", "Unavailable agent");
 	// Like the outgoing queue review, omitted overrides mean provider defaults.
@@ -172,12 +173,12 @@ function reviewerValue({ harness, agentConfig }: Reviewer, active: boolean, poli
 	return <>
 		<span className="reviewer-model">{join(getAgentIdentity(harness).label, agentConfig?.mode, model?.label || modelLabel)}</span>
 		{join(!active && "Inactive", (model?.unavailableReason || model?.requiresVersion) && "Model unavailable",
-			effortLabel, reselect ? "Choose approval policy again" : policy.summary)}
+			effortLabel, !panel && (reselect ? "Choose approval policy again" : policy.summary))}
 	</>;
 }
 
-function ReviewerSummary({ form, options, models }: {
-	form: QueueForm; options?: WorkOptions; models?: ReviewerModels["byHarness"];
+function ReviewerSummary({ form, options, models, panel }: {
+	form: QueueForm; options?: WorkOptions; models?: ReviewerModels["byHarness"]; panel?: boolean;
 }) {
 	const q = form.settings;
 	const planning = q.taskType === "planning";
@@ -195,15 +196,15 @@ function ReviewerSummary({ form, options, models }: {
 				const catalogue = models?.get(harness) ?? (options?.defaults.worker === harness ? options.models : undefined);
 				return <span key={i} className="reviewer-slot">
 					<span>{i ? "Supporting " + i : "Primary"}</span>
-					<span>{reviewerValue(reviewer, active, sources[i]?.policyFor, catalogue)}</span>
+					<span>{reviewerValue(reviewer, active, panel, sources[i]?.policyFor, catalogue)}</span>
 				</span>;
 			})}
 		</span>}
 	</>;
 }
 
-export function ReviewFields({ form, change, options, client, remember }: Fields & {
-	options?: WorkOptions; client?: PairedClient; remember?: ReviewerModels["remember"];
+export function ReviewFields({ form, change, options, client, remember, panel }: Fields & {
+	options?: WorkOptions; client?: PairedClient; remember?: ReviewerModels["remember"]; panel?: boolean;
 }) {
 	const q = form.settings;
 	const extra = q.additionalReviewers ?? [];
@@ -220,11 +221,13 @@ export function ReviewFields({ form, change, options, client, remember }: Fields
 			onChange={e => { expand(false); patch({ autoReview: e.target.checked }); }} />Auto Review eligible PR revisions</label>}
 		{!q.autoReview && configured && <button className="ghost setting-summary" aria-expanded={expanded}
 			onClick={() => expand(!expanded)}>Saved reviewers · Auto Review off</button>}
+		{panel && <p>{panelAccess(options?.defaults)}</p>}
 		{(q.autoReview || expanded) && reviewers.map((r, i) => <section key={sources[i].original ?? "new-" + i} className="work-grid queue-reviewer">
-			<ReviewerFields value={r} remember={remember} label={reviewerName(i)} options={options} client={client}
+			<ReviewerFields panel={panel} value={r} remember={remember} label={reviewerName(i)} options={options} client={client}
 				reselect={!!sources[i].policyFor && sources[i].policyFor !== r.harness}
-				change={(next, selected) => patch(i ? { additionalReviewers: extra.map((row, n) => n + 1 === i ? next : row) } :
-					{ reviewer: next }, selected ? sources.map((source, n) => i === n ? { ...source, policyFor: next.harness } : source) : sources)} />
+				change={(next, policyChanged) => patch(i ? { additionalReviewers: extra.map((row, n) => n + 1 === i ? next : row) } :
+					{ reviewer: next }, policyChanged ? sources.map((source, n) => i === n ?
+						{ ...source, policyFor: next.agentConfig?.permissions ? next.harness : undefined } : source) : sources)} />
 			{i > 0 && !planning && <button className="ghost wide-choice" onClick={() => patch({
 				additionalReviewers: extra.filter((_, n) => n + 1 !== i),
 			}, sources.filter((_, n) => n !== i))}>Remove reviewer {i}</button>}

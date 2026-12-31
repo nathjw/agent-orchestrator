@@ -9,7 +9,7 @@ import type { QueueReview } from "./queueItemForm";
 import { rolePolicy } from "./queuePolicy";
 import type { LaunchReview } from "./taskLaunch";
 import { launchAutomation, outputs, purpose, requirements, selection, taskMemories, workflowName, type Brief } from "./workSettings";
-import { AgentFacts, agentName, capitalise, Cost, Disclosure, ExecutionFacts, Fact, join, proposer, ReviewerFacts, reviewersActive, roleLabel } from "./WorkFacts";
+import { AgentFacts, agentName, capitalise, Cost, Disclosure, ExecutionFacts, Fact, join, panelAccess, proposer, ReviewerFacts, reviewersActive, roleLabel } from "./WorkFacts";
 
 // A fast preview can put the confirmation under a second tap on Review.
 export function useReviewOpening() {
@@ -149,6 +149,7 @@ export function WorkSummary(props: ReviewProps) {
 			{group && <Fact name="Group limit" icon={Gauge}>{group.name} · {!groupCost ? "Unknown" :
 				groupCost.maxCostUsd == null ? "Unlimited" : "$" + groupCost.maxCostUsd + " USD"} · Shared</Fact>}
 			<AgentFacts agents={saved?.taskAgents} />
+			{panel?.active && <Fact name="Workflow panel" icon={ShieldCheck} stack>{panelAccess(queue ? undefined : defaults)}</Fact>}
 			{(active || customReviewers) && <ReviewerFacts reviewers={reviewers} inactive={!active} panel={panel} />}
 			{!planning && !autoReview && defaults.workersRequestReview && <Fact name="Lead instruction" icon={UserCheck}>Request PR reviews</Fact>}
 		</ExecutionFacts>

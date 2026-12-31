@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { implementationTask, mergeLabels } from "../../packages/product-ui/src/task-automation";
+import { implementationRef } from "../../packages/product-ui/src/workflow-default";
 import { HostError, type AutoMerge, type PairedClient, type Session, type TaskReviewer, type WriteGuard } from "./client";
 import { restriction } from "./conversation";
 import { instance, title, useWriteState, valid } from "./discovery";
 import { ChevronRight, LockKeyhole, UserRoundCheck } from "lucide-react";
 import { ReviewerEditor } from "./ReviewerFields";
+import { reviewerName } from "./queuePolicy";
+import { panelAccess, roleLabel } from "./WorkFacts";
 import { checkedReviewers, rosterKey, verifyReviewerChoices } from "./reviewerSettings";
 import { known } from "./workSettings";
 import { SettingSwitch } from "./SettingSwitch";
@@ -110,8 +113,14 @@ function useChange<T>(client: PairedClient | undefined, target: Target, intent: 
 		message: unavailable ? "Update AO on the host to change this setting." : error };
 }
 
-async function readReviewers(api: PairedClient, sessionId: string, signal: AbortSignal) {
-	return checkedReviewers((await api.read("getTaskReviewerSettings", { sessionId }, signal)).body.reviewers);
+async function readReviewers(api: PairedClient, lead: Session, signal: AbortSignal) {
+	const { body } = await api.read("getTaskReviewerSettings", { sessionId: lead.id }, signal);
+	const mode = body.mode ?? (!lead.workflowRef || lead.workflowRef === implementationRef ? "native" : undefined);
+	const lock = mode === "native" ? "" : mode === "reserved" ?
+		"A workflow review is running. Its reviewers must stay unchanged until it finishes." : mode === "panel" ?
+		"This workflow pins the panel’s reviewers, order, models and effort." :
+		"Update AO on the host to check workflow reviewer settings.";
+	return { rows: checkedReviewers(body.reviewers), lock, panel: mode === "reserved" || mode === "panel" };
 }
 
 function ReviewerSettings({ client, lead, row, ready, refreshTask, close }: Target & {
@@ -119,10 +128,9 @@ function ReviewerSettings({ client, lead, row, ready, refreshTask, close }: Targ
 }) {
 	const project = lead.projectId ?? "";
 	const query = useTaskRead(client, project, instance(lead), async (api, signal) => {
-		const [rows, { body }] = await Promise.all([
-			readReviewers(api, lead.id, signal), api.read("getAgentReadiness", {}, signal),
-		]);
-		return { rows, agents: body.agents.filter(a => known(a.id)) };
+		const roster = await readReviewers(api, lead, signal);
+		const agents = roster.lock ? [] : (await api.read("getAgentReadiness", {}, signal)).body.agents.filter(a => known(a.id));
+		return { ...roster, agents };
 	});
 	const [edit, update] = useState<{ original: TaskReviewer[]; rows: TaskReviewer[] }>();
 	const current = query.value?.rows;
@@ -131,18 +139,29 @@ function ReviewerSettings({ client, lead, row, ready, refreshTask, close }: Targ
 	const dirty = !!edit && rosterKey(edit.rows) !== rosterKey(edit.original);
 	const conflict = edit && current && rosterKey(edit.original) !== rosterKey(current);
 	const applied = conflict && rosterKey(current) === rosterKey(edit.rows);
-	const intent = ready && query.verified && dirty && !conflict && edit ? JSON.stringify(edit) : undefined;
+	const intent = ready && query.verified && !query.value?.lock && dirty && !conflict && edit ? JSON.stringify(edit) : undefined;
 	const save = useChange(client, { lead, row }, intent, async (api, fresh, guard, signal, sent) => {
 		if (!edit || reviewBlock(fresh)) throw new HostError("getSession");
 		const { rows, original } = edit;
 		const issue = await verifyReviewerChoices(api, project, rows, original, signal);
 		if (issue) throw new ReviewerChoiceError(issue);
-		if (rosterKey(await readReviewers(api, lead.id, signal)) !== rosterKey(original)) throw new HostError("getTaskReviewerSettings");
+		const latest = await readReviewers(api, fresh.lead, signal);
+		if (latest.lock) throw new ReviewerChoiceError(latest.lock);
+		if (rosterKey(latest.rows) !== rosterKey(original)) throw new HostError("getTaskReviewerSettings");
 		const { body } = await api.write("setTaskReviewerSettings", { sessionId: lead.id, reviewers: rows }, guard, signal, sent);
 		if (rosterKey(checkedReviewers(body.reviewers)) !== rosterKey(rows)) throw new Error();
 		return body;
 	}, query, refreshTask);
 	const reload = () => { update(undefined); save.clear(); query.refresh(); };
+	if (query.value?.lock) return <Sheet small title="Reviewers" close={close}
+		actions={<button onClick={close}>Done</button>}>
+		<p>{query.value.lock}</p>
+		{query.value.panel && <small>{panelAccess()}</small>}
+		{query.value.rows.map((r, i) => <p key={r.id}><strong>{reviewerName(i)}{r.disabled && " · Skipped"}</strong>
+			<br />{roleLabel(r.harness, r.agentConfig)}</p>)}
+		{query.error && <small role="alert">Couldn’t check the latest reviewers.</small>}
+		<button className="secondary" disabled={query.loading} onClick={reload}>Load latest reviewers</button>
+	</Sheet>;
 	return <Sheet small title="Reviewers" close={close} dismissDisabled={save.pending} dirty={dirty}
 		actions={<>
 			<button className="secondary" disabled={save.pending} onClick={close}>Cancel</button>

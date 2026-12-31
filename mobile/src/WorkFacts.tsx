@@ -87,6 +87,12 @@ export function reviewersActive(planning: boolean, autoReview: boolean, workersR
 	return !planning && (autoReview || !!workersRequestReview);
 }
 
+export function panelAccess(defaults?: Schema["SessionManagerTaskLaunchDefaults"]) {
+	const policy = defaults?.config.permissions;
+	const label = defaults && policy && policy !== "default" ? " (" + rolePolicy(defaults.worker, policy).summary + ")" : "";
+	return "Workflow panel agents use project worker permissions" + label + ". Supported agents use configured memories automatically.";
+}
+
 export function ReviewerFacts({ reviewers, inactive, panel, agents }: {
 	reviewers: Schema["DomainReviewerConfig"][]; inactive?: boolean; panel?: Schema["WorkflowPanelPreview"];
 	agents?: Schema["AgentReadinessSnapshot"][];
@@ -100,7 +106,7 @@ export function ReviewerFacts({ reviewers, inactive, panel, agents }: {
 		const access = rolePolicy(r.harness, r.agentConfig?.permissions, true);
 		const login = agents && (current?.account || agents.find(a => a.id === r.harness)?.authentication.account?.email);
 		return <Fact key={i} name={reviewerName(i)} icon={ShieldCheck}
-			note={join(inactive && "Inactive", access.summary, r.agentConfig?.useMemories && "Memories requested", login)}>
+			note={panel?.active ? login : join(inactive && "Inactive", access.summary, r.agentConfig?.useMemories && "Memories requested", login)}>
 			{roleLabel(r.harness, r.agentConfig, current)}
 		</Fact>;
 	});

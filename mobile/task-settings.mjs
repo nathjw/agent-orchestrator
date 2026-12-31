@@ -31,7 +31,7 @@ export function settingsHost() {
 					revision: 8, state: "completed", outcome: "cancelled", createdAt: row.createdAt }] } });
 		} else if (op === "getTaskReviewerSettings" || op === "setTaskReviewerSettings") {
 			if (op === "setTaskReviewerSettings") lab.reviewers = args.reviewers;
-			reply({ status: 200, body: { reviewers: lab.reviewers } });
+			reply({ status: 200, body: { reviewers: lab.reviewers, ...(op === "getTaskReviewerSettings" && { mode: lab.mode ?? "native" }) } });
 		} else if (op === "getAgentReadiness") {
 			reply({ status: 200, body: { agents: ["codex", "claude-code"].map(id => ({
 				id, installation: { state: "installed" }, authentication: { state: "configured" },
@@ -289,6 +289,15 @@ export async function checkSettings({ page, button, before, capture, metrics, ba
 	await button("Reviewers").tap();
 	await button(/^Supporting reviewer 1 · Skipped/).waitFor();
 	await button("Cancel").tap();
+	await page.evaluate(() => {
+		window.settings.mode = "panel";
+		window.settings.reviewers[1].disabled = false;
+	});
+	await button("Reviewers").tap();
+	await page.getByText(/workflow pins/).waitFor();
+	assert.equal(await button("Apply").count(), 0);
+	await record("workflow-panel");
+	await button("Done").tap();
 	await page.evaluate(() => { window.settings.unsupported = true; window.ordered("lab-0"); });
 	await page.getByText("Auto Merge unavailable").waitFor();
 	assert.equal(await merge.count(), 0);

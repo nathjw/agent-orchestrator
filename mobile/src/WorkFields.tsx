@@ -7,6 +7,7 @@ import type { SettingSection } from "./BriefEditor";
 import { types } from "./discovery";
 import { Choice } from "./Choice";
 import { ReviewerEditor } from "./ReviewerFields";
+import { panelAccess } from "./WorkFacts";
 import type { PairedClient } from "./client";
 import { reviewerName } from "./queuePolicy";
 import { LaunchApproval } from "./LaunchApproval";
@@ -168,7 +169,9 @@ function LaunchReviewFields({ settings: s, options, client, change }: Controls) 
 	const { autoReview, autoMerge, choiceKey } = launchAutomation(s, options);
 	const agents = choiceKey && eligibility?.implementationReview !== false ? options.reviewerAgents : undefined;
 	const rows = s.reviewers ?? defaults.reviewers;
-	const published = !!selection(s, options).workflow;
+	const { workflow } = selection(s, options);
+	const published = !!workflow;
+	const panel = autoReview && workflow?.reviewPanel;
 	const reviewKey = automationKey(options, !autoReview, autoMerge);
 	const mergeKey = automationKey(options, s.autoReview, !autoMerge);
 	const inherited = s.autoReview === undefined;
@@ -181,7 +184,8 @@ function LaunchReviewFields({ settings: s, options, client, change }: Controls) 
 				change={autoReview => change({ ...s, autoReview })} />
 			{!inherited && <button className="inline-action" onClick={() => change({ ...s, autoReview: undefined })}><RotateCcw />Use project default</button>}
 			{!autoReview && defaults.workersRequestReview && <p>The lead is instructed to request PR reviews.</p>}
-			{agents?.length && rows.length ? <ReviewerEditor rows={rows} agents={agents} project={options.project}
+			{panel && <p>{panelAccess(defaults)}</p>}
+			{agents?.length && rows.length ? <ReviewerEditor panel={panel} rows={rows} agents={agents} project={options.project}
 				client={client} change={reviewers => change({ ...s, reviewers })} /> : <>
 				{(autoReview || defaults.workersRequestReview || s.reviewers) && rows.map((r, i) =>
 					r.harness && <p key={i}>{[reviewerName(i), label(r.harness), r.agentConfig?.model,
