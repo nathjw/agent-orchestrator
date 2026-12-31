@@ -268,13 +268,27 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	}
 	db.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) { calls++; return account, nil })
 	for _, queued := range []bool{false, true} {
-		selection.Queued = queued
+		launch := selection
+		launch.Queued = queued
+		if !queued {
+			review := *selection.Review
+			review.Launch = &flow.LaunchCheck{Task: domain.TaskImplementation, Merge: launch.Merge, PromptProvided: true}
+			preview, err := db.EditWorkflowFor(ctx, "demo", "preview", "", design, &review)
+			require.NoError(t, err)
+			require.Empty(t, preview.Issues)
+			require.NotEmpty(t, preview.ReaderKey)
+			require.NotNil(t, preview.Panel)
+			require.True(t, preview.Panel.Matches)
+			require.NotEmpty(t, preview.Panel.Key)
+			launch.ReviewedAutomation = true
+			launch.ReaderKey, launch.PanelKey, launch.Publisher = preview.ReaderKey, preview.Panel.Key, preview.WorkflowPublisher
+		}
 		account.ID = 2
-		if _, err = db.ResolveWorkflow(ctx, "demo", selection); !errors.Is(err, domain.ErrPublisherChanged) {
+		if _, err = db.ResolveWorkflow(ctx, "demo", launch); !errors.Is(err, domain.ErrPublisherChanged) {
 			t.Fatal("accepted changed account", err)
 		}
 		account.ID = 1
-		selected, err := db.ResolveWorkflow(ctx, "demo", selection)
+		selected, err := db.ResolveWorkflow(ctx, "demo", launch)
 		if err != nil {
 			t.Fatal(err)
 		}
