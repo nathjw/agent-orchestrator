@@ -15,7 +15,7 @@ const (
 	// KanbanValidating is a PR inside an AO-driven loop: AO's own review of
 	// the current head (scheduled, running, cancelled, failed, or asking for
 	// changes), auto review holding the PR until its own pass approves, AO
-	// addressing review feedback, or AO fixing CI.
+	// addressing review feedback, fixing CI, or waiting for checks after approval.
 	KanbanValidating KanbanColumn = "validating"
 	// KanbanNeedsReview is the human side of the review-feedback loop: the PR
 	// is waiting on a person's review on the provider, on an answer to that
@@ -93,6 +93,7 @@ type KanbanPRFacts struct {
 	Closed         bool
 	CI             CIState
 	Review         ReviewDecision
+	ReviewComments bool // unresolved threads, including AO's own
 	Mergeability   Mergeability
 	UpdatedAt      time.Time
 	ReviewRun      KanbanReviewRunFacts
@@ -128,6 +129,8 @@ func derivePRKanbanColumn(session KanbanSessionFacts, pr KanbanPRFacts) KanbanCo
 		return KanbanNeedsReview
 	case pr.Mergeability == MergeMergeable:
 		return KanbanReady
+	case waitingForCI(pr):
+		return KanbanValidating
 	// Fallthrough: the PR is in its review cycle and no AO loop is turning it,
 	// so the next turn is a person's -- give the review, answer the feedback
 	// already on it, or decide what to do about a failing check.
@@ -141,6 +144,14 @@ func derivePRKanbanColumn(session KanbanSessionFacts, pr KanbanPRFacts) KanbanCo
 // failed or was cancelled without a verdict are all "not approved."
 func approvedByAO(pr KanbanPRFacts) bool {
 	return pr.ReviewRun.Outcome && !pr.ReviewRun.ChangesRequested
+}
+
+// After AO approves the current head, pending checks can explain a PR that
+// isn't ready yet. Keep actual review requirements and feedback visible.
+func waitingForCI(pr KanbanPRFacts) bool {
+	return pr.CI == CIPending && approvedByAO(pr) && pr.Mergeability != MergeConflicting &&
+		pr.Review != ReviewRequired && pr.Review != ReviewChangesRequest &&
+		!pr.ReviewComments && !pr.ExternalReview.Comments && !pr.ExternalReview.ChangesRequested
 }
 
 // externallyApproved requires both the provider's aggregate decision (which
@@ -224,6 +235,7 @@ const (
 	DisplayIdle        DisplayStatus = "Idle"
 	// Validating.
 	DisplayFixingCI           DisplayStatus = "Fixing CI failures"
+	DisplayWaitingForCI       DisplayStatus = "Waiting for CI"
 	DisplayAddressingComments DisplayStatus = "Addressing comments"
 	DisplayReviewScheduled    DisplayStatus = "Review scheduled"
 	DisplayReviewing          DisplayStatus = "Reviewing"
@@ -397,6 +409,8 @@ func validatingDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now t
 		return DisplayRetryingReview
 	case pr.ReviewRun.Cancelled:
 		return DisplayReviewCancelled
+	case waitingForCI(pr):
+		return DisplayWaitingForCI
 	default:
 		return DisplayReviewScheduled
 	}

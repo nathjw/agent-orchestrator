@@ -969,6 +969,73 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 	}
 }
 
+func TestDeriveKanbanPresentationPendingCI(t *testing.T) {
+	t.Parallel()
+	approved := contract.KanbanReviewRunFacts{Present: true, Outcome: true}
+	for _, tc := range []struct {
+		name   string
+		pr     contract.KanbanPRFacts
+		column contract.KanbanColumn
+		status contract.DisplayStatus
+	}{
+		{
+			"approved with pending checks",
+			contract.KanbanPRFacts{ReviewRun: approved, Mergeability: contract.MergeUnstable},
+			contract.KanbanValidating, contract.DisplayWaitingForCI,
+		},
+		{
+			"no review of this head yet",
+			contract.KanbanPRFacts{},
+			contract.KanbanValidating, contract.DisplayReviewScheduled,
+		},
+		{
+			"another review is running",
+			contract.KanbanPRFacts{ReviewRun: contract.KanbanReviewRunFacts{Present: true, Outcome: true, Running: true}},
+			contract.KanbanValidating, contract.DisplayReviewing,
+		},
+		{
+			"provider still requires a review",
+			contract.KanbanPRFacts{ReviewRun: approved, Review: contract.ReviewRequired},
+			contract.KanbanNeedsReview, contract.DisplayAwaitingReview,
+		},
+		{
+			"unresolved AO thread",
+			contract.KanbanPRFacts{ReviewRun: approved, ReviewComments: true},
+			contract.KanbanNeedsReview, contract.DisplayAwaitingReview,
+		},
+		{
+			"external feedback",
+			contract.KanbanPRFacts{ReviewRun: approved, ExternalReview: contract.KanbanExternalReviewFacts{Comments: true}},
+			contract.KanbanNeedsReview, contract.DisplayCommented,
+		},
+		{
+			"external changes requested",
+			contract.KanbanPRFacts{ReviewRun: approved, ExternalReview: contract.KanbanExternalReviewFacts{ChangesRequested: true}},
+			contract.KanbanNeedsReview, contract.DisplayChangesRequested,
+		},
+		{
+			"merge conflict",
+			contract.KanbanPRFacts{ReviewRun: approved, Mergeability: contract.MergeConflicting},
+			contract.KanbanNeedsReview, contract.DisplayMergeConflicts,
+		},
+		{
+			"provider already allows merging",
+			contract.KanbanPRFacts{ReviewRun: approved, Mergeability: contract.MergeMergeable},
+			contract.KanbanReady, contract.DisplayMergeable,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := tc.pr
+			pr.CI = contract.CIPending
+			got := contract.DeriveKanbanPresentation(contract.KanbanSessionFacts{AutoReview: true},
+				[]contract.KanbanPRFacts{pr}, time.Unix(3600, 0), testGrace)
+			if got.Column != tc.column || got.DisplayStatus != tc.status {
+				t.Fatalf("got %s / %s, want %s / %s", got.Column, got.DisplayStatus, tc.column, tc.status)
+			}
+		})
+	}
+}
+
 func TestDeriveKanbanPresentationTerminatedArchives(t *testing.T) {
 	t.Parallel()
 	got := contract.DeriveKanbanPresentation(

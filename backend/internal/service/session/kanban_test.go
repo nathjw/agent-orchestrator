@@ -102,6 +102,42 @@ func TestSessionListDerivesKanbanColumn(t *testing.T) {
 	}
 }
 
+func TestSessionKanbanCompactListWaitsForCIAfterApproval(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = domain.SessionRecord{
+		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, AutoReviewEnabled: true, AutoInjectCI: true,
+		Activity: domain.Activity{State: domain.ActivityIdle},
+	}
+	st.reviewRuns["mer-1"] = []domain.CurrentHeadReviewRun{{
+		PRURL: "pr/1", TargetSHA: "head1", Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved,
+	}}
+
+	svc := &Service{store: st}
+	pr := domain.PRFacts{
+		URL: "pr/1", HeadSHA: "head1", CI: domain.CIPending, Review: domain.ReviewNone, Mergeability: domain.MergeBlocked,
+	}
+	check := func(column domain.KanbanColumn, display domain.DisplayStatus, status domain.SessionStatus) {
+		t.Helper()
+		st.pr["mer-1"] = pr
+		rows, err := svc.List(t.Context(), ListFilter{ProjectID: "mer", Compact: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("got %d sessions, want 1", len(rows))
+		}
+		row := rows[0]
+		if row.KanbanColumn != column || row.DisplayStatus != display || row.Status != status {
+			t.Fatalf("got %s / %s / %s, want %s / %s / %s", row.KanbanColumn, row.DisplayStatus, row.Status, column, display, status)
+		}
+	}
+	check(domain.KanbanValidating, "Waiting for CI", domain.StatusPROpen)
+	pr.CI = domain.CIFailing
+	check(domain.KanbanValidating, contract.DisplayCIFailing, domain.StatusCIFailed)
+	pr.CI, pr.Mergeability = domain.CIPassing, domain.MergeMergeable
+	check(domain.KanbanReady, contract.DisplayMergeable, domain.StatusMergeable)
+}
+
 func TestSessionKanbanQueueReviewerCancellation(t *testing.T) {
 	prs := []domain.PRFacts{{URL: "pr", HeadSHA: "head", Mergeability: domain.MergeMergeable}}
 	runs := []domain.CurrentHeadReviewRun{
