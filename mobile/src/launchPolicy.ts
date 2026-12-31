@@ -90,3 +90,24 @@ export function launchPolicy(harness: string, pick: ApprovalPick | undefined, of
 }
 
 export type LaunchPolicy = ReturnType<typeof launchPolicy>;
+
+// Intersect the paired Chat offer with R01. Fail closed if a stale host
+// advertises an interactive policy (including Codex auto) as unattended.
+export function scheduledPolicy(harness: string, saved: string, allowed: string[], offer?: Offer): LaunchPolicy {
+	const modes = offer?.guarded ? offer.modes.filter(mode => allowed.includes(mode) && (
+		harness === "codex" && mode === "default" ||
+		harness === "deepseek-harness" && (mode === "auto" || mode === "bypass-permissions") ||
+		harness === "claude-code" && mode === "bypass-permissions"
+	)) : [];
+	const pick = mapped(saved) ? { harness, mode: saved } : undefined;
+	const policy = launchPolicy(harness, pick, offer && { ...offer, modes });
+	const effective = pick && policy.effective;
+	const checking = !!allowed.length && policy.checking;
+	const issue = checking ? "" : offer?.error || (allowed.length && offer?.pending ? policy.issue :
+		!policy.modes.length ? "No policy can run unattended. Choose another agent or account." :
+		!saved ? "Choose an approval policy for future runs." :
+		!effective ? "The saved policy is unavailable. Choose another approval policy." : "");
+	return { ...policy, inherited: undefined, native: false, legacy: false, effective, issue, checking, fields: effective ? policy.fields : {},
+		summary: effective ? policy.copy[effective].label : checking ? "Checking policies…" :
+			policy.modes.length ? "Choose a policy" : "None available" };
+}

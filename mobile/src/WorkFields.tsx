@@ -115,9 +115,9 @@ function memorySwitch({ settings, memory, change }: Controls) {
 }
 
 type ProviderSettings = Pick<WorkSettings, "model" | "effort" | "account">;
-export function ProviderFields({ settings: s, options, showAccount, model, patch, defaultModel }: {
+export function ProviderFields({ settings: s, options, showAccount, model, patch, defaultModel, supportedEffortOnly }: {
 	settings: ProviderSettings; options?: Pick<WorkOptions, "accounts" | "models">; showAccount: boolean;
-	model?: WorkOptions["models"][number]; defaultModel?: string; patch: (next: Partial<ProviderSettings>) => void;
+	supportedEffortOnly?: boolean; model?: WorkOptions["models"][number]; defaultModel?: string; patch: (next: Partial<ProviderSettings>) => void;
 }) {
 	const account = options?.accounts.find(a => a.default);
 	return <>
@@ -131,8 +131,8 @@ export function ProviderFields({ settings: s, options, showAccount, model, patch
 			options?.models.find(m => m.isDefault)?.label || "Provider")],
 			...(options?.models ?? []).map(m => [m.id, m.label || m.id, !!(m.unavailableReason || m.requiresVersion)] as [string, string, boolean])]}
 			change={model => patch({ model, effort: "" })} />
-		<Choice label="Effort" value={s.effort} rows={[["", "Default"],
-			...(model?.efforts ?? []).map(e => [e, e] as [string, string])]} change={effort => patch({ effort })} />
+		{(!supportedEffortOnly || !!model?.efforts?.length || !!s.effort) && <Choice label="Effort" value={s.effort} rows={[["", "Default"],
+			...(model?.efforts ?? []).map(e => [e, e] as [string, string])]} change={effort => patch({ effort })} />}
 	</>;
 }
 

@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import type { Automation, AutomationCapabilities } from "./client";
 import { available, changes, checkReceipt, editable, initialDraft, modes, ruleText, scheduleIssue, writingIssue } from "./schedule";
 
-const profile = { harness: "codex", model: "demo", accountId: "work", approvalModes: ["default"], memoryStatus: "unconfigured", approvalMode: "default" };
+const profile = { useMemories: false, memoryScope: "", harness: "codex", model: "demo", accountId: "work", approvalModes: ["default"], memoryStatus: "unconfigured", approvalMode: "default" };
 const c: AutomationCapabilities = {
 	standalone: true, worktree: true, conditionalUpdates: true, agents: [profile], timezoneFormat: "IANA",
 	maxPreviewCount: 16, minimumIntervalSeconds: 60, preview: true, rruleInterval: true, finiteRules: false,

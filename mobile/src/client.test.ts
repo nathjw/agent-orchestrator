@@ -747,7 +747,7 @@ it("rejects stale schedule writes and drops retired previews without replaying u
 	const replacement = new PairedClient(next.port, { ...a, generation: b.generation }, vi.fn());
 	client.reconciled(0);
 	replacement.reconciled(0);
-	const profile = { target: "standalone" as const, approvalMode: "default", accountId: "a", harness: "codex", model: "demo", effort: "high",
+	const profile = { target: "standalone" as const, approvalMode: "default", useMemories: false, memoryScope: "", accountId: "a", harness: "codex", model: "demo", effort: "high",
 		timezone: "UTC", rrule: "FREQ=DAILY" };
 	const preview = client.read("previewAutomation", { body: { ...profile, count: 3 } });
 	f.deliver({ generation: b.generation, status: 200, body: { timezone: "Other" } });

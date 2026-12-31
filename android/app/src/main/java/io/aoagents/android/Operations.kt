@@ -165,7 +165,19 @@ private fun automationBody(name: String, body: Map<*, *>): String {
         fields.add("harness")
         require(body["harness"] in chatAgents)
         fields.add("approvalMode")
-        require(body["approvalMode"] in approvalModes)
+        // Mirror the daemon's unattended ceiling even for a stale WebView.
+        val mode = body["approvalMode"]
+        require(when (body["harness"]) {
+            "codex" -> mode == "default"
+            "deepseek-harness" -> mode == "auto" || mode == "bypass-permissions"
+            "claude-code" -> mode == "bypass-permissions"
+            else -> false
+        })
+        fields.addAll(listOf("useMemories", "memoryScope"))
+        require(body["useMemories"] is Boolean)
+        if (body["useMemories"] == true) {
+            require(body["harness"] != "claude-code" && body["memoryScope"] == "host")
+        } else require(body["memoryScope"] == "")
         for ((key, limit) in mapOf("model" to 256, "accountId" to 128, "effort" to 32)) {
             if (key in body) {
                 fields.add(key)

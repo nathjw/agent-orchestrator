@@ -6,18 +6,20 @@ import { Confirmation, Sheet } from "./Surface";
 import { DraftField, useDraft, useSaveDrafts, useView } from "./Workspace";
 import { effortLabel } from "./ModelEffort";
 import { SettingSwitch } from "./SettingSwitch";
+import { LaunchFacts } from "./AutomationVersions";
+import { useScheduledAgent, type DraftReview, type ScheduledAgent } from "./scheduledAgent";
 import { WorkTitle } from "./WorkFields";
-import { agentName, join } from "./WorkFacts";
+import { join } from "./WorkFacts";
 import { HostError, type Automation, type AutomationPreview, type PairedClient, type PreviewFields } from "./client";
 import { useLive, useWriteState } from "./discovery";
-import { available, capabilities, changes, checkReceipt, editable, initialDraft, modes, previewSchedule, profileOf,
+import { capabilities, changes, checkReceipt, editable, initialDraft, modes, previewSchedule, profileOf,
 	ruleText, scheduleIssue, writingIssue, type ScheduleDraft } from "./schedule";
 import type { Schedule } from "./automationModel";
 import { classify } from "./writes";
 
 export function useAuthoring(client?: PairedClient, target?: Schedule) {
-	const scope = { project: "", form: "automation/editor", instance: target?.automationId, version: target?.createdAt };
-	const catalog = useLive(client, "", "automation-profiles", capabilities, { projectEventsOnly: true });
+	const scope = { project: "", form: "automation/chat", instance: target?.automationId, version: target?.createdAt };
+	const catalog = useLive(client, "", "automation-capabilities", capabilities, { projectEventsOnly: true });
 	const [draft, store] = useView<ScheduleDraft | undefined>(scope, "settings", undefined);
 	const [open, show] = useView(scope, "writing", false);
 	const [title, rename] = useView(scope, "title", "");
@@ -26,7 +28,7 @@ export function useAuthoring(client?: PairedClient, target?: Schedule) {
 	const ready = useWriteState(client) === "ready";
 	function start(row?: Automation) {
 		if (!draft) {
-			if (!c || (row ? !editable(row, c) : !c.agents.length || !modes(c).length)) return;
+			if (!c || (row ? !editable(row, c) : !modes(c).length)) return;
 			store(initialDraft(c, row));
 			rename(row?.displayName ?? "");
 			write({ ...prompt, text: row?.prompt ?? "" });
@@ -87,15 +89,19 @@ export function useSchedulePreview(client: PairedClient | undefined, revision: n
 function receiptChecked(cause: unknown) {
 	if (!(cause instanceof HostError)) return false;
 	const code = cause.body?.code;
-	return cause.status === 400 && (code === "INVALID_AUTOMATION_PROFILE" || code === "INVALID_AUTOMATION_SCHEDULE") ||
+	return cause.status === 400 && (/^(INVALID_AUTOMATION_(AGENT|ACCOUNT|APPROVAL|SETTINGS|MEMORIES|SCHEDULE)|AUTOMATION_(AGENT_UNAVAILABLE|MEMORIES_CHANGED))$/.test(code ?? "")) ||
 		cause.status === 409 && (code === "AUTOMATION_REVISION_CONFLICT" || code === "AUTOMATION_SCHEDULE_ADVANCED");
 }
 
+// Back retains the same draft in Workspace. Recreated drafts have a new
+// identity, so neither the folder key nor device details enter phone storage.
+const reviews = new WeakMap<ScheduleDraft, DraftReview>();
+
 export function AutomationEditor({ author, draft, host, row, current, saved, refresh }: {
 	author: Author; draft: ScheduleDraft; host: string; row?: Automation; current: boolean;
-	saved: (row: Automation) => void; refresh: () => void;
+	saved: (row: Automation, memoryKey?: string) => void; refresh: () => void;
 }) {
-	const { scope, client, ready, c, catalog, title, rename, prompt, store, clear, close, target } = author;
+	const { scope, client, ready, c, catalog, title, rename, prompt, store: save, clear, close, target } = author;
 	const { base, timing, profile, pending } = draft;
 	const durable = useSaveDrafts();
 	const [saving, busy] = useState(false);
@@ -110,24 +116,47 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	const [error, report] = useState("");
 	const conflict = !!base && !!row && row.revision !== base.revision;
 	const supported = c && current && (!target || row && editable(row, c));
-	const unavailable = c && !available(c, profile);
+	const reviewed = reviews.get(draft) ?? {};
+	const agent = useScheduledAgent(client, c, profile, { ...reviewed, resolved: draft.resolved });
+	function store(next: ScheduleDraft, review = reviewed) {
+		reviews.set(next, review);
+		save(next);
+	}
+	function change(next: ScheduleDraft) {
+		const p = next.profile;
+		const review = { ...reviewed };
+		if (!p.useMemories) delete review.memory;
+		else if (!profile.useMemories) review.memory = agent.memory.key;
+		if (p.harness !== profile.harness || p.accountId !== profile.accountId) delete review.device;
+		store(next, review);
+		report("");
+	}
+	const first = agent.agents.find(a => a.effectiveReadiness === "ready") ?? agent.agents[0];
+	useLayoutEffect(() => {
+		if (saving || pending || !c) return;
+		if (!profile.harness && first) store({ ...draft, profile: agent.choose(first.id) });
+		else if (agent.current && !agent.current.issue && !draft.resolved)
+			store({ ...draft, resolved: agent.current.resolved }, { ...reviewed, device: reviewed.device ?? agent.current.device });
+	}, [saving, pending, c, first, agent.current?.resolved, agent.current?.issue, draft.resolved, profile.harness]);
 	const invalid = c && scheduleIssue(c, timing);
-	const fields: PreviewFields | undefined = supported && !unavailable && !invalid && !conflict && !pending ?
+	const fields: PreviewFields | undefined = supported && agent.valid && !invalid && !conflict && !pending ?
 		{ target: "standalone", count: Math.min(3, c.maxPreviewCount), ...profile, ...changes(draft),
 			...(target && { automationId: target.automationId }) } : undefined;
 	const query = useSchedulePreview(client, base?.revision, timing.timezone, fields);
 	const preview = fields && query.verified ? query.value : undefined;
 	const problem = invalid || (fields && query.error && (query.error.status === 400 ?
 		query.error.body?.message || "Check the rule, time zone and agent." : "Couldn’t check the schedule. Refresh the preview."));
-	const refreshAll = () => { catalog.refresh(); refresh(); query.refresh(); };
+	const refreshAll = () => { catalog.refresh(); agent.refresh(); refresh(); query.refresh(); };
 	const writing = writingIssue(title, prompt);
 	const disabled = saving || !!pending;
 	const allowed = !saving && supported && ready && !invalid && !!title.trim() && !!prompt.trim() && !writing &&
-		(!!pending || !unavailable && !!preview && !conflict);
+		agent.valid && (!!pending || !!preview && !conflict);
 	function cancel() {
 		if (lock.current) return;
-		if (pending || !c?.agents.length || title !== (row?.displayName ?? "") || prompt !== (row?.prompt ?? "") ||
-			JSON.stringify(initialDraft(c, row)) !== JSON.stringify(draft)) show("discard");
+		const original = c && initialDraft(c, row);
+		if (original && !row && first) original.profile = agent.choose(first.id);
+		if (pending || !c || title !== (row?.displayName ?? "") || prompt !== (row?.prompt ?? "") ||
+			JSON.stringify(original) !== JSON.stringify({ ...draft, resolved: undefined })) show("discard");
 		else clear();
 	}
 	async function submit() {
@@ -149,8 +178,14 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			await durable();
 			const { author: fresh } = await capabilities(client, signal);
 			if (!fresh) throw new HostError("getAutomationCapabilities", 501);
-			// Only the frozen request can recover a receipt after profile removal.
-			if (!pending && (!available(fresh, profile) || Date.parse(preview!.nextRuns[0]) <= Date.now())) throw new Error();
+			if (!await agent.recheck(client, fresh, signal)) {
+				if (signal.aborted) return;
+				report("Agent settings changed. Review the login, model, policy and memories before saving.");
+				if (!pending) store({ ...draft, pending: undefined });
+				refreshAll();
+				return;
+			}
+			if (!pending && Date.parse(preview!.nextRuns[0]) <= Date.now()) throw new Error();
 			if (scheduleIssue(fresh, timing) || row && !editable(row, fresh) || !guard.current()) throw new Error();
 			const result = base && target ?
 				await client.write("updateAutomation", { automationId: target.automationId, body: {
@@ -161,11 +196,11 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			const receipt = checkReceipt(result.body.automation, row);
 			if (signal.aborted || client.signal.aborted || guard.continuity !== client.continuity) return;
 			if (receipt.displayName !== body.displayName || receipt.prompt !== body.prompt || receipt.timezone !== timing.timezone ||
-				receipt.enabled !== draft.enabled || Object.entries(profile).some(([k, v]) => (receipt[k as keyof Automation] ?? "") !== v) ||
+				receipt.enabled !== draft.enabled || Object.entries(profileOf(receipt)).some(([k, v]) => profile[k as keyof typeof profile] !== v) ||
 				receipt.revision !== (base?.revision ?? 0) + 1 && receipt.revision !== base?.revision) throw new Error();
 			clear();
 			client.invalidate();
-			saved(receipt);
+			saved(receipt, reviewed.memory);
 		} catch (cause) {
 			if (signal.aborted) return;
 			const outcome = classify(cause);
@@ -185,24 +220,33 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		}
 	}
 	const dismiss = () => show(undefined);
-	const issue = unavailable ? { section: "Agent" as const, message: "The agent or approval policy is unavailable." } :
+	const needsChoice = !profile.approvalMode && agent.policy.modes.length && agent.issue === agent.policy.issue;
+	const confirming = agent.confirmMemory || agent.confirmDevice;
+	const issue = agent.issue && !confirming && !needsChoice ? { section: "Agent" as const, message: agent.issue } :
 		problem ? { section: "Schedule" as const, message: problem } : writing ? { message: writing } : undefined;
 	return <BriefEditor title={base ? "Edit automation" : "New automation"} subtitle={join(host, "Automation")}
 		label="Automation draft" settingsTitle="Automation settings" refresh={refreshAll}
 		close={() => { if (!lock.current) close(); }} disabled={disabled} edited={() => report("")}
-		progress={saving ? "Saving…" : fields && !preview && !problem ? "Checking schedule…" : undefined}
+		progress={saving ? "Saving…" : !agent.valid && !agent.issue ? "Checking available agents…" : fields && !preview && !problem ? "Checking schedule…" : undefined}
 		heading={<WorkTitle scope={scope} mode="queue" placeholder="Name your automation" title={title} rename={rename} />}
 		brief={<DraftField scope={scope} label="Instructions" placeholder="What should the agent do each time?" showLabel readOnly={disabled} />} attachments={null}
-		settingsSummary={join(agentName(profile.harness), effortLabel(profile.effort), timingLabel(timing))}
+		settingsSummary={join(agent.name, effortLabel(profile.effort), timingLabel(timing))}
+		summaryFooter={<button className="ghost" disabled={!preview || !prompt.trim() || disabled} onClick={() => show("brief")}><FileText />Preview full brief</button>}
 		settingsFooter={!base && <div className="setting-group automation-pause">
 			<SettingSwitch label="Keep paused" enabled={!draft.enabled} disabled={disabled}
 				help="Only run after you resume." change={paused => store({ ...draft, enabled: !paused })} />
 		</div>}
-		sections={catalog.value?.author ? scheduleSections({ c: catalog.value.author, draft, change: next => { store(next); report(""); }, preview,
-			issue: problem || (unavailable ? "Choose an available agent first." : conflict ? "Compare versions before previewing this schedule." :
+		sections={catalog.value?.author ? scheduleSections({ agent, refresh: refreshAll, c: catalog.value.author, draft, change, preview,
+			issue: problem || (agent.issue ? agent.issue : conflict ? "Compare versions before previewing this schedule." :
 				!supported ? "Refresh host support to preview." : undefined), retry: query.error ? refreshAll : undefined }) : []}
 		issue={!disabled && !conflict ? issue : undefined}
 		notices={saving ? <p role="status">Saving changes… Checking the host for confirmation.</p> : <>
+			{base && !pending && <small>Changes apply to future runs. Earlier runs keep their original settings.</small>}
+			{agent.confirmDevice && <button className="secondary" onClick={() =>
+				store({ ...draft }, { ...reviewed, device: agent.current?.device })}>Confirm login · {agent.recipient}</button>}
+			{agent.confirmMemory && <button className="secondary" onClick={() =>
+				store({ ...draft }, { ...reviewed, memory: agent.memory.key })}>Confirm host memories for future runs</button>}
+			{pending && agent.issue && !confirming && <button className="ghost" onClick={refreshAll}>{agent.issue} Refresh settings</button>}
 			{pending && <p role="alert">Save unconfirmed. Check Automations first. Retry uses the same request and may complete the save.</p>}
 			{!supported && <button className="ghost" onClick={refreshAll}>Draft kept. Refresh host support to save.</button>}
 			{conflict && <button className="secondary" onClick={() => show("compare")}>Automation changed · Compare versions</button>}
@@ -214,7 +258,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			<button className="ghost" disabled={!preview || !prompt.trim()} onClick={() => { done(); show("brief"); }}><FileText />Preview full brief</button>
 			<button className="ghost danger" disabled={saving} onClick={() => { done(); show("discard"); }}><Trash2 />Discard edits</button>
 		</>}>
-		{panel === "brief" && (preview ? <AgentBrief enabled={draft.enabled} prompt={prompt} preview={preview} close={dismiss} /> :
+		{panel === "brief" && (preview ? <AgentBrief agent={agent} profile={profile} enabled={draft.enabled} prompt={prompt} preview={preview} close={dismiss} /> :
 			<Sheet title="Agent brief" close={dismiss}><p role="status">{problem || "Checking schedule…"}</p></Sheet>)}
 		{panel === "discard" && <Confirmation title="Discard changes?" cancelLabel="Keep editing" cancel={dismiss}
 			confirmLabel="Discard edits" confirm={clear}>
@@ -230,37 +274,54 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			}}>Use my edits</button>
 		</>}>
 			<strong>Current on host · v{row.revision}</strong>
-			<p>{join(row.displayName, row.harness, row.accountId, row.model, row.effort, row.timezone)}</p>
+			<p>{join(row.displayName, row.timezone)}</p>
+			<dl className="review-facts"><LaunchFacts row={row} /></dl>
 			<div className="schedule-prompt">{row.rrule}{"\n"}{row.prompt}</div>
 			<strong>Your edits · based on v{base.revision}</strong>
-			<p>{join(title, profile.harness, profile.accountId, profile.model, profile.effort, timing.timezone)}</p>
+			<p>{join(title, timing.timezone)}</p>
+			<dl className="review-facts"><LaunchFacts row={profile} /></dl>
 			<div className="schedule-prompt">{ruleText(timing)}{"\n"}{prompt}</div>
-			<small>Use my edits prepares your name, instructions, agent and schedule to replace the host version. Active or paused status stays as on the host.</small>
+			<small>Use my edits prepares your name, instructions, agent, approval policy, memory access and schedule to replace the host version. Active or paused status stays as on the host.</small>
 		</Sheet>}
 	</BriefEditor>;
 }
 
-export function ScheduleState({ author, row, current, refresh, confirmed }: {
-	author: Author; row: Automation; current: boolean; refresh: () => void; confirmed: (text: string) => void;
+export function ScheduleState({ author, row, current, refresh, confirmed, agent }: {
+	author: Author; agent: ScheduledAgent; row: Automation; current: boolean; refresh: () => void; confirmed: (text: string) => void;
 }) {
 	const { client, c, ready, scope } = author;
-	const [review, choose] = useState<Automation>();
+	const [review, choose] = useState<(Automation & { resolved?: string; device?: string })>();
+	const active = useRef<AbortController | null>(null);
+	useLayoutEffect(() => () => active.current?.abort(), [client]);
 	const [saving, busy] = useState(false);
 	const [notice, report] = useView(scope, "stateNotice", "");
 	const lock = useRef(false);
 	const pause = review?.enabled ?? row.enabled;
 	const label = pause ? "Pause" : "Resume";
-	const eligible = current && ready && c && editable(row, c) && (pause || available(c, profileOf(row)));
-	const stale = review && (review.revision !== row.revision || review.enabled !== row.enabled);
+	const eligible = current && ready && c && editable(row, c) && (pause || agent.valid);
+	const stale = review && (review.revision !== row.revision || review.enabled !== row.enabled || !pause &&
+		(review.resolved !== agent.current?.resolved || review.device !== agent.current?.device));
 	async function apply() {
 		if (!eligible || !client || !review || stale || lock.current) return;
 		lock.current = true;
 		busy(true);
 		const guard = client.guard("", []);
+		const control = new AbortController();
+		active.current = control;
+		const { signal } = control;
 		report("Change unconfirmed. Check the current status before trying again.");
 		try {
+			if (!pause) {
+				const { author: fresh } = await capabilities(client, signal);
+				if (!fresh || !editable(review, fresh) || !await agent.recheck(client, fresh, signal) || !guard.current()) {
+					report("Couldn’t verify the saved login, model, approval policy or memories. Edit settings before resuming.");
+					author.catalog.refresh();
+					agent.refresh();
+					return;
+				}
+			}
 			const body = { expectedRevision: review.revision, enabled: !pause, requestId: crypto.randomUUID() };
-			const result = await client.write("updateAutomation", { automationId: review.id, body }, guard);
+			const result = await client.write("updateAutomation", { automationId: review.id, body }, guard, signal);
 			const saved = checkReceipt(result.body.automation, review);
 			if (client.signal.aborted || client.continuity !== guard.continuity || saved.enabled !== !pause ||
 				saved.revision !== review.revision + 1) return;
@@ -270,6 +331,7 @@ export function ScheduleState({ author, row, current, refresh, confirmed }: {
 			if (cause instanceof HostError && cause.status === 409) report("Automation changed. Review its current status.");
 			else if (classify(cause) === "rejected") report("Change declined. Check the current agent and schedule.");
 		} finally {
+			active.current = null;
 			lock.current = false;
 			busy(false);
 			choose(undefined);
@@ -281,15 +343,17 @@ export function ScheduleState({ author, row, current, refresh, confirmed }: {
 	return <>
 		{notice && !saving && <p role="status">{notice}</p>}
 		<div className="actions">
-			<button className="secondary" disabled={!eligible || saving} onClick={() => choose(row)}>{label}</button>
+			<button className="secondary" disabled={!eligible || saving}
+				onClick={() => choose({ ...row, resolved: agent.current?.resolved, device: agent.current?.device })}>{label}</button>
 			<button disabled={!current || saving} onClick={() => author.start(row)}>{author.draft ? "Continue editing" : "Edit"}</button>
 		</div>
 		{review && <Confirmation title={label + " this automation?"} confirmLabel={saving ? "Saving…" : label}
 			cancel={() => { if (!lock.current) choose(undefined); }} confirm={apply} disabled={!eligible || stale || saving}>
 			<strong>{review.displayName}</strong>
-			<p>{pause ? "No new runs will start automatically. Current work can finish. Pending matches will be held." :
-				"Only future matches will run. Earlier held runs will stay held."}</p>
-			{stale && <p role="alert">Automation changed. Close and check its current status.</p>}
+			{!pause && !stale && <><br />{agent.recipient}</>}
+			<br />{pause ? "No new runs will start automatically. Current work can finish. Pending matches will be held." :
+				"Only future matches will run. Earlier held runs will stay held."}
+			{stale && <span role="alert"><br />Automation changed. Close and check its current status.</span>}
 		</Confirmation>}
 	</>;
 }

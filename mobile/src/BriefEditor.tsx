@@ -1,5 +1,5 @@
 import { Connection, connectionProgress } from "./Header";
-import { Bot, CalendarClock, Monitor, Expand, Layers, ListChecks, SlidersHorizontal, UserRoundCheck, Workflow } from "lucide-react";
+import { type LucideIcon, Bot, CalendarClock, Monitor, Expand, Layers, ListChecks, SlidersHorizontal, UserRoundCheck, Workflow } from "lucide-react";
 import { Pull } from "./Pull";
 import { DelayedNotice, TaskWarning } from "./Status";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -15,6 +15,7 @@ export interface SettingSection {
 	detail: ReactNode;
 	fields: ReactNode;
 	inline?: ReactNode;
+	shortcuts?: { field: string; detail: string; icon: LucideIcon }[];
 }
 
 const sectionIcons = { Schedule: CalendarClock, Workspace: Monitor, Lane: Layers, Task: Workflow, Agent: Bot, Prerequisites: ListChecks, Reviewers: UserRoundCheck };
@@ -33,6 +34,7 @@ interface Props {
 	settingsSummary?: string;
 	settingsTitle?: string;
 	settingsFooter?: ReactNode;
+	summaryFooter?: ReactNode;
 	taskType?: string;
 	issue?: FieldIssue;
 	notices: ReactNode;
@@ -45,7 +47,7 @@ interface Props {
 
 // Keep the writing controls in place. Only the summaries participate in
 // the adaptive split. A single modal owns the actual settings at every size.
-export function BriefEditor({ refresh, title, subtitle, progress, label, close, heading, brief, attachments, sections, settingsSummary, settingsTitle, settingsFooter, taskType, issue,
+export function BriefEditor({ refresh, title, subtitle, progress, label, close, heading, brief, attachments, sections, settingsSummary, settingsTitle, settingsFooter, summaryFooter, taskType, issue,
 	notices, actions, more, disabled, edited, children }: Props) {
 	const size = useWindow();
 	// The editor is modal. Give its header and body ownership of connection
@@ -105,9 +107,10 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 		if (active && (fields.current?.contains(active) || pane.current?.contains(active)))
 			active.scrollIntoView?.({ block: "nearest" });
 	}, [size, focused]);
-	const summaryRow = (sheet: boolean, { name, summary, detail, inline, fields: controls }: SettingSection) => {
+	const summaryRow = (sheet: boolean, { name, summary, detail, inline, shortcuts, fields: controls }: SettingSection) => {
 		const Icon = sectionIcons[name];
 		const open = sheet && settings === name;
+		if (open && shortcuts) return <div key={name} className="setting-fields direct-fields" ref={fields}>{controls}</div>;
 		return <div key={name}>
 			<button type="button" className="ghost setting-summary" disabled={disabled} aria-expanded={sheet ? open : undefined}
 				onMouseDown={event => {
@@ -118,6 +121,10 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 					{(sheet || !settingsSummary) && !(open && name === "Schedule") && issue?.section === name && <small role="alert">{issue.message}</small>}</span>
 				<ChevronIcon direction={open ? "down" : "right"} />
 			</button>
+			{!sheet && shortcuts?.map(({ field, icon: Shortcut, detail }) =>
+				<button key={field} className="ghost setting-summary" disabled={disabled} onClick={() => fix({ section: name, field, message: "" })}>
+					<Shortcut aria-hidden="true" /><span>{field}<small>{detail}</small></span><ChevronIcon direction="right" />
+				</button>)}
 			{!sheet && inline}
 			{open && <div className="setting-fields" ref={fields}>{controls}</div>}
 		</div>;
@@ -158,7 +165,7 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 							{settingsTitle ? (compact ? <button className="ghost" ref={opener} aria-label="Settings" aria-description={settingsSummary}
 								onMouseDown={event => event.preventDefault()} onClick={() => configure("Agent")}>
 								<SlidersHorizontal />{settingsSummary}
-							</button> : !split && summaries(false)) : taskType ? <>
+							</button> : !split && <>{summaries(false)}{summaryFooter}</>) : taskType ? <>
 								<button type="button" className="ghost" ref={opener} aria-label={"Settings · " + taskType}
 									aria-description={settingsSummary} aria-haspopup="dialog"
 									onMouseDown={event => {
@@ -175,7 +182,7 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 							</button>}
 						</div>
 					</div>
-					{split && !focused && <aside aria-label="Execution settings"><small>Execution</small>{summaries(false)}</aside>}
+					{split && !focused && <aside aria-label="Execution settings"><small>Execution</small>{summaries(false)}{summaryFooter}</aside>}
 				</div>
 			</fieldset>
 			{!focused && settings === undefined && <Pull name="settings" read={refresh} />}

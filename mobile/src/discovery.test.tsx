@@ -34,11 +34,12 @@ const task: Session = { id: "same-1", projectId: "same", kind: "worker", mode: "
 };
 const project = { id: "same", name: "Atlas", path: "", folderMissing: false, sessionPrefix: "a", kind: "scratch" as const };
 
-function paired(label = "Home", editor = false, saved = "", generation = "g") {
+function paired(label = "Home", editor = false, saved = "", generation = "g", scheduled = false) {
 	const host = { label, handle: label, status: "ONLINE" as const, address: "https://example.invalid" };
 	const scope = { handle: label, generation };
 	const data = { ...scope, projects: [project], synced: 100 };
 	const inbox = { manual: false };
+	const scheduleHost = { failPolicy: false, memory: "a".repeat(64), holdModels: false, deviceEmail: "" };
 	const modes = ["default", "accept-edits", "auto"];
 	const launch = { workersRequestReview: false, models: [
 		{ id: "ridge", label: "Ridge", efforts: ["low", "xhigh"] },
@@ -58,6 +59,28 @@ function paired(label = "Home", editor = false, saved = "", generation = "g") {
 			return;
 		}
 		const receiver = clientPort.onmessage!;
+		if (scheduled) {
+			const agent = scheduleHost.deviceEmail ? "codex" : "deepseek-harness";
+			const ready = { agents: [{ id: agent, installation: { state: "installed" }, effectiveReadiness: "ready" }] };
+			const body = ({
+				getStandaloneLaunch: { worker: request.args.worker, chatHarnesses: [agent],
+					memories: { status: "available", source: "host", key: scheduleHost.memory } },
+				getAgentReadiness: ready, ensureAgentReadiness: ready,
+				getAgentModels: { agentId: agent, models: agent === "codex" ? [
+					{ id: "large", label: "Large", isDefault: true, efforts: ["high"] }, { id: "small", label: "Small" },
+				] : [] },
+				listAgentAccounts: { accounts: [
+					{ provider: "codex", id: "device-codex", device: true, loggedIn: true, default: true, email: scheduleHost.deviceEmail },
+					{ provider: "codex", id: "work", signedIn: true },
+				] },
+				listChatPermissionModes: { launchApprovalCheck: true, agents: [{ agent, modes: ["default", "auto", "bypass-permissions"] }] },
+			} as Record<string, object>)[request.op];
+			if (body && !(scheduleHost.holdModels && request.op === "getAgentModels")) {
+				const status = scheduleHost.failPolicy && request.op === "listChatPermissionModes" ? 503 : 200;
+				queueMicrotask(() => receiver(new MessageEvent("message", { data: JSON.stringify({ ...request, body, status }) })));
+				return;
+			}
+		}
 		if (editor) {
 			const definition={ref:"ao.implementation@1",taskType:"implementation",revision:0,published:true};
  const options: Record<string, object> = {
@@ -120,7 +143,7 @@ function paired(label = "Home", editor = false, saved = "", generation = "g") {
 			<ProjectHome host={host} data={{ ...data, projects, generation: connection.scope.generation }} warning="" client={online ? connection : undefined}
 				manage={vi.fn()} reconnect={vi.fn()} />
 		</Workspace>;
-	return { view, client, host, port, respond, transfer, calls, inbox, modes, launch, saved: () => saved };
+	return { view, client, host, port, respond, transfer, calls, inbox, modes, launch, scheduleHost, saved: () => saved };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -3557,19 +3580,154 @@ const authoring = {
 	agents: [{ harness: "deepseek-harness", approvalModes: ["auto"], memoryStatus: "unconfigured" }],
 };
 
-async function startSchedule() {
-	const api = paired();
+const reviewCaps = { ...authoring, agents: [{ ...authoring.agents[0], approvalModes: ["auto", "bypass-permissions"],
+	memoryStatus: "available", memoryScope: "host" }] };
+
+async function openOverview({ failPolicy = false, deviceEmail = "" } = {}) {
+	const api = paired("Home", false, "", "g", true);
+	api.scheduleHost.failPolicy = failPolicy;
+	api.scheduleHost.deviceEmail = deviceEmail;
 	api.client.reconciled(0);
+	const row = { ...schedule, templateId: "custom", target: "standalone", projectId: "", enabled: false, revision: 1,
+		...(deviceEmail ? { harness: "codex", approvalMode: "default", useMemories: false, memoryScope: "" } :
+			{ harness: "deepseek-harness", approvalMode: "bypass-permissions", useMemories: true, memoryScope: "host" }) };
+	const caps = deviceEmail ? { ...authoring, agents: [
+		{ harness: "codex", approvalModes: ["default"], memoryStatus: "available", memoryScope: "host" },
+	] } : reviewCaps;
+	const app = render(api.view());
+	fireEvent.click(button(/General Chat/));
+	menu("Automations");
+	await api.respond("listAutomations", { automations: [row] });
+	fireEvent.click(button(/Morning survey/));
+	await api.respond("getAutomation", { automation: row });
+	await api.respond("getAutomationCapabilities", caps);
+	const preview = { ...row, anchor: task.createdAt, nextRuns: ["2099-01-01T00:00:00Z"] };
+	return { ...api, row, app, caps, preview };
+}
+
+it.each([["Effort", "high"], ["Model", "small"]])("keeps restored device login unconfirmed after changing %s", async (field, value) => {
+	const api = await openOverview({ deviceEmail: "First" });
+	vi.useFakeTimers();
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", api.preview);
+	expect(button("Save changes")).toBeEnabled();
+	api.app.unmount();
+	api.scheduleHost.deviceEmail = "Second";
 	render(api.view());
+	await api.respond("listAutomations", { automations: [api.row] });
+	await api.respond("getAutomation", { automation: api.row });
+	await api.respond("getAutomationCapabilities", api.caps);
+	expect(button(/Confirm login .*Second/)).toBeVisible();
+	fireEvent.click(button(/^Codex · Default · Second/));
+	fireEvent.change(screen.getByLabelText(field), { target: { value } });
+	back();
+	await act(async () => {});
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	expect(api.calls.filter(call => call.op === "previewAutomation")).toHaveLength(1);
+	expect(button("Save changes")).toBeDisabled();
+	expect(button(/Confirm login .*Second/)).toBeVisible();
+	if (field === "Effort") fireEvent.click(button(/Confirm login .*Second/));
+	else {
+		fireEvent.click(button(/^Codex · Default · Second/));
+		fireEvent.change(screen.getByLabelText("Account"), { target: { value: "work" } });
+		back();
+	}
+	await act(async () => {});
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", api.preview);
+	expect(button("Save changes")).toBeEnabled();
+	expect(JSON.stringify(phone.get("Home")) + api.saved()).not.toMatch(/First|Second/);
+});
+
+it.each(["b", "c"])("checks the confirmed folder against folder %s after saving at the same revision", async folder => {
+	const api = await openOverview();
+	vi.useFakeTimers();
+	expect(button("Resume")).toBeEnabled();
+	api.scheduleHost.memory = "b".repeat(64);
+	pull("Schedule");
+	await api.respond("getAutomation", { automation: api.row });
+	await api.respond("getAutomationCapabilities", api.caps);
+	expect(button("Resume")).toBeDisabled();
+	expect(screen.getByText(/AO memories changed/)).toBeVisible();
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	fireEvent.click(button(/Confirm host memories/));
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", api.preview);
+	await act(async () => { fireEvent.click(button("Save changes")); });
+	await api.respond("getAutomationCapabilities", api.caps);
+	// The folder may change again while the host is returning its receipt.
+	api.scheduleHost.memory = folder.repeat(64);
+	await api.respond("updateAutomation", { automation: api.row });
+	await api.respond("getAutomation", { automation: api.row });
+	expect(screen.queryByText("Save changes")).toBeNull();
+	if (folder === "c") {
+		expect(screen.getByText(/AO memories changed/)).toBeVisible();
+		expect(button("Resume")).toBeDisabled();
+		expect(button("Preview full brief")).toBeDisabled();
+		return;
+	}
+	expect(screen.queryByText(/AO memories changed/)).toBeNull();
+	expect(button("Resume")).toBeEnabled();
+	expect(button("Preview full brief")).toBeEnabled();
+});
+
+it("schedule review retries a failed policy read on overview refresh", async () => {
+	const api = await openOverview({ failPolicy: true });
+	expect(screen.getByText(/Couldn’t confirm approval policies/)).toBeVisible();
+	expect(button("Resume")).toBeDisabled();
+	api.scheduleHost.failPolicy = false;
+	pull("Schedule");
+	await api.respond("getAutomation", { automation: api.row });
+	await api.respond("getAutomationCapabilities", reviewCaps);
+	expect(button("Resume")).toBeEnabled();
+});
+
+it("schedule review keeps the saved brief open during passive invalidation", async () => {
+	const api = await openOverview();
+	vi.useFakeTimers();
+	fireEvent.click(button("Preview full brief"));
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", api.preview);
+	const brief = screen.getByText("Your instructions");
+	api.scheduleHost.holdModels = true;
+	await act(async () => { api.client.invalidate("periodic"); await vi.advanceTimersByTimeAsync(600); });
+	expect(brief).toBeVisible();
+	await api.respond("getAutomation", { automation: api.row });
+	await api.respond("getAutomationCapabilities", reviewCaps);
+	await api.respond("getAgentModels", { agentId: api.row.harness, models: [] });
+	expect(brief).toBeVisible();
+});
+
+it("schedule review compares a conflict with only policy and memories changed", async () => {
+	const api = await openOverview();
+	vi.useFakeTimers();
+	fireEvent.click(button("Edit"));
+	await act(async () => { api.client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await api.respond("getAutomation", { automation: { ...api.row, revision: 2, approvalMode: "auto", useMemories: false, memoryScope: "" } });
+	await api.respond("getAutomationCapabilities", reviewCaps);
+	fireEvent.click(button(/Compare versions/));
+	const panel = screen.getByRole("dialog", { name: "Automation changed" });
+	expect(panel).toHaveTextContent(/Current on host.*Auto-approve.*Off.*Your edits.*Bypass permissions.*Host memories/);
+	expect(within(panel).getByRole("button", { name: "Use my edits" })).toBeEnabled();
+});
+
+async function startSchedule(caps = authoring) {
+	const api = paired("Home", false, "", "g", true);
+	api.client.reconciled(0);
+	const app = render(api.view());
 	fireEvent.click(button(/General Chat/));
 	menu("Automations");
 	await api.respond("listAutomations", { automations: [] });
-	await api.respond("getAutomationCapabilities", authoring);
+	await api.respond("getAutomationCapabilities", caps);
 	vi.useFakeTimers();
 	vi.setSystemTime(new Date("2026-12-16T22:29:55Z"));
 	header("New automation");
 	fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Digest" } });
 	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Review the map" } });
+	await act(async () => {});
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	const previews = () => api.calls.filter(call => call.op === "previewAutomation");
 	const writes = () => api.calls.filter(call => call.op === "createAutomation");
@@ -3578,12 +3736,12 @@ async function startSchedule() {
 		nextRuns: ["2026-12-16T22:30:00Z", "2026-12-17T22:30:00Z"] };
 	await api.respond("previewAutomation", preview);
 	expect(button("Create automation")).toBeEnabled();
-	return { ...api, previews, writes, preview };
+	return { ...api, app, previews, writes, preview };
 }
 
-it.each(["CANCELLED", "429", "removed profile"])("recovers a lost schedule save after %s with exactly the original intent", async failure => {
+it.each(["CANCELLED", "429", "revoked policy"])("recovers a lost schedule save after %s with exactly the original intent", async failure => {
 	const { respond, writes, preview } = await startSchedule();
-	const profiles = failure === "removed profile" ? { ...authoring, agents: [] } : authoring;
+	const profiles = failure === "revoked policy" ? { ...authoring, agents: [] } : authoring;
 	async function submit(label: string, caps: typeof authoring) {
 		expect(button(label)).toBeEnabled();
 		await act(async () => { fireEvent.click(button(label)); });
@@ -3598,14 +3756,18 @@ it.each(["CANCELLED", "429", "removed profile"])("recovers a lost schedule save 
 	expect(first.body).toMatchObject({ requestId: expect.any(String), rrule: preview.rrule });
 	await respond("createAutomation", {}, 504);
 	await refresh();
-	if (failure !== "removed profile") {
+	if (failure === "revoked policy") {
+		expect(button("Retry save")).toBeDisabled();
+		expect(writes()).toHaveLength(1);
+		return;
+	} else {
 		await submit("Retry save", profiles);
 		await act(async () => writes()[1].reply({}, failure === "429" ? 429 : 0, failure === "429" ? undefined : failure));
 		await refresh();
 	}
 	expect(screen.getByLabelText("Instructions")).toHaveAttribute("readonly");
 	await submit("Retry save", profiles);
-	expect(writes()).toHaveLength(failure === "removed profile" ? 2 : 3);
+	expect(writes()).toHaveLength(3);
 	for (const request of writes()) expect(request.args).toEqual(first);
 	await respond("createAutomation", { automation: { ...schedule, ...preview, displayName: "Digest", target: "standalone",
 		harness: "deepseek-harness", approvalMode: "auto", accountId: undefined, model: undefined, effort: undefined,
@@ -3616,7 +3778,7 @@ it.each(["CANCELLED", "429", "removed profile"])("recovers a lost schedule save 
 
 it("refreshes elapsed schedule previews with the reviewed anchor and withholds save until confirmed", async () => {
 	const { previews, preview, respond } = await startSchedule();
-	fireEvent.click(button(/^Schedule/));
+	fireEvent.click(button(/Weekdays/));
 	expect(screen.getByText("Upcoming runs")).toBeVisible();
 	await act(() => vi.advanceTimersByTimeAsync(5500));
 	expect(screen.queryByText("Upcoming runs")).toBeNull();
@@ -3648,4 +3810,73 @@ it("stops refreshing when the host repeatedly returns an elapsed instant", async
 	expect(previews()).toHaveLength(2);
 	expect(button("Create automation")).toBeDisabled();
 	expect(button(/Refresh the preview/)).toBeVisible();
+});
+
+it("drops obsolete editor selections and pending requests on recreation before opening a new schedule", async () => {
+	const key = (field: string) => JSON.stringify(["", null, null, "automation/editor", null, field]);
+	phone.set("Home", {
+		[key("draft")]: JSON.stringify({ text: "Purged instructions" }),
+		[key("title")]: JSON.stringify("Retired"),
+		[key("settings")]: JSON.stringify({ pending: { requestId: "obsolete" } }),
+	});
+	const saved = JSON.stringify({ v: 1, handle: "Home", entries: [[key("writing"), true]] });
+	const api = paired("Home", false, saved, "new", true);
+	api.client.reconciled(0);
+	render(api.view());
+	fireEvent.click(button(/General Chat/));
+	menu("Automations");
+	await api.respond("listAutomations", { automations: [] });
+	await api.respond("getAutomationCapabilities", authoring);
+	expect(screen.queryByText("Retry save")).toBeNull();
+	expect(phone.get("Home")).toEqual({});
+	expect(api.saved()).not.toContain("automation/editor");
+	header("New automation");
+	expect(screen.getByLabelText("Instructions")).toHaveValue("");
+	expect(screen.getByLabelText("Title")).toHaveValue("");
+	expect(button("Create automation")).toBeDisabled();
+	expect(api.calls.some(call => ["createAutomation", "updateAutomation"].includes(call.op))).toBe(false);
+});
+
+it.each(["Back", "interrupted", "recreated"])("schedule review checks memory consent after %s", async route => {
+	const api = await startSchedule(reviewCaps);
+	fireEvent.click(button(/^Use memories/));
+	fireEvent.click(screen.getByRole("switch", { name: "Use memories" }));
+	back();
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", api.preview);
+	expect(button("Create automation")).toBeEnabled();
+	if (route !== "Back") {
+		await act(async () => { fireEvent.click(button("Create automation")); });
+		await api.respond("getAutomationCapabilities", reviewCaps);
+		await api.respond("createAutomation", {}, 504);
+		await api.respond("listAutomations", { automations: [] });
+		await api.respond("getAutomationCapabilities", reviewCaps);
+		expect(button("Retry save")).toBeEnabled();
+	}
+	expect(JSON.stringify(phone.get("Home")) + api.saved()).not.toContain(api.scheduleHost.memory);
+	if (route === "recreated") {
+		api.app.unmount();
+		render(api.view());
+		await api.respond("listAutomations", { automations: [] });
+		await api.respond("getAutomationCapabilities", reviewCaps);
+	} else {
+		back();
+		api.scheduleHost.memory = "b".repeat(64);
+		header("Continue automation draft");
+		await act(async () => {});
+	}
+	const action = button(route === "Back" ? "Create automation" : "Retry save");
+	expect(action).toBeDisabled();
+	fireEvent.click(button(/Confirm host memories/));
+	if (route === "Back") {
+		await act(() => vi.advanceTimersByTimeAsync(300));
+		await api.respond("previewAutomation", api.preview);
+	}
+	expect(action).toBeEnabled();
+	expect(JSON.stringify(phone.get("Home")) + api.saved()).not.toContain(api.scheduleHost.memory);
+	if (route !== "Back") {
+		await act(async () => { fireEvent.click(action); });
+		await api.respond("getAutomationCapabilities", reviewCaps);
+		expect(api.writes()[1].args).toEqual(api.writes()[0].args);
+	}
 });

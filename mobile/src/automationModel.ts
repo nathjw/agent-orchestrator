@@ -18,7 +18,7 @@ function validRun(run: AutomationRun) {
 	// The daemon appends a sequence to the project ID, so a session can
 	// outgrow the bridge's path segment limit without invalidating its run.
 	return run && bridgeIdentifier(run.id) && date(run.scheduledFor) &&
-		["pending", "spawning", "running", "completed", "failed"].includes(run.status) &&
+		["pending", "spawning", "running", "completed", "failed", "cancelled", "skipped"].includes(run.status) &&
 		optional(run.sessionId) && optional(run.errorMessage) && optional(run.stage) && (run.held === undefined || typeof run.held === "boolean") &&
 		(run.revision == null || Number.isSafeInteger(run.revision) && run.revision > 0) &&
 		(run.startedAt == null || date(run.startedAt)) && (run.finishedAt == null || date(run.finishedAt));
@@ -28,7 +28,8 @@ function validSettings(row: Automation | AutomationVersion) {
 	return validOwner(row.projectId) && typeof row.enabled === "boolean" &&
 		[row.displayName, row.prompt, row.timezone, row.rrule].every(value => typeof value === "string" && value.trim()) &&
 		(row.kind === "worker" || row.kind === "orchestrator") &&
-		[row.target, row.model, row.mode, row.effort, row.harness, row.accountId, row.templateId, row.useCase].every(optional);
+		[row.target, row.model, row.mode, row.effort, row.harness, row.accountId, row.templateId, row.useCase, row.approvalMode, row.memoryScope].every(optional) &&
+		(row.useMemories === undefined || typeof row.useMemories === "boolean");
 }
 
 export function validDefinition(row: Automation) {
@@ -80,7 +81,7 @@ export async function readRun(api: PairedClient, signal: AbortSignal, target: Sc
 	const { run, turn, settings, brief } = body;
 	// Deleting a session clears the foreign key but leaves the terminal
 	// receipt intact. Its owner is evidence only, never a navigation link.
-	const cleared = !run?.sessionId && (run?.status === "completed" || run?.status === "failed");
+	const cleared = run && !run.sessionId && terminalRun(run);
 	const owner = run?.sessionId || pin.sessionId;
 	if (!validRun(run) || run.automationId !== automationId || run.id !== pin.id || run.scheduledFor !== pin.scheduledFor ||
 		(run.revision ?? null) !== (pin.revision ?? null) ||
@@ -89,7 +90,7 @@ export async function readRun(api: PairedClient, signal: AbortSignal, target: Sc
 		!optional(brief) || settings !== undefined && (!validVersion(settings, target) || settings.revision !== run.revision) ||
 		turn !== undefined && (!turn || turn.id !== run.id || typeof turn.sessionId !== "string" || !turn.sessionId.trim() ||
 			!cleared && !run.sessionId || owner && turn.sessionId !== owner ||
-			!date(turn.startedAt) || !date(turn.finishedAt) || !optional(turn.answer) || !optional(turn.error) ||
+			!date(turn.startedAt) || !date(turn.finishedAt) || !optional(turn.answer) || !optional(turn.error) || !optional(turn.effectiveApprovalMode) ||
 			typeof turn.truncated !== "boolean" || !["completed", "failed", "cancelled"].includes(turn.outcome) ||
 			!Array.isArray(turn.artifacts) || !turn.artifacts.every(file => file && typeof file.id === "string" && file.id &&
 				typeof file.path === "string" && file.path))) throw malformed("getAutomationRun");
@@ -97,7 +98,13 @@ export async function readRun(api: PairedClient, signal: AbortSignal, target: Sc
 }
 
 export type Outcome = NonNullable<AutomationDetailRecord["turn"]>["outcome"];
+export function terminalRun(row: AutomationRun) {
+	return ["completed", "failed", "cancelled", "skipped"].includes(row.status);
+}
+
 export function runResult(row: AutomationRun, outcome?: Outcome) {
+	if (row.status === "skipped") return "Skipped";
+	if (row.status === "cancelled") return "Cancelled";
 	if (row.held) return "Held";
 	if (row.status === "pending") return "Queued";
 	if (row.status === "spawning") return "Starting";
@@ -202,7 +209,7 @@ export function useRunResults(client: PairedClient | undefined, target: Schedule
 			const key = summaryKey(row);
 			try {
 				const { run, turn, settings } = await readRun(api, signal, target, row);
-				const text = turn?.answer || turn?.error || row.errorMessage;
+				const text = turn?.error || row.errorMessage || turn?.answer;
 				results.set(key, { sessionId: run.sessionId, outcome: turn?.outcome, zone: settings?.timezone,
 					files: turn?.artifacts, text: text?.trim().slice(0, 240) });
 			} catch {

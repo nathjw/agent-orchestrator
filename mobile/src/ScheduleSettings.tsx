@@ -1,8 +1,11 @@
 import { useMemo } from "react";
-import { CalendarClock, Clock, ShieldCheck } from "lucide-react";
+import { CalendarClock, Clock, Layers, ShieldCheck } from "lucide-react";
 import type { AutomationCapabilities, AutomationPreview, WorkerProfile } from "./client";
-import { Choice } from "./Choice";
-import { effortLabel } from "./ModelEffort";
+import { Choice, ProviderFields } from "./WorkFields";
+import { LaunchApproval } from "./LaunchApproval";
+import { MemorySwitch } from "./LaunchMemories";
+import type { ScheduledAgent } from "./scheduledAgent";
+import { LaunchFacts } from "./AutomationVersions";
 import { agentName, join } from "./WorkFacts";
 import { scheduleClock, scheduleLabel } from "./automationModel";
 import { days, modes, ruleText, type Repeat, type ScheduleDraft, type Timing } from "./schedule";
@@ -13,14 +16,36 @@ import { ReadState } from "./Status";
 const unique = (values: string[]) => [...new Set(values)];
 const dayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-function AgentSettings({ c, profile: p, change }: {
-	c: AutomationCapabilities; profile: WorkerProfile; change: (p: WorkerProfile) => void;
-}) {
-	const rows = c.agents.filter(r => r.approvalModes.includes("auto") || r.harness === p.harness);
+function AgentSettings({ draft, agent, change, refresh }: Settings) {
+	const p = draft.profile;
+	const { harness, accountId, model, effort } = p;
+	const { agents, options, current, policy, memory, issue } = agent;
+	const update = (profile: WorkerProfile, resolved = draft.resolved) => change({ ...draft, profile, resolved });
+	const rows = agents.map(a => [a.id, a.label || agentName(a.id)] as [string, string, boolean?]);
+	const installed = agents.some(a => a.id === harness);
+	if (!installed) rows.unshift([harness, harness ? agent.name + " · Unavailable" : "Choose an agent", true]);
 	return <>
-		<Choice label="Harness" value={p.harness} rows={rows.map(r => [r.harness, agentName(r.harness)])}
-			change={harness => harness !== p.harness && change({ harness, accountId: "", model: "", effort: "", approvalMode: "auto" })} />
-		<small>{join(p.accountId || "Default login", p.model || "Default model", p.approvalMode === "default" ? "Full access" : p.approvalMode)}</small>
+		<Choice label="Agent" value={harness} rows={rows}
+			change={worker => change({ ...draft, profile: agent.choose(worker), resolved: undefined })} />
+		{installed && <>
+			<ProviderFields settings={{ account: accountId, model, effort }} options={options} supportedEffortOnly
+				showAccount={harness === "codex" || harness === "claude-code" || !!accountId} model={current?.selected}
+				patch={patch => {
+					const profile = { ...p, accountId: patch.account ?? accountId, model: patch.model ?? model, effort: patch.effort ?? effort };
+					const resolved = profile.accountId === accountId ? agent.resolveModel(profile) : undefined;
+					change({ ...draft, profile, resolved });
+				}} />
+			{!accountId && <small>Use the signed-in {agent.name} account on this host.</small>}
+			<LaunchApproval scheduled policy={policy} recipient="Future runs" model={join(current?.login?.email || accountId, agent.modelLabel)}
+				available={!!options} refresh={refresh} change={pick => update({ ...p, approvalMode: pick?.mode ?? "" })} />
+			<MemorySwitch choice={memory} enabled={p.useMemories}
+				change={enabled => update({ ...p, useMemories: enabled, memoryScope: enabled ? "host" : "" })} />
+			{memory.key ? <small>A fresh conversation can use AO memories from the host folder. In a project, AO can use project memories instead.</small> :
+				agent.unconfigured && <small>Set a memory folder in host settings or run with memories off.</small>}
+		</>}
+		{issue && <p role="alert">{issue}</p>}
+		{agent.changed && current && <button className="secondary" onClick={() => update(p, current.resolved)}>Use these defaults</button>}
+		<button className="ghost" onClick={refresh}>Refresh settings</button>
 	</>;
 }
 
@@ -74,6 +99,8 @@ function ScheduleSettings({ c, draft, change, preview, issue, retry }: Settings)
 }
 
 interface Settings {
+	agent: ScheduledAgent;
+	refresh: () => void;
 	c: AutomationCapabilities;
 	draft: ScheduleDraft;
 	change: (draft: ScheduleDraft) => void;
@@ -83,27 +110,33 @@ interface Settings {
 }
 
 export function scheduleSections(settings: Settings): SettingSection[] {
-	const { c, draft, change } = settings;
-	const { model, effort } = draft.profile;
+	const { draft, agent } = settings;
 	return [
-		{ name: "Agent", summary: "Agent", detail: join(model || "Default model", effortLabel(effort)),
-			fields: <AgentSettings c={c} profile={draft.profile} change={profile => change({ ...draft, profile })} /> },
-		{ name: "Schedule", summary: "Schedule", detail: join(timingLabel(draft.timing), !draft.enabled && "Paused"),
+		{ name: "Agent", summary: agent.recipient, detail: agent.modelLabel, fields: <AgentSettings {...settings} />,
+			shortcuts: [
+				{ field: "Approval policy", detail: agent.policy.summary, icon: ShieldCheck },
+				{ field: "Use memories", detail: join(draft.profile.useMemories ? "On" : "Off", agent.memory.note), icon: Layers },
+			] },
+		{ name: "Schedule", summary: timingLabel(draft.timing), detail: join(draft.timing.timezone, !draft.enabled && "Paused"),
 			fields: <ScheduleSettings {...settings} /> },
-		{ name: "Workspace", summary: "Workspace", detail: "Standalone · No repository", fields: <>
-			<p>Each run starts a fresh conversation in an empty temporary folder. No shared history, repository or queue. AO memories require opt-in.</p>
-			<small><ShieldCheck /> Auto Review and Auto Merge off</small>
+		{ name: "Workspace", summary: "No repository", detail: "Temporary folder · Fresh conversation", fields: <>
+			<p>Each run starts a new conversation in a temporary folder. No previous messages or working files are shared.</p>
+			<small>Normal tools and artifacts available. Auto Review and Auto Merge off.</small>
 		</> },
 	];
 }
 
-export function AgentBrief({ prompt, preview, enabled, close }: { prompt: string; enabled: boolean; preview: AutomationPreview; close: () => void }) {
+export function AgentBrief({ prompt, preview, enabled, close, profile, agent }: {
+	prompt: string; enabled: boolean; preview: AutomationPreview; close: () => void; profile: WorkerProfile; agent: ScheduledAgent;
+}) {
 	return <Sheet title="Agent brief" close={close} actions={<button onClick={close}>Done</button>}>
 		<span className="automation-instant"><CalendarClock />{join(!enabled && "Paused · Schedule while active", scheduleClock(preview.timezone)(preview.nextRuns[0]), preview.timezone)}</span>
+		<dl className="review-facts"><LaunchFacts row={profile} agent={agent} /></dl>
 		<strong>Your instructions</strong>
 		<div className="schedule-prompt">{prompt.trim()}</div>
 		<strong>Added by AO</strong>
 		<div className="schedule-prompt">{preview.workerInstructions || "This host doesn’t provide the full worker instructions."}</div>
-		<small>The host sends your task with the run ID, automation ID, revision, scheduled instant and time zone. Auto Review and Auto Merge are off.</small>
+		<small>Each run starts a new conversation in a temporary folder with no repository or previous messages.
+			Normal tools and artifacts are available. Auto Review and Auto Merge are off. Work-item permissions are separate.</small>
 	</Sheet>;
 }

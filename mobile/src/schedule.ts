@@ -16,6 +16,8 @@ export interface ScheduleDraft {
 	timing: Timing;
 	enabled: boolean;
 	base?: { revision: number; rrule: string; timezone: string };
+	// IDs only. Login details and memory preview keys never enter the draft.
+	resolved?: string;
 	// Bind an interrupted save to the locked draft and the exact previewed
 	// anchor. Reopening this copy never authorizes dispatch.
 	pending?: { requestId: string; rrule?: string };
@@ -32,7 +34,7 @@ function authoring(c: AutomationCapabilities) {
 		c.timezoneFormat !== "IANA" || !Number.isInteger(c.maxPreviewCount) || c.maxPreviewCount < 1 ||
 		!Number.isInteger(c.minimumIntervalSeconds) || c.minimumIntervalSeconds < 1 ||
 		!Array.isArray(c.rruleFrequencies) || !Array.isArray(c.agents)) return;
-	return { ...c, agents: c.agents.filter(p => p && known(p.harness) && Array.isArray(p.approvalModes) && p.approvalModes.length) };
+	return { ...c, agents: c.agents.filter(p => p && known(p.harness) && Array.isArray(p.approvalModes) && p.approvalModes.every(m => typeof m === "string")) };
 }
 
 export function modes(c: AutomationCapabilities): Repeat[] {
@@ -46,7 +48,8 @@ export function modes(c: AutomationCapabilities): Repeat[] {
 }
 
 export function available(c: AutomationCapabilities, profile: WorkerProfile) {
-	return c.agents.some(p => p.harness === profile.harness && p.approvalModes.includes(profile.approvalMode));
+	return c.agents.some(p => p.harness === profile.harness && !p.unavailable && p.approvalModes.includes(profile.approvalMode) &&
+		(profile.useMemories ? p.memoryStatus === "available" && p.memoryScope === "host" && profile.memoryScope === "host" : profile.memoryScope === ""));
 }
 
 function supportedRule(c: AutomationCapabilities, rule: string) {
@@ -59,14 +62,15 @@ function supportedRule(c: AutomationCapabilities, rule: string) {
 
 export function editable(row: Automation, c: AutomationCapabilities) {
 	return c.conditionalUpdates === true && row.target === "standalone" && row.projectId === "" &&
-		row.kind === "worker" && !row.mode && row.templateId === "custom" &&
+		row.kind === "worker" && !row.mode && !row.archivedAt && row.templateId === "custom" &&
 		Number.isSafeInteger(row.revision) && row.revision > 0 && known(row.harness ?? "") &&
 		bounded(row.approvalMode, 32) &&
 		bounded(row.timezone, 128) && supportedRule(c, row.rrule);
 }
 
-export function profileOf({ harness, model, accountId, effort, approvalMode }: Automation): WorkerProfile {
-	return { harness: harness!, model: model ?? "", accountId: accountId ?? "", effort: effort ?? "", approvalMode: approvalMode ?? "" };
+export function profileOf({ harness, model, accountId, effort, approvalMode, useMemories, memoryScope }: Automation): WorkerProfile {
+	return { harness: harness ?? "", model: model ?? "", accountId: accountId ?? "", effort: effort ?? "", approvalMode: approvalMode ?? "",
+		useMemories: useMemories ?? false, memoryScope: memoryScope ?? "" };
 }
 
 export function timingFor(rule: string, timezone: string): Timing {
@@ -86,13 +90,16 @@ export function timingFor(rule: string, timezone: string): Timing {
 		days: selected ?? weekdays, time: fields.get("BYHOUR")!.padStart(2, "0") + ":" + fields.get("BYMINUTE")!.padStart(2, "0") };
 }
 
+export function newAgent(harness: string): WorkerProfile {
+	return { harness, accountId: "", model: "", effort: "", approvalMode: "", useMemories: false, memoryScope: "" };
+}
+
 export function initialDraft(c: AutomationCapabilities, row?: Automation): ScheduleDraft {
-	const p = c.agents.find(a => a.approvalModes.includes("auto"));
 	const timing = timingFor(row?.rrule ?? "", row?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
 	const choices = modes(c);
 	if (!row && !choices.includes(timing.repeat)) timing.repeat = choices[0];
 	return { timing, enabled: row?.enabled ?? true,
-		profile: row ? profileOf(row) : { accountId: "", harness: p?.harness ?? "", model: "", effort: "", approvalMode: p ? "auto" : "" },
+		profile: row ? profileOf(row) : newAgent(""),
 		base: row && { revision: row.revision, rrule: row.rrule, timezone: row.timezone } };
 }
 

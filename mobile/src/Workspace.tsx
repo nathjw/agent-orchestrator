@@ -4,7 +4,7 @@ import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef
 import { ChatArrow } from "./ChatArrow";
 import { checkpoint, request, type NativePort } from "./bridge";
 import { connectDrafts, type DraftSession } from "./draftBridge";
-import { DraftStore, draftField } from "./draftStore";
+import { DraftStore, draftField, retiredEditor } from "./draftStore";
 import { Confirmation, Sheet } from "./Surface";
 import { workspaceLimit } from "./hosts";
 import type { Detail, Route } from "./Shell";
@@ -90,12 +90,15 @@ class ViewStore {
 		// Set the protected window and restore the selected item last before
 		// applying the cache budget to a legacy checkpoint.
 		this.activateDestination(entries);
+		let removed = false;
 		for (const [name, value] of entries) {
+			if (retiredEditor(name)) { removed = true; continue; }
 			if (name === key({ project: "" }, "appearance")) continue;
 			if (draftField(name)) legacy.set(name, value);
 			else this.write(name, value);
 		}
 		this.drafts.migrate(legacy);
+		if (removed && !legacy.size) this.checkpoint();
 	}
 
 	close() {
