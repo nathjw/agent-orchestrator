@@ -111,9 +111,11 @@ export async function checkReadable({ page, button, before, capture, back }) {
 	}
 	if (before) return;
 	const hash = "0123456789abcdef".repeat(16);
-	await page.evaluate(conversation, { scene: "long", text: "Stored `" + hash + "`.\n\n~~~\n" + hash + "\n~~~\n\n| Revision |\n|---|\n| `" + hash + "` |" });
+	const block = "# Show help\n  /opt/ao/releases/" + hash + "/bin/ao --help";
+	await page.evaluate(conversation, { scene: "long", text: "Stored `" + hash + "`.\n\n~~~sh\n" + block + "\n~~~\n\n| Revision |\n|---|\n| `" + hash + "` |" });
 	await button(/Survey creek/).tap();
-	await pane.locator("pre").waitFor();
+	const pre = pane.locator("pre");
+	await pre.waitFor();
 	await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
 	for (const size of sizes) {
 		await resize(...size, 1.4);
@@ -125,14 +127,16 @@ export async function checkReadable({ page, button, before, capture, back }) {
 		assert.deepEqual(table, { lines: 1, scrolled: true });
 		const metrics = await measure(pane, hash);
 		assert.ok(metrics.body > 20);
-		assert.ok(await pane.locator("pre").evaluate(el => {
-			el.scrollLeft = 100;
-			return el.scrollLeft > 0;
-		}));
+		assert.ok(await pre.evaluate(el => el.scrollWidth <= el.clientWidth));
 	}
 	await pane.getByRole("button", { name: "Quote", exact: true }).focus();
 	await page.keyboard.press("Tab");
-	assert.ok(await pane.locator("pre").evaluate(el => el === document.activeElement));
+	assert.ok(await pre.evaluate(el => el === document.activeElement));
+	await pre.locator("code").evaluate(el => getSelection().selectAllChildren(el));
+	await page.keyboard.press("Control+c");
+	const editor = page.getByRole("textbox", { name: /^Message / });
+	await editor.press("Control+v");
+	assert.equal(await editor.inputValue(), block);
 	await back();
 	await button(/Survey creek/).waitFor();
 }

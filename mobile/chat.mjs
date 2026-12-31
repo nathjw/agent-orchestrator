@@ -523,7 +523,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await cover();
 	await settle(page);
 	const pre = pane.locator("pre");
-	assert.ok(await pre.evaluate(el => el.scrollWidth > el.clientWidth));
+	assert.ok(await pre.evaluate(el => el.scrollWidth <= el.clientWidth && el.querySelector("code").getClientRects().length > 1));
 	await capture("chat-compact");
 	await unfold();
 	await button("Read the field report").click();
