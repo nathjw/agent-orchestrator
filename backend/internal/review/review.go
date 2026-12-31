@@ -56,6 +56,7 @@ type HarnessUseGate interface {
 // Store is the persistence surface the engine needs. *sqlite.Store satisfies it
 // in production; tests use a fake.
 type Store interface {
+	TryAcquireTaskMutation(ctx stdctx.Context, id domain.SessionID) (stdctx.Context, func(), error)
 	RecordFailedReviewerLaunch(stdctx.Context, domain.SessionID, domain.ReviewerLaunchFailure, time.Time) error
 	SettleReviewerStop(stdctx.Context, domain.SessionID, domain.ReviewerStop, time.Time) error
 	ListStoppedTaskReviewers(stdctx.Context) ([]domain.Review, error)

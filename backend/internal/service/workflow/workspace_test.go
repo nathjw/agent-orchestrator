@@ -348,6 +348,56 @@ func reserveWorkspacePanel(h *harness, w *reviewWorkspace) (*Implementation, dom
 	return a, pr
 }
 
+func TestWorkflowReservationRefusedAfterPrimaryEditDuringFeedback(t *testing.T) {
+	h := fixture(t, implementation, false)
+	h.now = h.now.Add(2 * time.Minute)
+	ctx, cancel := context.WithTimeout(h.ctx, 10*time.Second)
+	defer cancel()
+	id := h.id.Root
+	_, err := h.Store.SetSessionAutoReview(ctx, id, true, h.now)
+	must(t, err)
+	pr := domain.PullRequest{SessionID: id, Number: 1, URL: "https://github.com/org/repo/pull/1", HeadSHA: "A", BaseSHA: "base", ReviewObservedAt: h.now, UpdatedAt: h.now}
+	must(t, h.Store.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+
+	sessions := session.NewWithDeps(session.Deps{Store: h.Store})
+	a := bindPanelStore(h, nil, h.Store, func(context.Context, domain.PullRequest) error {
+		// Pause the provider response until a separate request edits the primary.
+		edited := make(chan error, 1)
+		go func() {
+			_, err := sessions.SetReviewerHarness(ctx, id, domain.ReviewerClaudeCode, domain.AgentConfig{Model: "changed"})
+			edited <- err
+		}()
+		select {
+		case err := <-edited:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	approved, err := a.Review.TaskReviewerSettings(ctx, id)
+	must(t, err)
+	approved.Reviewers[0].Harness = domain.ReviewerCodex
+	approved.Reviewers = append(approved.Reviewers, domain.TaskReviewer{ID: "intent", Harness: domain.ReviewerClaudeCode})
+	_, err = a.Review.SaveTaskReviewerSettings(ctx, id, approved)
+	must(t, err)
+
+	result, err := a.Review.ReserveWorkflowPass(ctx, id, "pass", "batch", pr.URL, pr.HeadSHA, pr.BaseSHA, approved)
+	require.ErrorIs(t, err, reviews.ErrInvalid)
+	require.True(t, result.NotAccepted)
+	runs, err := h.Store.ListReviewRunsBySession(ctx, id)
+	must(t, err)
+	require.Empty(t, runs)
+	current, err := a.Review.TaskReviewerSettings(ctx, id)
+	must(t, err)
+	require.Equal(t, domain.ReviewerClaudeCode, current.Reviewers[0].Harness)
+	require.Equal(t, "changed", current.Reviewers[0].AgentConfig.Model)
+	require.Equal(t, approved.Reviewers[1:], current.Reviewers[1:])
+
+	// No orphaned reservation should prevent restoring the approved roster.
+	_, err = a.Review.SaveTaskReviewerSettings(ctx, id, approved)
+	must(t, err)
+}
+
 func TestWorkflowReservationProtectsReviewerSettings(t *testing.T) {
 	h := fixture(t, implementation, false)
 	a, _ := reserveWorkspacePanel(h, workspaceFixture(h))

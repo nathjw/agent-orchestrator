@@ -185,6 +185,9 @@ func (f *fakeStore) ListReviewsBySession(_ context.Context, _ domain.SessionID) 
 	}
 	return []domain.Review{*f.review}, nil
 }
+func (f *fakeStore) TryAcquireTaskMutation(ctx context.Context, _ domain.SessionID) (context.Context, func(), error) {
+	return ctx, func() {}, nil
+}
 func (f *fakeStore) InsertReviewRun(_ context.Context, r domain.ReviewRun) error {
 	if f.insertErr != nil {
 		winner := r
