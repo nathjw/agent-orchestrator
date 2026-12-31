@@ -17,8 +17,11 @@ func (s *Service) AutomationDriver(ctx context.Context, harness domain.AgentHarn
 	if err != nil {
 		return nil, err
 	}
-	isolated, ok := driver.(ports.AutomationChatDriver)
-	if !ok || driver.Harness() != harness {
+	isolated := s.automationDrivers[harness]
+	if isolated == nil {
+		isolated, _ = driver.(ports.AutomationChatDriver)
+	}
+	if isolated == nil || driver.Harness() != harness {
 		return nil, fmt.Errorf("%s Chat cannot enforce automation isolation on this host", harness)
 	}
 	if err := isolated.PreflightAutomation(ctx); err != nil {

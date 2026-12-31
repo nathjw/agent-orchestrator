@@ -56,6 +56,7 @@ type SessionReader interface {
 
 // Service owns the live Chat controllers.
 type Service struct {
+	automationDrivers      map[domain.AgentHarness]ports.AutomationChatDriver
 	DispatchGate           *dispatch.Gate
 	renderSaveMu           sync.Mutex
 	registerArtifact       func(context.Context, domain.SessionID, domain.ArtifactPresentInput) (domain.ArtifactPresentResult, error)
@@ -157,12 +158,13 @@ func (g controllerGate) unlock() { <-g }
 // Options configures a Service. The id factory and clock are injected so tests
 // are deterministic.
 type Options struct {
-	AppRunID   string
-	Store      Store
-	Reader     SnapshotReader
-	PageReader SnapshotPageReader
-	Sessions   SessionReader
-	Drivers    ports.ChatDriverRegistry
+	AutomationDrivers map[domain.AgentHarness]ports.AutomationChatDriver
+	AppRunID          string
+	Store             Store
+	Reader            SnapshotReader
+	PageReader        SnapshotPageReader
+	Sessions          SessionReader
+	Drivers           ports.ChatDriverRegistry
 	// Activity feeds derived session status from turn events. Nil leaves a chat
 	// session reading as idle while it works, so production always wires it.
 	Activity ActivityRecorder
@@ -223,6 +225,7 @@ func New(opts Options) *Service {
 		pageReader:             opts.PageReader,
 		sessions:               opts.Sessions,
 		drivers:                opts.Drivers,
+		automationDrivers:      opts.AutomationDrivers,
 		activity:               opts.Activity,
 		log:                    log,
 		newID:                  opts.NewID,

@@ -103,7 +103,6 @@ type ArtifactOperation struct {
 
 type Automation struct {
 	ID               domain.AutomationID
-	ProjectID        domain.ProjectID
 	DisplayName      string
 	Prompt           string
 	Kind             domain.SessionKind
@@ -122,6 +121,9 @@ type Automation struct {
 	UseCase          string
 	Revision         int64
 	AutomationWorker bool
+	ProjectID        *domain.ProjectID
+	AccountID        string
+	Target           string
 }
 
 type AutomationConfig struct {
@@ -142,6 +144,14 @@ type AutomationConfig struct {
 	Enabled          bool
 	SavedAt          time.Time
 	AutomationWorker bool
+	AccountID        string
+	Target           string
+}
+
+type AutomationRequest struct {
+	RequestID   string
+	Fingerprint string
+	Response    string
 }
 
 type AutomationRun struct {
@@ -159,6 +169,10 @@ type AutomationRun struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	Revision       sql.NullInt64
+	Standalone     bool
+	Held           bool
+	TurnResult     string
+	Stage          string
 }
 
 type AutomationVersion struct {
@@ -179,6 +193,8 @@ type AutomationVersion struct {
 	Enabled          bool
 	SavedAt          time.Time
 	AutomationWorker bool
+	AccountID        string
+	Target           string
 }
 
 type AwakeState struct {

@@ -304,3 +304,54 @@ func TestAutomationArchivedTicksBoundCatchupOnRestore(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, now.Add(time.Minute), resumed.NextRunAt)
 }
+
+func TestStandaloneRequestRaces(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	svc := New(Deps{Store: st, Profiles: func(context.Context) []domain.AutomationProfile {
+		return []domain.AutomationProfile{{Harness: domain.HarnessClaudeCode, Model: "one", AccountID: "test", Efforts: []string{"low"}}}
+	}})
+	input := CreateInput{Target: domain.AutomationStandalone, RequestID: "once", DisplayName: "Daily", Prompt: "hello", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, AccountID: "test", Model: "one", Effort: "low", RRule: "FREQ=MINUTELY", Timezone: "UTC"}
+	type result struct {
+		a   domain.Automation
+		err error
+	}
+	results := make(chan result, 8)
+	for range 8 {
+		go func() { a, err := svc.Create(ctx, input); results <- result{a, err} }()
+	}
+	first := <-results
+	require.NoError(t, first.err)
+	for range 7 {
+		r := <-results
+		require.NoError(t, r.err)
+		require.Equal(t, first.a, r.a)
+	}
+	for _, key := range []string{"left", "right"} {
+		for range 4 {
+			go func() {
+				a, err := svc.Update(ctx, first.a.ID, UpdateInput{RequestID: key, ExpectedRevision: &first.a.Revision, Prompt: &key})
+				results <- result{a, err}
+			}()
+		}
+	}
+	wins := 0
+	var winner string
+	for range 8 {
+		r := <-results
+		if r.err != nil {
+			require.True(t, isAPIError(r.err, apierr.KindConflict))
+			continue
+		}
+		wins++
+		if winner == "" {
+			winner = r.a.Prompt
+		}
+		require.Equal(t, winner, r.a.Prompt)
+		require.EqualValues(t, 2, r.a.Revision)
+	}
+	require.Equal(t, 4, wins)
+	page, err := svc.Versions(ctx, first.a.ID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 2)
+}

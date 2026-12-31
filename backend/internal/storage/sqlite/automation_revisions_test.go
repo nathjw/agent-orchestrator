@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
 )
 
@@ -41,4 +42,27 @@ func TestAutomationRevisionUpgrade(t *testing.T) {
 	_, err = db.Exec(`UPDATE automation_versions SET prompt='overwrite'`)
 	require.ErrorContains(t, err, "immutable")
 	forkCount(t, db, `SELECT count(*) FROM pragma_foreign_key_check`, 0)
+}
+
+func TestStandaloneAutomationUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20261231100020682))
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO automations(id,project_id,display_name,prompt,kind,harness,rrule_text,timezone,next_run_at,created_at,updated_at,automation_worker)
+ VALUES('old','p','Daily','before','worker','codex','FREQ=DAILY','UTC',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)`)
+	forkExec(t, db, `UPDATE automations SET revision=2,prompt='after' WHERE id='old'`)
+	forkExec(t, db, `INSERT INTO automation_runs(id,automation_id,scheduled_for,status,created_at,updated_at,revision) VALUES('queued','old',CURRENT_TIMESTAMP,'pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)`)
+	require.NoError(t, goose.Up(db, "migrations"))
+	forkCount(t, db, "SELECT COUNT(*) FROM automation_versions WHERE target='project' AND automation_worker AND project_id='p'", 2)
+	forkCount(t, db, "SELECT COUNT(*) FROM automation_runs WHERE NOT standalone AND revision=1", 1)
+	require.NoError(t, goose.Down(db, "migrations"))
+	require.NoError(t, goose.Up(db, "migrations"))
+	forkExec(t, db, `INSERT INTO automations(id,target,display_name,prompt,kind,harness,account_id,model,effort,rrule_text,timezone,next_run_at,created_at,updated_at,automation_worker)
+ VALUES('new','standalone','Daily','clean','worker','codex','test','m','low','FREQ=DAILY','UTC',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)`)
+	forkCount(t, db, "SELECT COUNT(*) FROM projects", 1)
+	forkCount(t, db, "SELECT COUNT(*) FROM automations WHERE project_id IS NULL AND target='standalone'", 1)
+	forkExec(t, db, "DELETE FROM projects WHERE id='p'")
+	forkCount(t, db, "SELECT COUNT(*) FROM automations", 1)
+	forkCount(t, db, "SELECT COUNT(*) FROM automation_versions WHERE automation_id='new'", 1)
+	forkCount(t, db, "SELECT COUNT(*) FROM pragma_foreign_key_check", 0)
 }

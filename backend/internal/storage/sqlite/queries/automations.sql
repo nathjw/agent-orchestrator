@@ -1,20 +1,16 @@
 -- name: InsertAutomation :exec
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, automation_worker
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, automation_worker, account_id, target
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetAutomation :one
-SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker
-FROM automations
+SELECT * FROM automations
 WHERE id = ?;
 
 -- name: ListAutomations :many
-SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker
-FROM automations
-WHERE (sqlc.arg(project_id) = '' OR project_id = sqlc.arg(project_id))
+SELECT * FROM automations
+WHERE (sqlc.narg(project_id) IS NULL OR project_id = sqlc.narg(project_id))
   AND (sqlc.arg(enabled_filter) < 0 OR enabled = sqlc.arg(enabled_filter))
 ORDER BY created_at, id
 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
@@ -22,12 +18,12 @@ LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 -- name: CountAutomations :one
 SELECT COUNT(*)
 FROM automations
-WHERE (sqlc.arg(project_id) = '' OR project_id = sqlc.arg(project_id))
+WHERE (sqlc.narg(project_id) IS NULL OR project_id = sqlc.narg(project_id))
   AND (sqlc.arg(enabled_filter) < 0 OR enabled = sqlc.arg(enabled_filter));
 
 -- name: UpdateAutomation :one
 UPDATE automations
-SET display_name = ?, prompt = ?, kind = ?, harness = ?, model = ?, mode = ?, effort = ?, rrule_text = ?,
+SET account_id = ?, display_name = ?, prompt = ?, kind = ?, harness = ?, model = ?, mode = ?, effort = ?, rrule_text = ?,
     timezone = ?, enabled = ?, updated_at = ?, use_case = ?, revision = revision + 1,
     next_run_at = COALESCE(sqlc.narg(new_next), next_run_at)
 WHERE id = sqlc.arg(id) AND revision = sqlc.arg(revision)
@@ -44,25 +40,23 @@ ORDER BY revision DESC LIMIT sqlc.arg(page_limit);
 -- history stays unversioned even after they run.
 SELECT v.* FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
-JOIN projects p ON p.id = a.project_id
+LEFT JOIN projects p ON p.id = a.project_id
 JOIN automation_versions v ON v.automation_id = a.id AND v.revision = COALESCE(r.revision, 1)
-WHERE r.id = ? AND r.status = 'spawning' AND a.enabled = 1 AND p.archived_at IS NULL;
+WHERE r.id = ? AND r.status = 'spawning' AND a.enabled = 1 AND NOT r.held AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL);
 
 -- name: DeleteAutomation :execrows
-DELETE FROM automations WHERE id = ?;
+DELETE FROM automations WHERE id = ? AND target='project';
 
 -- name: AdvanceAutomationSchedule :execrows
 UPDATE automations
 SET last_run_at = ?, next_run_at = ?
 WHERE automations.id = ? AND revision = ? AND enabled = 1 AND next_run_at = sqlc.arg(expected_next)
-  AND EXISTS (SELECT 1 FROM projects p WHERE p.id = automations.project_id AND p.archived_at IS NULL);
+  AND (target='standalone' OR EXISTS (SELECT 1 FROM projects p WHERE p.id = automations.project_id AND p.archived_at IS NULL));
 
 -- name: ListDueAutomations :many
-SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker
-FROM automations
+SELECT * FROM automations
 WHERE enabled = 1 AND next_run_at <= ?
-  AND EXISTS (SELECT 1 FROM projects p WHERE p.id = automations.project_id AND p.archived_at IS NULL)
+  AND (target='standalone' OR EXISTS (SELECT 1 FROM projects p WHERE p.id = automations.project_id AND p.archived_at IS NULL))
 ORDER BY next_run_at, id
 LIMIT ?;
 
@@ -70,42 +64,31 @@ LIMIT ?;
 INSERT INTO automation_runs (
     id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, revision
+    created_at, updated_at, revision, standalone
 ) VALUES (sqlc.arg(id), sqlc.arg(automation_id), sqlc.arg(scheduled_for),
           sqlc.arg(session_id), sqlc.arg(status), sqlc.arg(attempt_count),
           sqlc.arg(claimed_at), sqlc.arg(lease_expires_at), sqlc.arg(started_at),
           sqlc.arg(finished_at), sqlc.arg(error_message), sqlc.arg(created_at),
           sqlc.arg(updated_at),
-          (SELECT revision FROM automations WHERE id = sqlc.arg(automation_id)))
+          (SELECT revision FROM automations WHERE id = sqlc.arg(automation_id)),
+          (SELECT target='standalone' FROM automations WHERE id = sqlc.arg(automation_id)))
 ON CONFLICT (automation_id, scheduled_for) DO NOTHING;
 
 -- name: GetAutomationRun :one
-SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
-    claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, revision
-FROM automation_runs
+SELECT * FROM automation_runs
 WHERE id = ?;
 
 -- name: ListActiveAutomationRuns :many
-SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
-    claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, revision
-FROM automation_runs
+SELECT * FROM automation_runs
 WHERE status IN ('spawning', 'running')
 ORDER BY scheduled_for, id;
 
 -- name: GetAutomationRunByOccurrence :one
-SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
-    claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, revision
-FROM automation_runs
+SELECT * FROM automation_runs
 WHERE automation_id = ? AND scheduled_for = ?;
 
 -- name: ListAutomationRuns :many
-SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
-    claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, revision
-FROM automation_runs
+SELECT * FROM automation_runs
 WHERE automation_id = sqlc.arg(automation_id)
   AND (sqlc.arg(status_filter) = '' OR status = sqlc.arg(status_filter))
 ORDER BY scheduled_for DESC, id DESC
@@ -118,10 +101,7 @@ WHERE automation_id = sqlc.arg(automation_id)
   AND (sqlc.arg(status_filter) = '' OR status = sqlc.arg(status_filter));
 
 -- name: ListLatestAutomationRuns :many
-SELECT r.id, r.automation_id, r.scheduled_for, r.session_id, r.status,
-    r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at,
-    r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision
-FROM automation_runs r
+SELECT r.* FROM automation_runs r
 WHERE r.automation_id IN (sqlc.slice('automation_ids'))
   AND r.id = (
       SELECT newest.id
@@ -133,13 +113,10 @@ WHERE r.automation_id IN (sqlc.slice('automation_ids'))
 ORDER BY r.automation_id;
 
 -- name: GetNextClaimableAutomationRun :one
-SELECT r.id, r.automation_id, r.scheduled_for, r.session_id, r.status,
-    r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at,
-    r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision
-FROM automation_runs r
+SELECT r.* FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
-JOIN projects p ON p.id = a.project_id
-WHERE r.status = 'pending' AND p.archived_at IS NULL
+LEFT JOIN projects p ON p.id = a.project_id
+WHERE r.status = 'pending' AND NOT r.held AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
   AND a.enabled = 1
   AND NOT EXISTS (
       SELECT 1 FROM automation_runs active
@@ -153,7 +130,7 @@ LIMIT 1;
 UPDATE automation_runs
 SET status = 'spawning', attempt_count = attempt_count + 1,
     claimed_at = ?, lease_expires_at = ?, error_message = NULL, updated_at = ?
-WHERE automation_runs.id = ? AND automation_runs.status = 'pending'
+WHERE automation_runs.id = ? AND automation_runs.status = 'pending' AND NOT held
   AND NOT EXISTS (
       SELECT 1 FROM automation_runs active
       WHERE active.automation_id = automation_runs.automation_id
@@ -171,13 +148,13 @@ WHERE id = ? AND status = 'spawning';
 UPDATE automation_runs
 SET status = 'completed', finished_at = ?, claimed_at = NULL,
     lease_expires_at = NULL, error_message = NULL, updated_at = ?
-WHERE id = ? AND status = 'running';
+WHERE id = ? AND status = 'running' AND NOT standalone;
 
 -- name: FailAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'failed', finished_at = ?, claimed_at = NULL,
     lease_expires_at = NULL, error_message = ?, updated_at = ?
-WHERE id = ? AND status IN ('pending', 'spawning', 'running');
+WHERE id = ? AND status IN ('pending', 'spawning', 'running') AND NOT standalone;
 
 -- name: SettleDeletedAutomationLaunch :exec
 -- Permanent deletion would otherwise make an accepted launch look like a
@@ -189,7 +166,7 @@ SET status = CASE WHEN (SELECT automation_launch_completed FROM sessions WHERE s
                          THEN NULL ELSE 'Session deleted before automation launch completed' END,
     finished_at = sqlc.arg(now), updated_at = sqlc.arg(now),
     claimed_at = NULL, lease_expires_at = NULL
-WHERE status = 'spawning' AND id = (
+WHERE NOT standalone AND status = 'spawning' AND id = (
     SELECT automation_run_id FROM sessions WHERE sessions.id = sqlc.arg(session_id) AND is_terminated = 1
 );
 
@@ -197,4 +174,40 @@ WHERE status = 'spawning' AND id = (
 UPDATE automation_runs
 SET status = 'pending', claimed_at = NULL, lease_expires_at = NULL,
     error_message = ?, updated_at = ?
-WHERE id = ? AND status = 'spawning';
+WHERE id = ? AND status = 'spawning' AND NOT standalone;
+
+-- name: GetAutomationReceipt :one
+SELECT * FROM automation_requests WHERE request_id=?;
+
+-- name: InsertAutomationReceipt :exec
+INSERT INTO automation_requests(request_id, fingerprint, response) VALUES (?, ?, ?);
+
+-- name: GetRunVersion :one
+SELECT v.* FROM automation_versions v JOIN automation_runs r
+ON v.automation_id=r.automation_id AND v.revision=r.revision WHERE r.id=?;
+
+-- name: CaptureAutomationTurn :execrows
+UPDATE automation_runs SET turn_result=?, session_id=sqlc.arg(session_id),
+    started_at=sqlc.arg(started_at), updated_at=sqlc.arg(updated_at)
+WHERE automation_runs.id=sqlc.arg(id) AND standalone AND turn_result='' AND status IN ('spawning','running')
+AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(session_id)
+    AND s.automation_run_id=automation_runs.id AND s.automation_worker AND s.project_id IS NULL);
+
+-- name: RecordAutomationStage :execrows
+UPDATE automation_runs SET stage=?, error_message=?, updated_at=sqlc.arg(updated_at),
+    status=CASE WHEN sqlc.arg(final_status)<>'' THEN sqlc.arg(final_status) ELSE status END,
+    finished_at=CASE WHEN sqlc.arg(final_status)<>'' THEN sqlc.arg(updated_at) ELSE finished_at END,
+    lease_expires_at=CASE WHEN sqlc.arg(final_status)<>'' THEN NULL ELSE lease_expires_at END
+WHERE automation_runs.id=sqlc.arg(id) AND standalone AND status IN ('spawning','running')
+    AND attempt_count=sqlc.arg(attempt_count)
+    AND (sqlc.arg(final_status)='' OR
+        (turn_result<>'' AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=automation_runs.session_id
+          AND s.automation_run_id=automation_runs.id AND s.is_terminated)) OR
+        (turn_result='' AND session_id IS NULL AND NOT EXISTS
+          (SELECT 1 FROM sessions s WHERE s.automation_run_id=automation_runs.id)));
+
+-- name: RecoverStandaloneClaim :execrows
+UPDATE automation_runs SET status='pending', claimed_at=NULL, lease_expires_at=NULL, updated_at=?
+WHERE automation_runs.id=? AND standalone AND status='spawning' AND attempt_count=?
+  AND session_id IS NULL AND turn_result='' AND NOT EXISTS
+  (SELECT 1 FROM sessions WHERE automation_run_id=automation_runs.id);

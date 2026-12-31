@@ -253,3 +253,49 @@ func samePath(a, b string) bool {
 	}
 	return a == b
 }
+
+// CreateInvocation reserves a private directory exclusively. Ordinary scratch
+// creation can reuse an empty directory, which isn't sufficient for a turn.
+func (w *Workspace) CreateInvocation(id domain.SessionID) (ports.WorkspaceInfo, error) {
+	if err := validatePathComponent("session id", string(id)); err != nil {
+		return ports.WorkspaceInfo{}, err
+	}
+	path, err := os.MkdirTemp(w.managedRoot, string(id)+"-")
+	return ports.WorkspaceInfo{SessionID: id, Path: path}, err
+}
+
+// DestroyInvocation refuses redirects, another session's directory and dirty
+// scratch. Only the recorded reservation may be reclaimed after a restart.
+func (w *Workspace) DestroyInvocation(ctx context.Context, info ports.WorkspaceInfo) error {
+	physical, err := w.validateManagedPath(info.Path)
+	if err != nil {
+		return err
+	}
+	if info.SessionID == "" || info.ProjectID != "" || physical != info.Path || filepath.Dir(physical) != w.managedRoot || !strings.HasPrefix(filepath.Base(physical), string(info.SessionID)+"-") {
+		return ports.ErrWorkspaceUnsafePath
+	}
+	// Never resolve a changed symlink a second time during removal.
+	root, err := os.OpenRoot(w.managedRoot)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	name := filepath.Base(physical)
+	entry, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !entry.IsDir() {
+		return ports.ErrWorkspaceUnsafePath
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove empty invocation directory: %w", err)
+	}
+	return nil
+}

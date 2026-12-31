@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 // AutomationID identifies one recurring automation definition.
 type AutomationID string
@@ -28,7 +31,9 @@ const (
 // canonical; Timezone preserves the wall-clock intent used to advance it.
 type Automation struct {
 	// AutomationWorker is daemon-only and pinned at creation.
-	AutomationWorker bool `json:"-"`
+	AutomationWorker bool   `json:"-"`
+	Target           string `json:"target"`
+	AccountID        string `json:"accountId,omitempty"`
 
 	Revision    int64        `json:"revision"`
 	ID          AutomationID `json:"id"`
@@ -98,6 +103,11 @@ type AutomationPage struct {
 
 // AutomationRun is the durable execution record for one scheduled occurrence.
 type AutomationRun struct {
+	Standalone bool   `json:"-"`
+	Held       bool   `json:"held,omitempty"`
+	Stage      string `json:"stage,omitempty"`
+	TurnResult string `json:"-"`
+
 	Revision       *int64              `json:"revision,omitempty"` // Unknown for pre-upgrade occurrences.
 	ID             AutomationRunID     `json:"id"`
 	AutomationID   AutomationID        `json:"automationId"`
@@ -131,7 +141,9 @@ type AutomationRunPage struct {
 // AutomationVersion contains only user configuration, independent of scheduler progress.
 type AutomationVersion struct {
 	// AutomationWorker is daemon-only and pinned at creation.
-	AutomationWorker bool `json:"-"`
+	AutomationWorker bool   `json:"-"`
+	Target           string `json:"target"`
+	AccountID        string `json:"accountId,omitempty"`
 
 	AutomationID AutomationID
 	Revision     int64
@@ -156,3 +168,42 @@ type AutomationVersionPage struct {
 	Items      []AutomationVersion
 	NextBefore int64
 }
+
+const (
+	AutomationProject    = "project"
+	AutomationStandalone = "standalone"
+)
+
+// AutomationProfile is an explicit, isolated Chat inference choice.
+type AutomationProfile struct {
+	AccountID string
+	Harness   AgentHarness
+	Model     string
+	Efforts   []string
+}
+
+// AutomationTurn is the immutable receipt for the single assigned inference.
+// A session exit or an unrelated assistant update cannot substitute for it.
+type AutomationTurn struct {
+	Brief      string               `json:"brief,omitempty"`
+	ID         AutomationRunID      `json:"id"`
+	SessionID  SessionID            `json:"sessionId"`
+	StartedAt  time.Time            `json:"startedAt"`
+	FinishedAt time.Time            `json:"finishedAt"`
+	Outcome    string               `json:"outcome"`
+	Answer     string               `json:"answer,omitempty"`
+	Truncated  bool                 `json:"truncated,omitempty"`
+	Error      string               `json:"error,omitempty"`
+	Artifacts  []AutomationArtifact `json:"artifacts,omitempty"`
+}
+
+type AutomationArtifact struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
+type AutomationRequest struct {
+	ID, Fingerprint string
+}
+
+var ErrAutomationRequestConflict = errors.New("automation request identity has already been used")

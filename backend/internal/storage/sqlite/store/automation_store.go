@@ -13,6 +13,9 @@ import (
 
 // CreateAutomation persists a validated automation definition.
 func (s *Store) CreateAutomation(ctx context.Context, rec domain.Automation) (domain.Automation, error) {
+	if rec.Target == "" {
+		rec.Target = domain.AutomationProject
+	}
 	if rec.TemplateID == "" {
 		rec.TemplateID = domain.AutomationTemplateCustom
 	}
@@ -42,10 +45,7 @@ func (s *Store) GetAutomation(ctx context.Context, id domain.AutomationID) (doma
 
 // ListAutomations returns a stable filtered page and its filtered total.
 func (s *Store) ListAutomations(ctx context.Context, filter domain.AutomationFilter) (domain.AutomationPage, error) {
-	projectID := domain.ProjectID("")
-	if filter.ProjectID != nil {
-		projectID = *filter.ProjectID
-	}
+	projectID := filter.ProjectID
 	enabledFilter := int64(-1)
 	if filter.Enabled != nil {
 		if *filter.Enabled {
@@ -98,11 +98,16 @@ func (s *Store) ListLatestAutomationRuns(ctx context.Context, ids []domain.Autom
 func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation, expectedNext *time.Time) (domain.Automation, bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	return updateAutomation(ctx, s.qw, rec, expectedNext)
+}
+
+func updateAutomation(ctx context.Context, q *gen.Queries, rec domain.Automation, expectedNext *time.Time) (domain.Automation, bool, error) {
 	var newNext sql.NullTime
 	if expectedNext != nil {
 		newNext = timePtrToNullTime(&rec.NextRunAt)
 	}
-	row, err := s.qw.UpdateAutomation(ctx, gen.UpdateAutomationParams{
+	row, err := q.UpdateAutomation(ctx, gen.UpdateAutomationParams{
+		AccountID:   rec.AccountID,
 		DisplayName: rec.DisplayName, Prompt: rec.Prompt, UseCase: rec.UseCase,
 		Kind: rec.Kind, Harness: rec.Harness, Model: rec.Model, Mode: rec.Mode, Effort: rec.Effort,
 		RruleText: rec.RRuleText, Timezone: rec.Timezone, Enabled: rec.Enabled,
@@ -120,7 +125,7 @@ func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation, exp
 
 func automationVersionFromGen(row gen.AutomationVersion) domain.AutomationVersion {
 	return domain.AutomationVersion{
-		AutomationWorker: row.AutomationWorker,
+		AutomationWorker: row.AutomationWorker, Target: row.Target, AccountID: row.AccountID,
 
 		AutomationID: domain.AutomationID(row.AutomationID), Revision: row.Revision, ProjectID: domain.ProjectID(row.ProjectID),
 		DisplayName: row.DisplayName, Prompt: row.Prompt, Kind: domain.SessionKind(row.Kind), Harness: domain.AgentHarness(row.Harness),
@@ -265,11 +270,12 @@ func (s *Store) ClaimNextAutomationRun(ctx context.Context, now, leaseExpiresAt 
 
 func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 	return gen.InsertAutomationParams{
+		Target: rec.Target, AccountID: rec.AccountID,
 		AutomationWorker: rec.AutomationWorker,
 
 		TemplateID:  rec.TemplateID,
 		ID:          rec.ID,
-		ProjectID:   rec.ProjectID,
+		ProjectID:   optionalProjectID(rec.ProjectID),
 		DisplayName: rec.DisplayName,
 		Prompt:      rec.Prompt,
 		UseCase:     rec.UseCase,
@@ -290,11 +296,11 @@ func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 
 func automationFromGen(row gen.Automation) domain.Automation {
 	return domain.Automation{
-		AutomationWorker: row.AutomationWorker,
+		AutomationWorker: row.AutomationWorker, Target: row.Target, AccountID: row.AccountID,
 
 		Revision:    row.Revision,
 		ID:          row.ID,
-		ProjectID:   row.ProjectID,
+		ProjectID:   projectIDValue(row.ProjectID),
 		DisplayName: row.DisplayName,
 		Prompt:      row.Prompt,
 		TemplateID:  row.TemplateID,
@@ -431,7 +437,7 @@ func automationRunToInsert(rec domain.AutomationRun) gen.InsertAutomationRunPara
 
 func automationRunFromGen(row gen.AutomationRun) domain.AutomationRun {
 	return domain.AutomationRun{
-		Revision:       nullInt64Ptr(row.Revision),
+		Revision: nullInt64Ptr(row.Revision), Standalone: row.Standalone, Held: row.Held, Stage: row.Stage, TurnResult: row.TurnResult,
 		ID:             row.ID,
 		AutomationID:   row.AutomationID,
 		ScheduledFor:   row.ScheduledFor,

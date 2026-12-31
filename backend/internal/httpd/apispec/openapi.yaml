@@ -2016,12 +2016,24 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -2063,6 +2075,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -2151,6 +2169,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -2231,6 +2255,62 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: List durable automation run history
+      tags:
+      - automations
+  /api/v1/automations/{automationId}/runs/{runId}:
+    get:
+      operationId: getAutomationRun
+      parameters:
+      - description: Automation identifier.
+        in: path
+        name: automationId
+        required: true
+        schema:
+          description: Automation identifier.
+          type: string
+      - in: path
+        name: runId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationRunDetailResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read an occurrence, its immutable settings and assigned turn
       tags:
       - automations
   /api/v1/automations/{automationId}/versions:
@@ -20748,6 +20828,16 @@ components:
       - failures
       - pausedAt
       type: object
+    AutomationArtifactResponse:
+      properties:
+        id:
+          type: string
+        path:
+          type: string
+      required:
+      - id
+      - path
+      type: object
     AutomationCapabilitiesResponse:
       properties:
         conditionalUpdates:
@@ -20772,11 +20862,26 @@ components:
           type: array
         rruleInterval:
           type: boolean
+        runDetail:
+          type: boolean
+        standalone:
+          description: Supports standalone Chat workers. Writes require requestId
+            and edits also require expectedRevision. Resume leaves held runs pending.
+          type: boolean
+        standaloneProfiles:
+          description: Available one-shot, tool-free Chat settings. Empty when no
+            isolated credential is configured.
+          items:
+            $ref: '#/components/schemas/AutomationProfileResponse'
+          type: array
         timezoneFormat:
           type: string
         versions:
           type: boolean
       required:
+      - standalone
+      - standaloneProfiles
+      - runDetail
       - kinds
       - conditionalUpdates
       - versions
@@ -20823,8 +20928,28 @@ components:
       required:
       - automation
       type: object
+    AutomationProfileResponse:
+      properties:
+        accountId:
+          type: string
+        efforts:
+          items:
+            type: string
+          type: array
+        harness:
+          type: string
+        model:
+          type: string
+      required:
+      - accountId
+      - harness
+      - model
+      - efforts
+      type: object
     AutomationResponse:
       properties:
+        accountId:
+          type: string
         createdAt:
           format: date-time
           type: string
@@ -20867,6 +20992,11 @@ components:
           type: integer
         rrule:
           type: string
+        target:
+          enum:
+          - project
+          - standalone
+          type: string
         templateId:
           enum:
           - custom
@@ -20908,6 +21038,21 @@ components:
       - createdAt
       - updatedAt
       type: object
+    AutomationRunDetailResponse:
+      properties:
+        brief:
+          description: Exact standalone task and trigger envelope.
+          type: string
+        run:
+          $ref: '#/components/schemas/AutomationRunResponse'
+        settings:
+          $ref: '#/components/schemas/AutomationVersionResponse'
+          description: Pinned settings. Absent for unversioned legacy runs.
+        turn:
+          $ref: '#/components/schemas/AutomationTurnResponse'
+      required:
+      - run
+      type: object
     AutomationRunResponse:
       properties:
         attemptCount:
@@ -20930,6 +21075,9 @@ components:
           type:
           - "null"
           - string
+        held:
+          description: Materialized before pause. Will not dispatch on resume.
+          type: boolean
         id:
           type: string
         leaseExpiresAt:
@@ -20947,6 +21095,8 @@ components:
           format: date-time
           type: string
         sessionId:
+          type: string
+        stage:
           type: string
         startedAt:
           format: date-time
@@ -20982,6 +21132,9 @@ components:
           type:
           - "null"
           - string
+        held:
+          description: Materialized before pause. Will not dispatch on resume.
+          type: boolean
         id:
           type: string
         revision:
@@ -20994,6 +21147,8 @@ components:
           format: date-time
           type: string
         sessionId:
+          type: string
+        stage:
           type: string
         startedAt:
           format: date-time
@@ -21013,8 +21168,48 @@ components:
       - status
       - scheduledFor
       type: object
+    AutomationTurnResponse:
+      properties:
+        answer:
+          description: At most 16 KiB of the assigned turn's final answer.
+          type: string
+        artifacts:
+          items:
+            $ref: '#/components/schemas/AutomationArtifactResponse'
+          type: array
+        error:
+          type: string
+        finishedAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        outcome:
+          enum:
+          - completed
+          - failed
+          - cancelled
+          type: string
+        sessionId:
+          type: string
+        startedAt:
+          format: date-time
+          type: string
+        truncated:
+          type: boolean
+      required:
+      - id
+      - sessionId
+      - startedAt
+      - finishedAt
+      - outcome
+      - truncated
+      - artifacts
+      type: object
     AutomationVersionResponse:
       properties:
+        accountId:
+          type: string
         automationId:
           type: string
         displayName:
@@ -21045,6 +21240,11 @@ components:
           type: string
         savedAt:
           format: date-time
+          type: string
+        target:
+          enum:
+          - project
+          - standalone
           type: string
         templateId:
           type: string
@@ -25216,6 +25416,8 @@ components:
       type: object
     CreateAutomationRequest:
       properties:
+        accountId:
+          type: string
         cron:
           type: string
         displayName:
@@ -25238,10 +25440,22 @@ components:
         model:
           type: string
         projectId:
+          description: Required for project automations and forbidden for standalone
+            workers.
           type: string
         prompt:
           type: string
+        requestId:
+          description: Required for standalone writes. Replay the same request with
+            this ID to recover its original response.
+          maxLength: 128
+          type: string
         rrule:
+          type: string
+        target:
+          enum:
+          - project
+          - standalone
           type: string
         templateId:
           enum:
@@ -25266,7 +25480,6 @@ components:
           - unknown
           type: string
       required:
-      - projectId
       - displayName
       - prompt
       - kind
@@ -28247,6 +28460,8 @@ components:
       type: object
     PreviewAutomationRequest:
       properties:
+        accountId:
+          type: string
         automationId:
           description: Inherit omitted schedule fields and the stored anchor for an
             existing definition.
@@ -28262,10 +28477,21 @@ components:
           type:
           - "null"
           - string
+        effort:
+          type: string
+        harness:
+          type: string
+        model:
+          type: string
         rrule:
           type:
           - "null"
           - string
+        target:
+          enum:
+          - project
+          - standalone
+          type: string
         timezone:
           type:
           - "null"
@@ -32860,6 +33086,10 @@ components:
       type: object
     UpdateAutomationRequest:
       properties:
+        accountId:
+          type:
+          - "null"
+          - string
         cron:
           type:
           - "null"
@@ -32905,6 +33135,11 @@ components:
           type:
           - "null"
           - string
+        requestId:
+          description: Required for standalone writes. Replay the same request with
+            this ID to recover its original response.
+          maxLength: 128
+          type: string
         rrule:
           type:
           - "null"

@@ -86,6 +86,9 @@ func (m *Manager) SpawnAutomationWorker(ctx context.Context, cfg ports.SpawnConf
 	if err != nil {
 		return empty, 0, 0, err
 	}
+	if cfg.ProjectID == "" {
+		return m.spawnStandalone(ctx, cfg, driver, release)
+	}
 	defer release()
 
 	base := filepath.Join(m.dataDir, "automation-workers")
@@ -97,12 +100,9 @@ func (m *Manager) SpawnAutomationWorker(ctx context.Context, cfg ports.SpawnConf
 		return empty, 0, 0, err
 	}
 	defer os.RemoveAll(root)
-	seed := seedRecord(cfg, domain.ProjectConfig{}, m.clock())
-	seed.AutomationWorker = true
-	seed.AutoMergeEnabled = *cfg.AutoMergeOverride
-	seed.Metadata.Prompt = cfg.Prompt
-	seed.Metadata.Model, seed.Metadata.Effort = cfg.AgentConfig.Model, cfg.AgentConfig.Effort
+	seed := m.automationSeed(cfg)
 	rec, fresh, err := m.store.CreateAutomationSession(ctx, seed)
+
 	if err != nil {
 		return empty, 0, 0, err
 	}
@@ -155,7 +155,7 @@ func (m *Manager) runAutomationWorker(turnCtx context.Context, rec domain.Sessio
 		return "", domain.ErrSessionChanged
 	}
 	return driver.GenerateAutomation(turnCtx, ports.ChatStartConfig{
-		SessionID: rec.ID, ProviderScopeID: uuid.NewString(), ProviderIDsScoped: true, Ephemeral: true,
+		AutomationAccountID: cfg.AgentAccountID, SessionID: rec.ID, ProviderScopeID: uuid.NewString(), ProviderIDsScoped: true, Ephemeral: true,
 		WorkspacePath: root, DataDir: root, Env: map[string]string{"HOME": root, "TMPDIR": root, "USERPROFILE": root, "TEMP": root, "TMP": root},
 		SystemPrompt: automation.WorkerInstructions, Model: cfg.AgentConfig.Model, Effort: cfg.AgentConfig.Effort,
 		Permissions: ports.PermissionModeDefault, ReadOnly: true, DisableNetwork: true, DisableTools: true,
@@ -204,4 +204,13 @@ func (m *Manager) finishAutomationWorker(ctx context.Context, rec domain.Session
 		err = domain.ErrSessionChanged
 	}
 	return result, err
+}
+
+func (m *Manager) automationSeed(cfg ports.SpawnConfig) domain.SessionRecord {
+	seed := seedRecord(cfg, domain.ProjectConfig{}, m.clock())
+	seed.AutomationWorker = true
+	seed.AutoMergeEnabled = *cfg.AutoMergeOverride
+	seed.Metadata.Prompt = cfg.Prompt
+	seed.Metadata.Model, seed.Metadata.Effort = cfg.AgentConfig.Model, cfg.AgentConfig.Effort
+	return seed
 }

@@ -2528,17 +2528,56 @@ type InstallStatusResponse = systeminstall.Job
 
 // AutomationCapabilitiesResponse describes the daemon's scheduling and edit contract.
 type AutomationCapabilitiesResponse struct {
-	Kinds                  []string                   `json:"kinds"`
-	ConditionalUpdates     bool                       `json:"conditionalUpdates"`
-	Versions               bool                       `json:"versions"`
-	Preview                bool                       `json:"preview"`
-	MaxPreviewCount        int                        `json:"maxPreviewCount"`
-	MinimumIntervalSeconds int                        `json:"minimumIntervalSeconds"`
-	TimezoneFormat         string                     `json:"timezoneFormat"`
-	RRuleFrequencies       []string                   `json:"rruleFrequencies"`
-	RRuleInterval          bool                       `json:"rruleInterval"`
-	FiniteRules            bool                       `json:"finiteRules"`
-	Cron                   AutomationCronCapabilities `json:"cron"`
+	Standalone             bool                        `json:"standalone" description:"Supports standalone Chat workers. Writes require requestId and edits also require expectedRevision. Resume leaves held runs pending."`
+	StandaloneProfiles     []AutomationProfileResponse `json:"standaloneProfiles" description:"Available one-shot, tool-free Chat settings. Empty when no isolated credential is configured."`
+	RunDetail              bool                        `json:"runDetail"`
+	Kinds                  []string                    `json:"kinds"`
+	ConditionalUpdates     bool                        `json:"conditionalUpdates"`
+	Versions               bool                        `json:"versions"`
+	Preview                bool                        `json:"preview"`
+	MaxPreviewCount        int                         `json:"maxPreviewCount"`
+	MinimumIntervalSeconds int                         `json:"minimumIntervalSeconds"`
+	TimezoneFormat         string                      `json:"timezoneFormat"`
+	RRuleFrequencies       []string                    `json:"rruleFrequencies"`
+	RRuleInterval          bool                        `json:"rruleInterval"`
+	FiniteRules            bool                        `json:"finiteRules"`
+	Cron                   AutomationCronCapabilities  `json:"cron"`
+}
+
+// AutomationProfileResponse describes one available isolated Chat credential.
+type AutomationProfileResponse struct {
+	AccountID string   `json:"accountId"`
+	Harness   string   `json:"harness"`
+	Model     string   `json:"model"`
+	Efforts   []string `json:"efforts"`
+}
+
+type AutomationRunIDParam struct {
+	RunID string `path:"runId"`
+}
+
+type AutomationArtifactResponse struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
+type AutomationTurnResponse struct {
+	ID         string                       `json:"id"`
+	SessionID  string                       `json:"sessionId"`
+	StartedAt  time.Time                    `json:"startedAt"`
+	FinishedAt time.Time                    `json:"finishedAt"`
+	Outcome    string                       `json:"outcome" enum:"completed,failed,cancelled"`
+	Answer     string                       `json:"answer,omitempty" description:"At most 16 KiB of the assigned turn's final answer."`
+	Truncated  bool                         `json:"truncated"`
+	Error      string                       `json:"error,omitempty"`
+	Artifacts  []AutomationArtifactResponse `json:"artifacts"`
+}
+
+type AutomationRunDetailResponse struct {
+	Run      AutomationRunResponse      `json:"run"`
+	Settings *AutomationVersionResponse `json:"settings,omitempty" description:"Pinned settings. Absent for unversioned legacy runs."`
+	Brief    string                     `json:"brief,omitempty" description:"Exact standalone task and trigger envelope."`
+	Turn     *AutomationTurnResponse    `json:"turn,omitempty"`
 }
 
 // AutomationCronCapabilities describes the five fields accepted by the cron translator.
@@ -2554,6 +2593,11 @@ type AutomationCronCapabilities struct {
 
 // PreviewAutomationRequest accepts a new schedule or a partial edit.
 type PreviewAutomationRequest struct {
+	Target       string  `json:"target,omitempty" enum:"project,standalone"`
+	AccountID    string  `json:"accountId,omitempty"`
+	Harness      string  `json:"harness,omitempty"`
+	Model        string  `json:"model,omitempty"`
+	Effort       string  `json:"effort,omitempty"`
 	AutomationID string  `json:"automationId,omitempty" description:"Inherit omitted schedule fields and the stored anchor for an existing definition."`
 	RRule        *string `json:"rrule,omitempty"`
 	Cron         *string `json:"cron,omitempty"`
@@ -2571,6 +2615,8 @@ type PreviewAutomationResponse struct {
 
 // AutomationVersionResponse is one saved configuration without mutable scheduler state.
 type AutomationVersionResponse struct {
+	Target       string    `json:"target,omitempty" enum:"project,standalone"`
+	AccountID    string    `json:"accountId,omitempty"`
 	AutomationID string    `json:"automationId"`
 	Revision     int64     `json:"revision"`
 	ProjectID    string    `json:"projectId"`
@@ -2616,7 +2662,10 @@ type ListAutomationRunsQuery struct {
 
 // CreateAutomationRequest is the body accepted when creating an automation.
 type CreateAutomationRequest struct {
-	ProjectID   string `json:"projectId"`
+	Target      string `json:"target,omitempty" enum:"project,standalone"`
+	AccountID   string `json:"accountId,omitempty"`
+	RequestID   string `json:"requestId,omitempty" maxLength:"128" description:"Required for standalone writes. Replay the same request with this ID to recover its original response."`
+	ProjectID   string `json:"projectId,omitempty" description:"Required for project automations and forbidden for standalone workers."`
 	DisplayName string `json:"displayName"`
 	Prompt      string `json:"prompt"`
 	UseCase     string `json:"useCase,omitempty" enum:"pr_review,issue_triage,repo_digest,ci_triage,release_notes,security_audit,dependency_maintenance,docs_maintenance,other,unknown"`
@@ -2634,6 +2683,8 @@ type CreateAutomationRequest struct {
 
 // UpdateAutomationRequest is the partial body accepted when updating an automation.
 type UpdateAutomationRequest struct {
+	RequestID        string  `json:"requestId,omitempty" maxLength:"128" description:"Required for standalone writes. Replay the same request with this ID to recover its original response."`
+	AccountID        *string `json:"accountId,omitempty"`
 	ExpectedRevision *int64  `json:"expectedRevision,omitempty" minimum:"1" description:"Reject a stale save with HTTP 409. Omit for legacy clients."`
 	DisplayName      *string `json:"displayName,omitempty"`
 	Prompt           *string `json:"prompt,omitempty"`
@@ -2651,6 +2702,8 @@ type UpdateAutomationRequest struct {
 
 // AutomationRunSummaryResponse is the latest-run projection attached to a definition.
 type AutomationRunSummaryResponse struct {
+	Held         bool       `json:"held,omitempty" description:"Materialized before pause. Will not dispatch on resume."`
+	Stage        string     `json:"stage,omitempty"`
 	Revision     *int64     `json:"revision,omitempty" description:"Configuration revision at materialization. Absent for legacy runs."`
 	ID           string     `json:"id"`
 	Status       string     `json:"status" enum:"pending,spawning,running,completed,failed"`
@@ -2663,6 +2716,8 @@ type AutomationRunSummaryResponse struct {
 
 // AutomationResponse is the API representation of an automation definition.
 type AutomationResponse struct {
+	Target      string                        `json:"target,omitempty" enum:"project,standalone"`
+	AccountID   string                        `json:"accountId,omitempty"`
 	Revision    int64                         `json:"revision" minimum:"1"`
 	ID          string                        `json:"id"`
 	ProjectID   string                        `json:"projectId"`
@@ -2698,6 +2753,8 @@ type ListAutomationsResponse struct {
 
 // AutomationRunResponse is the API representation of one scheduled occurrence.
 type AutomationRunResponse struct {
+	Held           bool       `json:"held,omitempty" description:"Materialized before pause. Will not dispatch on resume."`
+	Stage          string     `json:"stage,omitempty"`
 	Revision       *int64     `json:"revision,omitempty" description:"Configuration revision at materialization. Absent for legacy runs."`
 	ID             string     `json:"id"`
 	AutomationID   string     `json:"automationId"`
