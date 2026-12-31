@@ -10,6 +10,9 @@ export function requestRemoteHostsRefresh() {
 }
 
 function failureReason(cause: unknown, host: DaemonHost): DaemonHost["failureReason"] {
+	// A later timeout cannot reauthorize access to the rejected host's cached data.
+	// A successful connect clears this reason and establishes a new revision.
+	if (host.failureReason === "unauthorized") return "unauthorized";
 	const message = cause instanceof Error ? cause.message : "";
 	if (message.includes("identity changed")) return "identity";
 	if (message.endsWith("unauthorized")) return "unauthorized";

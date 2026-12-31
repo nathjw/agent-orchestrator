@@ -1,4 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useLayoutEffect } from "react";
+import { create } from "zustand";
 import type { components } from "../../api/schema";
 import { apiErrorCode, apiErrorMessage } from "../../renderer/lib/api-client";
 import { clientForHost, connectedHost, connectionRevisionForHost } from "../../renderer/lib/host-clients";
@@ -10,7 +12,30 @@ export type Run = components["schemas"]["AutomationRunSummaryResponse"];
 export class UnsupportedRead extends Error {}
 export class MissingAutomation extends Error {}
 
+// Rejection from any reader covers all automation queries for this connection,
+// including inactive records. A later connection gets a new, increasing revision.
+const useRejectedRevision = create<Record<string, number>>(() => ({}));
+
+function reject(host: RemoteHost) {
+	const revision = host.revision ?? 0;
+	if ((useRejectedRevision.getState()[host.hostId] ?? -1) < revision) {
+		useRejectedRevision.setState({ [host.hostId]: revision });
+	}
+}
+
+export function useAutomationRejected(host?: RemoteHost) {
+	const rejected = useRejectedRevision(state => host && state[host.hostId]);
+	useLayoutEffect(() => {
+		if (host?.failureReason === "unauthorized") reject(host);
+	}, [host]);
+	return host?.failureReason === "unauthorized" || (rejected !== undefined && (host?.revision ?? 0) <= rejected);
+}
+
 function read<T>(host: RemoteHost, result: { data?: T; error?: unknown; response: Response }): T {
+	if (result.response.status === 401 || apiErrorCode(result.error) === "DEVICE_REVOKED") {
+		reject(host);
+		throw new Error("Password rejected");
+	}
 	// A disconnected host retains its last verified snapshot. An in-flight read
 	// must never replace it after the proxy is revoked or swapped.
 	if (connectedHost(host.hostId)?.url !== host.url || connectionRevisionForHost(host.hostId) !== host.revision) {

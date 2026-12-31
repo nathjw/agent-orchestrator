@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { aoBridge } from "../../renderer/lib/bridge";
@@ -10,6 +10,7 @@ import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { ShellProvider } from "../../renderer/lib/shell-context";
 import type { Automation, Run } from "./automation-queries";
 import { RemoteHomeContext } from "./RemoteHome";
+import { useHosts } from "./useHosts";
 import { createThinRouter } from "./router";
 
 vi.mock("./Shell", async () => ({ ThinShell: (await import("@tanstack/react-router")).Outlet }));
@@ -86,7 +87,12 @@ async function setup(read: (url: URL) => Response | Promise<Response>) {
 		hosts[0] = { ...hosts[0], status: "offline", failureReason };
 		view.rerender(page());
 	};
-	return { calls, onSession, disconnect, user: userEvent.setup() };
+	const reconnect = async () => {
+		await act(async () => { await connectHost(hosts[0].url, "a"); });
+		hosts[0] = { ...hosts[0], status: "connected", failureReason: undefined, revision: connectionRevisionForHost("a") };
+		view.rerender(page());
+	};
+	return { calls, onSession, disconnect, reconnect, user: userEvent.setup() };
 }
 
 it("follows opaque cursors, finds an existing CLI schedule by name or project and only reads", async () => {
@@ -185,16 +191,23 @@ it("isolates the same automation and run IDs on two hosts and opens the verified
 	}
 });
 
-it.each([false, true])("returns to the same run, filters and positions after query eviction = %s", async evict => {
+it.each(["cached", "shifted", "missing"])("restores runs after visiting a session with a %s target", async scenario => {
+	const evict = scenario !== "cached";
 	const reload = Promise.withResolvers<Response>();
 	let returning = false;
-	const { user, onSession } = await setup(url => {
+	const { user, onSession, calls } = await setup(url => {
 		if (url.pathname === path) return json({ automations: [paused, morning] });
 		if (url.pathname.endsWith("/runs")) {
 			if (!url.searchParams.has("cursor")) return json({
 				runs: [{ ...completed, automationId: paused.id, id: "newer", status: "running" }], nextCursor: "older",
 			});
-			if (returning && evict) return reload.promise;
+			if (returning && evict) {
+				if (url.searchParams.get("cursor") === "shifted") return reload.promise;
+				return json({
+					runs: [{ ...completed, automationId: paused.id, id: "inserted", scheduledFor: "2026-08-26T03:30:00Z" }],
+					nextCursor: "shifted",
+				});
+			}
 			return json({ runs: [{ ...completed, automationId: paused.id }] });
 		}
 		if (url.pathname.endsWith("/worker")) return json({ session: { id: "worker", projectId: "demo" } });
@@ -223,12 +236,23 @@ it.each([false, true])("returns to the same run, filters and positions after que
 	await screen.findByText("Linked transcript");
 	expect(router.history.location.pathname).toBe("/host/a/project/demo/session/worker");
 	returning = true;
+	const reveal = vi.spyOn(Element.prototype, "scrollIntoView");
 	await act(async () => { router.history.back(); });
 	if (evict) {
 		await screen.findByRole("tab", { name: "Runs", selected: true });
-		reload.resolve(json({ runs: [{ ...completed, automationId: paused.id }] }));
+		await waitFor(() => expect(calls).toContainEqual(expect.stringContaining("cursor=shifted")));
+		reload.resolve(json(scenario === "missing" ? {
+			runs: [{ ...completed, automationId: paused.id, id: "past", scheduledFor: "2026-08-24T03:30:00Z" }],
+			nextCursor: "past-target",
+		} : { runs: [{ ...completed, automationId: paused.id }] }));
 	}
-	await waitFor(() => expect(screen.getByRole("button", { name: /Session ended/ })).toHaveFocus());
+	if (scenario === "missing") {
+		await waitFor(() => expect(screen.getByLabelText("Back to automations")).toHaveFocus());
+		expect(calls.some(call => call.includes("cursor=past-target"))).toBe(false);
+		return;
+	}
+	await waitFor(() => expect(screen.getByRole("button", { name: /25 Aug.*Session ended/ })).toHaveFocus());
+	if (evict) expect(reveal.mock.contexts).toContain(document.activeElement);
 	expect(document.activeElement?.closest(".overflow-y-auto")?.scrollTop).toBe(385);
 	expect(screen.getByRole("button", { name: "Completed" })).toHaveAttribute("aria-pressed", "true");
 	back();
@@ -297,6 +321,24 @@ it("labels stale reads, shows only recorded times and rejects a session from ano
 	expect(screen.getByRole("dialog")).not.toHaveTextContent(/Started |Ended |Invalid Date|1970|0001/);
 });
 
+it("retains rejection across failed probes while the automation route is unmounted", async () => {
+	const host = { hostId: "test", label: "Test", url: "https://test.example" };
+	vi.spyOn(aoBridge.remotes, "list").mockResolvedValue([host]);
+	const connect = vi.spyOn(aoBridge.remotes, "connect").mockResolvedValue({ ...host, base: host.url });
+	vi.spyOn(aoBridge.remotes, "disconnect").mockResolvedValue(undefined);
+	const { result } = renderHook(useHosts);
+	await waitFor(() => expect(result.current.hosts[0]?.status).toBe("connected"));
+	const revision = result.current.hosts[0].revision!;
+	for (const error of ["unauthorized", "timeout"]) {
+		connect.mockRejectedValueOnce(new Error(error));
+		await act(async () => { await result.current.refresh(); });
+		expect(result.current.hosts[0]).toMatchObject({ status: "offline", revision, failureReason: "unauthorized" });
+	}
+	await act(async () => { await result.current.refresh(); });
+	expect(result.current.hosts[0].failureReason).toBeUndefined();
+	expect(result.current.hosts[0].revision).toBeGreaterThan(revision);
+});
+
 it("hides cached schedules, instructions and the open run when the host rejects the device", async () => {
 	const { user, disconnect } = await setup(url => {
 		if (url.pathname === path) return json({ automations: [paused, morning] });
@@ -313,6 +355,38 @@ it("hides cached schedules, instructions and the open run when the host rejects 
 	expect(screen.queryByText("Review")).toBeNull();
 	expect(screen.queryByText("Morning")).toBeNull();
 	expect(screen.queryByText(/Session ended/)).toBeNull();
+	await disconnect();
+	expect(screen.queryByText("Review")).toBeNull();
+	await act(async () => { await router.navigate({ to: "/host/$hostId/automations", params: { hostId: "b" } }); });
+	await screen.findByText("2 automations");
+	await act(async () => { await router.navigate({ to: "/host/$hostId/automations", params: { hostId: "a" } }); });
+	expect(screen.getByText(/Password rejected/)).toBeVisible();
+	expect(screen.queryByText("Morning")).toBeNull();
+});
+
+it.each(["list", "detail", "runs"])("blocks the connection after a 401 from the %s reader until a successful reconnect", async reader => {
+	let rejected = false;
+	const { user, disconnect, reconnect } = await setup(url => {
+		const source = url.pathname === path ? "list" : url.pathname.endsWith("/runs") ? "runs" : "detail";
+		if (rejected && reader === source) return json({ code: "DEVICE_REVOKED", message: "Revoked" }, 401);
+		if (source === "list") return json({ automations: [paused, morning] });
+		if (source === "runs") return json({ runs: [{ ...completed, automationId: paused.id }] });
+		return json({ automation: paused });
+	});
+	await screen.findByText("2 automations");
+	await user.click(row(/Weekly/));
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await screen.findByText(/Session ended/);
+	rejected = true;
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations", "a"] }); });
+	expect(await screen.findByText(/Password rejected/)).toBeVisible();
+	expect(screen.queryByText("Review")).toBeNull();
+	expect(screen.queryByText(/Session ended/)).toBeNull();
+	await disconnect();
+	expect(screen.queryByText("Morning")).toBeNull();
+	rejected = false;
+	await reconnect();
+	expect(await screen.findByText(/Session ended/)).toBeVisible();
 });
 
 it("closes the Overview dialog when a newer run replaces the selected occurrence", async () => {

@@ -24,7 +24,7 @@ import { useShell } from "../../renderer/lib/shell-context";
 import { referenceOwnerQuery } from "../../renderer/lib/use-artifact-reference";
 import { cn } from "../../renderer/lib/utils";
 import {
-	MissingAutomation, UnsupportedRead, useAutomation, useAutomationRuns, useAutomations, type Automation, type Run,
+	MissingAutomation, UnsupportedRead, useAutomation, useAutomationRejected, useAutomationRuns, useAutomations, type Automation, type Run,
 } from "./automation-queries";
 import { useArchivedProjects } from "./Archive";
 import { RemoteHomeContext } from "./RemoteHome";
@@ -92,7 +92,8 @@ type View = {
 	pages: number;
 	runs: "All" | "Completed" | "Failed";
 };
-type Position = { top: number; focus?: string };
+type RunTarget = Pick<Run, "id" | "scheduledFor">;
+type Position = { top: number; focus?: string; run?: RunTarget };
 type Snapshot = { view: View; list: Position; detail: Position; rail: number };
 
 // One lightweight snapshot per browser history slot. Verify the entry key
@@ -103,10 +104,11 @@ export function AutomationLibrary({ hostId, views }: { hostId: string; views: Au
 	const { remoteHosts, retryRemoteHosts } = useShell();
 	const host = remoteHosts?.find(h => h.hostId === hostId);
 	const home = useContext(RemoteHomeContext);
+	const rejected = useAutomationRejected(host);
 	const entry = useRouterState({ select: state => state.location.state });
 	if (!host || !home) return <p role="status" className="p-6">Host unavailable.</p>;
-	if (host.failureReason === "unauthorized") {
-		return <ReadError error={new Error(remoteHostStatus(host))} retry={() => retryRemoteHosts?.()} />;
+	if (rejected) {
+		return <ReadError error={new Error("Password rejected. Pair this device again to view automations.")} retry={() => retryRemoteHosts?.()} />;
 	}
 	if (host.failureReason === "incompatible") {
 		return <ReadError error={new UnsupportedRead("This host is incompatible. Reconnect after updating the daemon.")} retry={() => retryRemoteHosts?.()} />;
@@ -153,7 +155,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 	};
 	const linked = (item: Automation, run: Run) => {
 		if (!run.sessionId) return;
-		detail.current.focus = "run-" + run.id;
+		detail.current.run = { id: run.id, scheduledFor: run.scheduledFor };
 		openSession(item.projectId, run.sessionId, host.hostId);
 	};
 	const remember = useEffectEvent(() => {
@@ -172,9 +174,11 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 		if (pane.current) pane.current.scrollTop = position.top;
 		const frame = requestAnimationFrame(() => {
 			const root = position.focus?.startsWith("rail-") ? rail.current : pane.current;
-			const row = position.focus && Array.from(root?.querySelectorAll<HTMLElement>("[data-row]") ?? [])
-				.find(node => node.dataset.row === position.focus);
+			const focus = position.run ? "run-" + position.run.id : position.focus;
+			const row = focus && Array.from(root?.querySelectorAll<HTMLElement>("[data-row]") ?? [])
+				.find(node => node.dataset.row === focus);
 			(row || (view.id ? back.current : search.current))?.focus({ preventScroll: true });
+			if (row && position.run) row.scrollIntoView({ block: "nearest" });
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [view.id, waitingForList, waitingForRuns]);
@@ -219,7 +223,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 					</div>}
 					{connected && query.error && <ReadError error={query.error} retry={() => void query.refetch()} cached={!!query.data && !unsupported} />}
 					{!unsupported && (view.id ? <Detail key={view.id} host={host} id={view.id} fallback={selected}
-						project={project} view={view} update={update} linked={linked} runsReady={pages => {
+						project={project} view={view} update={update} linked={linked} target={waitingForRuns ? saved?.detail.run : undefined} runsReady={pages => {
 							setWaitingForRuns(false);
 							if (pages > view.pages) update({ pages });
 						}} /> : <>
@@ -269,10 +273,11 @@ type DetailProps = {
 	view: View;
 	update: (patch: Partial<View>) => void;
 	linked: (item: Automation, run: Run) => void;
+	target?: RunTarget;
 	runsReady: (pages: number) => void;
 };
 
-function Detail({ host, id, fallback, project, view, update, linked, runsReady }: DetailProps) {
+function Detail({ host, id, fallback, project, view, update, linked, target, runsReady }: DetailProps) {
 	const query = useAutomation(host, id);
 	const connected = host.status === "connected";
 	const item = query.data ?? fallback;
@@ -312,7 +317,7 @@ function Detail({ host, id, fallback, project, view, update, linked, runsReady }
 						<Button variant="quiet" onClick={() => update({ tab: "Runs" })}><History />View run history</Button>
 					</TabsContent>
 					<TabsContent value="Runs">
-						<HistoryList {...runProps} view={view} update={update} runsReady={runsReady} />
+						<HistoryList {...runProps} view={view} update={update} target={target} runsReady={runsReady} />
 					</TabsContent>
 				</div>
 				<aside className="min-w-0 space-y-4 border-t pt-5 @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-6">
@@ -338,23 +343,27 @@ function Detail({ host, id, fallback, project, view, update, linked, runsReady }
 
 type RunProps = { host: RemoteHost; item: Automation; linked: DetailProps["linked"] };
 
-function HistoryList({ view, update, runsReady, ...props }: RunProps & Pick<DetailProps, "view" | "update" | "runsReady">) {
+function HistoryList({ view, update, target, runsReady, ...props }: RunProps & Pick<DetailProps, "view" | "update" | "target" | "runsReady">) {
 	const query = useAutomationRuns(props.host, props.item.id);
 	const online = props.host.status === "connected";
 	const filter = view.runs;
-	// Replay only the number of pages the user had opened, using fresh cursors.
+	const records = query.data?.pages.flatMap(page => page.runs) ?? [];
 	const pages = query.data?.pages.length ?? 0;
-	const more = query.hasNextPage && pages < view.pages;
+	// New occurrences can push the selected run past the old offset. Follow fresh
+	// cursors until its ID appears or the newest-first history passes its time.
+	const oldest = records.at(-1);
+	const seeking = target && oldest && !records.some(run => run.id === target.id)
+		&& !(timestamp(oldest.scheduledFor) < timestamp(target.scheduledFor));
+	const more = query.hasNextPage && (pages < view.pages || seeking);
 	const { fetchNextPage, isFetching, isPending, isError } = query;
 	const ready = useEffectEvent(runsReady);
 	useEffect(() => {
-		if (online && !isError && (isPending || more)) {
+		if (online && !isError && (isPending || more || (target && isFetching))) {
 			if (more && !isFetching) void fetchNextPage();
 			return;
 		}
 		ready(pages);
-	}, [online, isError, isPending, pages, more, isFetching, fetchNextPage]);
-	const records = query.data?.pages.flatMap(page => page.runs) ?? [];
+	}, [online, isError, isPending, pages, more, target, isFetching, fetchNextPage]);
 	const runs = [...new Map(records.map(run => [run.id, run])).values()]
 		.filter(run => filter === "All" || filter.toLowerCase() === run.status);
 	return <div className="space-y-3">
