@@ -33,7 +33,7 @@ export function LaunchFacts({ row, effective, agent }: { row: Launch; effective?
 		<Fact icon={Bot} name="Agent" note={agent?.modelLabel || join(row.model || "Default model", row.effort && capitalise(row.effort))}>
 			{agent?.recipient || join(row.harness && agentName(row.harness), row.accountId || "Default login")}
 		</Fact>
-		{(row.approvalMode || effective) && <>
+		{(row.approvalMode || effective || !("kind" in row)) && <>
 			<Fact icon={ShieldCheck} name="Approval policy" note={effective && effective !== row.approvalMode && "Saved · " + policyLabel(row)}>
 				{policyLabel(row, effective)}</Fact>
 			<Fact icon={Layers} name="AO memories">{row.useMemories ?

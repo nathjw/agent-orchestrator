@@ -10,7 +10,7 @@ const capabilities = { agents: [agent] } as AutomationCapabilities;
 const profile = { ...newAgent("codex"), approvalMode: "default" };
 
 function host(handle: string) {
-	const state = { modes: ["accept-edits", "auto", "default"], key: "a".repeat(64), login: "device",
+	const state = { modes: ["accept-edits", "auto", "default"], key: "a".repeat(64), login: "device-codex", email: handle, orgId: "", orgName: "",
 		model: "large", work: true, ready: true, hold: false, release: () => {} };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const request = JSON.parse(raw);
@@ -23,7 +23,7 @@ function host(handle: string) {
 				memories: { status: "available", source: "host", key: state.key } },
 			getAgentModels: { agentId: "codex", models: [{ id: state.model, label: "Provider model", isDefault: true, efforts: ["high"] }] },
 			listAgentAccounts: { accounts: [
-				{ provider: "codex", id: state.login, email: handle, device: true, loggedIn: true, default: true, signedIn: false },
+				{ provider: "codex", id: state.login, email: state.email, orgId: state.orgId, orgName: state.orgName, device: true, loggedIn: true, default: true, signedIn: false },
 				...(state.work ? [{ provider: "codex", id: "work", signedIn: true }] : []),
 			] },
 			listChatPermissionModes: { launchApprovalCheck: true, agents: [{ agent: "codex", modes: state.modes }] },
@@ -39,8 +39,8 @@ function host(handle: string) {
 }
 
 function launch(client: PairedClient, p: WorkerProfile) {
-	return renderHook(({ api, settings, resolved }: { api: PairedClient; settings: WorkerProfile; resolved?: string }) =>
-		useScheduledAgent(api, capabilities, settings, resolved), { initialProps: { api: client, settings: p } });
+	return renderHook(({ api, settings }) =>
+		useScheduledAgent(api, capabilities, settings), { initialProps: { api: client, settings: p } });
 }
 
 it("uses the signed-in host default and ignores a response from a different pairing", async () => {
@@ -76,4 +76,14 @@ it.each(["model", "work", "modes", "key"] as const)("refuses a changed %s before
 	await waitFor(() => expect(hook.result.current.issue).toMatch(/model|account|policy|memories/i));
 	expect(hook.result.current.valid).toBe(false);
 	expect(selected.accountId).toBe("work");
+});
+
+it.each(["email", "orgId", "orgName"] as const)("checks device identity when only %s changes in the same slot", async field => {
+	const { client, state } = host("Lab");
+	const hook = launch(client, profile);
+	await waitFor(() => expect(hook.result.current.valid).toBe(true));
+	const reviewed = hook.result.current;
+	expect(reviewed.current?.resolved).not.toContain(state.email);
+	state[field] = "Replacement";
+	expect(await reviewed.recheck(client, capabilities, client.signal)).toBe(false);
 });

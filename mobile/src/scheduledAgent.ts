@@ -16,10 +16,12 @@ function selection(p: WorkerProfile, options: Options) {
 		model: p.model, effort: p.effort, useMemories: p.useMemories };
 	const { login, selected, issue } = chatSelection(settings, options);
 	const resolved = JSON.stringify([login?.id, selected?.id, p.effort || selected?.defaultEffort]);
+	// A device ID identifies the CLI slot even after the user or organization changes.
+	const device = login?.device ? JSON.stringify([login.email, login.orgId, login.orgName]) : undefined;
 	const problem = options.agentError ? "Couldn’t check models or accounts. Check sign-in on the host and refresh." :
 		!p.accountId && !login && options.accounts.length ?
 		"No default login is available. Choose a signed-in account." : issue;
-	return { settings, login, selected, resolved, issue: problem };
+	return { settings, login, selected, resolved, device, issue: problem };
 }
 
 function memoryFor(agent: Agent | undefined, options?: Options) {
@@ -28,8 +30,10 @@ function memoryFor(agent: Agent | undefined, options?: Options) {
 	return { note: "Host memories are unavailable. Check host settings and refresh." };
 }
 
+export type DraftReview = { memory?: string; device?: string };
+
 export function useScheduledAgent(client: PairedClient | undefined, c: AutomationCapabilities | undefined,
-	p: WorkerProfile, resolved?: string) {
+	p: WorkerProfile, review?: DraftReview & { resolved?: string }) {
 	const { harness, accountId, model, useMemories, approvalMode } = p;
 	const roster = useLive(client, "", "schedule-agents", chatAgents, { projectEventsOnly: true });
 	const agents = roster.verified ? roster.value ?? [] : [];
@@ -44,14 +48,17 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 		accountId || current?.login?.id, model || current?.selected?.id);
 	const policy = scheduledPolicy(harness, approvalMode, agent && !agent.unavailable ? agent.approvalModes : [], modes.offer);
 	const memory = !installed && roster.verified || config.error ? { note: "Check agent availability." } : memoryFor(agent, options);
-	// A preview token lives only for this review. A different folder under
-	// the same scope needs a new opt-in, even if the toggle is still on.
-	const [reviewed, review] = useState<string>();
+	// Observe changes on the saved overview. Only explicit draft consent
+	// can authorize a new or interrupted write.
+	const observing = useMemories && !review;
+	const [observed, observe] = useState<string>();
 	useLayoutEffect(() => {
-		if (!useMemories) review(undefined);
-		else if (!reviewed && memory.key) review(memory.key);
-	}, [useMemories, memory.key, reviewed]);
-	const changed = !!resolved && !!current && !current.issue && current.resolved !== resolved;
+		if (!observing) observe(undefined);
+		else if (!observed && memory.key) observe(memory.key);
+	}, [observing, memory.key, observed]);
+	const changed = !!review?.resolved && !!current && !current.issue && current.resolved !== review.resolved;
+	const memoryChanged = useMemories && (review ? memory.key !== review.memory : !!observed && memory.key !== observed);
+	const deviceChanged = !!review?.resolved && !!current && current.device !== review.device;
 	function problem() {
 		if (roster.error) return "Couldn’t check Chat agents. Refresh settings.";
 		if (!roster.verified) return "";
@@ -63,14 +70,16 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 		if (installed.authentication?.state === "unauthorized" && !current.login?.signedIn)
 			return "Sign in on the host or choose a different account.";
 		if (changed) return "The default login, model or effort changed. Review the new defaults.";
-		if (useMemories && (!memory.key || p.memoryScope !== "host" || reviewed && memory.key !== reviewed))
-			return "AO memories changed. Turn off Use memories and check the source before enabling it again.";
+		if (deviceChanged) return "Check the current host login before saving.";
+		if (useMemories && (!memory.key || p.memoryScope !== "host")) return memory.note + " Check host settings or turn off Use memories.";
+		if (memoryChanged) return review ? "Confirm the current host memory folder or turn off Use memories." :
+			"AO memories changed. Edit the automation to confirm the new source.";
 		return policy.issue;
 	}
 	const issue = problem();
 	const valid = !!current && !issue && !!policy.effective && !!c && available(c, p) && !config.loading && !roster.loading;
 	const login = current?.login;
-	const account = login?.email || login?.orgName || login?.id || accountId;
+	const account = join(login?.email, login?.orgName || login?.orgId) || login?.id || accountId;
 	const name = installed?.label || (harness ? agentName(harness) : "Choose agent");
 	const recipient = harness ? join(name, accountId ? account : join("Default", account)) : name;
 	const modelLabel = join(current?.selected?.label || model || "Default model",
@@ -90,13 +99,16 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 		if (!valid || !current || !available(fresh, p)) return false;
 		const next = await chatOptions(api, harness, signal);
 		const checked = selection(p, next);
-		if (checked.issue || checked.resolved !== current.resolved || useMemories && next.memory.key !== memory.key ||
+		if (checked.issue || checked.resolved !== current.resolved || checked.device !== current.device ||
+			useMemories && next.memory.key !== memory.key ||
 			!await checkReadiness(api, next, checked.settings, signal)) return false;
 		const offer = await readLaunchModes(api, harness, signal);
 		const row = fresh.agents.find(a => a.harness === harness);
 		return scheduledPolicy(harness, approvalMode, row?.approvalModes ?? [], offer).effective === approvalMode;
 	}
+	const canConfirm = !!review && !!current && !current.issue && !changed && !config.loading && !roster.loading;
 	return { agents, options, current, recipient, modelLabel, name, policy, memory,
+		confirmDevice: canConfirm && deviceChanged, confirmMemory: canConfirm && memoryChanged && !!memory.key,
 		unconfigured: agent?.memoryStatus === "unconfigured", issue, valid, changed, choose, refresh, recheck };
 }
 

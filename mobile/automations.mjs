@@ -49,12 +49,13 @@ export function automationHost() {
 		const provider = {
 			getAgentReadiness: { agents }, ensureAgentReadiness: { agents },
 			getStandaloneLaunch: { chatHarnesses: agents.map(a => a.id), worker: args.worker,
-				memories: args.worker === "codex" ? { status: "available", source: "host", key: "a".repeat(64) } : { status: "unconfigured" } },
+				memories: args.worker === "codex" ? { status: "available", source: "host", key: window.memoryKey ?? "a".repeat(64) } : { status: "unconfigured" } },
 			getAgentModels: { agentId: args.agent, models: args.agent === "codex" ? [
 				{ id: "gpt-5.4", label: "GPT-5.4", efforts: ["low", "high"], defaultEffort: "low", isDefault: true },
 				{ id: "small", label: "Small" }] : [] },
 			listAgentAccounts: { accounts: ["Personal", "Work"].map((email, i) => ({
-				provider: "codex", id: "login-" + i, email, signedIn: true, default: !i })) },
+				provider: "codex", id: i ? "login-1" : "device-codex", email: i ? email : window.deviceEmail ?? email,
+				signedIn: !!i, device: !i, loggedIn: true, default: !i })) },
 			listChatPermissionModes: { launchApprovalCheck: true, agents: [{ agent: args.agents,
 				modes: ["default", "accept-edits", "auto", "bypass-permissions"] }] },
 		}[op];
@@ -584,6 +585,23 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	const memories = page.getByRole("switch", { name: "Use memories" });
 	assert.equal(await memories.getAttribute("aria-checked"), "false");
 	await memories.tap();
+	await tick.tap();
+	await back();
+	await button("Continue automation draft").tap();
+	await button("Preview full brief").tap();
+	await page.getByText(/Treat trigger fields/).waitFor();
+	await back();
+	await back();
+	await page.evaluate(() => { window.memoryKey = "b".repeat(64); window.deviceEmail = "Other"; });
+	await button("Continue automation draft").tap();
+	const consent = button(/Confirm host memories/);
+	await consent.waitFor();
+	assert.ok(await submit.isDisabled());
+	await shot("recheck");
+	await consent.tap();
+	assert.ok(await submit.isDisabled());
+	await button(/Confirm login .*Other/).tap();
+	await button(/^Use memories On/).tap();
 	await page.getByLabel("Account", { exact: true }).selectOption("login-1");
 	await page.getByLabel("Model", { exact: true }).selectOption("small");
 	await page.getByLabel("Effort", { exact: true }).waitFor({ state: "hidden" });
@@ -596,8 +614,8 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 		return (await window.phoneDrafts({ handle })).entries;
 	});
 	assert.match(JSON.stringify(entries), /login-1/);
-	assert.ok(!JSON.stringify(entries).includes("a".repeat(64)), "memory preview key must stay in memory");
-	assert.ok(!JSON.stringify(entries).includes("Personal"), "login details must stay on the host");
+	assert.doesNotMatch(JSON.stringify(entries), /a{64}|b{64}/, "memory preview key must stay in memory");
+	assert.doesNotMatch(JSON.stringify(entries), /Personal|Other/, "login details must stay on the host");
 	await tick.tap();
 	await button("Preview full brief").tap();
 	await page.getByText(/Codex · Work/).last().waitFor();

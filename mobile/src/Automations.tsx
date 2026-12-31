@@ -89,15 +89,15 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 
 function SavedBrief({ row, agent, client }: { row: Automation; agent: ScheduledAgent; client?: PairedClient }) {
 	const [open, show] = useState(false);
-	const preview = useSchedulePreview(open ? client : undefined, row.revision, row.timezone,
+	const preview = useSchedulePreview(open && !agent.issue ? client : undefined, row.revision, row.timezone,
 		{ ...profileOf(row), target: "standalone", count: 1, automationId: row.id });
 	const close = () => show(false);
 	return <>
-		<button className="ghost" disabled={!client} onClick={() => show(true)}><FileText />Preview full brief</button>
-		{open && (preview.verified && preview.value ?
+		<button className="ghost" disabled={!client || !agent.valid} onClick={() => show(true)}><FileText />Preview full brief</button>
+		{open && (!agent.issue && preview.verified && preview.value ?
 			<AgentBrief profile={profileOf(row)} agent={agent} enabled={row.enabled} prompt={row.prompt} preview={preview.value} close={close} /> :
 			<Sheet title="Agent brief" close={close}>
-				<ReadStatus query={preview} name="brief" client={client} />
+				{agent.issue ? <p role="alert">{agent.issue}</p> : <ReadStatus query={preview} name="brief" client={client} />}
 			</Sheet>)}
 	</>;
 }
@@ -194,7 +194,10 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 		<ReadingPane key={runs ? filter : versions ? "versions" : "overview"}
 			scope={runs ? { ...historyScope, agent: filter } : versions ? versionScope : scope}
 			label={runs ? "Run history" : versions ? "Version history" : "Schedule"}
-			refresh={() => Promise.all([retry(), query.refreshIfIdle(), history.refreshFromHead(), saved.refreshFromHead(), author.catalog.refreshIfIdle()])}>
+			refresh={() => {
+				if (overview && canEdit) agent.refresh();
+				return Promise.all([retry(), query.refreshIfIdle(), history.refreshFromHead(), saved.refreshFromHead(), author.catalog.refreshIfIdle()]);
+			}}>
 			{status}
 			{author.catalog.error && !author.catalog.error.unsupported &&
 				<ReadStatus query={author.catalog} name="automation support" client={client} />}
@@ -246,7 +249,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 				</>}
 				<strong className="schedule-instructions">Agent instructions</strong>
 				<div className="schedule-prompt">{definition.prompt}</div>
-				{canEdit && overview && agent.valid &&
+				{canEdit && overview &&
 					<SavedBrief agent={agent} row={definition} client={query.verified ? client : undefined} />}
 				<dl className="review-facts">
 					<LaunchFacts row={definition} agent={canEdit ? agent : undefined} />
