@@ -43,7 +43,7 @@ func (s *Service) RequestPRReview(ctx context.Context, id domain.SessionID, ref,
 		}
 		if strings.TrimSpace(ref) != "" {
 			normalized, _, err := normalizePRRef(ref, fmt.Sprintf("https://%s/%s", saved.PR.Host, saved.PR.Repo))
-			if err != nil || normalized != saved.PR.URL {
+			if err != nil || (normalized != saved.PR.URL && normalized != saved.PR.URLAlias) {
 				return domain.ReviewRequest{}, domain.ErrTaskRequestConflict
 			}
 		}

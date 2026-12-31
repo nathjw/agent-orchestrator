@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 type workspaceClaimStore struct {
@@ -83,22 +87,90 @@ func TestClaimPRWorkspaceRepositories(t *testing.T) {
 	}
 }
 
-func TestReviewTargetFollowsWorkspaceChildTransfer(t *testing.T) {
-	st := &workspaceClaimStore{fakeStore: newFakeStore(), repos: []domain.WorkspaceRepoRecord{
-		{RepoOriginURL: "git@github.com:old/api.git"},
+func transferredWorkspaceChild(t *testing.T, alias string) (*sqlite.Store, *Service) {
+	t.Helper()
+	st := sqlitetest.MustOpen(t)
+	now := time.Now().UTC()
+	project := domain.ProjectRecord{ID: "ws", Path: t.TempDir(), Kind: domain.ProjectKindWorkspace, RegisteredAt: now}
+	repos := []domain.WorkspaceRepoRecord{{Name: "web", RelativePath: "web", RepoOriginURL: "git@github.com:acme/web.git", RegisteredAt: now}}
+	if err := st.UpsertWorkspaceProject(t.Context(), project, repos); err != nil {
+		t.Fatal(err)
+	}
+	scm := fakeSCM{obs: ports.SCMObservation{
+		Fetched: true, Provider: "github", Host: "github.com", Repo: "new/web",
+		PR: ports.SCMPRObservation{Number: 7, URL: "https://github.com/new/web/pull/7", URLAlias: alias, ProviderID: "PR_web_7", HeadSHA: "head"},
 	}}
-	st.projects["ws"] = domain.ProjectRecord{ID: "ws", Kind: domain.ProjectKindWorkspace}
-	scm := fakeSCM{obs: ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{
-		Number: 7, URL: "https://github.com/new/api/pull/7", HeadSHA: "head",
-	}}}
 	svc := NewWithDeps(Deps{Store: st, SCM: scm})
 	svc.SetGitHubRepositoryResolver(&fakeGitHubRepos{repos: map[string]ports.GitHubRepository{
-		"old/api": {ID: 42, FullName: "new/api"},
-		"new/api": {ID: 42, FullName: "new/api"},
+		"acme/web": {ID: 42, FullName: "new/web"},
+		"new/web":  {ID: 42, FullName: "new/web"},
 	}})
-	pr, err := svc.resolveReviewPR(t.Context(), st.projects["ws"], "https://github.com/old/api/pull/7", true)
-	if err != nil || pr.Repo != "new/api" || pr.URL != scm.obs.PR.URL {
-		t.Fatalf("review repo = %q, URL = %q, err = %v", pr.Repo, pr.URL, err)
+	return st, svc
+}
+
+func TestClaimPRTransferredWorkspaceChildPreservesActiveOwner(t *testing.T) {
+	const oldURL = "https://github.com/acme/web/pull/7"
+	for _, tc := range []struct{ name, ref, storedID, alias string }{
+		{"new URL with same PR ID", "https://github.com/new/web/pull/7", "PR_web_7", ""},
+		{"redirected URL with no stored ID", oldURL, "", oldURL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			st, svc := transferredWorkspaceChild(t, tc.alias)
+			now := time.Now().UTC()
+			create := func() domain.SessionID {
+				rec, err := st.CreateSession(ctx, domain.SessionRecord{
+					ProjectID: "ws", Kind: domain.KindWorker, CreatedAt: now, UpdatedAt: now,
+					Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return rec.ID
+			}
+			owner, claimant := create(), create()
+			// The observer has not yet refreshed the original owner's PR after the transfer.
+			if err := st.WriteSCMObservation(ctx, domain.PullRequest{
+				URL: oldURL, SessionID: owner, Number: 7, Provider: "github", Host: "github.com",
+				Repo: "acme/web", ProviderID: tc.storedID, UpdatedAt: now,
+			}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+				t.Fatal(err)
+			}
+			_, err := svc.ClaimPR(ctx, claimant, tc.ref, ClaimPROptions{AllowTakeover: false})
+			if !errors.Is(err, ports.ErrPRClaimedByActiveSession) {
+				t.Fatalf("claim error = %v, want active owner rejection", err)
+			}
+			if prs, err := st.ListPRsBySession(ctx, owner); err != nil || len(prs) != 1 || prs[0].URL != oldURL {
+				t.Fatalf("owner PRs = %+v, err = %v", prs, err)
+			}
+			if prs, err := st.ListPRsBySession(ctx, claimant); err != nil || len(prs) != 0 {
+				t.Fatalf("claimant PRs = %+v, err = %v", prs, err)
+			}
+		})
+	}
+}
+
+func TestReviewTargetFollowsWorkspaceChildTransfer(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
+	const oldURL = "https://github.com/acme/web/pull/7"
+	st, svc := transferredWorkspaceChild(t, oldURL)
+	now := time.Now().UTC()
+	rec, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "ws", Kind: domain.KindWorker, TaskType: domain.TaskPRReview, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := svc.RequestPRReview(t.Context(), rec.ID, oldURL, "initial", true)
+	if err != nil || first.PR.Repo != "new/web" || first.PR.URL != "https://github.com/new/web/pull/7" {
+		t.Fatalf("review repo = %q, URL = %q, err = %v", first.PR.Repo, first.PR.URL, err)
+	}
+	// Recovery after restart must use the saved receipt, even when GitHub is unavailable.
+	offline := NewWithDeps(Deps{Store: st})
+	retry, err := offline.RequestPRReview(t.Context(), rec.ID, oldURL, "initial", true)
+	if err != nil || retry.ID != first.ID || retry.TargetSHA != first.TargetSHA {
+		t.Fatalf("recovered request = %q, head = %q, err = %v", retry.ID, retry.TargetSHA, err)
+	}
+	if _, err := offline.RequestPRReview(t.Context(), rec.ID, "https://github.com/other/web/pull/7", "initial", true); !errors.Is(err, domain.ErrTaskRequestConflict) {
+		t.Fatalf("unrelated URL retry error = %v, want conflict", err)
 	}
 }
 
