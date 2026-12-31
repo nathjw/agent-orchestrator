@@ -27,8 +27,8 @@ export function checkedReviewers(rows: TaskReviewer[]) {
 
 // Ignore JSON field order and omitted empty strings, but preserve slot
 // identity, explicit memory choices and the distinction between skip and remove.
-export function rosterKey(rows: TaskReviewer[]) {
-	return JSON.stringify(rows.map(({ id, disabled, harness, agentConfig: c }) =>
+export function rosterKey(rows: (ReviewerConfig & { id?: string; disabled?: boolean })[]) {
+	return JSON.stringify(rows.map(({ id, disabled, harness, agentConfig: c = {} }) =>
 		[id, disabled, harness, c.model || "", c.mode || "", c.effort || "", c.permissions || "", c.useMemories]));
 }
 

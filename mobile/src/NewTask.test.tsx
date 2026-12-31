@@ -273,20 +273,32 @@ it("requires a new receipt after dispatching a retry with the same launch ID", a
 	expect(writes()).toHaveLength(2);
 });
 
-it("keeps a newer brief through a late receipt without another start", async () => {
+it.each([false, true])("keeps a newer brief through a late receipt and clears only used reviewer grants (edited %s)", async edited => {
 	const { view, state, writes, replace, client } = fixture();
 	state.incompatible = true;
 	state.automation = policies;
+	state.reviewerHarnesses = ["codex"];
 	state.hold = "getTaskReceipt";
 	render(view);
 	await automationSettings();
 	fireEvent.click(mergeSwitch());
+	fireEvent.click(sheet().getByRole("button", { name: /^Primary reviewer/ }));
+	fireEvent.click(sheet().getByRole("button", { name: /^Approval policy · Primary reviewer/ }));
+	fireEvent.click(await screen.findByRole("radio", { name: /^Bypass permissions/ }));
 	fireEvent.click(button("Close Settings"));
 	await prepare();
 	fireEvent.click(button("Start task"));
 	await waitFor(() => expect(state.release).toBeDefined());
 	fireEvent.change(brief(), { target: { value: "My next task" } });
 	expect(button("Review retry").disabled).toBe(true);
+	if (edited) {
+		fireEvent.click(taskSettings());
+		fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+		fireEvent.click(sheet().getByRole("button", { name: /^Primary reviewer/ }));
+		fireEvent.click(sheet().getByRole("button", { name: /^Approval policy · Primary reviewer/ }));
+		fireEvent.click(await screen.findByRole("radio", { name: /^Auto/ }));
+		fireEvent.click(button("Close Settings"));
+	}
 	act(() => {
 		client.invalidate({ projectId: "lab", sessionId: "other", type: "session_updated", seq: "1" });
 		state.release!();
@@ -295,9 +307,12 @@ it("keeps a newer brief through a late receipt without another start", async () 
 	expect(brief().value).toBe("My next task");
 	expect(writes()).toHaveLength(1);
 	expect(writes()[0].args.body).toHaveProperty("autoMerge", true);
+	expect(writes()[0].args.body).toHaveProperty("reviewers.0.agentConfig.permissions", "bypass-permissions");
 	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 	expect(mergeSwitch()).toHaveAttribute("aria-checked", "false");
+	expect(sheet().getByRole("button", { name: /^Primary reviewer/ })).toHaveTextContent(edited ? "Auto" : "Read-only (default)");
+	expect(!!sheet().queryByRole("button", { name: "Use project reviewers" })).toBe(edited);
 });
 
 it("requires fresh publisher consent after losing write access", async () => {
