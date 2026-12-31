@@ -372,6 +372,10 @@ func (m *Manager) reconcileWorkspaceCleanup(ctx context.Context, id domain.Sessi
 	if err != nil {
 		return err
 	}
+	// The candidate scan can predate the release of this generation.
+	if found && releasedForGeneration(rec, facts) {
+		return nil
+	}
 	if found && facts.SessionGeneration == rec.CleanupGeneration && facts.WorkspaceDisposition == domain.DispositionPending {
 		return m.resumeAcceptedCleanup(ctx, rec)
 	}
