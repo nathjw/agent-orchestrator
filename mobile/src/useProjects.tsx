@@ -69,8 +69,9 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	useEffect(() => {
 		function hide() { setBackground(true); pause(); }
 		function resume() {
+			if (document.hidden) return;
 			setBackground(false);
-			if (!document.hidden && !malformed) callbacks.current.reconnect();
+			if (!malformed) callbacks.current.reconnect();
 		}
 		function revocationFailed() {
 			pause();
@@ -95,7 +96,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 		(!writable || active?.signal !== snapshot?.signal);
 	return {
 		pause, client: snapshot && snapshot.signal !== active?.signal ? undefined : active,
-		writable, checking, retryBlocked, failure: connectionFailure(failure),
+		writable, background, checking, retryBlocked, failure: connectionFailure(failure),
 		accessLost: failure?.status === 401 || failure?.status === 403 || failure?.failure === "STORAGE",
 		data: snapshot?.data, offline: status === "OFFLINE" || !!snapshot?.loss,
 		warning: snapshot?.loss instanceof HostError ? connectionFailure(snapshot.loss)?.warning : undefined,

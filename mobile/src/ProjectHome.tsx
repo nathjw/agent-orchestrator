@@ -21,6 +21,7 @@ import type { Host } from "./hosts";
 
 interface Props {
 	cold?: boolean;
+	background?: boolean;
 	checking?: boolean;
 	offline?: boolean;
 	started?: () => void;
@@ -81,7 +82,7 @@ function Offline({ synced, warning, reconnect, checking }: Pick<Props, "warning"
 	</div>;
 }
 
-export function ProjectHome({ host, data, client, manage, reconnect, warning, cold, started, checking, offline }: Props) {
+export function ProjectHome({ host, data, client, manage, reconnect, warning, cold, started, background, checking, offline }: Props) {
 	// Undefined is the chooser. The daemon uses the empty project for standalone sessions.
 	const [destination, save] = useView<{ id: string; from?: string; inboxSource?: InboxSource } | undefined>({ project: "" }, "destination", undefined);
 	const [lastProject, rememberProject] = useView({ project: "" }, "last-project", "");
@@ -183,7 +184,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 			if (next !== id) save({ id: next });
 		}} />;
 	const banner = phase === "offline" && <Offline synced={data.synced} warning={warning} checking={checking} reconnect={reconnect} />;
-	if (landing) return <Connection value={{ phase }}>
+	if (landing) return <Connection value={{ phase, background }}>
 		<Frame hideMore host={displayHost} project="Projects & hosts" searching={search.open} search={search.show}>
 			<div className="workspace">{banner}{projects}</div>
 		</Frame>
@@ -193,7 +194,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 		<Destination key={target.kind} project={id} projectLabel={label} host={displayHost} client={live}
 			target={target} nav={nav} manage={() => manage("settings")} inbox={inbox} />;
 	const switchProject = () => show(true);
-	return <Connection value={{ phase, editor, setEditor, banner }}><QueueProvider key={id} project={id} client={live} observe={inbox.observeQueue}>
+	return <Connection value={{ phase, background, editor, setEditor, banner }}><QueueProvider key={id} project={id} client={live} observe={inbox.observeQueue}>
 		<Shell host={displayHost} client={live} attentionCount={inbox.value ? own.length : undefined} otherCount={entries.length - own.length}
 			incomplete={inbox.stale} partial={inbox.value?.more} project={{ id, label }} banner={!editor && banner} switchContext={switchProject}
 			chooser={switching ? { content: projects, close: closeProjects, search: search.show, searching: search.open } : undefined}

@@ -751,11 +751,18 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 				assert.equal(await notices.locator(":scope > *").count(), 0);
 				assert.ok(await review.isDisabled());
 				assert.deepEqual(await review.boundingBox(), bounds);
-				await capture("task-reconnecting");
 				await page.evaluate(() => {
+					window.holdNext("listProjects");
 					window.holdNext("listChatPermissionModes");
 					window.dispatchEvent(new Event("ao-network"));
 				});
+				await page.waitForFunction(() => window.held.has("listProjects"));
+				await button("Attach files").tap({ trial: true });
+				assert.ok(await review.isDisabled());
+				assert.deepEqual(await review.boundingBox(), bounds);
+				assert.equal(await notices.locator(":scope > *").count(), 0);
+				await capture("task-reconnecting");
+				await page.evaluate(() => window.held.get("listProjects")());
 				await page.locator(".editor .bar").getByRole("status").filter({ hasText: /Checking approval policy/ }).waitFor();
 				assert.equal(await notices.locator(":scope > *").count(), 0);
 				assert.ok(await review.isDisabled());

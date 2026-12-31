@@ -175,7 +175,7 @@ it("keeps automatic approval retries quiet until the agent needs attention", asy
 	expect(document.activeElement).toHaveAccessibleName(/^Approval policy/);
 });
 
-it("rechecks files after the picker reconnects and only warns about persistent loss of access", async () => {
+it("rechecks files on return and only warns about persistent loss of access", async () => {
 	vi.useFakeTimers();
 	onTestFinished(() => { vi.useRealTimers(); delete window.aoDocuments; });
 	const file = { id: "local", name: "map.jpg", mimeType: "image/jpeg", bytes: 120 };
@@ -191,33 +191,40 @@ it("rechecks files after the picker reconnects and only warns about persistent l
 	} };
 	const { editor, client, writes } = fixture();
 	const online = <Connection value={{}}>{editor(client)}</Connection>;
+	const background = <Connection value={{ phase: "checking", background: true }}>{editor()}</Connection>;
 	const resuming = <Connection value={{ phase: "checking" }}>{editor()}</Connection>;
 	const { rerender } = render(online);
 	const tick = () => act(() => vi.advanceTimersByTimeAsync(250));
 	await tick();
 	expect(button("Review & start")).toBeEnabled();
 	available = false;
-	rerender(resuming);
+	rerender(background);
 	await tick();
 	expect(screen.getByText(/Reconnecting/)).toBeVisible();
 	expect(document.querySelector(".editor-notices")).toBeEmptyDOMElement();
 	expect(button("Review & start")).toBeDisabled();
 	expect(checks).toHaveLength(1);
 	available = true;
+	rerender(resuming);
+	await tick();
+	expect(checks).toHaveLength(2);
+	expect(button("Attach files")).toBeEnabled();
+	expect(button("Review & start")).toBeDisabled();
 	rerender(online);
 	await tick();
 	expect(checks).toHaveLength(2);
 	expect(button("Review & start")).toBeEnabled();
 	expect(screen.queryByRole("alert")).toBeNull();
-	rerender(resuming);
+	rerender(background);
 	available = false;
-	rerender(online);
+	rerender(resuming);
 	await act(() => vi.advanceTimersByTimeAsync(0));
 	expect(screen.queryByRole("alert")).toBeNull();
 	expect(button("Review & start")).toBeDisabled();
 	await tick();
 	expect(screen.getByRole("alert")).toHaveTextContent(/reselect/i);
 	fireEvent.click(screen.getByRole("button", { name: /^Remove map.jpg/ }));
+	rerender(online);
 	await tick();
 	expect(screen.queryByRole("alert")).toBeNull();
 	expect(button("Review & start")).toBeEnabled();

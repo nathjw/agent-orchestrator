@@ -8,6 +8,7 @@ import type { NativePort } from "./bridge";
 
 afterEach(() => {
 	delete window.aoData;
+	delete window.aoDocuments;
 	vi.useRealTimers();
 	vi.restoreAllMocks();
 });
@@ -103,6 +104,48 @@ it("opens without a picker, retains the project through probes and retries, then
 	await probe("IDENTITY");
 	expect(list).not.toBeInTheDocument();
 	expect(screen.getByText(/Host identity couldn’t be verified/)).toBeVisible();
+});
+
+it.each(["ONLINE", "OFFLINE"])("checks new task files on return with the %s host probe still pending", async status => {
+	const { host, initial, port, probes, respond, connected } = setup(true);
+	await connected("First");
+	header("New task");
+	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Compare routes" } });
+	if (status === "OFFLINE") {
+		fireEvent(window, new Event("ao-network"));
+		await respond(port, { id: probes().at(-1)!.id, result: { ...initial, hosts: [{ ...host, status }], error: status } });
+		expect(screen.getByText("Offline · Drafts only")).toBeVisible();
+	}
+
+	const file = { id: "local", name: "map.jpg", mimeType: "image/jpeg", bytes: 120 };
+	const requests: { id: string; op: string; file?: string }[] = [];
+	const documents: NativePort = { onmessage: null, postMessage: raw => requests.push(JSON.parse(raw)) };
+	window.aoDocuments = documents;
+	const attach = () => screen.getByRole("button", { name: "Attach files" });
+	const previous = probes().length;
+	fireEvent.click(attach());
+	expect(requests[0].op).toBe("pick");
+	fireEvent(window, new Event("ao-background"));
+	const finishPick = () => respond(documents, { ...requests[0], result: [file] });
+	if (status === "ONLINE") {
+		fireEvent(window, new Event("ao-network"));
+		await finishPick();
+	} else {
+		// The import can finish before the WebView becomes visible again.
+		const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+		await finishPick();
+		fireEvent(window, new Event("ao-network"));
+		expect(requests).toHaveLength(1);
+		hidden.mockReturnValue(false);
+		fireEvent(document, new Event("visibilitychange"));
+	}
+	expect(probes()).toHaveLength(previous + 1);
+	expect(requests[1]).toMatchObject({ op: "check", file: file.id });
+	expect(attach()).toBeDisabled();
+	await respond(documents, { ...requests[1], result: file });
+	expect(attach()).toBeEnabled();
+	expect(screen.getByRole("button", { name: "Review & start" })).toBeDisabled();
+	expect(document.querySelector(".editor-notices")).toBeEmptyDOMElement();
 });
 
 it("exposes recovery after a hidden mount resumes with the same offline status", async () => {

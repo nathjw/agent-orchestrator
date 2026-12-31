@@ -130,8 +130,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	// On recreation the editor must enter the top layer before its file preview.
 	const [editorOpen, setEditorOpen] = useState(false);
 	useLayoutEffect(() => setEditorOpen(true), []);
-	const { phase } = useContext(Connection);
-	const reconnecting = phase === "checking";
+	const { phase, background } = useContext(Connection);
 	const state = useWriteState(client);
 	const writable = state === "ready";
 	// JSON storage drops unset switches. Keep their order stable when restored
@@ -198,14 +197,13 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	useEffect(() => {
 		if (!files.length) { setAccess("ready"); return; }
 		setAccess("checking");
-		// The native picker backgrounds the editor. Its document port only
-		// answers in the foreground, so check again once we resume, even offline.
-		if (reconnecting) return;
+		// Android accepts local checks as soon as the app resumes, even offline.
+		if (background) return;
 		let live = true;
 		void validateSelection(address, files).then(() => { if (live) setAccess("ready"); },
 			() => { if (live) setAccess("expired"); });
 		return () => { live = false; };
-	}, [fileKey, client, reconnecting]);
+	}, [fileKey, host.handle, project, origin, background]);
 	useEffect(() => () => active.current?.abort(), []);
 	useEffect(() => {
 		// A click can be queued after the preview renders but before this effect.
@@ -413,7 +411,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 				{incomplete ? "Set aside launch" : "Prepare separate draft"}
 			</button>}
 		</>}
-		{access === "expired" && !reconnecting && <DelayedNotice key={fileKey}>
+		{access === "expired" && !background && <DelayedNotice key={fileKey}>
 			<TaskWarning>Can’t access attachments. Remove and reselect unavailable files.</TaskWarning>
 		</DelayedNotice>}
 		{settingsError && <DelayedNotice key={settingsError}><TaskWarning>{settingsError}</TaskWarning></DelayedNotice>}
