@@ -92,6 +92,13 @@ func WithAutomationIdentity(ctx context.Context, session, project, epoch, run st
 	return context.WithValue(ctx, agentScopeKey{}, agentScope{Session: session, Project: project, Epoch: epoch, Run: run})
 }
 
+// HasAutomationScope identifies a signed invocation. Access still requires
+// matching its session, epoch and run against the durable owner.
+func HasAutomationScope(ctx context.Context) bool {
+	scope, ok := ctx.Value(agentScopeKey{}).(agentScope)
+	return ok && scope.Run != ""
+}
+
 func AutomationScopeMatches(ctx context.Context, session, project, epoch, run string) bool {
 	scope, ok := ctx.Value(agentScopeKey{}).(agentScope)
 	return ok && run != "" && scope.Run == run && scope.Session == session && scope.Project == project && scope.Epoch == epoch

@@ -20,6 +20,24 @@ DELETE FROM automation_requests WHERE request_id IN (
 );
 DROP TABLE automation_receipts;
 
+-- Retain only teardown evidence before the run cascade severs ownership.
+-- No FK back to an executable run. A session cannot disappear before the
+-- normal cleanup sweep verifies removal and records this generation's release.
+CREATE TABLE invocation_cleanup (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE RESTRICT,
+    run_id TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL,
+    session_created_at TIMESTAMP NOT NULL,
+    session_generation INTEGER NOT NULL,
+    workspace_path TEXT NOT NULL,
+    repository_pins TEXT NOT NULL
+);
+INSERT INTO invocation_cleanup
+SELECT s.id, r.id, r.worktree_project_id, s.created_at, s.cleanup_generation, s.workspace_path, r.repository_pins
+FROM sessions s JOIN automation_runs r ON s.automation_run_id=r.id
+WHERE s.automation_worker AND r.automation_id IN (SELECT id FROM retired_automations)
+  AND (r.standalone OR r.worktree_project_id<>'');
+
 -- The old in-process adapter cannot survive daemon shutdown. Preserve
 -- history and artifacts, fence detached principals and retire their claims.
 UPDATE sessions SET is_terminated=TRUE, activity_state='exited', provision_state='failed'
@@ -144,6 +162,7 @@ INSERT INTO scheduled_rollback_guard SELECT count(*) FROM automations WHERE targ
 INSERT INTO scheduled_rollback_guard SELECT count(*) FROM automation_versions WHERE target<>'project' OR account_id<>'';
 INSERT INTO scheduled_rollback_guard SELECT count(*) FROM sessions WHERE automation_invocation;
 DROP TABLE scheduled_rollback_guard;
+DROP TABLE invocation_cleanup;
 
 DROP TRIGGER tasks_session_insert;
 DROP TRIGGER automation_owner_delete;

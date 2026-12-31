@@ -37,6 +37,55 @@ func (m *Manager) ReclaimAutomation(ctx context.Context, id domain.SessionID, ru
 		!rec.IsTerminated || !rec.AutomationInvocation || rec.ProjectID != run.WorktreeProjectID || rec.AutomationRunID == nil || *rec.AutomationRunID != runID {
 		return domain.ErrSessionChanged
 	}
+	return m.reclaimInvocationWorkspace(ctx, rec, run.Repositories)
+}
+
+type invocationCleanupStore interface {
+	InvocationCleanup(context.Context, domain.SessionRecord) (domain.AutomationRunID, []domain.AutomationRepository, error)
+	FinishInvocationCleanup(context.Context, domain.SessionID, domain.AutomationRunID) error
+}
+
+// A removed schedule cannot confer launch authority. Only the cleanup
+// sweep may use its reservation identity, on a local copy of the owner.
+func (m *Manager) reclaimDetachedInvocation(ctx context.Context, id domain.SessionID) error {
+	st, ok := m.store.(invocationCleanupStore)
+	if !ok {
+		return nil
+	}
+	if m.LaunchInFlight(id) {
+		return domain.ErrSessionChanged
+	}
+	if err := m.beginAgentOperation(ctx, id, agentOperationKill); err != nil {
+		return err
+	}
+	defer m.endAgentOperation(id, agentOperationKill)
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !rec.IsTerminated || !rec.AutomationInvocation || rec.AutomationRunID != nil ||
+		rec.Metadata.RuntimeHandleID != "" || rec.Metadata.RuntimeLaunchID != "" {
+		return domain.ErrSessionChanged
+	}
+	runID, pins, err := st.InvocationCleanup(ctx, rec)
+	if err != nil || runID == "" {
+		return err
+	}
+	facts, found, err := m.store.GetSessionCleanupFacts(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !found || facts.SessionGeneration != rec.CleanupGeneration || facts.WorkspaceDisposition != domain.DispositionRemoved {
+		rec.AutomationRunID = &runID
+		if err := m.reclaimInvocationWorkspace(ctx, rec, pins); err != nil {
+			return err
+		}
+	}
+	return st.FinishInvocationCleanup(ctx, id, runID)
+}
+
+func (m *Manager) reclaimInvocationWorkspace(ctx context.Context, rec domain.SessionRecord, pins []domain.AutomationRepository) error {
+	id, runID := rec.ID, *rec.AutomationRunID
 	pending, err := m.invocationRecovery(id, runID)
 	if err != nil {
 		return err
@@ -48,11 +97,11 @@ func (m *Manager) ReclaimAutomation(ctx context.Context, id domain.SessionID, ru
 		}
 		path = pending.WorkspacePath
 	}
-	if run.WorktreeProjectID != "" {
+	if rec.ProjectID != "" {
 		if pending.WorkspacePath != "" {
 			return domain.ErrSessionChanged
 		}
-		if err := gitworktree.ReclaimAutomation(ctx, m.automationWorktreeBase(), rec, run.Repositories); err != nil {
+		if err := gitworktree.ReclaimAutomation(ctx, m.automationWorktreeBase(), rec, pins); err != nil {
 			return err
 		}
 	} else if path != "" {
@@ -64,19 +113,14 @@ func (m *Manager) ReclaimAutomation(ctx context.Context, id domain.SessionID, ru
 			return err
 		}
 	}
-	// Failed facts writes retain the claim. Both reclaimers tolerate an
-	// already removed reservation on the next reconciliation.
-	if path != "" || run.WorktreeProjectID != "" {
-		if err := m.recordWorkspaceCleanup(ctx, rec, domain.DispositionRemoved, "", false); err != nil {
-			return err
-		}
-	}
 	if _, inMemory := m.unwrittenInvocations.LoadAndDelete(runID); pending.RunID != "" && !inMemory {
 		if err := os.Remove(m.recoveryPath(runID)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
-	return nil
+	// Failed writes retain cleanup ownership for another pass. The adapters
+	// verify absence on retry, even after an interrupted removal.
+	return m.recordWorkspaceCleanup(ctx, rec, domain.DispositionRemoved, "", false)
 }
 
 func (m *Manager) provisionAutomationScratch(turnCtx context.Context, rec domain.SessionRecord, cfg ports.SpawnConfig) (string, error) {

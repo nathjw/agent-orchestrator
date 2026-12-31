@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -113,6 +114,9 @@ func (d scheduledDriver) Start(ctx context.Context, cfg ports.ChatStartConfig) (
 	if d.ackAfterDenial != nil {
 		return &acknowledgingConversation{c}, nil
 	}
+	if d.harness == domain.HarnessOpenCodeV2 {
+		return &buildPlanConversation{c}, nil
+	}
 	if d.prepare {
 		return &preparingConversation{c}, nil
 	}
@@ -127,6 +131,24 @@ type acknowledgingConversation struct{ *scheduledConversation }
 func (c *acknowledgingConversation) AcknowledgeProviderEvent(_ context.Context, id string) error {
 	c.driver.ackAfterDenial(id)
 	return nil
+}
+
+type buildPlanConversation struct{ *scheduledConversation }
+
+func (c *buildPlanConversation) Capabilities() ports.ChatCapabilities {
+	caps := c.scheduledConversation.Capabilities()
+	caps[ports.ChatCapabilityConfigOptions] = true
+	return caps
+}
+func (c *buildPlanConversation) ListConfigOptions(context.Context) ([]ports.ChatConfigOption, error) {
+	return []ports.ChatConfigOption{{
+		ID: "mode", Category: "mode", Type: ports.ChatConfigOptionSelect,
+		Current: ports.ChatConfigOptionValue{Select: "build"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "build"}, {Value: "plan"}},
+	}}, nil
+}
+func (c *buildPlanConversation) SetConfigOption(context.Context, string, ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
+	return nil, ports.ErrChatConfigOptionInvalid
 }
 
 type preparingConversation struct{ *scheduledConversation }
@@ -669,4 +691,61 @@ func TestAutomationAnswerPhase(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAutomationOpenCodeBuildPlan(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	const h = domain.HarnessOpenCodeV2
+	var started atomic.Bool
+	sent := make(chan struct{}, 1)
+	sessions := standaloneSessions(st, t.TempDir(), scheduledDriver{
+		harness: h,
+		onStart: func(context.Context, ports.ChatStartConfig) error { started.Store(true); return nil },
+		generate: func(context.Context, ports.ChatStartConfig, string) (string, error) {
+			sent <- struct{}{}
+			return "done", nil
+		},
+	})
+	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager})
+	input := standaloneInput()
+	input.Harness, input.ApprovalMode = h, domain.PermissionModeBypassPermissions
+	t.Run("authoring", func(t *testing.T) {
+		agent := sessions.manager.AutomationAgent(ctx, "", h)
+		require.Empty(t, agent.ApprovalModes)
+		require.NotEmpty(t, agent.Unavailable)
+		_, err := svc.Create(ctx, input)
+		require.Error(t, err)
+	})
+	t.Run("saved revision", func(t *testing.T) {
+		now := time.Now().UTC()
+		a, err := st.CreateAutomation(ctx, domain.Automation{
+			ID: "old", Target: input.Target, ApprovalMode: input.ApprovalMode, Harness: h, Kind: input.Kind, Enabled: true,
+			DisplayName: "old", Prompt: "test", RRuleText: "FREQ=DAILY", Timezone: "UTC", NextRunAt: now, CreatedAt: now, UpdatedAt: now,
+		})
+		require.NoError(t, err)
+		_, _, err = st.CreateAutomationRun(ctx, domain.AutomationRun{ID: "queued", AutomationID: a.ID, ScheduledFor: now, Status: domain.AutomationRunPending, CreatedAt: now, UpdatedAt: now})
+		require.NoError(t, err)
+		require.Error(t, svc.Tick(ctx, now))
+		run, found, err := st.GetAutomationRun(ctx, "queued")
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, domain.AutomationRunFailed, run.Status)
+		require.False(t, started.Load(), "unsupported policy reached the Build/Plan provider")
+		require.Nil(t, run.SessionID)
+	})
+	t.Run("ordinary Chat", func(t *testing.T) {
+		rec, _, _, err := sessions.Spawn(ctx, ports.SpawnConfig{
+			Harness: h, Kind: domain.KindWorker, TaskType: domain.TaskPlanning, RequestedMode: domain.SessionModeChat,
+			Prompt: "interactive", ExpectedApprovalMode: input.ApprovalMode,
+			AgentConfig: ports.AgentConfig{Permissions: input.ApprovalMode},
+		})
+		require.NoError(t, err)
+		defer sessions.runtime.StopTaskChat(ctx, rec.ID)
+		select {
+		case <-sent:
+		case <-time.After(3 * time.Second):
+			t.Fatal("ordinary Build/Plan conversation did not receive the prompt")
+		}
+	})
 }

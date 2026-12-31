@@ -230,8 +230,12 @@ func UnattendedPermission(h domain.AgentHarness, mode PermissionMode) bool {
 		return mode == PermissionModeDefault
 	case domain.HarnessDeepSeek:
 		return mode == PermissionModeAuto || mode == PermissionModeBypassPermissions
-	case domain.HarnessClaudeCode, domain.HarnessOpenCodeV2:
+	case domain.HarnessClaudeCode:
 		return mode == PermissionModeBypassPermissions
+	case domain.HarnessOpenCodeV2:
+		// Build/Plan cannot verify Bypass. The ACP callback can also
+		// fall through when no allow-once choice exists.
+		return false
 	}
 	return false
 }

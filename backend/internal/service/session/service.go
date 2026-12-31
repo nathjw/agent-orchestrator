@@ -1707,13 +1707,21 @@ func (s *Service) GetRecord(ctx context.Context, id domain.SessionID) (domain.Se
 // Get returns one session as an enriched display model, or an apierr.NotFound
 // (SESSION_NOT_FOUND) if it is absent.
 func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
-	if err := s.checkOrdinaryCaller(ctx); err != nil {
+	signedRun := caller.HasAutomationScope(ctx)
+	if signedRun {
+		if caller.AgentSession(ctx) != string(id) || (caller.From(ctx) != "" && caller.From(ctx) != string(id)) {
+			return domain.Session{}, automationForbidden()
+		}
+	} else if err := s.checkOrdinaryCaller(ctx); err != nil {
 		return domain.Session{}, err
 	}
 	recoveryRevision := s.statusRecoveryRevision()
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
 		return domain.Session{}, fmt.Errorf("get %s: %w", id, err)
+	}
+	if signedRun && (!ok || !rec.AutomationInvocation || !workerArtifactOwner(ctx, rec)) {
+		return domain.Session{}, automationForbidden()
 	}
 	if !ok {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
