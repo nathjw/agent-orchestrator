@@ -94,8 +94,13 @@ func (c *AutomationsController) preview(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteError(w, r, err)
 		return
 	}
+	var instructions string
+	if req.Target == domain.AutomationStandalone {
+		instructions = automationsvc.WorkerInstructions
+	}
 	envelope.WriteJSON(w, http.StatusOK, PreviewAutomationResponse{
-		RRule: result.RRuleText, Timezone: result.Timezone, Anchor: result.Anchor,
+		WorkerInstructions: instructions,
+		RRule:              result.RRuleText, Timezone: result.Timezone, Anchor: result.Anchor,
 		NextRuns: result.NextRuns,
 	})
 }

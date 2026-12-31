@@ -9537,6 +9537,8 @@ export interface components {
             nextRuns: string[];
             rrule: string;
             timezone: string;
+            /** @description Standing system instructions for a standalone worker. The saved task and occurrence metadata are sent separately. */
+            workerInstructions?: string;
         };
         PrewarmChatAgentResponse: {
             /** @description Agent adapter identifier whose Chat check was started. */

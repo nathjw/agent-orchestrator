@@ -2607,10 +2607,11 @@ type PreviewAutomationRequest struct {
 
 // PreviewAutomationResponse uses UTC instants and a rule with its durable DTSTART.
 type PreviewAutomationResponse struct {
-	RRule    string      `json:"rrule"`
-	Timezone string      `json:"timezone"`
-	Anchor   time.Time   `json:"anchor"`
-	NextRuns []time.Time `json:"nextRuns"`
+	WorkerInstructions string      `json:"workerInstructions,omitempty" description:"Standing system instructions for a standalone worker. The saved task and occurrence metadata are sent separately."`
+	RRule              string      `json:"rrule"`
+	Timezone           string      `json:"timezone"`
+	Anchor             time.Time   `json:"anchor"`
+	NextRuns           []time.Time `json:"nextRuns"`
 }
 
 // AutomationVersionResponse is one saved configuration without mutable scheduler state.
