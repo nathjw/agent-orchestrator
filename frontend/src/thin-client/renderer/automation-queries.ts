@@ -38,7 +38,7 @@ function read<T>(host: RemoteHost, result: { data?: T; error?: unknown; response
 	}
 	// A disconnected host retains its last verified snapshot. An in-flight read
 	// must never replace it after the proxy is revoked or swapped.
-	if (connectedHost(host.hostId)?.url !== host.url || connectionRevisionForHost(host.hostId) !== host.revision) {
+	if (!currentConnection(host)) {
 		throw new Error("Host connection changed.");
 	}
 	if (result.data) return result.data;
@@ -83,11 +83,12 @@ export function useAutomations(host: RemoteHost) {
 	});
 }
 
-export function useAutomation(host: RemoteHost, automationId: string) {
+export function useAutomation(host: RemoteHost, automationId: string, enabled = true) {
 	const base = options(host);
 	return useQuery({
 		...base,
 		queryKey: [...base.queryKey, automationId],
+		enabled: base.enabled && enabled,
 		queryFn: async ({ signal }) => {
 			const { automation } = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/{automationId}", {
 				signal, params: { path: { automationId } },
@@ -115,4 +116,70 @@ export function useAutomationRuns(host: RemoteHost, automationId: string) {
 		getNextPageParam: (page, _pages, _cursor, cursors) =>
 			page.nextCursor && !cursors.includes(page.nextCursor) ? page.nextCursor : undefined,
 	});
+}
+
+export type Capabilities = components["schemas"]["AutomationCapabilitiesResponse"];
+export type Preview = components["schemas"]["PreviewAutomationResponse"];
+export type PreviewInput = components["schemas"]["PreviewAutomationRequest"];
+export type Write =
+	| { id?: undefined; body: components["schemas"]["CreateAutomationRequest"] }
+	| { id: string; body: components["schemas"]["UpdateAutomationRequest"] };
+
+export function useAutomationCapabilities(host: RemoteHost) {
+	const base = options(host);
+	return useQuery({
+		...base,
+		queryKey: [...base.queryKey, { capabilities: true }],
+		queryFn: async ({ signal }) => read(host, await clientForHost(host.hostId).GET("/api/v1/automations/capabilities", { signal })),
+	});
+}
+
+function currentConnection(host: RemoteHost) {
+	return connectedHost(host.hostId)?.url === host.url && connectionRevisionForHost(host.hostId) === host.revision;
+}
+
+export function useAutomationPreview(host: RemoteHost, body?: PreviewInput, source?: Automation) {
+	const base = options(host);
+	return useQuery({
+		...base,
+		queryKey: [...base.queryKey, { preview: body, revision: source?.revision, next: source?.nextRunAt }],
+		enabled: base.enabled && !!body,
+		gcTime: 0,
+		queryFn: async ({ signal }) => {
+			// A new input immediately leaves the old query, including during debounce.
+			await new Promise(resolve => setTimeout(resolve, 250));
+			signal.throwIfAborted();
+			if (!body || !currentConnection(host)) throw new Error("Host connection changed.");
+			const result = read(host, await clientForHost(host.hostId).POST("/api/v1/automations/preview", { signal, body }));
+			if (!result.rrule || !result.timezone || !result.nextRuns?.length ||
+				result.nextRuns.some(value => !Number.isFinite(Date.parse(value)))) throw new Error("Incomplete schedule preview.");
+			return result;
+		},
+	});
+}
+
+// Only a definite rejection unlocks the form. On transport errors the daemon
+// may already have committed the operation. Recover with the identical receipt key.
+export class SaveRejected extends Error {
+	constructor(message: string, readonly code?: string) { super(message); }
+}
+
+export async function saveAutomation(host: RemoteHost, write: Write) {
+	if (!currentConnection(host)) throw new Error("Host connection changed.");
+	const client = clientForHost(host.hostId);
+	const signal = AbortSignal.timeout(30_000);
+	const result = write.id === undefined
+		? await client.POST("/api/v1/automations", { body: write.body, signal })
+		: await client.PATCH("/api/v1/automations/{automationId}", {
+			body: write.body, signal, params: { path: { automationId: write.id } },
+		});
+	const status = result.response.status;
+	if (currentConnection(host) && status >= 400 && status < 500 && status !== 408) {
+		if (status === 401 || apiErrorCode(result.error) === "DEVICE_REVOKED") reject(host);
+		throw new SaveRejected(apiErrorMessage(result.error, "Could not save automation."), apiErrorCode(result.error));
+	}
+	const { automation } = read(host, result);
+	if (!automation?.id || automation.target !== "standalone" || !(automation.revision > 0) ||
+		(write.id !== undefined && automation.id !== write.id)) throw new Error("Invalid automation receipt.");
+	return automation;
 }
