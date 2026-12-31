@@ -1,8 +1,6 @@
 -- +goose Up
 -- Replace only the target column. Its previous CHECK excludes worktrees.
 -- Preserve projects, immutable versions and all session/run foreign keys.
-DROP TRIGGER IF EXISTS automation_target_insert;
-DROP TRIGGER IF EXISTS automation_target_update;
 DROP TRIGGER automation_owner_delete;
 DROP TRIGGER automation_pause;
 DROP TRIGGER automation_version_insert;
@@ -97,28 +95,9 @@ ALTER TABLE automation_runs DROP COLUMN repository_pins;
 ALTER TABLE automation_runs DROP COLUMN worktree_project_id;
 ALTER TABLE automations ADD COLUMN target TEXT NOT NULL DEFAULT 'project';
 UPDATE automations SET target='standalone' WHERE project_id IS NULL;
--- +goose StatementBegin
-CREATE TRIGGER automation_target_insert BEFORE INSERT ON automations
-WHEN NOT (
-    (NEW.target='project' AND NEW.project_id IS NOT NULL AND NEW.account_id='') OR
-    ((NEW.target='standalone' AND NEW.project_id IS NULL)
-     AND NEW.automation_worker AND NEW.kind='worker' AND NEW.harness<>''
-     AND NEW.model<>'' AND NEW.effort<>'' AND NEW.mode='' AND NEW.account_id<>'')
-) BEGIN
-    SELECT RAISE(ABORT,'invalid automation target');
-END;
--- +goose StatementEnd
--- +goose StatementBegin
-CREATE TRIGGER automation_target_update BEFORE UPDATE ON automations
-WHEN NOT (
-    (NEW.target='project' AND NEW.project_id IS NOT NULL AND NEW.account_id='') OR
-    ((NEW.target='standalone' AND NEW.project_id IS NULL)
-     AND NEW.automation_worker AND NEW.kind='worker' AND NEW.harness<>''
-     AND NEW.model<>'' AND NEW.effort<>'' AND NEW.mode='' AND NEW.account_id<>'')
-) BEGIN
-    SELECT RAISE(ABORT,'invalid automation target');
-END;
--- +goose StatementEnd
+-- Keep validation in triggers the standalone downgrade removes before
+-- dropping target. A new CHECK on the default 'project' would reject
+-- existing standalone rows before their targets can be restored.
 CREATE VIEW automation_config AS
 SELECT id AS automation_id, revision, COALESCE(project_id,'') AS project_id, display_name, prompt, kind,
        harness, model, mode, effort, template_id, use_case, rrule_text, timezone,
@@ -126,6 +105,12 @@ SELECT id AS automation_id, revision, COALESCE(project_id,'') AS project_id, dis
 FROM automations;
 -- +goose StatementBegin
 CREATE TRIGGER automation_version_insert AFTER INSERT ON automations BEGIN
+    SELECT RAISE(ABORT,'invalid automation target') WHERE NOT (
+        (NEW.target='project' AND NEW.project_id IS NOT NULL AND NEW.account_id='') OR
+        (NEW.target='standalone' AND NEW.project_id IS NULL AND NEW.automation_worker
+         AND NEW.kind='worker' AND NEW.harness<>'' AND NEW.model<>''
+         AND NEW.effort<>'' AND NEW.mode='' AND NEW.account_id<>'')
+    );
     INSERT INTO automation_versions SELECT * FROM automation_config WHERE automation_id = NEW.id;
 END;
 -- +goose StatementEnd
@@ -137,11 +122,17 @@ END;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
-CREATE TRIGGER automation_pause AFTER UPDATE OF enabled ON automations
-WHEN NEW.target='standalone' AND OLD.enabled AND NOT NEW.enabled BEGIN
+CREATE TRIGGER automation_pause AFTER UPDATE ON automations BEGIN
+    SELECT RAISE(ABORT,'invalid automation target') WHERE NOT (
+        (NEW.target='project' AND NEW.project_id IS NOT NULL AND NEW.account_id='') OR
+        (NEW.target='standalone' AND NEW.project_id IS NULL AND NEW.automation_worker
+         AND NEW.kind='worker' AND NEW.harness<>'' AND NEW.model<>''
+         AND NEW.effort<>'' AND NEW.mode='' AND NEW.account_id<>'')
+    );
     UPDATE automation_runs SET held=TRUE, status='pending', claimed_at=NULL,
         lease_expires_at=NULL, updated_at=NEW.updated_at
-    WHERE automation_id=NEW.id AND status IN ('pending','spawning')
+    WHERE NEW.target='standalone' AND OLD.enabled AND NOT NEW.enabled
+        AND automation_id=NEW.id AND status IN ('pending','spawning')
         AND NOT EXISTS (SELECT 1 FROM sessions WHERE automation_run_id=automation_runs.id);
 END;
 -- +goose StatementEnd
