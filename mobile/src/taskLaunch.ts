@@ -124,8 +124,11 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 		return [id, a?.effectiveReadiness, a?.authentication.state, a?.authentication.account?.email, a?.authentication.account?.organization];
 	});
 	const policy = queue ? undefined : launchPolicy(worker, s.approval, await readLaunchModes(api, worker, signal), defaults.config.permissions ?? "");
-	if (policy?.issue) return { options, preview, groupCost, policy, issues: [...issues, policy.issue], identity: "",
-		fieldIssue: { section: "Agent", field: "Approval policy", message: policy.issue } };
+	if (policy && (policy.issue || !policy.effective)) {
+		const message = policy.issue || "Couldn’t confirm approval policy. Review the task again.";
+		return { options, preview, groupCost, policy, issues: [...issues, message], identity: "",
+			fieldIssue: { section: "Agent", field: "Approval policy", message } };
+	}
 	// Only stable facts belong in this comparison. A new publication elsewhere,
 	// usage timestamps and other agents' activity do not change a pinned launch.
 	const identity = JSON.stringify([api.scope, address.scope, brief, queue, reviewSettings(s, options, !!queue), readiness,

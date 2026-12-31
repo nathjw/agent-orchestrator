@@ -12,6 +12,7 @@ import { checkedReviewers, rosterKey, verifyReviewerChoices } from "./reviewerSe
 import { known } from "./workSettings";
 import { SettingSwitch } from "./SettingSwitch";
 import { Sheet } from "./Surface";
+import { DelayedNotice } from "./Status";
 import { refused, useTaskRead, useTaskReview } from "./taskReview";
 
 interface Target { lead: Session; row: Session }
@@ -163,16 +164,16 @@ function ReviewerSettings({ client, lead, row, ready, refreshTask, close }: Targ
 		<button className="secondary" disabled={query.loading} onClick={reload}>Load latest reviewers</button>
 	</Sheet>;
 	return <Sheet small title="Reviewers" close={close} dismissDisabled={save.pending} dirty={dirty}
+		progress={ready && !query.verified && !query.error ? "Loading reviewers…" : undefined}
 		actions={<>
 			<button className="secondary" disabled={save.pending} onClick={close}>Cancel</button>
 			<button disabled={save.disabled} onClick={async () => { if (await save.change()) close(); }}>
 				{save.pending ? "Applying…" : "Apply"}</button>
 		</>}>
 		<small>Changes apply to retries and future reviews. Current attempts keep their settings.</small>
-		{!ready && <small role="status">Waiting for verified task access.</small>}
-		{query.error ? <p role="alert">{query.error.unsupported ? "Update AO on the host to edit reviewers." :
-			"Couldn’t check the reviewers on this task."}</p> :
-			!query.verified && <small role="status">Checking reviewers…</small>}
+		{!ready && <DelayedNotice><small role="status">Waiting for verified task access.</small></DelayedNotice>}
+		{query.error && <p role="alert">{query.error.unsupported ? "Update AO on the host to edit reviewers." :
+			"Couldn’t check the reviewers on this task."}</p>}
 		{applied ? <p role="status">The host now shows your changes.</p> :
 			conflict ? <p role="alert">Reviewers changed on the host. Load the latest settings before editing again.</p> :
 			save.message && <p role="alert">{save.message}</p>}
@@ -252,14 +253,17 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, ope
 		advance(n => n + 1);
 		close();
 	}
-	return <Sheet title="Task settings" small close={dismiss} dismissDisabled={saving} returnFocus={reply}>
+	const loadingReview = row.id === lead.id && !review.verified && !review.error && reviewed === undefined;
+	const loadingMerge = !merge.verified && !merge.error && !current;
+	const progress = saving ? "Saving settings…" : ready && (loadingReview || loadingMerge) ? "Loading settings…" : undefined;
+	return <Sheet title="Task settings" progress={progress} small close={dismiss} dismissDisabled={saving} returnFocus={reply}>
 		{row.taskParentId && <small>Lead · {title(lead)} · {lead.id}</small>}
 		{switched && <p role="status">{switched}. Stop and resume running agents to reload their instructions.</p>}
 		<div className="task-settings">
 			{typeof reviewed === "boolean" ? <SettingSwitch label="Auto Review" enabled={reviewed}
 				help="Review new pull requests automatically."
 				disabled={autoReview.disabled} change={autoReview.change} /> :
-				<strong role="status">{review.loading ? "Loading Auto Review…" : "Auto Review unavailable"}</strong>}
+				!loadingReview && <strong role="status">Auto Review unavailable</strong>}
 			{reviewReason && <small>{reviewReason}</small>}
 			{autoReview.message && <small role="alert">{autoReview.message}</small>}
 			{row.id === lead.id && <button className="inline-action" aria-haspopup="dialog"
@@ -277,11 +281,10 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, ope
 					{mergeLabels[current.state]}</b>
 					{current.reason && !mergeReason && " · " + current.reason}</small>}
 				{mergeReason && <small className="setting-lock"><LockKeyhole />{mergeReason}</small>}
-			</> : <strong role="status">{merge.loading ? "Loading Auto Merge…" : "Auto Merge unavailable"}</strong>}
+			</> : !loadingMerge && <strong role="status">Auto Merge unavailable</strong>}
 			{autoMerge.message && <small role="alert">{autoMerge.message}</small>}
 		</div>
-		{saving && <small role="status">Saving task settings…</small>}
-		{!ready && <small role="status">Waiting for verified task access.</small>}
+		{!ready && <DelayedNotice><small role="status">Waiting for verified task access.</small></DelayedNotice>}
 		{(merge.error || review.error || stale || autoMerge.message || autoReview.message) &&
 			<button className="secondary" disabled={!api || saving} onClick={retry}>Check settings</button>}
 	</Sheet>;

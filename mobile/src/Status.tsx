@@ -3,13 +3,32 @@ import { useEffect, useState, type ReactNode } from "react";
 import { BusyIcon } from "./BusyIcon";
 
 // Quick reads should neither move the controls nor announce a transient state.
-export function DelayedNotice({ children }: { children: ReactNode }) {
+// One delay per uninterrupted wait, even if the operation changes.
+function useDelayedVisibility(pending: boolean) {
 	const [visible, show] = useState(false);
 	useEffect(() => {
+		if (!pending) {
+			show(false);
+			return;
+		}
 		const timer = setTimeout(() => show(true), 200);
 		return () => clearTimeout(timer);
-	}, []);
-	return visible ? children : null;
+	}, [pending]);
+	return pending && visible;
+}
+
+export function useDelayedNotice(label?: string) {
+	return useDelayedVisibility(!!label) ? label : undefined;
+}
+
+export function DelayedNotice({ children }: { children: ReactNode }) {
+	return useDelayedVisibility(true) ? children : null;
+}
+
+export function HeaderProgress({ label }: { label: string }) {
+	return <span className="header-progress" role="status" aria-atomic="true">
+		<BusyIcon className="connection-spinner" /><span>{label}</span>
+	</span>;
 }
 
 // Only pane owners opt into centring. Embedded checks use the inline treatment.

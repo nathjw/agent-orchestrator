@@ -90,10 +90,10 @@ function sameDrawerTarget(current: Record<string, unknown> | undefined, target: 
 	return !!current && Object.keys({ ...current, ...target }).every(key => current[key] === target[key]);
 }
 
-export function Shell({ tools, chooser, host, client, project, screens, switchContext, needsAttention, onExit, banner, attentionCount, otherCount, incomplete, partial }: {
+export function Shell({ tools, chooser, host, client, project, screens, switchContext, needsAttention, onExit, banner, attentionCount, otherCount, incomplete, checkingInbox, partial }: {
 	chooser?: { content: ReactNode; close: () => void; searching: boolean; search: (open: boolean) => void };
 	client?: PairedClient; tools?: (nav: Navigation, current?: string) => ReactNode; host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
-	attentionCount?: number; otherCount?: number; incomplete?: boolean; partial?: boolean;
+	attentionCount?: number; otherCount?: number; incomplete?: boolean; checkingInbox?: boolean; partial?: boolean;
 	switchContext?: () => void; needsAttention?: boolean; onExit?: () => boolean; banner?: ReactNode;
 }) {
 	const scope = { project: project.id };
@@ -368,7 +368,8 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 	// same count after the new feed settles would interrupt the reader twice.
 	const [spoken, speak] = useState("");
 	useLayoutEffect(() => { if (!incomplete) speak(announcement); }, [announcement, incomplete]);
-	const badge = incomplete || attentionCount === undefined ? "?" : partial ? Math.min(99, attentionCount) + "+" : attentionCount || (otherCount ? "•" : "");
+	const unknown = checkingInbox ? "" : "?";
+	const badge = incomplete || attentionCount === undefined ? unknown : partial ? Math.min(99, attentionCount) + "+" : attentionCount || (otherCount ? "•" : "");
 	const shortBadge = typeof badge === "number" && badge > 99 ? "99+" : badge;
 	const backLabel = backToEvidence || showSide && !dual ? "Back to evidence" : editor ? "Close" :
 		route.page === "Queue" && detail?.kind === "item" && !before.at(-1)?.detail ? "Back to lanes" : "Back";

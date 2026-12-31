@@ -5,7 +5,7 @@ import { composerView, dispose, FileComposer } from "./Attachments";
 import { HostError, type PairedClient, type Session, type StandaloneScope } from "./client";
 import { taskRoute, useLive, useWriteState } from "./discovery";
 import { local, validateSelection, type FileEntry } from "./files";
-import { Connection, ScreenHeader } from "./Header";
+import { Connection, connectionProgress, ScreenHeader } from "./Header";
 import type { Host } from "./hosts";
 import { LaunchApproval } from "./LaunchApproval";
 import { launchPolicy, readLaunchModes, useLaunchModes } from "./launchPolicy";
@@ -116,11 +116,15 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 		if (verified && lookup.value && attempt && !sending && !active.current && attempt === currentAttempt()) finish(lookup.value);
 	}, [lookup.value, verified, attempt, sending]);
 	const missing = verified && lookup.value === null;
-	const issue = catalogue.error ? explain(catalogue.error) : catalogue.loading || !catalogue.value ? "Checking Chat agents…" :
+	// Loading the catalogue, settings and policy is one wait. Only a settled
+	// problem belongs in the draft with a recovery action.
+	const choosing = !worker && agents.length > 0 && !attempt && !sending;
+	const issue = catalogue.error ? explain(catalogue.error) : !catalogue.verified || catalogue.loading || choosing ? "" :
 		!installed ? "Choose an installed Chat agent in Settings or configure one on the host." :
-		config.error ? explain(config.error) : !options || config.loading ? "Checking agent settings…" : selection?.issue || policy.issue;
+		config.error ? explain(config.error) : !options || config.loading ? "" : selection?.issue || policy.issue;
+	const preparing = !issue && (catalogue.loading || config.loading || !options || policy.checking);
 	const changed = attempt && (draft.text !== attempt.body.prompt || JSON.stringify(files.filter(local).map(f => f.id)) !== JSON.stringify(attempt.ids));
-	const blocked = !!issue || !!attempt && (!missing || !!changed) || typeof settings.useMemories !== "boolean";
+	const blocked = preparing || !!issue || !policy.effective || !!attempt && (!missing || !!changed) || typeof settings.useMemories !== "boolean";
 	async function send() {
 		if (!client || !options || blocked || active.current || client.scope.handle !== host.handle || !files.every(local)) return;
 		const control = new AbortController();
@@ -148,9 +152,10 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 				return;
 			}
 			const checked = launchPolicy(worker, settings.approval, await readLaunchModes(client, worker, signal));
-			if (checked.issue || policy.identity !== checked.identity || attempt?.policy && attempt.policy !== checked.identity) {
+			if (!checked.effective || checked.issue || policy.identity !== checked.identity || attempt?.policy && attempt.policy !== checked.identity) {
 				modes.refresh();
-				report(checked.issue || "Approval policy changed. Check " + policy.summary + " in Settings before sending.");
+				report(checked.checking ? "Couldn’t confirm approval policy. Check Settings before sending." :
+					checked.issue || "Approval policy changed. Check " + policy.summary + " in Settings before sending.");
 				return;
 			}
 			const refreshed = openingBody(id, prompt, settings, fresh, checked);
@@ -214,45 +219,47 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 			lock(false);
 		}
 	}
+	const checkingReceipt = !!attempt && !missing && !lookup.error;
+	const progress = state === "offline" ? undefined : sending ? "Starting chat…" : checkingReceipt ? "Checking first message…" :
+		!error && preparing ? "Loading settings…" : undefined;
 	function message() {
-		if (state === "offline") return phase === "checking" ? error : "Offline. Reconnect to check this chat before sending.";
-		if (sending) return "Starting chat…";
-		if (!attempt) return error || issue;
-		if (lookup.error) return explain(lookup.error);
-		if (!missing) return "Checking the original receipt…";
+		if (state === "offline") return phase ? error : "Offline. Reconnect to check this chat before sending.";
+		if (sending || checkingReceipt) return;
+		if (attempt && lookup.error) return explain(lookup.error);
 		if (changed) return "Your draft changed. The first message is still unconfirmed.";
-		return error || issue || "No receipt yet. Retry the same first message.";
+		return error || issue || (attempt && "No receipt yet. Retry the same first message.");
 	}
-	const read = () => Promise.all([catalogue.refreshIfIdle(), config.refreshIfIdle(), modes.refreshIfIdle()]);
 	const status = message();
+	const read = () => Promise.all([catalogue.refreshIfIdle(), config.refreshIfIdle(), modes.refreshIfIdle()]);
 	return <div className="chat new-chat">
-		<ScreenHeader title="New chat" compact state={label(worker) + " · " + host.label}
+		<ScreenHeader title="New chat" compact state={label(worker) + " · " + host.label} progress={editing ? undefined : progress}
 			action={{ label: "Chat settings", icon: <WorkspaceIcon name="settings" />, disabled: sending || !!attempt, run: () => edit(true) }} />
 		<div className="chat-start">
 			{!editing && <Pull name="settings" read={read} />}
-			{status && <p role="status">{status}</p>}
-			{client && !sending && <>
+			{!editing && status && <p role="status">{status}</p>}
+			{!editing && client && !sending && !checkingReceipt && <>
 				{attempt && <button className="secondary" disabled={lookup.loading} onClick={lookup.refresh}>Check original receipt</button>}
 				{(occupied || attempt && (missing || lookup.error?.status === 409)) &&
 					<button className="ghost" onClick={() => separate(true)}>Prepare separate draft</button>}
-				{!attempt && !occupied && (error || issue && !catalogue.loading && !config.loading) &&
+				{!attempt && !occupied && !preparing && (error || issue) &&
 					<button className="secondary" onClick={refresh}>Retry settings</button>}
 			</>}
 		</div>
 		<FileComposer client={client} handle={host.handle} scope={scope} disabled={blocked}
-			opening={{ editor, send, sending, locked: !!attempt, retry: !!attempt && !sending }} />
-		{editing && <Sheet title="Chat settings" subtitle={host.label} close={() => edit(false)}>
+			opening={{ editor, send, sending, locked: !!attempt, retry: !!attempt && !sending, progress }} />
+		{editing && <Sheet title="Chat settings" subtitle={host.label} close={() => edit(false)}
+			progress={connectionProgress(phase, progress)}>
 			<div className="work-grid">
 				<Choice label="Agent" wide value={worker} rows={agents.map(a => [a.id, label(a.id)])}
 					change={worker => { report(""); if (known(worker)) change({ ...initial, worker, approval: settings.approval, useMemories: false }); }} />
 				<ProviderFields settings={settings} options={options} showAccount={worker === "codex" || worker === "claude-code"}
 					model={selection?.selected} patch={patch => { report(""); change({ ...settings, ...patch }); }} />
-				<LaunchApproval policy={policy} recipient="General Chat" refresh={refresh}
+				<LaunchApproval policy={policy} recipient="General Chat" refresh={refresh} available={!!client && (!!options || !issue)}
 					change={approval => { report(""); change({ ...settings, approval }); }} />
-				<MemorySwitch choice={options?.memory ?? { note: "Check host availability." }} enabled={settings.useMemories === true}
+				<MemorySwitch choice={options?.memory ?? { note: client && preparing ? "" : "Check host availability." }} enabled={settings.useMemories === true}
 					change={useMemories => { report(""); change({ ...settings, useMemories }); }} />
 			</div>
-			{issue && <p role="status">{issue}</p>}
+			{issue && issue !== policy.summary && <p role="status">{issue}</p>}
 			<Pull name="settings" read={read} />
 		</Sheet>}
 		{separating && <Confirmation title="Prepare separate draft?" cancel={() => separate(false)} confirmLabel="Prepare draft" confirm={() => finish()}>

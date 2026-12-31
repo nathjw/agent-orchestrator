@@ -134,6 +134,7 @@ export function useImplementationSwitch({ host, client, row, agents, unavailable
 	const action = visible && <button className="ghost task-settings" aria-label={label} aria-description={reason} disabled={!!reason || pending || !!receipt}
 		onClick={() => show({ client, name: title(row), reply })}><ArrowRightLeft /><span>{label}{reason && <small>{reason}</small>}</span></button>;
 	const sheet = intent && row && !switched && <Sheet title={receipt ? "Switched to Implementation" : "Switch to Implementation?"} small close={close}
+		progress={receipt && loading ? "Updating task…" : pending ? "Switching task…" : undefined}
 		returnFocus={intent.reply} dismissDisabled={pending} actions={<>
 			<button className="secondary" disabled={pending} onClick={close}>{finished ? "Close" : "Cancel"}</button>
 			{finished ? <button disabled={!client || loading} onClick={() => { plans.refresh(); refresh(); client?.invalidate(); }}>{receipt ? "Check task receipt" : "Check task"}</button> :
@@ -142,12 +143,10 @@ export function useImplementationSwitch({ host, client, row, agents, unavailable
 		<div className="task-settings"><strong>{intent.name}</strong><small>Lead · {row.id} · {host.label}</small></div>
 		{receipt ? <>
 			<p role="status">The host confirmed the switch. No work started.</p>
-			{loading ? <p role="status">Refreshing task details…</p> :
-				(readError || !client) && <p role="alert">Couldn’t refresh task details. Check again to see task settings.</p>}
+			{!loading && (readError || !client) && <p role="alert">Couldn’t refresh task details. Check again to see task settings.</p>}
 		</> : <>
 			<p>This change is permanent. Your conversation, workspace and plan history stay here.</p>
 			<p>PR reviews become available. Automatic actions stay off and no work starts.</p>
-			{pending && <p role="status">Checking the task…</p>}
 			{!pending && !eligible && !error && <p role="status">{reason || changed}</p>}
 			{error && <p role="alert">{error}</p>}
 			{error && verified && row.taskType === "planning" && <small role="status">Current task type · Planning</small>}

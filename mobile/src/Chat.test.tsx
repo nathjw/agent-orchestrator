@@ -7,7 +7,7 @@ import { busyWorkspace, nearLimit } from "./test/itemHistory";
 import { delayed, full, phone } from "./test/setup";
 import { digest } from "./Attachments";
 import { workspaceLimit } from "./hosts";
-import { Frame } from "./Header";
+import { Frame, ScreenHeader } from "./Header";
 import { DownloadProvider } from "./Download";
 import { Chat } from "./Chat";
 import type { Reviewer } from "./reviewers";
@@ -83,6 +83,7 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 	} };
 	const view = (client?: PairedClient, options?: { reviewer?: Reviewer; inbox?: RequestInbox; readOnlyHeader?: boolean }) => <Workspace handle="test" port={storage} initial={state.saved}>
 		<Frame drawer={<div />} project="Park" search={() => {}} host={{ handle: "test", label: "Home", status: "ONLINE", address: "https://test.invalid" }}>
+			<ScreenHeader title="Chat" />
 			<Chat {...pin} {...options} nav={{} as Navigation} handle="test" client={client} row={recipient} lead={lead} stale={false} />
 		</Frame>
 	</Workspace>;
@@ -126,12 +127,15 @@ it("waits for verified empty history and keeps cached messages during a new conn
 	client.close();
 	const replacement = connect();
 	app.rerender(view(replacement));
-	await tick(300);
-	expect(screen.getByText("Last known messages")).toBeVisible();
+	await tick(100);
+	expect(screen.queryByText("Last known messages")).toBeNull();
+	await tick(200);
+	expect(within(screen.getByRole("banner")).getByRole("status")).toHaveTextContent("Last known messages");
 	expect(screen.getByText("First reply")).toBeVisible();
 	expect(screen.queryByText(/Connecting…|No messages/)).toBeNull();
 	expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
 	await act(async () => release());
+	expect(screen.queryByText("Last known messages")).toBeNull();
 	expect(screen.getByText("First reply")).toBeVisible();
 });
 

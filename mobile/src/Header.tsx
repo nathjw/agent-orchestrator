@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { ChevronIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { formatTokenCount } from "../../packages/product-ui/src/formatting";
 import type { Conversation } from "./client";
+import { HeaderProgress, useDelayedNotice } from "./Status";
 import { Sheet } from "./Surface";
 import { useView, type Scope } from "./Workspace";
 import type { Host } from "./hosts";
@@ -28,20 +29,27 @@ interface Slots {
 	reply?: HTMLTextAreaElement;
 	choose: (panel?: Panel) => void;
 	project: string;
+	chatProgress?: string;
+	setChatProgress: (label?: string) => void;
 	host: Host;
 	width: number;
 	searching: boolean;
 	search: (value: boolean) => void;
 }
 
+type ConnectionPhase = "checking" | "offline" | "stale";
 export const Connection = createContext<{
-	phase?: "checking" | "offline" | "stale";
+	phase?: ConnectionPhase;
 	background?: boolean;
 	editor?: boolean;
 	setEditor?: (open: boolean) => void;
 	banner?: ReactNode;
 }>({});
 export const reconnecting = "Reconnecting · Drafts only";
+
+export function connectionProgress(phase?: ConnectionPhase, progress?: string) {
+	return phase === "checking" ? reconnecting : phase ? undefined : progress;
+}
 
 export function ConnectionSpinner() {
 	return <BusyIcon className="connection-spinner" aria-hidden />;
@@ -81,8 +89,14 @@ export function HeaderOptions({ children, more = false, section = "actions" }: {
 	}}>{children}</div>, target);
 }
 
-export function ChatContext({ usage }: Pick<Conversation, "usage">) {
+export function ChatContext({ usage, progress }: Pick<Conversation, "usage"> & { progress?: string }) {
 	const slots = useContext(SlotsContext);
+	const setProgress = slots?.setChatProgress;
+	useLayoutEffect(() => {
+		if (!setProgress || !progress) return;
+		setProgress(progress);
+		return () => setProgress();
+	}, [setProgress, progress]);
 	if (!slots?.meter || !usage) return null;
 	const { contextUsed: used, contextWindow: capacity } = usage;
 	if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(capacity) || capacity < 0 || !capacity && !used) return null;
@@ -142,19 +156,18 @@ function SearchField({ scope, label, value, change, close, exclusive }: Search &
 	</>;
 }
 
-export function ScreenHeader({ title, state, info, search, action, children, compact, notice, indicator }: {
-	title: string; state?: string; notice?: string; indicator?: ReactNode; compact?: boolean; info?: ReactNode; search?: Search;
+export function ScreenHeader({ title, state, info, search, action, children, compact, notice, indicator, progress }: {
+	title: string; state?: string; notice?: string; progress?: string; indicator?: ReactNode; compact?: boolean; info?: ReactNode; search?: Search;
 	action?: { label: string; icon?: ReactNode; disabled?: boolean; run: () => void };
 	children?: ReactNode;
 }) {
 	const slots = useContext(SlotsContext);
 	const { phase, editor } = useContext(Connection);
+	const busy = useDelayedNotice(slots && !editor ? connectionProgress(phase, progress ?? slots.chatProgress) : undefined);
 	if (!slots) return null;
 	const { project, host, width, choose } = slots;
-	const checking = !editor && phase === "checking";
-	const status = checking ? reconnecting : phase === "stale" ? "Last known data · Drafts only" :
-		!phase && host.status !== "ONLINE" ? connection(host) : undefined;
-	const spinner = checking && <ConnectionSpinner />;
+	const status = busy || (phase === "stale" ? "Last known data · Drafts only" :
+		!phase && host.status !== "ONLINE" ? connection(host) : undefined);
 	const subtitle = [status, state, !compact && project !== title && project, !compact && host.label].filter(Boolean);
 	const overflow = !action?.icon && width < (search ? 310 : 320);
 	// Shell owns the single live announcement. When the subtitle is in use,
@@ -164,15 +177,15 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 		<CircleCheck /><span>{slots.success}</span>
 	</small>;
 	const heading = <strong role="heading" aria-level={1}>{title}</strong>;
-	const inline = checking && children && !indicator;
+	const inline = busy && children && !indicator;
 	const caption = <span>{inline || occupied && success ? <span className="connection-title">
 		{heading}{inline && <ChevronIcon direction="down" />}{occupied && success}
 	</span> : heading}
-		{(notice || status) ? <small>{spinner}{notice || status}</small> : !occupied && success}</span>;
+		{(notice || status) ? <small>{busy ? <HeaderProgress label={busy} /> : status || notice}</small> : !occupied && success}</span>;
 	return <>
 		{createPortal(search && slots.searching ?
 			<>
-				{status && <span role="status" className="search-connection">{spinner || <Info aria-hidden />}<span className="sr-only">{status}</span></span>}
+				{status && <span role="status" className="search-connection">{busy ? <ConnectionSpinner /> : <Info aria-hidden />}<span className="sr-only">{status}</span></span>}
 				{success}
 				<SearchField {...search} close={() => slots.search(false)} />
 			</> : <>
@@ -206,6 +219,7 @@ export function Frame({ host, project, success, children, dual, drawer, hideMore
 	dismissPanels?: boolean; searching?: boolean; search?: (value: boolean) => void;
 }) {
 	const [panel, choose] = useState<Panel>();
+	const [chatProgress, setChatProgress] = useState<string>();
 	const [actions, setActions] = useState(0);
 	const registerAction = useCallback(() => {
 		setActions(n => n + 1);
@@ -234,7 +248,7 @@ export function Frame({ host, project, success, children, dual, drawer, hideMore
 		wasSearching.current = searching;
 	}, [searching, title]);
 	const slots = host && title && project && search ? {
-		title, meter, success, registerAction, views: panel === "Views" ? options : null, more: panel === "More" ? options : null,
+		title, meter, success, chatProgress, setChatProgress, registerAction, views: panel === "Views" ? options : null, more: panel === "More" ? options : null,
 		reply: panel === "More" ? reply.current : undefined, choose, project, host, width: size.width / size.scale, searching: !!searching, search,
 	} : null;
 	return <div className={"frame" + (drawer || back || search ? " browsing" : "") + (size.short || size.ime ? " short" : "") +

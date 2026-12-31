@@ -7,6 +7,7 @@ import { SlidersHorizontal, Check } from "lucide-react";
 import { useWriteState } from "./discovery";
 import { useChatMenu } from "./Header";
 import { Sheet } from "./Surface";
+import { DelayedNotice } from "./Status";
 
 type Choice = { value: string; name: string };
 type Selection = { model: string; reasoningEffort: string };
@@ -194,12 +195,15 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 		}
 	}
 	const short = view && summary(view) || [chat.settings?.model, chat.settings?.reasoningEffort].filter(Boolean).join(" · ");
+	const status = reason || (!saving && notice);
+	const progress = status ? undefined : saving ? "Saving settings…" : !view ? "Loading settings…" :
+		readiness !== "ready" ? "Checking connection…" : undefined;
 	const close = () => { if (!pending.current) show(false); };
 	return <>
 		{menu.target && createPortal(<button className="ghost model-action" onClick={() => { reply.current = menu.reply; menu.close?.(); show(true); }}>
-			<SlidersHorizontal /><span>Model &amp; effort</span><small>{short || reason || notice || (view ? "Unavailable" : "Checking…")}</small>
+			<SlidersHorizontal /><span>Model &amp; effort</span><small>{short || reason || notice || (view ? "Unavailable" : <DelayedNotice>Loading…</DelayedNotice>)}</small>
 		</button>, menu.target)}
-		{open && <Sheet small returnFocus={reply.current} title="Model & effort" close={close} actions={<div className="model-actions">
+		{open && <Sheet small returnFocus={reply.current} title="Model & effort" progress={progress} close={close} actions={<div className="model-actions">
 			<button className="secondary" onClick={close} disabled={saving}>Cancel</button>
 			<button disabled={!canApply} onClick={apply}><Check />Apply</button>
 		</div>}>
@@ -221,7 +225,7 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 						"This agent doesn’t offer model or effort changes."}</p>}
 				<p>Applies to the next reply, including one already queued.</p>
 			</>}
-			<p role="status">{reason || (saving ? "Checking settings…" : notice || (!view ? "Loading choices…" : readiness !== "ready" ? "Checking connection…" : ""))}</p>
+			{status && <p role="status">{status}</p>}
 			{!reason && !view && notice && <button className="secondary" onClick={() => refresh(retry + 1)}>Retry</button>}
 		</Sheet>}
 	</>;

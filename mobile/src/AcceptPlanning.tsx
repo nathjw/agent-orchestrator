@@ -8,6 +8,7 @@ import { acceptanceBlock, current, impact, inspectResults, readRun, references, 
 import { readQueue } from "./queue";
 import { chatFacts, teamBlock, teamFacts } from "./finishReview";
 import { TaskFeedback } from "./Shell";
+import { ReadState } from "./Status";
 import { Sheet, sheetPortal } from "./Surface";
 import { refused, useTaskReview } from "./taskReview";
 import { limits, readBudget, readState, stopped } from "./taskState";
@@ -133,7 +134,7 @@ export function AcceptPlanning({ agents, teamBlocked, host, lead, task, checks, 
 	}
 	return <>
 		<TaskFeedback>
-			{pending && <p role="status">Checking evidence and waiting for the host…</p>}
+			{pending && !sheet && <ReadState label="Checking evidence…" />}
 			{error && <p role="alert">{error}</p>}
 			{retry && !pending && <p role="status">An earlier request may have arrived. Check the current result before retrying.</p>}
 		</TaskFeedback>
@@ -149,8 +150,9 @@ export function AcceptPlanning({ agents, teamBlocked, host, lead, task, checks, 
 		</>}>
 			{pending ? <p role="status">Checking evidence and waiting for the host. Closing won’t withdraw your request.</p> :
 				changed ? <p role="alert">The reviewed delivery or queue changed. Close and review the latest result.</p> : <section className="acceptance">
-				{!reviewed && <p role="status">{chats.error ? "Couldn’t verify the team. Reconnect and review Results." :
-					chats.value?.block || "Checking Chat activity…"}</p>}
+				{!reviewed && (chats.error || chats.value?.block ?
+					<p role="status">{chats.error ? "Couldn’t verify the team. Reconnect and review Results." : chats.value?.block}</p> :
+					<ReadState label="Checking chat activity…" />)}
 				<strong>{title(lead)} · {lead.id}</strong>
 				<small>{host.label} · {host.address} · {project}</small>
 				<small>Cycle {task.epoch} · Task revision {task.revision}</small>

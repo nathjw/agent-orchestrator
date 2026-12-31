@@ -215,7 +215,7 @@ export function ReplyReader({ client, scope, target, close, visit, refreshEntry,
 	useLayoutEffect(() => {
 		if (article.current?.parentElement) article.current.parentElement.scrollTop = 0;
 	}, [page.start]);
-	return <Sheet panel="reply-reader" title={title} close={close}>
+	return <Sheet panel="reply-reader" title={title} close={close} progress={client && request ? "Loading section…" : undefined}>
 		<article ref={article} className={literal ? "full-reply document pr-original" : "full-reply document"}>
 			{!literal && !metadata && <div className="byline">{reply ? <BotIcon /> : <Terminal />}{author || (reply ? "Message" : "Command output")}</div>}
 			{page.start > 0 && <button className="ghost" disabled={!!request || !client} onClick={() => load({ offset: 0 })}>Read from start</button>}
@@ -224,9 +224,8 @@ export function ReplyReader({ client, scope, target, close, visit, refreshEntry,
 				ref.partial && reply ? "End of stored text. This reply may be incomplete." :
 				ref.partial ? "End of stored output. The host may have received only part of it." : metadata ? "End of details" : literal ? "End of feedback" : reply ? "End of reply" : "End of output"}</small> :
 				!client ? <small role="status">Reconnect to continue reading.</small> :
-				request ? <small role="status">Loading section…</small> :
-				error ? <div role="alert">{error}</div> :
-				<button className="ghost read-body" onClick={() => load({ offset: page.next })}><ChevronDown />Load more</button>}
+				!request && error ? <div role="alert">{error}</div> :
+				<button className="ghost read-body" disabled={!!request} onClick={() => load({ offset: page.next })}><ChevronDown />Load more</button>}
 		</article>
 	</Sheet>;
 }

@@ -2,7 +2,7 @@ import { BusyIcon } from "./BusyIcon";
 import { Maximize2, MoreHorizontal } from "lucide-react";
 import type { Reviewer } from "./reviewers";
 import type { Uploads } from "./PromptFiles";
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from "react";
 import { ActionRow, FileIcon } from "./ActionRow";
 import { ChevronIcon, PaperclipIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { ChatArrow } from "./ChatArrow";
@@ -12,8 +12,8 @@ import { sizeLabel, useEvidence, type LocalFile } from "./Evidence";
 import { activeTurn, ChatChanged, recorded, type DraftQuote } from "./conversation";
 import { useWriteState } from "./discovery";
 import { compactBlock, requestCompact, unsupported, useCommands } from "./ChatCommands";
-import { HeaderOptions, useChatMenu } from "./Header";
-import { TaskWarning } from "./Status";
+import { Connection, connectionProgress, HeaderOptions, useChatMenu } from "./Header";
+import { TaskWarning, useDelayedNotice } from "./Status";
 import { Confirmation, Sheet } from "./Surface";
 import { DraftField, useCommitView, useDraft, useSaveDrafts, useView } from "./Workspace";
 
@@ -110,20 +110,22 @@ export function AttachmentRows<T extends FileEntry>({ files, preview, download, 
 	disabled?: boolean; checking?: boolean; expired?: boolean;
 }) {
 	const [menu, show] = useState<string>();
+	const progress = useDelayedNotice(checking ? "Checking access…" : undefined);
 	const rows = files.map((file, i) => {
 		const label = file.name + " · " + (i + 1) + " of " + files.length + " · " + sizeLabel(file.bytes);
-		const detail = local(file) ? checking ? "Checking access…" : expired ? "Check access" :
+		const detail = local(file) ? checking ? progress : expired ? "Check access" :
 			file.staged ? "Staged on host" : "Ready" : "Saved on host";
+		const suffix = detail ? " · " + detail : "";
 		const id = local(file) ? file.id : file.path;
 		const save = !local(file) && download?.(file);
 		return <div className="file-chip" key={id} data-anchor={local(file) ? undefined : id}>
-			<ActionRow chevron={!save} icon={<FileIcon path={file.name} />} aria-label={"Preview " + label + " · " + detail}
+			<ActionRow chevron={!save} icon={<FileIcon path={file.name} />} aria-label={"Preview " + label + suffix}
 				disabled={disabled || local(file) && (checking || expired)}
 				onClick={event => {
 					event.currentTarget.focus({ preventScroll: true });
 					preview(file);
 				}}>
-				<bdi>{file.name}</bdi><small>{sizeLabel(file.bytes)} · {detail}</small>
+				<bdi>{file.name}</bdi><small>{sizeLabel(file.bytes)}{suffix}</small>
 			</ActionRow>
 			{save}
 			{save && remove && !local(file) && <>
@@ -220,7 +222,7 @@ type Intent = { id: string; hash: string; paths?: string[]; steer?: boolean };
 
 interface Props {
 	opening?: {
-		editor: ChatControls["editor"]; send: () => void; sending: boolean; locked: boolean; retry: boolean;
+		editor: ChatControls["editor"]; send: () => void; sending: boolean; locked: boolean; retry: boolean; progress?: string;
 	};
 	controls?: ChatControls;
 	client?: PairedClient; handle: string; scope: FileScope;
@@ -259,6 +261,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const [error, report] = useState("");
 	const [expanded, expand] = useState(false);
 	const menu = useChatMenu();
+	const { phase } = useContext(Connection);
 	const resume = useRef(false);
 	useLayoutEffect(() => {
 		if (!expanded && resume.current) {
@@ -620,7 +623,8 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 				}}><Maximize2 />Expand reply</button>
 				{savedGuidance && guidanceReceipt}
 			</HeaderOptions>
-			{expanded ? <Sheet title="Write reply" subtitle={target} close={() => expand(false)}>{composer}</Sheet> : composer}
+			{expanded ? <Sheet title="Write reply" subtitle={target} close={() => expand(false)}
+				progress={connectionProgress(phase, opening?.progress)}>{composer}</Sheet> : composer}
 		</>}
 		{reviewing && (readOnly || count) && <Sheet title={readOnly ? "Phone copy" : "Included in reply"} close={() => review(false)}>
 			{readOnly && <>

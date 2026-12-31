@@ -1,4 +1,4 @@
-import { drawer } from "./screen-space.mjs";
+import { checkHeaderProgress, drawer } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import { tapDuringRefresh } from "./refresh.mjs";
 import assert from "node:assert/strict";
@@ -763,7 +763,7 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 				const review = button("Review & start");
 				const bounds = await review.boundingBox();
 				await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
-				await page.getByText(/Reconnecting · Drafts only/).waitFor();
+				await checkHeaderProgress(page, "Reconnecting · Drafts only");
 				assert.equal(await notices.locator(":scope > *").count(), 0);
 				assert.ok(await review.isDisabled());
 				assert.deepEqual(await review.boundingBox(), bounds);
@@ -779,7 +779,7 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 				assert.equal(await notices.locator(":scope > *").count(), 0);
 				await capture("task-reconnecting");
 				await page.evaluate(() => window.held.get("listProjects")());
-				await page.locator(".editor .bar").getByRole("status").filter({ hasText: /Checking approval policy/ }).waitFor();
+				await checkHeaderProgress(page, "Loading settings…");
 				assert.equal(await notices.locator(":scope > *").count(), 0);
 				assert.ok(await review.isDisabled());
 				assert.deepEqual(await review.boundingBox(), bounds);

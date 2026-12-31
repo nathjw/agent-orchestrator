@@ -103,7 +103,8 @@ export function ItemInfo({ item, nav, remove, scope, stale, review, preview, dow
 		})}
 	</section> : null;
 	return <>
-		<ScreenHeader compact title="Work item" state={lane + " · Revision " + item.revision}>
+		<ScreenHeader compact title="Work item" state={lane + " · Revision " + item.revision}
+			progress={queue.busy ? "Updating item…" : undefined}>
 			<HeaderOptions>
 				{shortcut(FileText, "Brief", "title")}
 				{shortcut(Files, "Saved files", "Saved files", item.attachments?.length ?? 0)}
@@ -127,7 +128,7 @@ export function ItemInfo({ item, nav, remove, scope, stale, review, preview, dow
 		{lead.error && <p role="alert">Lead unavailable · {id}. Pull down to try again.</p>}
 		{queue.query.error && <QueryState query={queue.query} name="queue actions" />}
 		{queue.view && <ItemActions remove={remove} key={queue.client?.scope.generation} item={item} view={queue.view} stale={stale} />}
-		{queue.busy ? <QueueFeedback /> : queue.result?.item?.id === item.id && queue.result.item.createdAt === item.createdAt &&
+		{!queue.busy && queue.result?.item?.id === item.id && queue.result.item.createdAt === item.createdAt &&
 			<div className="item-feedback">
 				<QueueFeedback />
 				{!queue.incompatible && <button className="ghost" aria-label="Dismiss result" onClick={queue.clear}><XIcon /></button>}

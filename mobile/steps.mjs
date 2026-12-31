@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { drawer, reach, settle } from "./screen-space.mjs";
+import { checkHeaderProgress, drawer, reach, settle } from "./screen-space.mjs";
 
 export function stepHost() {
 	const rows = Array.from({ length: 24 }, (_, i) => ({
@@ -123,7 +123,7 @@ export async function checkSteps({ page, button, before, capture, back }) {
 	assert.ok(await outputLink.evaluate(el => el === document.activeElement));
 	await outputLink.press("Enter");
 	await button("Retry section").tap();
-	await page.getByText("Loading section…").waitFor();
+	await checkHeaderProgress(page, "Loading section…");
 	assert.deepEqual(await countReads(), [19, 19]);
 	await back();
 	assert.ok(await outputLink.evaluate(el => el === document.activeElement));

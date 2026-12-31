@@ -358,13 +358,16 @@ function Editor({ host, address, latest, lane, stale, itemFailed, reviewOnOpen, 
 		latest.state === "in_progress" ? "This work has already started." :
 		latest.state === "pending" && !latest.draft && form.draft ? "This item is already pending." : "This item changed";
 	const notice = conflict && error === status ? "" : error;
+	const checkingReceipt = attempt && creating && !retired && !found && !receipt.error && !receipt.verified;
+	const progress = busy ? "Checking item…" :
+		!client ? undefined : checkingReceipt ? "Checking previous save…" :
+		!config.verified && !config.error ? "Loading settings…" : undefined;
 	const actions = <>
 		<button className={pending || form.copy ? undefined : "secondary"} disabled={blocked || !!attempt?.pending}
 			aria-busy={busy} onClick={e => { protect(pending && e.detail > 0); void submit(!pending); }}>{pending ? "Review pending" : "Save draft"}</button>
 		{!pending && !form.copy && <button disabled={blocked} aria-busy={busy} onClick={e => { protect(e.detail > 0); void submit(false); }}>Review</button>}
 	</>;
 	const notices = <>
-		{busy && !review && <small role="status">Checking with host…</small>}
 		{(showConflict || found) && <section className="queue-conflict" tabIndex={-1}>
 			<strong className="queue-alert">{status}</strong>
 			<div className="work-grid">
@@ -388,22 +391,22 @@ function Editor({ host, address, latest, lane, stale, itemFailed, reviewOnOpen, 
 		{guidance && <p role="status">{guidance}</p>}
 		{config.error?.operation === "getWorkflowCatalogue" && config.error.unsupported ?
 			<p role="alert">Update AO on the host and reconnect to check workflows.</p> :
-			<QueryState query={config} name="agent and workflow choices" />}
+			config.error && <QueryState query={config} name="agent and workflow choices" />}
 		{(config.error || query.error || receipt.error || itemFailed || error) && <button className="secondary" onClick={refresh}>Retry</button>}
 		{retired && <>
 			<p role="alert">The previous draft was deleted on the host. Your phone copy is still here.</p>
 			<button className="secondary" onClick={() => ask("copy")}>Prepare separate draft</button>
 		</>}
-		{attempt && creating && !retired && !busy && !found && <p role="status">{receipt.value === null && !receipt.error ?
+		{attempt && creating && !retired && !busy && !found && !checkingReceipt && <p role="status">{receipt.value === null && !receipt.error ?
 			attempt.pending ? "No receipt found. Review the unchanged item to retry the same approval." :
 			"No receipt found. Retry unchanged to reuse the request ID. Changes create a separate draft." :
-			receipt.error ? "Can’t check the previous save. Reconnect or retry." : "Checking the previous save…"}</p>}
+			"Can’t check the previous save. Reconnect or retry."}</p>}
 		{attempt?.pending && !found && !retired && !busy && receipt.value === null &&
 			<button className="secondary" onClick={() => ask("copy")}>Prepare separate draft</button>}
 		{!review && (missing || notice || expired) && <p role="alert">{missing || notice || "Remove unavailable files and select them again."}</p>}
 	</>;
 	return <BriefEditor refresh={() => Promise.all([query.refreshIfIdle(), config.refreshIfIdle(), receipt.refreshIfIdle()])} title={creating ? "New work item" : "Edit work item"} subtitle={laneName + " · " + state}
-		label="Work item editor" close={leave} actions={actions} notices={notices} disabled={busy}
+		label="Work item editor" close={leave} actions={actions} notices={notices} disabled={busy} progress={review ? undefined : progress}
 		edited={() => { mark(true); report(""); }}
 		issue={!missing && !error && !expired && (dirty || pending || item) ? reason ?? reviewIssue : undefined}
 		heading={<WorkTitle scope={scope} mode="queue" title={title} rename={rename} />}
@@ -447,7 +450,7 @@ function Editor({ host, address, latest, lane, stale, itemFailed, reviewOnOpen, 
 				"Keep your edits and clear approval. Reattach host files before saving." :
 				"Unsaved text, settings and file selections will be lost. Saved work stays on the host."}</Confirmation>}
 		{review && <Sheet panel="work-review" title={pending ? "Keep work pending?" : "Approve this work?"} close={cancelReview}
-			dismissDisabled={busy} actions={<>
+			dismissDisabled={busy} progress={busy ? "Saving item…" : undefined} actions={<>
 				<button className="secondary" disabled={busy} onClick={cancelReview}>Cancel</button>
 				<button aria-busy={busy} disabled={blocked || !!review.issues.length ||
 					(review.preview?.panel?.active ? consent !== review.identity : protecting)}
@@ -457,7 +460,6 @@ function Editor({ host, address, latest, lane, stale, itemFailed, reviewOnOpen, 
 				<AttachmentRows files={review.brief.files} download={downloadSaved} disabled={busy} preview={file =>
 					local(file) ? open({ ...address, file: file.id, name: file.name, bytes: file.bytes, mimeType: file.mimeType }) : openSaved(file)} />
 			}>
-				{busy && <small role="status">Checking with host…</small>}
 				{!busy && (error || unavailable) && <p role="alert" ref={warning}>
 					{error || reason?.message || missing || "Close the review and refresh the work item."}</p>}
 				<WorkReadiness issues={review.issues} preview={review.preview} checked={consent === review.identity}
