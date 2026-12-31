@@ -331,3 +331,55 @@ func TestStandaloneAutomationTerminationIsNotSuccess(t *testing.T) {
 	require.Empty(t, d.Turn.Answer)
 	require.Equal(t, rec.ID, d.Turn.SessionID)
 }
+
+func TestStandaloneAutomationManualStopAndRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st := sqlitetest.MustOpen(t)
+	launched := make(chan ports.ChatStartConfig, 2)
+	sessions := standaloneSessions(st, t.TempDir(), isolatedDriver{generate: func(ctx context.Context, c ports.ChatStartConfig, input string) (string, error) {
+		launched <- c
+		<-ctx.Done()
+		return "", ctx.Err()
+	}})
+	now := time.Now().UTC()
+	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Profiles: standaloneProfiles, Clock: func() time.Time { return now }})
+	input := standaloneInput()
+	input.Enabled = new(bool)
+	a, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	result, err := svc.Control(ctx, "manual", domain.AutomationControl{AutomationID: a.ID, ExpectedRevision: a.Revision, Action: domain.AutomationRunNow})
+	require.NoError(t, err)
+	require.NoError(t, svc.Tick(ctx, now))
+	var cfg ports.ChatStartConfig
+	select {
+	case cfg = <-launched:
+	case <-time.After(3 * time.Second):
+		t.Fatal("manual run did not start")
+	}
+	cmd := domain.AutomationControl{Action: domain.AutomationStop, AutomationID: a.ID, ExpectedRevision: a.Revision, RunID: result.Run.ID, ExpectedAttempt: new(int64(1))}
+	stopped, err := svc.Control(ctx, "stop", cmd)
+	require.NoError(t, err)
+	require.Equal(t, domain.AutomationRunCancelled, stopped.Run.Status)
+	require.NoDirExists(t, cfg.WorkspacePath)
+	d, err := svc.Detail(ctx, a.ID, result.Run.ID)
+	require.NoError(t, err)
+	require.NotNil(t, d.Turn)
+	require.Equal(t, "cancelled", d.Turn.Outcome)
+	require.Equal(t, cfg.SessionID, d.Turn.SessionID)
+	cmd.Action = domain.AutomationRetryRun
+	now = now.Add(time.Hour)
+	retry, err := svc.Control(ctx, "retry", cmd)
+	require.NoError(t, err)
+	require.Equal(t, cfg.SessionID, retry.Run.RetryContext.PriorSessionID)
+	require.Equal(t, "cancelled", retry.Run.RetryContext.PriorTurnOutcome)
+	d, err = svc.Detail(ctx, a.ID, retry.Run.ID)
+	require.NoError(t, err)
+	require.Contains(t, d.Brief, string(cmd.RunID))
+	require.Contains(t, d.Brief, result.Run.ScheduledFor.Format(time.RFC3339Nano))
+	got, err := svc.Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.False(t, got.Enabled)
+	require.Equal(t, a.NextRunAt, got.NextRunAt)
+	require.Nil(t, got.LastRunAt)
+}

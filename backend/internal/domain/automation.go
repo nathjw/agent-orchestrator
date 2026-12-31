@@ -8,10 +8,10 @@ import (
 // AutomationID identifies one recurring automation definition.
 type AutomationID string
 
-// AutomationRunID identifies one logical scheduled occurrence.
+// AutomationRunID identifies one logical occurrence.
 type AutomationRunID string
 
-// AutomationRunStatus is the durable lifecycle of a scheduled occurrence.
+// AutomationRunStatus is the durable lifecycle of an occurrence.
 type AutomationRunStatus string
 
 const (
@@ -24,12 +24,15 @@ const (
 	// AutomationRunCompleted finished successfully.
 	AutomationRunCompleted AutomationRunStatus = "completed"
 	// AutomationRunFailed could not complete successfully.
-	AutomationRunFailed AutomationRunStatus = "failed"
+	AutomationRunFailed    AutomationRunStatus = "failed"
+	AutomationRunCancelled AutomationRunStatus = "cancelled"
+	AutomationRunSkipped   AutomationRunStatus = "skipped"
 )
 
 // Automation is the durable user-authored recurring definition. RRuleText is
 // canonical; Timezone preserves the wall-clock intent used to advance it.
 type Automation struct {
+	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
 	// AutomationWorker is daemon-only and pinned at creation.
 	AutomationWorker bool   `json:"-"`
 	Target           string `json:"target"`
@@ -89,6 +92,7 @@ func ValidAutomationUseCase(value string) bool {
 // AutomationFilter is the storage/service list contract. Nil filters mean all;
 // Limit and Offset are normalized by the service before reaching persistence.
 type AutomationFilter struct {
+	Archived  bool
 	ProjectID *ProjectID
 	Enabled   *bool
 	Limit     int64
@@ -101,8 +105,15 @@ type AutomationPage struct {
 	Total int64        `json:"total"`
 }
 
-// AutomationRun is the durable execution record for one scheduled occurrence.
+// AutomationRun is the durable execution record for one occurrence.
 type AutomationRun struct {
+	Sequence          int64                  `json:"-"`
+	Source            string                 `json:"source"`
+	RequestID         string                 `json:"requestId,omitempty"`
+	RetryOf           AutomationRunID        `json:"retryOf,omitempty"`
+	RetryContext      *AutomationRetry       `json:"retryContext,omitempty"`
+	ReleasedFrom      *int64                 `json:"releasedFrom,omitempty"`
+	StopRequested     bool                   `json:"stopRequested,omitempty"`
 	WorktreeProjectID ProjectID              `json:"worktreeProjectId,omitempty"`
 	Repositories      []AutomationRepository `json:"repositories,omitempty"`
 	Standalone        bool                   `json:"-"`
@@ -228,3 +239,45 @@ func RestrictedAutomation(target string) bool {
 func (r AutomationRun) Restricted() bool {
 	return r.Standalone || r.WorktreeProjectID != ""
 }
+
+// AutomationRetry preserves the original input reference and evidence of
+// possible effects, even if a linked session is later removed.
+type AutomationRetry struct {
+	OriginalRunID        AutomationRunID     `json:"originalRunId"`
+	OriginalRevision     int64               `json:"originalRevision"`
+	OriginalScheduledFor time.Time           `json:"originalScheduledFor"`
+	ChangedFields        []string            `json:"changedFields"`
+	PriorStatus          AutomationRunStatus `json:"priorStatus"`
+	PriorSessionID       SessionID           `json:"priorSessionId,omitempty"`
+	PriorTurnOutcome     string              `json:"priorTurnOutcome,omitempty"`
+	PriorArtifactCount   int                 `json:"priorArtifactCount"`
+	PriorEffects         string              `json:"priorEffects"`
+}
+
+const (
+	AutomationRunNow   = "run-now"
+	AutomationRetryRun = "retry"
+	AutomationStop     = "stop"
+	AutomationRelease  = "release"
+	AutomationSkip     = "skip"
+	AutomationArchive  = "archive"
+	AutomationRestore  = "restore"
+)
+
+type AutomationControl struct {
+	Action           string
+	AutomationID     AutomationID
+	RunID            AutomationRunID
+	ExpectedRevision int64
+	ExpectedAttempt  *int64
+	Reason           string
+}
+
+type AutomationControlResult struct {
+	Automation *Automation    `json:"automation,omitempty"`
+	Run        *AutomationRun `json:"run,omitempty"`
+}
+
+var ErrAutomationChanged = errors.New("automation or run changed")
+
+var ErrAutomationHeld = errors.New("resolve held occurrences before resume")

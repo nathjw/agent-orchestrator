@@ -99,6 +99,9 @@ func (s *Service) reconcileInvocation(ctx context.Context, store invocationStore
 	if !found || current.AttemptCount != run.AttemptCount || current.Status != domain.AutomationRunRunning && current.Status != domain.AutomationRunSpawning {
 		return nil
 	}
+	if current.StopRequested && !run.StopRequested {
+		return nil
+	}
 	run = current
 	session, found, err = store.GetSession(ctx, session.ID)
 	if err != nil {
@@ -147,11 +150,11 @@ func (s *Service) reconcileInvocation(ctx context.Context, store invocationStore
 				now = session.CreatedAt
 			}
 			turn = domain.AutomationTurn{Brief: session.Metadata.Prompt, ID: run.ID, SessionID: session.ID, StartedAt: session.CreatedAt, FinishedAt: now, Outcome: "cancelled", Error: "Assigned Chat turn interrupted before result capture"}
-			if launchErr != nil || !ready {
-				// A failed checkout can have durable pins but no delivered prompt.
-				if !ready && run.WorktreeProjectID != "" {
-					turn.Brief = ""
-				}
+			// An interrupted checkout can have durable pins but no delivered prompt.
+			if !ready && run.WorktreeProjectID != "" {
+				turn.Brief = ""
+			}
+			if !run.StopRequested && (launchErr != nil || !ready) {
 				turn.Outcome, turn.Error = "failed", "Worker provisioning interrupted"
 				if launchErr != nil {
 					turn.Error = runError(launchErr)
@@ -182,6 +185,9 @@ func (s *Service) reconcileInvocation(ctx context.Context, store invocationStore
 	}
 	if turn.Outcome == "completed" && turn.Answer != "" {
 		return store.RecordAutomationStage(ctx, run, "completed", "", domain.AutomationRunCompleted, now)
+	}
+	if run.StopRequested {
+		return store.RecordAutomationStage(ctx, run, "cancelled", "", domain.AutomationRunCancelled, now)
 	}
 	stage := "turn"
 	if !ready {

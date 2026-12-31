@@ -2,7 +2,9 @@ package automation
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -44,6 +46,7 @@ type Deps struct {
 
 // Service owns automation validation and scheduling behavior.
 type Service struct {
+	stopping     sync.Map
 	profiles     func(context.Context) []domain.AutomationProfile
 	DispatchGate *dispatch.Gate
 	store        Store
@@ -269,9 +272,12 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, err
 	}
 	var req domain.AutomationRequest
-	if domain.RestrictedAutomation(rec.Target) {
+	if !domain.RestrictedAutomation(rec.Target) && input.AccountID != nil {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Project automations do not support standalone settings", nil)
+	}
+	if domain.RestrictedAutomation(rec.Target) || input.RequestID != "" {
 		if input.ExpectedRevision == nil {
-			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_REVISION", "Restricted edits require expectedRevision", nil)
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_REVISION", "Guarded edits require expectedRevision", nil)
 		}
 		var saved domain.Automation
 		var replay bool
@@ -279,8 +285,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		if err != nil || replay {
 			return saved, err
 		}
-	} else if input.AccountID != nil || input.RequestID != "" {
-		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Project automations do not support standalone settings", nil)
+	}
+	if rec.ArchivedAt != nil {
+		return domain.Automation{}, archivedConflict()
 	}
 	if input.ExpectedRevision != nil && *input.ExpectedRevision < 1 {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_REVISION", "Expected revision must be positive", nil)
@@ -361,6 +368,8 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 				return domain.Automation{}, err
 			}
 		}
+	}
+	if req.ID != "" {
 		unchanged := rec == original
 		rec.UpdatedAt = now
 		return s.save(ctx, req, rec, expectedNext, unchanged)
@@ -370,6 +379,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	}
 	rec.UpdatedAt = now
 	saved, ok, err := s.store.UpdateAutomation(ctx, rec, expectedNext)
+	if errors.Is(err, domain.ErrAutomationHeld) {
+		return domain.Automation{}, requestError(err)
+	}
 	if err != nil {
 		return domain.Automation{}, apierr.Internal("AUTOMATION_UPDATE_FAILED", "Failed to update automation")
 	}

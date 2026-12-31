@@ -11,37 +11,47 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
-func automationReceipt(ctx context.Context, q *gen.Queries, req domain.AutomationRequest) (domain.Automation, bool, error) {
-	var saved domain.Automation
+func readAutomationReceipt(ctx context.Context, q *gen.Queries, req domain.AutomationRequest, out any) (bool, error) {
 	row, err := q.GetAutomationReceipt(ctx, req.ID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return saved, false, nil
+		return false, nil
 	}
 	if err != nil {
-		return saved, false, err
+		return false, err
 	}
 	if row.Fingerprint != req.Fingerprint {
-		return saved, false, domain.ErrAutomationRequestConflict
+		return false, domain.ErrAutomationRequestConflict
 	}
-	if err = json.Unmarshal([]byte(row.Response), &saved); err != nil {
-		return saved, false, err
+	return true, json.Unmarshal([]byte(row.Response), out)
+}
+
+func insertAutomationReceipt(ctx context.Context, q *gen.Queries, req domain.AutomationRequest, response any) error {
+	data, err := json.Marshal(response)
+	if err != nil {
+		return err
 	}
-	saved.AutomationWorker = true
-	return saved, true, nil
+	return q.InsertAutomationReceipt(ctx, gen.InsertAutomationReceiptParams{RequestID: req.ID, Fingerprint: req.Fingerprint, Response: string(data)})
+}
+
+func automationReceipt(ctx context.Context, q *gen.Queries, req domain.AutomationRequest) (domain.Automation, bool, error) {
+	var saved domain.Automation
+	found, err := readAutomationReceipt(ctx, q, req, &saved)
+	saved.AutomationWorker = domain.RestrictedAutomation(saved.Target)
+	return saved, found, err
 }
 
 func (s *Store) AutomationReceipt(ctx context.Context, req domain.AutomationRequest) (domain.Automation, bool, error) {
 	return automationReceipt(ctx, s.qr, req)
 }
 
-// SaveRestrictedAutomation commits the exact response with the write. Check again under
+// SaveAutomationWithReceipt commits the exact response with the write. Check again under
 // the writer lock so concurrent deliveries cannot both advance a revision.
-func (s *Store) SaveRestrictedAutomation(ctx context.Context, req domain.AutomationRequest, rec domain.Automation, expectedNext *time.Time, unchanged bool) (domain.Automation, bool, error) {
+func (s *Store) SaveAutomationWithReceipt(ctx context.Context, req domain.AutomationRequest, rec domain.Automation, expectedNext *time.Time, unchanged bool) (domain.Automation, bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var saved domain.Automation
 	var ok bool
-	err := s.inTx(ctx, "save restricted automation", func(q *gen.Queries) error {
+	err := s.inTx(ctx, "save automation with receipt", func(q *gen.Queries) error {
 		var err error
 		saved, ok, err = automationReceipt(ctx, q, req)
 		if err != nil || ok {
@@ -66,11 +76,7 @@ func (s *Store) SaveRestrictedAutomation(ctx context.Context, req domain.Automat
 				return err
 			}
 		}
-		data, err := json.Marshal(saved)
-		if err != nil {
-			return err
-		}
-		return q.InsertAutomationReceipt(ctx, gen.InsertAutomationReceiptParams{RequestID: req.ID, Fingerprint: req.Fingerprint, Response: string(data)})
+		return insertAutomationReceipt(ctx, q, req, saved)
 	})
 	return saved, ok, err
 }

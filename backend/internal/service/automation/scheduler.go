@@ -255,6 +255,12 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 	}
 	var problems []error
 	for _, run := range runs {
+		if run.StopRequested {
+			if err := s.stopAttempt(ctx, run); err != nil {
+				problems = append(problems, err)
+			}
+			continue
+		}
 		if run.Restricted() {
 			st, ok := store.(invocationStore)
 			if !ok {

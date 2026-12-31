@@ -43,6 +43,175 @@ func (q *Queries) AdvanceAutomationSchedule(ctx context.Context, arg AdvanceAuto
 	return result.RowsAffected()
 }
 
+const archiveAutomation = `-- name: ArchiveAutomation :one
+UPDATE automations SET archived_at=?1, enabled=FALSE, revision=revision+1, updated_at=?2
+WHERE id=?3 AND revision=?4 AND (archived_at IS NULL) <> (?1 IS NULL)
+RETURNING id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker, project_id, account_id, target, archived_at
+`
+
+type ArchiveAutomationParams struct {
+	ArchivedAt sql.NullTime
+	UpdatedAt  time.Time
+	ID         domain.AutomationID
+	Revision   int64
+}
+
+func (q *Queries) ArchiveAutomation(ctx context.Context, arg ArchiveAutomationParams) (Automation, error) {
+	row := q.db.QueryRowContext(ctx, archiveAutomation,
+		arg.ArchivedAt,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.Revision,
+	)
+	var i Automation
+	err := row.Scan(
+		&i.ID,
+		&i.DisplayName,
+		&i.Prompt,
+		&i.Kind,
+		&i.Harness,
+		&i.RruleText,
+		&i.Timezone,
+		&i.Enabled,
+		&i.NextRunAt,
+		&i.LastRunAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Model,
+		&i.Mode,
+		&i.Effort,
+		&i.TemplateID,
+		&i.UseCase,
+		&i.Revision,
+		&i.AutomationWorker,
+		&i.ProjectID,
+		&i.AccountID,
+		&i.Target,
+		&i.ArchivedAt,
+	)
+	return i, err
+}
+
+const automationFeed = `-- name: AutomationFeed :many
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested FROM automation_runs
+WHERE sequence < ?1
+ORDER BY sequence DESC LIMIT ?2
+`
+
+type AutomationFeedParams struct {
+	BeforeSequence int64
+	PageLimit      int64
+}
+
+func (q *Queries) AutomationFeed(ctx context.Context, arg AutomationFeedParams) ([]AutomationRun, error) {
+	rows, err := q.db.QueryContext(ctx, automationFeed, arg.BeforeSequence, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AutomationRun{}
+	for rows.Next() {
+		var i AutomationRun
+		if err := rows.Scan(
+			&i.Sequence,
+			&i.ID,
+			&i.AutomationID,
+			&i.ScheduledFor,
+			&i.SessionID,
+			&i.Status,
+			&i.AttemptCount,
+			&i.ClaimedAt,
+			&i.LeaseExpiresAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.ErrorMessage,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Revision,
+			&i.Standalone,
+			&i.Held,
+			&i.TurnResult,
+			&i.Stage,
+			&i.WorktreeProjectID,
+			&i.RepositoryPins,
+			&i.Source,
+			&i.RequestID,
+			&i.RetryOf,
+			&i.RetryContext,
+			&i.ReleasedFrom,
+			&i.StopRequested,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cancelAutomationRun = `-- name: CancelAutomationRun :one
+UPDATE automation_runs SET status='cancelled', stage='cancelled', error_message=NULL,
+    finished_at=?, updated_at=?, claimed_at=NULL, lease_expires_at=NULL
+WHERE automation_runs.id=? AND attempt_count=? AND stop_requested AND status IN ('pending','spawning','running')
+    AND ((session_id IS NULL AND status<>'running' AND repository_pins='' AND turn_result=''
+        AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.automation_run_id=automation_runs.id))
+    OR (NOT standalone AND worktree_project_id='' AND EXISTS (SELECT 1 FROM sessions s
+        WHERE s.id=automation_runs.session_id AND s.automation_run_id=automation_runs.id AND s.is_terminated)))
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested
+`
+
+type CancelAutomationRunParams struct {
+	FinishedAt   sql.NullTime
+	UpdatedAt    time.Time
+	ID           domain.AutomationRunID
+	AttemptCount int64
+}
+
+func (q *Queries) CancelAutomationRun(ctx context.Context, arg CancelAutomationRunParams) (AutomationRun, error) {
+	row := q.db.QueryRowContext(ctx, cancelAutomationRun,
+		arg.FinishedAt,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.AttemptCount,
+	)
+	var i AutomationRun
+	err := row.Scan(
+		&i.Sequence,
+		&i.ID,
+		&i.AutomationID,
+		&i.ScheduledFor,
+		&i.SessionID,
+		&i.Status,
+		&i.AttemptCount,
+		&i.ClaimedAt,
+		&i.LeaseExpiresAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.ErrorMessage,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Revision,
+		&i.Standalone,
+		&i.Held,
+		&i.TurnResult,
+		&i.Stage,
+		&i.WorktreeProjectID,
+		&i.RepositoryPins,
+		&i.Source,
+		&i.RequestID,
+		&i.RetryOf,
+		&i.RetryContext,
+		&i.ReleasedFrom,
+		&i.StopRequested,
+	)
+	return i, err
+}
+
 const captureAutomationTurn = `-- name: CaptureAutomationTurn :execrows
 UPDATE automation_runs SET turn_result=?, session_id=?2,
     started_at=?3, updated_at=?4
@@ -110,7 +279,7 @@ const completeAutomationRun = `-- name: CompleteAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'completed', finished_at = ?, claimed_at = NULL,
     lease_expires_at = NULL, error_message = NULL, updated_at = ?
-WHERE id = ? AND status = 'running' AND NOT standalone AND worktree_project_id=''
+WHERE id = ? AND NOT stop_requested AND status = 'running' AND NOT standalone AND worktree_project_id=''
 `
 
 type CompleteAutomationRunParams struct {
@@ -149,17 +318,19 @@ func (q *Queries) CountAutomationRuns(ctx context.Context, arg CountAutomationRu
 const countAutomations = `-- name: CountAutomations :one
 SELECT COUNT(*)
 FROM automations
-WHERE (?1 IS NULL OR project_id = ?1)
-  AND (?2 < 0 OR enabled = ?2)
+WHERE (?1 AND archived_at IS NOT NULL OR NOT ?1 AND archived_at IS NULL)
+  AND (?2 IS NULL OR project_id = ?2)
+  AND (?3 < 0 OR enabled = ?3)
 `
 
 type CountAutomationsParams struct {
+	Archived      interface{}
 	ProjectID     interface{}
 	EnabledFilter interface{}
 }
 
 func (q *Queries) CountAutomations(ctx context.Context, arg CountAutomationsParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countAutomations, arg.ProjectID, arg.EnabledFilter)
+	row := q.db.QueryRowContext(ctx, countAutomations, arg.Archived, arg.ProjectID, arg.EnabledFilter)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -181,7 +352,7 @@ const failAutomationRun = `-- name: FailAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'failed', finished_at = ?, claimed_at = NULL,
     lease_expires_at = NULL, error_message = ?, updated_at = ?
-WHERE id = ? AND status IN ('pending', 'spawning', 'running') AND NOT standalone AND worktree_project_id=''
+WHERE id = ? AND NOT stop_requested AND status IN ('spawning', 'running') AND NOT standalone AND worktree_project_id=''
 `
 
 type FailAutomationRunParams struct {
@@ -205,7 +376,7 @@ func (q *Queries) FailAutomationRun(ctx context.Context, arg FailAutomationRunPa
 }
 
 const getAutomation = `-- name: GetAutomation :one
-SELECT id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker, project_id, account_id, target FROM automations
+SELECT id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker, project_id, account_id, target, archived_at FROM automations
 WHERE id = ?
 `
 
@@ -235,6 +406,7 @@ func (q *Queries) GetAutomation(ctx context.Context, id domain.AutomationID) (Au
 		&i.ProjectID,
 		&i.AccountID,
 		&i.Target,
+		&i.ArchivedAt,
 	)
 	return i, err
 }
@@ -244,7 +416,9 @@ SELECT v.automation_id, v.revision, v.project_id, v.display_name, v.prompt, v.ki
 JOIN automations a ON a.id = r.automation_id
 LEFT JOIN projects p ON p.id = a.project_id
 JOIN automation_versions v ON v.automation_id = a.id AND v.revision = COALESCE(r.revision, 1)
-WHERE r.id = ? AND r.status = 'spawning' AND a.enabled = 1 AND NOT r.held AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
+WHERE r.id = ? AND r.status = 'spawning' AND a.archived_at IS NULL
+  AND (a.enabled OR r.source<>'scheduled') AND NOT r.stop_requested AND NOT r.held
+  AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
 `
 
 // Legacy pending claims use the configuration captured at upgrade. Their
@@ -288,7 +462,7 @@ func (q *Queries) GetAutomationReceipt(ctx context.Context, requestID string) (A
 }
 
 const getAutomationRun = `-- name: GetAutomationRun :one
-SELECT id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins FROM automation_runs
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested FROM automation_runs
 WHERE id = ?
 `
 
@@ -296,6 +470,7 @@ func (q *Queries) GetAutomationRun(ctx context.Context, id domain.AutomationRunI
 	row := q.db.QueryRowContext(ctx, getAutomationRun, id)
 	var i AutomationRun
 	err := row.Scan(
+		&i.Sequence,
 		&i.ID,
 		&i.AutomationID,
 		&i.ScheduledFor,
@@ -316,13 +491,19 @@ func (q *Queries) GetAutomationRun(ctx context.Context, id domain.AutomationRunI
 		&i.Stage,
 		&i.WorktreeProjectID,
 		&i.RepositoryPins,
+		&i.Source,
+		&i.RequestID,
+		&i.RetryOf,
+		&i.RetryContext,
+		&i.ReleasedFrom,
+		&i.StopRequested,
 	)
 	return i, err
 }
 
 const getAutomationRunByOccurrence = `-- name: GetAutomationRunByOccurrence :one
-SELECT id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins FROM automation_runs
-WHERE automation_id = ? AND scheduled_for = ?
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested FROM automation_runs
+WHERE automation_id = ? AND scheduled_for = ? AND source='scheduled'
 `
 
 type GetAutomationRunByOccurrenceParams struct {
@@ -334,6 +515,7 @@ func (q *Queries) GetAutomationRunByOccurrence(ctx context.Context, arg GetAutom
 	row := q.db.QueryRowContext(ctx, getAutomationRunByOccurrence, arg.AutomationID, arg.ScheduledFor)
 	var i AutomationRun
 	err := row.Scan(
+		&i.Sequence,
 		&i.ID,
 		&i.AutomationID,
 		&i.ScheduledFor,
@@ -354,22 +536,28 @@ func (q *Queries) GetAutomationRunByOccurrence(ctx context.Context, arg GetAutom
 		&i.Stage,
 		&i.WorktreeProjectID,
 		&i.RepositoryPins,
+		&i.Source,
+		&i.RequestID,
+		&i.RetryOf,
+		&i.RetryContext,
+		&i.ReleasedFrom,
+		&i.StopRequested,
 	)
 	return i, err
 }
 
 const getNextClaimableAutomationRun = `-- name: GetNextClaimableAutomationRun :one
-SELECT r.id, r.automation_id, r.scheduled_for, r.session_id, r.status, r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at, r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision, r.standalone, r.held, r.turn_result, r.stage, r.worktree_project_id, r.repository_pins FROM automation_runs r
+SELECT r.sequence, r.id, r.automation_id, r.scheduled_for, r.session_id, r.status, r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at, r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision, r.standalone, r.held, r.turn_result, r.stage, r.worktree_project_id, r.repository_pins, r.source, r.request_id, r.retry_of, r.retry_context, r.released_from, r.stop_requested FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
 LEFT JOIN projects p ON p.id = a.project_id
 WHERE r.status = 'pending' AND NOT r.held AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
-  AND a.enabled = 1
+  AND a.archived_at IS NULL AND (a.enabled OR r.source<>'scheduled') AND NOT r.stop_requested
   AND NOT EXISTS (
       SELECT 1 FROM automation_runs active
       WHERE active.automation_id = r.automation_id
         AND active.status IN ('spawning', 'running')
   )
-ORDER BY r.scheduled_for, r.id
+ORDER BY r.scheduled_for, r.sequence
 LIMIT 1
 `
 
@@ -377,6 +565,7 @@ func (q *Queries) GetNextClaimableAutomationRun(ctx context.Context) (Automation
 	row := q.db.QueryRowContext(ctx, getNextClaimableAutomationRun)
 	var i AutomationRun
 	err := row.Scan(
+		&i.Sequence,
 		&i.ID,
 		&i.AutomationID,
 		&i.ScheduledFor,
@@ -397,6 +586,12 @@ func (q *Queries) GetNextClaimableAutomationRun(ctx context.Context) (Automation
 		&i.Stage,
 		&i.WorktreeProjectID,
 		&i.RepositoryPins,
+		&i.Source,
+		&i.RequestID,
+		&i.RetryOf,
+		&i.RetryContext,
+		&i.ReleasedFrom,
+		&i.StopRequested,
 	)
 	return i, err
 }
@@ -431,6 +626,17 @@ func (q *Queries) GetRunVersion(ctx context.Context, id domain.AutomationRunID) 
 		&i.Target,
 	)
 	return i, err
+}
+
+const hasHeldAutomationRuns = `-- name: HasHeldAutomationRuns :one
+SELECT EXISTS(SELECT 1 FROM automation_runs WHERE automation_id=? AND held)
+`
+
+func (q *Queries) HasHeldAutomationRuns(ctx context.Context, automationID domain.AutomationID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasHeldAutomationRuns, automationID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const insertAutomation = `-- name: InsertAutomation :exec
@@ -519,7 +725,7 @@ INSERT INTO automation_runs (
           (SELECT revision FROM automations WHERE id = ?2),
           (SELECT target='standalone' FROM automations WHERE id = ?2),
           (SELECT CASE WHEN target='worktree' THEN project_id ELSE '' END FROM automations WHERE id=?2))
-ON CONFLICT (automation_id, scheduled_for) DO NOTHING
+ON CONFLICT (automation_id, scheduled_for) WHERE source='scheduled' DO NOTHING
 `
 
 type InsertAutomationRunParams struct {
@@ -561,7 +767,7 @@ func (q *Queries) InsertAutomationRun(ctx context.Context, arg InsertAutomationR
 }
 
 const listActiveAutomationRuns = `-- name: ListActiveAutomationRuns :many
-SELECT id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins FROM automation_runs
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested FROM automation_runs
 WHERE status IN ('spawning', 'running')
 ORDER BY scheduled_for, id
 `
@@ -576,6 +782,7 @@ func (q *Queries) ListActiveAutomationRuns(ctx context.Context) ([]AutomationRun
 	for rows.Next() {
 		var i AutomationRun
 		if err := rows.Scan(
+			&i.Sequence,
 			&i.ID,
 			&i.AutomationID,
 			&i.ScheduledFor,
@@ -596,6 +803,12 @@ func (q *Queries) ListActiveAutomationRuns(ctx context.Context) ([]AutomationRun
 			&i.Stage,
 			&i.WorktreeProjectID,
 			&i.RepositoryPins,
+			&i.Source,
+			&i.RequestID,
+			&i.RetryOf,
+			&i.RetryContext,
+			&i.ReleasedFrom,
+			&i.StopRequested,
 		); err != nil {
 			return nil, err
 		}
@@ -611,10 +824,10 @@ func (q *Queries) ListActiveAutomationRuns(ctx context.Context) ([]AutomationRun
 }
 
 const listAutomationRuns = `-- name: ListAutomationRuns :many
-SELECT id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins FROM automation_runs
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested FROM automation_runs
 WHERE automation_id = ?1
   AND (?2 = '' OR status = ?2)
-ORDER BY scheduled_for DESC, id DESC
+ORDER BY scheduled_for DESC, sequence DESC
 LIMIT ?4 OFFSET ?3
 `
 
@@ -640,6 +853,7 @@ func (q *Queries) ListAutomationRuns(ctx context.Context, arg ListAutomationRuns
 	for rows.Next() {
 		var i AutomationRun
 		if err := rows.Scan(
+			&i.Sequence,
 			&i.ID,
 			&i.AutomationID,
 			&i.ScheduledFor,
@@ -660,6 +874,12 @@ func (q *Queries) ListAutomationRuns(ctx context.Context, arg ListAutomationRuns
 			&i.Stage,
 			&i.WorktreeProjectID,
 			&i.RepositoryPins,
+			&i.Source,
+			&i.RequestID,
+			&i.RetryOf,
+			&i.RetryContext,
+			&i.ReleasedFrom,
+			&i.StopRequested,
 		); err != nil {
 			return nil, err
 		}
@@ -730,14 +950,16 @@ func (q *Queries) ListAutomationVersions(ctx context.Context, arg ListAutomation
 }
 
 const listAutomations = `-- name: ListAutomations :many
-SELECT id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker, project_id, account_id, target FROM automations
-WHERE (?1 IS NULL OR project_id = ?1)
-  AND (?2 < 0 OR enabled = ?2)
+SELECT id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker, project_id, account_id, target, archived_at FROM automations
+WHERE (?1 AND archived_at IS NOT NULL OR NOT ?1 AND archived_at IS NULL)
+  AND (?2 IS NULL OR project_id = ?2)
+  AND (?3 < 0 OR enabled = ?3)
 ORDER BY created_at, id
-LIMIT ?4 OFFSET ?3
+LIMIT ?5 OFFSET ?4
 `
 
 type ListAutomationsParams struct {
+	Archived      interface{}
 	ProjectID     interface{}
 	EnabledFilter interface{}
 	PageOffset    int64
@@ -746,6 +968,7 @@ type ListAutomationsParams struct {
 
 func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams) ([]Automation, error) {
 	rows, err := q.db.QueryContext(ctx, listAutomations,
+		arg.Archived,
 		arg.ProjectID,
 		arg.EnabledFilter,
 		arg.PageOffset,
@@ -781,6 +1004,7 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 			&i.ProjectID,
 			&i.AccountID,
 			&i.Target,
+			&i.ArchivedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -796,7 +1020,7 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 }
 
 const listDueAutomations = `-- name: ListDueAutomations :many
-SELECT id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker, project_id, account_id, target FROM automations
+SELECT id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker, project_id, account_id, target, archived_at FROM automations
 WHERE enabled = 1 AND next_run_at <= ?
   AND (target='standalone' OR EXISTS (SELECT 1 FROM projects p WHERE p.id = automations.project_id AND p.archived_at IS NULL))
 ORDER BY next_run_at, id
@@ -840,6 +1064,7 @@ func (q *Queries) ListDueAutomations(ctx context.Context, arg ListDueAutomations
 			&i.ProjectID,
 			&i.AccountID,
 			&i.Target,
+			&i.ArchivedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -855,13 +1080,13 @@ func (q *Queries) ListDueAutomations(ctx context.Context, arg ListDueAutomations
 }
 
 const listLatestAutomationRuns = `-- name: ListLatestAutomationRuns :many
-SELECT r.id, r.automation_id, r.scheduled_for, r.session_id, r.status, r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at, r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision, r.standalone, r.held, r.turn_result, r.stage, r.worktree_project_id, r.repository_pins FROM automation_runs r
+SELECT r.sequence, r.id, r.automation_id, r.scheduled_for, r.session_id, r.status, r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at, r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision, r.standalone, r.held, r.turn_result, r.stage, r.worktree_project_id, r.repository_pins, r.source, r.request_id, r.retry_of, r.retry_context, r.released_from, r.stop_requested FROM automation_runs r
 WHERE r.automation_id IN (/*SLICE:automation_ids*/?)
   AND r.id = (
       SELECT newest.id
       FROM automation_runs newest
       WHERE newest.automation_id = r.automation_id
-      ORDER BY newest.scheduled_for DESC, newest.id DESC
+      ORDER BY newest.scheduled_for DESC, newest.sequence DESC
       LIMIT 1
   )
 ORDER BY r.automation_id
@@ -887,6 +1112,7 @@ func (q *Queries) ListLatestAutomationRuns(ctx context.Context, automationIds []
 	for rows.Next() {
 		var i AutomationRun
 		if err := rows.Scan(
+			&i.Sequence,
 			&i.ID,
 			&i.AutomationID,
 			&i.ScheduledFor,
@@ -907,6 +1133,12 @@ func (q *Queries) ListLatestAutomationRuns(ctx context.Context, automationIds []
 			&i.Stage,
 			&i.WorktreeProjectID,
 			&i.RepositoryPins,
+			&i.Source,
+			&i.RequestID,
+			&i.RetryOf,
+			&i.RetryContext,
+			&i.ReleasedFrom,
+			&i.StopRequested,
 		); err != nil {
 			return nil, err
 		}
@@ -925,7 +1157,7 @@ const markAutomationRunRunning = `-- name: MarkAutomationRunRunning :execrows
 UPDATE automation_runs
 SET status = 'running', session_id = ?, started_at = ?,
     lease_expires_at = NULL, error_message = NULL, updated_at = ?
-WHERE id = ? AND status = 'spawning'
+WHERE id = ? AND NOT stop_requested AND status = 'spawning'
 `
 
 type MarkAutomationRunRunningParams struct {
@@ -950,7 +1182,7 @@ func (q *Queries) MarkAutomationRunRunning(ctx context.Context, arg MarkAutomati
 
 const pinAutomationRepositories = `-- name: PinAutomationRepositories :execrows
 UPDATE automation_runs SET repository_pins=?1, updated_at=?2
-WHERE automation_runs.id=?3 AND status='spawning' AND repository_pins='' AND worktree_project_id<>''
+WHERE automation_runs.id=?3 AND status='spawning' AND NOT stop_requested AND repository_pins='' AND worktree_project_id<>''
   AND EXISTS (SELECT 1 FROM sessions s JOIN projects p ON p.id=s.project_id
     WHERE s.id=?4 AND s.automation_run_id=automation_runs.id
       AND s.automation_worker AND s.project_id=automation_runs.worktree_project_id
@@ -977,13 +1209,84 @@ func (q *Queries) PinAutomationRepositories(ctx context.Context, arg PinAutomati
 	return result.RowsAffected()
 }
 
+const queueAutomationRequest = `-- name: QueueAutomationRequest :one
+INSERT INTO automation_runs (id, automation_id, scheduled_for, status, created_at, updated_at,
+    revision, standalone, worktree_project_id, source, request_id, retry_of, retry_context)
+SELECT ?1, a.id, ?2, 'pending', ?2, ?2,
+    a.revision, a.target='standalone', CASE WHEN a.target='worktree' THEN a.project_id ELSE '' END,
+    ?3, ?4, ?5, ?6
+FROM automations a
+WHERE a.id=?7 AND a.revision=?8 AND a.archived_at IS NULL
+    AND (a.target='standalone' OR EXISTS (SELECT 1 FROM projects p WHERE p.id=a.project_id AND p.archived_at IS NULL))
+ON CONFLICT(retry_of) DO NOTHING
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested
+`
+
+type QueueAutomationRequestParams struct {
+	RunID        domain.AutomationRunID
+	Now          time.Time
+	Source       string
+	RequestID    sql.NullString
+	RetryOf      sql.NullString
+	RetryContext string
+	AutomationID domain.AutomationID
+	Revision     int64
+}
+
+func (q *Queries) QueueAutomationRequest(ctx context.Context, arg QueueAutomationRequestParams) (AutomationRun, error) {
+	row := q.db.QueryRowContext(ctx, queueAutomationRequest,
+		arg.RunID,
+		arg.Now,
+		arg.Source,
+		arg.RequestID,
+		arg.RetryOf,
+		arg.RetryContext,
+		arg.AutomationID,
+		arg.Revision,
+	)
+	var i AutomationRun
+	err := row.Scan(
+		&i.Sequence,
+		&i.ID,
+		&i.AutomationID,
+		&i.ScheduledFor,
+		&i.SessionID,
+		&i.Status,
+		&i.AttemptCount,
+		&i.ClaimedAt,
+		&i.LeaseExpiresAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.ErrorMessage,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Revision,
+		&i.Standalone,
+		&i.Held,
+		&i.TurnResult,
+		&i.Stage,
+		&i.WorktreeProjectID,
+		&i.RepositoryPins,
+		&i.Source,
+		&i.RequestID,
+		&i.RetryOf,
+		&i.RetryContext,
+		&i.ReleasedFrom,
+		&i.StopRequested,
+	)
+	return i, err
+}
+
 const recordAutomationStage = `-- name: RecordAutomationStage :execrows
 UPDATE automation_runs SET stage=?, error_message=?, updated_at=?3,
     status=CASE WHEN ?4<>'' THEN ?4 ELSE status END,
     finished_at=CASE WHEN ?4<>'' THEN ?3 ELSE finished_at END,
+    claimed_at=CASE WHEN ?4<>'' THEN NULL ELSE claimed_at END,
     lease_expires_at=CASE WHEN ?4<>'' THEN NULL ELSE lease_expires_at END
 WHERE automation_runs.id=?5 AND (standalone OR worktree_project_id<>'') AND status IN ('spawning','running')
     AND attempt_count=?6
+    AND (NOT stop_requested OR ?4=''
+        OR ?4='cancelled' OR ?4='completed')
     AND (?4='' OR
         (turn_result<>'' AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=automation_runs.session_id
           AND s.automation_run_id=automation_runs.id AND s.is_terminated)) OR
@@ -1017,7 +1320,7 @@ func (q *Queries) RecordAutomationStage(ctx context.Context, arg RecordAutomatio
 
 const recoverInvocationClaim = `-- name: RecoverInvocationClaim :execrows
 UPDATE automation_runs SET status='pending', claimed_at=NULL, lease_expires_at=NULL, updated_at=?
-WHERE automation_runs.id=? AND (standalone OR worktree_project_id<>'') AND status='spawning' AND attempt_count=?
+WHERE automation_runs.id=? AND (standalone OR worktree_project_id<>'') AND status='spawning' AND NOT stop_requested AND attempt_count=?
   AND session_id IS NULL AND turn_result='' AND repository_pins='' AND NOT EXISTS
   (SELECT 1 FROM sessions WHERE automation_run_id=automation_runs.id)
 `
@@ -1040,7 +1343,7 @@ const releaseAutomationRun = `-- name: ReleaseAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'pending', claimed_at = NULL, lease_expires_at = NULL,
     error_message = ?, updated_at = ?
-WHERE id = ? AND status = 'spawning' AND NOT standalone AND worktree_project_id=''
+WHERE id = ? AND NOT stop_requested AND status = 'spawning' AND NOT standalone AND worktree_project_id=''
 `
 
 type ReleaseAutomationRunParams struct {
@@ -1057,6 +1360,113 @@ func (q *Queries) ReleaseAutomationRun(ctx context.Context, arg ReleaseAutomatio
 	return result.RowsAffected()
 }
 
+const releaseHeldAutomation = `-- name: ReleaseHeldAutomation :one
+UPDATE automation_runs SET held=FALSE, released_from=COALESCE(released_from,revision), revision=?1,
+    retry_context=?2,
+    stage='released', updated_at=?3
+WHERE id=?4 AND held AND status='pending'
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested
+`
+
+type ReleaseHeldAutomationParams struct {
+	CurrentRevision sql.NullInt64
+	RetryContext    string
+	UpdatedAt       time.Time
+	ID              domain.AutomationRunID
+}
+
+func (q *Queries) ReleaseHeldAutomation(ctx context.Context, arg ReleaseHeldAutomationParams) (AutomationRun, error) {
+	row := q.db.QueryRowContext(ctx, releaseHeldAutomation,
+		arg.CurrentRevision,
+		arg.RetryContext,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	var i AutomationRun
+	err := row.Scan(
+		&i.Sequence,
+		&i.ID,
+		&i.AutomationID,
+		&i.ScheduledFor,
+		&i.SessionID,
+		&i.Status,
+		&i.AttemptCount,
+		&i.ClaimedAt,
+		&i.LeaseExpiresAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.ErrorMessage,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Revision,
+		&i.Standalone,
+		&i.Held,
+		&i.TurnResult,
+		&i.Stage,
+		&i.WorktreeProjectID,
+		&i.RepositoryPins,
+		&i.Source,
+		&i.RequestID,
+		&i.RetryOf,
+		&i.RetryContext,
+		&i.ReleasedFrom,
+		&i.StopRequested,
+	)
+	return i, err
+}
+
+const requestAutomationStop = `-- name: RequestAutomationStop :one
+UPDATE automation_runs SET stop_requested=TRUE, updated_at=?1, stage='stopping',
+    session_id=COALESCE(session_id, (SELECT s.id FROM sessions s WHERE s.automation_run_id=automation_runs.id))
+WHERE automation_runs.id=?2 AND attempt_count=?3
+    AND status IN ('pending','spawning','running') AND NOT held AND NOT stop_requested AND turn_result=''
+    AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.automation_run_id=automation_runs.id AND s.is_terminated)
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested
+`
+
+type RequestAutomationStopParams struct {
+	Now          time.Time
+	ID           domain.AutomationRunID
+	AttemptCount int64
+}
+
+// Reserving a session checks GetAutomationDispatch in the same writer. With
+// no reservation the claim can be cancelled immediately, even inside its lease.
+func (q *Queries) RequestAutomationStop(ctx context.Context, arg RequestAutomationStopParams) (AutomationRun, error) {
+	row := q.db.QueryRowContext(ctx, requestAutomationStop, arg.Now, arg.ID, arg.AttemptCount)
+	var i AutomationRun
+	err := row.Scan(
+		&i.Sequence,
+		&i.ID,
+		&i.AutomationID,
+		&i.ScheduledFor,
+		&i.SessionID,
+		&i.Status,
+		&i.AttemptCount,
+		&i.ClaimedAt,
+		&i.LeaseExpiresAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.ErrorMessage,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Revision,
+		&i.Standalone,
+		&i.Held,
+		&i.TurnResult,
+		&i.Stage,
+		&i.WorktreeProjectID,
+		&i.RepositoryPins,
+		&i.Source,
+		&i.RequestID,
+		&i.RetryOf,
+		&i.RetryContext,
+		&i.ReleasedFrom,
+		&i.StopRequested,
+	)
+	return i, err
+}
+
 const settleDeletedAutomationLaunch = `-- name: SettleDeletedAutomationLaunch :exec
 UPDATE automation_runs
 SET status = CASE WHEN (SELECT automation_launch_completed FROM sessions WHERE sessions.id = ?1)
@@ -1065,7 +1475,7 @@ SET status = CASE WHEN (SELECT automation_launch_completed FROM sessions WHERE s
                          THEN NULL ELSE 'Session deleted before automation launch completed' END,
     finished_at = ?2, updated_at = ?2,
     claimed_at = NULL, lease_expires_at = NULL
-WHERE NOT standalone AND worktree_project_id='' AND status = 'spawning' AND id = (
+WHERE NOT stop_requested AND NOT standalone AND worktree_project_id='' AND status = 'spawning' AND id = (
     SELECT automation_run_id FROM sessions WHERE sessions.id = ?1 AND is_terminated = 1
 )
 `
@@ -1082,14 +1492,93 @@ func (q *Queries) SettleDeletedAutomationLaunch(ctx context.Context, arg SettleD
 	return err
 }
 
+const skipHeldAutomation = `-- name: SkipHeldAutomation :one
+UPDATE automation_runs SET held=FALSE, status='skipped', stage='skipped', error_message=?, finished_at=?, updated_at=?
+WHERE id=? AND held AND status='pending'
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested
+`
+
+type SkipHeldAutomationParams struct {
+	ErrorMessage sql.NullString
+	FinishedAt   sql.NullTime
+	UpdatedAt    time.Time
+	ID           domain.AutomationRunID
+}
+
+func (q *Queries) SkipHeldAutomation(ctx context.Context, arg SkipHeldAutomationParams) (AutomationRun, error) {
+	row := q.db.QueryRowContext(ctx, skipHeldAutomation,
+		arg.ErrorMessage,
+		arg.FinishedAt,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	var i AutomationRun
+	err := row.Scan(
+		&i.Sequence,
+		&i.ID,
+		&i.AutomationID,
+		&i.ScheduledFor,
+		&i.SessionID,
+		&i.Status,
+		&i.AttemptCount,
+		&i.ClaimedAt,
+		&i.LeaseExpiresAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.ErrorMessage,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Revision,
+		&i.Standalone,
+		&i.Held,
+		&i.TurnResult,
+		&i.Stage,
+		&i.WorktreeProjectID,
+		&i.RepositoryPins,
+		&i.Source,
+		&i.RequestID,
+		&i.RetryOf,
+		&i.RetryContext,
+		&i.ReleasedFrom,
+		&i.StopRequested,
+	)
+	return i, err
+}
+
+const uncertainAutomationStop = `-- name: UncertainAutomationStop :exec
+UPDATE automation_runs SET stage='stop_uncertain', error_message=?, updated_at=?
+WHERE id=? AND attempt_count=? AND stop_requested AND status IN ('spawning','running')
+`
+
+type UncertainAutomationStopParams struct {
+	ErrorMessage sql.NullString
+	UpdatedAt    time.Time
+	ID           domain.AutomationRunID
+	AttemptCount int64
+}
+
+func (q *Queries) UncertainAutomationStop(ctx context.Context, arg UncertainAutomationStopParams) error {
+	_, err := q.db.ExecContext(ctx, uncertainAutomationStop,
+		arg.ErrorMessage,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.AttemptCount,
+	)
+	return err
+}
+
 const updateAutomation = `-- name: UpdateAutomation :one
 UPDATE automations
-SET account_id = ?, display_name = ?, prompt = ?, kind = ?, harness = ?, model = ?, mode = ?, effort = ?, rrule_text = ?,
-    timezone = ?, enabled = ?, updated_at = ?, use_case = ?, revision = revision + 1,
+SET account_id = ?1, display_name = ?2, prompt = ?3,
+    kind = ?4, harness = ?5, model = ?6,
+    mode = ?7, effort = ?8, rrule_text = ?9,
+    timezone = ?10, enabled = ?11, updated_at = ?12, use_case = ?13, revision = revision + 1,
     next_run_at = COALESCE(?14, next_run_at)
-WHERE id = ?15 AND revision = ?16
+WHERE automations.id = ?15 AND automations.revision = ?16 AND archived_at IS NULL
+  AND (automations.enabled OR NOT ?11 OR NOT EXISTS (
+      SELECT 1 FROM automation_runs r WHERE r.automation_id=automations.id AND r.held))
   AND (next_run_at = ?17 OR ?17 IS NULL)
-RETURNING id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker, project_id, account_id, target
+RETURNING id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, automation_worker, project_id, account_id, target, archived_at
 `
 
 type UpdateAutomationParams struct {
@@ -1156,6 +1645,7 @@ func (q *Queries) UpdateAutomation(ctx context.Context, arg UpdateAutomationPara
 		&i.ProjectID,
 		&i.AccountID,
 		&i.Target,
+		&i.ArchivedAt,
 	)
 	return i, err
 }

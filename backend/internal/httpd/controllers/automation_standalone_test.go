@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -96,8 +97,7 @@ func TestAutomationStandaloneAuthoring(t *testing.T) {
 	call("PATCH", path, again, 400, nil)
 	available = true
 	now = now.Add(2 * time.Hour)
-	call("PATCH", path, again, 200, &active)
-	require.Equal(t, now.Add(time.Minute), active.Automation.NextRunAt)
+	require.Contains(t, call("PATCH", path, again, 409, nil), "AUTOMATION_HELD")
 	require.NoError(t, svc.Tick(ctx, now))
 	var history ListAutomationRunsResponse
 	call("GET", path+"/runs", "", 200, &history)
@@ -112,5 +112,28 @@ func TestAutomationStandaloneAuthoring(t *testing.T) {
 	require.Equal(t, "test", detail.Settings.AccountID)
 	require.Contains(t, detail.Brief, "hello")
 	call("GET", "/wrong/runs/"+history.Runs[0].ID, "", 404, nil)
+	for i, run := range history.Runs {
+		route := path + "/runs/" + run.ID
+		payload := fmt.Sprintf(`{"requestId":"resolve-%d","expectedRevision":3,"expectedAttempt":%d}`, i, run.AttemptCount)
+		var result AutomationControlResponse
+		if i == 0 {
+			call("POST", route+"/release", payload, 200, &result)
+			require.EqualValues(t, 2, *result.Run.ReleasedFrom)
+			require.EqualValues(t, 3, *result.Run.Revision)
+			require.False(t, result.Run.Held)
+		} else {
+			call("POST", route+"/skip", payload, 400, nil)
+			payload = strings.TrimSuffix(payload, "}") + `,"reason":"obsolete"}`
+			call("POST", route+"/skip", payload, 200, &result)
+			require.Equal(t, "skipped", result.Run.Status)
+			require.Equal(t, "obsolete", result.Run.ErrorMessage)
+		}
+	}
+	require.NoError(t, svc.Tick(ctx, now))
+	call("PATCH", path, again, 200, &active)
+	require.Equal(t, now.Add(time.Minute), active.Automation.NextRunAt)
+	require.NoError(t, svc.Reconcile(ctx))
+	call("GET", path+"/runs", "", 200, &history)
+	require.Len(t, history.Runs, 3)
 	call("DELETE", path, "", 409, nil)
 }
