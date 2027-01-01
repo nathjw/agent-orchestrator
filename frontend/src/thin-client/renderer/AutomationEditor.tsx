@@ -301,7 +301,9 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 								: <p className="text-muted-foreground">{preview.isFetching ? "Checking schedule…" : "Preview unavailable"}</p>}
 						{preview.error && <Button variant="secondary" disabled={!preview.isEnabled} onClick={() => void preview.refetch()}>Retry preview</Button>}
 					</div>
-					<AgentSummary modelLabel={modelSummary(selection)} agent={draft.useMemories ? { ...draft, memoryScope: source } : draft} reviewingMemory={reviewMemory}
+					<AgentSummary modelLabel={modelSummary(selection)} switched={switched} reviewingMemory={reviewMemory}
+						agent={{ ...draft, memoryScope: draft.useMemories ? source : draft.memoryScope,
+							continueConversation: base?.continueConversation, checkpointName: base?.checkpointName }}
 						account={selection.accountLabel} projectId={draft.projectId ?? "Choose a project"}
 						repositories={result?.repositories} instructions={result?.workerInstructions} />
 					{base && <div aria-live="polite" className="space-y-2 border-t pt-4">
@@ -315,7 +317,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		</div>
 		{confirmation}
 		{review && base && <ConfirmDialog open title={review.title} confirmLabel={review.action}
-			description="Future runs start a new conversation. Earlier runs keep their original settings."
+			description={review.description}
 			confirmDisabled={!ready} onOpenChange={open => { if (!open) confirm(undefined); }} onConfirm={() => { confirm(undefined); void submit(); }}>
 			{review.switched && <p>Current · {base.projectId || "No repository"}</p>}
 			<p>Next run · {draft.projectId || "No repository"}</p>

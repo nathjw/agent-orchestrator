@@ -3584,13 +3584,15 @@ const authoring = {
 const reviewCaps = { ...authoring, agents: [{ ...authoring.agents[0], approvalModes: ["auto", "bypass-permissions"],
 	memoryStatus: "available", memoryScope: "host" }] };
 
-async function openOverview({ failPolicy = false, deviceEmail = "", projectId = "", enabled = false, checkpoint = false } = {}) {
+async function openOverview({ failPolicy = false, deviceEmail = "", projectId = "", enabled = false,
+	checkpoint = false, continueConversation = false, generation = 0 } = {}) {
 	const api = paired("Home", false, "", "g", true);
 	api.scheduleHost.failPolicy = failPolicy;
 	api.scheduleHost.deviceEmail = deviceEmail;
 	api.client.reconciled(0);
 	const row = { ...schedule, templateId: "custom", target: projectId ? "worktree" : "standalone", projectId, enabled, revision: 1,
 		...(checkpoint && { checkpointName: "cursor.txt", checkpointGeneration: 3 }),
+		...(generation && { checkpointGeneration: generation }), continueConversation,
 		...(deviceEmail ? { harness: "codex", approvalMode: "default", useMemories: false, memoryScope: "" } :
 			{ harness: "deepseek-harness", approvalMode: "bypass-permissions", useMemories: true, memoryScope: "host" }) };
 	const profile = deviceEmail ? { ...authoring, agents: [
@@ -3920,8 +3922,12 @@ it("pauses an archived workspace schedule without authorizing resume for the mis
 	expect(screen.getByText(/Couldn’t verify the saved login/)).toBeVisible();
 });
 
-it.each([false, true])("reviews inherited effort and retries a prompt-only project save with checkpoint=%s", async checkpoint => {
-	const api = await openOverview({ deviceEmail: "First", projectId: "same", checkpoint });
+it.each([[false, false], [true, false], [false, true], [true, true]])("reviews inherited effort and retries a prompt-only project save with checkpoint=%s and continuation=%s", async (checkpoint, continueConversation) => {
+	const api = await openOverview({ deviceEmail: "First", projectId: "same", checkpoint, continueConversation });
+	if (continueConversation) {
+		expect(screen.getByText("Continue conversation")).toBeVisible();
+		expect(screen.queryByText("No shared history")).toBeNull();
+	}
 	vi.useFakeTimers();
 	const launch = (effort: string) => api.respond("getTaskLaunch", { defaults: {
 		projectId: "same", worker: "codex", config: { model: "worker", effort },
@@ -3938,15 +3944,20 @@ it.each([false, true])("reviews inherited effort and retries a prompt-only proje
 	] });
 	expect(button("Save changes")).toBeEnabled();
 	await act(async () => { fireEvent.click(button("Save changes")); });
-	if (checkpoint) {
-		expect(screen.getByRole("dialog", { name: "Keep checkpoint?" })).toHaveTextContent("Checkpoint cursor.txt (generation 3) will be kept");
+	if (checkpoint || continueConversation) {
+		const review = screen.getByRole("dialog", { name: "Keep checkpoint?" });
+		if (checkpoint) expect(review).toHaveTextContent("Checkpoint cursor.txt (generation 3) will be kept");
+		if (continueConversation) {
+			expect(review).toHaveTextContent("reuse the conversation from the last successful run");
+			expect(review).not.toHaveTextContent("Future runs start a new conversation");
+		}
 		expect(writes()).toHaveLength(0);
 		await act(async () => { fireEvent.click(button("Keep checkpoint")); });
 	}
 	await api.respond("getAutomationCapabilities", api.caps);
 	await launch("low");
 	expect(writes()).toHaveLength(1);
-	if (checkpoint) expect(writes()[0].args.body).toMatchObject({ prompt: "Keep my request", confirmCheckpointGeneration: 3 });
+	if (checkpoint || continueConversation) expect(writes()[0].args.body).toMatchObject({ prompt: "Keep my request", confirmCheckpointGeneration: checkpoint ? 3 : 0 });
 	await api.respond("updateAutomation", {}, 504);
 	await api.respond("getAutomation", { automation: checkpoint ? { ...api.row, checkpointGeneration: 4 } : api.row });
 	await api.respond("getAutomationCapabilities", api.caps);
@@ -3960,4 +3971,45 @@ it.each([false, true])("reviews inherited effort and retries a prompt-only proje
 	await launch("high");
 	expect(writes()).toHaveLength(2);
 	expect(writes()[1].args).toEqual(writes()[0].args);
+});
+
+it("reviews a memory-only change with a conversation checkpoint", async () => {
+	const api = await openOverview({ continueConversation: true, generation: 6 });
+	vi.useFakeTimers();
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	fireEvent.click(button(/^Use memories/));
+	fireEvent.click(screen.getByRole("switch", { name: "Use memories" }));
+	back();
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", api.preview);
+	fireEvent.click(button("Save changes"));
+	expect(screen.getByRole("dialog", { name: "Keep checkpoint?" })).toHaveTextContent("already in the conversation");
+	await act(async () => { fireEvent.click(button("Keep checkpoint")); });
+	await api.respond("getAutomationCapabilities", api.caps);
+	expect(api.calls.find(call => call.op === "updateAutomation")?.args.body)
+		.toMatchObject({ useMemories: false, memoryScope: "", confirmCheckpointGeneration: 6 });
+});
+
+it("clears the conversation checkpoint on a confirmed workspace move", async () => {
+	const api = await openOverview({ deviceEmail: "First", projectId: "same", continueConversation: true });
+	vi.useFakeTimers();
+	const launch = { defaults: { projectId: "same", worker: "codex", config: {} } };
+	await api.respond("getTaskLaunch", launch);
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	await api.respond("getTaskLaunch", launch);
+	fireEvent.click(button(/^same.*Private checkout/));
+	fireEvent.click(button("No repository"));
+	back();
+	await api.respond("getAutomationCapabilities", api.caps);
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", api.preview);
+	fireEvent.click(button("Save changes"));
+	const review = screen.getByRole("dialog", { name: "Change workspace?" });
+	expect(review).toHaveTextContent("clears the retained conversation");
+	await act(async () => { fireEvent.click(button("Change workspace")); });
+	await api.respond("getAutomationCapabilities", api.caps);
+	expect(api.calls.find(call => call.op === "updateAutomation")?.args.body)
+		.toMatchObject({ target: "standalone", confirmCheckpointGeneration: 0 });
 });

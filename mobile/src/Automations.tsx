@@ -1,4 +1,4 @@
-import { setupFailure, workspaceFields } from "../../packages/product-ui/src/schedule-workspace";
+import { conversationSummary, setupFailure, workspaceFields } from "../../packages/product-ui/src/schedule-workspace";
 import { Fragment, useLayoutEffect, useState } from "react";
 import { CalendarClock, ChevronDown, CirclePause, FileText, Folder, History, MessageSquare, Plus, Search } from "lucide-react";
 import { bridgeIdentifier, definitions, historyPage, readAutomation, scheduleClock, scheduleLabel, useAutomationPages, useRunResults, versionPage, runResult, terminalRun, type Schedule } from "./automationModel";
@@ -98,7 +98,7 @@ function SavedBrief({ row, agent, client }: { row: Automation; agent: ScheduledA
 		{row.projectId && preview.error && <p role="alert">{preview.error.body?.message || "Could not verify repository branches."}</p>}
 		<button className="ghost" disabled={!client || !agent.valid} onClick={() => show(true)}><FileText />Preview full brief</button>
 		{open && (!agent.issue && preview.verified && preview.value ?
-			<AgentBrief project={row.projectId} profile={selectionOf(row)} agent={agent} enabled={row.enabled} prompt={row.prompt} preview={preview.value} close={close} /> :
+			<AgentBrief schedule={row} project={row.projectId} profile={selectionOf(row)} agent={agent} enabled={row.enabled} prompt={row.prompt} preview={preview.value} close={close} /> :
 			<Sheet title="Agent brief" close={close}>
 				{agent.issue ? <p role="alert">{agent.issue}</p> : <ReadStatus query={preview} name="brief" client={client} />}
 			</Sheet>)}
@@ -114,6 +114,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const [selected, select] = useState<{ row: AutomationRun; source: HTMLButtonElement }>();
 	const query = useLive(client, project, JSON.stringify(target), (api, signal) => readAutomation(api, signal, target));
 	const definition = query.value;
+	const conversation = conversationSummary(definition);
 	// The editor and its retry ID are scoped to the instance, independent
 	// of the workspace. Replace the route without adding a Back entry.
 	useLayoutEffect(() => {
@@ -267,7 +268,10 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 					<LaunchFacts row={definition} agent={canEdit ? agent : undefined} />
 					{standalone || definition.target === "worktree" ? <>
 						<Fact icon={Folder} name={standalone ? "No repository" : "Project"}>{standalone ? "New temporary folder" : projectLabel}</Fact>
-						<Fact icon={MessageSquare} name="New conversation" note="Auto Review and Auto Merge off">No shared history</Fact>
+						<Fact icon={MessageSquare} name={conversation.title} note="Auto Review and Auto Merge off">
+							{conversation.detail}
+						</Fact>
+						{definition.checkpointName && <Fact icon={FileText} name="Checkpoint file">{definition.checkpointName}</Fact>}
 						<Fact icon={FileText} name="Tools and artifacts">Available</Fact>
 					</> : <Fact icon={Folder} name="Project" note={capitalise(definition.kind)}>{projectLabel}</Fact>}
 					<Fact icon={CalendarClock} name="Schedule" note={definition.timezone}><span className="schedule-prompt">{scheduleLabel(definition.rrule)}</span></Fact>

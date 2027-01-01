@@ -145,7 +145,7 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 				<strong>{failedLaunch || !Number.isFinite(timestamp(run.startedAt)) ? "Configured agent" : "Effective agent"}</strong>
 				{settings ? <>
 					<p>{agent || "Agent unavailable"} · {settings.model || "Default model"}</p>
-					{scheduled && <p>{settings.projectId || "No repository"} · New conversation</p>}
+					{scheduled && <p>{settings.projectId || "No repository"} · {settings.continueConversation ? "Continue conversation" : "New conversation"}</p>}
 					<p>Effort · {settings.effort || "Agent default"}</p>
 					<p>Account · {settings.accountId || "Default login"}</p>
 					{settings.approvalMode && <p>Saved policy · {policyLabel(settings.harness, settings.approvalMode)}</p>}

@@ -1,7 +1,7 @@
-import { disposable, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
+import { conversationSummary, disposable, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
 import { useMemo } from "react";
 import { CalendarClock, Clock, Layers, ShieldCheck } from "lucide-react";
-import type { AutomationCapabilities, AutomationPreview, ScheduleSelection } from "./client";
+import type { Automation, AutomationCapabilities, AutomationPreview, ScheduleSelection } from "./client";
 import { Choice, ProviderFields } from "./WorkFields";
 import { LaunchApproval } from "./LaunchApproval";
 import { MemorySwitch } from "./LaunchMemories";
@@ -43,7 +43,7 @@ function AgentSettings({ draft, agent, change, refresh }: Settings) {
 				available={!!options} refresh={refresh} change={pick => update({ ...p, approvalMode: pick?.mode ?? "" })} />
 			<MemorySwitch choice={memory} enabled={p.useMemories}
 				change={enabled => update({ ...p, useMemories: enabled, memoryScope: enabled ? agent.memoryScope! : "" })} />
-			{memory.key ? <small>New conversations can use {memory.note}.</small> :
+			{memory.key ? <small>Runs can use {memory.note}.</small> :
 				agent.unconfigured && <small>Set a memory folder in host settings or run with memories off.</small>}
 		</>}
 		{issue && <p role="alert">{issue}</p>}
@@ -115,8 +115,10 @@ export function Checkouts({ project, rows, pinned }: { project: string; rows?: R
 	</div>;
 }
 
-function WorkspaceSettings({ draft, c, change, preview, workspaceError, agent, issue }: Settings) {
+function WorkspaceSettings({ draft, c, change, preview, workspaceError, agent, issue, schedule }: Settings) {
 	const { projectId = "" } = draft;
+	const switched = projectId !== null && projectId !== (schedule?.projectId ?? "");
+	const conversation = conversationSummary(schedule, switched);
 	const choices = projectChoices(c);
 	return <>
 		{c.worktree && (!draft.base || c.workspaceUpdates) && (choices.length > 0 || projectId !== "") && <>
@@ -127,9 +129,11 @@ function WorkspaceSettings({ draft, c, change, preview, workspaceError, agent, i
 			{projectId !== "" && <Choice label="Project" value={projectId ?? ""} change={projectId => change({ ...draft, projectId })}
 				rows={[["", "Choose a project", true], ...choices.map(({ value, label }): [string, string] => [value, label])]} />}
 		</>}
-		{projectId === "" ? <p>Each run starts a new conversation in a temporary folder. No previous messages or working files are shared.</p> :
-			<><p>New conversation · Private checkout for each run</p>
-				<Checkouts project={projectId || ""} rows={preview?.repositories} /></>}
+		{schedule?.continueConversation ? <p>{conversation.detail}</p> : projectId === "" ?
+			<p>Each run starts a new conversation in a temporary folder. No previous messages or working files are shared.</p> :
+			<p>New conversation · Private checkout for each run</p>}
+		{schedule?.checkpointName && <p>Checkpoint file · {schedule.checkpointName}{switched && " · Starts empty"}</p>}
+		{projectId && <Checkouts project={projectId} rows={preview?.repositories} />}
 		{(workspaceError || issue) && <p role="alert">{workspaceError || issue}</p>}
 		<small>{disposable}</small>
 		<small>{agent.recipient} · {agent.policy.summary} · {draft.profile.useMemories ? agent.memory.note : "AO memories off"}</small>
@@ -138,6 +142,7 @@ function WorkspaceSettings({ draft, c, change, preview, workspaceError, agent, i
 }
 
 interface Settings {
+	schedule?: Automation;
 	workspaceError?: string;
 	agent: ScheduledAgent;
 	refresh: () => void;
@@ -150,7 +155,8 @@ interface Settings {
 }
 
 export function scheduleSections(settings: Settings): SettingSection[] {
-	const { draft, agent } = settings;
+	const { draft, agent, schedule } = settings;
+	const conversation = conversationSummary(schedule, draft.projectId !== (schedule?.projectId ?? ""));
 	return [
 		{ name: "Agent", summary: agent.recipient, detail: agent.modelLabel, fields: <AgentSettings {...settings} />,
 			shortcuts: [
@@ -160,12 +166,13 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 		{ name: "Schedule", summary: timingLabel(draft.timing), detail: join(draft.timing.timezone, !draft.enabled && "Paused"),
 			fields: <ScheduleSettings {...settings} /> },
 		{ name: "Workspace", summary: draft.projectId === null ? "Choose project" : draft.projectId || "No repository",
-			detail: draft.projectId === null ? "Select a workspace" : draft.projectId ? "Private checkout · New conversation" : "Temporary folder · Fresh conversation",
+			detail: draft.projectId === null ? "Select a workspace" : join(draft.projectId ? "Private checkout" : "Temporary folder", conversation.title),
 			fields: <WorkspaceSettings {...settings} /> },
 	];
 }
 
-export function AgentBrief({ prompt, preview, enabled, close, profile, agent, project }: {
+export function AgentBrief({ prompt, preview, enabled, close, profile, agent, project, schedule }: {
+	schedule?: Automation;
 	project: string;
 	prompt: string; enabled: boolean; preview: AutomationPreview; close: () => void; profile: ScheduleSelection; agent: ScheduledAgent;
 }) {
@@ -178,7 +185,8 @@ export function AgentBrief({ prompt, preview, enabled, close, profile, agent, pr
 		<div className="schedule-prompt">{prompt.trim()}</div>
 		<strong>Added by AO</strong>
 		<div className="schedule-prompt">{preview.workerInstructions || "This host doesn’t provide the full worker instructions."}</div>
-		<small>Each run starts a new conversation in a {project ? "private checkout" : "temporary folder with no repository"}. {disposable}
+		<small>{schedule?.continueConversation ? conversationSummary(schedule, schedule.projectId !== project).detail :
+			`Each run starts a new conversation in a ${project ? "private checkout" : "temporary folder with no repository"}.`} {disposable}
 			Normal tools and artifacts are available. Auto Review and Auto Merge are off. Work-item permissions are separate.</small>
 	</Sheet>;
 }
