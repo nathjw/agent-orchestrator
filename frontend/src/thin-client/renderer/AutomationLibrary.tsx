@@ -190,6 +190,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 		setEdit(startEditing(caps, item, toggle, view.projectId ?? ""));
 	};
 	const editor = edit && <AutomationEditor host={host} checkingCapabilities={capabilities.isFetching} caps={canWrite ? caps : undefined} reconnect={reconnect} edit={edit} setEdit={setEdit}
+		recheckCapabilities={async () => (await capabilities.refetch({ throwOnError: true })).data}
 		refresh={() => { void capabilities.refetch(); void query.refetch(); }}
 		close={item => {
 			setEdit(undefined);

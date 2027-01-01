@@ -1748,3 +1748,79 @@ it("clears an incompatible approval policy on switch and never selects bypass au
 	await waitFor(() => expect(button("Save changes")).toBeEnabled());
 	expect(previews.at(-1)).toMatchObject({ target: "worktree", approvalMode: "bypass-permissions" });
 });
+
+it("rechecks the destination folder while confirming a switch even if the memory scope stays project", async () => {
+	const caps = { ...capabilities, agents: [{ ...codex, memoryKey: "host" }], workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const { user, server, writes } = await authoring({ ...standalone, harness: "codex", approvalMode: "default",
+		accountId: account.id, useMemories: true, memoryScope: "host" }, caps);
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	const project = (memoryKey: string) => ({ ...caps, agents: [{ ...codex, memoryScope: "project", memoryKey }] });
+	server.projectCaps = project("original");
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await user.click(await screen.findByRole("button", { name: "Confirm project memories" }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	server.projectCaps = project("replacement");
+	await user.click(button("Change workspace"));
+	const review = await screen.findByRole("button", { name: "Confirm project memories" });
+	expect(writes).toHaveLength(0);
+	expect(button("Save changes")).toBeDisabled();
+	await user.click(review);
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await waitFor(() => expect(writes).toHaveLength(1));
+});
+
+it("reconfirms the rotated memory key after a restart without unlocking or rewriting a pending save", async () => {
+	const caps = { ...capabilities, agents: [{ ...codex, memoryKey: "first" }] };
+	const { user, server, writes, disconnect, reconnect } = await authoring({ ...standalone, harness: "codex",
+		approvalMode: "default", accountId: account.id, useMemories: true, memoryScope: "host" }, caps);
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	await user.click(button("Edit"));
+	input("Instructions", "Keep the original request");
+	server.save.mockRejectedValueOnce(new TypeError("lost receipt"));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText(/Save unconfirmed/);
+	await disconnect();
+	server.caps = { ...caps, agents: [{ ...codex, memoryKey: "rotated" }] };
+	await reconnect();
+	const review = await screen.findByRole("button", { name: "Confirm host memories" });
+	expect(button("Check save")).toBeDisabled();
+	await waitFor(() => expect(review).toBeEnabled());
+	await user.click(review);
+	expect(screen.getByLabelText("Instructions")).toBeDisabled();
+	await waitFor(() => expect(button("Check save")).toBeEnabled());
+	await user.click(button("Check save"));
+	await screen.findByText("Next run");
+	expect(writes).toHaveLength(2);
+	expect(writes[1]).toEqual(writes[0]);
+});
+
+it("keeps a concurrent policy reduction when rebasing a workspace-only change", async () => {
+	const caps = { ...capabilities, agents: [{ ...deepseek, approvalModes: ["auto", "bypass-permissions"] }],
+		workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const { user, server, writes } = await authoring({ ...standalone, approvalMode: "bypass-permissions" }, caps);
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	server.save.mockImplementationOnce(async () => {
+		server.item = { ...standalone, revision: 2, approvalMode: "auto" };
+		return json({ code: "AUTOMATION_REVISION_CONFLICT", message: "Changed" }, 409);
+	});
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await screen.findByText(/Current on host · v2/);
+	await user.click(button("Apply my edits to latest"));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await screen.findByText("Next run");
+	expect(writes.at(-1)).toMatchObject({ expectedRevision: 2, projectId: "demo", approvalMode: "auto" });
+});

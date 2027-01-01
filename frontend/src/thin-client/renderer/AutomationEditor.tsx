@@ -17,7 +17,7 @@ import { useAutomationAgent } from "./useAutomationAgent";
 import { AgentFields, AgentSummary } from "./AutomationAgent";
 import { control, field, multiline, ScheduleFields, Upcoming } from "./AutomationSchedule";
 import {
-	canToggle, changes, describe, editable, policies, memoryLabel, policyLabel, mutation, previewInput, rebase, scheduleError, startEditing, supported,
+	canToggle, changes, describe, editable, policies, memoryLabel, policyError, policyLabel, mutation, previewInput, rebase, scheduleError, startEditing, supported,
 	type Draft, type Editing,
 } from "./automation-draft";
 import {
@@ -28,6 +28,7 @@ type Props = {
 	host: RemoteHost;
 	caps?: Capabilities;
 	checkingCapabilities: boolean;
+	recheckCapabilities: () => Promise<Capabilities | undefined>;
 	edit: Editing;
 	setEdit: (edit: Editing) => void;
 	close: (saved?: Automation) => void;
@@ -47,7 +48,7 @@ function Comparison({ label, draft }: { label: string; draft: Draft }) {
 	</section>;
 }
 
-export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEdit, close, refresh, reconnect }: Props) {
+export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapabilities, edit, setEdit, close, refresh, reconnect }: Props) {
 	const { base, draft, pending, toggle } = edit;
 	const cache = useQueryClient();
 	const current = useAutomation(host, base?.id ?? "", !!base);
@@ -127,8 +128,19 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 		sending.current = true;
 		setBusy(true);
 		setError("");
-		setEdit({ ...edit, pending: write });
 		try {
+			// A directory can change without changing the scope. A failed preflight
+			// has not dispatched a write and must not create an uncertain receipt.
+			if (!pausing && draft.useMemories) {
+				const fresh = await recheckCapabilities().catch(() => undefined);
+				const agent = fresh?.agents?.find(a => a.harness === draft.harness);
+				if (!fresh || !supported(fresh) || workspaceIssue(fresh, draft.projectId, base?.projectId) ||
+					!agent || policyError(agent, draft) || agent.memoryKey !== edit.memoryKey) {
+					setError("Could not verify the reviewed memory source and agent. Review settings before saving.");
+					return;
+				}
+			}
+			setEdit({ ...edit, pending: write });
 			const saved = await saveAutomation(host, write, base);
 			const key = ["automations", host.hostId, host.url, host.revision];
 			// An idempotent replay returns the original receipt even if another
@@ -170,7 +182,18 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 		: loginChanged ? "The default login changed. Choose an account and review the approval policy before saving."
 		: pending ? error || (!pausing && selection.problem) : stale ? "Automation changed. Your edits have been kept."
 		: current.error?.message ?? (error || (!pausing && selection.problem));
+	const confirmMemory = reviewMemory && <Button variant="secondary" disabled={checkingCapabilities || busy || !available}
+		onClick={() => {
+			if (pending || toggle) {
+				// Only renew consent for the same scope. Never rewrite a retry.
+				setError("");
+				setEdit({ ...edit, memoryKey: selection.choice?.memoryKey });
+			} else change({ useMemories: true, memoryScope: source });
+		}}>
+		Confirm {source} memories{source === "host" && draft.projectId ? " (fallback)" : ""}
+	</Button>;
 	const feedback = <>
+		{(pending || toggle) && !pausing && source === draft.memoryScope && confirmMemory}
 		{problem && <div role="alert" className="space-x-2 rounded-md bg-warning/10 p-3 text-warning">
 			{problem} {!online && reconnect && <Button variant="secondary" onClick={reconnect}>Reconnect</Button>}
 			{online && (!pending || loginChanged || !selection.ready) && (stale && !toggle && !pending ? <Button variant="secondary" onClick={() => setComparing(true)}>Compare</Button>
@@ -250,10 +273,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 									setEdit({ ...edit, logins, selecting: true, draft: { ...draft, harness, model, effort, accountId: "",
 										approvalMode: "", useMemories: false, memoryScope: "" } });
 								}} />
-							{reviewMemory && <Button variant="secondary" disabled={checkingCapabilities}
-								onClick={() => change({ useMemories: true, memoryScope: source })}>
-								Confirm {source} memories{source === "host" && draft.projectId ? " (fallback)" : ""}
-							</Button>}
+							{!pending && confirmMemory}
 							<ScheduleFields draft={draft} change={change} caps={options} preview={result}
 								error={invalid || preview.error?.message} />
 						</fieldset>

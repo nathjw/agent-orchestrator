@@ -147,10 +147,14 @@ function ruleChanged({ draft, initial, base }: Editing) {
 	return before.rrule !== after.rrule || before.cron !== after.cron;
 }
 
-function agentChanged({ draft, initial }: Editing) {
-	return draft.useMemories !== initial.useMemories || draft.memoryScope !== initial.memoryScope ||
-		draft.approvalMode !== initial.approvalMode || draft.accountId !== initial.accountId || draft.harness !== initial.harness ||
+function selectionChanged({ draft, initial }: Editing) {
+	return draft.approvalMode !== initial.approvalMode || draft.accountId !== initial.accountId || draft.harness !== initial.harness ||
 		draft.model !== initial.model || draft.effort !== initial.effort;
+}
+
+function agentChanged(edit: Editing) {
+	const { draft, initial } = edit;
+	return selectionChanged(edit) || draft.useMemories !== initial.useMemories || draft.memoryScope !== initial.memoryScope;
 }
 
 export function scheduleError(draft: Draft, caps: Capabilities) {
@@ -216,10 +220,13 @@ export function rebase(edit: Editing, current: Automation, caps: Capabilities) {
 		if (draft[key] !== initial[key]) Object.assign(next.draft, { [key]: draft[key] });
 	}
 	if (draft.projectId !== initial.projectId) next.draft.projectId = draft.projectId;
-	if (agentChanged(edit) || draft.projectId !== initial.projectId) {
-		next.draft = { ...next.draft, ...agentFields(draft) };
-		next.memoryKey = edit.memoryKey;
+	if (selectionChanged(edit)) next.draft = { ...next.draft, ...agentFields(draft) };
+	else if (draft.useMemories !== initial.useMemories || draft.memoryScope !== initial.memoryScope && next.draft.useMemories) {
+		next.draft.useMemories = draft.useMemories;
+		next.draft.memoryScope = draft.memoryScope;
 	}
+	// The destination catalog does not imply consent on the latest revision.
+	if (next.draft.useMemories) next.memoryKey = edit.memoryKey;
 	if (ruleChanged(edit)) {
 		const { repeat, at, selected, minutes, cron, rrule } = draft;
 		next.draft = { ...next.draft, repeat, at, selected, minutes, cron, rrule };
