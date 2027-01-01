@@ -177,14 +177,7 @@ func testCheckpoint(t *testing.T, project, memories bool) {
 		host.answers <- answer
 		waitTurn(t, st, c.SessionID)
 		if action == "retry" {
-			db, err := sql.Open("sqlite", filepath.Join(root, "ao.db"))
-			require.NoError(t, err)
-			_, err = db.ExecContext(ctx, `CREATE TRIGGER fail_checkpoint BEFORE UPDATE OF checkpoint_generation ON automations BEGIN SELECT RAISE(ABORT,'simulated write failure'); END;`)
-			require.NoError(t, err)
-			require.ErrorContains(t, host.svc.Reconcile(ctx), "simulated write failure")
-			_, err = db.ExecContext(ctx, "DROP TRIGGER fail_checkpoint")
-			require.NoError(t, err)
-			require.NoError(t, db.Close())
+			failCheckpointCommit(t, ctx, root, host.svc)
 			failed, err := host.svc.Detail(ctx, a.ID, *rec.AutomationRunID)
 			require.NoError(t, err)
 			require.Equal(t, "checkpoint-finalize", failed.Run.Stage)
@@ -242,6 +235,13 @@ func testCheckpoint(t *testing.T, project, memories bool) {
 			scheduleRequest(t, host.router, "GET", base+"/checkpoint/cursor.txt", "", 200, &missing)
 			require.Equal(t, "missing", missing.Checkpoint.Status)
 			require.Empty(t, missing.Text)
+			var definition controllers.AutomationEnvelope
+			scheduleRequest(t, host.router, "GET", base, "", 200, &definition)
+			require.Equal(t, "missing", definition.Automation.Checkpoint.Status)
+			var page controllers.ListAutomationsResponse
+			scheduleRequest(t, host.router, "GET", "automations", "", 200, &page)
+			require.Len(t, page.Automations, 1)
+			require.Equal(t, definition.Automation.Checkpoint, page.Automations[0].Checkpoint)
 		}
 	}
 	data, err := os.ReadFile(index)
@@ -318,4 +318,164 @@ func registerCheckpointArtifact(t *testing.T, ctx context.Context, c ports.ChatS
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	require.Equal(t, status, resp.StatusCode, string(body))
+}
+
+func failCheckpointCommit(t *testing.T, ctx context.Context, root string, svc *automation.Service) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(root, "ao.db"))
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `CREATE TRIGGER fail_checkpoint BEFORE UPDATE OF checkpoint_generation ON automations BEGIN SELECT RAISE(ABORT,'simulated write failure'); END;`)
+	require.NoError(t, err)
+	require.ErrorContains(t, svc.Reconcile(ctx), "simulated write failure")
+	_, err = db.ExecContext(ctx, "DROP TRIGGER fail_checkpoint")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+}
+
+// Stop between provider completion and scheduler reconciliation. The signed
+// session is still live, but the assigned turn can no longer register state.
+func TestAutomationCheckpointAfterTurn(t *testing.T) {
+	host := completedCheckpointTurn(t, false)
+	ctx := t.Context()
+	rec, err := host.sessions.GetRecord(ctx, host.config.SessionID)
+	require.NoError(t, err)
+	require.False(t, rec.IsTerminated)
+	require.Empty(t, host.run.TurnResult)
+	registerCheckpointArtifact(t, ctx, host.config, rec.Metadata.ArtifactDir, "cursor.txt", "late", 409)
+	require.NoError(t, host.svc.Reconcile(ctx))
+	after, ok, err := host.store.GetAutomationRun(ctx, host.run.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Empty(t, after.Checkpoint.Outputs)
+	require.Equal(t, "checkpoint-output", after.Stage)
+	current, err := host.svc.Get(ctx, host.run.AutomationID)
+	require.NoError(t, err)
+	require.Zero(t, current.CheckpointGeneration)
+	require.Empty(t, current.CheckpointHead.Inputs)
+}
+
+func TestAutomationCheckpointRetryConflict(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		t.Run(fmt.Sprintf("held=%t", held), func(t *testing.T) {
+			host := completedCheckpointTurn(t, true)
+			ctx := t.Context()
+			failCheckpointCommit(t, ctx, host.root, host.svc)
+			base := "automations/" + string(host.run.AutomationID)
+			route := base + "/runs/" + string(host.run.ID)
+			var queued controllers.AutomationControlResponse
+			scheduleRequest(t, host.router, "POST", route+"/retry", `{"requestId":"rerun","expectedRevision":1,"expectedAttempt":1}`, 200, &queued)
+			revision := 1
+			if held {
+				scheduleRequest(t, host.router, "POST", base+"/archive", `{"requestId":"archive","expectedRevision":1}`, 200, nil)
+				scheduleRequest(t, host.router, "POST", base+"/restore", `{"requestId":"restore","expectedRevision":2}`, 200, nil)
+				revision = 3
+			}
+			pending, found, err := host.store.GetAutomationRun(ctx, domain.AutomationRunID(queued.Run.ID))
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Equal(t, held, pending.Held)
+			require.Equal(t, domain.AutomationRunPending, pending.Status)
+			require.Equal(t, host.run.ID, pending.RetryOf)
+			body := fmt.Sprintf(`{"requestId":"finish","expectedRevision":%d,"expectedAttempt":1,"expectedGeneration":0}`, revision)
+			scheduleRequest(t, host.router, "POST", route+"/retry-finalization", body, 409, nil)
+			original, err := host.svc.Detail(ctx, host.run.AutomationID, host.run.ID)
+			require.NoError(t, err)
+			require.Equal(t, domain.AutomationRunFailed, original.Run.Status)
+			require.Equal(t, "checkpoint-finalize", original.Run.Stage)
+			current, err := host.svc.Get(ctx, host.run.AutomationID)
+			require.NoError(t, err)
+			require.Zero(t, current.CheckpointGeneration)
+			require.Empty(t, current.CheckpointHead.Inputs)
+		})
+	}
+}
+
+func TestAutomationCheckpointReadFailure(t *testing.T) {
+	host := completedCheckpointTurn(t, true)
+	ctx := t.Context()
+	require.NoError(t, host.svc.Reconcile(ctx))
+	base := "automations/" + string(host.run.AutomationID)
+	var queued controllers.AutomationControlResponse
+	scheduleRequest(t, host.router, "POST", base+"/run-now", `{"requestId":"next","expectedRevision":1}`, 200, &queued)
+	// Make only the pin lookup fail while leaving the selected row intact.
+	db, err := sql.Open("sqlite", filepath.Join(host.root, "ao.db"))
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.ExecContext(ctx, "ALTER TABLE automation_checkpoint_files RENAME TO temporarily_unavailable")
+	require.NoError(t, err)
+	for _, path := range []string{base + "/checkpoint/cursor.txt", base, "automations"} {
+		t.Run(path, func(t *testing.T) {
+			body := scheduleRequest(t, host.router, "GET", path, "", 500, nil)
+			require.Contains(t, body, "CHECKPOINT_READ_FAILED")
+			require.NotContains(t, body, "no such table")
+		})
+	}
+	now := host.run.ScheduledFor
+	_, claimed, err := host.store.ClaimNextAutomationRun(ctx, now, now.Add(time.Minute))
+	require.Error(t, err)
+	require.False(t, claimed)
+	pending, ok, err := host.store.GetAutomationRun(ctx, domain.AutomationRunID(queued.Run.ID))
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, domain.AutomationRunPending, pending.Status)
+	require.Zero(t, pending.AttemptCount)
+	require.Nil(t, pending.Checkpoint)
+	_, err = db.ExecContext(ctx, "ALTER TABLE temporarily_unavailable RENAME TO automation_checkpoint_files")
+	require.NoError(t, err)
+	next, claimed, err := host.store.ClaimNextAutomationRun(ctx, now, now.Add(time.Minute))
+	require.NoError(t, err)
+	require.True(t, claimed)
+	require.Equal(t, pending.ID, next.ID)
+	require.Equal(t, "ready", next.Checkpoint.Status)
+	require.Equal(t, host.run.Checkpoint.Outputs, next.Checkpoint.Inputs)
+	ref := next.Checkpoint.Inputs[0]
+	ref.Version++
+	_, err = host.store.ReadCheckpoint(ctx, next.AutomationID, ref)
+	require.ErrorIs(t, err, domain.ErrCheckpointMissing)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = host.store.ReadCheckpoint(cancelled, next.AutomationID, next.Checkpoint.Inputs[0])
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+type checkpointTurn struct {
+	checkpointRuntime
+	store  *sqlite.Store
+	root   string
+	run    domain.AutomationRun
+	config ports.ChatStartConfig
+}
+
+func completedCheckpointTurn(t *testing.T, save bool) checkpointTurn {
+	t.Helper()
+	ctx := t.Context()
+	root := t.TempDir()
+	st, err := sqlitetest.Open(root)
+	require.NoError(t, err)
+	now := time.Now().UTC().Truncate(time.Minute)
+	host := startCheckpointFixture(t, ctx, root, t.TempDir(), st, &now)
+	t.Cleanup(host.close)
+	input := standaloneInput()
+	input.CheckpointName = "cursor.txt"
+	a, err := host.svc.Create(ctx, input)
+	require.NoError(t, err)
+	now = a.NextRunAt
+	require.NoError(t, host.svc.Tick(ctx, now))
+	var launch checkpointLaunch
+	select {
+	case launch = <-host.calls:
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing invocation")
+	}
+	rec, err := host.sessions.GetRecord(ctx, launch.cfg.SessionID)
+	require.NoError(t, err)
+	if save {
+		registerCheckpointArtifact(t, ctx, launch.cfg, rec.Metadata.ArtifactDir, "cursor.txt", "state", 200)
+	}
+	host.answers <- "done"
+	waitTurn(t, st, rec.ID)
+	run, ok, err := st.GetAutomationRun(ctx, *rec.AutomationRunID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	return checkpointTurn{checkpointRuntime: host, store: st, root: root, run: run, config: launch.cfg}
 }

@@ -23,6 +23,9 @@ func archivedConflict() error {
 }
 
 func controlError(err error) error {
+	if errors.Is(err, domain.ErrCheckpointMissing) {
+		return apierr.Conflict("CHECKPOINT_MISSING", "The captured checkpoint is missing or invalid", nil)
+	}
 	if errors.Is(err, domain.ErrAutomationChanged) {
 		return apierr.Conflict("AUTOMATION_STATE_CONFLICT", "Automation or attempt changed. Refresh before trying again.", nil)
 	}

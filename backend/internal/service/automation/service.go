@@ -275,6 +275,9 @@ func (s *Service) List(ctx context.Context, filter domain.AutomationFilter) (dom
 	}
 	ids := make([]domain.AutomationID, 0, len(page.Items))
 	for _, item := range page.Items {
+		if _, err := s.checkpointContent(ctx, item.ID, item.CheckpointHead); err != nil {
+			return domain.AutomationPage{}, err
+		}
 		ids = append(ids, item.ID)
 	}
 	latest, err := s.store.ListLatestAutomationRuns(ctx, ids)

@@ -1570,10 +1570,13 @@ SELECT a.id FROM session_artifacts a
 JOIN sessions s ON a.session_id=s.id
 JOIN automation_runs r ON s.automation_run_id=r.id
 JOIN session_artifact_versions v ON v.session_id=s.id AND v.path=a.path
+JOIN conversation_turns t ON t.id=r.chat_turn_id AND t.handled_by_session_id=s.id
+JOIN conversations c ON c.id=t.conversation_id AND c.current_session_id=s.id AND c.active_branch_id=t.branch_id
 WHERE a.session_id=? AND a.path=? AND a.registered_at IS NOT NULL
     AND v.version=? AND v.sha256=? AND v.size=?
     AND r.id=? AND s.automation_invocation AND NOT s.is_terminated
-    AND r.chat_turn_id<>'' AND r.turn_result='' AND NOT r.stop_requested
+    AND t.state='running' AND t.handled_by_review_id IS NULL
+    AND r.turn_result='' AND NOT r.stop_requested
     AND r.status IN ('spawning','running') AND (r.session_id IS NULL OR r.session_id=s.id)
 `
 
@@ -1744,6 +1747,7 @@ func (q *Queries) RequestAutomationStop(ctx context.Context, arg RequestAutomati
 const retryCheckpointFinalization = `-- name: RetryCheckpointFinalization :one
 UPDATE automation_runs SET status='completed', stage='completed', error_message=NULL, checkpoint=?, updated_at=?
 WHERE automation_runs.id=? AND status='failed' AND stage='checkpoint-finalize' AND NOT stop_requested
+    AND NOT EXISTS (SELECT 1 FROM automation_runs retry WHERE retry.retry_of=automation_runs.id AND retry.status='pending')
     AND NOT EXISTS (SELECT 1 FROM automation_runs other WHERE other.automation_id=automation_runs.automation_id
         AND other.status IN ('spawning','running'))
 RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint

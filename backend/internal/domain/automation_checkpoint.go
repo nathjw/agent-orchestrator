@@ -3,11 +3,16 @@ package domain
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"unicode/utf8"
 )
 
 const MaxCheckpointBytes = 256 << 10
+
+// ErrCheckpointMissing means the selected pin is absent or failed verification.
+// Storage and cancellation errors are returned separately so claims can retry.
+var ErrCheckpointMissing = errors.New("checkpoint file missing or invalid")
 
 // A run consumes the files selected at claim. Outputs identify the exact
 // registrations, including candidates that never became the current head.

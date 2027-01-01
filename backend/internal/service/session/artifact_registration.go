@@ -75,6 +75,9 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, re
 		registrations = append(registrations, registration)
 	}
 	registered, found, err := s.store.AddSessionArtifacts(ctx, id, registrations, s.clock())
+	if checkpoint != "" && errors.Is(err, domain.ErrSessionChanged) {
+		return ArtifactRegistration{}, apierr.Conflict("CHECKPOINT_REGISTRATION_CLOSED", "The assigned turn is no longer active or has already pinned a different file.", nil)
+	}
 	if err != nil {
 		return ArtifactRegistration{}, err
 	}

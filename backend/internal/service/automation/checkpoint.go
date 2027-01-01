@@ -53,12 +53,15 @@ func (s *Service) checkpointContent(ctx context.Context, id domain.AutomationID,
 	}
 	st, ok := s.store.(checkpointReader)
 	if !ok || len(m.Inputs) != 1 {
-		return nil, requestError(nil)
+		return nil, apierr.Internal("CHECKPOINT_READ_FAILED", "Failed to read checkpoint")
 	}
 	data, err := st.ReadCheckpoint(ctx, id, m.Inputs[0])
-	if err != nil {
+	if errors.Is(err, domain.ErrCheckpointMissing) {
 		m.Status = "missing"
 		return nil, nil
+	}
+	if err != nil {
+		return nil, apierr.InternalCause("CHECKPOINT_READ_FAILED", "Failed to read checkpoint", err)
 	}
 	return data, nil
 }

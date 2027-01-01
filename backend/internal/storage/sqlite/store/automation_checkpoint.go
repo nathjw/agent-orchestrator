@@ -56,8 +56,10 @@ func bindCheckpoint(ctx context.Context, q *gen.Queries, r *gen.AutomationRun) e
 		m = &domain.CheckpointManifest{Name: v.CheckpointName, Generation: a.CheckpointGeneration, Status: "superseded"}
 	}
 	if m.Status == "ready" {
-		if _, err := readCheckpoint(ctx, q, a.ID, m.Inputs[0]); err != nil {
+		if _, err := readCheckpoint(ctx, q, a.ID, m.Inputs[0]); errors.Is(err, domain.ErrCheckpointMissing) {
 			m.Status = "missing"
+		} else if err != nil {
+			return err
 		}
 	}
 	data, err := json.Marshal(m)
@@ -72,12 +74,15 @@ func bindCheckpoint(ctx context.Context, q *gen.Queries, r *gen.AutomationRun) e
 // version pruning window and the lifetime of the source session.
 func readCheckpoint(ctx context.Context, q *gen.Queries, id domain.AutomationID, ref domain.CheckpointRef) ([]byte, error) {
 	row, err := q.GetAutomationCheckpointFile(ctx, gen.GetAutomationCheckpointFileParams{AutomationID: id, RunID: string(ref.RunID), Name: ref.Name})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, domain.ErrCheckpointMissing
+	}
 	if err != nil {
 		return nil, err
 	}
 	var stored domain.CheckpointRef
 	if json.Unmarshal([]byte(row.Ref), &stored) != nil || stored != ref || !ref.Matches(row.Content) {
-		return nil, domain.ErrAutomationChanged
+		return nil, domain.ErrCheckpointMissing
 	}
 	return row.Content, nil
 }
@@ -102,6 +107,9 @@ func pinCheckpoint(ctx context.Context, q *gen.Queries, id domain.SessionID, pat
 		return domain.ErrSessionChanged
 	}
 	ref.ArtifactID, err = q.RegisteredCheckpointArtifact(ctx, gen.RegisteredCheckpointArtifactParams{ID: r.ID, SessionID: id, Path: path, Version: ref.Version, Sha256: ref.SHA256, Size: ref.Size})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ErrSessionChanged
+	}
 	if err != nil {
 		return err
 	}
