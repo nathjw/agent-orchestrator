@@ -464,6 +464,7 @@ async function authoring(initial?: Automation, caps = capabilities) {
 	const server = {
 		item: initial, caps,
 		projectCaps: undefined as Capabilities | undefined,
+		workerConfig: {} as { model?: string; effort?: string; permissions?: string },
 		capabilitiesPending: undefined as Promise<void> | undefined,
 		accounts: vi.fn(() => json({ accounts: [] })),
 		models: vi.fn(async (agentId: string) => json({ agentId, models: [
@@ -481,6 +482,9 @@ async function authoring(initial?: Automation, caps = capabilities) {
 	const actions = await setup(async (url, request) => {
 		expect(url.host).toBe("a.test");
 		if (url.pathname === "/api/v1/agents/accounts") return server.accounts();
+		if (url.pathname === "/api/v1/projects/demo/task-launch") return json({ defaults: {
+			projectId: "demo", worker: url.searchParams.get("worker"), config: server.workerConfig,
+		} });
 		if (url.pathname.endsWith("/models")) return server.models(url.pathname.split("/")[4]);
 		if (url.pathname.endsWith("/preview")) {
 			const body = await request.json();
@@ -1823,4 +1827,51 @@ it("keeps a concurrent policy reduction when rebasing a workspace-only change", 
 	await user.click(button("Change workspace"));
 	await screen.findByText("Next run");
 	expect(writes.at(-1)).toMatchObject({ expectedRevision: 2, projectId: "demo", approvalMode: "auto" });
+});
+
+it("reviews the inherited project worker model and effort when moving a phone schedule", async () => {
+	const caps = { ...capabilities, agents: [codex], workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const identity = { harness: "codex", accountId: account.id, model: "", effort: "", approvalMode: "default" };
+	const { user, server, writes, previews } = await authoring({ ...standalone, ...identity }, caps);
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	server.models.mockImplementation(async agentId => json({ agentId, models: [
+		{ id: "demo", label: "Demo", isDefault: true, efforts: ["medium"], defaultEffort: "medium" },
+		{ id: "worker", label: "Worker model", efforts: ["low", "high"], defaultEffort: "low" },
+	] }));
+	server.workerConfig = { model: "worker", effort: "high", permissions: "bypass-permissions" };
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(button(picker)).toHaveTextContent(/Worker model.*High/);
+	expect(previews.at(-1)).toMatchObject({ ...identity, projectId: "demo" });
+	await user.click(button("Save changes"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/Worker model.*High/);
+	server.workerConfig.effort = "low";
+	await user.click(button("Change workspace"));
+	await waitFor(() => expect(button(picker)).toHaveTextContent(/Worker model.*Low/));
+	expect(writes).toHaveLength(0);
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/Worker model.*Low/);
+	await user.click(button("Change workspace"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toMatchObject({ ...identity, projectId: "demo" });
+});
+
+it.each([
+	[{ model: "missing" }, /This model is unavailable/],
+	[{ model: "demo", effort: "low" }, /effort is unavailable/],
+] as const)("blocks a project with unsupported inherited settings %j", async (config, problem) => {
+	const caps = { ...capabilities, workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const { user, server, previews } = await authoring({ ...standalone, model: "", effort: "" }, caps);
+	server.workerConfig = config;
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await screen.findByText(problem);
+	expect(button("Save changes")).toBeDisabled();
+	expect(previews.some(p => p.projectId === "demo")).toBe(false);
 });

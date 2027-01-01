@@ -201,6 +201,25 @@ export function useAutomationCapabilities(host: RemoteHost, projectId?: string) 
 	});
 }
 
+export function useAutomationWorkerDefaults(host: RemoteHost, projectId: string, worker: string) {
+	const base = options(host);
+	return useQuery({
+		...base,
+		enabled: base.enabled && !!projectId && !!worker,
+		queryKey: [...base.queryKey, { projectId, workerDefaults: worker }],
+		queryFn: async ({ signal }) => {
+			const { defaults } = read(host, await clientForHost(host.hostId).GET("/api/v1/projects/{projectId}/task-launch", {
+				signal, params: { path: { projectId }, query: { worker } },
+			}));
+			if (defaults?.projectId !== projectId || defaults.worker !== worker || !defaults.config ||
+				![defaults.config.model, defaults.config.effort].every(v => v === undefined || typeof v === "string"))
+				throw new Error("Invalid project worker defaults.");
+			// Scheduled workers inherit only these settings, never project permissions.
+			return { model: defaults.config.model || "", effort: defaults.config.effort || "" };
+		},
+	});
+}
+
 function currentConnection(host: RemoteHost) {
 	return connectedHost(host.hostId)?.url === host.url && connectionRevisionForHost(host.hostId) === host.revision;
 }

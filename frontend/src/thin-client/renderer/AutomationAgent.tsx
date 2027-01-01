@@ -28,7 +28,8 @@ export function AgentFields({ hostId, projectId, agent, selection, change, switc
 	switchAgent: (harness: string, model?: string, effort?: string) => void;
 	disabled: boolean;
 }) {
-	const { model, effort, approvalMode, useMemories } = agent;
+	const { approvalMode, useMemories } = agent;
+	const { modelId: model, effort } = selection;
 	const { harness, agents, choice, models, options, loading, accountLabel, accountId } = selection;
 	const modes = policies(choice);
 	const selected = modes.find(mode => mode === approvalMode);
@@ -43,12 +44,15 @@ export function AgentFields({ hostId, projectId, agent, selection, change, switc
 	if (!harness) return loading ? <p role="status">Checking available agents…</p> : null;
 	return <>
 		<div className="flex min-w-0 flex-wrap items-center gap-1 rounded-md border border-border bg-input/50 p-1">
-			<TurnSettingsBar harness={harness} showApprovalMode={false} disabled={disabled || loading}
+			<TurnSettingsBar key={agent.model ? undefined : JSON.stringify([projectId, model])} harness={harness} showApprovalMode={false} disabled={disabled || loading}
 				models={models.map(m => ({ id: m.id, displayName: m.label, default: !!m.isDefault,
 					efforts: m.efforts, defaultEffort: m.defaultEffort, unavailableReason: m.unavailableReason }))}
 				settings={{ model: model || undefined, reasoningEffort: effort || undefined }}
 				onChange={next => {
-					if ((next.model ?? "") === model) return change({ effort: next.reasoningEffort ?? "" });
+					// Choosing an effort keeps an inherited model. Picking that model
+					// explicitly pins it and stops following the worker defaults.
+					const pin = !agent.model && model && !next.reasoningEffort;
+					if (!pin && (next.model ?? "") === model) return change({ effort: next.reasoningEffort ?? "" });
 					const picked = models.find(m => m.id === next.model);
 					const levels = picked?.efforts ?? [];
 					const preferred = picked?.defaultEffort;
@@ -71,7 +75,7 @@ export function AgentFields({ hostId, projectId, agent, selection, change, switc
 			<span className="max-w-[45%] truncate px-2 text-xs text-muted-foreground" title={accountLabel}>{accountLabel}</span>
 		</div>
 		{loading && <p role="status" className="text-xs text-muted-foreground">Checking agent settings…</p>}
-		{effort && !selection.model?.efforts?.includes(effort) && !loading &&
+		{agent.effort && !selection.model?.efforts?.includes(agent.effort) && !loading &&
 			<Button variant="quiet" onClick={() => change({ effort: "" })}>Reset effort</Button>}
 		<div className={field}>Approval policy
 			<SessionApprovalPicker harness={harness} triggerClassName={control} value={selected} modes={modes}
@@ -93,7 +97,14 @@ export function AgentFields({ hostId, projectId, agent, selection, change, switc
 	</>;
 }
 
-export function AgentSummary({ agent, account, projectId, repositories, instructions, reviewingMemory }: {
+export function modelSummary(selection: ReturnType<typeof useAutomationAgent>) {
+	const model = selection.model?.label || selection.modelId || "Default model";
+	const effort = selection.effort || selection.model?.defaultEffort;
+	return effort ? model + " · " + formatEffortLabel(effort) + " effort" : model;
+}
+
+export function AgentSummary({ agent, account, projectId, repositories, instructions, reviewingMemory, modelLabel }: {
+	modelLabel: string;
 	agent: Partial<Agent> & Pick<Automation, "prompt" | "trigger">;
 	account?: string;
 	projectId?: string;
@@ -105,7 +116,7 @@ export function AgentSummary({ agent, account, projectId, repositories, instruct
 	const identity = <div className="space-y-3">
 		<div className="flex gap-2"><Bot /><div>
 			<strong>{agent.harness ? agentLabel(agent.harness) : "Choose an agent"} · {account || agent.accountId || "Default login"}</strong>
-			{agent.model || "Default model"}{agent.effort && " · " + formatEffortLabel(agent.effort) + " effort"}
+			{modelLabel}
 		</div></div>
 		<div className="flex gap-2"><ShieldCheck /><div>
 			<strong>{policyLabel(agent.harness, agent.approvalMode)}</strong>{memoryLabel(agent)}{projectId && agent.memoryScope === "host" && agent.useMemories && " (fallback)"}

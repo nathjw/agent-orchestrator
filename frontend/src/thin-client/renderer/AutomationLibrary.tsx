@@ -30,7 +30,7 @@ import {
 import { canToggle, editable, previewInput, startEditing, supported, type Editing } from "./automation-draft";
 import { AutomationEditor } from "./AutomationEditor";
 import { useAutomationAgent } from "./useAutomationAgent";
-import { AgentSummary } from "./AutomationAgent";
+import { AgentSummary, modelSummary } from "./AutomationAgent";
 import { Upcoming, WeekStrip } from "./AutomationSchedule";
 import { launchFailed, LinkedSession, outcome, RunButton, RunRecord } from "./AutomationRun";
 import { Versions } from "./AutomationVersions";
@@ -416,7 +416,7 @@ function Detail({
 				<aside className="min-w-0 space-y-4 border-t pt-5 @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-6">
 					<h2 className="font-semibold">Agent instructions</h2>
 					<p className="select-text border-b pb-4 whitespace-pre-wrap">{item.prompt}</p>
-					{scheduled ? <AgentSummary agent={item} projectId={item.projectId} repositories={savedPreview.isError ? undefined : savedPreview.data?.repositories} instructions={savedPreview.data?.workerInstructions} account={selection.accountLabel} /> : <div className="flex items-start gap-2"><Bot className="size-4 shrink-0" />
+					{scheduled ? <AgentSummary agent={item} modelLabel={modelSummary(selection)} projectId={item.projectId} repositories={savedPreview.isError ? undefined : savedPreview.data?.repositories} instructions={savedPreview.data?.workerInstructions} account={selection.accountLabel} /> : <div className="flex items-start gap-2"><Bot className="size-4 shrink-0" />
 						<div>
 							<p className="font-medium">{[item.harness && agentLabel(item.harness), item.model, item.effort, item.mode].filter(Boolean).join(" · ") || "Project defaults"}</p>
 							<p className="text-xs text-muted-foreground">{item.kind === "worker" ? "Project worker" : "Orchestrator"}</p>

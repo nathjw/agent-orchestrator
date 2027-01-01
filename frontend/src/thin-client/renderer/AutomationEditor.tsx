@@ -14,7 +14,7 @@ import { useBackNavigation } from "../../renderer/lib/back-navigation";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { eventSummary } from "./AutomationShared";
 import { useAutomationAgent } from "./useAutomationAgent";
-import { AgentFields, AgentSummary } from "./AutomationAgent";
+import { AgentFields, AgentSummary, modelSummary } from "./AutomationAgent";
 import { control, field, multiline, ScheduleFields, Upcoming } from "./AutomationSchedule";
 import {
 	canToggle, changes, describe, editable, policies, memoryLabel, policyError, policyLabel, mutation, previewInput, rebase, scheduleError, startEditing, supported,
@@ -140,6 +140,10 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 					return;
 				}
 			}
+			if (!pausing && selection.recheckDefaults && !await selection.recheckDefaults()) {
+				setError("Check the current project model and effort before saving.");
+				return;
+			}
 			setEdit({ ...edit, pending: write });
 			const saved = await saveAutomation(host, write, base);
 			const key = ["automations", host.hostId, host.url, host.revision];
@@ -216,7 +220,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			<strong>{base.displayName}</strong>
 			<p>{event ? eventSummary(event) : `${describe(draft)} · ${draft.timezone}`}</p>
 			{feedback}
-			{!pausing && <p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)} · {selection.accountLabel}</p>}
+			{!pausing && <p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)} · {selection.accountLabel} · {modelSummary(selection)}</p>}
 			{result && <Upcoming preview={result} />}
 			{!pending && preview.error && <p role="alert">{preview.error.message}</p>}
 		</ConfirmDialog>
@@ -292,7 +296,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 								: <p className="text-muted-foreground">{preview.isFetching ? "Checking schedule…" : "Preview unavailable"}</p>}
 						{preview.error && <Button variant="secondary" disabled={!preview.isEnabled} onClick={() => void preview.refetch()}>Retry preview</Button>}
 					</div>
-					<AgentSummary agent={draft.useMemories ? { ...draft, memoryScope: source } : draft} reviewingMemory={reviewMemory}
+					<AgentSummary modelLabel={modelSummary(selection)} agent={draft.useMemories ? { ...draft, memoryScope: source } : draft} reviewingMemory={reviewMemory}
 						account={selection.accountLabel} projectId={draft.projectId ?? "Choose a project"}
 						repositories={result?.repositories} instructions={result?.workerInstructions} />
 					{base && <div aria-live="polite" className="space-y-2 border-t pt-4">
@@ -311,7 +315,8 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			<p>Current · {base.projectId || "No repository"}</p>
 			<p>Next run · {draft.projectId || "No repository"}</p>
 			{draft.projectId && <Repositories project={draft.projectId} rows={result?.repositories} />}
-			<p>{selection.accountLabel} · {policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)}</p>
+			<p>{selection.accountLabel} · {modelSummary(selection)}</p>
+			<p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)}</p>
 			{summary.filter(line => /^(Memories|Approval policy)/.test(line)).map(line => <p key={line}>{line}</p>)}
 		</ConfirmDialog>}
 		{base && comparing && <ConfirmDialog open title="Automation changed" confirmLabel="Apply my edits to latest" cancelLabel="Keep editing"
