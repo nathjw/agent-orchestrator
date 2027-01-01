@@ -1,4 +1,4 @@
-import { checksPage, completion, sourceFor, taskTrigger, timer, triggerLabel } from "./automationEvents";
+import { checksPage, completion, knownTaskTrigger, sourceFor, taskTrigger, timer, triggerLabel } from "./automationEvents";
 import { CheckRows, EventStatus } from "./AutomationChecks";
 import { conversationSummary, setupFailure, workspaceFields } from "../../packages/product-ui/src/schedule-workspace";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
@@ -20,7 +20,7 @@ import { capitalise, Fact, join } from "./WorkFacts";
 import { ReadingPane, useView } from "./Workspace";
 import { AutomationEditor, ScheduleState, useAuthoring, useSchedulePreview } from "./AutomationEditor";
 import { AgentBrief, Checkouts } from "./ScheduleSettings";
-import { editable, modes, newAgent, selectionOf } from "./schedule";
+import { canPauseTaskTrigger, editable, modes, newAgent, selectionOf } from "./schedule";
 import "./automations.css";
 
 interface Context {
@@ -156,8 +156,9 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const decisions = useAutomationPages(!target.run && checks && query.verified ? client : undefined,
 		checkScope, (api, signal, cursor) => checksPage(api, signal, cursor, target.automationId));
 	const overview = !runs && !versions && !checks;
-	const controls = (timer(definition?.trigger) || taskTrigger(event, author.entries)) && support?.runControls && author.catalog.verified && definition && Number.isSafeInteger(definition.revision) &&
-		definition.revision > 0 && definition.kind === "worker" && !definition.mode &&
+	const controls = support?.runControls && author.catalog.verified && definition &&
+		(timer(definition.trigger) || knownTaskTrigger(event)) &&
+		Number.isSafeInteger(definition.revision) && definition.revision > 0 && definition.kind === "worker" && !definition.mode &&
 		(standalone && !definition.projectId || definition.target === "worktree" && bridgeIdentifier(definition.projectId));
 	const agent = useScheduledAgent((controls || canEdit && overview && !target.run) && !author.visible && query.verified ? client : undefined,
 		author.c, definition ? selectionOf(definition) : newAgent(""), undefined, definition?.projectId);
@@ -201,6 +202,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 		<ChevronDown />Load older runs</button>;
 	const status = <ReadStatus query={query} name="automation" client={client} />;
 	const controlProps = controls && definition && { client, row: definition, target, nav, agent, host: host.label,
+		sourceUnavailable: !!event && !taskTrigger(event, author.entries),
 		edit: canEdit ? () => author.start(definition) : undefined };
 	const editor = author.visible && <AutomationEditor author={author} draft={author.visible} host={host.label} row={definition}
 		current={query.verified} refresh={query.refresh} saved={(saved, memoryKey) => {
@@ -340,8 +342,9 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 			</section>}
 		</ReadingPane>
 		{evidence.viewer}
-		{overview && definition && canEdit && <ScheduleState agent={agent} author={author} row={definition} current={query.verified} held={!!controls && !!held.length}
-			refresh={query.refresh} confirmed={nav.confirmed} />}
+		{overview && definition && author.c && (canEdit || canPauseTaskTrigger(definition, author.c)) &&
+			<ScheduleState canEdit={!!canEdit} agent={agent} author={author} row={definition} current={query.verified} held={!!controls && !!held.length}
+				refresh={query.refresh} confirmed={nav.confirmed} />}
 		{overview && author.draft && !canEdit && <button className="secondary" onClick={() => author.start()}>Continue editing</button>}
 		{editor}
 		{selected && definition && <RunSheet source={selected.source} row={matching ?? selected.row} host={host} definition={definition}

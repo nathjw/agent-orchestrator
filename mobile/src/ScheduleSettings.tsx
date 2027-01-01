@@ -11,7 +11,7 @@ import type { ScheduledAgent } from "./scheduledAgent";
 import { LaunchFacts } from "./AutomationVersions";
 import { agentName, join } from "./WorkFacts";
 import { scheduleClock, scheduleLabel } from "./automationModel";
-import { days, modes, ruleText, type Repeat, type ScheduleDraft, type Timing } from "./schedule";
+import { activeEvent, days, modes, ruleText, type Repeat, type ScheduleDraft, type Timing } from "./schedule";
 import type { SettingSection } from "./BriefEditor";
 import { Sheet } from "./Surface";
 import { ReadState } from "./Status";
@@ -160,7 +160,7 @@ interface Settings {
 export function scheduleSections(settings: Settings): SettingSection[] {
 	const { draft, agent, schedule, triggers } = settings;
 	const timing = <ScheduleSettings {...settings} />;
-	const event = draft.event;
+	const event = activeEvent(draft);
 	const conversation = conversationSummary(schedule, draft.projectId !== (schedule?.projectId ?? ""));
 	return [
 		{ name: "Agent", summary: agent.recipient, detail: agent.modelLabel, fields: <AgentSettings {...settings} />,
@@ -170,8 +170,7 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 			] },
 		{ name: triggers ? "Trigger" : "Schedule", summary: event ? "Task completed" : timingLabel(draft.timing),
 			detail: join(triggers && "Trigger", event ? scopeName(event.scope) || "Choose source project" : draft.timing.timezone, !draft.enabled && "Paused"),
-			fields: triggers ? <TriggerSettings {...triggers} event={event} issue={settings.issue}
-				update={event => settings.change({ ...draft, event })}>{timing}</TriggerSettings> : timing },
+			fields: triggers ? <TriggerSettings {...triggers} draft={draft} issue={settings.issue} change={settings.change}>{timing}</TriggerSettings> : timing },
 		{ name: "Workspace", summary: draft.projectId === null ? "Choose project" : draft.projectId || "No repository",
 			detail: draft.projectId === null ? "Select a workspace" : join(draft.projectId ? "Private checkout" : "Temporary folder", conversation.title),
 			fields: <WorkspaceSettings {...settings} /> },

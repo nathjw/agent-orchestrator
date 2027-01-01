@@ -15,7 +15,7 @@ import { WorkTitle } from "./WorkFields";
 import { join } from "./WorkFacts";
 import { HostError, type Automation, type AutomationPreview, type PairedClient, type PreviewFields } from "./client";
 import { useLive, useWriteState } from "./discovery";
-import { capabilities, changes, checkReceipt, editable, initialDraft, modes, previewSchedule, selectionOf,
+import { activeEvent, capabilities, changes, checkReceipt, editable, initialDraft, modes, previewSchedule, selectionOf,
 	ruleText, scheduleIssue, writingIssue, type ScheduleDraft } from "./schedule";
 import { bridgeIdentifier, type Schedule } from "./automationModel";
 import { classify } from "./writes";
@@ -110,7 +110,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	saved: (row: Automation, memoryKey?: string) => void; refresh: () => void;
 }) {
 	const { scope, client, ready, catalog, entries, sources, title, rename, prompt, store: save, clear, close, target } = author;
-	const { base, timing, pending, event, projectId = "" } = draft;
+	const { base, timing, pending, projectId = "" } = draft;
+	const event = activeEvent(draft);
 	const project = projectId || "";
 	const switched = project !== (base?.projectId ?? "");
 	const needsRead = project !== (target?.projectId ?? "");
@@ -217,7 +218,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 				return;
 			}
 			if (!pending && !trigger && Date.parse(preview!.nextRuns[0]) <= Date.now()) throw new Error();
-			const verified = trigger || base?.event ? await taskSources(client, signal) : undefined;
+			// A lost timer receipt can outlive a later edit to an event trigger.
+			const verified = trigger || base?.event || row?.trigger?.kind === "event" ? await taskSources(client, signal) : undefined;
 			if ((trigger ? !taskTrigger(trigger, verified) : scheduleIssue(fresh, timing)) ||
 				row && !editable(row, fresh, verified) || !guard.current()) throw new Error();
 			const result = base && target ?
@@ -342,11 +344,12 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	</BriefEditor>;
 }
 
-export function ScheduleState({ author, row, current, refresh, confirmed, agent, held }: {
+export function ScheduleState({ author, row, current, refresh, confirmed, agent, held, canEdit }: {
+	canEdit: boolean;
 	held?: boolean;
 	author: Author; agent: ScheduledAgent; row: Automation; current: boolean; refresh: () => void; confirmed: (text: string) => void;
 }) {
-	const { client, c, ready, scope, entries } = author;
+	const { client, ready, scope } = author;
 	const [review, choose] = useState<(Automation & { resolved?: string; device?: string })>();
 	const active = useRef<AbortController | null>(null);
 	useLayoutEffect(() => () => active.current?.abort(), [client]);
@@ -355,7 +358,7 @@ export function ScheduleState({ author, row, current, refresh, confirmed, agent,
 	const lock = useRef(false);
 	const pause = review?.enabled ?? row.enabled;
 	const label = pause ? "Pause" : "Resume";
-	const eligible = current && ready && c && editable(row, c, entries) && (pause || !held && agent.valid);
+	const eligible = current && ready && (pause || canEdit && !held && agent.valid);
 	const stale = review && (review.revision !== row.revision || review.enabled !== row.enabled || !pause &&
 		(review.resolved !== agent.current?.resolved || review.device !== agent.current?.device));
 	async function apply() {
@@ -404,7 +407,7 @@ export function ScheduleState({ author, row, current, refresh, confirmed, agent,
 		<div className="actions">
 			<button className="secondary" disabled={!eligible || saving}
 				onClick={() => choose({ ...row, resolved: agent.current?.resolved, device: agent.current?.device })}>{label}</button>
-			<button disabled={!current || saving} onClick={() => author.start(row)}>{author.draft ? "Continue editing" : "Edit"}</button>
+			{canEdit && <button disabled={!current || saving} onClick={() => author.start(row)}>{author.draft ? "Continue editing" : "Edit"}</button>}
 		</div>
 		{review && <Confirmation title={label + " this automation?"} confirmLabel={saving ? "Saving…" : label}
 			cancel={() => { if (!lock.current) choose(undefined); }} confirm={apply} disabled={!eligible || stale || saving}>

@@ -76,12 +76,13 @@ export function CheckRows({ rows, client, target, nav, detailed }: {
 	return <div className="schedule-rows">{rows.map(row => {
 		const fields = row.event?.fields;
 		const task = fields?.taskId?.text;
+		const epoch = fields?.epoch?.integer;
 		const project = fields?.projectId?.text;
 		const matched = row.reason === "matched";
 		return <div key={row.sequence} className="event-check" data-anchor={row.sequence} data-created={row.checkedAt}>
 			<span className="automation-instant">{matched ? <CircleCheck className="schedule-success" /> : <Minus />}
 				<strong>{task || row.eventId}</strong></span>
-			<small>{join(project ? scopeName(project) : row.stream, "Filter v" + row.revision, time(row.checkedAt))}</small>
+			<small>{join(project ? scopeName(project) : row.stream, Number.isSafeInteger(epoch) && "Epoch " + epoch, "Filter v" + row.revision, time(row.checkedAt))}</small>
 			<span>{join(!matched && "Skipped", reasonLabel(row.reason, row.event), fields?.taskType?.text && capitalise(fields.taskType.text))}</span>
 			{task && project && bridgeIdentifier(task) && bridgeIdentifier(project) && row.stream === completion + "@" + project &&
 				<button className="ghost" disabled={!client} onClick={e => open(row, e.currentTarget, task)}>View source task</button>}

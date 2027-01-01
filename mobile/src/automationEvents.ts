@@ -62,13 +62,26 @@ export function buildTrigger(draft: EventDraft, entry?: EventEntry): TaskTrigger
 }
 
 type Trigger = Automation["trigger"];
+
+function knownRule(rule: EventRule) {
+	if (!rule || Object.keys(rule).length !== 3 || !Object.hasOwn(fieldLabels, rule.field) ||
+		!["equals", "differs"].includes(rule.operator) || !rule.value || Object.keys(rule.value).length !== 1) return false;
+	const type = fieldType(rule.field);
+	return typeof rule.value[type] === (type === "integer" ? "number" : type === "boolean" ? "boolean" : "string");
+}
+
+// Stopping work only needs to recognize the saved trigger. Authoring and
+// launching also require the live source and its current field catalog.
+export function knownTaskTrigger(t: Trigger): t is TaskTrigger {
+	if (t?.kind !== "event" || t.source !== completion || !t.scope || !bridgeIdentifier(t.scope) || t.permission !== permission ||
+		Object.keys(t).some(k => !["kind", "source", "scope", "permission", "match", "filters"].includes(k))) return false;
+	const { filters = [] } = t;
+	return Array.isArray(filters) && filters.length <= 32 && filters.every(knownRule) &&
+		(t.match === "all" || t.match === "any" && filters.length > 0);
+}
+
 export function taskTrigger(t: Trigger, entries?: EventEntry[]): t is TaskTrigger {
-	if (t?.kind !== "event" || t.source !== completion || !t.scope || t.permission !== permission || !t.match ||
-		Object.keys(t).some(k => !["kind", "source", "scope", "permission", "match", "filters"].includes(k)) ||
-		t.filters !== undefined && (!Array.isArray(t.filters) || t.filters.some(r => !r || !r.value || Object.keys(r).length !== 3 ||
-			Object.keys(r.value).length !== 1 || typeof r.value[fieldType(r.field)] !==
-				(r.field === "epoch" ? "number" : r.field === "automationOrigin" ? "boolean" : "string")))) return false;
-	return !!buildTrigger(eventDraft(t as TaskTrigger), sourceFor(entries, t.scope));
+	return knownTaskTrigger(t) && !!buildTrigger(eventDraft(t), sourceFor(entries, t.scope));
 }
 
 export function timer(t: Trigger) {

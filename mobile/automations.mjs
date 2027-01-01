@@ -48,7 +48,7 @@ export function automationHost() {
 		const rows = store();
 		const current = rows.find(row => row.id === args.automationId);
 		if (op === "listAutomationSources") {
-			reply({ status: 200, body: { sources: window.taskSources ?? [] } });
+			reply(window.sourceFailure ? { status: 503, body: {} } : { status: 200, body: { sources: window.taskSources ?? [] } });
 			return true;
 		}
 		if (window.taskSources) {
@@ -58,9 +58,11 @@ export function automationHost() {
 				body = { decisions: ["matched", "filter", "required", "filter"].map(reason => ({ reason, matched: reason === "matched" })) };
 			}
 			if (op === "listAutomationChecks") {
+				const reopened = { ...event[0], id: "river-200:2", fields: { ...event[0].fields, epoch: { integer: 2 } } };
 				const check = { stream: "ao.task.completed@lab-0", revision: 1, checkedAt: run.scheduledFor };
 				body = args.cursor ? { checks: [{ ...check, sequence: 1, eventId: event[2].id, event: event[2], reason: "required" }] } :
-					{ checks: [{ ...check, sequence: 2, eventId: event[0].id, event: event[0], reason: "matched", runId: run.id }], nextCursor: "Mg" };
+					{ checks: [{ ...check, sequence: 3, eventId: reopened.id, event: reopened, reason: "queue_limit" },
+						{ ...check, sequence: 2, eventId: event[0].id, event: event[0], reason: "matched", runId: run.id }], nextCursor: "Mg" };
 			}
 			if (op === "listAutomationRuns") body = { runs: [] };
 			if (op === "getAutomationRun") body = { run: { ...run, automationId: current.id, attemptCount: 1, revision: 1, source: "event", sessionId: undefined } };
@@ -70,6 +72,11 @@ export function automationHost() {
 			const { definition, history, previous, writes } = window.controls;
 			if (op === "listAutomations") body = { automations: !!args.archived === !!definition.archivedAt ? [definition] : [] };
 			if (op === "getAutomation") body = { automation: definition };
+			if (op === "updateAutomation") {
+				writes.push({ op, args });
+				Object.assign(definition, { enabled: args.body.enabled, revision: definition.revision + 1 });
+				body = { automation: definition };
+			}
 			if (op === "listHostAutomationRuns" || op === "listAutomationRuns") body = { runs: window.controls.delayReceipt ? history.slice(1) : history };
 			if (op === "getAutomationRun") {
 				const run = history.find(run => run.id === args.runId);
@@ -165,7 +172,8 @@ export function automationHost() {
 				reply({ status: 409, body: { code: "AUTOMATION_REVISION_CONFLICT" } });
 				return true;
 			}
-			const prior = rows.find(row => row.requestId === input.requestId);
+			const prior = window.lostTimerReceipt?.requestId === input.requestId ? window.lostTimerReceipt :
+				rows.find(row => row.requestId === input.requestId);
 			const automation = prior ?? { ...morning, projectId: "", templateId: "custom", latestRun: undefined, useMemories: false, memoryScope: "", ...current, ...input,
 				...(input.target === "standalone" ? { projectId: "" } : {}),
 				...(input.confirmCheckpointGeneration !== undefined && { checkpointGeneration: input.confirmCheckpointGeneration + 1 }),
@@ -175,6 +183,11 @@ export function automationHost() {
 			if (!prior) save([...rows.filter(row => row.id !== automation.id), automation]);
 			if (window.dropScheduleReceipt) {
 				window.dropScheduleReceipt = false;
+				if (window.concurrentTrigger) {
+					window.lostTimerReceipt = automation;
+					save([...rows.filter(row => row.id !== automation.id), { ...automation, revision: automation.revision + 1,
+						requestId: "other-client", trigger: window.concurrentTrigger, rrule: "", timezone: "", nextRunAt: "" }]);
+				}
 				reply({ failure: "UNCERTAIN" });
 			} else reply({ status: 200, body: { automation } });
 			return true;
@@ -978,7 +991,7 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 				fields: ["taskType", "taskId", "projectId", "outcome", "automationOrigin", "epoch"].map(name => ({
 					name, operators: ["equals", "differs"], type: name === "epoch" ? "integer" : name === "automationOrigin" ? "boolean" : "text" })),
 				examples: ["river-200", "river-199", "river-198", "river-197"].map((task, i) => ({
-					id: task + ":1", occurredAt: at, fields: { taskId: { text: task }, projectId: { text: scope },
+					id: task + ":1", occurredAt: at, fields: { epoch: { integer: 1 }, taskId: { text: task }, projectId: { text: scope },
 						automationOrigin: { boolean: false }, outcome: { text: i === 2 ? "cancelled" : "completed" },
 						...(i !== 3 && { taskType: { text: i === 1 ? "planning" : "implementation" } }) } })) },
 		}));
@@ -1002,6 +1015,8 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 		return;
 	}
 	await button("Checks").tap();
+	await page.getByText(/Epoch 2 · Filter v1/).waitFor();
+	await page.getByText(/Epoch 1 · Filter v1/).waitFor();
 	await button("Load older checks").tap();
 	await page.getByText(/Skipped · Task cancelled/).waitFor();
 	await shot("checks");
@@ -1047,6 +1062,14 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 	assert.equal(await page.evaluate(() => window.tested.trigger.scope), "lab-0");
 	await button("Done").tap();
 	await page.getByLabel("Source project", { exact: true }).selectOption("lab-1");
+	const kind = sheet.getByRole("combobox", { name: "Trigger", exact: true });
+	await kind.selectOption("timer");
+	await button("Close Trigger").tap();
+	await button(/^Weekdays .*Trigger/).tap();
+	await kind.selectOption("event");
+	assert.equal(await page.getByLabel("Source project", { exact: true }).inputValue(), "lab-1");
+	assert.equal(await button("Match any").getAttribute("aria-pressed"), "true");
+	assert.equal(await page.getByLabel("Value", { exact: true }).inputValue(), "implementation");
 	await button("Close Trigger").tap();
 	assert.equal(await prompt.inputValue(), "Keep this edited brief.");
 	await button(/Confirm host memories/).tap();
@@ -1056,6 +1079,7 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 	assert.equal(saved.expectedRevision, 2);
 	assert.equal(saved.trigger.scope, "lab-1");
 	assert.equal(saved.trigger.match, "any");
+	assert.deepEqual(saved.trigger.filters, [{ field: "taskType", operator: "equals", value: { text: "implementation" } }]);
 	assert.equal(saved.approvalMode, "default");
 	assert.equal(saved.accountId, "login-1");
 	assert.equal(saved.memoryScope, "host");
@@ -1091,12 +1115,17 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 	assert.equal(await button(/^(Run now|Edit|Resume|Archive)$/).count(), 0);
 	await shot("event-unavailable");
 	await back();
+	await page.evaluate(() => {
+		const [entry] = window.taskSources;
+		window.taskSources = [{ ...entry, source: { ...entry.source, scope: "__standalone__", examples: [] } }];
+		window.ordered("");
+	});
 	await button("New automation").tap();
 	await page.getByRole("textbox", { name: "Title", exact: true }).fill("Follow-up");
 	await prompt.fill("Read the completed task.");
 	await button(/^Weekdays .*Trigger/).tap();
 	await sheet.getByRole("combobox", { name: "Trigger", exact: true }).selectOption("event");
-	await page.getByLabel("Source project", { exact: true }).selectOption("lab-0");
+	assert.equal(await page.getByLabel("Source project", { exact: true }).inputValue(), "__standalone__");
 	await button("Add filter").tap();
 	await page.getByLabel("Field", { exact: true }).selectOption("epoch");
 	await page.getByLabel("Value", { exact: true }).fill("1");
@@ -1109,7 +1138,12 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 	assert.ok(!("timezone" in created || "rrule" in created));
 	await button("Edit").tap();
 	await button(/^Task completed Trigger/).tap();
-	await sheet.getByRole("combobox", { name: "Trigger", exact: true }).selectOption("timer");
+	await kind.selectOption("timer");
+	await kind.selectOption("event");
+	assert.equal(await page.getByLabel("Source project", { exact: true }).inputValue(), "__standalone__");
+	assert.equal(await page.getByLabel("Field", { exact: true }).inputValue(), "epoch");
+	assert.equal(await page.getByLabel("Value", { exact: true }).inputValue(), "1");
+	await kind.selectOption("timer");
 	await page.getByText("Upcoming runs").waitFor();
 	await button("Close Trigger").tap();
 	await button("Save changes").tap();
@@ -1118,5 +1152,57 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 	assert.deepEqual(timer.trigger, { kind: "timer" });
 	assert.ok(timer.rrule && timer.timezone);
 	assert.equal(timer.approvalMode, created.approvalMode);
-	console.log("Event filters, stale samples, IME, scoped edits, checks pagination, task and inspector Back passed");
+	// The first timer PATCH committed. Another device changed the trigger
+	// before the phone recovered the original receipt.
+	await button("Edit").tap();
+	await prompt.fill("Updated on this phone.");
+	await page.evaluate(trigger => {
+		window.dropScheduleReceipt = true;
+		window.concurrentTrigger = trigger;
+	}, created.trigger);
+	await button("Save changes").tap();
+	await page.getByText(/Save unconfirmed/).waitFor();
+	await page.getByText("Listening", { exact: true }).waitFor();
+	const interrupted = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.ok(interrupted.requestId && !interrupted.trigger);
+	await button("Retry save").tap();
+	await prompt.waitFor({ state: "hidden" });
+	assert.deepEqual(await page.evaluate(() => window.scheduleWrites.slice(-2)), [interrupted, interrupted]);
+	await page.getByText("Listening", { exact: true }).waitFor();
+
+	// Losing the source must not strand a running attempt or queued work.
+	await page.evaluate(trigger => {
+		const definition = JSON.parse(sessionStorage.schedules).at(-1);
+		const run = { id: "in-flight", automationId: definition.id, scheduledFor: definition.createdAt,
+			revision: 1, attemptCount: 2, status: "running", source: "event", startedAt: definition.createdAt };
+		Object.assign(definition, { trigger, rrule: "", timezone: "", nextRunAt: "", latestRun: run });
+		window.taskSources = undefined;
+		window.controls = { definition, history: [run], writes: [] };
+		window.ordered("");
+	}, created.trigger);
+	await page.getByText("Source unavailable", { exact: true }).waitFor();
+	await shot("event-source-missing");
+	await page.evaluate(() => { window.sourceFailure = true; });
+	await button(/Running/).tap();
+	await page.getByText("What happened").waitFor();
+	await button("Stop run").tap();
+	await sheet.getByRole("button", { name: "Stop run", exact: true }).tap();
+	await page.getByText(/Cancelled · v1/).waitFor();
+	await back();
+	await page.getByText("Source unavailable", { exact: true }).waitFor();
+	assert.equal(await button(/^(Edit|Run now)$/).count(), 0);
+	await button("Pause").tap();
+	await sheet.getByRole("button", { name: "Pause", exact: true }).tap();
+	await page.waitForFunction(() => !window.controls.definition.enabled);
+	await button("Pause").waitFor({ state: "hidden" });
+	assert.equal(await button(/^(Edit|Resume)$/).count(), 0);
+	await button("Archive").tap();
+	await sheet.getByRole("button", { name: "Archive", exact: true }).tap();
+	await page.getByText(/No triggers are active/).waitFor();
+	const writes = await page.evaluate(() => window.controls.writes);
+	assert.deepEqual(writes.map(w => w.op), ["stopAutomationRun", "updateAutomation", "archiveAutomation"]);
+	assert.deepEqual(writes.map(w => w.args.body.expectedRevision), [4, 4, 5]);
+	assert.equal(writes[0].args.body.expectedAttempt, 2);
+	assert.equal(writes[1].args.body.enabled, false);
+	console.log("Event filters, trigger round trips, retry, unavailable source controls, stale samples, IME, scoped edits, checks pagination, task and inspector Back passed");
 }

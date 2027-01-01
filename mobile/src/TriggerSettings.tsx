@@ -3,6 +3,7 @@ import { CircleCheck, ListFilter, Minus, Plus, X } from "lucide-react";
 import { buildTrigger, fieldLabels, reasonLabel, removeRule, scopeName, sourceFor, testSamples, type EventDraft, type Filter } from "./automationEvents";
 import { type EventEntry, type PairedClient, type TaskTrigger } from "./client";
 import { types, useLive } from "./discovery";
+import { activeEvent, type ScheduleDraft } from "./schedule";
 import { Choice } from "./Choice";
 import { Sheet } from "./Surface";
 import { capitalise, join } from "./WorkFacts";
@@ -42,9 +43,11 @@ export function TestFilters({ client, entry, trigger, automationId }: {
 
 export interface TriggerOptions { client?: PairedClient; sources: EventEntry[]; automationId?: string }
 
-export function TriggerSettings({ sources, client, automationId, event, update, issue, children }: TriggerOptions & {
-	event?: EventDraft; update: (next?: EventDraft) => void; issue?: string; children: ReactNode;
+export function TriggerSettings({ sources, client, automationId, draft, change, issue, children }: TriggerOptions & {
+	draft: ScheduleDraft; change: (next: ScheduleDraft) => void; issue?: string; children: ReactNode;
 }) {
+	const event = activeEvent(draft);
+	const update = (event: EventDraft) => change({ ...draft, triggerKind: "event", event });
 	const entry = sourceFor(sources, event?.scope);
 	const trigger = event && buildTrigger(event, entry);
 	const fields = entry?.source.fields ?? [];
@@ -54,7 +57,8 @@ export function TriggerSettings({ sources, client, automationId, event, update, 
 		rules: event.rules.map((rule, i) => i === index ? { ...rule, ...change } : rule) });
 	return <>
 		<Choice label="Trigger" value={event ? "event" : "timer"} rows={[["timer", "Schedule"], ["event", "AO · Task completed"]]}
-			change={kind => update(kind === "timer" ? undefined : { scope: sources.length === 1 ? sources[0].source.scope : "", match: "all", rules: [] })} />
+			change={kind => kind === "timer" ? change({ ...draft, triggerKind: "timer" }) :
+				update(draft.event ?? { scope: sources.length === 1 ? sources[0].source.scope : "", match: "all", rules: [] })} />
 		{!event ? children : <>
 			<Choice label="Source project" value={event.scope} change={scope => update({ ...event, scope })}
 				rows={[["", "Choose a source project", true], ...sources.map(({ source: s }): [string, string] => [s.scope, scopeName(s.scope)])]} />

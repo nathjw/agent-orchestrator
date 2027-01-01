@@ -38,7 +38,8 @@ async function checkControl(client: PairedClient, target: Schedule, d: Decision,
 	return { run: body.run };
 }
 
-export function AutomationControls({ client, row, target, nav, agent, detail, host, edit, current }: {
+export function AutomationControls({ client, row, target, nav, agent, detail, host, edit, current, sourceUnavailable }: {
+	sourceUnavailable: boolean;
 	client?: PairedClient; row: Automation; target: Schedule; nav: Navigation; agent: ScheduledAgent;
 	detail?: AutomationDetailRecord; host: string; edit?: () => void; current: boolean;
 }) {
@@ -71,8 +72,9 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 			id: prior!.originalRunId, scheduledFor: prior!.originalScheduledFor, revision: prior!.originalRevision,
 		}), { watch: false });
 	const original = prior ? evidence.verified && evidence.value : detail;
-	const actions: Action[] = run ? runActions(run, !!row.archivedAt, !!detail.settings && (!run.retryOf || !!prior), !!detail.turn)
+	const available: Action[] = run ? runActions(run, !!row.archivedAt, !!detail.settings && (!run.retryOf || !!prior), !!detail.turn)
 		: row.archivedAt ? ["restore"] : ["run-now", "archive"];
+	const actions = sourceUnavailable ? available.filter(a => a === "stop" || a === "archive") : available;
 	const outdated = request && (request.automationId !== row.id || request.createdAt !== row.createdAt || request.runId !== run?.id ||
 		request.body.expectedRevision !== row.revision || request.body.expectedAttempt !== run?.attemptCount ||
 		!actions.includes(request.action));

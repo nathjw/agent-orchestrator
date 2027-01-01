@@ -3,7 +3,7 @@ import type { EventEntry } from "./client";
 import { expect, it } from "vitest";
 import { scheduleReview } from "../../packages/product-ui/src/schedule-workspace";
 import type { Automation, AutomationCapabilities } from "./client";
-import { available, changes, checkReceipt, editable, initialDraft, modes, ruleText, scheduleIssue, writingIssue } from "./schedule";
+import { activeEvent, available, canPauseTaskTrigger, changes, checkReceipt, editable, initialDraft, modes, ruleText, scheduleIssue, writingIssue } from "./schedule";
 
 const profile = { useMemories: false, memoryScope: "", harness: "codex", model: "demo", accountId: "work", approvalModes: ["default"], memoryStatus: "unconfigured", approvalMode: "default" };
 const c: AutomationCapabilities = {
@@ -103,6 +103,10 @@ it("keeps task sources independent of workspace, agent, approval and memories wi
 	const saved = { ...row, trigger, useMemories: true, memoryScope: "host", rrule: "", timezone: "", nextRunAt: "" };
 	expect(editable(saved, c, [entry])).toBe(true);
 	expect(editable(saved, c, [])).toBe(false);
+	expect(canPauseTaskTrigger(saved, c)).toBe(true);
+	expect(canPauseTaskTrigger({ ...saved, enabled: false }, c)).toBe(false);
+	expect(canPauseTaskTrigger(saved, { ...c, conditionalUpdates: false })).toBe(false);
+	expect(canPauseTaskTrigger({ ...saved, trigger: { ...trigger, source: "other" } }, c)).toBe(false);
 	expect(editable({ ...row, trigger: { ...trigger, source: "other" } }, c, [entry])).toBe(false);
 	expect(editable({ ...row, trigger: { kind: "future" } } as unknown as Automation, c, [entry])).toBe(false);
 	const draft = initialDraft(c, saved, [entry]);
@@ -119,5 +123,8 @@ it("keeps task sources independent of workspace, agent, approval and memories wi
 	const empty = removeRule(removeRule(event, 1), 0);
 	expect(empty.match).toBe("all");
 	expect(buildTrigger(empty, entry)).toEqual({ ...trigger, match: "all", filters: undefined });
-	expect(changes({ ...draft, event: undefined })).toMatchObject({ timezone: draft.timing.timezone, rrule: ruleText(draft.timing) });
+	const timer = { ...draft, triggerKind: "timer" as const };
+	expect(activeEvent(timer)).toBeUndefined();
+	expect(activeEvent({ ...timer, triggerKind: "event" })).toEqual(event);
+	expect(changes(timer)).toMatchObject({ timezone: draft.timing.timezone, rrule: ruleText(draft.timing) });
 });
