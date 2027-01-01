@@ -1887,6 +1887,34 @@ func TestPoll_PartialCIPreservesDurableChecks(t *testing.T) {
 	if !write.pr.CIObservedAt.Equal(local.CIObservedAt) {
 		t.Fatalf("CIObservedAt = %s, want preserved durable %s", write.pr.CIObservedAt, local.CIObservedAt)
 	}
+	if len(write.checks) != 0 || !RecordedObservation(write.pr, durableChecks).CI.Partial {
+		t.Fatal("partial CI replaced check rows or was replayed as complete")
+	}
+}
+
+func TestCICheckCompletenessChangesWithoutHashChange(t *testing.T) {
+	obs := testObs(1)
+	local := knownPR(1)
+	local.MetadataHash = metadataSemanticHash(obs)
+	local.CIHash = ciSemanticHash(obs.CI)
+	observer := &Observer{}
+	obs.CI.Partial = true
+	if !observer.prepareForPersistence(obs, local, persistenceOptions{preserveLocalCIHash: true}, time.Now()).Changed.CI {
+		t.Fatal("partial observation would leave the previous settled listing in force")
+	}
+	local.CICheckEvidence = domain.PartialCIChecks
+	obs.CI.Partial = false
+	complete := observer.prepareForPersistence(obs, local, persistenceOptions{}, time.Now())
+	if !complete.Changed.CI {
+		t.Fatal("complete observation would not lift the partial hold")
+	}
+	// If the host fails before acknowledging the full read, the next
+	// poll must still capture it even though the check content is unchanged.
+	pending, checks, _, _, _ := domainFromObservation("p-1", domain.SessionRecord{}, complete, local, persistenceOptions{preserveLocalCIHash: true}, time.Now())
+	pending.CICheckEvidence = domain.CICheckDigest(pending.HeadSHA, checks)
+	if !observer.prepareForPersistence(obs, pending, persistenceOptions{}, time.Now()).Changed.CI {
+		t.Fatal("lost the complete observation after an interrupted refresh")
+	}
 }
 
 func TestPoll_ReviewOnlyRefreshPreservesLocalCIAndMetadata(t *testing.T) {
@@ -1915,7 +1943,8 @@ func TestPoll_ReviewOnlyRefreshPreservesLocalCIAndMetadata(t *testing.T) {
 		reviews:    map[string]ports.SCMReviewObservation{prKey(testRepo, 1): review},
 	}
 	now := time.Unix(200, 0).UTC()
-	obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+	lc := &fakeLifecycle{}
+	obs := newTestObserver(store, provider, lc, now)
 	obs.Cache.RepoPRListETag[prKey(testRepo, 0)] = "repo"
 	if err := obs.Poll(context.Background()); err != nil {
 		t.Fatal(err)
@@ -1939,8 +1968,11 @@ func TestPoll_ReviewOnlyRefreshPreservesLocalCIAndMetadata(t *testing.T) {
 	if !write.pr.ReviewObservedAt.Equal(now) {
 		t.Fatalf("ReviewObservedAt = %s, want %s", write.pr.ReviewObservedAt, now)
 	}
-	if len(write.checks) != 1 || write.checks[0].Name != "build" {
-		t.Fatalf("review-only local reconstruction should include current-head checks only: %#v", write.checks)
+	if len(write.checks) != 0 || write.pr.CICheckEvidence != "" {
+		t.Fatal("review-only refresh overwrote provider evidence")
+	}
+	if len(lc.observed) != 1 || !lc.observed[0].CI.Recorded || len(lc.observed[0].CI.Checks) != 1 || lc.observed[0].CI.Checks[0].Name != "build" {
+		t.Fatalf("review-only lifecycle input should include current-head checks only: %#v", lc.observed)
 	}
 }
 

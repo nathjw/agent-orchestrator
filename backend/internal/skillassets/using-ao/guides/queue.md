@@ -51,13 +51,18 @@ existing lead. Leave task type, reviewers and automation settings to the person.
 
 ## Supervise existing work
 
-The daemon starts the saved lead and subscribes to its requested-turn completion.
-A startup notice is informational; do not spawn or instruct a duplicate lead.
-A finished turn is not a finished queue item. Inspect the saved milestone with
-`ao work-queue inspect ITEM`, then guide the existing lead with
+The daemon records starts, queue transitions and successful lead turns without
+waking the supervisor. Check the saved milestone separately.
+For a decision, run `ao work-queue inspect ITEM --summary` once. Check the brief,
+restrictions, current PRs and latest lead result. Use `ao work result REQUEST_ID`
+for the exact response and artifacts. Ask the human once about unclear authority.
+
+Leave routine CI, review and conflict delivery to the workflow. For a retry
+decision, confirm the same failure still needs action and a retry is permitted.
+Guide only the existing lead with
 `ao work-queue message ITEM --request-id ID --message TEXT --delivery steer|queue`.
-Steer corrects active Chat work; queue waits and supports Terminal. Every message
-subscribes to completion; do not poll or create replacement leads.
+Steer corrects active Chat work. Queue waits and supports Terminal. The result
+stays on the receipt. Do not poll or create replacement leads.
 
 The lead's saved workflow authorizes its publishing scope. Implementation leads
 commit, push, open/update and explicitly claim their PRs; satisfy CI and configured

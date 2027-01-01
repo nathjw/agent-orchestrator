@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"maps"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -149,4 +150,80 @@ func ciDiagnostic(status, tail string) string {
 		return ""
 	}
 	return workflow.Identity(tail)
+}
+
+// PR-level diagnostic deduplication survives a takeover. Keep a separate
+// receipt for the recipient and whether checks were still pending at
+// delivery. A later poll cannot supply that evidence retroactively.
+func ciDeliveryReceipt(id domain.SessionID, occurrence string, pending bool) string {
+	return workflow.Identity(id, occurrence, pending)
+}
+
+// A failing job can reach the lead before its siblings finish. Only a
+// complete observation of the same, already delivered failure can turn
+// that wait into a retry decision. Keep this separate from lead delivery
+// signatures so changes to unrelated checks cannot send the failure again.
+func ciRetrySubject(prev map[string]workflow.Subject, head, failure workflow.Subject, ci ports.SCMCIObservation, recordedPending, deliveredWhilePending bool) workflow.Subject {
+	url := strings.TrimPrefix(head.Scope, "pr/")
+	scope := "ci-retry/" + url
+	// A claim can deliver the failure before the first poll. Its complete
+	// listing can establish a wait, even if a same-named check hid a running
+	// sibling. Replaying display rows can never settle it.
+	if ci.Recorded {
+		if !recordedPending || failure.Version == 0 || failure.Identity == "clear" {
+			return workflow.Subject{}
+		}
+		return workflow.Revision(prev, scope, "waiting/"+workflow.Identity(head, failure.Identity))
+	}
+	old := prev[scope]
+	identity := "clear"
+	if failure.Version == 0 {
+		// A partial or unknown snapshot can suspend a prior decision.
+		// It cannot arm a new one or prove that the failure cleared.
+		identity = old.Identity
+		if ready, ok := strings.CutPrefix(identity, "ready/"); ok {
+			id, _, _ := strings.Cut(ready, "/")
+			identity = "waiting/" + id
+		}
+	} else if failure.Identity != "clear" {
+		id := workflow.Identity(head, failure.Identity)
+		waiting, ready := "waiting/"+id, "ready/"+id+"/"
+		settled := len(ci.Checks) > 0
+		for _, check := range ci.Checks {
+			switch domain.PRCheckStatus(check.Status) {
+			case domain.PRCheckQueued, domain.PRCheckInProgress:
+				identity, settled = waiting, false
+			case domain.PRCheckPassed, domain.PRCheckFailed, domain.PRCheckSkipped, domain.PRCheckCancelled:
+			default:
+				settled = false
+			}
+		}
+		if old.Identity == waiting || strings.HasPrefix(old.Identity, ready) {
+			// Settlement retires an undelivered wait. Input dispatched
+			// afterwards belongs to the lead alone.
+			switch {
+			case !settled:
+				identity = waiting
+			case deliveredWhilePending:
+				identity = ready + domain.CICheckDigest(head.Identity, ci.CheckRows(time.Time{}))
+			}
+		}
+	}
+	if old.Version == 0 && (identity == "" || identity == "clear") {
+		return workflow.Subject{}
+	}
+	return workflow.Revision(prev, scope, identity)
+}
+
+// CIRetryDecision returns a stable decision key and the specific settled
+// listing that must still be current when admitting the notice.
+func CIRetryDecision(subjects map[string]workflow.Subject, pr domain.PRFacts) (decision, evidence string) {
+	head := subjects["pr/"+pr.URL]
+	failure := subjects["ao.ciFailure/"+pr.URL]
+	id := workflow.Identity(head, failure.Identity)
+	evidence, ok := strings.CutPrefix(subjects["ci-retry/"+pr.URL].Identity, "ready/"+id+"/")
+	if pr.HeadSHA == "" || head.Identity != pr.HeadSHA || !ok || evidence == "" {
+		return "", ""
+	}
+	return id, evidence
 }

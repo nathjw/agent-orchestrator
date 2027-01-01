@@ -210,6 +210,12 @@ func writePRRows(ctx context.Context, q *gen.Queries, pr domain.PullRequest, che
 	if err != nil {
 		return err
 	}
+	if checks != nil {
+		pr.CICheckEvidence = domain.CICheckDigest(pr.HeadSHA, checks)
+	} else if pr.CICheckEvidence != domain.PartialCIChecks {
+		// A metadata-only update can carry an older read of the row.
+		pr.CICheckEvidence = ""
+	}
 	if err := upsertPRWithIdentity(ctx, q, pr, rejectReassignment); err != nil {
 		return err
 	}
@@ -777,6 +783,7 @@ func genPRParams(r domain.PullRequest) gen.UpsertPRParams {
 		ClosedAtProvider:         nullTime(r.ClosedAtProvider),
 		MetadataHash:             r.MetadataHash,
 		CIHash:                   r.CIHash,
+		CICheckEvidence:          r.CICheckEvidence,
 		ReviewHash:               r.ReviewHash,
 		ObservedAt:               nullTime(r.ObservedAt),
 		CIObservedAt:             nullTime(r.CIObservedAt),
@@ -861,6 +868,7 @@ func prRowFromGen(p gen.PR) domain.PullRequest {
 		ClosedAtProvider:         timeFromNull(p.ClosedAtProvider),
 		MetadataHash:             p.MetadataHash,
 		CIHash:                   p.CIHash,
+		CICheckEvidence:          p.CICheckEvidence,
 		ReviewHash:               p.ReviewHash,
 		ObservedAt:               timeFromNull(p.ObservedAt),
 		CIObservedAt:             timeFromNull(p.CIObservedAt),

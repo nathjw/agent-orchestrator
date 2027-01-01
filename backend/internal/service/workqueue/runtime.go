@@ -92,8 +92,11 @@ var errRecoveryPending = errors.New("session recovery is still checking controll
 
 // SessionRuntime reuses the ordinary task, review and deterministic-work APIs.
 type SessionRuntime struct {
-	FeedbackReady func(context.Context, domain.SessionID, string) (bool, error)
-	Merger        interface {
+	// Set by the pinned workflow for reactions it owns.
+	CIRetryDecision   func(context.Context, domain.PRFacts) (string, error)
+	WorkflowConflicts bool
+	FeedbackReady     func(context.Context, domain.SessionID, string) (bool, error)
+	Merger            interface {
 		Merge(context.Context, prsvc.MergeRequest) (prsvc.MergeResult, error)
 	}
 	CLIPath      string
@@ -123,10 +126,10 @@ func (r SessionRuntime) NotifyStarted(ctx context.Context, i domain.WorkQueueIte
 	if _, found, err := r.Work(ctx, id); err != nil || found {
 		return err
 	}
-	message := fmt.Sprintf("NO ACTION NEEDED — The daemon started work queue item %s (%s). Lead: ao://sessions/%s/%s. The saved prompt and agent settings were applied automatically. This is an FYI; do not send startup instructions, run a launch command, or spawn another lead. The daemon owns queue progress and will report decisions or blockers separately. Existing queue stop, pause and cancellation controls still apply.", i.ID, compactNoticeName(i.Title), url.PathEscape(string(i.ProjectID)), url.PathEscape(string(i.LeadSessionID)))
+	message := fmt.Sprintf("Started queue item %s (%s) with lead ao://sessions/%s/%s.", i.ID, compactNoticeName(i.Title), url.PathEscape(string(i.ProjectID)), url.PathEscape(string(i.LeadSessionID)))
 	metadata := queueMessageMetadata(i, domain.MessageIntentProgress, id)
 	metadata.Workflow.State = "started"
-	metadata.Workflow.Reason = "The daemon started the saved task with its saved prompt and agent settings. No action is needed."
+	metadata.Workflow.Reason = "The daemon started the lead with its saved prompt and settings."
 	_, err := r.Coordination.TrackQueueInput(ctx, id, i.OrchestratorID, message, metadata)
 	return err
 }

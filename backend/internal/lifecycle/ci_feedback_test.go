@@ -74,6 +74,68 @@ func TestCIFailureUpdates(t *testing.T) {
 	observe("build", build)
 }
 
+func TestCIRetryNeedsCompleteMatchingEvidence(t *testing.T) {
+	m, st, msg := newManager()
+	rec := working("lead")
+	st.sessions[rec.ID] = rec
+	st.prs[rec.ID] = []domain.PullRequest{{URL: "url", SessionID: rec.ID, HeadSHA: "A", CI: domain.CIFailing, Mergeability: domain.MergeUnknown, Review: domain.ReviewNone}}
+	pr := domain.PRFacts{URL: "url", HeadSHA: "A", CI: domain.CIFailing}
+	failed := ports.SCMCheckObservation{Name: "test", ProviderID: "attempt-1", Status: string(domain.PRCheckFailed)}
+	o := ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: pr.URL, HeadSHA: pr.HeadSHA},
+		CI: ports.SCMCIObservation{HeadSHA: pr.HeadSHA, Summary: string(pr.CI), FailedChecks: []ports.SCMCheckObservation{failed}}}
+	subjects := map[string]workflow.Subject{}
+	observe := func(sibling domain.PRCheckStatus, want bool) []workflow.Fact {
+		t.Helper()
+		o.CI.Checks = []ports.SCMCheckObservation{o.CI.FailedChecks[0], {Name: "other", Status: string(sibling)}}
+		subs, facts, err := m.SCMFacts(t.Context(), rec.ID, o, subjects)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range subs {
+			subjects[s.Scope] = s
+		}
+		if got, evidence := CIRetryDecision(subjects, pr); (got != "") != want || (evidence != "") != want {
+			t.Fatalf("sibling %s, partial %v, decision %q, want ready %v", sibling, o.CI.Partial, got, want)
+		}
+		return facts
+	}
+	observe(domain.PRCheckQueued, false)
+	observe(domain.PRCheckPassed, false) // Queueing a nudge is not delivery.
+	if subjects["ci-retry/"+pr.URL].Identity != "clear" {
+		t.Fatal("settlement retained an undelivered wait")
+	}
+	facts := observe(domain.PRCheckInProgress, false)
+	st.prs[rec.ID][0].CICheckEvidence = domain.CICheckDigest(pr.HeadSHA, o.CI.CheckRows(o.ObservedAt))
+	if len(facts) != 1 {
+		t.Fatal(facts)
+	}
+	if err := m.SendReaction(t.Context(), rec.ID, o, facts[0]); err != nil {
+		t.Fatal(err)
+	}
+	m = New(st, msg)
+	observe(domain.PRCheckInProgress, false)
+	observe(domain.PRCheckUnknown, false)
+	o.CI.Partial = true
+	observe(domain.PRCheckPassed, false)
+	o.CI.Partial = false
+	observe(domain.PRCheckPassed, true)
+	id, evidence := CIRetryDecision(subjects, pr)
+	o.CI.Partial = true
+	observe(domain.PRCheckPassed, false)
+	o.CI.Partial = false
+	observe(domain.PRCheckPassed, true)
+	if got, current := CIRetryDecision(subjects, pr); got != id || current != evidence || len(msg.msgs) != 1 {
+		t.Fatal("the same failure generated another decision or input")
+	}
+	pr.HeadSHA = "B"
+	if got, _ := CIRetryDecision(subjects, pr); got != "" {
+		t.Fatal("a stale decision followed a new head")
+	}
+	pr.HeadSHA = "A"
+	o.CI.FailedChecks[0].ProviderID = "attempt-2"
+	observe(domain.PRCheckPassed, false)
+}
+
 func TestCIFailurePreservesEarlierReceipts(t *testing.T) {
 	const old = "build\x00a\x00failed\x00run\x00boom\x01test\x00a\x00failed\x00test-url\x00"
 	checks := []ports.PRCheckObservation{
@@ -152,6 +214,9 @@ func TestLegacyCIReplayBindsFirstJobWithoutAcknowledgingNewEvidence(t *testing.T
 			state, err = m.recordedReactions(t.Context(), "url")
 			if err != nil || len(state.Seen) != 1 || state.Attempts["ci:url"] != 2 {
 				t.Fatalf("legacy binding survived delivery: %+v %v", state, err)
+			}
+			if state.CIReceipt != ciDeliveryReceipt(rec.ID, facts[0].Occurrence, false) {
+				t.Fatal("CI delivery was not bound to the recipient and rerun")
 			}
 			if len(msg.msgs) != 1 || !m.ReactionAccepted(t.Context(), rec.ID, facts[0]) || len(observe()) != 0 {
 				t.Fatalf("new failure was not delivered once: %v", msg.msgs)

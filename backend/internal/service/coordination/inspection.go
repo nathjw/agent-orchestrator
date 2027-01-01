@@ -41,7 +41,7 @@ func (s *Service) Result(ctx context.Context, id string) (Result, error) {
 	return Result{Request: w, Text: bounded, Truncated: len([]rune(strings.TrimSpace(text))) > 16384, Source: source}, nil
 }
 
-func (s *Service) inspect(ctx context.Context, w domain.CoordinationWork) (domain.CoordinationWork, error) {
+func (s *Service) inspect(ctx context.Context, w domain.CoordinationWork, includeArtifacts bool) (domain.CoordinationWork, error) {
 	var payload Input
 	if json.Unmarshal([]byte(w.PayloadJSON), &payload) == nil {
 		w.AfterRequests = payload.AfterRequests
@@ -65,7 +65,7 @@ func (s *Service) inspect(ctx context.Context, w domain.CoordinationWork) (domai
 	if joined {
 		w.JoinedBy = join
 	}
-	if s.d.Artifacts != nil && w.TargetSessionID != "" && w.Phase == "finished" {
+	if includeArtifacts && s.d.Artifacts != nil && w.TargetSessionID != "" && w.Phase == "finished" {
 		var err error
 		w.Artifacts, err = s.d.Artifacts(ctx, w.TargetSessionID)
 		if err != nil {

@@ -264,6 +264,16 @@ You can ask a project agent to mark a draft pending on your behalf. A running qu
 | Open **Completed** | Find successful and cancelled items. Follow-up PRs normally return to the original lane. |
 | **Resume agent** after cancellation finishes | Continues manually. Restore archived tasks first. The item stays cancelled, dependencies stay blocked and Auto Merge stays off. |
 
+### On-demand queue supervision
+
+Queue starts, stops, resumes and successful lead turns appear in the project orchestrator’s Chat history without starting a model turn. Terminal supervisors keep the receipts without receiving text in the terminal. A lead can finish a turn while its item still waits for review, CI or merge. Explicit `--notify on-completion` requests and joins still wake their recipients.
+
+The default Implementation workflow sends CI failures, conflicts and review feedback to the lead. If a failure was reported while other checks were running, the supervisor can decide whether a retry makes sense once the checks settle and the lead is idle. A new turn or another observation of the same failure does not repeat that decision. AO never retries a job merely because the checks finished. A draft or closed PR can also need a supervisor decision. Ask the person who set the brief if publishing authority is ambiguous.
+
+From the supervising session, `ao work-queue inspect ITEM --summary` shows the saved brief, queue controls, PRs and latest lead receipt. It counts accepted follow-ups among the most recent 100 item requests. Omit `--summary` for the full inspection or use `ao work result REQUEST_ID` to retrieve one response and its artifacts.
+
+To compare supervision costs, look up the orchestrator’s session ID in the `sessions` array of the host’s `GET /api/v1/usage/report?days=7&projectId=PROJECT` response. Compare `events` and `tokens` for similar workloads over consecutive windows (`offset=1` selects the previous window). Events count usage reports, which can differ from model calls depending on the provider. The session totals include human conversations. Match accepted follow-ups to the subsequent PR or queue milestone before crediting an intervention with progress.
+
 ## Review and merge
 
 In the inspector’s **Reviews** tab, choose a primary reviewer and up to eight supporting reviewers.

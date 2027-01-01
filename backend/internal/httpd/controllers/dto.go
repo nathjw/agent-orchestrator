@@ -5056,7 +5056,7 @@ type WorkQueueReviewView struct {
 	RetryBlocked   bool                   `json:"retryBlocked"`
 }
 
-// WorkQueueMessageRequest guides an existing lead with a mandatory callback.
+// WorkQueueMessageRequest guides an existing lead with a durable result receipt.
 type WorkQueueMessageRequest struct {
 	RequestID string `json:"requestId" minLength:"1" maxLength:"96"`
 	Message   string `json:"message" minLength:"1" maxLength:"2048"`

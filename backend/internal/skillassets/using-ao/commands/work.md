@@ -106,19 +106,20 @@ Use `ao work-queue lane pause LANE` or `ao work-queue lane resume LANE`
 new admissions. Pausing preserves running work and other lanes; resuming still
 requires the project queue to be started. Lane pauses survive Stop/Start and restarts.
 
-The daemon starts admitted items directly with their saved prompt/settings and
-subscribes to completion. Its `NO ACTION NEEDED` startup notice identifies the
-existing lead and is informational only. Do not run a launch command, message the
-lead with startup instructions, or spawn a replacement.
-A completed turn is not a completed item: commit, push, open/track the PR with
+The daemon starts each saved assignment. It records starts, queue transitions
+and successful turns without waking the supervisor. Do not run a launch command,
+message the lead with startup instructions or spawn a replacement.
+Implementation leads commit, push, open and track the PR with
 `ao session claim-pr PR --no-takeover`, and address CI/configured review feedback.
 The daemon advances the lane at Ready, or after merging when Auto merge is saved.
 Direct human local-only, read-only and Stop restrictions still win.
 
-Use `ao work-queue inspect ITEM`, `ao artifact read PATH --session SESSION` and
+For decisions use `ao work-queue inspect ITEM --summary`. Omit `--summary` for
+the full inspection. Use `ao work result REQUEST_ID` for output and artifacts.
+Send a correction with
 `ao work-queue message ITEM --request-id ID --message TEXT --delivery steer|queue`
-to inspect and guide the existing lead. Every follow-up subscribes to completion.
-Steer corrects active Chat work; queue waits and supports Terminal leads. Report
+to guide the existing lead. The daemon saves the result for inspection.
+Steer corrects active Chat work. Queue waits and supports Terminal leads. Report
 permanent blockers without repeatedly requesting the failed action. Do not poll,
 sleep, rediscover APIs or spawn replacement leads. The CLI uses its protected
 local transport inside the sandbox.

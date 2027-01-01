@@ -15,12 +15,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 const reviewMaxNudge = 3
 
 type reactionState struct {
 	workflowReceipts map[string]string
+	ciReceipts       map[string]string
 	mu               sync.Mutex
 	seen             map[string]string
 	attempts         map[string]int
@@ -33,7 +35,11 @@ type reactionState struct {
 }
 
 func newReactionState() reactionState {
-	return reactionState{workflowReceipts: map[string]string{}, seen: map[string]string{}, attempts: map[string]int{}, feedbackPayloads: map[string]string{}, feedbackStates: map[string]domain.ReviewFeedbackDeliveryState{}, loaded: map[string]bool{}}
+	return reactionState{
+		workflowReceipts: map[string]string{}, ciReceipts: map[string]string{},
+		seen: map[string]string{}, attempts: map[string]int{}, feedbackPayloads: map[string]string{},
+		feedbackStates: map[string]domain.ReviewFeedbackDeliveryState{}, loaded: map[string]bool{},
+	}
 }
 
 // reactionPayload is the JSON document persisted in pr.last_nudge_signature.
@@ -41,6 +47,7 @@ func newReactionState() reactionState {
 // the existing dedup state without re-nudging an agent.
 type reactionPayload struct {
 	WorkflowReceipt  string                             `json:"workflowReceipt,omitempty"`
+	CIReceipt        string                             `json:"ciReceipt,omitempty"`
 	Feedback         domain.ReviewFeedbackDeliveryState `json:"feedback,omitempty"`
 	Seen             map[string]string                  `json:"seen,omitempty"`
 	Attempts         map[string]int                     `json:"attempts,omitempty"`
@@ -807,10 +814,11 @@ func PriorReaction(n Reaction, feedback domain.ReviewFeedbackDeliveryState, seen
 }
 
 func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int, urgent bool, feedbackItems []domain.ReviewFeedbackItem) (sendOnceOutcome, error) {
-	return m.sendOnceWithReceipt(ctx, id, prURL, key, sig, msg, maxAttempts, urgent, feedbackItems, "")
+	n := Reaction{Key: key, Signature: sig, Message: msg, MaxAttempts: maxAttempts, Urgent: urgent, FeedbackItems: feedbackItems}
+	return m.sendOnceWithReceipt(ctx, id, prURL, n, "", false)
 }
 
-func (m *Manager) sendOnceWithReceipt(ctx context.Context, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int, urgent bool, feedbackItems []domain.ReviewFeedbackItem, workflowReceipt string) (sendOnceOutcome, error) {
+func (m *Manager) sendOnceWithReceipt(ctx context.Context, id domain.SessionID, prURL string, n Reaction, workflowReceipt string, pendingCI bool) (sendOnceOutcome, error) {
 	if m.guard == nil {
 		return sendOnceAccounted, nil
 	}
@@ -825,7 +833,7 @@ func (m *Manager) sendOnceWithReceipt(ctx context.Context, id domain.SessionID, 
 	}
 
 	feedback := m.react.feedbackStates[prURL]
-	receipt := PriorReaction(Reaction{Key: key, Signature: sig, FeedbackItems: feedbackItems, MaxAttempts: maxAttempts}, feedback, m.react.seen, m.react.attempts)
+	receipt := PriorReaction(n, feedback, m.react.seen, m.react.attempts)
 	switch receipt.Skip {
 	case "delivery_blocked":
 		// Retry a failed durable blocker write, but never redispatch the input.
@@ -839,7 +847,8 @@ func (m *Manager) sendOnceWithReceipt(ctx context.Context, id domain.SessionID, 
 	default:
 		return sendOnceAccounted, nil
 	}
-	key, sig, feedbackItems = receipt.Key, receipt.Signature, receipt.Items
+	key, sig, feedbackItems := receipt.Key, receipt.Signature, receipt.Items
+	msg := n.Message
 	attempts := m.react.attempts[key]
 	// The guard re-reads the session immediately before pasting: the caller's
 	// NeedsInput() entry check ran before this function's dedup/persist I/O, so
@@ -874,7 +883,7 @@ func (m *Manager) sendOnceWithReceipt(ctx context.Context, id domain.SessionID, 
 			}
 		}
 	}
-	if urgent {
+	if n.Urgent {
 		// Merge-conflict nudges (the only urgent nudge today) must still reach
 		// a session idle at a needs-input prompt; NudgeUrgent keeps refusing
 		// while a live permission dialog is on screen — including the
@@ -932,6 +941,9 @@ func (m *Manager) sendOnceWithReceipt(ctx context.Context, id domain.SessionID, 
 		}
 	}
 	m.react.seen[key] = sig
+	if key == "ci:"+prURL {
+		m.react.ciReceipts[prURL] = ciDeliveryReceipt(id, workflow.Identity(key, sig), pendingCI)
+	}
 	// The live host inspects an outstanding send before it dispatches
 	// another. Preserve its original binding across newer SCM observations.
 	if workflowReceipt != "" {
@@ -967,6 +979,7 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 		return fmt.Errorf("load review feedback delivery state: %w", err)
 	}
 	m.react.workflowReceipts[prURL] = p.WorkflowReceipt
+	m.react.ciReceipts[prURL] = p.CIReceipt
 	m.react.feedbackStates[prURL] = p.Feedback
 	for k, v := range p.Seen {
 		if _, ok := m.react.seen[k]; !ok {
@@ -991,7 +1004,10 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 // hold m.react.mu. A failed persist surfaces upward so the in-memory mutation
 // (which the messenger already acted on) is not silently divergent from disk.
 func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) error {
-	payload := reactionPayload{WorkflowReceipt: m.react.workflowReceipts[prURL], Feedback: m.react.feedbackStates[prURL], Seen: map[string]string{}, Attempts: map[string]int{}, FeedbackPayloads: map[string]string{}}
+	payload := reactionPayload{
+		WorkflowReceipt: m.react.workflowReceipts[prURL], CIReceipt: m.react.ciReceipts[prURL],
+		Feedback: m.react.feedbackStates[prURL], Seen: map[string]string{}, Attempts: map[string]int{}, FeedbackPayloads: map[string]string{},
+	}
 	for k, v := range m.react.feedbackPayloads {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.FeedbackPayloads[k] = v

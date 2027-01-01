@@ -493,6 +493,335 @@ func TestCancelledQueueTaskRequiresExplicitReopen(t *testing.T) {
 	}
 }
 
+type liveQueueCI struct {
+	liveQueue
+	supervisor domain.SessionID
+	sink       *reactionSink
+	turn       func(string)
+	pr         domain.PullRequest
+	checks     []domain.PullRequestCheck
+}
+
+func newLiveQueueCI(t *testing.T) *liveQueueCI {
+	t.Helper()
+	q := newLiveQueue(t, false, uninterrupted)
+	h, lead := q.h, q.h.id.Root
+	sink := &reactionSink{}
+	host := liveHost(h, q.sessions, sink, &nativeLauncher{})
+	host.Merge.Runtime.Coordination = q.host.Merge.Runtime.Coordination
+	supervisor, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{ProjectID: q.item.ProjectID, Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: h.now, UpdatedAt: h.now})
+	must(t, err)
+	_, err = h.Store.CreateConversation(h.ctx, "lead-chat", domain.ConversationScopeSession, q.item.ProjectID, lead, h.now)
+	must(t, err)
+	must(t, h.Store.ClaimChatControllerGeneration(h.ctx, lead, "gen"))
+	turn := func(id string) {
+		t.Helper()
+		h.now = h.now.Add(time.Second)
+		_, err := h.Store.AppendUserMessage(h.ctx, "lead-chat", lead, "gen", domain.ConversationMessage{ID: "msg-" + id, Text: "work", Origin: domain.MessageOriginAutomation, ClientMessageID: id}, id, h.now)
+		must(t, err)
+		must(t, h.Store.BindTurnToProvider(h.ctx, id, id, h.now))
+		must(t, h.Store.SettleTurn(h.ctx, "lead-chat", id, domain.TurnStateCompleted, "", h.now))
+	}
+	turn("turn")
+	key := domain.WorkQueueLeadRequestID(q.item.ID)
+	must(t, h.Store.FinishCoordinationWork(h.ctx, key, "completed", "", "", h.now))
+	must(t, host.Merge.Runtime.Coordination.Process(h.ctx, key))
+	if q.lead.sends != 1 {
+		t.Fatal("the assignment result started another turn")
+	}
+	_, err = h.Store.SetSessionAutoInjectCI(h.ctx, lead, true, h.now)
+	must(t, err)
+	pr := domain.PullRequest{URL: "https://github.com/a/b/pull/1", Number: 1, SessionID: lead, HeadSHA: "A", CI: domain.CIFailing, AutoInjectCI: true, Review: domain.ReviewNone}
+	checks := []domain.PullRequestCheck{
+		{Name: "build", Status: domain.PRCheckFailed, CommitHash: "A", URL: "run/1", Details: "job-1"},
+		{Name: "test", Status: domain.PRCheckInProgress, CommitHash: "A"},
+	}
+	q.sessions.current.StatusReadiness = "ready"
+	q.host = host
+	return &liveQueueCI{q, supervisor.ID, sink, turn, pr, checks}
+}
+
+func (q *liveQueueCI) capture(partial bool) {
+	h := q.h
+	h.Helper()
+	h.now = h.now.Add(time.Second)
+	q.pr.UpdatedAt = h.now
+	q.sessions.current.PRs = []domain.PRFacts{{URL: q.pr.URL, Number: 1, HeadSHA: q.pr.HeadSHA, CI: q.pr.CI, CIChangedAt: h.now}}
+	sample := scm.RecordedObservation(q.pr, q.checks)
+	// This sample contains the provider's entire input slice before upsert.
+	sample.CI.Recorded = false
+	sample.CI.Partial = partial
+	pr := q.pr
+	if partial {
+		pr.CICheckEvidence = domain.PartialCIChecks
+	}
+	must(h.T, h.Store.WriteSCMObservation(h.ctx, pr, sample.CI.CheckRows(h.now), nil, nil, nil, ports.ReviewWritePreserve))
+	must(h.T, q.host.Lifecycle.ApplySCMObservation(h.ctx, q.pr.SessionID, sample))
+}
+
+func (q *liveQueueCI) advance(messages, decisions int) {
+	h := q.h
+	h.Helper()
+	for range 2 {
+		advanceLive(h, q.host)
+	}
+	requests, err := h.Store.ListCoordinationWorkByCaller(h.ctx, q.supervisor, 50)
+	must(h.T, err)
+	if len(requests) != decisions || q.sink.messages != messages {
+		h.Fatalf("got %d lead messages, %d supervisor requests, want %d and %d, failures %v", q.sink.messages, len(requests), messages, decisions, h.view().State.Failures)
+	}
+	for _, w := range requests {
+		if id, ok := domain.WorkQueueAttentionItem(w); !ok || id != q.item.ID || !strings.Contains(w.PayloadJSON, "retry") {
+			h.Fatal("unexpected supervisor request", w)
+		}
+	}
+}
+
+func TestLiveImplementationQueueCISupervision(t *testing.T) {
+	q := newLiveQueueCI(t)
+	observe := func(messages, decisions int) {
+		t.Helper()
+		q.capture(false)
+		q.advance(messages, decisions)
+	}
+	observe(1, 0)
+	q.turn("lead-received-failure")
+	observe(1, 0)
+	q.checks[1].Status = domain.PRCheckPassed
+	observe(1, 1)
+	q.turn("follow-up")
+	observe(1, 1)
+	q.checks[0].Details = "job-2"
+	observe(2, 1) // An already settled rerun belongs to the lead alone.
+	q.checks[0].Details, q.checks[1].Status = "job-3", domain.PRCheckQueued
+	observe(3, 1)
+	q.checks[1].Status = domain.PRCheckPassed
+	observe(3, 2)
+}
+
+func TestLiveQueueCISettlesBeforeLeadDelivery(t *testing.T) {
+	for _, scenario := range []string{"before dispatch", "before checkpoint"} {
+		t.Run(scenario, func(t *testing.T) {
+			q := newLiveQueueCI(t)
+			q.capture(false)
+			q.checks[1].Status = domain.PRCheckPassed
+			if scenario == "before dispatch" {
+				q.capture(false)
+			} else {
+				// The host can also dispatch between the observer's write
+				// of the settled checks and its workflow capture.
+				h := q.h
+				must(t, h.Store.WriteSCMObservation(h.ctx, q.pr, q.checks, nil, nil, nil, ports.ReviewWritePreserve))
+			}
+			q.advance(1, 0)
+			q.pr.Title = "Updated title"
+			q.capture(false)
+			q.advance(1, 0)
+			// A later sibling rerun cannot turn a late delivery into an
+			// early one for the same failure.
+			q.checks[1].Status = domain.PRCheckQueued
+			q.capture(false)
+			q.advance(1, 0)
+			q.checks[1].Status = domain.PRCheckPassed
+			q.capture(false)
+			q.advance(1, 0)
+		})
+	}
+}
+
+func TestLiveQueueCISettlesDuringInputPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state domain.ActivityState
+		rerun bool
+	}{
+		{"blocked", domain.ActivityBlocked, false},
+		{"waiting_input", domain.ActivityWaitingInput, false},
+		{"replaced failure", domain.ActivityBlocked, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newLiveQueueCI(t)
+			h := q.h
+			activity := func(next domain.ActivityState) {
+				t.Helper()
+				_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(r *domain.SessionRecord) (bool, error) {
+					r.Activity.State = next
+					return true, nil
+				})
+				must(t, err)
+				q.sessions.current.Activity.State = next
+			}
+			q.capture(false)
+			q.advance(1, 0)
+			activity(tc.state)
+			if tc.rerun {
+				q.checks[0].Details = "job-2"
+			}
+			q.checks[1].Status = domain.PRCheckPassed
+			q.capture(false)
+			q.advance(1, 0)
+			decision, _ := lifecycle.CIRetryDecision(h.view().State.Subjects, q.sessions.current.PRs[0])
+			if got, want := decision != "", !tc.rerun; got != want {
+				t.Fatalf("retry ready during prompt = %v, want %v", got, want)
+			}
+			// The observer has acknowledged the listing. No new SCM event
+			// accompanies the transition back to idle.
+			activity(domain.ActivityIdle)
+			if tc.rerun {
+				q.advance(2, 0)
+			} else {
+				q.advance(1, 1)
+			}
+		})
+	}
+}
+
+func TestLiveQueueCIClaimBeforeFirstPoll(t *testing.T) {
+	for _, scenario := range []string{"running", "queued", "shadowed", "settled"} {
+		t.Run(scenario, func(t *testing.T) {
+			q := newLiveQueueCI(t)
+			h := q.h
+			switch scenario {
+			case "queued":
+				q.checks[1].Status = domain.PRCheckQueued
+			case "shadowed":
+				q.checks[1].Details = "test-1"
+				q.checks = append(q.checks, domain.PullRequestCheck{Name: "test", Status: domain.PRCheckPassed, CommitHash: "A", Details: "test-2"})
+			case "settled":
+				// A check omitted from the claim can linger in the display
+				// rows. It cannot establish that the claim had a pending job.
+				stale := []domain.PullRequestCheck{{Name: "obsolete", CommitHash: "A", Status: domain.PRCheckQueued}}
+				must(t, h.Store.WriteSCMObservation(h.ctx, q.pr, stale, nil, nil, nil, ports.ReviewWritePreserve))
+				q.checks[1].Status = domain.PRCheckPassed
+			}
+			q.sessions.current.PRs = []domain.PRFacts{{URL: q.pr.URL, Number: q.pr.Number, HeadSHA: q.pr.HeadSHA, CI: q.pr.CI}}
+			q.pr.ReviewObservedAt = h.now
+			_, err := h.Store.ClaimPR(h.ctx, q.pr, q.checks, nil, nil, nil, ports.ReviewWriteReplace, false)
+			must(t, err)
+			// The host can deliver from the claim before any live capture.
+			q.advance(1, 0)
+			q.checks[1].Status = domain.PRCheckPassed
+			q.capture(false)
+			if scenario == "settled" {
+				q.advance(1, 0)
+			} else {
+				q.advance(1, 1)
+			}
+		})
+	}
+}
+
+func TestLiveQueueCIReplayRequiresCompleteSettlement(t *testing.T) {
+	for _, scenario := range []string{"duplicate job names", "partial"} {
+		t.Run(scenario, func(t *testing.T) {
+			q := newLiveQueueCI(t)
+			if scenario == "duplicate job names" {
+				q.checks[1].Details = "test-1"
+				q.checks = append(q.checks, domain.PullRequestCheck{Name: "test", Status: domain.PRCheckPassed, CommitHash: "A", Details: "test-2"})
+			}
+			q.capture(false)
+			q.advance(1, 0)
+			q.checks[1].Status = domain.PRCheckPassed
+			if scenario == "partial" {
+				// Even when the stored rows all look terminal, a newer
+				// truncated provider listing suspends the ready decision.
+				q.capture(false)
+				q.capture(true)
+				q.advance(1, 0)
+			}
+			q.capture(false)
+			// A review-only write must retain the settled provider listing.
+			must(t, q.h.Store.WriteSCMObservation(q.h.ctx, q.pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+			q.advance(1, 1)
+		})
+	}
+}
+
+func TestLiveQueueCIRechecksClaimedNotice(t *testing.T) {
+	for _, rerun := range []string{"pending sibling", "new failure", "new sibling attempt", "shadowed sibling", "partial", "same checks reordered"} {
+		t.Run(rerun, func(t *testing.T) {
+			q := newLiveQueueCI(t)
+			h := q.h
+			q.capture(false)
+			q.advance(1, 0)
+			q.checks[1].Status = domain.PRCheckPassed
+			q.capture(false)
+			owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+			must(t, err)
+			a, err := q.host.receiver(h.ctx, owner)
+			must(t, err)
+			o, err := a.Candidates(h.ctx, h.view(), "retry")
+			must(t, err)
+			h.observe(o)
+			must(t, h.Sweep(h.ctx, nil))
+			claim := h.claim("ao.notifySupervisor")
+			// The observer commits the new checks before capturing workflow facts.
+			switch rerun {
+			case "pending sibling":
+				q.checks[1].Status = domain.PRCheckQueued
+			case "new failure":
+				q.checks[0].Details = "job-2"
+			case "new sibling attempt":
+				q.checks[1].Details = "test-2"
+			case "shadowed sibling":
+				q.checks = append([]domain.PullRequestCheck{{Name: "test", CommitHash: "A", Status: domain.PRCheckInProgress, Details: "other"}}, q.checks...)
+			case "partial":
+				q.pr.CICheckEvidence = domain.PartialCIChecks
+				q.checks = nil
+			case "same checks reordered":
+				q.checks[0], q.checks[1] = q.checks[1], q.checks[0]
+			}
+			must(t, h.Store.WriteSCMObservation(h.ctx, q.pr, q.checks, nil, nil, nil, ports.ReviewWritePreserve))
+			r := a.Execute(h.ctx, claim)
+			requests, err := h.Store.ListCoordinationWorkByCaller(h.ctx, q.supervisor, 50)
+			must(t, err)
+			if rerun == "same checks reordered" {
+				if r.NotAccepted || len(requests) != 1 {
+					t.Fatal("reordering invalidated settlement", r, requests)
+				}
+			} else if !r.NotAccepted || len(requests) != 0 {
+				t.Fatal("stale retry notice accepted", r, requests)
+			}
+		})
+	}
+}
+
+func TestLiveQueueCITransferRequiresCurrentLeadReceipt(t *testing.T) {
+	q := newLiveQueueCI(t)
+	h := q.h
+	old, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{ProjectID: q.item.ProjectID, Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoInjectCI: true, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: h.now, UpdatedAt: h.now})
+	must(t, err)
+	pr := q.pr
+	pr.SessionID = old.ID
+	must(t, h.Store.WriteSCMObservation(h.ctx, pr, q.checks, nil, nil, nil, ports.ReviewWritePreserve))
+	pr, _, err = h.Store.GetPR(h.ctx, pr.URL)
+	must(t, err)
+	sample := scm.RecordedObservation(pr, q.checks)
+	_, facts, err := q.host.Lifecycle.SCMFacts(h.ctx, old.ID, sample, nil)
+	must(t, err)
+	if len(facts) != 1 || facts[0].Name != "ao.ciFailure" {
+		t.Fatal("expected original CI failure", facts)
+	}
+	must(t, q.host.Lifecycle.SendReaction(h.ctx, old.ID, sample, facts[0]))
+	outcome, err := h.Store.ClaimPR(h.ctx, q.pr, q.checks, nil, nil, nil, ports.ReviewWritePreserve, true)
+	must(t, err)
+	if outcome.PreviousOwner != old.ID {
+		t.Fatal("expected transfer", outcome)
+	}
+	q.capture(false)
+	q.advance(1, 0)
+	q.checks[1].Status = domain.PRCheckPassed
+	q.capture(false)
+	q.advance(1, 0)
+	// The new lead's own delivery can still arm a later decision.
+	q.checks[0].Details, q.checks[1].Status = "job-2", domain.PRCheckQueued
+	q.capture(false)
+	q.advance(2, 0)
+	q.checks[1].Status = domain.PRCheckPassed
+	q.capture(false)
+	q.advance(2, 1)
+}
+
 func TestLiveImplementationQueue(t *testing.T) {
 	for _, merge := range []bool{false, true} {
 		t.Run(map[bool]string{true: "auto", false: "manual"}[merge], func(t *testing.T) {

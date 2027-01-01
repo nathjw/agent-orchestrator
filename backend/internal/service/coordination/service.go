@@ -128,6 +128,8 @@ func (spec SpawnSpec) config(caller domain.SessionID, requestID, requestHash str
 
 // Store owns durable request identity, outcomes, native evidence and wakeups.
 type Store interface {
+	ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
+	UpsertActivity(context.Context, string, string, domain.ConversationActivity, time.Time) error
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	GetSessionByClientRequestID(context.Context, string) (domain.SessionRecord, bool, error)
 	ReserveCoordinationWork(context.Context, domain.CoordinationWork) (domain.CoordinationWork, bool, error)
@@ -457,11 +459,12 @@ func (s *Service) submit(ctx context.Context, input Input, ref string) (domain.C
 		}
 		return domain.CoordinationWork{}, err
 	}
+	includeArtifacts := metadata.SourceKind != domain.MessageSourceQueue
 	if deferred {
 		if err := s.process(ctx, w.ID, nil, true); err != nil {
 			return w, err
 		}
-		return s.Get(ctx, w.ID)
+		return s.get(ctx, w.ID, includeArtifacts)
 	}
 	defer s.Wake()
 	if err := s.Process(ctx, w.ID); err != nil && ctx.Err() == nil {
@@ -469,11 +472,15 @@ func (s *Service) submit(ctx context.Context, input Input, ref string) (domain.C
 		// rather than telling a caller that nothing happened.
 		return w, fmt.Errorf("work request %s is recorded; inspect or retry the same ID: %w", w.ID, err)
 	}
-	return s.Get(ctx, w.ID)
+	return s.get(ctx, w.ID, includeArtifacts)
 }
 
 // Get reads an existing request without waking any agent.
 func (s *Service) Get(ctx context.Context, id string) (domain.CoordinationWork, error) {
+	return s.get(ctx, id, true)
+}
+
+func (s *Service) get(ctx context.Context, id string, includeArtifacts bool) (domain.CoordinationWork, error) {
 	w, found, err := s.d.Store.GetCoordinationWork(ctx, id)
 	if err != nil {
 		return domain.CoordinationWork{}, err
@@ -481,7 +488,7 @@ func (s *Service) Get(ctx context.Context, id string) (domain.CoordinationWork, 
 	if !found {
 		return domain.CoordinationWork{}, apierr.NotFound("WORK_REQUEST_NOT_FOUND", "Unknown work request")
 	}
-	return s.inspect(ctx, w)
+	return s.inspect(ctx, w, includeArtifacts)
 }
 
 // List reads a caller's requests without waking any agent.
@@ -491,7 +498,7 @@ func (s *Service) List(ctx context.Context, caller domain.SessionID, limit int) 
 		if err != nil {
 			break
 		}
-		rows[i], err = s.inspect(ctx, rows[i])
+		rows[i], err = s.inspect(ctx, rows[i], true)
 	}
 	return rows, err
 }
@@ -652,7 +659,8 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 		return nil
 	}
 	defer s.inFlight.Delete(id)
-	w, err := s.Get(ctx, id)
+	// Only an actual callback or explicit inspection needs artifact references.
+	w, err := s.get(ctx, id, false)
 	if err != nil {
 		return err
 	}
@@ -754,6 +762,9 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 	}
 	if w.Phase == "running" {
 		return s.observe(ctx, w)
+	}
+	if queueProgress(w) {
+		return s.recordQueueProgress(ctx, w)
 	}
 	if w.Operation == "spawn" && w.TargetSessionID == "" {
 		child, found, err := s.d.Store.GetSessionByClientRequestID(ctx, domain.CoordinationWorkDeliveryID(w.ID))
@@ -1204,6 +1215,9 @@ func (s *Service) deliverWake(ctx context.Context, w domain.CoordinationWork) er
 		return err
 	}
 	caller := *recipient
+	if passiveQueueResult(w) && (w.WakeState == "pending" || domain.NormalizeSessionMode(caller.Mode) == domain.SessionModeChat) {
+		return s.recordQueueResult(ctx, w, caller)
+	}
 	blocked, err := s.executionBlocked(ctx, caller)
 	if err != nil {
 		return err

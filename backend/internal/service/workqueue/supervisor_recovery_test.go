@@ -39,7 +39,8 @@ func TestSupervisorReplacedDuringQueueFollowup(t *testing.T) {
 	receipt, err := rt.Coordination.Get(ctx, work.ID)
 	require.NoError(t, err)
 	require.Equal(t, "completed", receipt.Outcome)
-	require.Equal(t, "pending", receipt.WakeState)
+	require.Equal(t, "unavailable", receipt.WakeState)
+	require.Nil(t, receipt.WakeAcceptedAt)
 	require.Equal(t, item.OrchestratorID, receipt.CallerSessionID)
 	require.Equal(t, 1, sink.calls)
 
