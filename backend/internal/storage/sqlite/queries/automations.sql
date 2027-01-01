@@ -350,10 +350,18 @@ WHERE a.session_id=? AND a.path=? AND a.registered_at IS NOT NULL
     AND r.turn_result='' AND NOT r.stop_requested
     AND r.status IN ('spawning','running') AND (r.session_id IS NULL OR r.session_id=s.id);
 
+-- name: HasPendingAutomationRetry :one
+-- Follow cancelled retries too. A later retry may still be pending or held.
+WITH RECURSIVE retry_chain(id, status) AS (
+    SELECT r.id, r.status FROM automation_runs r WHERE r.id=sqlc.arg(id)
+    UNION
+    SELECT r.id, r.status FROM retry_chain JOIN automation_runs r ON r.retry_of=retry_chain.id
+)
+SELECT EXISTS (SELECT 1 FROM retry_chain WHERE status='pending');
+
 -- name: RetryCheckpointFinalization :one
 UPDATE automation_runs SET status='completed', stage='completed', error_message=NULL, checkpoint=?, updated_at=?
 WHERE automation_runs.id=? AND status='failed' AND stage='checkpoint-finalize' AND NOT stop_requested
-    AND NOT EXISTS (SELECT 1 FROM automation_runs retry WHERE retry.retry_of=automation_runs.id AND retry.status='pending')
     AND NOT EXISTS (SELECT 1 FROM automation_runs other WHERE other.automation_id=automation_runs.automation_id
         AND other.status IN ('spawning','running'))
 RETURNING *;

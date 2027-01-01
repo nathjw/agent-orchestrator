@@ -176,6 +176,13 @@ func retryCheckpoint(ctx context.Context, q *gen.Queries, r gen.AutomationRun, c
 	if m == nil || cmd.ExpectedGeneration == nil || m.Generation != *cmd.ExpectedGeneration || r.Stage != "checkpoint-finalize" || r.Status != domain.AutomationRunFailed || m.Status != "failed" {
 		return r, domain.ErrAutomationChanged
 	}
+	pending, err := q.HasPendingAutomationRetry(ctx, r.ID)
+	if err != nil {
+		return r, err
+	}
+	if pending {
+		return r, domain.ErrAutomationChanged
+	}
 	if err := publishCheckpoint(ctx, q, r, m, true); err != nil {
 		return r, err
 	}

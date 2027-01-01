@@ -799,6 +799,23 @@ func (q *Queries) HasHeldAutomationRuns(ctx context.Context, automationID domain
 	return exists, err
 }
 
+const hasPendingAutomationRetry = `-- name: HasPendingAutomationRetry :one
+WITH RECURSIVE retry_chain(id, status) AS (
+    SELECT r.id, r.status FROM automation_runs r WHERE r.id=?1
+    UNION
+    SELECT r.id, r.status FROM retry_chain JOIN automation_runs r ON r.retry_of=retry_chain.id
+)
+SELECT EXISTS (SELECT 1 FROM retry_chain WHERE status='pending')
+`
+
+// Follow cancelled retries too. A later retry may still be pending or held.
+func (q *Queries) HasPendingAutomationRetry(ctx context.Context, id domain.AutomationRunID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasPendingAutomationRetry, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertAutomation = `-- name: InsertAutomation :exec
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
@@ -1747,7 +1764,6 @@ func (q *Queries) RequestAutomationStop(ctx context.Context, arg RequestAutomati
 const retryCheckpointFinalization = `-- name: RetryCheckpointFinalization :one
 UPDATE automation_runs SET status='completed', stage='completed', error_message=NULL, checkpoint=?, updated_at=?
 WHERE automation_runs.id=? AND status='failed' AND stage='checkpoint-finalize' AND NOT stop_requested
-    AND NOT EXISTS (SELECT 1 FROM automation_runs retry WHERE retry.retry_of=automation_runs.id AND retry.status='pending')
     AND NOT EXISTS (SELECT 1 FROM automation_runs other WHERE other.automation_id=automation_runs.automation_id
         AND other.status IN ('spawning','running'))
 RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint

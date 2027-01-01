@@ -355,8 +355,12 @@ func TestAutomationCheckpointAfterTurn(t *testing.T) {
 }
 
 func TestAutomationCheckpointRetryConflict(t *testing.T) {
-	for _, held := range []bool{false, true} {
-		t.Run(fmt.Sprintf("held=%t", held), func(t *testing.T) {
+	for _, tc := range []struct {
+		chained, held bool
+	}{
+		{}, {held: true}, {chained: true}, {chained: true, held: true},
+	} {
+		t.Run(fmt.Sprintf("chained=%t/held=%t", tc.chained, tc.held), func(t *testing.T) {
 			host := completedCheckpointTurn(t, true)
 			ctx := t.Context()
 			failCheckpointCommit(t, ctx, host.root, host.svc)
@@ -364,8 +368,18 @@ func TestAutomationCheckpointRetryConflict(t *testing.T) {
 			route := base + "/runs/" + string(host.run.ID)
 			var queued controllers.AutomationControlResponse
 			scheduleRequest(t, host.router, "POST", route+"/retry", `{"requestId":"rerun","expectedRevision":1,"expectedAttempt":1}`, 200, &queued)
+			parent := host.run.ID
+			if tc.chained {
+				require.Equal(t, string(parent), queued.Run.RetryOf)
+				parent = domain.AutomationRunID(queued.Run.ID)
+				retryRoute := base + "/runs/" + queued.Run.ID
+				var stopped controllers.AutomationControlResponse
+				scheduleRequest(t, host.router, "POST", retryRoute+"/stop", `{"requestId":"stop","expectedRevision":1,"expectedAttempt":0}`, 200, &stopped)
+				require.Equal(t, "cancelled", stopped.Run.Status)
+				scheduleRequest(t, host.router, "POST", retryRoute+"/retry", `{"requestId":"again","expectedRevision":1,"expectedAttempt":0}`, 200, &queued)
+			}
 			revision := 1
-			if held {
+			if tc.held {
 				scheduleRequest(t, host.router, "POST", base+"/archive", `{"requestId":"archive","expectedRevision":1}`, 200, nil)
 				scheduleRequest(t, host.router, "POST", base+"/restore", `{"requestId":"restore","expectedRevision":2}`, 200, nil)
 				revision = 3
@@ -373,9 +387,11 @@ func TestAutomationCheckpointRetryConflict(t *testing.T) {
 			pending, found, err := host.store.GetAutomationRun(ctx, domain.AutomationRunID(queued.Run.ID))
 			require.NoError(t, err)
 			require.True(t, found)
-			require.Equal(t, held, pending.Held)
+			require.Equal(t, tc.held, pending.Held)
 			require.Equal(t, domain.AutomationRunPending, pending.Status)
-			require.Equal(t, host.run.ID, pending.RetryOf)
+			require.Equal(t, parent, pending.RetryOf)
+			require.NotNil(t, pending.RetryContext)
+			require.Equal(t, host.run.ID, pending.RetryContext.OriginalRunID)
 			body := fmt.Sprintf(`{"requestId":"finish","expectedRevision":%d,"expectedAttempt":1,"expectedGeneration":0}`, revision)
 			scheduleRequest(t, host.router, "POST", route+"/retry-finalization", body, 409, nil)
 			original, err := host.svc.Detail(ctx, host.run.AutomationID, host.run.ID)
@@ -386,6 +402,20 @@ func TestAutomationCheckpointRetryConflict(t *testing.T) {
 			require.NoError(t, err)
 			require.Zero(t, current.CheckpointGeneration)
 			require.Empty(t, current.CheckpointHead.Inputs)
+
+			// Once the last retry is cancelled, an unrelated pending run
+			// must not prevent finalizing the original checkpoint.
+			if tc.held {
+				return
+			}
+			scheduleRequest(t, host.router, "POST", base+"/runs/"+queued.Run.ID+"/stop", `{"requestId":"stop-last","expectedRevision":1,"expectedAttempt":0}`, 200, nil)
+			scheduleRequest(t, host.router, "POST", base+"/run-now", `{"requestId":"manual","expectedRevision":1}`, 200, nil)
+			scheduleRequest(t, host.router, "POST", route+"/retry-finalization", body, 200, nil)
+			current, err = host.svc.Get(ctx, host.run.AutomationID)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, current.CheckpointGeneration)
+			require.Equal(t, host.run.Checkpoint.Outputs, current.CheckpointHead.Inputs)
+			require.Empty(t, host.calls)
 		})
 	}
 }
