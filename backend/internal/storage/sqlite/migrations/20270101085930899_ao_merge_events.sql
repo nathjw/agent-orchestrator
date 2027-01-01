@@ -18,6 +18,8 @@ CREATE TABLE ao_merge_actions (
     response TEXT NOT NULL DEFAULT 'intent' CHECK(response IN ('intent','failed','unknown','merged')),
     confirmation INTEGER NOT NULL DEFAULT 0,
     receipt_commit TEXT NOT NULL DEFAULT '',
+    receipt_at TIMESTAMP,
+    merged_at_provider TIMESTAMP,
     retry_at INTEGER NOT NULL DEFAULT 0,
     reads INTEGER NOT NULL DEFAULT 0,
     merge_commit TEXT NOT NULL DEFAULT '',
@@ -45,7 +47,8 @@ CREATE INDEX ao_merge_stream ON ao_merge_events(repository,sequence);
 CREATE TRIGGER ao_merge_receipt AFTER UPDATE OF response,merge_commit ON ao_merge_actions
 WHEN NEW.response='unknown' OR (NEW.response='merged' AND NEW.merge_commit<>'') BEGIN
     INSERT INTO ao_merge_events(action_id,repository,number,merge_commit,occurred_at)
-    VALUES(NEW.id,NEW.repository,NEW.number,NEW.merge_commit,CURRENT_TIMESTAMP)
+    VALUES(NEW.id,NEW.repository,NEW.number,NEW.merge_commit,
+        COALESCE(NEW.merged_at_provider,NEW.receipt_at,NEW.started_at))
     ON CONFLICT DO NOTHING;
 END;
 -- +goose StatementEnd

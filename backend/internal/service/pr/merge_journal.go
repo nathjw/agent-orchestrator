@@ -18,9 +18,9 @@ import (
 
 type mergeJournal interface {
 	StartAOMerge(context.Context, string, domain.SessionID, []domain.AOMergeLayer, time.Time) error
-	FinishAOMerge(context.Context, string, int64, string, string) error
+	FinishAOMerge(context.Context, string, int64, string, string, time.Time) error
 	ClaimAOMergeReads(context.Context, string, time.Time) ([]domain.AOMergeRead, error)
-	CompleteAOMerge(context.Context, int64, string, string, string) error
+	CompleteAOMerge(context.Context, int64, string, string, string, time.Time) error
 }
 
 var providerSecret = regexp.MustCompile(`(?i)(github_pat_|gh[pousr]_|glpat-)[a-z0-9_-]+`)
@@ -86,11 +86,12 @@ func (s *ActionService) finishMerge(ctx context.Context, attempt string, target 
 	if response != "merged" || !domain.ValidMergeCommit(sha) {
 		sha = ""
 	}
+	received := s.clock().UTC()
 	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	// Retrying the idempotent receipt write is safe. Never retry the merge.
-	if err := s.journal.FinishAOMerge(record, attempt, int64(target), response, sha); err != nil {
-		if err := s.journal.FinishAOMerge(record, attempt, int64(target), response, sha); err != nil {
+	if err := s.journal.FinishAOMerge(record, attempt, int64(target), response, sha, received); err != nil {
+		if err := s.journal.FinishAOMerge(record, attempt, int64(target), response, sha, received); err != nil {
 			s.logger.Error("merge response persistence failed", "attempt", attempt, "err", err)
 		}
 	}
@@ -113,13 +114,38 @@ func (s *ActionService) RecoverAOMerges(ctx context.Context) {
 }
 
 func (s *ActionService) readMergeResults(ctx context.Context, attempt string) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	pending, err := s.journal.ClaimAOMergeReads(ctx, attempt, s.clock())
+	claim, cancel := context.WithTimeout(ctx, 5*time.Second)
+	pending, err := s.journal.ClaimAOMergeReads(claim, attempt, s.clock())
+	cancel()
 	if err != nil {
 		s.logger.Warn("claim merge verification reads", "err", err)
 		return
 	}
+	// A single inaccessible ref can fail every row in a provider batch. Keep
+	// batching first reads, but give each retry its own request and timeout.
+	// The claim caps the number of requests and persists backoff per receipt.
+	var first []domain.AOMergeRead
+	for _, r := range pending {
+		if !r.Retry {
+			first = append(first, r)
+		}
+	}
+	if len(first) > 0 {
+		s.fetchMergeResults(ctx, first)
+	}
+	for _, r := range pending {
+		if ctx.Err() != nil {
+			return
+		}
+		if r.Retry {
+			s.fetchMergeResults(ctx, []domain.AOMergeRead{r})
+		}
+	}
+}
+
+func (s *ActionService) fetchMergeResults(ctx context.Context, pending []domain.AOMergeRead) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	refs := make([]ports.SCMPRRef, 0, len(pending))
 	for _, r := range pending {
 		host, path, _ := strings.Cut(r.Repository, "/")
@@ -144,7 +170,8 @@ func (s *ActionService) readMergeResults(ctx context.Context, attempt string) {
 			if int64(pr.Number) != r.Number || pr.URL != r.URL || !strings.EqualFold(pr.HeadSHA, r.Head) {
 				continue
 			}
-			if err := s.journal.CompleteAOMerge(ctx, r.ID, strings.ToLower(pr.MergeCommitSHA), mergeText(pr.TargetBranch), domain.WorkflowBranchDigest(pr.TargetBranch)); err != nil {
+			if err := s.journal.CompleteAOMerge(ctx, r.ID, strings.ToLower(pr.MergeCommitSHA),
+				mergeText(pr.TargetBranch), domain.WorkflowBranchDigest(pr.TargetBranch), pr.MergedAtProvider); err != nil {
 				s.logger.Warn("merge verification persistence failed", "err", err)
 			}
 		}

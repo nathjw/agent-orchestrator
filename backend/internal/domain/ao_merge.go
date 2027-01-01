@@ -49,6 +49,7 @@ type AOMergeLayer struct {
 type AOMergeRead struct {
 	ID, Number            int64
 	Repository, URL, Head string
+	Retry                 bool
 }
 
 type AOMergeEvent struct {

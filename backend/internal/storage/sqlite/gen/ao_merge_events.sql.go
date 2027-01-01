@@ -7,6 +7,7 @@ package gen
 
 import (
 	"context"
+	"database/sql"
 	"time"
 )
 
@@ -123,7 +124,7 @@ WHERE ao_merge_actions.id IN (
     SELECT a.id FROM ao_merge_actions a WHERE a.response='merged' AND a.merge_commit=''
         AND a.retry_at<=?1 AND (CAST(?2 AS TEXT)='' OR a.attempt=?2)
     ORDER BY a.retry_at,a.id LIMIT 16
-) RETURNING id,repository,pr_url,number,head
+) RETURNING id,repository,pr_url,number,head,reads
 `
 
 type ClaimAOMergeReadsParams struct {
@@ -137,6 +138,7 @@ type ClaimAOMergeReadsRow struct {
 	PRURL      string
 	Number     int64
 	Head       string
+	Reads      int64
 }
 
 // Reserve a bounded batch before I/O, including across daemon restarts.
@@ -156,6 +158,7 @@ func (q *Queries) ClaimAOMergeReads(ctx context.Context, arg ClaimAOMergeReadsPa
 			&i.PRURL,
 			&i.Number,
 			&i.Head,
+			&i.Reads,
 		); err != nil {
 			return nil, err
 		}
@@ -171,21 +174,24 @@ func (q *Queries) ClaimAOMergeReads(ctx context.Context, arg ClaimAOMergeReadsPa
 }
 
 const completeAOMerge = `-- name: CompleteAOMerge :exec
-UPDATE ao_merge_actions SET merge_commit=?1, target_branch=?2, branch_digest=?3
-WHERE id=?4 AND response='merged' AND merge_commit=''
+UPDATE ao_merge_actions SET merge_commit=?1, merged_at_provider=?2,
+    target_branch=?3, branch_digest=?4
+WHERE id=?5 AND response='merged' AND merge_commit=''
     AND (receipt_commit='' OR receipt_commit=?1)
 `
 
 type CompleteAOMergeParams struct {
-	MergeCommit  string
-	TargetBranch string
-	BranchDigest string
-	ID           int64
+	MergeCommit      string
+	MergedAtProvider sql.NullTime
+	TargetBranch     string
+	BranchDigest     string
+	ID               int64
 }
 
 func (q *Queries) CompleteAOMerge(ctx context.Context, arg CompleteAOMergeParams) error {
 	_, err := q.db.ExecContext(ctx, completeAOMerge,
 		arg.MergeCommit,
+		arg.MergedAtProvider,
 		arg.TargetBranch,
 		arg.BranchDigest,
 		arg.ID,
@@ -197,15 +203,16 @@ const finishAOMerge = `-- name: FinishAOMerge :exec
 UPDATE ao_merge_actions SET
     response=CASE WHEN CAST(?1 AS TEXT)='merged' AND ao_merge_actions.number<>?2
         THEN 'unknown' ELSE ?1 END,
-    receipt_commit=?3,
+    receipt_commit=?3, receipt_at=?4,
     confirmation=(SELECT COALESCE(MAX(confirmation),0)+1 FROM ao_merge_actions)
-WHERE ao_merge_actions.attempt=?4 AND ao_merge_actions.response='intent'
+WHERE ao_merge_actions.attempt=?5 AND ao_merge_actions.response='intent'
 `
 
 type FinishAOMergeParams struct {
 	Outcome       string
 	TargetNumber  int64
 	ReceiptCommit string
+	ReceiptAt     sql.NullTime
 	Attempt       string
 }
 
@@ -216,6 +223,7 @@ func (q *Queries) FinishAOMerge(ctx context.Context, arg FinishAOMergeParams) er
 		arg.Outcome,
 		arg.TargetNumber,
 		arg.ReceiptCommit,
+		arg.ReceiptAt,
 		arg.Attempt,
 	)
 	return err

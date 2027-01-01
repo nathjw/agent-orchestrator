@@ -41,12 +41,15 @@ func (s *Store) StartAOMerge(ctx context.Context, attempt string, owner domain.S
 	})
 }
 
-func (s *Store) FinishAOMerge(ctx context.Context, attempt string, target int64, response, commit string) error {
+func (s *Store) FinishAOMerge(ctx context.Context, attempt string, target int64, response, commit string, received time.Time) error {
 	if err := s.writeMu.LockContext(ctx); err != nil {
 		return err
 	}
 	defer s.writeMu.Unlock()
-	return s.qw.FinishAOMerge(ctx, gen.FinishAOMergeParams{Attempt: attempt, TargetNumber: target, Outcome: response, ReceiptCommit: commit})
+	return s.qw.FinishAOMerge(ctx, gen.FinishAOMergeParams{
+		Attempt: attempt, TargetNumber: target, Outcome: response,
+		ReceiptCommit: commit, ReceiptAt: timeToNullTime(received.UTC()),
+	})
 }
 
 // A lost reply remains uncertain, even if the local PR now appears merged.
@@ -69,12 +72,12 @@ func (s *Store) ClaimAOMergeReads(ctx context.Context, attempt string, now time.
 	}
 	out := make([]domain.AOMergeRead, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, domain.AOMergeRead{ID: r.ID, Repository: r.Repository, URL: r.PRURL, Head: r.Head, Number: r.Number})
+		out = append(out, domain.AOMergeRead{ID: r.ID, Repository: r.Repository, URL: r.PRURL, Head: r.Head, Number: r.Number, Retry: r.Reads > 1})
 	}
 	return out, nil
 }
 
-func (s *Store) CompleteAOMerge(ctx context.Context, id int64, commit, branch, digest string) error {
+func (s *Store) CompleteAOMerge(ctx context.Context, id int64, commit, branch, digest string, mergedAt time.Time) error {
 	if !domain.ValidMergeCommit(commit) || branch == "" {
 		return nil
 	}
@@ -82,7 +85,10 @@ func (s *Store) CompleteAOMerge(ctx context.Context, id int64, commit, branch, d
 		return err
 	}
 	defer s.writeMu.Unlock()
-	return s.qw.CompleteAOMerge(ctx, gen.CompleteAOMergeParams{ID: id, MergeCommit: commit, TargetBranch: branch, BranchDigest: digest})
+	return s.qw.CompleteAOMerge(ctx, gen.CompleteAOMergeParams{
+		ID: id, MergeCommit: commit, TargetBranch: branch, BranchDigest: digest,
+		MergedAtProvider: timeToNullTime(mergedAt.UTC()),
+	})
 }
 
 func (s *Store) AOMergeHead(ctx context.Context, scope string) (int64, error) {

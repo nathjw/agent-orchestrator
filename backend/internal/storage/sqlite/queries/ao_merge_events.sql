@@ -17,12 +17,13 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,EXISTS (
 UPDATE ao_merge_actions SET
     response=CASE WHEN CAST(sqlc.arg(outcome) AS TEXT)='merged' AND ao_merge_actions.number<>sqlc.arg(target_number)
         THEN 'unknown' ELSE sqlc.arg(outcome) END,
-    receipt_commit=sqlc.arg(receipt_commit),
+    receipt_commit=sqlc.arg(receipt_commit), receipt_at=sqlc.arg(receipt_at),
     confirmation=(SELECT COALESCE(MAX(confirmation),0)+1 FROM ao_merge_actions)
 WHERE ao_merge_actions.attempt=sqlc.arg(attempt) AND ao_merge_actions.response='intent';
 
 -- name: CompleteAOMerge :exec
-UPDATE ao_merge_actions SET merge_commit=sqlc.arg(merge_commit), target_branch=sqlc.arg(target_branch), branch_digest=sqlc.arg(branch_digest)
+UPDATE ao_merge_actions SET merge_commit=sqlc.arg(merge_commit), merged_at_provider=sqlc.arg(merged_at_provider),
+    target_branch=sqlc.arg(target_branch), branch_digest=sqlc.arg(branch_digest)
 WHERE id=sqlc.arg(id) AND response='merged' AND merge_commit=''
     AND (receipt_commit='' OR receipt_commit=sqlc.arg(merge_commit));
 
@@ -40,7 +41,7 @@ WHERE ao_merge_actions.id IN (
     SELECT a.id FROM ao_merge_actions a WHERE a.response='merged' AND a.merge_commit=''
         AND a.retry_at<=sqlc.arg(now_sec) AND (CAST(sqlc.arg(attempt_id) AS TEXT)='' OR a.attempt=sqlc.arg(attempt_id))
     ORDER BY a.retry_at,a.id LIMIT 16
-) RETURNING id,repository,pr_url,number,head;
+) RETURNING id,repository,pr_url,number,head,reads;
 
 -- name: AOMergeHead :one
 SELECT CAST(COALESCE(MAX(sequence),0) AS INTEGER) FROM ao_merge_events WHERE repository=?;

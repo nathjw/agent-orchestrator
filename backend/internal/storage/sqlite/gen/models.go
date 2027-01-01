@@ -97,6 +97,8 @@ type AoMergeAction struct {
 	Response         string
 	Confirmation     int64
 	ReceiptCommit    string
+	ReceiptAt        sql.NullTime
+	MergedAtProvider sql.NullTime
 	RetryAt          int64
 	Reads            int64
 	MergeCommit      string

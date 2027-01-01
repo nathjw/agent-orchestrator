@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/multi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/automations"
+	scmobserve "github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
@@ -19,6 +21,7 @@ import (
 
 type mergeResults struct {
 	head, sha string
+	mergedAt  time.Time
 	reads     []int
 	err       error
 }
@@ -35,8 +38,14 @@ func (r *mergeResults) FetchPullRequests(_ context.Context, refs []ports.SCMPRRe
 		if ref.Number == 15 || ref.Number == 16 {
 			branch = "release"
 		}
+		var at time.Time
+		if ref.Number == 14 {
+			at = r.mergedAt
+		}
 		rows = append(rows, ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{
-			URL: domain.MergePRLink(ref.Repo.Host+"/"+ref.Repo.Repo, int64(ref.Number)), Number: ref.Number, HeadSHA: r.head, Merged: true, MergeCommitSHA: r.sha, TargetBranch: branch,
+			URL:    domain.MergePRLink(ref.Repo.Host+"/"+ref.Repo.Repo, int64(ref.Number)),
+			Number: ref.Number, HeadSHA: r.head, Merged: true, MergeCommitSHA: r.sha,
+			MergedAtProvider: at, TargetBranch: branch,
 		}})
 	}
 	return rows, r.err
@@ -57,7 +66,7 @@ func TestAOMergeJournalAcrossRestart(t *testing.T) {
 		<-done
 		return svc
 	}
-	now := time.Now().UTC()
+	now := time.Now().UTC().Add(-72 * time.Hour)
 	const scope = "github.com/acme/widgets"
 	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: t.TempDir(), RegisteredAt: now, RepoOriginURL: "git@github.com:Acme/Widgets.git"}))
 	svc := boot()
@@ -89,6 +98,8 @@ func TestAOMergeJournalAcrossRestart(t *testing.T) {
 	seed.AutomationLaunchCompleted = true
 	origin, err := st.CreateSession(ctx, seed)
 	require.NoError(t, err)
+	receiptAt := now.Add(4 * time.Second)
+	mergedAt := receiptAt.Add(-time.Second)
 	head, sha := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	start := func(key string, n int64, owner domain.SessionID) {
 		require.NoError(t, st.StartAOMerge(ctx, key, owner, []domain.AOMergeLayer{{Number: n, URL: domain.MergePRLink(scope, n), Repository: scope, Head: head, Branch: "main", Action: "direct"}}, now))
@@ -101,22 +112,23 @@ func TestAOMergeJournalAcrossRestart(t *testing.T) {
 	start("lost", 11, task.ID)
 	poll(11)
 	start("failed", 12, task.ID)
-	require.NoError(t, st.FinishAOMerge(ctx, "failed", 12, "failed", ""))
+	require.NoError(t, st.FinishAOMerge(ctx, "failed", 12, "failed", "", receiptAt))
 	poll(12)
 	start("descendant", 13, origin.ID)
-	require.NoError(t, st.FinishAOMerge(ctx, "descendant", 13, "merged", sha))
+	require.NoError(t, st.FinishAOMerge(ctx, "descendant", 13, "merged", sha, receiptAt))
 	start("confirmed", 14, task.ID)
 	// A terminal PR and an untracked target both need a fresh provider read.
 	poll(14)
-	require.NoError(t, st.FinishAOMerge(ctx, "confirmed", 14, "merged", ""))
+	require.NoError(t, st.FinishAOMerge(ctx, "confirmed", 14, "merged", "", receiptAt))
 	require.NoError(t, st.StartAOMerge(ctx, "untracked", task.ID, []domain.AOMergeLayer{{
 		Number: 15, URL: domain.MergePRLink(scope, 15), Repository: scope, Head: head, Branch: "main", Action: "stack", Layer: 2,
 	}}, now))
-	require.NoError(t, st.FinishAOMerge(ctx, "untracked", 15, "merged", ""))
+	require.NoError(t, st.FinishAOMerge(ctx, "untracked", 15, "merged", "", receiptAt))
 	start("retargeted", 16, task.ID)
-	require.NoError(t, st.FinishAOMerge(ctx, "retargeted", 16, "merged", sha))
+	require.NoError(t, st.FinishAOMerge(ctx, "retargeted", 16, "merged", sha, receiptAt))
 	poll(16) // the lifecycle row still has the pre-merge branch
-	reader := &mergeResults{head: head, sha: sha, err: context.DeadlineExceeded}
+	now = receiptAt
+	reader := &mergeResults{mergedAt: mergedAt, head: head, sha: sha, err: context.DeadlineExceeded}
 	clock := func() time.Time { return now }
 	prsvc.NewActionService(prsvc.ActionDeps{Store: st, Reader: reader, Clock: clock}).RecoverAOMerges(ctx)
 	require.ElementsMatch(t, []int{13, 14, 15, 16}, reader.reads)
@@ -152,11 +164,11 @@ func TestAOMergeJournalAcrossRestart(t *testing.T) {
 	actions := prsvc.NewActionService(prsvc.ActionDeps{Store: st, Reader: reader, Clock: clock})
 	actions.RecoverAOMerges(ctx)
 	require.Empty(t, reader.reads, "restart must respect the prior retry delay")
-	now = now.Add(10 * time.Second)
+	now = now.Add(72 * time.Hour)
 	actions.RecoverAOMerges(ctx)
 	require.ElementsMatch(t, []int{13, 14, 15, 16}, reader.reads)
 	start("duplicate", 14, task.ID)
-	require.NoError(t, st.FinishAOMerge(ctx, "duplicate", 14, "merged", sha))
+	require.NoError(t, st.FinishAOMerge(ctx, "duplicate", 14, "merged", sha, now))
 	actions.RecoverAOMerges(ctx)
 	require.ElementsMatch(t, []int{13, 14, 15, 16, 14}, reader.reads)
 	require.NoError(t, svc.Tick(ctx, time.Now()))
@@ -178,9 +190,11 @@ func TestAOMergeJournalAcrossRestart(t *testing.T) {
 			require.Equal(t, "release", *c.Event.Fields["targetBranch"].Text)
 		}
 		if n == 15 {
+			require.Equal(t, receiptAt, c.Event.OccurredAt)
 			require.EqualValues(t, 2, *c.Event.Fields["stackLayer"].Integer)
 		}
 		if n == 14 {
+			require.Equal(t, mergedAt, c.Event.OccurredAt)
 			require.NotEmpty(t, c.RunID)
 			require.Equal(t, sha, *c.Event.Fields["mergeCommit"].Text)
 			require.Equal(t, domain.MergePRLink(scope, n), *c.Event.Fields["prLink"].Text)
@@ -188,6 +202,7 @@ func TestAOMergeJournalAcrossRestart(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, ok)
 			require.Equal(t, c.Event.ID, run.Event.ID)
+			require.Equal(t, mergedAt, run.Event.OccurredAt)
 			require.Eventually(t, func() bool {
 				if err := svc.Tick(ctx, time.Now()); err != nil {
 					return false
@@ -200,4 +215,70 @@ func TestAOMergeJournalAcrossRestart(t *testing.T) {
 		}
 	}
 	require.Equal(t, map[int64]string{11: "uncertain", 13: "origin", 14: "matched", 15: "filter", 16: "filter"}, reasons)
+}
+
+// A repository error invalidates the entire GitHub GraphQL response.
+// The multi-provider adapter turns this into unfetched rows with no top-level error.
+type inaccessibleMergeRepo struct {
+	scmobserve.Provider
+	batches [][]string
+}
+
+func (p *inaccessibleMergeRepo) FetchPullRequests(_ context.Context, refs []ports.SCMPRRef) ([]ports.SCMObservation, error) {
+	var names []string
+	var rows []ports.SCMObservation
+	failed := false
+	for _, ref := range refs {
+		names = append(names, ref.Repo.Name)
+		failed = failed || ref.Repo.Name == "private"
+		rows = append(rows, ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{
+			URL: ref.URL, Number: ref.Number, HeadSHA: strings.Repeat("a", 40), Merged: true, TargetBranch: "main", MergeCommitSHA: strings.Repeat("b", 40),
+		}})
+	}
+	p.batches = append(p.batches, names)
+	if failed {
+		return nil, ports.ErrSCMForbidden
+	}
+	return rows, nil
+}
+
+func TestAOMergeRecoveryIsolatesFailedRepository(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	st, err := sqlitetest.Open(dir)
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	const bad, good = "github.com/acme/private", "github.com/acme/widgets"
+	for _, repo := range []string{bad, good} {
+		require.NoError(t, st.StartAOMerge(ctx, repo, "owner", []domain.AOMergeLayer{{
+			Repository: repo, URL: domain.MergePRLink(repo, 42), Number: 42, Head: strings.Repeat("a", 40), Branch: "main", Action: "direct",
+		}}, now))
+		require.NoError(t, st.FinishAOMerge(ctx, repo, 42, "merged", "", now))
+	}
+	require.NoError(t, st.Close())
+	st, err = sqlite.OpenPreMigrated(dir)
+	require.NoError(t, err)
+	defer st.Close()
+	provider := &inaccessibleMergeRepo{}
+	reader := multi.New(multi.NamedProvider{Key: "github", Provider: provider})
+	actions := prsvc.NewActionService(prsvc.ActionDeps{Store: st, Reader: reader, Clock: func() time.Time { return now }})
+	actions.RecoverAOMerges(ctx)
+	require.Len(t, provider.batches, 1)
+	require.ElementsMatch(t, []string{"private", "widgets"}, provider.batches[0])
+	now = now.Add(10 * time.Second)
+	actions.RecoverAOMerges(ctx)
+	stream := automations.AOMerges{Scope: good, Store: st}
+	page, err := stream.Poll(ctx, "0", 10)
+	require.NoError(t, err)
+	require.Len(t, page.Events, 1)
+	require.Equal(t, strings.Repeat("b", 40), *page.Events[0].Fields["mergeCommit"].Text)
+	now = now.Add(20 * time.Second)
+	actions.RecoverAOMerges(ctx)
+	page, err = stream.Poll(ctx, page.NextCursor, 10)
+	require.NoError(t, err)
+	require.Empty(t, page.Events)
+	rows, err := st.AOMergeEvents(ctx, bad, 0, 10)
+	require.NoError(t, err)
+	require.Empty(t, rows)
+	require.ElementsMatch(t, [][]string{{"private"}, {"widgets"}, {"private"}}, provider.batches[1:])
 }
