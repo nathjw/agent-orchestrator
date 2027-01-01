@@ -176,6 +176,16 @@ func TestProgressRequiresDurableCompletionAndSettledOwnership(t *testing.T) {
 	}
 }
 
+func TestQueueCIWatchDoesNotOwnConflicts(t *testing.T) {
+	task := domain.Session{SessionRecord: domain.SessionRecord{Activity: domain.Activity{State: domain.ActivityIdle}},
+		PRs: []domain.PRFacts{{URL: "pr", HeadSHA: "A", CI: domain.CIFailing, Mergeability: domain.MergeConflicting}}}
+	plan := planSupervision(task, true, false).WithFeedback("")
+	got := plan.Attention(domain.WorkQueueItem{}, task, true, domain.ConversationTurn{State: domain.TurnStateCompleted}, nil)
+	if got.State != "needs_attention" || !strings.Contains(got.Reason, "merge conflicts") {
+		t.Fatal("CI handling masked a conflict with no stackConflict watch", got)
+	}
+}
+
 func TestQueueDecisionsIgnoreUnrelatedChanges(t *testing.T) {
 	item := domain.WorkQueueItem{Attempt: "one"}
 	task := domain.Session{SessionRecord: domain.SessionRecord{Activity: domain.Activity{State: domain.ActivityIdle}},

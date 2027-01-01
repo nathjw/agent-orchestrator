@@ -403,12 +403,12 @@ func planSupervision(task domain.Session, managedCI, managedConflicts bool) Supe
 				plan.Reason = workflowAttentionPrefix + "the pull request was closed without merging."
 			case pr.Draft:
 				plan.Reason = workflowAttentionPrefix + "the pull request is still a draft."
-			case pr.CI == domain.CIFailing && managedCI:
-				plan.managedFailures = append(plan.managedFailures, pr)
-			case pr.CI == domain.CIFailing:
+			case pr.CI == domain.CIFailing && !managedCI:
 				plan.Reason = workflowAttentionPrefix + "CI is failing and the worker is idle."
 			case pr.Mergeability == domain.MergeConflicting && !managedConflicts:
 				plan.Reason = workflowAttentionPrefix + "the pull request has merge conflicts."
+			case pr.CI == domain.CIFailing:
+				plan.managedFailures = append(plan.managedFailures, pr)
 			}
 			if plan.Reason != "" {
 				plan.decision = workflow.Identity(pr.URL, pr.HeadSHA, plan.Reason)
