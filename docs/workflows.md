@@ -249,6 +249,10 @@ To delete a group, remove all members, including archived tasks and saved queue 
 3. Optionally flag an item **Parallelisable** so it can run alongside other work in its lane, and set each lane’s **Max concurrency** (default 2). An active parallelisable item also allows the next item in the lane to start.
 4. Start the queue. Each item keeps its settings when admitted. Follow progress and answer questions in the lead’s conversation.
 
+If an Implementation lead finishes normally without a tracked PR, the default workflow sends one reminder directly to the same lead. The reminder appears in the task conversation. It asks the lead to check for an existing PR and respect publishing restrictions. This applies even when Auto Review or Auto Merge is off.
+
+If the lead finishes the reminder without a tracked PR, the item stays in its lane and asks for human intervention. Check the lead’s reply and resolve any blocker. Once the PR is tracked, choose **Retry** on the item. Restarting the queue or retrying the item does not grant another reminder for the same PR cycle.
+
 You can ask a project agent to mark a draft pending on your behalf. A running queue can pick it up immediately. To revise pending work, ask the agent to return it to draft before pickup, edit it and mark it pending again when authorized. If work has already started, send the changes to the lead instead.
 
 | Action | Effect |

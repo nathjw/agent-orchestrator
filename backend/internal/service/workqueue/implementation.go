@@ -24,7 +24,10 @@ func (r SessionRuntime) Delivery(ctx context.Context, item domain.WorkQueueItem)
 	return *checks.delivery, nil
 }
 
-func (p Progress) supervisor(item domain.WorkQueueItem) domain.SessionID {
+func (p Progress) recipient(item domain.WorkQueueItem) domain.SessionID {
+	if p.State == recoverMissingPR {
+		return item.LeadSessionID
+	}
 	if p.Supervisor != "" {
 		return p.Supervisor
 	}
@@ -37,12 +40,12 @@ func AttentionEvidence(item domain.WorkQueueItem, p Progress) workflow.Fact {
 		p.Boundary = workflow.Identity(item.ID, p.Reason)
 		check.State, check.Reason, check.Evidence = workflow.Ready, p.Reason, p.Boundary
 	}
-	if p.State == "needs_attention" && p.Boundary != "" {
+	if (p.State == "needs_attention" || p.State == recoverMissingPR) && p.Boundary != "" {
 		check.State = workflow.Ready
 		check.Reason = p.Reason
 		check.Evidence = p.Boundary
 	}
-	return workflow.Evidence("ao.queueAttention", check, workflow.Identity(item.ID, p.supervisor(item), p.Boundary), workflow.Subject{Scope: "item", Version: item.Revision, Identity: item.ID})
+	return workflow.Evidence("ao.queueAttention", check, workflow.Identity(item.ID, p.recipient(item), p.Boundary), workflow.Subject{Scope: "item", Version: item.Revision, Identity: item.ID})
 }
 
 // ErrNoticeNotScheduled indicates that no coordination input was attempted.
@@ -53,7 +56,8 @@ func (r SessionRuntime) NotifyBoundary(ctx context.Context, item domain.WorkQueu
 	if err != nil {
 		return errors.Join(ErrNoticeNotScheduled, err)
 	}
-	if progress.State != "needs_attention" && progress.State != "manual_intervention" || AttentionEvidence(item, progress).Occurrence != boundary {
+	fact := AttentionEvidence(item, progress)
+	if !fact.Check.OK() || fact.Occurrence != boundary {
 		return errors.Join(ErrNoticeNotScheduled, domain.ErrWorkQueueConflict)
 	}
 	if err := r.queueCurrent(ctx, item, generation); err != nil {
@@ -61,21 +65,24 @@ func (r SessionRuntime) NotifyBoundary(ctx context.Context, item domain.WorkQueu
 	}
 	if progress.State == "manual_intervention" {
 		writer, ok := r.Store.(interface {
-			BlockWorkflowQueueItem(context.Context, domain.WorkQueueItem, string, string) error
+			BlockWorkflowQueueItem(context.Context, domain.WorkQueueItem, string, string, bool) error
 		})
 		if !ok {
 			return ErrNoticeNotScheduled
 		}
-		if err := writer.BlockWorkflowQueueItem(ctx, item, effectKey, progress.Reason); err != nil {
+		if err := writer.BlockWorkflowQueueItem(ctx, item, effectKey, progress.Reason, progress.requireNoPR); err != nil {
 			return errors.Join(ErrNoticeNotScheduled, err)
 		}
 		return nil
+	}
+	if progress.State == recoverMissingPR {
+		return r.requestMissingPR(ctx, item, progress)
 	}
 	err = r.notifyAttention(ctx, item, progress)
 
 	if errors.Is(err, errRecoveryPending) {
 		// A persisted queue input is the receipt for notification scheduling.
-		item.OrchestratorID = progress.supervisor(item)
+		item.OrchestratorID = progress.recipient(item)
 		if r.AttentionScheduled(ctx, item, progress.Boundary) {
 			return nil
 		}
@@ -88,8 +95,15 @@ func (r SessionRuntime) AttentionScheduled(ctx context.Context, item domain.Work
 }
 
 // AttentionRecipient returns the immutable scheduling receipt's recipient.
-// A saved notice does not prove the orchestrator processed it.
+// A saved notice does not prove the recipient processed it.
 func (r SessionRuntime) AttentionRecipient(ctx context.Context, item domain.WorkQueueItem, boundary string) domain.SessionID {
+	if boundary == missingPRRequestID(item) {
+		w, found, err := r.Work(ctx, boundary)
+		if err == nil && found && isMissingPRRequest(w, item) {
+			return item.LeadSessionID
+		}
+		return ""
+	}
 	_, w, found, err := r.attentionRequest(ctx, item, boundary)
 	if err != nil || !found || legacyReviewNotice(w) {
 		return ""

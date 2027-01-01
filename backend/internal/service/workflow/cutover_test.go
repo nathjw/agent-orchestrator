@@ -74,7 +74,7 @@ func TestImplementationDirectUpgrade(t *testing.T) {
 		require.Equal(t, "/fixture/"+string(id), rec.Metadata.WorkspacePath)
 		require.Equal(t, domain.ReviewerClaudeCode, rec.ReviewerHarness)
 		require.False(t, rec.AutoReviewEnabled)
-		host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &reactionSink{}, &nativeLauncher{})
+		host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec, StatusReadiness: "ready"}}, &reactionSink{}, &nativeLauncher{})
 		host.Sessions = lead
 		host.Merge.Runtime.Coordination = coordination.New(coordination.Deps{Store: h.Store})
 		advanceLive(h, host)
@@ -179,7 +179,9 @@ func TestImplementationDirectUpgrade(t *testing.T) {
 			count("SELECT count(*) FROM task_workflows WHERE lifecycle='archived'", 1)
 		} else {
 			count("SELECT count(*) FROM task_auto_merge WHERE enabled", 0)
-			count("SELECT count(*) FROM coordination_work_requests WHERE id LIKE 'queue-attention-active-%'", 1)
+			count("SELECT count(*) FROM coordination_work_requests WHERE id LIKE 'queue-attention-active-%'", 0)
+			count(`SELECT count(*) FROM coordination_work_requests WHERE id LIKE 'queue-retry-missing-pr-%'
+				AND caller_session_id='active' AND target_session_id='active' AND wake_state='unavailable'`, 1)
 			count("SELECT count(*) FROM workflow_owners WHERE executor='engine'", 7)
 		}
 		must(t, db.Close())

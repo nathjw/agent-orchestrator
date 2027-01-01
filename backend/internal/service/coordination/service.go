@@ -672,6 +672,11 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 	}
 	if s.d.QueueNoticeGate != nil {
 		release, current, err := s.d.QueueNoticeGate(ctx, w)
+		if errors.Is(err, ErrDeliveryDeferred) {
+			// A pending reminder survives a temporary hold. Recover an
+			// existing acceptance without submitting anything new.
+			return s.observeHeldQueueWork(ctx, w)
+		}
 		if err != nil {
 			return err
 		}
@@ -974,7 +979,7 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 		if err != nil || !started {
 			return err
 		}
-	} else if _, notice := domain.WorkQueueAttentionItem(w); notice {
+	} else if _, notice := domain.WorkQueueAttentionItem(w); notice || domain.WorkQueueMissingPRReminder(w) {
 		admitted, err := s.d.Store.AdmitQueueAttentionRecovery(ctx, w.ID, w.TargetSessionID)
 		if err != nil || !admitted {
 			return err

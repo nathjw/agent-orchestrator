@@ -262,6 +262,11 @@ func (s *Store) BeginCoordinationDispatch(ctx context.Context, id string, mode d
 				return false, nil
 			}
 		}
+		if domain.WorkQueueMissingPRReminder(w) {
+			if admitted, err := admitMissingPRReminder(ctx, q, w); err != nil || !admitted {
+				return false, err
+			}
+		}
 		if item, notice := domain.WorkQueueAttentionItem(w); notice {
 			if admitted, err := admitQueueAttention(ctx, q, item, w.TargetSessionID); err != nil || !admitted {
 				return false, err
@@ -281,12 +286,33 @@ func (s *Store) AdmitQueueAttentionRecovery(ctx context.Context, id string, targ
 			return false, err
 		}
 		w := coordinationFromGen(row)
+		if w.TargetSessionID != target || w.Phase != "dispatching" || w.TargetMode != domain.SessionModeChat {
+			return false, nil
+		}
+		if domain.WorkQueueMissingPRReminder(w) {
+			return admitMissingPRReminder(ctx, q, w)
+		}
 		item, ok := domain.WorkQueueAttentionItem(w)
-		if !ok || w.TargetSessionID != target || w.Phase != "dispatching" || w.TargetMode != domain.SessionModeChat {
+		if !ok {
 			return false, nil
 		}
 		return admitQueueAttention(ctx, q, item, target)
 	})
+}
+
+// A PR claim can win after the service inspected the lead. Check under
+// the same writer lock as dispatch. Leave the receipt intact for the next
+// sweep to observe prior Chat acceptance or retire the superseded input.
+func admitMissingPRReminder(ctx context.Context, q *gen.Queries, w domain.CoordinationWork) (bool, error) {
+	item, err := q.GetWorkQueueItem(ctx, w.MessageMetadata.WorkItemID)
+	if err != nil || item.LeadSessionID != string(w.TargetSessionID) || item.State != "in_progress" || item.Phase != "running" {
+		return false, err
+	}
+	if held, err := queueItemHeld(ctx, q, item); err != nil || held {
+		return false, err
+	}
+	prs, err := q.ListPRsBySession(ctx, w.TargetSessionID)
+	return err == nil && len(prs) == 0, err
 }
 
 // The orchestrator is outside the lead shutdown lease. A cancellation can

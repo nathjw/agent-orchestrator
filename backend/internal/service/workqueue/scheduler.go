@@ -800,7 +800,11 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			}
 			i.Phase = "starting"
 		}
-		i.ResumeGeneration = q.Generation
+		// Keep the generation that identifies this attempt's Retry receipt
+		// across later stop/start cycles. An explicit Retry clears it.
+		if i.ResumeGeneration == 0 {
+			i.ResumeGeneration = q.Generation
+		}
 		if i.RuntimeFailures == 0 {
 			i.Error = ""
 		}

@@ -216,10 +216,21 @@ func (s *Store) ProvisionWorkflow(ctx context.Context, id domain.SessionID, brie
 
 // BlockWorkflowQueueItem records the receiver result in the same transaction
 // as the visible diagnostic. A human retry can clear the latter immediately.
-func (s *Store) BlockWorkflowQueueItem(ctx context.Context, item domain.WorkQueueItem, effectKey, reason string) error {
+func (s *Store) BlockWorkflowQueueItem(ctx context.Context, item domain.WorkQueueItem, effectKey, reason string, requireNoPR bool) error {
 	return s.WorkflowWrite(ctx, item.LeadSessionID, func(q *gen.Queries) error {
 		if err := AdmitWorkflow(ctx, q, item.LeadSessionID); err != nil {
 			return err
+		}
+		// Claiming a PR does not change the queue revision. Revalidate
+		// missing-PR evidence before committing either the block or its receipt.
+		if requireNoPR {
+			prs, err := q.ListPRsBySession(ctx, item.LeadSessionID)
+			if err != nil {
+				return err
+			}
+			if len(prs) != 0 {
+				return domain.ErrWorkQueueConflict
+			}
 		}
 		n, err := q.RecordWorkflowQueueBlock(ctx, gen.RecordWorkflowQueueBlockParams{EffectKey: effectKey, ID: item.ID, Revision: item.Revision})
 		if err := queueChanged(n, err); err != nil {

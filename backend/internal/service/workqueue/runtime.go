@@ -506,8 +506,8 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 			return err
 		}
 		if !continued {
-			hash := sha256.Sum256([]byte(fmt.Sprintf("%s/retry/%s/%d", i.ID, i.Attempt, generation)))
-			if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Preserve retained work and finish the original deliverable without repeating completed work. Never diagnose Orchestrator or harness failures; persistent application failures require human intervention.", queueFollowupMetadata(i, "queue-retry-"+hex.EncodeToString(hash[:20]), "Continue the saved assignment; preserve completed work and finish the original deliverable.")); err != nil {
+			id := queueRetryRequestID(i, generation)
+			if _, err = r.Coordination.TrackQueueInput(ctx, id, i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Preserve retained work and finish the original deliverable without repeating completed work. Never diagnose Orchestrator or harness failures; persistent application failures require human intervention.", queueFollowupMetadata(i, id, "Continue the saved assignment; preserve completed work and finish the original deliverable.")); err != nil {
 				return err
 			}
 		}
@@ -520,6 +520,11 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 		}
 	}
 	return r.Store.ClearWorkQueuePause(ctx, i.ID)
+}
+
+func queueRetryRequestID(item domain.WorkQueueItem, generation int64) string {
+	hash := sha256.Sum256([]byte(fmt.Sprintf("%s/retry/%s/%d", item.ID, item.Attempt, generation)))
+	return "queue-retry-" + hex.EncodeToString(hash[:20])
 }
 
 // Ready requires settled task, PR and current-head review evidence.
@@ -829,6 +834,12 @@ func (r SessionRuntime) ownedWork(ctx context.Context, i domain.WorkQueueItem) (
 	if err != nil {
 		return work, err
 	}
+	return r.checkOwnedWork(ctx, i, requests)
+}
+
+func (r SessionRuntime) checkOwnedWork(ctx context.Context, i domain.WorkQueueItem, requests []domain.CoordinationWork) (workflow.OwnedWork, error) {
+	var work workflow.OwnedWork
+	var err error
 	// Avoid loading the project's sessions for active work. A pending
 	// callback may require that snapshot to verify supervisor retirement.
 	check := workflow.RequestSettlement(i, requests, nil)
