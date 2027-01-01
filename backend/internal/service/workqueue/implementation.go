@@ -65,12 +65,12 @@ func (r SessionRuntime) NotifyBoundary(ctx context.Context, item domain.WorkQueu
 	}
 	if progress.State == "manual_intervention" {
 		writer, ok := r.Store.(interface {
-			BlockWorkflowQueueItem(context.Context, domain.WorkQueueItem, string, string) error
+			BlockWorkflowQueueItem(context.Context, domain.WorkQueueItem, string, string, bool) error
 		})
 		if !ok {
 			return ErrNoticeNotScheduled
 		}
-		if err := writer.BlockWorkflowQueueItem(ctx, item, effectKey, progress.Reason); err != nil {
+		if err := writer.BlockWorkflowQueueItem(ctx, item, effectKey, progress.Reason, progress.requireNoPR); err != nil {
 			return errors.Join(ErrNoticeNotScheduled, err)
 		}
 		return nil

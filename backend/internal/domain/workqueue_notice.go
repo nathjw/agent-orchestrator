@@ -49,8 +49,13 @@ const WorkQueueMissingPRPrefix = "queue-retry-missing-pr-"
 
 // WorkQueueMissingPRReminder recognizes only a callback-free queue input to the lead.
 func WorkQueueMissingPRReminder(w CoordinationWork) bool {
+	return strings.HasPrefix(w.ID, WorkQueueMissingPRPrefix) && WorkQueueFollowup(w)
+}
+
+// WorkQueueFollowup identifies a daemon-owned, callback-free queue input.
+func WorkQueueFollowup(w CoordinationWork) bool {
 	m := w.MessageMetadata
-	return strings.HasPrefix(w.ID, WorkQueueMissingPRPrefix) && w.Operation == "send" && w.WakeState == "unavailable" &&
+	return w.Operation == "send" && w.WakeState == "unavailable" &&
 		w.TargetSessionID != "" && w.CallerSessionID == w.TargetSessionID &&
 		m != nil && m.SourceKind == MessageSourceQueue && m.Intent == MessageIntentWorkflowFollowup &&
 		m.RequestID == w.ID && m.WorkItemID != ""

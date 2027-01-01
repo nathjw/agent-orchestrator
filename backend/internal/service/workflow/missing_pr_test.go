@@ -10,12 +10,13 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/stretchr/testify/require"
 )
 
-// Record a real second Chat turn so the coordination sweep must correlate
-// the corrective receipt independently of the opening assignment.
+// Record distinct automated turns for Retry and the publishing reminder.
 type reminderChat struct {
 	*queueLead
 	h *harness
@@ -25,14 +26,28 @@ func (m reminderChat) Submit(ctx context.Context, id domain.SessionID, brief, ke
 	if err := m.queueLead.Submit(ctx, id, brief, key, sender, meta); err != nil {
 		return err
 	}
+	turn := "recovery"
+	if meta != nil && !strings.HasPrefix(meta.RequestID, domain.WorkQueueMissingPRPrefix) {
+		turn = "retry"
+	}
 	_, err := m.h.Store.AppendUserMessage(ctx, "chat", id, "gen", domain.ConversationMessage{
-		ID: "followup", Origin: domain.MessageOriginAutomation, ClientMessageID: key, Text: brief, SenderSessionID: string(sender),
-	}, "recovery", m.h.now)
+		ID: "msg-" + turn, Origin: domain.MessageOriginAutomation, ClientMessageID: key, Text: brief, SenderSessionID: string(sender),
+	}, turn, m.h.now)
 	return err
 }
 
+type claimAtBlock struct {
+	*sqlite.Store
+	beforeBlock func(string)
+}
+
+func (s claimAtBlock) BlockWorkflowQueueItem(ctx context.Context, item domain.WorkQueueItem, key, reason string, requireNoPR bool) error {
+	s.beforeBlock(key)
+	return s.Store.BlockWorkflowQueueItem(ctx, item, key, reason, requireNoPR)
+}
+
 func TestImplementationMissingPRRecovery(t *testing.T) {
-	for _, scenario := range []string{"still missing", "PR claimed", "PR before dispatch", "interrupted", "restart", "stop"} {
+	for _, scenario := range []string{"still missing", "PR claimed", "PR before dispatch", "PR before block", "interrupted", "restart", "stop"} {
 		t.Run(scenario, func(t *testing.T) {
 			merge := scenario != "still missing"
 			var reviewer domain.ReviewerHarness
@@ -130,12 +145,29 @@ func TestImplementationMissingPRRecovery(t *testing.T) {
 			}
 			must(t, h.Store.SettleTurn(h.ctx, "chat", "recovery", state, "", h.now))
 			must(t, svc.Process(h.ctx, reminder.ID))
+			var blockKey string
+			if scenario == "PR before block" {
+				f.host.Merge.Runtime.Store = claimAtBlock{h.Store, func(key string) {
+					blockKey = key
+					pr := domain.PullRequest{SessionID: h.id.Root, URL: "https://github.com/o/r/pull/1", Number: 1, HeadSHA: "A", UpdatedAt: h.now}
+					_, err := h.Store.ClaimPR(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve, false)
+					must(t, err)
+					claim()
+				}}
+			}
 			for range 3 {
 				advanceLive(h, f.host)
 			}
 			saved, _, err := h.Store.GetWorkQueueItem(h.ctx, item.ID)
 			must(t, err)
-			if scenario == "PR claimed" || scenario == "interrupted" {
+			if scenario == "PR before block" {
+				require.NotEmpty(t, blockKey)
+				blocked, err := h.Store.WorkflowQueueBlocked(h.ctx, blockKey, item.ID, item.Revision)
+				must(t, err)
+				require.False(t, blocked)
+				require.Empty(t, h.view().Commands)
+			}
+			if scenario == "PR claimed" || scenario == "PR before block" || scenario == "interrupted" {
 				require.Equal(t, "running", saved.Phase)
 				require.Empty(t, saved.Error)
 			} else {
@@ -155,6 +187,94 @@ func TestImplementationMissingPRRecovery(t *testing.T) {
 			}
 		})
 	}
+}
+
+type retrySessions struct {
+	*observedSessions
+	orchestrator domain.SessionID
+}
+
+func (s retrySessions) SpawnOrchestrator(context.Context, domain.ProjectID, bool, domain.SessionMode, domain.PermissionMode) (domain.Session, error) {
+	return domain.Session{SessionRecord: domain.SessionRecord{ID: s.orchestrator}}, nil
+}
+
+func (retrySessions) StopAgents(context.Context, session.StopAgentsRequest) (session.StopAgentsResult, error) {
+	return session.StopAgentsResult{}, nil
+}
+
+func TestMissingPRAfterQueueRetry(t *testing.T) {
+	f := newLiveQueue(t, true, uninterrupted)
+	h, runtime := f.h, f.host.Merge.Runtime
+	settleLeadForAttention(t, f, domain.TurnStateInterrupted)
+	runtime.Sessions = retrySessions{f.sessions, f.item.OrchestratorID}
+	runtime.Coordination = coordination.New(coordination.Deps{Store: h.Store})
+	queue := workqueue.New(workqueue.Deps{Store: h.Store, Runtime: runtime, Now: func() time.Time { return h.now }})
+	reconcile := func() domain.WorkQueueItem {
+		t.Helper()
+		_, err := queue.Reconcile(h.ctx, f.item.ProjectID)
+		must(t, err)
+		item, _, err := h.Store.GetWorkQueueItem(h.ctx, f.item.ID)
+		must(t, err)
+		return item
+	}
+	blocked := reconcile()
+	require.Equal(t, "blocked", blocked.Phase)
+	advanceLive(h, f.host)
+	h.now = h.now.Add(time.Second)
+	must(t, queue.Retry(h.ctx, blocked.ProjectID, blocked.ID, blocked.Revision))
+	item := reconcile()
+	require.Equal(t, "running", item.Phase, item.Error)
+	require.NotEqual(t, blocked.Attempt, item.Attempt)
+	requests := func(n int) []domain.CoordinationWork {
+		t.Helper()
+		owned, err := h.Store.ListWorkQueueOwnedRequests(h.ctx, item.ID)
+		must(t, err)
+		require.Equal(t, n, len(owned))
+		require.Equal(t, "interrupted", owned[0].Outcome)
+		return owned
+	}
+	svc := coordination.New(coordination.Deps{Store: h.Store, Messenger: reminderChat{f.lead, h}, InputGate: f.lead,
+		HoldWork: queue.HoldWork, QueueNoticeGate: queue.QueueNoticeGate})
+	retry := requests(2)[1]
+	require.False(t, domain.WorkQueueMissingPRReminder(retry))
+	must(t, svc.Process(h.ctx, retry.ID))
+	must(t, h.Store.BindTurnToProvider(h.ctx, "retry", "retry", h.now))
+	advanceLive(h, f.host)
+	requests(2)
+	must(t, h.Store.SettleTurn(h.ctx, "chat", "retry", domain.TurnStateCompleted, "", h.now))
+	must(t, svc.Process(h.ctx, retry.ID))
+	retry = requests(2)[1]
+	require.Equal(t, "completed", retry.Outcome)
+	require.Equal(t, "retry", retry.TargetTurnID)
+	other := item
+	other.Attempt = blocked.Attempt
+	progress, err := runtime.Progress(h.ctx, other)
+	must(t, err)
+	require.Equal(t, "unknown", progress.State)
+	advanceLive(h, f.host)
+	reminder := requests(3)[2]
+	require.True(t, domain.WorkQueueMissingPRReminder(reminder))
+	// Restarting the queue must preserve proof of the Retry at dispatch
+	// and at escalation, even though the queue generation changes.
+	q, _, err := h.Store.GetWorkQueue(h.ctx, item.ProjectID)
+	must(t, err)
+	q, err = h.Store.SetWorkQueueRunning(h.ctx, item.ProjectID, q.Revision, false, "ready", h.now)
+	must(t, err)
+	require.Equal(t, "paused", reconcile().Phase)
+	q, err = h.Store.SetWorkQueueRunning(h.ctx, item.ProjectID, q.Revision, true, "ready", h.now)
+	must(t, err)
+	require.NotEqual(t, item.ResumeGeneration, q.Generation)
+	require.Equal(t, "running", reconcile().Phase)
+	must(t, svc.Process(h.ctx, reminder.ID))
+	must(t, h.Store.BindTurnToProvider(h.ctx, "recovery", "recovery", h.now))
+	must(t, h.Store.SettleTurn(h.ctx, "chat", "recovery", domain.TurnStateCompleted, "", h.now))
+	must(t, svc.Process(h.ctx, reminder.ID))
+	advanceLive(h, f.host)
+	escalated := reconcile()
+	require.Equal(t, "blocked", escalated.Phase)
+	require.Contains(t, escalated.Error, "without a tracked pull request")
+	requests(3)
+	require.Equal(t, 3, f.lead.sends)
 }
 
 func TestMissingPRAfterHumanContinuation(t *testing.T) {

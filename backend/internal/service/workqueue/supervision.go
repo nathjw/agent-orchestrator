@@ -35,10 +35,11 @@ type Inspection struct {
 
 // Progress distinguishes proven ended work from active or uncertain ownership.
 type Progress struct {
-	State      string
-	Boundary   string
-	Reason     string
-	Supervisor domain.SessionID
+	State       string
+	Boundary    string
+	Reason      string
+	Supervisor  domain.SessionID
+	requireNoPR bool
 }
 
 func (s *Service) supervisionItem(ctx context.Context, id string, caller domain.SessionID, write bool) (domain.WorkQueueItem, error) {
@@ -301,10 +302,19 @@ func (r *leadChecks) progress(ctx context.Context, item domain.WorkQueueItem, di
 		}
 	}
 	if len(task.PRs) == 0 && item.Settings.TaskType.WithDefault() == domain.TaskImplementation && item.Settings.WorkflowRef != "" {
+		if root.Operation != "spawn" || root.TargetSessionID != task.ID {
+			return unknown, nil
+		}
 		if root.Outcome != "completed" {
-			// The opening receipt stays interrupted after a person continues.
-			// ResumeGeneration alone can also mean a queue restart.
-			if item.ResumeGeneration == 0 || !item.DispatchAccepted || turn.State != domain.TurnStateCompleted || turn.ID == root.TargetTurnID {
+			// Retry and human Chat continuations both leave the opening
+			// receipt interrupted. A queue restart alone proves neither.
+			if item.ResumeGeneration == 0 {
+				return unknown, nil
+			}
+			if retry, ok := completedQueueRetry(item, task.Mode, requests); ok {
+				return missingPRProgress(item, task, retry, turn, requests), nil
+			}
+			if !item.DispatchAccepted || turn.State != domain.TurnStateCompleted || turn.ID == root.TargetTurnID {
 				return unknown, nil
 			}
 			continued, err := humanContinuedRoot(ctx, r.Store, item, root, domain.WorkQueuePause{})

@@ -25,18 +25,35 @@ func isMissingPRRequest(w domain.CoordinationWork, item domain.WorkQueueItem) bo
 		w.TargetSessionID == item.LeadSessionID && w.MessageMetadata.WorkItemID == item.ID
 }
 
+func completedQueueRetry(item domain.WorkQueueItem, mode domain.SessionMode, requests []domain.CoordinationWork) (domain.CoordinationWork, bool) {
+	if item.Attempt == "" {
+		return domain.CoordinationWork{}, false
+	}
+	id := queueRetryRequestID(item, item.ResumeGeneration)
+	for _, w := range requests {
+		if w.ID != id {
+			continue
+		}
+		accepted := w.TargetMode == domain.NormalizeSessionMode(mode) && w.AcceptedAt != nil &&
+			(w.TargetMode == domain.SessionModeChat && w.TargetTurnID != "" || w.TargetMode == domain.SessionModeTUI && w.TargetLaunchID != "")
+		return w, accepted && domain.WorkQueueFollowup(w) && w.MessageMetadata.WorkItemID == item.ID &&
+			w.TargetSessionID == item.LeadSessionID && w.Phase == "finished" && w.Outcome == "completed" && w.CompletedAt != nil
+	}
+	return domain.CoordinationWork{}, false
+}
+
 // The queue requires either a ready PR or a merged PR regardless of review
 // settings. Only an ordinary completion can authorize a corrective turn.
-func missingPRProgress(item domain.WorkQueueItem, task domain.Session, root domain.CoordinationWork, turn domain.ConversationTurn, requests []domain.CoordinationWork) Progress {
+func missingPRProgress(item domain.WorkQueueItem, task domain.Session, assignment domain.CoordinationWork, turn domain.ConversationTurn, requests []domain.CoordinationWork) Progress {
 	unknown := Progress{State: "unknown"}
 	if item.Settings.UnboundImplementation() || item.State != "in_progress" || item.Phase != "running" || item.CancelRequested ||
 		item.RuntimeFailures != 0 || item.Error != "" || item.ObsoleteAgents || task.ID != item.LeadSessionID ||
 		task.ExecutionBlocked() || task.NeedsResume || (task.InteractionState != "" && task.InteractionState != "available") ||
-		task.StatusReadiness != "ready" || root.Operation != "spawn" || root.TargetSessionID != task.ID {
+		task.StatusReadiness != "ready" {
 		return unknown
 	}
 	id := missingPRRequestID(item)
-	last := root
+	last := assignment
 	for _, w := range requests {
 		// The queue scheduler owns unretired input failures. It may not
 		// have recorded its manual intervention yet.
@@ -59,7 +76,7 @@ func missingPRProgress(item domain.WorkQueueItem, task domain.Session, root doma
 		return unknown
 	}
 	if last.ID == id {
-		return Progress{State: "manual_intervention", Reason: missingPRBlock}
+		return Progress{State: "manual_intervention", Reason: missingPRBlock, requireNoPR: true}
 	}
 	return Progress{State: recoverMissingPR, Boundary: id, Reason: missingPRAttention}
 }
