@@ -128,6 +128,18 @@ func finalizeCheckpoint(ctx context.Context, store invocationStore, run domain.A
 		}
 	}
 	if err := store.RecordAutomationStage(ctx, run, "completed", "", domain.AutomationRunCompleted, now); err != nil {
+		var reason string
+		switch {
+		case errors.Is(err, domain.ErrCheckpointCompacted):
+			reason = "The provider compacted the conversation. Reset the checkpoint or turn off continuation to keep only a file."
+		case errors.Is(err, domain.ErrCheckpointRerouted):
+			reason = "The provider rerouted this turn to a different model. Check model availability before the next run."
+		case errors.Is(err, domain.ErrCheckpointMissing), errors.Is(err, domain.ErrAutomationChanged):
+			reason = "The completed turn or its checkpoint could not be verified. Review retained state before the next run."
+		}
+		if reason != "" {
+			return store.RecordAutomationStage(ctx, run, "checkpoint-ineligible", reason, domain.AutomationRunFailed, now)
+		}
 		return errors.Join(err, store.RecordAutomationStage(ctx, run, "checkpoint-finalize", "Could not commit the checkpoint. Retry finalization without rerunning the task.", domain.AutomationRunFailed, now))
 	}
 	return nil
@@ -146,12 +158,12 @@ func (s *Service) checkConversation(ctx context.Context, id domain.AutomationID,
 		return nil
 	}
 	st, ok := s.store.(interface {
-		CheckConversationCheckpoint(context.Context, domain.AutomationID, domain.ConversationCheckpointRef) error
+		CheckConversationCheckpoint(context.Context, domain.AutomationID, domain.ConversationCheckpointRef) (string, error)
 	})
 	if !ok {
 		return apierr.Internal("CHECKPOINT_READ_FAILED", "Cannot verify the retained conversation")
 	}
-	err := st.CheckConversationCheckpoint(ctx, id, *m.ConversationInput)
+	_, err := st.CheckConversationCheckpoint(ctx, id, *m.ConversationInput)
 	if errors.Is(err, domain.ErrCheckpointMissing) {
 		m.Status = "missing"
 		return nil

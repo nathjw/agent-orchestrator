@@ -33,7 +33,8 @@ func (s *Service) dispatchInvocation(ctx context.Context, store invocationStore,
 	if !ok || !domain.RestrictedAutomation(v.Target) || v.ProjectID != run.WorktreeProjectID || (v.Target == domain.AutomationStandalone) != run.Standalone {
 		launchErr = errors.New("Scheduled Chat unavailable")
 	} else if err := s.validateAgent(ctx, domain.Automation{
-		ContinueConversation: v.ContinueConversation, CheckpointName: v.CheckpointName, CheckpointHead: run.Checkpoint, ApprovalMode: v.ApprovalMode, UseMemories: v.UseMemories, MemoryScope: v.MemoryScope,
+		ID: v.AutomationID, ContinueConversation: v.ContinueConversation, CheckpointName: v.CheckpointName, CheckpointHead: run.Checkpoint,
+		ApprovalMode: v.ApprovalMode, UseMemories: v.UseMemories, MemoryScope: v.MemoryScope,
 		Target: v.Target, ProjectID: v.ProjectID, Kind: v.Kind, Harness: v.Harness,
 		AccountID: v.AccountID, Model: v.Model, Mode: v.Mode, Effort: v.Effort,
 	}); err != nil {

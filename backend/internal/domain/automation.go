@@ -229,6 +229,8 @@ type AutomationTurn struct {
 	Truncated             bool                 `json:"truncated,omitempty"`
 	Error                 string               `json:"error,omitempty"`
 	Artifacts             []AutomationArtifact `json:"artifacts,omitempty"`
+	// Preserve evidence of the full answer even when the run receipt clips it.
+	AnswerSHA256 string `json:"answerSHA256,omitempty"`
 }
 
 type AutomationArtifact struct {

@@ -31,6 +31,9 @@ func settledConversation(ctx context.Context, q *gen.Queries, r gen.AutomationRu
 		return ref, src, domain.ErrCheckpointMissing
 	}
 	row, err := q.GetSession(ctx, *r.SessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ref, src, domain.ErrCheckpointMissing
+	}
 	if err != nil {
 		return ref, src, err
 	}
@@ -48,11 +51,37 @@ func settledConversation(ctx context.Context, q *gen.Queries, r gen.AutomationRu
 		string(s.Metadata.Permissions) != v.ApprovalMode {
 		return ref, src, domain.ErrCheckpointMissing
 	}
-	src.ProviderTurnID, err = q.AutomationCheckpointTurn(ctx, r.ID)
+	evidence, err := q.AutomationCheckpointTurn(ctx, r.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ref, src, domain.ErrCheckpointMissing
+	}
 	if err != nil {
 		return ref, src, err
 	}
-	if src.ProviderTurnID == "" {
+	if evidence.CompactedAt.Valid {
+		return ref, src, domain.ErrCheckpointCompacted
+	}
+	src.ProviderTurnID = evidence.ProviderTurnID
+	if evidence.ModelRerouteJson.Valid {
+		var reroute domain.ConversationModelReroute
+		if json.Unmarshal([]byte(evidence.ModelRerouteJson.String), &reroute) != nil {
+			return ref, src, domain.ErrCheckpointMissing
+		}
+		if (reroute.ProviderTurnID == "" || reroute.ProviderTurnID == src.ProviderTurnID) && reroute.ToModel != src.Model {
+			return ref, src, domain.ErrCheckpointRerouted
+		}
+	}
+	var turn domain.AutomationTurn
+	if json.Unmarshal([]byte(r.TurnResult), &turn) != nil || turn.ID != r.ID || turn.SessionID != s.ID || turn.TurnID != r.ChatTurnID ||
+		turn.Outcome != "completed" || turn.Brief == "" || turn.Answer == "" {
+		return ref, src, domain.ErrCheckpointMissing
+	}
+	src.PromptDigest = domain.CheckpointDigest(turn.Brief)
+	src.AnswerDigest = domain.CheckpointDigest(turn.Answer)
+	if turn.Truncated {
+		src.AnswerDigest = turn.AnswerSHA256
+	}
+	if src.AnswerDigest == "" || src.ProviderTurnID == "" {
 		return ref, src, domain.ErrCheckpointMissing
 	}
 	src.TurnCount = 1
@@ -84,9 +113,9 @@ func conversationSource(ctx context.Context, q *gen.Queries, id domain.Automatio
 
 // CheckConversationCheckpoint is a read-only AO provenance check. Only a
 // destination provider can confirm that the native thread still exists.
-func (s *Store) CheckConversationCheckpoint(ctx context.Context, id domain.AutomationID, ref domain.ConversationCheckpointRef) error {
-	_, err := conversationSource(ctx, s.qr, id, ref)
-	return err
+func (s *Store) CheckConversationCheckpoint(ctx context.Context, id domain.AutomationID, ref domain.ConversationCheckpointRef) (string, error) {
+	src, err := conversationSource(ctx, s.qr, id, ref)
+	return src.Identity, err
 }
 
 // AutomationConversation verifies the destination's actual login, including

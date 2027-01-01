@@ -387,7 +387,14 @@ Pass `continueConversation: true` to preview and save. The first run starts
 empty. Later runs fork through the last successfully committed turn. Only
 signed-in Codex currently verifies a native fork after checkout removal.
 It uses the ordinary Chat login and unattended policy. Provider context
-limits still apply. Missing, compacted or incomplete history blocks reuse.
+limits still apply. Preview and save check the current login even when the
+device account ID is unchanged. Before forking, Codex checks the retained
+prompt and full final answer against the successful run's receipt.
+
+Missing, compacted or incomplete history blocks reuse. If the provider
+compacts a run or reroutes its turn to a different model, the run fails at
+`checkpoint-ineligible` and the previous checkpoint remains available.
+Only `checkpoint-finalize` failures allow a retry without another run.
 
 The definition's `checkpoint.conversationInput` and the run's
 `checkpoint.conversationInput` and `conversationOutput` identify the source

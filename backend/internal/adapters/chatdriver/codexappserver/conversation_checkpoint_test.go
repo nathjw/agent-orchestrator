@@ -31,9 +31,17 @@ func TestConversationCheckpointProtocol(t *testing.T) {
 	require.NoError(t, conv.Close())
 	cfg.WorkspacePath = t.TempDir()
 	cfg.SystemPrompt = "current instructions"
-	cfg.Source = &domain.ConversationSource{TurnCount: 1, ConversationBinding: domain.ConversationBinding{ProviderConversationID: "source", Identity: fingerprint, Model: model}, ProviderTurnID: "turn-1"}
+	cfg.Source = &domain.ConversationSource{
+		PromptDigest: domain.CheckpointDigest("remember saffron"), AnswerDigest: domain.CheckpointDigest("saffron"),
+		TurnCount: 1, ConversationBinding: domain.ConversationBinding{ProviderConversationID: "source", Identity: fingerprint, Model: model}, ProviderTurnID: "turn-1"}
 	fork := fmt.Sprintf(opened, quotedPath(cfg.WorkspacePath), "child", `"source"`, turn)
+	withoutAnswer := func(s string) string {
+		return strings.ReplaceAll(s, `,{"type":"agentMessage","id":"msg_1","text":"saffron"}`, "")
+	}
 	for _, tc := range []struct{ name, account, history, child string }{
+		{"both omit answer", login, withoutAnswer(read), withoutAnswer(fork)},
+		{"both altered prompt", login, strings.ReplaceAll(read, "remember saffron", "remember pepper"), strings.ReplaceAll(fork, "remember saffron", "remember pepper")},
+		{"both altered answer", login, strings.ReplaceAll(read, `msg_1","text":"saffron`, `msg_1","text":"pepper`), strings.ReplaceAll(fork, `msg_1","text":"saffron`, `msg_1","text":"pepper`)},
 		{"exact", login, read, fork},
 		{"login changed", strings.ReplaceAll(login, "work@", "other@"), read, fork},
 		{"missing source", login, "", fork},

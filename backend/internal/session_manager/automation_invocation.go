@@ -102,7 +102,8 @@ func (m *Manager) ValidateAutomationAgent(ctx context.Context, a domain.Automati
 				account, err = defaults.NewSessionAccountID(ctx, a.Harness)
 			}
 		}
-		if err != nil || ref.Driver != a.Harness || account != ref.AccountID || resolved.Model != "" && resolved.Model != ref.Model {
+		if err != nil || ref.Driver != a.Harness || account != ref.AccountID || resolved.Model != "" && resolved.Model != ref.Model ||
+			account != "" && !m.checkpointLoginMatches(ctx, a.ID, *ref) {
 			return apierr.Conflict("CONVERSATION_INCOMPATIBLE", "The retained conversation requires the same agent, login and model. Reset the checkpoint or turn off continuation for file-only runs.", nil)
 		}
 	}
@@ -110,6 +111,29 @@ func (m *Manager) ValidateAutomationAgent(ctx context.Context, a domain.Automati
 		return apierr.Invalid("AUTOMATION_AGENT_UNAVAILABLE", "Chat preflight failed for the selected agent and policy", nil)
 	}
 	return nil
+}
+
+// Validation checks the actual login even when the operator kept the
+// device account selected. The destination provider repeats this at open.
+func (m *Manager) checkpointLoginMatches(ctx context.Context, id domain.AutomationID, ref domain.ConversationCheckpointRef) bool {
+	st, ok := m.store.(interface {
+		CheckConversationCheckpoint(context.Context, domain.AutomationID, domain.ConversationCheckpointRef) (string, error)
+	})
+	if !ok {
+		return false
+	}
+	accounts, ok := m.agentAccounts.(interface {
+		CheckpointLogin(context.Context, domain.AgentHarness, string) (string, error)
+	})
+	if !ok {
+		return false
+	}
+	saved, err := st.CheckConversationCheckpoint(ctx, id, ref)
+	if err != nil || saved == "" {
+		return false
+	}
+	login, err := accounts.CheckpointLogin(ctx, ref.Driver, ref.AccountID)
+	return err == nil && login == saved
 }
 
 // Compare the complete request before Spawn resolves defaults. A run ID

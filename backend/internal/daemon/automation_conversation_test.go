@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,7 +28,7 @@ func (d scheduledDriver) ForkIntoHost(ctx context.Context, id, turn string, cfg 
 	return d.Start(ctx, cfg)
 }
 func (c *scheduledConversation) CheckpointIdentity() (string, string) {
-	return "test-login", c.cfg.Model
+	return domain.CheckpointLoginFingerprint("work@example.test"), c.cfg.Model
 }
 
 func TestAutomationConversation(t *testing.T) {
@@ -70,6 +71,8 @@ func TestAutomationConversation(t *testing.T) {
 			preview := fmt.Sprintf(`{"automationId":%q}`, a.ID)
 			require.Contains(t, scheduleRequest(t, host.router, "POST", "automations/preview", preview, 200, nil), "Provider context limits")
 			var first *domain.ConversationCheckpointRef
+			var firstBrief string
+			firstAnswer := strings.Repeat("x", 17<<10) + "saffron"
 			for i := range 4 {
 				require.NoError(t, host.svc.Tick(ctx, now))
 				var launch checkpointLaunch
@@ -118,8 +121,13 @@ func TestAutomationConversation(t *testing.T) {
 				var prior string
 				if i == 0 {
 					require.Nil(t, c.Source)
+					firstBrief = launch.brief
 				} else {
 					require.NotNil(t, c.Source)
+					if i <= 2 {
+						require.Equal(t, domain.CheckpointDigest(firstBrief), c.Source.PromptDigest)
+						require.Equal(t, domain.CheckpointDigest(firstAnswer), c.Source.AnswerDigest)
+					}
 					require.NotEqual(t, rec.Metadata.ProviderConversationID, c.Source.ProviderConversationID)
 					prior = history[c.Source.ProviderConversationID]
 					require.Contains(t, prior, "saffron")
@@ -128,7 +136,9 @@ func TestAutomationConversation(t *testing.T) {
 					require.NotContains(t, launch.brief, "saffron")
 				}
 				answer := "saffron"
-				if i == 1 {
+				if i == 0 {
+					answer = firstAnswer
+				} else if i == 1 {
 					answer = ""
 				}
 				history[rec.Metadata.ProviderConversationID] = prior + answer
@@ -149,6 +159,8 @@ func TestAutomationConversation(t *testing.T) {
 				require.True(t, detail.Settings.ContinueConversation)
 				switch i {
 				case 0:
+					require.True(t, detail.Turn.Truncated)
+					require.NotContains(t, detail.Turn.Answer, "saffron")
 					first = m.ConversationOutput
 					require.NotNil(t, first)
 					require.Equal(t, "chosen", first.AccountID)
@@ -402,6 +414,108 @@ func TestAutomationConversationRevokedDuringLaunch(t *testing.T) {
 			} else {
 				require.Equal(t, launch.cfg.SessionID, current.CheckpointHead.ConversationInput.SessionID)
 			}
+		})
+	}
+}
+
+type checkpointDevice struct {
+	*fixtureCodex
+	email string
+}
+
+func (d *checkpointDevice) Identity(context.Context, string) (domain.AgentAccountIdentityCheck, error) {
+	return domain.AgentAccountIdentityCheck{Email: d.email, SignedIn: true, LoggedIn: true}, nil
+}
+
+func TestAutomationConversationDeviceLoginChanged(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	st, err := sqlitetest.Open(root)
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	host := startCheckpointFixture(t, ctx, root, t.TempDir(), st, &now, func(d *scheduledDriver) { d.checkpoint = true })
+	defer host.close()
+	provider := &checkpointDevice{&fixtureCodex{agentaccount.Codex{DeviceHome: t.TempDir()}}, "work@example.test"}
+	accounts := agentaccounts.New(st, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, slog.Default())
+	host.sessions.manager.SetAgentAccounts(accounts)
+	input := standaloneInput()
+	input.ContinueConversation = true
+	a, err := host.svc.Create(ctx, input)
+	require.NoError(t, err)
+	now = a.NextRunAt
+	require.NoError(t, host.svc.Tick(ctx, now))
+	launch := <-host.calls
+	host.answers <- "fact"
+	waitTurn(t, st, launch.cfg.SessionID)
+	require.NoError(t, host.svc.Reconcile(ctx))
+	current, err := host.svc.Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "device-codex", current.CheckpointHead.ConversationInput.AccountID)
+	preview := fmt.Sprintf(`{"automationId":%q}`, a.ID)
+	scheduleRequest(t, host.router, "POST", "automations/preview", preview, 200, nil)
+	provider.email = "different@example.test"
+	id, err := accounts.NewSessionAccountID(ctx, input.Harness)
+	require.NoError(t, err)
+	require.Equal(t, "device-codex", id)
+	t.Run("preview", func(t *testing.T) {
+		body := scheduleRequest(t, host.router, "POST", "automations/preview", preview, 409, nil)
+		require.Contains(t, body, "CONVERSATION_INCOMPATIBLE")
+		require.NotContains(t, body, provider.email)
+	})
+	t.Run("save", func(t *testing.T) {
+		body := scheduleRequest(t, host.router, "PATCH", "automations/"+string(a.ID), `{"requestId":"changed","expectedRevision":1,"confirmCheckpointGeneration":1,"prompt":"edited task"}`, 409, nil)
+		require.Contains(t, body, "CONVERSATION_INCOMPATIBLE")
+	})
+}
+
+func TestAutomationConversationIneligibleTurn(t *testing.T) {
+	for _, reason := range []string{"rerouted", "compacted"} {
+		t.Run(reason, func(t *testing.T) {
+			ctx := t.Context()
+			root := t.TempDir()
+			st, err := sqlitetest.Open(root)
+			require.NoError(t, err)
+			now := time.Now().UTC()
+			host := startCheckpointFixture(t, ctx, root, t.TempDir(), st, &now, func(d *scheduledDriver) { d.checkpoint = true })
+			defer host.close()
+			input := standaloneInput()
+			input.ContinueConversation = true
+			a, err := host.svc.Create(ctx, input)
+			require.NoError(t, err)
+			now = a.NextRunAt
+			require.NoError(t, host.svc.Tick(ctx, now))
+			first := <-host.calls
+			host.answers <- "fact"
+			waitTurn(t, st, first.cfg.SessionID)
+			require.NoError(t, host.svc.Reconcile(ctx))
+			saved, err := host.svc.Get(ctx, a.ID)
+			require.NoError(t, err)
+			require.NotNil(t, saved.CheckpointHead.ConversationInput)
+			now = now.Add(time.Minute)
+			require.NoError(t, host.svc.Tick(ctx, now))
+			second := <-host.calls
+			c, err := st.ConversationForSession(ctx, second.cfg.SessionID)
+			require.NoError(t, err)
+			if reason == "rerouted" {
+				require.NoError(t, st.RecordModelReroute(ctx, c.ID, domain.ConversationModelReroute{FromModel: input.Model, ToModel: "replacement", ProviderTurnID: "opening", At: now}))
+			} else {
+				require.NoError(t, st.MarkCompacted(ctx, c.ID, now))
+			}
+			host.answers <- "otherwise successful"
+			waitTurn(t, st, second.cfg.SessionID)
+			err = host.svc.Reconcile(ctx)
+			page, readErr := host.svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: a.ID})
+			require.NoError(t, readErr)
+			run := page.Items[0]
+			require.Equal(t, "checkpoint-ineligible", run.Stage)
+			require.NoError(t, err)
+			require.Equal(t, domain.AutomationRunFailed, run.Status)
+			require.Contains(t, run.ErrorMessage, reason)
+			require.NotContains(t, run.ErrorMessage, "Retry finalization")
+			current, err := host.svc.Get(ctx, a.ID)
+			require.NoError(t, err)
+			require.Equal(t, saved.CheckpointHead, current.CheckpointHead)
+			scheduleRequest(t, host.router, "POST", fmt.Sprintf("automations/%s/runs/%s/retry-finalization", a.ID, run.ID), `{"requestId":"retry","expectedRevision":1,"expectedGeneration":1,"expectedAttempt":1}`, 409, nil)
 		})
 	}
 }

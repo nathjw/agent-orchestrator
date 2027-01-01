@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -13,6 +14,25 @@ const MaxCheckpointBytes = 256 << 10
 // ErrCheckpointMissing means the selected pin is absent or failed verification.
 // Storage and cancellation errors are returned separately so claims can retry.
 var ErrCheckpointMissing = errors.New("checkpoint missing or invalid")
+
+var (
+	ErrCheckpointCompacted = fmt.Errorf("%w: provider compacted the conversation", ErrCheckpointMissing)
+	ErrCheckpointRerouted  = fmt.Errorf("%w: provider rerouted the turn", ErrCheckpointMissing)
+)
+
+// CheckpointLoginFingerprint binds the fresh account observation and the
+// live provider check without recording the email in the run.
+func CheckpointLoginFingerprint(email string) string {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return ""
+	}
+	return CheckpointDigest(email)
+}
+
+func CheckpointDigest(text string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
+}
 
 // A claim selects conversation and file inputs independently. Outputs are
 // candidates until the run and its generation commit together.
@@ -67,7 +87,8 @@ type ConversationBinding struct {
 }
 
 type ConversationSource struct {
-	TurnCount int
+	PromptDigest, AnswerDigest string
+	TurnCount                  int
 	ConversationBinding
 	ProviderTurnID string
 }

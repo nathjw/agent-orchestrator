@@ -2,10 +2,8 @@ package codexappserver
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -50,7 +48,7 @@ func (c *conversation) openThread(ctx context.Context, method string, params map
 	if login.Account == nil || login.Account.Type != codexproto.AccountTypeChatgpt || strings.TrimSpace(deref(login.Account.Email)) == "" {
 		return errors.New("conversation continuation requires a verifiable signed-in Codex login")
 	}
-	c.checkpointLogin = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(*login.Account.Email)))))
+	c.checkpointLogin = domain.CheckpointLoginFingerprint(*login.Account.Email)
 	var source codexproto.ThreadReadResponse
 	if src := cfg.Source; src != nil {
 		if method != "thread/fork" || src.ProviderConversationID != params["threadId"] || src.Identity != c.checkpointLogin || src.Model == "" {
@@ -74,6 +72,9 @@ func (c *conversation) openThread(ctx context.Context, method string, params map
 					return ports.ErrChatHistoryUnavailable
 				}
 			}
+		}
+		if !matchesCheckpointExchange(t.ID, t.Turns[len(t.Turns)-1], src) {
+			return domain.ErrCheckpointMissing
 		}
 	} else if method != "thread/start" {
 		return domain.ErrCheckpointMissing
@@ -100,4 +101,47 @@ func (c *conversation) openThread(ctx context.Context, method string, params map
 		}
 	}
 	return nil
+}
+
+// A faithful fork of an incomplete source is still incomplete. Check the
+// assigned exchange against AO's committed receipt before making any copy.
+func matchesCheckpointExchange(threadID string, turn codexproto.Turn, src *domain.ConversationSource) bool {
+	var prompt, answer, final string
+	phased := false
+	citations := newCitationFormatter()
+	for _, item := range turn.Items {
+		citations.observeItem(threadID, turn.ID, item)
+		switch item.Type {
+		case itemUserMessage:
+			// Scheduled opening turns have one text input and no attachments.
+			var inputs []codexproto.UserInput
+			if prompt != "" || json.Unmarshal(item.Content, &inputs) != nil || len(inputs) != 1 || inputs[0].Type != codexproto.UserInputTypeText {
+				return false
+			}
+			prompt = deref(inputs[0].Text)
+			if prompt == "" {
+				return false
+			}
+		case itemAgentMessage:
+			if prompt == "" {
+				return false
+			}
+			text := deref(item.Text)
+			if item.Phase != nil && *item.Phase != "" {
+				phased = true
+			}
+			if strings.TrimSpace(text) == "" {
+				continue
+			}
+			answer = text
+			if item.Phase != nil && *item.Phase == "final_answer" {
+				final = text
+			}
+		}
+	}
+	if phased {
+		answer = final
+	}
+	return answer != "" && domain.CheckpointDigest(prompt) == src.PromptDigest &&
+		domain.CheckpointDigest(citations.markdown(answer, threadID, turn.ID)) == src.AnswerDigest
 }

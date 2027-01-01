@@ -397,12 +397,12 @@ WHERE automation_runs.id=? AND status='spawning' AND NOT stop_requested AND conv
 
 -- name: AutomationCheckpointTurn :one
 -- One assigned, successfully settled Chat turn in the stopped worker.
-SELECT t.provider_turn_id FROM conversation_turns t
+SELECT t.provider_turn_id, c.model_reroute_json, c.compacted_at FROM conversation_turns t
 JOIN conversations c ON c.id=t.conversation_id AND c.active_branch_id=t.branch_id
 JOIN sessions s ON s.id=c.current_session_id AND t.handled_by_session_id=s.id
 JOIN automation_runs r ON r.id=s.automation_run_id AND r.session_id=s.id AND r.chat_turn_id=t.id
 WHERE r.id=? AND s.automation_invocation AND s.is_terminated AND s.automation_launch_completed
-    AND c.compacted_at IS NULL AND t.state='completed' AND t.rolled_back_at IS NULL AND t.handled_by_review_id IS NULL
+    AND t.state='completed' AND t.rolled_back_at IS NULL AND t.handled_by_review_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM conversation_activities a WHERE a.conversation_id=c.id
         AND a.kind IN ('approval','user_input') AND a.status='pending')
     AND NOT EXISTS (SELECT 1 FROM conversation_turns other WHERE other.conversation_id=c.id AND other.id<>t.id);
