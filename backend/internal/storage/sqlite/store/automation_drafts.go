@@ -103,6 +103,7 @@ func (s *Store) ListAutomationDraftReceipts(ctx context.Context, id domain.Autom
 	for _, r := range rows {
 		receipt := draftReceipt(r.AutomationDraftReceipt)
 		receipt.MarkedPendingAt = queueTime(r.MarkedPendingAt)
+		receipt.ChangedDraftRefusedAt = queueTime(r.ChangedDraftRefusedAt)
 		out = append(out, receipt)
 	}
 	return out, nil
@@ -205,6 +206,22 @@ func activePendingReceipt(ctx context.Context, q *gen.Queries, host string, proj
 	receipt := draftReceipt(d)
 	receipt.MarkedPendingAt = queueTime(row.MarkedPendingAt)
 	return receipt, g, nil
+}
+
+// Record only a real promotion attempt, after authenticating the creator.
+// The SQL also checks that the item is still a revised draft.
+func (s *Store) RecordChangedDraftRefusal(ctx context.Context, host string, project domain.ProjectID, id string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "record changed draft refusal", func(q *gen.Queries) error {
+		receipt, _, err := activePendingReceipt(ctx, q, host, project, id)
+		if err != nil || receipt.MarkedPendingAt != nil {
+			return err
+		}
+		return q.RecordChangedDraftRefusal(ctx, gen.RecordChangedDraftRefusalParams{
+			CreatedAt: time.Now().UTC(), ItemID: id, SessionID: string(receipt.SessionID), RunID: string(receipt.RunID),
+		})
+	})
 }
 
 func (s *Store) TransitionAutomationDraft(ctx context.Context, item *domain.WorkQueueItem, actor domain.SessionID, host string) error {

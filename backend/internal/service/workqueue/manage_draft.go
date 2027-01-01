@@ -172,6 +172,7 @@ func (s *Service) EditDraft(ctx context.Context, project domain.ProjectID, id st
 var pendingDenied = apierr.Forbidden("AUTOMATION_PENDING_DENIED", "A current grant and an unchanged draft from this run are required")
 
 type pendingStore interface {
+	RecordChangedDraftRefusal(context.Context, string, domain.ProjectID, string) error
 	AutomationPendingReceipt(context.Context, string, domain.ProjectID, string) (domain.AutomationDraftReceipt, error)
 	TransitionAutomationDraft(context.Context, *domain.WorkQueueItem, domain.SessionID, string) error
 }
@@ -199,10 +200,24 @@ func (s *Service) markAutomationPending(ctx context.Context, project domain.Proj
 	if err != nil {
 		return out, err
 	}
+	if found && item.ProjectID == project && item.Draft && item.Revision > in.Revision {
+		return out, s.changedAutomationDraft(ctx, project, id)
+	}
 	if !found || item.ProjectID != project || item.Revision != in.Revision || !item.Draft {
 		return out, changed(domain.ErrWorkQueueConflict)
 	}
 	return s.transitionDraft(ctx, item, actor, *in.Transition)
+}
+
+func (s *Service) changedAutomationDraft(ctx context.Context, project domain.ProjectID, id string) error {
+	err := s.d.Store.(pendingStore).RecordChangedDraftRefusal(ctx, s.d.HostID, project, id)
+	if errors.Is(err, domain.ErrAutomationDraftDenied) {
+		return pendingDenied
+	}
+	if err != nil {
+		return err
+	}
+	return changed(domain.ErrWorkQueueConflict)
 }
 
 func pendingResult(receipt *domain.AutomationDraftReceipt) AgentDraftEditResult {
@@ -230,6 +245,9 @@ func (s *Service) transitionDraft(ctx context.Context, item domain.WorkQueueItem
 	item.UpdatedAt = s.d.Now().UTC()
 	if caller.HasAutomationScope(ctx) {
 		if err := s.d.Store.(pendingStore).TransitionAutomationDraft(ctx, &item, actor, s.d.HostID); err != nil {
+			if errors.Is(err, domain.ErrWorkQueueConflict) {
+				return out, s.changedAutomationDraft(ctx, item.ProjectID, item.ID)
+			}
 			if errors.Is(err, domain.ErrAutomationDraftDenied) {
 				return out, pendingDenied
 			}

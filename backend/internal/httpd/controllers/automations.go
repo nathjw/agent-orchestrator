@@ -105,6 +105,7 @@ func (c *AutomationsController) capabilities(w http.ResponseWriter, r *http.Requ
 	}
 	envelope.WriteJSON(w, http.StatusOK, AutomationCapabilitiesResponse{
 		DraftGrantHostID:   draftHost,
+		MarkPending:        draftHost != "",
 		CheckpointMaxBytes: domain.MaxCheckpointBytes,
 		WorkspaceUpdates:   projects != nil, WorkspaceProjects: projects,
 		RunControls: launchOperator(r), Worktree: true, Standalone: true, Agents: agents, RunDetail: true,

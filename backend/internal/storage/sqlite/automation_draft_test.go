@@ -44,6 +44,19 @@ func TestAutomationDraftAliasUpgrade(t *testing.T) {
 	forkCount(t, db, "SELECT count(*) FROM automation_draft_aliases WHERE request_id='second' AND item_id='item'", 1)
 }
 
+func TestAutomationDraftRefusalUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	const before = 20270101072118858
+	require.NoError(t, goose.UpTo(db, "migrations", before))
+	forkExec(t, db, `INSERT INTO automation_draft_receipts VALUES('host','a',2,'first','first','s','p','chosen','key','hash','item',CURRENT_TIMESTAMP)`)
+	require.NoError(t, migrate(db))
+	forkCount(t, db, "SELECT count(*) FROM automation_draft_refusals", 0)
+	require.NoError(t, goose.DownTo(db, "migrations", before))
+	require.NoError(t, migrate(db))
+	forkExec(t, db, `INSERT INTO automation_draft_refusals VALUES('item',CURRENT_TIMESTAMP)`)
+	require.Error(t, goose.DownTo(db, "migrations", before))
+}
+
 func TestAutomationPendingGrantUpgrade(t *testing.T) {
 	db := openForkBaselineTestDB(t)
 	const before = 20270101064627443

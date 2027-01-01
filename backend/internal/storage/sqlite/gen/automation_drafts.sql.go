@@ -257,8 +257,10 @@ func (q *Queries) InsertAutomationDraftReceipt(ctx context.Context, arg InsertAu
 }
 
 const listAutomationDraftReceipts = `-- name: ListAutomationDraftReceipts :many
-SELECT d.host_id, d.automation_id, d.revision, d.original_run_id, d.run_id, d.session_id, d.project_id, d.lane_id, d.request_id, d.fingerprint, d.item_id, d.created_at, m.created_at AS marked_pending_at
-FROM automation_draft_receipts d LEFT JOIN work_queue_draft_mutations m
+SELECT d.host_id, d.automation_id, d.revision, d.original_run_id, d.run_id, d.session_id, d.project_id, d.lane_id, d.request_id, d.fingerprint, d.item_id, d.created_at, m.created_at AS marked_pending_at, f.created_at AS changed_draft_refused_at
+FROM automation_draft_receipts d
+LEFT JOIN automation_draft_refusals f ON f.item_id=d.item_id
+LEFT JOIN work_queue_draft_mutations m
  ON m.item_id=d.item_id AND m.project_id=d.project_id AND m.actor_session_id=d.session_id
  AND m.revision=1 AND m.action='edit'
 WHERE d.run_id=? ORDER BY d.created_at,d.item_id
@@ -267,6 +269,7 @@ WHERE d.run_id=? ORDER BY d.created_at,d.item_id
 type ListAutomationDraftReceiptsRow struct {
 	AutomationDraftReceipt AutomationDraftReceipt
 	MarkedPendingAt        sql.NullTime
+	ChangedDraftRefusedAt  sql.NullTime
 }
 
 // Only this creator can use the narrow edit at the creation revision.
@@ -293,6 +296,7 @@ func (q *Queries) ListAutomationDraftReceipts(ctx context.Context, runID string)
 			&i.AutomationDraftReceipt.ItemID,
 			&i.AutomationDraftReceipt.CreatedAt,
 			&i.MarkedPendingAt,
+			&i.ChangedDraftRefusedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -319,7 +323,7 @@ WHERE work_queue_items.id=? AND work_queue_items.project_id=? AND work_queue_ite
              WHERE d.item_id=work_queue_items.id AND d.fingerprint=work_queue_items.creation_hash)
  AND NOT EXISTS (SELECT 1 FROM task_cost_holds h WHERE h.task_id=work_queue_items.raised_by_session_id)
  AND task_group_id IS NULL AND NOT parallelisable AND attachments_json='[]'
- AND EXISTS (SELECT 1 FROM project_work_queues q WHERE q.project_id=work_queue_items.project_id AND q.running)
+ AND EXISTS (SELECT 1 FROM project_work_queues q WHERE q.project_id=work_queue_items.project_id)
  AND EXISTS (SELECT 1 FROM work_queue_lanes l WHERE l.id=work_queue_items.lane_id AND l.project_id=work_queue_items.project_id AND NOT l.paused AND NOT l.completed)
  AND NOT EXISTS (SELECT 1 FROM work_queue_pauses p WHERE p.item_id=work_queue_items.id)
  AND NOT EXISTS (SELECT 1 FROM work_queue_dependencies d WHERE d.item_id=work_queue_items.id)
@@ -345,4 +349,31 @@ func (q *Queries) PromoteAutomationDraft(ctx context.Context, arg PromoteAutomat
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const recordChangedDraftRefusal = `-- name: RecordChangedDraftRefusal :exec
+INSERT INTO automation_draft_refusals(item_id, created_at)
+SELECT d.item_id, ?
+FROM automation_draft_receipts d JOIN work_queue_items i ON i.id=d.item_id AND i.project_id=d.project_id
+WHERE d.item_id=? AND d.session_id=? AND d.run_id=? AND i.revision>1 AND i.draft AND i.state='pending'
+ AND NOT EXISTS (SELECT 1 FROM work_queue_draft_mutations m
+                 WHERE m.item_id=d.item_id AND m.actor_session_id=d.session_id AND m.revision=1)
+ON CONFLICT(item_id) DO NOTHING
+`
+
+type RecordChangedDraftRefusalParams struct {
+	CreatedAt time.Time
+	ItemID    string
+	SessionID string
+	RunID     string
+}
+
+func (q *Queries) RecordChangedDraftRefusal(ctx context.Context, arg RecordChangedDraftRefusalParams) error {
+	_, err := q.db.ExecContext(ctx, recordChangedDraftRefusal,
+		arg.CreatedAt,
+		arg.ItemID,
+		arg.SessionID,
+		arg.RunID,
+	)
+	return err
 }

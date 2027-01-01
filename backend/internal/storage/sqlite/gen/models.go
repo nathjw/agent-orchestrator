@@ -206,6 +206,11 @@ type AutomationDraftReceipt struct {
 	CreatedAt     time.Time
 }
 
+type AutomationDraftRefusal struct {
+	ItemID    string
+	CreatedAt time.Time
+}
+
 type AutomationEvent struct {
 	Seq          int64
 	Stream       string

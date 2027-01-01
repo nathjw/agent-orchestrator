@@ -6942,6 +6942,8 @@ export interface components {
             draftGrantHostId?: string;
             finiteRules: boolean;
             kinds: string[];
+            /** @description Operator can delegate moving unchanged drafts to Pending on a saved grant or one manual run. */
+            markPending?: boolean;
             maxPreviewCount: number;
             minimumIntervalSeconds: number;
             preview: boolean;
@@ -7070,6 +7072,11 @@ export interface components {
         };
         AutomationDraftReceipt: {
             automationId: string;
+            /**
+             * Format: date-time
+             * @description First refusal of this worker’s request to mark a changed draft Pending.
+             */
+            changedDraftRefusedAt?: null | string;
             /** Format: date-time */
             createdAt: string;
             hostId: string;
