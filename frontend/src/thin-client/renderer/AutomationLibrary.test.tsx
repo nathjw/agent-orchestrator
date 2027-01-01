@@ -2824,7 +2824,7 @@ async function choose(user: ReturnType<typeof userEvent.setup>, name: string, op
 }
 
 it("previews draft-only access when the event changes and restores pending access on revert", async () => {
-	const { user } = await authoring({ ...subscription, draftGrant: pendingGrant }, capabilities, url => {
+	const { user } = await authoring({ ...subscription, draftGrant: pendingGrant }, grantCaps, url => {
 		if (url.pathname.endsWith("/sources")) return sourceList();
 		if (url.pathname.endsWith("/events/preview")) return json({ decisions });
 		return undefined;

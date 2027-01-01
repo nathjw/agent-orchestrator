@@ -26,7 +26,7 @@ import { useAutomationAgent } from "./useAutomationAgent";
 import { AgentFields, AgentSummary, modelSummary } from "./AutomationAgent";
 import { control, field, multiline, ScheduleFields, Upcoming } from "./AutomationSchedule";
 import {
-	canToggle, changes, describe, editable, policies, memoryLabel, policyError, policyLabel, mutation, previewInput, rebase, ruleChanged, scheduleError, startEditing, supported,
+	canToggle, changes, describe, editable, policies, memoryLabel, policyError, policyLabel, mutation, onlyRevoking, previewInput, rebase, ruleChanged, scheduleError, startEditing, supported,
 	type Draft, type Editing,
 } from "./automation-draft";
 import {
@@ -156,8 +156,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const validBase = !base || (!!current.data && !current.error && (toggle ? canToggle(current.data) : editable(current.data)) && summary.length > 0);
 	// Revocation alone does not launch a worker. Keep the narrow write
 	// available even if the saved login can no longer produce a preview.
-	const revokeOnly = !!base?.draftGrant && !draft.draftGrant && !toggle &&
-		JSON.stringify({ ...edit.initial, draftGrant: undefined }) === JSON.stringify(draft);
+	const revokeOnly = onlyRevoking(edit);
 	const ready = available && (revokeOnly ? !!caps?.draftGrantHostId && (!!pending || !stale && validBase) :
 		(pausing || (!loginChanged && !checkingCapabilities && selection.ready && !reviewMemory && !chatError)) && (!!pending || (!stale && validBase && (pausing || !access.issue && !access.checking && (toggle && event || validFields)))));
 	const change = (patch: Partial<Draft>) => {

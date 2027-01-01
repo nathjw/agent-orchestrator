@@ -280,11 +280,17 @@ export function rebase(edit: Editing, current: Automation, caps: Capabilities) {
 	return next;
 }
 
+export function onlyRevoking({ base, draft, initial, toggle }: Editing) {
+	return !!base?.draftGrant && !draft.draftGrant && !toggle &&
+		JSON.stringify({ ...initial, draftGrant: undefined }) === JSON.stringify(draft);
+}
+
 export function mutation(edit: Editing, preview?: Preview, confirmCheckpointGeneration?: number, trigger?: Trigger): Write {
 	const { draft, base, initial } = edit;
 	const requestId = crypto.randomUUID();
 	const { displayName, prompt, enabled, timezone } = draft;
 	if (base && edit.toggle) return { id: base.id, body: { requestId, expectedRevision: base.revision, enabled } };
+	if (base && onlyRevoking(edit)) return { id: base.id, body: { requestId, expectedRevision: base.revision, revokeDraftGrant: true } };
 	if (draft.event ? !trigger : !preview) throw new Error("Missing trigger preview");
 	if (!base) {
 		return { body: {
