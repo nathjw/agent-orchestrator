@@ -566,13 +566,13 @@ func (q *Queries) SubscribeAutomationEvent(ctx context.Context, arg SubscribeAut
 const subscribedAutomationStreams = `-- name: SubscribedAutomationStreams :many
 SELECT s.stream FROM automation_sources s
 WHERE EXISTS (SELECT 1 FROM automation_subscriptions b WHERE b.stream=s.stream)
-AND NOT s.resync_required ORDER BY s.checked_at,s.succeeded_at,s.stream
+AND (NOT s.resync_required OR CAST(?1 AS INTEGER)=1) ORDER BY s.checked_at,s.succeeded_at,s.stream
 `
 
 // Rotate ties within one scheduler tick toward resources that still need
 // their first successful read or last succeeded furthest in the past.
-func (q *Queries) SubscribedAutomationStreams(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, subscribedAutomationStreams)
+func (q *Queries) SubscribedAutomationStreams(ctx context.Context, includeGaps int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, subscribedAutomationStreams, includeGaps)
 	if err != nil {
 		return nil, err
 	}

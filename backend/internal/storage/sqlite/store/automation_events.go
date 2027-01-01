@@ -171,7 +171,7 @@ func (s *Store) ListAutomationChecks(ctx context.Context, id domain.AutomationID
 	for _, r := range rows {
 		var event domain.AutomationEvent
 		var evidence *domain.SourceEvent
-		if strings.HasPrefix(r.Stream, domain.TaskCompletionSource+"@") && json.Unmarshal([]byte(r.Payload), &event) == nil {
+		if (strings.HasPrefix(r.Stream, domain.TaskCompletionSource+"@") || strings.HasPrefix(r.Stream, domain.WorkflowRunSource+"@")) && json.Unmarshal([]byte(r.Payload), &event) == nil {
 			evidence = &event.SourceEvent
 		}
 		out = append(out, domain.EventCheck{Event: evidence, Sequence: r.Seq, Revision: r.Revision, Stream: r.Stream, EventID: r.Identity, Reason: r.Reason, RunID: domain.AutomationRunID(r.RunID), CheckedAt: r.CheckedAt})
@@ -210,8 +210,8 @@ func (s *Store) AutomationSourceProjects(ctx context.Context) ([]domain.ProjectI
 }
 
 // SubscribedAutomationStreams avoids scanning every project each tick.
-func (s *Store) SubscribedAutomationStreams(ctx context.Context) ([]string, error) {
-	return s.qr.SubscribedAutomationStreams(ctx)
+func (s *Store) SubscribedAutomationStreams(ctx context.Context, includeGaps bool) ([]string, error) {
+	return s.qr.SubscribedAutomationStreams(ctx, boolInt(includeGaps))
 }
 
 // TaskCompletionHead returns the latest retained journal position for a scope.

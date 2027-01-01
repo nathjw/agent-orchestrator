@@ -5385,6 +5385,13 @@ type InboxResponse struct {
 	HasMore          bool                     `json:"hasMore"`
 }
 
+// DiscoverWorkflowsRequest addresses a repository by its host catalog scope.
+type DiscoverWorkflowsRequest struct {
+	Kind  string `json:"kind" enum:"repositories,workflows"`
+	Scope string `json:"scope"`
+	Page  int    `json:"page" minimum:"1" maximum:"200"`
+}
+
 // AutomationSourcesResponse lists the event sources registered on this host.
 type AutomationSourcesResponse struct {
 	Sources []domain.EventCatalogEntry `json:"sources"`

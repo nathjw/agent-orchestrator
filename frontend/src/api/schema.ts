@@ -1201,6 +1201,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/automations/sources/workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discover accessible host repositories and GitHub Actions workflows */
+        post: operations["discoverAutomationWorkflows"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/awake": {
         parameters: {
             query?: never;
@@ -9003,6 +9020,12 @@ export interface components {
             sessionId: string;
             workspacePath: string;
         };
+        DiscoverWorkflowsRequest: {
+            /** @enum {string} */
+            kind: "repositories" | "workflows";
+            page: number;
+            scope: string;
+        };
         DomainActivity: {
             /** Format: date-time */
             lastActivityAt: string;
@@ -9220,7 +9243,7 @@ export interface components {
         EventCheck: {
             /** Format: date-time */
             checkedAt: string;
-            /** @description Public completion facts at the time of the check, including the stable task link. */
+            /** @description Public completion facts at the time of the check, including the task or workflow run link. */
             event?: components["schemas"]["SourceEvent"];
             eventId: string;
             reason: string;
@@ -9248,6 +9271,8 @@ export interface components {
             value: components["schemas"]["EventValue"];
         };
         EventSource: {
+            /** @description Repository scope for workflow discovery. Select a workflow before subscribing. */
+            discoverWorkflows?: boolean;
             /** @description Synthetic samples for match preview, including ineligible events. */
             examples?: components["schemas"]["SourceEvent"][];
             excludeAutomationOrigin?: boolean;
@@ -9258,6 +9283,7 @@ export interface components {
             /** @description Host-installed read-only resource. */
             resource?: string;
             scope: string;
+            workflowId?: string;
         };
         EventValue: {
             boolean?: null | boolean;
@@ -12441,6 +12467,13 @@ export interface components {
             reviewers?: string[];
             signals?: string[];
         };
+        WorkflowChoice: {
+            id: string;
+            name: string;
+            path: string;
+            /** @description Stable workflow scope to use for subscriptions and probes. */
+            scope: string;
+        };
         WorkflowChoiceEffect: {
             choice: string;
             finalRevision?: boolean;
@@ -12492,6 +12525,14 @@ export interface components {
         WorkflowDetails: {
             description: string;
             name: string;
+        };
+        WorkflowDiscovery: {
+            health: components["schemas"]["SourceHealth"];
+            nextPage?: number;
+            repositories?: components["schemas"]["WorkflowRepository"][];
+            repository?: string;
+            repositoryId?: string;
+            workflows?: components["schemas"]["WorkflowChoice"][];
         };
         WorkflowDocumentVersion: {
             content: string;
@@ -12751,6 +12792,12 @@ export interface components {
             settingId?: string;
             status: string;
             verdict?: string;
+        };
+        WorkflowRepository: {
+            id: string;
+            name: string;
+            /** @description Host repository scope for workflow discovery. */
+            scope: string;
         };
         WorkflowReviewReport: {
             approved: boolean;
@@ -17667,6 +17714,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourceHealth"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    discoverAutomationWorkflows: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoverWorkflowsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDiscovery"];
                 };
             };
             /** @description Bad Request */

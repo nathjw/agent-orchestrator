@@ -15,13 +15,14 @@ import (
 // Reader implements the automation source contract. All mutable poll
 // positions live in the store, independently of subscriber checkpoints.
 type Reader struct {
-	spec      domain.EventSource
-	account   int64
-	adapter   adapter
-	tokens    scmtoken.Source
-	budget    *budget
-	clock     func() time.Time
-	transport http.RoundTripper
+	spec         domain.EventSource
+	repositories map[string]string // allowlisted Actions repositories sharing this credential
+	account      int64
+	adapter      adapter
+	tokens       scmtoken.Source
+	budget       *budget
+	clock        func() time.Time
+	transport    http.RoundTripper
 }
 
 // Describe exposes only the normalized fields, resource and opaque scope.
@@ -36,12 +37,15 @@ type cursor struct {
 	Page     int
 	Previous string
 	Restarts int
+	Workflow *workflowWindow `json:",omitempty"`
 }
 
 type decodedPage struct {
 	events      []domain.SourceEvent
 	more        bool
 	fingerprint string
+	pending     time.Time
+	split       bool
 }
 
 const (
@@ -62,34 +66,28 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 			return domain.EventPage{}, errExpired
 		}
 	}
-	if c.Page == 1 && c.Restarts == 0 {
+	if raw != "" && (c.Workflow != nil) != (r.spec.ID == domain.WorkflowRunSource) {
+		return domain.EventPage{}, errExpired
+	}
+	if c.Page == 1 && c.Restarts == 0 && (c.Workflow == nil || c.Workflow.Start.IsZero()) {
 		c.Through = now
 	}
 	since := c.High.Add(-overlap)
-	token, err := r.tokens.Token(ctx)
-	if err != nil || token == "" {
-		return domain.EventPage{}, errRevoked
+	if r.spec.ID == domain.WorkflowRunSource {
+		if c.Workflow == nil {
+			c.Workflow = &workflowWindow{Since: c.High.Add(-rerunWindow)}
+		}
+		if c.Workflow.Start.IsZero() {
+			c.Workflow.Start, c.Workflow.End = c.Workflow.Since, c.Through
+		}
+		since = c.Workflow.Since
 	}
-	// Pin the same secret to every request in the poll. Never fall back to the agent's
-	// environment or the CLI's current account on an authentication failure.
-	user, err := r.get(ctx, r.adapter.accountPath(), token)
+	token, err := r.credential(ctx)
 	if err != nil {
 		return domain.EventPage{}, err
 	}
-	var identity struct {
-		ID int64 `json:"id"`
-	}
-	if json.Unmarshal(user.data, &identity) != nil || identity.ID != r.account {
-		return domain.EventPage{}, errRevoked
-	}
 	read := func(number int) (decodedPage, error) {
-		body, err := r.get(ctx, r.adapter.pagePath(r.spec.Resource, since, number, limit), token)
-		if err != nil {
-			return decodedPage{}, err
-		}
-		page, err := r.adapter.decode(body.data, limit)
-		page.more = page.more || body.more
-		return page, err
+		return r.adapter.readPage(ctx, r, c, number, limit, token)
 	}
 	currentPage, err := read(c.Page)
 	if err != nil {
@@ -106,13 +104,16 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 		}
 		shifted = previous.fingerprint != c.Previous
 	}
-	if current, err := r.tokens.Token(ctx); err != nil || current == "" {
-		return domain.EventPage{}, errRevoked
-	} else if current != token {
-		return domain.EventPage{}, errRotated
+	if err := r.checkCredential(ctx, token); err != nil {
+		return domain.EventPage{}, err
 	}
 	page := domain.EventPage{FrozenCutoff: true, More: currentPage.more, RetainSince: since}
-	if shifted {
+	if currentPage.split {
+		if err := c.Workflow.split(); err != nil {
+			return domain.EventPage{}, err
+		}
+		c.Page, c.Previous, page.More = 1, "", true
+	} else if shifted {
 		// Re-read the original interval. Already committed identities are
 		// deduplicated by the journal. Bound retries on a busy resource.
 		if c.Restarts >= 3 {
@@ -122,6 +123,9 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 		c.Restarts++
 		page.More = true
 	} else {
+		if c.Workflow != nil {
+			c.Workflow.track(currentPage.pending)
+		}
 		for _, event := range currentPage.events {
 			if !event.OccurredAt.Before(since) && !event.OccurredAt.After(c.Through) {
 				page.Events = append(page.Events, event)
@@ -130,6 +134,13 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 		if page.More {
 			c.Page++
 			c.Previous = currentPage.fingerprint
+		} else if c.Workflow != nil {
+			page.More = c.Workflow.advance(c.Through)
+			c.Page, c.Previous, c.Restarts = 1, "", 0
+			if !page.More {
+				c.High, c.Through = c.Through, time.Time{}
+				page.RetainSince = c.Workflow.Since
+			}
 		} else {
 			c = cursor{High: c.Through, Page: 1}
 			page.RetainSince = c.High.Add(-overlap)
@@ -141,6 +152,35 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 	}
 	page.NextCursor = string(next)
 	return page, nil
+}
+
+func (r *Reader) credential(ctx context.Context) (string, error) {
+	token, err := r.tokens.Token(ctx)
+	if err != nil || token == "" {
+		return "", errRevoked
+	}
+	// Pin the same secret to every request in the poll. Never fall back to the agent's
+	// environment or the CLI's current account on an authentication failure.
+	user, err := r.get(ctx, r.adapter.accountPath(), token)
+	if err != nil {
+		return "", err
+	}
+	var identity struct {
+		ID int64 `json:"id"`
+	}
+	if json.Unmarshal(user.data, &identity) != nil || identity.ID != r.account {
+		return "", errRevoked
+	}
+	return token, nil
+}
+
+func (r *Reader) checkCredential(ctx context.Context, token string) error {
+	if current, err := r.tokens.Token(ctx); err != nil || current == "" {
+		return errRevoked
+	} else if current != token {
+		return errRotated
+	}
+	return nil
 }
 
 // Schedule returns only bounded public failure codes. A failed page leaves

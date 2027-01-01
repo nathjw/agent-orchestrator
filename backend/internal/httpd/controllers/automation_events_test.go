@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/automations"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/providers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -223,4 +226,55 @@ func TestAutomationProviderHTTP(t *testing.T) {
 	require.False(t, result.ResyncRequired)
 	require.EqualValues(t, 1, result.Gaps)
 	call("POST", "/sources/resync", resync, 409, nil)
+}
+
+func TestAutomationWorkflowHTTP(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "provider-readers.json"), []byte(`[{"provider":"github-actions","resource":"team/app","credential":"private-ref","account":42}]`), 0600))
+	st := sqlitetest.MustOpenAt(t, dir)
+	rs, err := providers.Load(t.Context(), dir, "test", st)
+	require.NoError(t, err)
+	svc := automation.New(automation.Deps{Store: st, Readers: []automation.EventReader{rs[0]}, Agents: testScheduledAgents{}})
+	call := automationEventHTTP(t, svc)
+	var catalog AutomationSourcesResponse
+	call("GET", "/sources", "", 200, &catalog)
+	require.Len(t, catalog.Sources, 1)
+	parent := catalog.Sources[0].Source
+	require.True(t, parent.DiscoverWorkflows)
+	require.Equal(t, "team/app", parent.Resource)
+	path := "/sources/workflows"
+	query := `{"kind":"workflows","scope":"` + parent.Scope + `","page":1}`
+	call("POST", path, query, 403, nil)
+	for _, bad := range []string{strings.Replace(query, "1}", "0}", 1), strings.Replace(query, parent.Scope, "unknown", 1), strings.Replace(query, `"page"`, `"url":"https://example.invalid","page"`, 1)} {
+		call("POST", path, bad, 400, nil)
+	}
+	var result domain.WorkflowDiscovery
+	call("POST", path, query, 200, &result)
+	require.Equal(t, "access_revoked", result.Health.Failure)
+	require.Empty(t, result.Workflows)
+	child := rs[0].SelectWorkflow("77").Describe()
+	trigger := domain.AutomationTrigger{Kind: "event", Source: parent.ID, Scope: child.Scope, Permission: parent.Permission, Match: "all", Filters: []domain.EventPredicate{
+		{Field: "branch", Operator: "equals", Value: domain.EventValue{Text: new("main")}},
+		{Field: "conclusion", Operator: "equals", Value: domain.EventValue{Text: new("failure")}},
+	}}
+	data, err := json.Marshal(trigger)
+	require.NoError(t, err)
+	body := `{"target":"standalone","harness":"codex","approvalMode":"default","accountId":"test","model":"demo","effort":"low","displayName":"triage","prompt":"read","kind":"worker","requestId":"create","trigger":` + string(data) + `}`
+	for _, bad := range []string{parent.Scope, parent.Scope + ".0", parent.Scope + ".077", parent.Scope + ".1/../../user", "unknown.77"} {
+		call("POST", "", strings.Replace(body, child.Scope, bad, 1), 400, nil)
+	}
+	call("POST", "", strings.Replace(body, parent.Permission, "", 1), 400, nil)
+	call("POST", "", body, 201, nil)
+	call("GET", "/sources", "", 200, &catalog)
+	require.Len(t, catalog.Sources, 2)
+	samples := catalog.Sources[1].Source.Examples
+	require.Len(t, samples, 3)
+	data, err = json.Marshal(PreviewEventsRequest{Trigger: trigger, Samples: append(samples, parent.Examples[0])})
+	require.NoError(t, err)
+	var preview PreviewEventsResponse
+	call("POST", "/events/preview", string(data), 200, &preview)
+	require.Equal(t, []domain.EventDecision{{Matched: true, Reason: "matched"}, {Reason: "filter"}, {Reason: "filter"}, {Reason: "required"}}, preview.Decisions)
+	require.NoError(t, svc.Tick(t.Context(), time.Now().UTC()))
+	call("GET", "/sources", "", 200, &catalog)
+	require.Equal(t, "access_revoked", catalog.Sources[1].Health.Failure)
 }

@@ -99,8 +99,8 @@ func (r *Reader) get(ctx context.Context, path, token string) (responsePage, err
 	if err = r.budget.take(r.clock()); err != nil {
 		return responsePage{}, err
 	}
-	r.adapter.authorize(req, token)
 	req.Header.Set("Accept", "application/json")
+	r.adapter.authorize(req, token)
 	client := http.Client{Transport: r.transport, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {

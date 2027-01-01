@@ -30,14 +30,14 @@ type adapter interface {
 	secondaryLimit([]byte) bool
 	accountPath() string
 	resource(string) (string, bool)
-	describe() domain.EventSource
-	pagePath(resource string, since time.Time, page, limit int) string
-	decode([]byte, int) (decodedPage, error)
+	describe(resource string) domain.EventSource
+	readPage(ctx context.Context, r *Reader, c cursor, page, limit int, token string) (decodedPage, error)
 }
 
 var installed = map[string]adapter{
-	"github": githubIssues{},
-	"gitlab": gitlabIssues{},
+	"github":         githubIssues{},
+	"github-actions": githubActions{},
+	"gitlab":         gitlabIssues{},
 }
 
 type binding struct {
@@ -82,6 +82,7 @@ func Load(ctx context.Context, dir, hostID string, store CooldownStore) ([]*Read
 	}
 	seen := map[string]bool{}
 	hosts := map[string]*budget{}
+	repositories := map[string]map[string]string{}
 	var readers []*Reader
 	for _, b := range entries {
 		a, ok := installed[b.Provider]
@@ -94,7 +95,7 @@ func Load(ctx context.Context, dir, hostID string, store CooldownStore) ([]*Read
 		}
 		account := strconv.FormatInt(b.Account, 10)
 		sum := sha256.Sum256([]byte(strings.Join([]string{hostID, a.host(), b.Provider, account, b.Credential, resource}, "\x00")))
-		spec := a.describe()
+		spec := a.describe(resource)
 		spec.Scope = hex.EncodeToString(sum[:])
 		spec.Resource = resource
 		if seen[spec.Stream()] {
@@ -113,7 +114,13 @@ func Load(ctx context.Context, dir, hostID string, store CooldownStore) ([]*Read
 			hosts[host] = shared
 		}
 		filename := b.Provider + "-" + account + "-" + b.Credential + ".token"
-		readers = append(readers, &Reader{spec: spec, account: b.Account, adapter: a,
+		if spec.DiscoverWorkflows {
+			if repositories[filename] == nil {
+				repositories[filename] = make(map[string]string)
+			}
+			repositories[filename][resource] = spec.Scope
+		}
+		readers = append(readers, &Reader{spec: spec, account: b.Account, adapter: a, repositories: repositories[filename],
 			tokens: tokenFile(filepath.Join(dir, "provider-credentials", filename)),
 			budget: hosts[host], clock: time.Now})
 	}

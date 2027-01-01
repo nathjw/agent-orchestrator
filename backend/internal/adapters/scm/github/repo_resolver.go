@@ -100,6 +100,12 @@ func (r *RepoResolver) fetch(ctx context.Context, owner, name string) (ports.Git
 	if err != nil {
 		return ports.GitHubRepository{}, err
 	}
+	return DecodeRepository(resp.Body)
+}
+
+// DecodeRepository validates a repository identity without caching access
+// or following redirects on behalf of an outbound reader.
+func DecodeRepository(data []byte) (ports.GitHubRepository, error) {
 	var body struct {
 		ID       int64  `json:"id"`
 		FullName string `json:"full_name"`
@@ -107,7 +113,7 @@ func (r *RepoResolver) fetch(ctx context.Context, owner, name string) (ports.Git
 			AvatarURL string `json:"avatar_url"`
 		} `json:"owner"`
 	}
-	if err := json.Unmarshal(resp.Body, &body); err != nil {
+	if err := json.Unmarshal(data, &body); err != nil {
 		return ports.GitHubRepository{}, fmt.Errorf("github scm: decode repository: %w", err)
 	}
 	fullName := strings.TrimSpace(body.FullName)

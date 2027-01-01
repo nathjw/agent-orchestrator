@@ -39,10 +39,16 @@ type managedReader interface {
 	Schedule(domain.SourcePosition, domain.EventPage, error, time.Time) (next *time.Time, failure string, resync bool)
 }
 
+type workflowReader interface {
+	managedReader
+	SelectWorkflow(string) EventReader
+	DiscoverWorkflows(context.Context, string, int) (domain.WorkflowDiscovery, error)
+}
+
 type eventStore interface {
 	ResyncAutomationSource(context.Context, string, int64) error
 	AutomationSourceProjects(context.Context) ([]domain.ProjectID, error)
-	SubscribedAutomationStreams(context.Context) ([]string, error)
+	SubscribedAutomationStreams(context.Context, bool) ([]string, error)
 	AutomationSourceHealth(context.Context, string) (domain.SourceHealth, error)
 	AutomationSourcePosition(context.Context, string) (domain.SourcePosition, bool, error)
 	CommitAutomationPage(context.Context, domain.EventSource, domain.SourcePosition, domain.EventPage, string, time.Time) error
@@ -130,13 +136,26 @@ func (s *Service) lookupSource(id, scope string) (registeredSource, bool) {
 		spec := reader.Describe()
 		return registeredSource{spec, reader}, spec.ID == id && spec.Scope == scope && spec.Permission != ""
 	}
+	if id == domain.WorkflowRunSource {
+		parent, workflow, scoped := strings.Cut(scope, ".")
+		if scoped {
+			root := s.sources[id+"@"+parent]
+			if reader, ok := root.reader.(workflowReader); ok && root.spec.DiscoverWorkflows {
+				if child := reader.SelectWorkflow(workflow); child != nil {
+					spec := child.Describe()
+					return registeredSource{spec, child}, spec.Scope == scope && spec.ID == id
+				}
+			}
+			return registeredSource{}, false
+		}
+	}
 	src, ok := s.sources[id+"@"+scope]
 	return src, ok && src.spec.ID == id && src.spec.Scope == scope
 }
 
 func (s *Service) source(t domain.AutomationTrigger) (registeredSource, error) {
 	src, ok := s.lookupSource(t.Source, t.Scope)
-	if !ok || src.spec.Permission != t.Permission || t.Kind != "event" || t.Match != "all" && t.Match != "any" || t.Match == "any" && len(t.Filters) == 0 || !validPredicates(src.spec, t.Filters) {
+	if !ok || src.spec.DiscoverWorkflows || src.spec.Permission != t.Permission || t.Kind != "event" || t.Match != "all" && t.Match != "any" || t.Match == "any" && len(t.Filters) == 0 || !validPredicates(src.spec, t.Filters) {
 		return registeredSource{}, apierr.Invalid("INVALID_EVENT_TRIGGER", "Select a registered source, scope, permission and supported typed filters", nil)
 	}
 	return src, nil
@@ -239,8 +258,25 @@ func (s *Service) EventCatalog(ctx context.Context) ([]domain.EventCatalogEntry,
 		return nil, failure
 	}
 	sources := make([]registeredSource, 0, len(s.sources))
+	hasWorkflows := false
 	for _, src := range s.sources {
 		sources = append(sources, src)
+		hasWorkflows = hasWorkflows || src.spec.DiscoverWorkflows
+	}
+	// Include durable health even when discovery is offline or the workflow
+	// has been removed. Never make live provider calls from the catalog.
+	if hasWorkflows {
+		streams, err := store.SubscribedAutomationStreams(ctx, true)
+		if err != nil {
+			return nil, failure
+		}
+		for _, stream := range streams {
+			if scope, ok := strings.CutPrefix(stream, domain.WorkflowRunSource+"@"); ok {
+				if src, ok := s.lookupSource(domain.WorkflowRunSource, scope); ok && src.spec.WorkflowID != "" {
+					sources = append(sources, src)
+				}
+			}
+		}
 	}
 	if len(s.projectReaders) > 0 {
 		projects, err := store.AutomationSourceProjects(ctx)
@@ -360,12 +396,36 @@ func (s *Service) managedSource(id, scope string) (registeredSource, eventStore,
 	return src, store, nil
 }
 
+// DiscoverWorkflows lists repositories or workflows without modifying
+// subscription state. Provider errors share the same classification as probes.
+func (s *Service) DiscoverWorkflows(ctx context.Context, scope, kind string, page int) (domain.WorkflowDiscovery, error) {
+	src, ok := s.sources[domain.WorkflowRunSource+"@"+scope]
+	r, supported := src.reader.(workflowReader)
+	if !ok || !supported || !src.spec.DiscoverWorkflows || kind != "repositories" && kind != "workflows" || page < 1 || page > 200 {
+		return domain.WorkflowDiscovery{}, apierr.Invalid("INVALID_EVENT_SOURCE", "Select an installed workflow repository and page", nil)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	now := s.clock().UTC()
+	result, err := r.DiscoverWorkflows(ctx, kind, page)
+	if err != nil {
+		next, failure, _ := r.Schedule(domain.SourcePosition{}, domain.EventPage{}, err, now)
+		return domain.WorkflowDiscovery{Health: domain.SourceHealth{CheckedAt: &now, Failure: failure, NextPollAt: next}}, nil
+	}
+	result.Health = domain.SourceHealth{CheckedAt: &now, SucceededAt: &now}
+	return result, nil
+}
+
 // TestSource reads one row without changing the journal, saved health,
 // baseline, subscriptions or dispatch queue. Never return the row or cursor.
 func (s *Service) TestSource(ctx context.Context, id, scope string) (domain.SourceHealth, error) {
 	src, store, err := s.managedSource(id, scope)
 	if err != nil {
 		return domain.SourceHealth{}, err
+	}
+	if src.spec.DiscoverWorkflows {
+		result, err := s.DiscoverWorkflows(ctx, scope, "workflows", 1)
+		return result.Health, err
 	}
 	health, err := store.AutomationSourceHealth(ctx, src.spec.Stream())
 	if err != nil {
@@ -415,7 +475,7 @@ func (s *Service) collectEvents(ctx context.Context, now time.Time) error {
 	// Bound source time independently from ordinary timer and manual work.
 	deadline := time.Now().Add(5 * time.Second)
 	var problems []error
-	streams, err := store.SubscribedAutomationStreams(ctx)
+	streams, err := store.SubscribedAutomationStreams(ctx, false)
 	if err != nil {
 		problems = append(problems, err)
 	}

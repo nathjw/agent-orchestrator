@@ -91,7 +91,7 @@ SELECT s.stream FROM automation_sources s
 WHERE EXISTS (SELECT 1 FROM automation_subscriptions b WHERE b.stream=s.stream)
 -- Rotate ties within one scheduler tick toward resources that still need
 -- their first successful read or last succeeded furthest in the past.
-AND NOT s.resync_required ORDER BY s.checked_at,s.succeeded_at,s.stream;
+AND (NOT s.resync_required OR CAST(sqlc.arg(include_gaps) AS INTEGER)=1) ORDER BY s.checked_at,s.succeeded_at,s.stream;
 
 -- name: ResyncAutomationSource :execrows
 UPDATE automation_sources SET cursor='',generation=generation+1,more=FALSE,

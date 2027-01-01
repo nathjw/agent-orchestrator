@@ -5,6 +5,33 @@ import "time"
 // TaskCompletionSource identifies the local per-project task journal.
 const TaskCompletionSource = "ao.task.completed"
 
+// WorkflowRunSource identifies GitHub Actions workflow completions.
+const WorkflowRunSource = "github.workflow.completed"
+
+// WorkflowDiscovery lists accessible host repositories or one repository’s
+// workflows. IDs are strings so clients can preserve them exactly.
+type WorkflowDiscovery struct {
+	Repositories []WorkflowRepository `json:"repositories,omitempty"`
+	Repository   string               `json:"repository,omitempty"`
+	RepositoryID string               `json:"repositoryId,omitempty"`
+	Workflows    []WorkflowChoice     `json:"workflows,omitempty"`
+	NextPage     int                  `json:"nextPage,omitempty"`
+	Health       SourceHealth         `json:"health"`
+}
+
+type WorkflowRepository struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Scope string `json:"scope" description:"Host repository scope for workflow discovery."`
+}
+
+type WorkflowChoice struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	Scope string `json:"scope" description:"Stable workflow scope to use for subscriptions and probes."`
+}
+
 // StandaloneTaskScope is the desktop navigation scope for projectless tasks.
 const StandaloneTaskScope = "__standalone__"
 
@@ -43,6 +70,8 @@ type EventField struct {
 
 // EventSource describes one host-registered stream. Required predicates always apply.
 type EventSource struct {
+	DiscoverWorkflows       bool             `json:"discoverWorkflows,omitempty" description:"Repository scope for workflow discovery. Select a workflow before subscribing."`
+	WorkflowID              string           `json:"workflowId,omitempty"`
 	Resource                string           `json:"resource,omitempty" description:"Host-installed read-only resource."`
 	Permission              string           `json:"permission,omitempty"`
 	ExcludeAutomationOrigin bool             `json:"excludeAutomationOrigin,omitempty"`
@@ -117,7 +146,7 @@ type SourcePosition struct {
 
 // EventCheck records a committed match or the reason an event was skipped.
 type EventCheck struct {
-	Event     *SourceEvent    `json:"event,omitempty" description:"Public completion facts at the time of the check, including the stable task link."`
+	Event     *SourceEvent    `json:"event,omitempty" description:"Public completion facts at the time of the check, including the task or workflow run link."`
 	Sequence  int64           `json:"sequence"`
 	Revision  int64           `json:"revision"`
 	Stream    string          `json:"stream"`
