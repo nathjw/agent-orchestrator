@@ -114,10 +114,10 @@ func testCheckpoint(t *testing.T, project, memories bool) {
 		require.False(t, c.ReadOnly || c.DisableTools)
 		require.NotEqual(t, previous, c.SessionID)
 		require.Contains(t, l.brief, "ao artifact add cursor.txt")
-		require.Contains(t, c.SystemPrompt, rec.Metadata.ArtifactDir)
+		require.Contains(t, c.SystemPrompt, "`"+filepath.ToSlash(rec.Metadata.ArtifactDir)+"`")
 		require.NotContains(t, l.brief, "report.txt")
 		if oldDir != "" {
-			require.NotContains(t, c.SystemPrompt+l.brief, oldDir+"`")
+			require.NotContains(t, c.SystemPrompt+l.brief, filepath.ToSlash(oldDir)+"`")
 		}
 		oldDir, previous = rec.Metadata.ArtifactDir, c.SessionID
 		dir := filepath.Join(c.WorkspacePath, ".ao-checkpoint")
