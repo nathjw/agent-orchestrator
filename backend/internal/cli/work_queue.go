@@ -133,18 +133,29 @@ func (v queueInspection) summary() map[string]any {
 		"queueRunning": v.Queue.Running, "queueError": v.Queue.Error, "autoMerge": i.Settings.AutoMerge, "autoReview": i.Settings.AutoReview,
 	}
 	corrections := 0
-	for _, w := range v.Requests {
+	var latest *domain.CoordinationWork
+	for j := range v.Requests {
+		w := &v.Requests[j]
 		m := w.MessageMetadata
 		if m == nil || m.SourceKind != domain.MessageSourceQueue || m.WorkItemID != i.ID || w.TargetSessionID != i.LeadSessionID {
 			continue
 		}
-		if w.ID != domain.WorkQueueLeadRequestID(i.ID) && !strings.HasPrefix(w.ID, "queue-followup-"+i.ID+"-") {
-			continue
-		}
-		if m.Intent == domain.MessageIntentWorkflowFollowup && w.AcceptedAt != nil {
+		supervisorFollowup := m.Intent == domain.MessageIntentWorkflowFollowup && strings.HasPrefix(w.ID, "queue-followup-"+i.ID+"-")
+		if supervisorFollowup && w.AcceptedAt != nil {
 			corrections++
 		}
-		out["latestLeadRequest"] = map[string]any{"id": w.ID, "phase": w.Phase, "outcome": w.Outcome, "excerpt": domain.BoundCoordinationText(w.ResultExcerpt, 600)}
+		// Receipts arrive oldest first. The queue can get a newer reply
+		// from the lead without the supervisor sending a follow-up.
+		completedRecovery := domain.WorkQueueRecoveryInput(*w) && w.Phase == "finished" && w.Outcome == "completed"
+		if w.ID == domain.WorkQueueLeadRequestID(i.ID) || supervisorFollowup || completedRecovery {
+			latest = w
+		}
+	}
+	if latest != nil {
+		out["latestLeadRequest"] = map[string]any{
+			"id": latest.ID, "phase": latest.Phase, "outcome": latest.Outcome,
+			"excerpt": domain.BoundCoordinationText(latest.ResultExcerpt, 600),
+		}
 	}
 	out["acceptedFollowupsInView"] = corrections
 	return out
