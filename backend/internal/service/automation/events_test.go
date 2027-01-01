@@ -461,3 +461,65 @@ func TestAutomationEventBaselineBudget(t *testing.T) {
 	}
 	require.Len(t, r.cursors, 1)
 }
+
+func TestAutomationTaskCompletionFullArchivedTarget(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	now := time.Now().UTC()
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "target", Path: t.TempDir(), RegisteredAt: now}))
+	reader := automations.TaskCompletions{Scope: domain.StandaloneTaskScope, Store: st}
+	spec := reader.Describe()
+	svc := New(Deps{Store: st, Readers: []EventReader{reader}})
+	subscribe := func(id domain.AutomationID, target string, project domain.ProjectID) {
+		t.Helper()
+		_, err := st.CreateAutomation(ctx, domain.Automation{
+			ID: id, Target: target, ProjectID: project, Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+			DisplayName: "Report", Prompt: "Summarize", ApprovalMode: domain.PermissionModeDefault, Enabled: true, CreatedAt: now, UpdatedAt: now,
+			Trigger: &domain.AutomationTrigger{Kind: "event", Source: spec.ID, Scope: spec.Scope, Permission: spec.Permission, Match: "all"},
+		})
+		require.NoError(t, err)
+	}
+	seq := 0
+	deliver := func(count int) {
+		t.Helper()
+		pos, active, err := st.AutomationSourcePosition(ctx, spec.Stream())
+		require.NoError(t, err)
+		require.True(t, active, "a pending check blocked the entire stream")
+		page := domain.EventPage{}
+		for range count {
+			seq++
+			sample := spec.Examples[0]
+			sample.Sequence = int64(seq)
+			sample.ID = fmt.Sprintf("task-%d:1", seq)
+			page.Events = append(page.Events, sample)
+		}
+		page.NextCursor = fmt.Sprint(seq)
+		require.NoError(t, st.CommitAutomationPage(ctx, spec, pos, page, "", now))
+		require.NoError(t, svc.collectEvents(ctx, now))
+	}
+	subscribe("blocked", domain.AutomationWorktree, "target")
+	for range eventQueueLimit / pageLimit {
+		deliver(pageLimit)
+	}
+	subscribe("healthy", domain.AutomationStandalone, "")
+	deliver(1)
+	_, active, err := st.AutomationSourcePosition(ctx, spec.Stream())
+	require.NoError(t, err)
+	require.False(t, active)
+	archived, err := st.ArchiveProject(ctx, "target", now)
+	require.NoError(t, err)
+	require.True(t, archived)
+	require.NoError(t, svc.collectEvents(ctx, now))
+	deliver(1)
+	checks, _, err := svc.Checks(ctx, "blocked", 0, 2)
+	require.NoError(t, err)
+	require.Len(t, checks, 2)
+	for _, check := range checks {
+		require.Equal(t, "paused", check.Reason)
+		require.Empty(t, check.RunID)
+	}
+	runs, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: "healthy"})
+	require.NoError(t, err)
+	require.Len(t, runs.Items, 2)
+	require.Equal(t, fmt.Sprintf("task-%d:1", seq), runs.Items[0].Event.ID)
+}

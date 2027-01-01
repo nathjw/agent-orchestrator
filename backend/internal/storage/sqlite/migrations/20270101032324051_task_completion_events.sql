@@ -24,9 +24,28 @@ WITH RECURSIVE descendants(id) AS (
 )
 INSERT INTO automation_session_origins SELECT s.id FROM sessions s JOIN descendants d ON d.id=s.id;
 
+-- A draft can outlive its raiser. Retain only the lineage bit with the item,
+-- including drafts already present when the journal is installed.
+CREATE TABLE automation_queue_origins (
+    item_id TEXT PRIMARY KEY REFERENCES work_queue_items(id) ON DELETE CASCADE
+);
+INSERT INTO automation_queue_origins
+SELECT i.id FROM work_queue_items i JOIN automation_session_origins o ON o.session_id=i.raised_by_session_id;
+
+-- +goose StatementBegin
+CREATE TRIGGER automation_queue_origin AFTER INSERT ON work_queue_items
+WHEN EXISTS (SELECT 1 FROM automation_session_origins WHERE session_id=NEW.raised_by_session_id)
+BEGIN
+    INSERT INTO automation_queue_origins VALUES(NEW.id);
+END;
+-- +goose StatementEnd
+
 -- +goose StatementBegin
 CREATE TRIGGER automation_session_origin AFTER INSERT ON sessions
 WHEN NEW.automation_invocation OR NEW.automation_run_id IS NOT NULL OR NEW.automation_launch_completed
+ OR (NEW.client_request_id GLOB 'work:queue-lead-*' AND EXISTS (
+    SELECT 1 FROM automation_queue_origins WHERE item_id=substr(NEW.client_request_id,length('work:queue-lead-')+1)
+ ))
  OR EXISTS (SELECT 1 FROM automation_session_parents p JOIN automation_session_origins o ON o.session_id=p.parent WHERE p.child=NEW.id)
 BEGIN
     INSERT INTO automation_session_origins VALUES(NEW.id);
@@ -115,5 +134,7 @@ ALTER TABLE automation_subscriptions DROP COLUMN start_after;
 DROP TABLE task_completion_events;
 DROP TRIGGER automation_fork_origin;
 DROP TRIGGER automation_session_origin;
+DROP TRIGGER automation_queue_origin;
+DROP TABLE automation_queue_origins;
 DROP VIEW automation_session_parents;
 DROP TABLE automation_session_origins;

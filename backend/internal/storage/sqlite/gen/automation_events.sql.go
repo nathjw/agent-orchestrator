@@ -218,6 +218,24 @@ func (q *Queries) GetAutomationSource(ctx context.Context, stream string) (Autom
 	return i, err
 }
 
+const inheritAutomationOrigin = `-- name: InheritAutomationOrigin :exec
+INSERT INTO automation_session_origins(session_id)
+SELECT CAST(?1 AS TEXT) FROM automation_session_origins o WHERE o.session_id=?2
+ON CONFLICT(session_id) DO NOTHING
+`
+
+type InheritAutomationOriginParams struct {
+	Child  string
+	Parent string
+}
+
+// Direct spawns have no coordination request. A tracked spawn may already
+// have inherited ancestry from the session insert trigger.
+func (q *Queries) InheritAutomationOrigin(ctx context.Context, arg InheritAutomationOriginParams) error {
+	_, err := q.db.ExecContext(ctx, inheritAutomationOrigin, arg.Child, arg.Parent)
+	return err
+}
+
 const insertAutomationEvent = `-- name: InsertAutomationEvent :one
 INSERT INTO automation_events(stream,identity,payload) VALUES(?,?,?)
 ON CONFLICT(stream,identity) DO NOTHING RETURNING seq
@@ -304,6 +322,7 @@ FROM automation_checks c JOIN automations a ON a.id=c.automation_id
 JOIN automation_versions v ON v.automation_id=c.automation_id AND v.revision=c.revision
 JOIN automation_events e ON e.seq=c.event_seq LEFT JOIN projects p ON p.id=a.project_id
 WHERE c.reason='' AND NOT (e.stream GLOB 'ao.task.completed@*' AND a.enabled AND a.revision=c.revision
+    AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
     AND (SELECT COUNT(*) FROM automation_runs r WHERE r.automation_id=a.id AND r.status='pending' AND r.event_input<>'') >= CAST(?1 AS INTEGER))
 ORDER BY c.seq LIMIT ?2
 `

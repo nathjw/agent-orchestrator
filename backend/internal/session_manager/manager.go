@@ -6736,6 +6736,7 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 		InitialTaskGroup:     cfg.TaskGroup,
 		MaxCostUSD:           cfg.MaxCostUSD,
 		ProjectID:            cfg.ProjectID,
+		SpawnParentID:        cfg.ParentSessionID,
 		TaskParentID:         cfg.TaskParentID,
 		IssueID:              cfg.IssueID,
 		AutomationInvocation: cfg.AutomationInvocation, AutomationRunID: cfg.AutomationRunID,

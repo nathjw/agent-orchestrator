@@ -667,3 +667,45 @@ func TestAutomationTaskCompletionPaging(t *testing.T) {
 	require.Equal(t, string(second)+":1", checks[0].EventID)
 	require.NotEmpty(t, checks[0].RunID)
 }
+
+func TestAutomationTaskCompletionDeletedDraftRaiser(t *testing.T) {
+	ctx := t.Context()
+	st, p := queueFixture(t)
+	now := time.Now().UTC()
+	seed := sampleRecord(string(p))
+	seed.AutomationLaunchCompleted = true
+	owner, err := st.CreateSession(ctx, seed)
+	require.NoError(t, err)
+	raiser, err := st.CreateSession(ctx, sampleRecord(string(p)))
+	require.NoError(t, err)
+	require.NoError(t, st.RecordSessionFork(ctx, domain.SessionFork{ForkSessionID: raiser.ID, SourceSessionID: owner.ID, RootSessionID: owner.ID, ForkNumber: 1, CreatedAt: now}))
+	settings := queueSettings()
+	settings.TaskType = domain.TaskPlanning
+	item, err := st.CreateWorkQueueItem(ctx, domain.WorkQueueItem{
+		ID: "raised", CreationHash: "hash", ProjectID: p, LaneID: "lane-a", Prompt: "Review", Settings: settings, CreatedAt: now,
+		Draft: true, RaisedByAgent: &domain.WorkQueueAgent{SessionID: raiser.ID, Name: "worker"},
+	})
+	require.NoError(t, err)
+	archiveTaskFixture(t, st, raiser)
+	deleted, err := st.DeleteTerminatedSession(ctx, raiser.ID)
+	require.NoError(t, err)
+	require.True(t, deleted)
+	item.Draft = false
+	item.UpdatedAt = now
+	require.NoError(t, st.EditWorkQueueItem(ctx, item))
+	supervisor, err := st.CreateSession(ctx, domain.SessionRecord{Kind: domain.KindOrchestrator, ProjectID: p, CreatedAt: now, UpdatedAt: now})
+	require.NoError(t, err)
+	key := "queue-lead-" + item.ID
+	_, _, err = st.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: key, CallerSessionID: supervisor.ID, Operation: "spawn", RequestHash: "launch", PayloadJSON: "{}", CreatedAt: now})
+	require.NoError(t, err)
+	lead, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: p, Kind: domain.KindWorker, TaskType: domain.TaskPlanning, ClientRequestID: domain.CoordinationWorkDeliveryID(key), ClientRequestHash: "launch", CreatedAt: now, UpdatedAt: now})
+	require.NoError(t, err)
+	engine := taskworkflow.New(st, fixtureTaskEffects{st})
+	_, err = engine.Run(ctx, taskworkflow.Request{TaskID: lead.ID, Command: domain.TaskComplete, Reason: "accepted", RequestID: "accept", ExpectedRevision: taskWorkflow(t, st, lead.ID).Revision})
+	require.NoError(t, err)
+	events, err := st.TaskCompletionEvents(ctx, string(p), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Equal(t, lead.ID, events[0].TaskID)
+	require.True(t, events[0].AutomationOrigin)
+}

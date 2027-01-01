@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/automations"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
@@ -189,4 +190,49 @@ func TestAutomationTaskCompletionDaemon(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, rows)
 	require.Empty(t, launched)
+}
+
+func TestAutomationTaskCompletionDirectSpawn(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	sessions := standaloneSessions(st, t.TempDir(), scheduledDriver{generate: func(context.Context, ports.ChatStartConfig, string) (string, error) { return "done", nil }})
+	now := time.Now().UTC()
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: now}))
+	// A project automation's ordinary worker is allowed to spawn another root.
+	seed := domain.SessionRecord{Kind: domain.KindWorker, ProjectID: "p", CreatedAt: now, UpdatedAt: now, AutomationLaunchCompleted: true}
+	owner, err := st.CreateSession(ctx, seed)
+	require.NoError(t, err)
+	_, _, err = st.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: "worker", CallerSessionID: owner.ID, Operation: "spawn", RequestHash: "hash", PayloadJSON: "{}", CreatedAt: now})
+	require.NoError(t, err)
+	seed.AutomationLaunchCompleted = false
+	seed.ClientRequestID, seed.ClientRequestHash = "work:worker", "hash"
+	worker, err := st.CreateSession(ctx, seed)
+	require.NoError(t, err)
+	reader := automations.TaskCompletions{Store: st, Scope: domain.StandaloneTaskScope}
+	spec := reader.Describe()
+	svc := automation.New(automation.Deps{Store: st, Agents: sessions.manager, Spawner: sessions, Readers: []automation.EventReader{reader}})
+	input := standaloneInput()
+	input.RRule, input.Timezone = "", ""
+	input.Trigger = &domain.AutomationTrigger{Kind: "event", Scope: spec.Scope, Source: spec.ID, Permission: spec.Permission, Match: "all"}
+	a, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	// ao spawn --notify none goes through Spawn without a coordination request.
+	child, _, _, err := sessions.Spawn(ctx, ports.SpawnConfig{ParentSessionID: worker.ID, Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat})
+	require.NoError(t, err)
+	require.NoError(t, sessions.runtime.StopTaskChat(ctx, child.ID))
+	task, ok, err := st.GetTaskWorkflow(ctx, child.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, child.ID, task.TaskID)
+	_, err = sessions.manager.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: child.ID, Command: domain.TaskComplete, Reason: "accepted", RequestID: "accept", ExpectedRevision: task.Revision})
+	require.NoError(t, err)
+	require.NoError(t, svc.Tick(ctx, now))
+	checks, _, err := svc.Checks(ctx, a.ID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, checks, 1)
+	require.Equal(t, "origin", checks[0].Reason)
+	require.Empty(t, checks[0].RunID)
+	runs, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: a.ID})
+	require.NoError(t, err)
+	require.Empty(t, runs.Items)
 }

@@ -185,6 +185,10 @@ type AutomationEvent struct {
 	Payload  string
 }
 
+type AutomationQueueOrigin struct {
+	ItemID string
+}
+
 type AutomationRequest struct {
 	RequestID   string
 	Fingerprint string

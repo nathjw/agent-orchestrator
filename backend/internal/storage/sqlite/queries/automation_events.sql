@@ -39,6 +39,7 @@ JOIN automation_versions v ON v.automation_id=c.automation_id AND v.revision=c.r
 JOIN automation_events e ON e.seq=c.event_seq LEFT JOIN projects p ON p.id=a.project_id
 -- Leave a durable task obligation outstanding while its queue is full.
 WHERE c.reason='' AND NOT (e.stream GLOB 'ao.task.completed@*' AND a.enabled AND a.revision=c.revision
+    AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
     AND (SELECT COUNT(*) FROM automation_runs r WHERE r.automation_id=a.id AND r.status='pending' AND r.event_input<>'') >= CAST(sqlc.arg(queue_limit) AS INTEGER))
 ORDER BY c.seq LIMIT sqlc.arg(batch_size);
 
@@ -73,3 +74,10 @@ SELECT id FROM projects WHERE archived_at IS NULL ORDER BY id;
 
 -- name: SubscribedAutomationStreams :many
 SELECT DISTINCT stream FROM automation_subscriptions;
+
+-- name: InheritAutomationOrigin :exec
+-- Direct spawns have no coordination request. A tracked spawn may already
+-- have inherited ancestry from the session insert trigger.
+INSERT INTO automation_session_origins(session_id)
+SELECT CAST(sqlc.arg(child) AS TEXT) FROM automation_session_origins o WHERE o.session_id=sqlc.arg(parent)
+ON CONFLICT(session_id) DO NOTHING;
