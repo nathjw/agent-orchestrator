@@ -104,8 +104,29 @@ func (q *Queries) AutomationDraftVolume(ctx context.Context, arg AutomationDraft
 	return i, err
 }
 
+const bindAutomationDraftAlias = `-- name: BindAutomationDraftAlias :exec
+INSERT INTO automation_draft_aliases(original_run_id,request_id,item_id)
+VALUES(?,?,?) ON CONFLICT(original_run_id,request_id) DO NOTHING
+`
+
+type BindAutomationDraftAliasParams struct {
+	OriginalRunID string
+	RequestID     string
+	ItemID        string
+}
+
+func (q *Queries) BindAutomationDraftAlias(ctx context.Context, arg BindAutomationDraftAliasParams) error {
+	_, err := q.db.ExecContext(ctx, bindAutomationDraftAlias, arg.OriginalRunID, arg.RequestID, arg.ItemID)
+	return err
+}
+
 const findAutomationDraft = `-- name: FindAutomationDraft :many
-SELECT host_id, automation_id, revision, original_run_id, run_id, session_id, project_id, lane_id, request_id, fingerprint, item_id, created_at FROM automation_draft_receipts WHERE original_run_id=? AND (request_id=? OR fingerprint=?)
+SELECT r.host_id, r.automation_id, r.revision, r.original_run_id, r.run_id, r.session_id, r.project_id, r.lane_id, r.request_id, r.fingerprint, r.item_id, r.created_at FROM automation_draft_receipts r
+WHERE r.original_run_id=?1 AND (
+    r.request_id=?2 OR r.fingerprint=?3
+    OR r.item_id=(SELECT a.item_id FROM automation_draft_aliases a
+                  WHERE a.original_run_id=r.original_run_id AND a.request_id=?2)
+)
 `
 
 type FindAutomationDraftParams struct {

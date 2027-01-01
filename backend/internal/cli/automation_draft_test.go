@@ -39,7 +39,7 @@ func TestAutomationSignedDraftCommands(t *testing.T) {
 			}
 			_, err := st.CreateWorkQueueLane(ctx, domain.WorkQueueLane{ID: "second", Name: "second", ProjectID: "p", CreatedAt: now})
 			require.NoError(t, err)
-			grant := &domain.AutomationDraftGrant{HostID: "host", ProjectID: "p", LaneID: "p-lane", ExpiresAt: now.Add(time.Hour), MaxDrafts: 1, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "reviewed", Permissions: domain.PermissionModeDefault}}}
+			grant := &domain.AutomationDraftGrant{HostID: "host", ProjectID: "p", LaneID: "p-lane", ExpiresAt: now.Add(time.Hour), MaxDrafts: 2, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "reviewed", Permissions: domain.PermissionModeDefault}}}
 			var owner domain.ProjectID
 			if target == domain.AutomationWorktree {
 				owner = "p"
@@ -118,7 +118,12 @@ func TestAutomationSignedDraftCommands(t *testing.T) {
 				require.NoError(t, err)
 				require.JSONEq(t, out, again)
 			}
-			for _, tc := range [][]string{{"key", "changed", "p", "p-lane"}, {"extra", "second", "p", "p-lane"}, {"key", "Proposal", "p", "second"}, {"key", "Proposal", "other", "other-lane"}} {
+			_, err = raise("new-key", "changed", "p", "p-lane")
+			require.ErrorContains(t, err, "WORK_QUEUE_CHANGED")
+			replayAlias, err := raise("new-key", "Proposal", "p", "p-lane")
+			require.NoError(t, err)
+			require.JSONEq(t, out, replayAlias)
+			for _, tc := range [][]string{{"key", "changed", "p", "p-lane"}, {"key", "Proposal", "p", "second"}, {"key", "Proposal", "other", "other-lane"}} {
 				_, err := raise(tc[0], tc[1], tc[2], tc[3])
 				require.Error(t, err, tc)
 			}
@@ -173,11 +178,19 @@ func TestAutomationSignedDraftCommands(t *testing.T) {
 			replay, err := raise("key", "Proposal", "p", "p-lane")
 			require.NoError(t, err)
 			require.JSONEq(t, out, replay)
+			replayAlias, err = raise("new-key", "Proposal", "p", "p-lane")
+			require.NoError(t, err)
+			require.JSONEq(t, out, replayAlias)
+			_, err = raise("new-key", "different", "p", "p-lane")
+			require.ErrorContains(t, err, "WORK_QUEUE_CHANGED")
+			_, err = raise("extra", "second", "p", "p-lane")
+			require.NoError(t, err)
 			_, err = raise("different", "different", "p", "p-lane")
 			require.ErrorContains(t, err, "AUTOMATION_DRAFT_LIMIT")
 			rows, err := st.ListWorkQueueItems(ctx, "p")
 			require.NoError(t, err)
-			require.Empty(t, rows)
+			require.Len(t, rows, 1)
+			require.Equal(t, "second", rows[0].Title)
 			_, err = svc.Update(ctx, a.ID, automation.UpdateInput{RevokeDraftGrant: true, ExpectedRevision: &a.Revision, RequestID: "revoke"})
 			require.NoError(t, err)
 			_, err = raise("key", "Proposal", "p", "p-lane")

@@ -185,6 +185,12 @@ type AutomationConfig struct {
 	DraftGrant           string
 }
 
+type AutomationDraftAlias struct {
+	OriginalRunID string
+	RequestID     string
+	ItemID        string
+}
+
 type AutomationDraftReceipt struct {
 	HostID        string
 	AutomationID  string

@@ -129,6 +129,15 @@ func reserveAutomationDraft(ctx context.Context, q *gen.Queries, host, request s
 		if len(existing) != 1 || row.HostID != host || row.AutomationID != string(r.AutomationID) || row.ProjectID != string(item.ProjectID) || row.LaneID != item.LaneID || row.Fingerprint != item.CreationHash {
 			return false, domain.ErrWorkQueueConflict
 		}
+		// A matching proposal can arrive under another request ID. Bind
+		// that ID to this receipt without charging a second draft.
+		if row.RequestID != request {
+			if err := q.BindAutomationDraftAlias(ctx, gen.BindAutomationDraftAliasParams{
+				OriginalRunID: string(root), RequestID: request, ItemID: row.ItemID,
+			}); err != nil {
+				return false, err
+			}
+		}
 		receipt := draftReceipt(row)
 		*item = domain.WorkQueueItem{ID: row.ItemID, Draft: true, DraftReceipt: &receipt}
 		return true, nil

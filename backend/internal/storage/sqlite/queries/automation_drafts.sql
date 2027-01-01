@@ -25,7 +25,16 @@ WHERE s.id=sqlc.arg(actor) AND s.automation_invocation AND NOT s.is_terminated
     OR (v.target='worktree' AND NOT r.standalone AND v.project_id=l.project_id));
 
 -- name: FindAutomationDraft :many
-SELECT * FROM automation_draft_receipts WHERE original_run_id=? AND (request_id=? OR fingerprint=?);
+SELECT r.* FROM automation_draft_receipts r
+WHERE r.original_run_id=sqlc.arg(original_run_id) AND (
+    r.request_id=sqlc.arg(request_id) OR r.fingerprint=sqlc.arg(fingerprint)
+    OR r.item_id=(SELECT a.item_id FROM automation_draft_aliases a
+                  WHERE a.original_run_id=r.original_run_id AND a.request_id=sqlc.arg(request_id))
+);
+
+-- name: BindAutomationDraftAlias :exec
+INSERT INTO automation_draft_aliases(original_run_id,request_id,item_id)
+VALUES(?,?,?) ON CONFLICT(original_run_id,request_id) DO NOTHING;
 
 -- name: AutomationDraftVolume :one
 SELECT (SELECT count(*) FROM automation_draft_receipts d WHERE d.original_run_id=?) AS occurrence,

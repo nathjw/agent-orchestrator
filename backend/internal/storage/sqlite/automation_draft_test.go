@@ -26,3 +26,20 @@ func TestAutomationDraftGrantUpgrade(t *testing.T) {
 	}
 	require.Error(t, goose.DownTo(db, "migrations", before))
 }
+
+func TestAutomationDraftAliasUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	const before = 20270101062609203
+	require.NoError(t, goose.UpTo(db, "migrations", before))
+	forkExec(t, db, `INSERT INTO automation_draft_receipts VALUES('host','a',2,'first','first','s','p','chosen','key','hash','item',CURRENT_TIMESTAMP)`)
+	require.NoError(t, migrate(db))
+	require.NoError(t, goose.DownTo(db, "migrations", before))
+	require.NoError(t, migrate(db))
+	forkExec(t, db, `INSERT INTO automation_draft_aliases VALUES('first','second','item')`)
+	for _, stmt := range []string{"DELETE FROM automation_draft_aliases", "UPDATE automation_draft_aliases SET request_id='other'"} {
+		_, err := db.Exec(stmt)
+		require.ErrorContains(t, err, "immutable")
+	}
+	require.Error(t, goose.DownTo(db, "migrations", before))
+	forkCount(t, db, "SELECT count(*) FROM automation_draft_aliases WHERE request_id='second' AND item_id='item'", 1)
+}
