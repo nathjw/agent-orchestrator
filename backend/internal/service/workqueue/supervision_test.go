@@ -176,6 +176,30 @@ func TestProgressRequiresDurableCompletionAndSettledOwnership(t *testing.T) {
 	}
 }
 
+func TestQueueDecisionsIgnoreUnrelatedChanges(t *testing.T) {
+	item := domain.WorkQueueItem{Attempt: "one"}
+	task := domain.Session{SessionRecord: domain.SessionRecord{Activity: domain.Activity{State: domain.ActivityIdle}},
+		PRs: []domain.PRFacts{{URL: "first", HeadSHA: "A", Mergeability: domain.MergeConflicting}, {URL: "second", HeadSHA: "B"}}}
+	progress := func(turn string) Progress {
+		plan := planSupervision(task, true, true).WithFeedback("")
+		return plan.Attention(item, task, true, domain.ConversationTurn{ID: turn, State: domain.TurnStateCompleted}, []domain.CoordinationWork{{ID: turn}})
+	}
+	if got := progress("initial"); got.State != "waiting" {
+		t.Fatal("duplicated workflow conflict guidance", got)
+	}
+	task.PRs[1].Draft = true
+	p := progress("one")
+	task.PRs[0].LastReviewAt = time.Now()
+	task.PRs[1].CIChangedAt = time.Now()
+	if got := progress("two"); p.State != "needs_attention" || got.Boundary == "" || p.Boundary != got.Boundary {
+		t.Fatal("unrelated facts masked or duplicated a draft decision", p, got)
+	}
+	task.PRs[1].Closed = true
+	if got := progress("three"); got.State != "needs_attention" || got.Boundary == p.Boundary {
+		t.Fatal("missed a closed PR", got)
+	}
+}
+
 func TestAttentionNoticeIsDurableAndHeldByQueueStop(t *testing.T) {
 	s, st, _ := fixture(t)
 	i := add(t, s, "item", view(t, s).Lanes[0].ID)
@@ -259,7 +283,7 @@ func TestTerminalAttentionPinsCLIAndWaitsForLead(t *testing.T) {
 		t.Fatal(err)
 	}
 	command, err := rt.cliCommand()
-	if err != nil || !strings.Contains(input.Message, command+" work-queue inspect "+i.ID) || !strings.Contains(input.Message, "--delivery queue") || strings.Contains(input.Message, "Use work_queue_inspect") {
+	if err != nil || !strings.Contains(input.Message, command+" work-queue inspect "+i.ID+" --summary") || !strings.Contains(input.Message, "--delivery queue") || !strings.Contains(input.Message, "Ask the human") || strings.Contains(input.Message, "completion callback") || len(input.Message) > 800 {
 		t.Fatal("Terminal attention did not pin CLI supervision", input.Message, err)
 	}
 }

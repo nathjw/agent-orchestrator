@@ -112,7 +112,7 @@ func (s *Service) Inspect(ctx context.Context, id string, caller domain.SessionI
 	return out, err
 }
 
-// Message can only guide the existing lead. Notification is mandatory; caller,
+// Message can only guide the existing lead. The receipt is mandatory. Caller,
 // target, publishing scope and launch settings cannot be supplied by the tool.
 func (s *Service) Message(ctx context.Context, id string, caller domain.SessionID, requestID, message, delivery string) (domain.CoordinationWork, error) {
 	if !domain.ValidCoordinationRequestID(requestID) || strings.TrimSpace(message) == "" || len(message) > 2048 || (delivery != "steer" && delivery != "queue") {
@@ -122,7 +122,7 @@ func (s *Service) Message(ctx context.Context, id string, caller domain.SessionI
 	if err != nil {
 		return domain.CoordinationWork{}, err
 	}
-	// Attribute this request and its completion callback to the authorized
+	// Attribute this request and its result to the authorized
 	// caller. The persisted item keeps the owner of the original spawn.
 	item.OrchestratorID = caller
 	work, err := s.d.Runtime.Message(ctx, item, requestID, message, delivery)
@@ -188,7 +188,7 @@ func (r SessionRuntime) Inspect(ctx context.Context, item domain.WorkQueueItem) 
 	return out, nil
 }
 
-// Message reserves one exact corrective request and its completion subscription.
+// Message reserves one exact corrective request and its result receipt.
 func (r SessionRuntime) Message(ctx context.Context, item domain.WorkQueueItem, requestID, message, delivery string) (domain.CoordinationWork, error) {
 	hash := sha256.Sum256([]byte(requestID))
 	id := "queue-followup-" + item.ID + "-" + hex.EncodeToString(hash[:12])
@@ -239,7 +239,7 @@ func (r *leadChecks) progress(ctx context.Context, item domain.WorkQueueItem, di
 	if err != nil {
 		return unknown, err
 	}
-	plan := PlanSupervision(task)
+	plan := planSupervision(task, r.CIRetryDecision != nil, r.WorkflowConflicts)
 	if plan.Result.State != "" {
 		return plan.Result, nil
 	}
@@ -261,6 +261,19 @@ func (r *leadChecks) progress(ctx context.Context, item domain.WorkQueueItem, di
 			blocker, err = r.reviewFeedbackBlocker(ctx, task)
 			if err != nil {
 				return unknown, err
+			}
+		}
+	}
+	if blocker == "" && plan.Reason == "" {
+		for _, pr := range plan.managedFailures {
+			decision, err := r.CIRetryDecision(ctx, pr)
+			if err != nil {
+				return unknown, err
+			}
+			if decision != "" {
+				plan.decision = decision
+				plan.Reason = fmt.Sprintf("%sPR #%d still fails after the remaining checks finished. The lead already received the failure. Decide if a retry is now permitted and useful.", workflowAttentionPrefix, pr.Number)
+				break
 			}
 		}
 	}
@@ -345,13 +358,18 @@ func (r *leadChecks) progress(ctx context.Context, item domain.WorkQueueItem, di
 // Supervision separates the idle/PR and review gates from the durable
 // notice boundary. A nonempty Result ends evaluation without further reads.
 type Supervision struct {
-	Result           Progress
-	Reason           string
-	FeedbackPending  bool
-	ReviewBoundaries []string
+	Result          Progress
+	Reason          string
+	FeedbackPending bool
+	managedFailures []domain.PRFacts
+	decision        string
 }
 
 func PlanSupervision(task domain.Session) Supervision {
+	return planSupervision(task, false, false)
+}
+
+func planSupervision(task domain.Session, managedCI, managedConflicts bool) Supervision {
 	unknown := Progress{State: "unknown"}
 	if task.IsTerminated || task.TaskAgentLocked || task.TaskAgentArchived || task.Metadata.ConversationCheckpointUnsettled || task.StatusReadiness == "checking" || task.StatusReadiness == "unavailable" {
 		return Supervision{Result: unknown}
@@ -368,10 +386,9 @@ func PlanSupervision(task domain.Session) Supervision {
 	if !task.TaskType.Eligibility().ImplementationReview {
 		return Supervision{Result: unknown}
 	}
-	reason := missingPRAttention
-	feedbackPending := false
+	plan := Supervision{Reason: missingPRAttention}
 	if len(task.PRs) > 0 {
-		reason = ""
+		plan.Reason = ""
 		for _, pr := range task.PRs {
 			if pr.Merged {
 				continue
@@ -380,39 +397,38 @@ func PlanSupervision(task domain.Session) Supervision {
 			if hasFeedback && domain.NormalizeSessionMode(task.Mode) != domain.SessionModeChat {
 				return Supervision{Result: Progress{State: "manual_intervention", Reason: unsupportedReviewFeedbackReason}}
 			}
+			plan.FeedbackPending = plan.FeedbackPending || hasFeedback
 			switch {
 			case pr.Closed:
-				reason = workflowAttentionPrefix + "the pull request was closed without merging."
+				plan.Reason = workflowAttentionPrefix + "the pull request was closed without merging."
 			case pr.Draft:
-				reason = workflowAttentionPrefix + "the pull request is still a draft."
+				plan.Reason = workflowAttentionPrefix + "the pull request is still a draft."
+			case pr.CI == domain.CIFailing && managedCI:
+				plan.managedFailures = append(plan.managedFailures, pr)
 			case pr.CI == domain.CIFailing:
-				reason = workflowAttentionPrefix + "CI is failing and the worker is idle."
-			default:
-				feedbackPending = feedbackPending || hasFeedback
-				if pr.Mergeability == domain.MergeConflicting {
-					reason = workflowAttentionPrefix + "the pull request has merge conflicts."
-				}
+				plan.Reason = workflowAttentionPrefix + "CI is failing and the worker is idle."
+			case pr.Mergeability == domain.MergeConflicting && !managedConflicts:
+				plan.Reason = workflowAttentionPrefix + "the pull request has merge conflicts."
 			}
-			if reason != "" {
+			if plan.Reason != "" {
+				plan.decision = workflow.Identity(pr.URL, pr.HeadSHA, plan.Reason)
 				break
 			}
 		}
 	}
-	return Supervision{Reason: reason, FeedbackPending: feedbackPending}
+	return plan
 }
 
 func (plan Supervision) WithReviews(item domain.WorkQueueItem, task domain.Session, runs []domain.CurrentHeadReviewRun) Supervision {
 	if plan.Result.State != "" {
 		return plan
 	}
-	var reviewBoundaries []string
 	selected := item.Settings.PrimaryReviewer(task.SessionRecord)
 	reviewRunning := false
 	for _, run := range runs {
 		if selected != "" && run.Harness != selected {
 			continue
 		}
-		reviewBoundaries = append(reviewBoundaries, run.ID+":"+string(run.Status)+":"+string(run.Verdict))
 		if run.Status == domain.ReviewRunRunning {
 			reviewRunning = true
 		}
@@ -427,7 +443,6 @@ func (plan Supervision) WithReviews(item domain.WorkQueueItem, task domain.Sessi
 		return Supervision{Result: Progress{State: "active"}}
 	}
 
-	plan.ReviewBoundaries = reviewBoundaries
 	return plan
 }
 
@@ -466,13 +481,14 @@ func (plan Supervision) Attention(item domain.WorkQueueItem, task domain.Session
 		}
 		boundaries = append(boundaries, "lead-turn:"+turn.ID+":"+string(turn.State))
 	}
+	// An unrelated turn, review or timestamp cannot make the same PR
+	// decision actionable again. Missing-PR notices still track ended work.
+	if plan.decision != "" {
+		return Progress{State: "needs_attention", Boundary: workflow.Identity(item.Attempt, item.PRCycle, plan.decision)[:24], Reason: plan.Reason}
+	}
 	for _, work := range requests {
 		boundaries = append(boundaries, work.ID+":"+work.TargetTurnID+":"+work.Phase+":"+work.Outcome)
 	}
-	for _, pr := range task.PRs {
-		boundaries = append(boundaries, fmt.Sprintf("%s:%s:%t:%t:%s:%s:%s:%s:%s:%s", pr.URL, pr.HeadSHA, pr.Draft, pr.Closed, pr.CI, pr.Review, pr.Mergeability, pr.CIChangedAt, pr.StateChangedAt, pr.LastReviewAt))
-	}
-	boundaries = append(boundaries, plan.ReviewBoundaries...)
 	sort.Strings(boundaries)
 	hash := sha256.Sum256([]byte(item.Attempt + "\n" + strings.Join(boundaries, "\n")))
 	return Progress{State: "needs_attention", Boundary: hex.EncodeToString(hash[:12]), Reason: plan.Reason}
@@ -509,8 +525,12 @@ func (r SessionRuntime) notifyAttention(ctx context.Context, item domain.WorkQue
 	if err != nil {
 		return err
 	}
-	guidance := fmt.Sprintf("Use this executable even if PATH has an older ao:\n%s work-queue inspect %s\nThen guide this lead with:\n%s work-queue message %s --request-id followup-%s --message '<next concrete step>' --delivery queue\nUse --delivery steer only for an active Chat correction.", command, item.ID, command, item.ID, progress.Boundary)
-	message := fmt.Sprintf("[AO project work queue: needs attention]\nItem %s, existing lead %s: %s\nA completed prompt is not a completed queue workflow. %s Every message has a completion callback. Inspect the saved completion target and honour human restrictions. Never diagnose or delegate diagnosis of Orchestrator, daemon, reviewer, harness or transport failures; daemon-owned retries are bounded and exhausted failures require human intervention. For a closed PR, explicit restrictions or a permanent permission/model/review blocker, report it to the human instead of reopening, relaxing permissions or repeatedly retrying. If the item is complete, stopped or cancelled, do not send work. Do not poll, sleep, spawn another lead or merely summarize the incomplete result.", item.ID, item.LeadSessionID, progress.Reason, guidance)
+	message := fmt.Sprintf(`[AO queue decision] Item %s, lead %s
+%s
+%s work-queue inspect %s --summary
+Respect human restrictions and Stop/cancel. Ask the human once about unclear authority, closed PRs or permanent blockers. Leave application retries to the daemon. If the item still needs an authorized step, guide only this lead:
+%s work-queue message %s --request-id followup-%s --message '<next step>' --delivery queue
+No polling or replacement leads.`, item.ID, item.LeadSessionID, progress.Reason, command, item.ID, command, item.ID, progress.Boundary)
 	_, err = r.Coordination.TrackQueueInput(ctx, id, supervisor, message, queueFollowupMetadata(item, id, progress.Reason))
 	if err != nil {
 		return err

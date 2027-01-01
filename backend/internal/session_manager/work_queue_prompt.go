@@ -15,7 +15,7 @@ import (
 
 const queueAgentDraftPrompt = "Queue proposals and edits require `ao guide queue`. Only mark drafts pending with explicit user authorization. Return pending work to draft before editing. Honor revisions. Never edit admitted briefs."
 
-const queueSupervisorPrompt = "## Queue supervision\n\nBefore acting on queue notices read `ao guide queue`. Inspect the saved milestone and guide the existing lead; do not create duplicate/replacement leads. A completed turn is not a completed item. Respect Stop/cancel; the daemon owns bounded retries and optional merging."
+const queueSupervisorPrompt = "## Queue supervision\n\nRead `ao guide queue` for queue decisions. Guide the existing lead only when action is needed. Ask the human about ambiguous restrictions. Respect Stop/cancel. The daemon owns bounded retries and optional merging. Routine results stay in history."
 
 func (m *Manager) queueWorkflowPrompt(ctx context.Context, kind domain.SessionKind, project domain.ProjectID, session domain.SessionID) (string, error) {
 	if kind == domain.KindOrchestrator && project != "" {

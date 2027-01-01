@@ -493,6 +493,76 @@ func TestCancelledQueueTaskRequiresExplicitReopen(t *testing.T) {
 	}
 }
 
+func TestLiveImplementationQueueCISupervision(t *testing.T) {
+	q := newLiveQueue(t, false, uninterrupted)
+	h, lead := q.h, q.h.id.Root
+	sink := &reactionSink{}
+	host := liveHost(h, q.sessions, sink, &nativeLauncher{})
+	host.Merge.Runtime.Coordination = q.host.Merge.Runtime.Coordination
+	supervisor, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{ProjectID: q.item.ProjectID, Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: h.now, UpdatedAt: h.now})
+	must(t, err)
+	_, err = h.Store.CreateConversation(h.ctx, "lead-chat", domain.ConversationScopeSession, q.item.ProjectID, lead, h.now)
+	must(t, err)
+	must(t, h.Store.ClaimChatControllerGeneration(h.ctx, lead, "gen"))
+	turn := func(id string) {
+		t.Helper()
+		h.now = h.now.Add(time.Second)
+		_, err := h.Store.AppendUserMessage(h.ctx, "lead-chat", lead, "gen", domain.ConversationMessage{ID: "msg-" + id, Text: "work", Origin: domain.MessageOriginAutomation, ClientMessageID: id}, id, h.now)
+		must(t, err)
+		must(t, h.Store.BindTurnToProvider(h.ctx, id, id, h.now))
+		must(t, h.Store.SettleTurn(h.ctx, "lead-chat", id, domain.TurnStateCompleted, "", h.now))
+	}
+	turn("turn")
+	key := domain.WorkQueueLeadRequestID(q.item.ID)
+	must(t, h.Store.FinishCoordinationWork(h.ctx, key, "completed", "", "", h.now))
+	must(t, host.Merge.Runtime.Coordination.Process(h.ctx, key))
+	if q.lead.sends != 1 {
+		t.Fatal("the assignment result started another turn")
+	}
+	_, err = h.Store.SetSessionAutoInjectCI(h.ctx, lead, true, h.now)
+	must(t, err)
+	pr := domain.PullRequest{URL: "https://github.com/a/b/pull/1", Number: 1, SessionID: lead, HeadSHA: "A", CI: domain.CIFailing, AutoInjectCI: true, Review: domain.ReviewNone}
+	checks := []domain.PullRequestCheck{
+		{Name: "build", Status: domain.PRCheckFailed, CommitHash: "A", URL: "run/1", Details: "job-1"},
+		{Name: "test", Status: domain.PRCheckInProgress, CommitHash: "A"},
+	}
+	q.sessions.current.StatusReadiness = "ready"
+	observe := func(messages, decisions int) {
+		t.Helper()
+		h.now = h.now.Add(time.Second)
+		pr.UpdatedAt = h.now
+		q.sessions.current.PRs = []domain.PRFacts{{URL: pr.URL, Number: 1, HeadSHA: pr.HeadSHA, CI: pr.CI, CIChangedAt: h.now}}
+		must(t, h.Store.WriteSCMObservation(h.ctx, pr, checks, nil, nil, nil, ports.ReviewWritePreserve))
+		must(t, host.Lifecycle.ApplySCMObservation(h.ctx, lead, scm.RecordedObservation(pr, checks)))
+		for range 2 {
+			advanceLive(h, host)
+		}
+		requests, err := h.Store.ListCoordinationWorkByCaller(h.ctx, supervisor.ID, 50)
+		must(t, err)
+		if len(requests) != decisions || sink.messages != messages {
+			t.Fatalf("got %d lead messages, %d supervisor requests, want %d and %d, failures %v", sink.messages, len(requests), messages, decisions, h.view().State.Failures)
+		}
+		for _, w := range requests {
+			if id, ok := domain.WorkQueueAttentionItem(w); !ok || id != q.item.ID || !strings.Contains(w.PayloadJSON, "retry") {
+				t.Fatal("unexpected supervisor request", w)
+			}
+		}
+	}
+	observe(1, 0)
+	turn("lead-received-failure")
+	observe(1, 0)
+	checks[1].Status = domain.PRCheckPassed
+	observe(1, 1)
+	turn("follow-up")
+	observe(1, 1)
+	checks[0].Details = "job-2"
+	observe(2, 1) // An already settled rerun belongs to the lead alone.
+	checks[0].Details, checks[1].Status = "job-3", domain.PRCheckQueued
+	observe(3, 1)
+	checks[1].Status = domain.PRCheckPassed
+	observe(3, 2)
+}
+
 func TestLiveImplementationQueue(t *testing.T) {
 	for _, merge := range []bool{false, true} {
 		t.Run(map[bool]string{true: "auto", false: "manual"}[merge], func(t *testing.T) {

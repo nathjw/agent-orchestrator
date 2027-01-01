@@ -92,8 +92,11 @@ var errRecoveryPending = errors.New("session recovery is still checking controll
 
 // SessionRuntime reuses the ordinary task, review and deterministic-work APIs.
 type SessionRuntime struct {
-	FeedbackReady func(context.Context, domain.SessionID, string) (bool, error)
-	Merger        interface {
+	// Set by the pinned workflow for reactions it owns.
+	CIRetryDecision   func(context.Context, domain.PRFacts) (string, error)
+	WorkflowConflicts bool
+	FeedbackReady     func(context.Context, domain.SessionID, string) (bool, error)
+	Merger            interface {
 		Merge(context.Context, prsvc.MergeRequest) (prsvc.MergeResult, error)
 	}
 	CLIPath      string

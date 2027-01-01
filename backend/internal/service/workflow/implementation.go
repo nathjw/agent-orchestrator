@@ -306,7 +306,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		if b.item.ID == "" || a.Merge == nil {
 			return result(e.Key, ErrStale)
 		}
-		err := a.Merge.Runtime.NotifyBoundary(ctx, b.item, b.row.Generation, b.fact.Occurrence, e.Key)
+		err := a.queueRuntime(b.state.Subjects).NotifyBoundary(ctx, b.item, b.row.Generation, b.fact.Occurrence, e.Key)
 		if errors.Is(err, workqueue.ErrNoticeNotScheduled) {
 			return refused(err)
 		}

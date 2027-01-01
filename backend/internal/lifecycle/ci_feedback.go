@@ -150,3 +150,54 @@ func ciDiagnostic(status, tail string) string {
 	}
 	return workflow.Identity(tail)
 }
+
+// A failing job can reach the lead before its siblings finish. Only a
+// complete observation of the same, already delivered failure can turn
+// that wait into a retry decision. Keep this separate from lead delivery
+// signatures so changes to unrelated checks cannot send the failure again.
+func ciRetrySubject(prev map[string]workflow.Subject, head, failure workflow.Subject, ci ports.SCMCIObservation, delivered string) workflow.Subject {
+	url := strings.TrimPrefix(head.Scope, "pr/")
+	scope := "ci-retry/" + url
+	old := prev[scope]
+	identity := "clear"
+	if failure.Version == 0 {
+		// A partial or unknown snapshot can suspend a prior decision.
+		// It cannot arm a new one or prove that the failure cleared.
+		identity = strings.Replace(old.Identity, "ready/", "waiting/", 1)
+	} else if failure.Identity != "clear" {
+		id := workflow.Identity(head, failure.Identity)
+		waiting, ready := "waiting/"+id, "ready/"+id
+		settled := len(ci.Checks) > 0
+		for _, check := range ci.Checks {
+			switch domain.PRCheckStatus(check.Status) {
+			case domain.PRCheckQueued, domain.PRCheckInProgress:
+				identity, settled = waiting, false
+			case domain.PRCheckPassed, domain.PRCheckFailed, domain.PRCheckSkipped, domain.PRCheckCancelled:
+			default:
+				settled = false
+			}
+		}
+		if old.Identity == waiting || old.Identity == ready {
+			identity = waiting
+			if settled && delivered != "" && workflow.Identity("ci:"+url, delivered) == failure.Identity {
+				identity = ready
+			}
+		}
+	}
+	if old.Version == 0 && (identity == "" || identity == "clear") {
+		return workflow.Subject{}
+	}
+	return workflow.Revision(prev, scope, identity)
+}
+
+// CIRetryDecision reads the pinned observation again at command admission.
+// A replacement head or failure revision invalidates the old decision.
+func CIRetryDecision(subjects map[string]workflow.Subject, pr domain.PRFacts) string {
+	head := subjects["pr/"+pr.URL]
+	failure := subjects["ao.ciFailure/"+pr.URL]
+	id := workflow.Identity(head, failure.Identity)
+	if pr.HeadSHA == "" || head.Identity != pr.HeadSHA || subjects["ci-retry/"+pr.URL].Identity != "ready/"+id {
+		return ""
+	}
+	return id
+}

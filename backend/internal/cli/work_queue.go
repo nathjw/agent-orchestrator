@@ -14,7 +14,7 @@ import (
 )
 
 func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "work-queue", Short: "Raise draft work items and inspect or manage queue work", Long: "The daemon schedules lanes and starts saved assignments directly. The project orchestrator receives informational startup notices requiring no action. With authorization, mark a draft pending or return pending work to draft before editing. Use the revision from read. Never rewrite an admitted brief, poll a queue or manually spawn a replacement lead."}
+	cmd := &cobra.Command{Use: "work-queue", Short: "Raise draft work items and inspect or manage queue work", Long: "The daemon starts saved assignments and records routine progress without waking the supervisor. With authorization, mark a draft pending or return pending work to draft before editing. Use the revision from read. Never rewrite an admitted brief, poll a queue or manually spawn a replacement lead."}
 	var project string
 	cmd.PersistentFlags().StringVar(&project, "project", "", "Project ID (default AO_PROJECT_ID)")
 	if mode := os.Getenv(agentcli.EnvAutomationQueue); mode == "draft" || mode == "pending" {
@@ -52,15 +52,25 @@ func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
 	}}
 	launch.Flags().StringVar(&attempt, "attempt", "", "Current saved startup attempt from queue inspection")
 	cmd.AddCommand(launch)
-	cmd.AddCommand(&cobra.Command{Use: "inspect <item-id>", Short: "Read this session's saved queue workflow, lead and receipts", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	var summary bool
+	inspect := &cobra.Command{Use: "inspect <item-id>", Short: "Read this session's saved queue workflow, lead and receipts", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		if summary {
+			var view queueInspection
+			if err := ctx.inspectQueueItem(cmd.Context(), args[0], &view); err != nil {
+				return err
+			}
+			return writeJSON(cmd.OutOrStdout(), view.summary())
+		}
 		var out any
 		if err := ctx.inspectQueueItem(cmd.Context(), args[0], &out); err != nil {
 			return err
 		}
 		return writeJSON(cmd.OutOrStdout(), out)
-	}})
+	}}
+	inspect.Flags().BoolVar(&summary, "summary", false, "Show the saved brief, controls, PRs and latest lead receipt without artifact lists")
+	cmd.AddCommand(inspect)
 	var requestID, message, delivery string
-	messageCmd := &cobra.Command{Use: "message <item-id>", Short: "Guide its existing lead and receive a completion notification", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	messageCmd := &cobra.Command{Use: "message <item-id>", Short: "Guide its existing lead and retain the result for inspection", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		out, err := ctx.messageQueueItem(cmd.Context(), args[0], requestID, message, delivery)
 		if err != nil {
 			return err
@@ -95,6 +105,49 @@ func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.AddCommand(lane)
 	return cmd
+}
+
+// Keep the full brief so a restriction near the end cannot be lost. The
+// ordinary inspection still exposes the complete bounded receipt history.
+type queueInspection struct {
+	Item     domain.WorkQueueItem      `json:"item"`
+	Queue    domain.ProjectWorkQueue   `json:"queue"`
+	Requests []domain.CoordinationWork `json:"requests"`
+	Workflow string                    `json:"workflow"`
+	Lead     *struct {
+		ID               string          `json:"id"`
+		Activity         sessionActivity `json:"activity"`
+		InteractionState string          `json:"interactionState,omitempty"`
+		TaskLifecycle    string          `json:"taskLifecycle,omitempty"`
+		StatusReadiness  string          `json:"statusReadiness,omitempty"`
+		IsTerminated     bool            `json:"isTerminated"`
+		PRs              []sessionPRDTO  `json:"prs"`
+	} `json:"lead"`
+}
+
+func (v queueInspection) summary() map[string]any {
+	i := v.Item
+	out := map[string]any{
+		"id": i.ID, "brief": i.Prompt, "workflow": v.Workflow, "state": i.State, "phase": i.Phase,
+		"outcome": i.Outcome, "error": i.Error, "cancelRequested": i.CancelRequested, "lead": v.Lead,
+		"queueRunning": v.Queue.Running, "queueError": v.Queue.Error, "autoMerge": i.Settings.AutoMerge, "autoReview": i.Settings.AutoReview,
+	}
+	corrections := 0
+	for _, w := range v.Requests {
+		m := w.MessageMetadata
+		if m == nil || m.SourceKind != domain.MessageSourceQueue || m.WorkItemID != i.ID || w.TargetSessionID != i.LeadSessionID {
+			continue
+		}
+		if w.ID != domain.WorkQueueLeadRequestID(i.ID) && !strings.HasPrefix(w.ID, "queue-followup-"+i.ID+"-") {
+			continue
+		}
+		if m.Intent == domain.MessageIntentWorkflowFollowup && w.AcceptedAt != nil {
+			corrections++
+		}
+		out["latestLeadRequest"] = map[string]any{"id": w.ID, "phase": w.Phase, "outcome": w.Outcome, "excerpt": domain.BoundCoordinationText(w.ResultExcerpt, 600)}
+	}
+	out["acceptedFollowupsInView"] = corrections
+	return out
 }
 
 func (c *commandContext) inspectQueueItem(ctx context.Context, item string, out any) error {
