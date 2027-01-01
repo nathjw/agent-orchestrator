@@ -205,7 +205,7 @@ export function previewInput(edit: Editing, caps: Capabilities): PreviewInput {
 }
 
 const fields = { displayName: "Name", prompt: "Instructions", timezone: "Time zone", enabled: "Status" };
-export function changes(edit: Editing) {
+export function changes(edit: Editing, grant = edit.draft.draftGrant) {
 	const { draft, initial } = edit;
 	const show = (value: string | boolean) => typeof value === "boolean" ? value ? "Active" : "Paused" : value;
 	const lines: string[] = [];
@@ -216,7 +216,7 @@ export function changes(edit: Editing) {
 	}
 	if (draft.continueConversation !== initial.continueConversation) lines.push("Conversation · " + (draft.continueConversation ? "New → Continue" : "Continue → New"));
 	if (draft.compactAfterSuccess !== initial.compactAfterSuccess) lines.push("Compact after each run · " + (draft.compactAfterSuccess ? "On" : "Off"));
-	if (!sameGrant(draft.draftGrant, initial.draftGrant)) lines.push("Work items · " + draftPermission(draft.draftGrant));
+	if (!sameGrant(grant, initial.draftGrant)) lines.push("Work items · " + draftPermission(grant));
 	if (draft.savedFile !== initial.savedFile) lines.push("Saved file · " + (initial.savedFile || "Off") + " → " + (draft.savedFile ?? "Off"));
 	if (draft.harness !== initial.harness) lines.push(`Agent · ${agentLabel(initial.harness)} → ${agentLabel(draft.harness)}`);
 	for (const [key, label] of [["accountId", "Account"], ["model", "Model"], ["effort", "Effort"]] as const) {

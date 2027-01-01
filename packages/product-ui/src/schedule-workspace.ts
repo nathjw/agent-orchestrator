@@ -37,13 +37,14 @@ function draftAccess<T extends DraftGrant>(grant: T | undefined, preview: Brief 
 type Timer = { rrule: string; timezone: string };
 type ScheduleSettings = ScheduleRecipient & Retention & { displayName: string; enabled: boolean; effort?: string };
 
-// Without explicit renewal compare the values that will be
-// saved, excluding inactive controls and whitespace discarded by the host.
+// An explicit grant replaces the saved destination, including when host
+// support changes and only the drafts-only fields can be sent. For an
+// inherited grant, compare the settings the daemon will actually save.
 export function editedDraftAccess<T extends DraftGrant>(
 	saved: ScheduleSettings & Timer & { draftGrant?: T; trigger?: { kind: string } } | undefined,
-	next: ScheduleSettings & { draftGrant?: T; savedFile: string | null }, scheduleEdited: boolean, preview?: Brief & Timer, renewPending = false,
+	next: ScheduleSettings & { draftGrant?: T; savedFile: string | null }, scheduleEdited: boolean, preview?: Brief & Timer, submitted?: T,
 ) {
-	if (renewPending) return draftAccess(next.draftGrant, preview, false);
+	if (submitted) return draftAccess(submitted, preview, false);
 	if (!saved || saved.projectId !== next.projectId || !next.draftGrant?.markPending)
 		return draftAccess(next.draftGrant, preview, true);
 	// Cron and presets can resolve to the same anchored rule. Both editors

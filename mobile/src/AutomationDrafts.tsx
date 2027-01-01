@@ -19,8 +19,8 @@ export function useDraftAccess(client: PairedClient | undefined, caps: Automatio
 	return { issue, options, paused, checking: query.loading, refresh: query.refresh };
 }
 
-export async function recheckGrant(client: PairedClient, signal: AbortSignal, caps: AutomationCapabilities, owner: Workspace, grant: DraftGrant) {
-	return destinationIssue(caps, owner, grant) || grantIssue(caps, owner, grant, (await readQueue(client, grant.projectId, signal)).lanes);
+export async function recheckGrant(client: PairedClient, signal: AbortSignal, caps: AutomationCapabilities, owner: Workspace, grant: DraftGrant, replay?: DraftGrant) {
+	return destinationIssue(caps, owner, grant) || grantIssue(caps, owner, grant, (await readQueue(client, grant.projectId, signal)).lanes, replay);
 }
 
 export function PendingSwitch({ on, disabled, change, saved }: {

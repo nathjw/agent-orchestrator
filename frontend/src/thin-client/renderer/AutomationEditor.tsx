@@ -5,7 +5,7 @@ import { EventCard, EventTest, TriggerFields, useFilterTest } from "./Automation
 import { sameTrigger, supportedSource, triggerFor } from "./automation-events";
 import { DraftSettings, useDraftAccess } from "./AutomationDrafts";
 import { agentLabel } from "../../renderer/lib/agent-options";
-import { draftPermission, downstream, pendingHelp, pendingEffect, pickupWarning, planningSettings, pendingDestination, pendingLimits, revokePending, pendingSupported } from "../../../../packages/product-ui/src/schedule-drafts";
+import { grantFields, draftPermission, downstream, pendingHelp, pendingEffect, pickupWarning, planningSettings, pendingDestination, pendingLimits, revokePending, pendingSupported } from "../../../../packages/product-ui/src/schedule-drafts";
 import { openComposerModelPicker } from "../../renderer/lib/composer-shortcuts";
 import { compactHelp, conversationIssue, conversationLabel, conversationSupport, conversationProblem, memoryHistory } from "../../../../packages/product-ui/src/schedule-conversation";
 import { pauseEffects, resumeEffects } from "../../../../packages/product-ui/src/automation-control";
@@ -75,7 +75,10 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const [busy, setBusy] = useState(false);
 	const sending = useRef(false);
 	const [discard, setDiscard] = useState<{ resolve?: (blocked: boolean) => void }>();
-	const summary = changes(edit);
+	const renew = !toggle && !!(pending ? pending.write.body.draftGrant?.markPending :
+		draft.draftGrant?.markPending && pendingSupported(caps, draft.draftGrant));
+	const submitted = pending ? pending.write.body.draftGrant : grantFields(draft.draftGrant, base?.draftGrant, draft.projectId !== base?.projectId, renew).draftGrant;
+	const summary = changes(edit, submitted);
 	// Include text retained in inactive fields, but switching editor modes
 	// without changing the schedule needs no discard confirmation.
 	const dirty = !!pending || (!toggle && (summary.length > 0 ||
@@ -157,9 +160,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const result = preview.isEnabled && !preview.error && (!draft.projectId || !preview.isFetching) ? preview.data : undefined;
 	const triggerEdited = event ? !trigger || !sameTrigger(base?.trigger, trigger)
 		: ruleChanged(edit) || draft.timezone.trim() !== edit.initial.timezone;
-	const renew = !toggle && !!(pending ? pending.write.body.draftGrant?.markPending :
-		draft.draftGrant?.markPending && pendingSupported(caps, draft.draftGrant));
-	const { draftGrant, instructions } = editedDraftAccess(base, draft, triggerEdited, result, renew);
+	const { draftGrant, instructions } = editedDraftAccess(base, draft, triggerEdited, result, submitted);
 	const recipient = [draft.harness && agentLabel(draft.harness), selection.accountLabel || draft.accountId || "Default login"].filter(Boolean).join(" · ");
 	const pendingScope = renew ? JSON.stringify([host.revision, host.url, draft, selection.loginKey, selection.model?.id, selection.effort, edit.memoryKey]) : undefined;
 	const bytes = new TextEncoder().encode(draft.prompt.trim()).length;
@@ -208,7 +209,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 						return;
 					}
 					// The refreshed query owns the lane warning and clears it when resolved.
-					if (await access.recheck(fresh)) return;
+					if (await access.recheck(fresh, pending?.write.body.draftGrant)) return;
 				}
 				if ((!pending || renew) && draft.draftGrant && (policyError(fresh?.agents?.find(a => a.harness === draft.harness), draft) || !await selection.recheckLogin(attempt.loginKey))) {
 					setError("The login or approval policy changed. Review the agent settings before saving.");

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { pendingLabel, revisedDraft, attributed, planningSettings, type Receipt, type Source } from "./schedule-drafts";
+import { pendingLabel, attributed, planningSettings, type Receipt, type Source } from "./schedule-drafts";
 
 export function DraftReceipts<T extends Receipt>({ detail, hostId, children }: {
 	hostId?: string;
@@ -24,7 +24,7 @@ export function DraftReceipts<T extends Receipt>({ detail, hostId, children }: {
 					<p><strong>Moved to Pending</strong> · Approved by run {receipt.runId} · {new Date(receipt.markedPendingAt).toLocaleString()}</p>}
 				{receipt.changedDraftRefusedAt && Number.isFinite(Date.parse(receipt.changedDraftRefusedAt)) &&
 					<div role="note"><strong>Approval refused · Stayed a draft</strong>
-						<p>{revisedDraft}</p>
+						<p>The draft had changed since this run created it.</p>
 						<small>{new Date(receipt.changedDraftRefusedAt).toLocaleString()}</small></div>}
 				{children(receipt)}
 			</div>)}

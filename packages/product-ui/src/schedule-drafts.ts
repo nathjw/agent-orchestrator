@@ -50,7 +50,7 @@ export const pendingHelp = "Only unchanged drafts created in the active run qual
 export const pickupWarning = "A running queue may start this work without asking you again.";
 export const pendingUnavailable = "Delegated approval is unavailable on this host. Review the saved grant before running.";
 export const revokePending = "Saving will revoke Pending permission. New drafts will need human approval.";
-export const revisedDraft = "The draft changed after creation. A person needs to approve the revised item.";
+const revisedDraft = "The draft changed after creation. A person needs to approve the revised item.";
 export const downstream = "Publishing, Auto Review and Auto Merge off";
 export const pendingEffect = "This permission is separate from the agent’s tool approval policy. It does not start a stopped queue.";
 export const runEffect = "This choice applies once. Future runs keep the saved setting.";
@@ -155,14 +155,18 @@ export function laneOptions(lanes: Lane[], project: string) {
 		.map(l => ({ value: l.id, label: l.name + (l.paused ? " · Paused" : ""), paused: l.paused }));
 }
 
-export function grantIssue(caps: Support | undefined, owner: Workspace, grant: DraftGrant, lanes?: Lane[]) {
+export function grantIssue(caps: Support | undefined, owner: Workspace, grant: DraftGrant, lanes?: Lane[], replay?: DraftGrant) {
 	const problem = destinationIssue(caps, owner, grant);
 	if (problem) return problem;
 	if (!lanes) return "Checking destination lanes…";
 	if (!grant.laneId) return "Choose a destination lane.";
 	if (!laneOptions(lanes, grant.projectId).some(l => l.value === grant.laneId))
 		return "This lane is no longer available. Select another lane before saving.";
-	if (!(Date.parse(grant.expiresAt) > Date.now())) return "Draft permission has expired or is missing an expiry. Choose a future date.";
+	// Only an identical retry may outlive its expiry. The daemon looks up
+	// the saved receipt before rejecting an undelivered, expired grant.
+	const expiry = Date.parse(grant.expiresAt);
+	if (!Number.isFinite(expiry) || expiry <= Date.now() && !sameGrant(grant, replay))
+		return "Draft permission has expired or is missing an expiry. Choose a future date.";
 	if (!Number.isInteger(grant.maxDrafts) || grant.maxDrafts < 1 || grant.maxDrafts > 10) return "Choose 1 to 10 drafts per run.";
 	const config = grant.lead?.agentConfig;
 	if (!grant.lead?.agent || !config || !approvalOrder.some(mode => mode === config.permissions) || !(config.model || config.mode))

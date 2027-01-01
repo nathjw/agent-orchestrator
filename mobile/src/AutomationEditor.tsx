@@ -211,7 +211,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 		!!base?.event || !!changed.rrule || !!changed.cron || !!changed.timezone;
 	const { draftGrant, instructions } = editedDraftAccess(row, {
 		...selection, draftGrant: draft.draftGrant, displayName: title, prompt, enabled: draft.enabled, savedFile: file,
-	}, scheduleChanged, preview, renew);
+	}, scheduleChanged, preview, (pending ? pending.grantChange : grantChange)?.draftGrant);
 	const contextProblem = chatProblem ?? (policy.continueConversation && fields ?
 		conversationError(query.error?.body?.code, query.error?.body?.message) : undefined);
 	const problem = contextProblem?.message || invalid || (fields && query.error && (query.error.status === 400 ?
@@ -221,7 +221,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 	const disabled = saving || !!pending;
 	const canPreview = !!preview || !!trigger && supported && agent.valid && !invalid && !conflict;
 	const revokeOnly = !!(base && target && row && onlyRevoking(draft, row, title, prompt));
-	const grantReady = !renew || pendingSupported(c, draftGrant) && (!pending || sameGrant(pending.grantChange?.draftGrant, draftGrant));
+	const grantReady = !renew || pendingSupported(c, draftGrant) && (!pending || sameGrant(pending.grantChange?.draftGrant, draft.draftGrant));
 	const allowed = !saving && grantReady && supported && ready && (revokeOnly ? !!c.draftGrantHostId : !invalid && !!title.trim() && !!prompt.trim() && !writing &&
 		agent.valid && (!!pending || canPreview && !conflict && !access.checking));
 	function cancel() {
@@ -276,7 +276,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 				attempt.checkpointName !== undefined && !supportsFile(fresh) || workspaceIssue(fresh, projectId, base && (base.projectId ?? ""))) throw new HostError("getAutomationCapabilities", 501);
 			if (attempt.grantChange?.revokeDraftGrant && !fresh.draftGrantHostId ||
 				renew && !pendingSupported(fresh, draftGrant) ||
-				(!pending || renew) && draft.draftGrant && await recheckGrant(client, signal, fresh, projectId, draft.draftGrant)) {
+				(!pending || renew) && draft.draftGrant && await recheckGrant(client, signal, fresh, projectId, draft.draftGrant, pending?.grantChange?.draftGrant)) {
 				report("Draft permission changed. Review the destination and lane before saving.");
 				if (!pending) store({ ...draft, pending: undefined });
 				refreshAll();
@@ -304,7 +304,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 					enabled: draft.enabled, ...(trigger ? { trigger } : { timezone: timing.timezone, rrule: attempt.rrule! }) } }, guard, signal, dispatched);
 			const receipt = checkReceipt(result.body.automation, row, project);
 			if (signal.aborted || client.signal.aborted || guard.continuity !== client.continuity) return;
-			if (renew && !receipt.draftGrant?.markPending || !unknownPendingGrant(draft) && !matchesGrantReceipt(receipt.draftGrant, draft.draftGrant) ||
+			if (renew && !receipt.draftGrant?.markPending || !unknownPendingGrant(draft) && !matchesGrantReceipt(receipt.draftGrant, attempt.grantChange?.draftGrant ?? draft.draftGrant) ||
 				!!receipt.continueConversation !== policy.continueConversation || !!receipt.compactAfterSuccess !== policy.compactAfterSuccess ||
 				attempt.checkpointName !== undefined && (receipt.checkpointName || "") !== attempt.checkpointName ||
 				receipt.displayName !== body.displayName || receipt.prompt !== body.prompt || (trigger ?

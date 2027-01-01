@@ -21,6 +21,15 @@ it("keeps approval out of the opt-in, requires an explicit destination and revok
 	expect(grantIssue(caps, "api", { ...grant, lead: { agent: "codex" } }, lanes)).toMatch(/Planning lead/);
 });
 
+it("defers expiry to the receipt lookup only on replay of the same grant", () => {
+	const expired = { ...grant, markPending: true, expiresAt: "2000-01-01T00:00:00Z" };
+	expect(grantIssue(caps, "api", expired, lanes)).toMatch(/expired/);
+	expect(grantIssue(caps, "api", expired, lanes, { ...expired })).toBeUndefined();
+	expect(grantIssue(caps, "api", expired, lanes, { ...expired, maxDrafts: 2 })).toMatch(/expired/);
+	expect(grantIssue(caps, "api", expired, [], expired)).toMatch(/lane is no longer available/);
+	expect(grantIssue({ ...caps, draftGrantHostId: "other" }, "api", expired, lanes, expired)).toMatch(/host changed/);
+});
+
 it("only renews Pending with explicit confirmation and matching daemon support", () => {
 	const saved = { ...grant, markPending: true };
 	expect(draftPermission(saved)).toContain("pick them up immediately");

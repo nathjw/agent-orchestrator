@@ -14,10 +14,10 @@ export function useDraftAccess(host: RemoteHost, caps: Capabilities | undefined,
 	const options = laneOptions(lanes.data?.lanes ?? [], grant?.projectId ?? "");
 	const issue = grant && (destination || (lanes.error ? lanes.error.message : grantIssue(caps, owner, grant, lanes.data?.lanes)));
 	const paused = options.find(l => l.value === grant?.laneId)?.paused;
-	async function recheck(fresh?: Capabilities) {
+	async function recheck(fresh?: Capabilities, replay?: DraftGrant) {
 		if (!grant) return;
 		const current = await lanes.refetch();
-		return current.error?.message || grantIssue(fresh, owner, grant, current.data?.lanes);
+		return current.error?.message || grantIssue(fresh, owner, grant, current.data?.lanes, replay);
 	}
 	return { issue, paused, options, recheck, checking: lanes.isFetching, refresh: lanes.refetch };
 }
