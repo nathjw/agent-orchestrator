@@ -908,6 +908,9 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await button(/^Run context /).tap();
 	assert.ok(await button("Continue").isDisabled());
 	assert.equal(await button("Continue").getAttribute("aria-pressed"), "true");
+	assert.equal(await button("Clear run context").count(), 0);
+	assert.equal(await panel.getByText(/explicitly clear run context/).count(), 0);
+	await panel.getByText(/choose New conversation/i).waitFor();
 	await button("New conversation").tap();
 	assert.equal(await pass.getAttribute("aria-checked"), "true");
 	await tick.tap();

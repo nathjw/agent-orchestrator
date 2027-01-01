@@ -1,5 +1,5 @@
 import { openComposerModelPicker } from "../../renderer/lib/composer-shortcuts";
-import { compactHelp, conversationIssue, conversationLabel, conversationSupport, incompatible, memoryHistory } from "../../../../packages/product-ui/src/schedule-conversation";
+import { compactHelp, conversationIssue, conversationLabel, conversationSupport, conversationProblem, memoryHistory } from "../../../../packages/product-ui/src/schedule-conversation";
 import { pauseEffects, resumeEffects } from "../../../../packages/product-ui/src/automation-control";
 import { fileIssue, filePolicy, reportsPolicy, supportsFile, unsupportedFile } from "../../../../packages/product-ui/src/schedule-file";
 import { disposable, draftPermission, projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
@@ -107,7 +107,8 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const reviewMemory = draft.useMemories && (source === "host" || source === "project") &&
 		(source !== draft.memoryScope || edit.memoryKey !== selection.choice?.memoryKey);
 	const chatSupport = conversationSupport(selection.choice);
-	const chatError = caps && conversationIssue(selection.choice, draft, current.data ?? base);
+	const chatProblem = caps && conversationProblem(selection.choice, draft, current.data ?? base);
+	const chatError = chatProblem?.message;
 	const chatSource = useConversationSource(host, current.data, !!caps?.runDetail && draft.continueConversation && !switched);
 	const fileError = supportsFile(options) ? fileIssue(draft.savedFile, options)
 		: draft.savedFile !== edit.initial.savedFile ? unsupportedFile : undefined;
@@ -119,7 +120,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	}, [switched, caps, checkingCapabilities, draft, pending, busy, selection.choice, edit, setEdit]);
 	const preview = useAutomationPreview(host,
 		available && !event && !pausing && !pending && !stale && !invalid && !loginChanged && selection.valid && caps ? previewInput(edit, caps) : undefined, current.data ?? base);
-	const contextProblem = chatError || (draft.continueConversation && preview.error instanceof ConversationError && preview.error.message);
+	const contextProblem = chatProblem ?? (draft.continueConversation && preview.error instanceof ConversationError && preview.error.problem);
 	const result = preview.isEnabled && !preview.error && (!draft.projectId || !preview.isFetching) ? preview.data : undefined;
 	const bytes = new TextEncoder().encode(draft.prompt.trim()).length;
 	const validName = !!draft.displayName.trim() && [...draft.displayName.trim()].length <= 120;
@@ -137,7 +138,8 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	};
 	const submit = async () => {
 		if (!ready || sending.current) return;
-		const write = pending ?? mutation(edit, result, review?.generation);
+		const attempt = pending ?? { write: mutation(edit, result, review?.generation), loginKey: selection.loginKey };
+		const { write } = attempt;
 		sending.current = true;
 		setBusy(true);
 		setError("");
@@ -161,15 +163,16 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 					return;
 				}
 			}
-			if (!pausing && draft.continueConversation && !pending && !await selection.recheckLogin()) {
-				setError("The login changed. Check the account before continuing this conversation.");
+			if (!pausing && draft.continueConversation && !await selection.recheckLogin(attempt.loginKey)) {
+				setError(pending ? "The login changed. Restore the reviewed login before checking this save." :
+					"The login changed. Check the account before continuing this conversation.");
 				return;
 			}
 			if (!pausing && selection.recheckDefaults && !await selection.recheckDefaults()) {
 				setError("Check the current project model and effort before saving.");
 				return;
 			}
-			setEdit({ ...edit, pending: write });
+			setEdit({ ...edit, pending: attempt });
 			const saved = await saveAutomation(host, write, base);
 			const key = ["automations", host.hostId, host.url, host.revision];
 			// An idempotent replay returns the original receipt even if another
@@ -323,10 +326,10 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 								<p>{draft.continueConversation ? "Resume the last successful conversation in a new workspace." :
 									chatSupport.continuation || "Start a new chat every time."}</p>
 								{contextProblem && <div role="alert" className="space-y-2 rounded-md bg-warning/10 p-3 text-warning">
-									<p>{contextProblem}</p>
-									{contextProblem !== incompatible && <p>{incompatible}</p>}
+									<p>{contextProblem.message}</p>
+									{contextProblem.advice && <p>{contextProblem.advice}</p>}
 									<Button variant="secondary" onClick={openComposerModelPicker}>Choose compatible agent</Button>
-									{current.data?.continueConversation && caps && !switched && <AutomationControls context host={host}
+									{contextProblem.canReset && current.data?.continueConversation && caps && !switched && <AutomationControls context host={host}
 										item={current.data} caps={caps} selection={selection} recheckCapabilities={recheckCapabilities}
 										enabled={available && !stale && !current.error && !current.isFetching && !busy && !pending} />}
 								</div>}

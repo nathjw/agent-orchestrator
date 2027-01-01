@@ -1,4 +1,4 @@
-import { cleanRun, compactHelp, conversationPolicy, conversationSupport, incompatible, memoryHistory, nextConversation, type Conversation } from "../../packages/product-ui/src/schedule-conversation";
+import { cleanRun, compactHelp, conversationPolicy, conversationSupport, type ConversationProblem, memoryHistory, nextConversation, type Conversation } from "../../packages/product-ui/src/schedule-conversation";
 import { fileIssue, filePolicy, nextFile, reportsPolicy, supportsFile, unsupportedFile } from "../../packages/product-ui/src/schedule-file";
 import { SettingSwitch } from "./SettingSwitch";
 import { TriggerSettings, type TriggerOptions } from "./TriggerSettings";
@@ -151,7 +151,7 @@ function WorkspaceSettings({ draft, c, change, preview, workspaceError, agent, i
 }
 
 interface Settings {
-	contextProblem?: string;
+	contextProblem?: ConversationProblem;
 	reset?: React.ReactNode;
 	source?: AutomationRun;
 	triggers?: TriggerOptions;
@@ -184,9 +184,9 @@ function ContextSettings({ draft, schedule, change, c, agent, contextProblem, re
 			<p>Resume the last successful conversation in a new workspace.</p>
 			<small>{nextConversation({ ...schedule, ...policy }, source, switched || !schedule?.continueConversation)}</small>
 			{contextProblem && <>
-				<p role="alert">{contextProblem} {contextProblem !== incompatible && incompatible}</p>
+				<p role="alert">{contextProblem.message} {contextProblem.advice}</p>
 				<button className="ghost" onClick={choose}>Choose compatible agent</button>
-				{schedule?.continueConversation && reset}
+				{contextProblem.canReset && schedule?.continueConversation && reset}
 			</>}
 			<SettingSwitch label="Compact after each run" enabled={policy.compactAfterSuccess}
 				disabled={!policy.compactAfterSuccess && !!support.compaction} help={support.compaction || compactHelp}

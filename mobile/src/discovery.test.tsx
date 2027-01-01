@@ -3976,6 +3976,82 @@ it.each([[false, false], [true, false], [false, true], [true, true]])("reviews i
 	expect(writes()[1].args).toEqual(writes()[0].args);
 });
 
+it.each([true, false])("previews a renamed missing file with conversation available=%s", async valid => {
+	const api = await openOverview({ deviceEmail: "First", checkpoint: true, continueConversation: true });
+	vi.useFakeTimers();
+	pull("Schedule");
+	const checkpoint = { status: "missing", name: "cursor.txt", generation: 3,
+		conversationInput: { runId: "one", sessionId: "s", turnId: "t", providerTurnId: "native", turnCount: 1, driver: "codex", accountId: "", model: "worker" } };
+	const caps = { ...api.caps, checkpointMaxBytes: 262144 };
+	await api.respond("getAutomation", { automation: { ...api.row, checkpoint } });
+	await api.respond("getAutomationCapabilities", caps);
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	fireEvent.click(button(/^Run context.*Continue conversation/));
+	expect(button("Clear run context")).toBeVisible();
+	fireEvent.change(screen.getByLabelText("Saved file name"), { target: { value: "replacement.txt" } });
+	back();
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	expect(api.calls.findLast(call => call.op === "previewAutomation")?.args.body).toMatchObject({ checkpointName: "replacement.txt" });
+	if (!valid) {
+		await api.respond("previewAutomation", { code: "CHECKPOINT_MISSING", message: "Saved turn missing." }, 409);
+		expect(button("Save changes")).toBeDisabled();
+		fireEvent.click(button(/^Run context.*Continue conversation/));
+		expect(screen.getAllByText(/Saved turn missing/).length).toBeGreaterThan(0);
+		expect(button("Clear run context")).toBeVisible();
+		return;
+	}
+	await api.respond("previewAutomation", api.preview);
+	fireEvent.click(button("Save changes"));
+	await act(async () => { fireEvent.click(button("Change file handoff")); });
+	await api.respond("getAutomationCapabilities", caps);
+	const patch = api.calls.find(call => call.op === "updateAutomation")?.args.body;
+	expect(patch).toMatchObject({ checkpointName: "replacement.txt", confirmCheckpointGeneration: 3 });
+	expect(patch).not.toHaveProperty("continueConversation");
+});
+
+it("offers a compaction policy change without a reset for an unsupported schedule preview", async () => {
+	const api = await openOverview({ deviceEmail: "First", continueConversation: true });
+	vi.useFakeTimers();
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	fireEvent.click(button(/^Run context.*Continue conversation/));
+	fireEvent.click(screen.getByRole("switch", { name: "Compact after each run" }));
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", { code: "COMPACTION_UNAVAILABLE", message: "Agent cannot compact." }, 400);
+	expect(screen.getByText(/turn off Compact after each run/)).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Clear run context" })).toBeNull();
+	expect(screen.queryByText(/explicitly clear run context/)).toBeNull();
+});
+
+it("accepts the original schedule receipt after a later compaction edit", async () => {
+	const api = await openOverview({ continueConversation: true, deviceEmail: "First" });
+	vi.useFakeTimers();
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	const receipt = { ...api.row, displayName: "New title", revision: 2 };
+	fireEvent.change(screen.getByLabelText("Title"), { target: { value: receipt.displayName } });
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", api.preview);
+	await act(async () => { fireEvent.click(button("Save changes")); });
+	await api.respond("getAutomationCapabilities", api.caps);
+	await api.respond("updateAutomation", {}, 504);
+	const latest = { ...receipt, compactAfterSuccess: true, revision: 3 };
+	await api.respond("getAutomation", { automation: latest });
+	await api.respond("getAutomationCapabilities", api.caps);
+	await act(async () => { fireEvent.click(button("Retry save")); });
+	await api.respond("getAutomationCapabilities", api.caps);
+	const writes = api.calls.filter(call => call.op === "updateAutomation");
+	expect(writes).toHaveLength(2);
+	expect(writes[0].args.body).not.toHaveProperty("continueConversation");
+	expect(writes[0].args.body).not.toHaveProperty("compactAfterSuccess");
+	expect(writes[1].args).toEqual(writes[0].args);
+	await api.respond("updateAutomation", { automation: receipt });
+	expect(screen.queryByText("Retry save")).toBeNull();
+	await api.respond("getAutomation", { automation: latest });
+	expect(button("Edit")).toBeVisible();
+});
+
 it("reviews a memory-only change with a conversation checkpoint", async () => {
 	const api = await openOverview({ continueConversation: true, generation: 6 });
 	vi.useFakeTimers();

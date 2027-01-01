@@ -1,4 +1,4 @@
-import { conversationError, conversationSource } from "../../../../packages/product-ui/src/schedule-conversation";
+import { conversationError, conversationSource, type ConversationProblem } from "../../../../packages/product-ui/src/schedule-conversation";
 import { checkpointText, type FilePin } from "../../../../packages/product-ui/src/schedule-file";
 import { findReceipt, newRun, type Decision } from "../../../../packages/product-ui/src/automation-control";
 import { validRepositories } from "../../../../packages/product-ui/src/schedule-workspace";
@@ -18,7 +18,9 @@ export type HistoryRun = Run & Partial<Pick<components["schemas"]["AutomationRun
 export type RunDetail = components["schemas"]["AutomationRunDetailResponse"];
 export type Version = components["schemas"]["AutomationVersionResponse"];
 
-export class ConversationError extends Error {}
+export class ConversationError extends Error {
+	constructor(readonly problem: ConversationProblem) { super(problem.message); }
+}
 export class UnsupportedRead extends Error {}
 export class MissingAutomation extends Error {}
 
@@ -53,7 +55,8 @@ function read<T>(host: RemoteHost, result: { data?: T; error?: unknown; response
 	}
 	if (result.data) return result.data;
 	const code = apiErrorCode(result.error);
-	if (conversationError(code)) throw new ConversationError(apiErrorMessage(result.error, "Review conversation compatibility."));
+	const problem = conversationError(code, apiErrorMessage(result.error, ""));
+	if (problem) throw new ConversationError(problem);
 	if (code === "AUTOMATION_RUN_NOT_FOUND") throw new MissingAutomation("This run is no longer available.");
 	if (code === "AUTOMATION_NOT_FOUND") throw new MissingAutomation("This automation is no longer available.");
 	if (code === "NOT_IMPLEMENTED" || [404, 405, 501].includes(result.response.status)) {

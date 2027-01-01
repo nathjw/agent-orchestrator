@@ -2405,6 +2405,70 @@ it("orders checkpoint commits by generation and finds a held run that failed to 
 const continuationCaps = { ...capabilities, checkpointMaxBytes: 262144,
 	agents: [{ ...codex, continueConversation: true, compactAfterSuccess: true, memoryKey: "host" }] };
 
+it("checks the original device login before replaying a lost conversation create", async () => {
+	const { user, server, writes } = await authoring(undefined, continuationCaps);
+	const login = { ...account, ...cliLogin, signedIn: true };
+	server.accounts.mockImplementation(() => json({ accounts: [login] }));
+	server.save.mockRejectedValueOnce(new TypeError("POST lost"));
+	await user.click(button("New automation"));
+	input("Name", "Digest");
+	input("Instructions", "Keep this draft");
+	await waitFor(() => expect(button(policy)).toBeEnabled());
+	await user.click(button(policy));
+	await user.click(await screen.findByRole("menuitem", { name: /Full access/ }));
+	await user.click(button("Continue"));
+	await waitFor(() => expect(button("Create automation")).toBeEnabled());
+	await user.click(button("Create automation"));
+	await screen.findByText(/Save unconfirmed/);
+	expect(writes[0]).toMatchObject({ accountId: login.id, continueConversation: true });
+	server.accounts.mockImplementation(() => json({ accounts: [{ ...login, email: "someone-else@example.test" }] }));
+	for (let i = 0; i < 2; i++) {
+		await user.click(button("Check save"));
+		await screen.findByText(/login changed/);
+		expect(writes).toHaveLength(1);
+	}
+	server.accounts.mockImplementation(() => json({ accounts: [login] }));
+	await user.click(button("Check save"));
+	await screen.findByText("Next run");
+	expect(writes[1]).toEqual(writes[0]);
+});
+
+const retained: Automation = { ...standalone, harness: "codex", approvalMode: "default", continueConversation: true,
+	checkpointName: "state.md", checkpointGeneration: 2, checkpoint: { generation: 2, name: "state.md", status: "missing",
+		conversationInput: { runId: "run-1", sessionId: "first", turnId: "turn", providerTurnId: "native", turnCount: 2, driver: "codex", model: "demo", accountId: "" } } };
+
+it.each([true, false])("checks the conversation when dropping a missing file (conversation available=%s)", async valid => {
+	const { user, server, writes, previews } = await authoring(retained, continuationCaps);
+	server.preview.mockImplementation(async () => valid ? json(preview) : json({ code: "CHECKPOINT_MISSING", message: "Saved turn missing." }, 409));
+	await user.click(button("Edit"));
+	await user.click(screen.getByRole("switch", { name: "Pass a saved file" }));
+	await waitFor(() => expect(previews.at(-1)).toMatchObject({ checkpointName: "" }));
+	if (!valid) {
+		await screen.findByText("Saved turn missing.");
+		expect(button("Save changes")).toBeDisabled();
+		expect(button("Clear run context")).toBeVisible();
+		return;
+	}
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await user.click(button("Change file handoff"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toEqual({ requestId: expect.any(String), expectedRevision: 1, checkpointName: "", confirmCheckpointGeneration: 2 });
+	expect(server.item?.continueConversation).toBe(true);
+});
+
+it.each(["continuation", "compaction"])("does not offer reset for unavailable %s", async feature => {
+	const { user, server } = await authoring({ ...retained, checkpoint: undefined, compactAfterSuccess: true },
+		feature === "continuation" ? { ...continuationCaps, agents: [{ ...codex, continuationUnavailable: "Driver unsupported." }] } : continuationCaps);
+	server.preview.mockImplementation(async () => json({ code: "COMPACTION_UNAVAILABLE", message: "Compaction unsupported." }, 400));
+	await user.click(button("Edit"));
+	await screen.findByText(feature === "continuation" ? "Driver unsupported." : "Compaction unsupported.");
+	expect(screen.queryByRole("button", { name: "Clear run context" })).toBeNull();
+	expect(screen.queryByText(/explicitly clear run context/)).toBeNull();
+	expect(screen.getByText(feature === "continuation" ? /choose New conversation/i : /turn off Compact after each run/i)).toBeVisible();
+	expect(button("Choose compatible agent")).toBeVisible();
+});
+
 it.each([false, true])("changes conversation policy independently of a saved file (file=%s)", async file => {
 	const identity = { harness: "codex", accountId: account.id, approvalMode: "default", useMemories: file, memoryScope: file ? "host" : "" };
 	const { user, server, writes, previews } = await authoring({ ...standalone, ...identity,

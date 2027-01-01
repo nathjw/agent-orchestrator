@@ -32,7 +32,7 @@ export type Editing = {
 	initial: Draft;
 	draft: Draft;
 	toggle?: boolean;
-	pending?: Write;
+	pending?: { write: Write; loginKey: string };
 	memoryKey?: string;
 	// Resolve defaults once for a new selection. Never repair a saved choice on refresh.
 	selecting?: boolean;

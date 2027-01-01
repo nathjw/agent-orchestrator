@@ -1,13 +1,13 @@
 import { supportsFile } from "./schedule-file";
 export type Conversation = { continueConversation?: boolean; compactAfterSuccess?: boolean };
 type Support = Conversation & { continuationUnavailable?: string; compactionUnavailable?: string };
-type Selection = Conversation & { accountId?: string; harness?: string; model?: string; projectId?: string | null };
+type Selection = Conversation & { savedFile?: string | null; accountId?: string; harness?: string; model?: string; projectId?: string | null };
 type Ref = { providerTurnId?: string; runId: string; turnCount: number; sessionId: string; turnId: string; model: string; driver: string; accountId: string };
 export type ConversationManifest = {
 	status: string; generation: number; conversationInput?: Ref; conversationOutput?: Ref;
 	compaction?: { status: string; recovered?: boolean };
 };
-type Definition = Selection & { checkpoint?: ConversationManifest; checkpointGeneration?: number };
+type Definition = Selection & { checkpointName?: string; checkpoint?: ConversationManifest; checkpointGeneration?: number };
 type Run = { id: string; status: string; stage?: string; checkpoint?: ConversationManifest };
 
 export function conversationPolicy(draft: Conversation, saved?: Conversation) {
@@ -34,24 +34,45 @@ export function conversationSupport(agent?: Support) {
 	};
 }
 
-export function conversationError(code?: string) {
-	return !!code && ["CONTINUATION_UNAVAILABLE", "COMPACTION_UNAVAILABLE", "CONVERSATION_INCOMPATIBLE", "CHECKPOINT_MISSING"].includes(code);
-}
-
 export const incompatible = "Choose a compatible agent, login and model or explicitly clear run context. AO won’t switch to a new conversation automatically.";
 export const memoryHistory = "Turning off Use memories stops loading AO memories into future runs. It cannot erase earlier messages in this conversation.";
 export const compactHelp = "Summarize after successful work. Earlier details may be lost. Turning this off cannot restore them.";
 
-export function conversationIssue(agent: Support | undefined, next: Selection, saved?: Definition) {
+export type ConversationProblem = { message: string; advice?: string; canReset: boolean };
+
+export function conversationError(code?: string, message?: string): ConversationProblem | undefined {
+	switch (code) {
+		case "CONTINUATION_UNAVAILABLE":
+			return { message: message || "Continuation is unavailable.", canReset: false,
+				advice: "Switch to a compatible agent or choose New conversation." };
+		case "COMPACTION_UNAVAILABLE":
+			return { message: message || "Compaction is unavailable.", canReset: false,
+				advice: "Switch to a compatible agent or turn off Compact after each run." };
+		case "CHECKPOINT_MISSING":
+			return { message: message || "Retained state unavailable. Restore it or clear run context before continuing.", canReset: true };
+		case "CONVERSATION_INCOMPATIBLE":
+			return { message: message || incompatible, advice: message ? incompatible : undefined, canReset: true };
+		default: return undefined;
+	}
+}
+
+export function conversationProblem(agent: Support | undefined, next: Selection, saved?: Definition) {
 	if (!next.continueConversation) return;
 	const support = conversationSupport(agent);
-	if (support.continuation) return support.continuation;
-	if (next.compactAfterSuccess && support.compaction) return support.compaction;
+	if (support.continuation) return conversationError("CONTINUATION_UNAVAILABLE", support.continuation);
+	if (next.compactAfterSuccess && support.compaction) return conversationError("COMPACTION_UNAVAILABLE", support.compaction);
 	if (!saved || saved.projectId !== next.projectId || !saved.continueConversation) return;
-	if (saved.checkpoint?.status === "missing") return "Retained state unavailable. Restore it or clear run context before continuing.";
+	// A missing manifest may only mean the named file failed to load. When
+	// replacing that file, let the daemon verify the retained turn on its own.
+	const replacingFile = saved.checkpointName && next.savedFile !== undefined && next.savedFile !== saved.checkpointName;
+	if (saved.checkpoint?.status === "missing" && !replacingFile) return conversationError("CHECKPOINT_MISSING");
 	if (saved.checkpoint?.conversationInput && (["harness", "accountId", "model"] as const)
-		.some(key => (next[key] || "") !== (saved[key] || ""))) return incompatible;
+		.some(key => (next[key] || "") !== (saved[key] || ""))) return conversationError("CONVERSATION_INCOMPATIBLE");
 	return undefined;
+}
+
+export function conversationIssue(agent: Support | undefined, next: Selection, saved?: Definition) {
+	return conversationProblem(agent, next, saved)?.message;
 }
 
 export function conversationLabel(row: Conversation) {
