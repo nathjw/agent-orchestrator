@@ -56,6 +56,7 @@ var commandSpecs = map[string]commandSpec{
 	// (and still honors the provider-presence env used for cloud scoping) without
 	// betting on a flag that can be rejected.
 	"opencode-v2": {args: []string{"models"}, parser: parseProviderIDLines, retryEmpty: true},
+	"grok":        {args: []string{"models"}, parser: parseGrokModels},
 }
 
 // Accepts reports whether model may launch agentID. It rejects a model only
@@ -118,7 +119,7 @@ func Manual(agentID string) ports.AgentModelCatalog {
 // availability remain agent-owned and are never listed here.
 func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 	switch agentID {
-	case "claude-code", "codex", "opencode-v2", "deepseek-harness":
+	case "claude-code", "codex", "opencode-v2", "deepseek-harness", "grok":
 		return ports.CustomModelEntryDirect
 	default:
 		return ports.CustomModelEntryNone
@@ -656,6 +657,23 @@ func parseIDLines(output []byte) []ports.AgentModelInfo {
 		models = append(models, ports.AgentModelInfo{ID: id, Label: id})
 	}
 	return normalize(models)
+}
+
+// parseGrokModels reads the "  * id (default)" and "  - id" rows that follow
+// the "Available models:" heading.
+func parseGrokModels(output []byte) ([]ports.AgentModelInfo, error) {
+	_, list, _ := strings.Cut(ansiPattern.ReplaceAllString(string(output), ""), "Available models:")
+	var models []ports.AgentModelInfo
+	for _, line := range strings.Split(list, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || (fields[0] != "*" && fields[0] != "-") || !looksLikeModelID(fields[1]) {
+			continue
+		}
+		models = append(models, ports.AgentModelInfo{
+			ID: fields[1], Label: fields[1], IsDefault: len(fields) > 2 && fields[2] == "(default)",
+		})
+	}
+	return normalize(models), nil
 }
 
 func firstString(node map[string]any, keys ...string) string {

@@ -10,6 +10,7 @@
 | Codex | `codex` |
 | OpenCode | `opencode-v2` |
 | DeepSeek / DSH | `deepseek-harness` |
+| Grok Build | `grok` |
 
 If you install the CLI yourself, use the daemon account and keep it on the service’s `PATH`. For OpenCode, check that `opencode --version` reports a 2.x release. Use `opencode-v2` in AO commands and configuration.
 
@@ -31,6 +32,14 @@ Choose **Commit & sync now** to run it immediately. Resolve conflicts or unrelat
 
 In supported Codex chats, send `/daybreak` alone to toggle it or `/daybreak status` to check it.
 The choice applies to future turns in this thread. [Daybreak requirements](https://help.openai.com/en/articles/20001607-using-daybreak-in-codex-cli)
+
+## Grok
+
+Sign in with `grok login` on the host, or save an xAI API key under **Account**.
+
+- **Trust:** Orchestrator records the project's repository in Grok's `trusted_folders.toml` at launch, so its hooks, MCP servers and instructions load without a prompt. A folder you already declined stays declined.
+- **Permissions:** Chat offers agent settings, Auto and Bypass. To change them, restart Chat. Terminal also offers Accept edits.
+- **Not available:** Grok can't be a reviewer, run scheduled Chat tasks or take over another agent's conversation.
 
 ## DeepSeek worker permissions
 

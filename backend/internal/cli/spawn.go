@@ -101,6 +101,15 @@ type spawnResult struct {
 	SystemPromptBytes int            `json:"systemPromptBytes,omitempty"`
 }
 
+// harnessNames lists the supported harness ids for help text.
+func harnessNames() string {
+	names := make([]string, len(domain.AllHarnesses))
+	for i, harness := range domain.AllHarnesses {
+		names[i] = string(harness)
+	}
+	return strings.Join(names, ", ")
+}
+
 func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	var opts spawnOptions
 	cmd := &cobra.Command{
@@ -361,7 +370,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.preset, "preset", "", "Named General agent settings from this project (host defaults for standalone)")
 	f.StringVar(&opts.permission, "permissions", "", "auto, default, accept-edits or bypass-permissions (cannot combine with --preset)")
 	f.BoolVar(&opts.standalone, "standalone", false, "Spawn a projectless worker in an Orchestrator-managed plain directory (requires --agent or --preset)")
-	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, opencode-v2, deepseek-harness (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; required if the project has none)")
+	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: "+harnessNames()+" (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; required if the project has none)")
 	f.StringVar(&opts.kind, "kind", "", "Session role: worker or orchestrator (default: worker)")
 	f.StringVar(&opts.mode, "mode", "", "Initial session interface: chat (structured agent connection) or tui (the agent's native terminal). Omitted uses the daemon default; compatible sessions can switch later.")
 	f.StringVar(&opts.branch, "branch", "", "Branch for git project sessions (default: <session-prefix>/<session-id>/root, prefix defaults to ao; unsupported for standalone or Scratch sessions)")

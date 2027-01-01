@@ -1,3 +1,4 @@
+import { AGENT_OPTIONS } from "../../packages/product-ui/src/agents";
 import { effectiveWorkflow } from "../../packages/product-ui/src/workflow-default";
 import { missingFiles, supportsLaunch, taskInputSummary, taskRequirements } from "../../packages/product-ui/src/workflow-inputs";
 import type { components } from "../../frontend/src/api/schema";
@@ -12,7 +13,8 @@ export type Definition = Schema["WorkflowDefinition"] & { taskType: TaskType };
 export type Preview = Schema["WorkflowPreview"];
 type Output = NonNullable<LaunchBody["requestedOutput"]>;
 type Agent = LaunchBody["harness"];
-const agents: readonly Agent[] = ["claude-code", "codex", "opencode-v2", "deepseek-harness"];
+// Fails to compile when the daemon and the shared agent list differ.
+const agents: readonly Agent[] = AGENT_OPTIONS satisfies readonly NonNullable<Agent>[];
 export const outputs: Record<Output, string> = {
 	plan: "Plan", exploration: "Exploration", artifact: "Artifact", work_proposals: "Work proposals",
 };

@@ -641,8 +641,8 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 		if !errors.Is(err, ports.ErrUnsupportedEffort) {
 			t.Fatalf("harness %q override error = %v, want ErrUnsupportedEffort", harness, err)
 		}
-		if !strings.Contains(err.Error(), "only supported for Codex, Claude Code, OpenCode") {
-			t.Fatalf("harness %q error = %v, want support hint", harness, err)
+		if !strings.Contains(err.Error(), string(harness)) {
+			t.Fatalf("error = %v, want it to name harness %q", err, harness)
 		}
 		// Unflagged request-carried effort still clears silently, matching the
 		// long-standing contract for harnesses without effort support.

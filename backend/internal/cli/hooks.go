@@ -21,6 +21,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitydispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 )
@@ -735,6 +736,9 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 
 	state, hasActivity := activitydispatch.Derive(agent, event, payload)
 	agentSessionID := hookAgentSessionIDForHarness(agent, payload)
+	if domain.AgentHarness(agent) == domain.HarnessGrok && !grok.IdentifiesMainSession(event, payload) {
+		agentSessionID = ""
+	}
 	usage := hookUsageMetadata(agent, payload)
 	var subagentID string
 	var runningSubagentIDs *[]string
@@ -766,6 +770,8 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	switch domain.AgentHarness(agent) {
 	case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessOpenCodeV2, domain.HarnessDeepSeek:
 		conversation = hookConversationFacts(domain.AgentHarness(agent), event, payload)
+	case domain.HarnessGrok:
+		conversation = hookSemanticAcceptanceFacts(event, payload)
 	}
 	// Every agent's turn text feeds the terminal turn history. It never becomes a replay checkpoint.
 	history := hookConversationFacts(domain.AgentHarness(agent), event, payload)
@@ -824,6 +830,29 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		c.reportHookFailure(agent, event, sessionID, err)
 	}
 	return nil
+}
+
+// hookSemanticAcceptanceFacts extracts only AO's opaque delivery identity.
+// Grok exposes accepted prompt text, but ordinary prompt content is not part of
+// its durable conversation-checkpoint contract.
+func hookSemanticAcceptanceFacts(event string, payload []byte) hookConversationSnapshot {
+	if event != "user-prompt-submit" {
+		return hookConversationSnapshot{}
+	}
+	var p struct {
+		Prompt string `json:"prompt"`
+	}
+	if json.Unmarshal(normalizeHookPayload(payload), &p) != nil {
+		return hookConversationSnapshot{}
+	}
+	id, ok := domain.CoordinationDeliveryID(p.Prompt)
+	if !ok {
+		return hookConversationSnapshot{}
+	}
+	return hookConversationSnapshot{
+		CheckpointOrigin: domain.ConversationCheckpointOriginCoordination,
+		CoordinationID:   id,
+	}
 }
 
 func (c *commandContext) postActivityHook(ctx context.Context, path string, req setActivityAPIRequest) error {

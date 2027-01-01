@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
@@ -32,9 +33,10 @@ func TestSpawnHelpListsSupportedHarnesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Agent harness / --agent: claude-code, codex, opencode-v2, deepseek-harness (default:"
-	if !strings.Contains(out, want) {
-		t.Fatalf("spawn help has an unexpected harness list:\n%s", out)
+	for _, harness := range domain.AllHarnesses {
+		if !strings.Contains(out, string(harness)) {
+			t.Errorf("spawn help omits %s:\n%s", harness, out)
+		}
 	}
 }
 

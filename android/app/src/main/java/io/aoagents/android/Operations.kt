@@ -94,7 +94,7 @@ internal data class ApprovalScope(val session: String, val change: Map<*, *>? = 
 }
 
 private val taskKinds = setOf("implementation", "planning")
-private val chatAgents = setOf("codex", "claude-code", "opencode-v2", "deepseek-harness")
+private val chatAgents = setOf("codex", "claude-code", "opencode-v2", "deepseek-harness", "grok")
 
 private fun Map<*, *>.workflowRef() = text("workflowRef").also {
     require(it.length in 3..256 && it.matches(Regex("[^\\s@]+@[1-9][0-9]*")))

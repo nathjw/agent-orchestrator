@@ -17,6 +17,7 @@ var agentDocumentationURLs = map[Target]string{
 
 	TargetOpencodeV2: "https://opencode.ai/v2/docs",
 	TargetDeepSeek:   "https://github.com/deepseek-ai/deepseek-harness",
+	TargetGrok:       "https://docs.grok.com/build",
 }
 
 func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation) []Plan {
@@ -49,6 +50,8 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		// DeepSeek Harness ships as one Node CLI that boots every profile
 		// (headless, ACP, web) from the same install, so npm is the only method.
 		plans = []Plan{s.planNPM(target, "@deepseek-ai/dsh")}
+	case TargetGrok:
+		plans = []Plan{s.officialByOS(target, "https://x.ai/cli/install.sh", "bash", "https://x.ai/cli/install.ps1", agentDocumentationURLs[target])}
 
 	default:
 		plans = []Plan{{Target: target, Unsupported: true, Method: "manual", Reason: "unknown install target"}}
@@ -216,6 +219,7 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 var vendorUpdateCommands = map[Target][]string{
 	TargetClaudeCode: {"claude", "update"},
 	TargetCodex:      {"codex", "update"},
+	TargetGrok:       {"grok", "update"},
 }
 
 func packageWithoutLatest(pkg string) string {

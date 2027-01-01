@@ -1548,6 +1548,8 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 		roots.CodexSessions,
 		roots.CodexArchived,
 		roots.DeepSeekSessions,
+		roots.GrokSessions,
+		roots.GrokLegacySessions,
 	}
 }
 

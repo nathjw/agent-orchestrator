@@ -18,6 +18,7 @@ var executableHarness = map[string]domain.AgentHarness{
 	"opencode":    domain.HarnessOpenCodeV2,
 	"opencode-v2": domain.HarnessOpenCodeV2,
 	"dsh":         domain.HarnessDeepSeek,
+	"grok":        domain.HarnessGrok,
 }
 
 // packageDirHarness names harnesses whose launcher runs a generic script from

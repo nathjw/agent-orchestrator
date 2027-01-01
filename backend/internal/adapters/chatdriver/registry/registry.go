@@ -13,10 +13,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/claudeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/deepseekharnessacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/grokacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodev2acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -49,7 +51,7 @@ func New(drivers ...ports.ChatDriver) *Registry {
 //
 // Codex uses its native app-server protocol. Claude Code uses AO's reusable ACP
 // transport plus claude-agent-acp, pointed at the user's own Claude executable.
-// OpenCode and DeepSeek Harness
+// OpenCode, DeepSeek Harness and Grok Build
 // expose ACP themselves, so AO launches the executable resolved by each agent
 // plugin. No path scrapes terminal output or packages a second provider CLI.
 //
@@ -71,6 +73,8 @@ func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
 	add(opencodev2acp.New(opencodeV2Plugin, log), opencodeV2Plugin)
 	deepseekPlugin := deepseekharness.New()
 	add(deepseekharnessacp.New(deepseekPlugin, log), deepseekPlugin)
+	grokPlugin := grok.New()
+	add(grokacp.New(grokPlugin, log), grokPlugin)
 	return r
 }
 

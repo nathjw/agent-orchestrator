@@ -18,6 +18,7 @@ var deviceSupported = providerkeys.DeviceSupported
 var providerEnvironment = map[string][]LoginMethod{
 	"claude-code": {{"env_ANTHROPIC_API_KEY", "Anthropic API key", true}},
 	"opencode-v2": {{"env_DEEPSEEK_API_KEY", "DeepSeek API key", true}, {"env_GROQ_API_KEY", "Groq API key", true}, {"env_XAI_API_KEY", "xAI API key", true}, {"env_MISTRAL_API_KEY", "Mistral API key", true}},
+	"grok":        {{"env_XAI_API_KEY", "xAI API key", true}},
 }
 
 func environmentMethod(agentID, method string) (string, bool) {

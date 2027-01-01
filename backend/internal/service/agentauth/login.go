@@ -59,6 +59,8 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"anthropic_key", "Anthropic API key", true}, {"openai_key", "OpenAI API key", true}, {"openrouter_key", "OpenRouter API key", true}, {"native", "Other native sign-in", false}}
 	case "deepseek-harness":
 		return []LoginMethod{{"deepseek_api_key", "DeepSeek API key", true}, {"native", "Other native setup", false}}
+	case "grok":
+		return []LoginMethod{{"browser", "Grok account in browser", false}}
 	default:
 		return nil
 	}
@@ -783,6 +785,9 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 		case "access_token":
 			return []string{"login", "--with-access-token"}, true, nil
 		}
+	}
+	if agentID == "grok" && method == "browser" {
+		return []string{"login"}, false, nil
 	}
 	if agentID == "opencode-v2" {
 		switch method {

@@ -59,14 +59,14 @@ func TestEmbeddedSessionGuidanceDocumentsCanonicalInAppLinks(t *testing.T) {
 	}
 }
 
-func TestEmbeddedSpawnGuidanceListsOpenCodeV2(t *testing.T) {
+func TestEmbeddedSpawnGuidancePointsToLiveHarnessList(t *testing.T) {
 	body, err := files.ReadFile("using-ao/commands/spawn.md")
 	if err != nil {
 		t.Fatalf("read embedded spawn guidance: %v", err)
 	}
 	text := string(body)
-	if !strings.Contains(text, "`opencode-v2`") || strings.Contains(text, "`opencode`") {
-		t.Fatalf("spawn guidance has incorrect OpenCode IDs:\n%s", text)
+	if !strings.Contains(text, "`ao agent ls --refresh`") || strings.Contains(text, "`opencode`") {
+		t.Fatalf("spawn guidance does not use the live harness list:\n%s", text)
 	}
 }
 

@@ -167,3 +167,23 @@ func TestProcessEnvForLaunchBinaryAddsNodeForNPMLauncher(t *testing.T) {
 		t.Fatal("process environment was not preserved")
 	}
 }
+
+func TestLaunchBinaryLooksPastWrappers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		argv []string
+		want string
+	}{
+		"plain":            {[]string{"/opt/agent", "--flag"}, "/opt/agent"},
+		"env":              {[]string{"env", "A=1", "/opt/agent"}, "/opt/agent"},
+		"prompt file":      {WithPromptFile([]string{"/opt/agent", "--flag"}, "--rules", "/p/system.md"), "/opt/agent"},
+		"prompt file, env": {WithPromptFile([]string{"env", "A=1", "/opt/agent"}, "--rules", "/p/system.md"), "/opt/agent"},
+		"other shell":      {[]string{"/bin/sh", "-c", "echo", "a", "b", "c", "/opt/agent"}, "/bin/sh"},
+	} {
+		if got, ok := LaunchBinary(tc.argv); !ok || got != tc.want {
+			t.Errorf("%s: LaunchBinary = %q, %v; want %q", name, got, ok, tc.want)
+		}
+	}
+	if _, ok := LaunchBinary(nil); ok {
+		t.Error("empty command has a binary")
+	}
+}

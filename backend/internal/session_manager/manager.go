@@ -1306,7 +1306,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			cfg.AgentConfigResolved = true
 		}
 	}
-	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || cfg.EffortOverride || strings.TrimSpace(cfg.AgentConfig.Effort) != "") {
+	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || cfg.Harness == domain.HarnessGrok || cfg.EffortOverride || strings.TrimSpace(cfg.AgentConfig.Effort) != "") {
 		resolved, err := m.resolveTUIAgentConfig(ctx, cfg, project.Config, agentConfig)
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
@@ -2114,13 +2114,21 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	base, resolved := spawnAgentConfigs(cfg, project)
 	requested := cfg.AgentConfig
+	if cfg.Harness == domain.HarnessGrok {
+		// `grok models` lists no effort levels, so an inherited level tuned for
+		// another model cannot be checked. Grok validates an explicit one.
+		if !cfg.EffortOverride {
+			resolved.Effort = ""
+		}
+		return resolved, nil
+	}
 	if cfg.Harness != domain.HarnessCodex && cfg.Harness != domain.HarnessClaudeCode && cfg.Harness != domain.HarnessOpenCodeV2 && cfg.Harness != domain.HarnessDeepSeek {
 		// Only a flagged explicit override (the spawn API and delegation mark
 		// request-carried effort) fails loudly: the caller asked for something
 		// the harness cannot honor. Unflagged or inherited effort still clears
 		// silently so role/project defaults keep working for every harness.
 		if cfg.EffortOverride && strings.TrimSpace(requested.Effort) != "" {
-			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort is only supported for Codex, Claude Code, OpenCode, or DeepSeek", ports.ErrUnsupportedEffort, cfg.Harness)
+			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q", ports.ErrUnsupportedEffort, cfg.Harness)
 		}
 		resolved.Effort = ""
 		return resolved, nil
@@ -8501,14 +8509,13 @@ func freshLaunchArgv(ctx context.Context, agent ports.Agent, id domain.SessionID
 // lookPath (exec.LookPath in prod) before any runtime work happens. Adapters
 // that can't resolve their binary now return ports.ErrAgentBinaryNotFound from
 // GetLaunchCommand directly; this guard is a defense-in-depth for adapters
-// that return an argv[0] like "claude" without verifying. Some adapters prefix
-// their command with `env KEY=value`; in that case validate the first real
-// executable after the environment assignments.
+// that return an argv[0] like "claude" without verifying. LaunchBinary looks
+// past the wrappers some adapters put before their executable.
 func (m *Manager) validateAgentBinary(argv []string) error {
 	if len(argv) == 0 {
 		return fmt.Errorf("agent: empty launch argv: %w", ports.ErrAgentBinaryNotFound)
 	}
-	bin, ok := launchBinary(argv)
+	bin, ok := agentlaunch.LaunchBinary(argv)
 	if !ok {
 		return fmt.Errorf("agent: launch argv missing binary: %w", ports.ErrAgentBinaryNotFound)
 	}
@@ -8516,22 +8523,6 @@ func (m *Manager) validateAgentBinary(argv []string) error {
 		return fmt.Errorf("agent binary %q: %w", bin, ports.ErrAgentBinaryNotFound)
 	}
 	return nil
-}
-
-func launchBinary(argv []string) (string, bool) {
-	if len(argv) == 0 {
-		return "", false
-	}
-	if filepath.Base(argv[0]) != "env" {
-		return argv[0], true
-	}
-	for _, arg := range argv[1:] {
-		if strings.Contains(arg, "=") {
-			continue
-		}
-		return arg, true
-	}
-	return "", false
 }
 
 // PinnedHookDir resolves the directory that should be prepended for AO hook callbacks.
