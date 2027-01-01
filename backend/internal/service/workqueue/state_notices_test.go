@@ -2,6 +2,7 @@ package workqueue
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -32,28 +33,29 @@ func (r *stateNoticeRuntime) NotifyQueueState(ctx context.Context, n domain.Work
 }
 
 type stateNoticeDelivery struct {
-	store            *sqlite.Store
+	coordination.Store
 	conversation     string
 	messages         []string
 	entered, release chan struct{}
 }
 
-func (d *stateNoticeDelivery) Submit(ctx context.Context, target domain.SessionID, message, key string, _ domain.SessionID, metadata *domain.MessageMetadata) error {
+func (d *stateNoticeDelivery) UpsertActivity(ctx context.Context, conversation, turn string, a domain.ConversationActivity, now time.Time) error {
 	if d.entered != nil {
 		close(d.entered)
 		<-d.release
 		d.entered = nil
 	}
-	d.messages = append(d.messages, message)
-	now := time.Now().UTC()
-	_, err := d.store.AppendUserMessage(ctx, d.conversation, target, "state-generation", domain.ConversationMessage{ID: "message-" + key, Text: message, ClientMessageID: key, Origin: domain.MessageOriginAutomation, MessageMetadata: metadata}, "turn-"+key, now)
-	if err != nil {
-		return err
+	var detail struct {
+		Text            string
+		Event           string
+		MessageMetadata *domain.MessageMetadata
 	}
-	return d.store.BindTurnToProvider(ctx, "turn-"+key, "provider-"+key, now)
-}
-func (*stateNoticeDelivery) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool, *domain.MessageMetadata) (string, error) {
-	return "", errors.New("unexpected steer")
+	if conversation != d.conversation || turn != "" || json.Unmarshal(a.Detail, &detail) != nil ||
+		detail.Event != "agent.progress" || detail.MessageMetadata == nil || detail.MessageMetadata.SourceKind != domain.MessageSourceQueue {
+		return errors.New("missing passive queue notice")
+	}
+	d.messages = append(d.messages, detail.Text)
+	return d.Store.UpsertActivity(ctx, conversation, turn, a, now)
 }
 
 func stateNoticeFixture(t *testing.T) (*Service, *sqlite.Store, *stateNoticeRuntime, *coordination.Service, *stateNoticeDelivery, domain.SessionID) {
@@ -71,8 +73,8 @@ func stateNoticeFixture(t *testing.T) (*Service, *sqlite.Store, *stateNoticeRunt
 	if err := st.ClaimChatControllerGeneration(t.Context(), orch.ID, "state-generation"); err != nil {
 		t.Fatal(err)
 	}
-	delivery := &stateNoticeDelivery{store: st, conversation: conv.ID}
-	c := coordination.New(coordination.Deps{Store: st, Messenger: delivery, HoldWork: s.HoldWork, QueueNoticeGate: s.QueueNoticeGate})
+	delivery := &stateNoticeDelivery{Store: st, conversation: conv.ID}
+	c := coordination.New(coordination.Deps{Store: delivery, HoldWork: s.HoldWork, QueueNoticeGate: s.QueueNoticeGate})
 	r := &stateNoticeRuntime{fakeRuntime: fake, notice: SessionRuntime{Store: st, Coordination: c}}
 	s.d.Runtime = r
 	return s, st, r, c, delivery, orch.ID
@@ -145,7 +147,7 @@ func TestQueueStateNoticesDeliverWhileOrdinaryWorkHeld(t *testing.T) {
 	stopQueue(t, s)
 	sweep(t, s, 1)
 	stopped := currentStateNotice(t, st)
-	for _, want := range []string{"NO ACTION NEEDED", "Work queue stopped", "Project: p", item.ID, string(item.LeadSessionID), "Cross check", "no queue work will or should continue", "Do not message, restart or resume", "notified when the queue resumes"} {
+	for _, want := range []string{"Work queue stopped for p", item.ID, string(item.LeadSessionID), "Cross check", "no queue work will or should continue", "Do not message, restart or resume"} {
 		if !strings.Contains(stopped.Message, want) {
 			t.Errorf("missing %q in %s", want, stopped.Message)
 		}
@@ -185,8 +187,12 @@ func TestQueueStateNoticesDeliverWhileOrdinaryWorkHeld(t *testing.T) {
 	if err := c.Process(t.Context(), resumed.RequestID); err != nil {
 		t.Fatal(err)
 	}
-	if len(delivery.messages) != 3 || !strings.Contains(resumed.Message, "can continue automatically under the existing queue controls") || !strings.Contains(resumed.Message, "No manual restart or messages are needed") {
+	if len(delivery.messages) != 3 || !strings.Contains(resumed.Message, "can continue automatically under the existing queue controls") || !strings.Contains(resumed.Message, "Locks and lane pauses still apply") {
 		t.Fatal(delivery.messages)
+	}
+	snapshot, err := st.LoadConversationSnapshot(t.Context(), delivery.conversation)
+	if err != nil || len(snapshot.Messages) != 0 || len(snapshot.Turns) != 0 {
+		t.Fatal("queue state changes created agent input", snapshot, err)
 	}
 }
 
@@ -200,7 +206,7 @@ func TestQueueStateNoticeSupersessionAndRecovery(t *testing.T) {
 	first := currentStateNotice(t, st)
 	// Rebuild the service as recovery would, retaining only durable state.
 	s = New(s.d)
-	c := coordination.New(coordination.Deps{Store: st, Messenger: delivery, HoldWork: s.HoldWork, QueueNoticeGate: s.QueueNoticeGate})
+	c := coordination.New(coordination.Deps{Store: delivery, HoldWork: s.HoldWork, QueueNoticeGate: s.QueueNoticeGate})
 	r.notice.Coordination = c
 	r.failPublish = false
 	if err := s.reconcileStateNotice(t.Context(), "p"); err != nil {
@@ -325,7 +331,7 @@ func TestQueueNoticeDeliveryPreservesOrderWithoutDelayingStop(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("running sweep never reached deferred notice reconciliation")
 	}
-	// Stop arrives while the running sweep is finishing and Submit still owns
+	// Stop arrives while the running sweep is finishing and the activity write still owns
 	// the notice lock. Both durable intent and actual shutdown must proceed.
 	if _, err := s.SetRunning(t.Context(), "p", 0, false); err != nil {
 		t.Fatal(err)
@@ -338,7 +344,7 @@ func TestQueueNoticeDeliveryPreservesOrderWithoutDelayingStop(t *testing.T) {
 	cancel()
 	<-schedulerDone
 	if r.stops != 1 {
-		t.Fatal("Runtime.Stop did not run before Submit was released", r.stops)
+		t.Fatal("Runtime.Stop did not run before the activity write was released", r.stops)
 	}
 	pause, found, err := st.GetWorkQueuePause(t.Context(), item.ID)
 	if err != nil || !found || !pause.Stopped {
@@ -519,8 +525,8 @@ func TestQueueNoticeDispatchTransactionFencesLateStop(t *testing.T) {
 	start(t, s)
 	sweep(t, s, 1)
 	first := currentStateNotice(t, st)
-	raceStore := noticeAdmissionRaceStore{Store: st, stop: func() { stopQueue(t, s) }}
-	c := coordination.New(coordination.Deps{Store: raceStore, Messenger: delivery, HoldWork: s.HoldWork, QueueNoticeGate: s.QueueNoticeGate})
+	raceStore := noticeAdmissionRaceStore{Store: delivery, stop: func() { stopQueue(t, s) }}
+	c := coordination.New(coordination.Deps{Store: raceStore, HoldWork: s.HoldWork, QueueNoticeGate: s.QueueNoticeGate})
 	if err := c.Process(t.Context(), first.RequestID); err != nil {
 		t.Fatal(err)
 	}

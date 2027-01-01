@@ -262,7 +262,7 @@ func TestStartedNoticeIsInformationalAndDurable(t *testing.T) {
 	if err := json.Unmarshal([]byte(w.PayloadJSON), &input); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(input.Message, "NO ACTION NEEDED") || !strings.Contains(input.Message, "ao://sessions/project%20with%20spaces/lead") || strings.Contains(input.Message, "work-queue launch") || input.Spawn != nil || w.WakeState != "unavailable" || w.MessageMetadata.Intent != domain.MessageIntentProgress {
+	if !strings.Contains(input.Message, "Started queue item") || !strings.Contains(input.Message, "ao://sessions/project%20with%20spaces/lead") || strings.Contains(input.Message, "work-queue launch") || input.Spawn != nil || w.WakeState != "unavailable" || w.MessageMetadata.Intent != domain.MessageIntentProgress {
 		t.Fatal("startup FYI requested work or lost its context", w, input)
 	}
 	if m := w.MessageMetadata; m.Workflow == nil || m.Workflow.State != "started" || m.Workflow.Title != item.Title || m.Workflow.Reason == "" || m.Subject == nil || m.Subject.SessionID != item.LeadSessionID || m.Subject.ProjectID != item.ProjectID {

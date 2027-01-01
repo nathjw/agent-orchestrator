@@ -184,7 +184,7 @@ func (s *Service) stateNoticeMessage(ctx context.Context, notice domain.WorkQueu
 		label = compactNoticeName(project.DisplayName) + " (" + label + ")"
 	}
 	if notice.Running {
-		return "NO ACTION NEEDED — Work queue started/resumed. Project: " + label + ". Eligible queued work and previously stopped tasks/agents can continue automatically under the existing queue controls. No manual restart or messages are needed. Existing locks, lane pauses and stop/resume safeguards still apply.", nil
+		return "Work queue started/resumed for " + label + ". Eligible tasks can continue automatically under the existing queue controls. Locks and lane pauses still apply.", nil
 	}
 	var tasks []string
 	for _, task := range notice.Affected {
@@ -245,7 +245,7 @@ func (s *Service) stateNoticeMessage(ctx context.Context, notice domain.WorkQueu
 	case noticeStopFailed:
 		state, fact = "stop not confirmed", "Shutdown failed for some queue-owned work; it may still be running. No queue work should continue. A person must resolve the shutdown failure."
 	}
-	return fmt.Sprintf("NO ACTION NEEDED — Work queue %s. Project: %s. Affected queue-owned tasks/sessions and associated agents: %s. %s Do not message, restart or resume them. You will be notified when the queue resumes.", state, label, taskContext, fact), nil
+	return fmt.Sprintf("Work queue %s for %s. Affected tasks and agents include %s. %s Do not message, restart or resume them.", state, label, taskContext, fact), nil
 }
 
 func compactNoticeName(name string) string {
