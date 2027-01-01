@@ -91,7 +91,7 @@ func TestAutomationCompactionPolicy(t *testing.T) {
 
 func TestAutomationCompaction(t *testing.T) {
 	for _, scenario := range []string{
-		"stop", "worker failed", "late", "restart", "unknown restart", "running restart",
+		"stop", "worker failed", "late", "restart", "unknown restart", "running restart", "cancel running restart",
 		"mismatched running restart", "incomplete restart", "invalid restart", "wrong id restart", "rerouted restart",
 		"persistence", "rejected", "failed turn", "wrong thread", "timeout", "unregistered", "approval",
 	} {
@@ -255,6 +255,9 @@ func TestAutomationCompaction(t *testing.T) {
 						turn, err := st.TurnByProviderID(ctx, c.ID, scopedTurn)
 						require.NoError(t, err)
 						require.Equal(t, domain.TurnStateRunning, turn.State)
+						if scenario == "cancel running restart" {
+							scheduleRequest(t, host.router, "POST", route+"/stop", `{"requestId":"stop","expectedRevision":2,"expectedAttempt":1}`, 200, nil)
+						}
 						break
 					}
 					provider.events <- ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderConversationID: thread, ProviderTurnID: "compact"}
@@ -303,16 +306,30 @@ func TestAutomationCompaction(t *testing.T) {
 				now = now.Add(6 * time.Minute)
 				require.NoError(t, host.svc.Reconcile(ctx))
 				require.Equal(t, 2, probes)
+			} else if scenario == "cancel running restart" {
+				require.Zero(t, probes)
 			} else if strings.HasSuffix(scenario, "restart") {
 				require.NoError(t, host.svc.Reconcile(ctx))
 				require.Equal(t, 1, probes)
 			}
-			if scenario == "running restart" {
+			if strings.HasSuffix(scenario, "running restart") {
 				c, err := st.ConversationForSession(ctx, launch.cfg.SessionID)
 				require.NoError(t, err)
 				turn, err := st.TurnByProviderID(ctx, c.ID, scopedTurn)
 				require.NoError(t, err)
-				require.Equal(t, domain.TurnStateCompleted, turn.State)
+				want := domain.TurnStateInterrupted
+				if scenario == "running restart" {
+					want = domain.TurnStateCompleted
+				}
+				require.Equal(t, want, turn.State)
+				work, err := st.TurnByProviderID(ctx, c.ID, "opening")
+				require.NoError(t, err)
+				require.Equal(t, domain.TurnStateCompleted, work.State)
+				blockers, err := st.DaemonUpdateBlockers(ctx)
+				require.NoError(t, err)
+				for _, b := range blockers {
+					require.False(t, b.Kind == "turn" && b.SessionID == string(launch.cfg.SessionID), "unfinished turn %s", b.TurnID)
+				}
 			}
 			var detail controllers.AutomationRunDetailResponse
 			scheduleRequest(t, host.router, "GET", route, "", 200, &detail)
@@ -325,6 +342,10 @@ func TestAutomationCompaction(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "unchanged", string(data))
 			switch scenario {
+			case "cancel running restart":
+				require.Equal(t, domain.AutomationRunCancelled, current.LatestRun.Status)
+				require.Equal(t, prior.CheckpointHead, current.CheckpointHead)
+				return
 			case "mismatched running restart", "incomplete restart", "invalid restart", "wrong id restart", "rerouted restart",
 				"rejected", "failed turn", "wrong thread", "timeout", "unregistered", "approval":
 				require.Equal(t, "failed", detail.Run.Status)

@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 )
@@ -149,7 +150,8 @@ type CodexDefaults struct {
 	Effort   string `json:"effort"`
 	// Replay frames are consumed by the first reconnect. Keep disqualifying
 	// evidence for later probes even if that attachment dies before saving it.
-	Rerouted bool `json:"rerouted,omitempty"`
+	Rerouted             bool `json:"rerouted,omitempty"`
+	InteractionRequested bool `json:"interactionRequested,omitempty"`
 }
 
 // Transport is one authenticated attachment to a persistent provider host.
@@ -1031,6 +1033,15 @@ func (h *host) detach(conn net.Conn) {
 // they must not also enter the generic detached buffer.
 func (h *host) deliverProviderFrameLocked(frame []byte, retainedByACP bool) {
 	if requestID, ok := serverRequestID(frame); ok && !retainedByACP {
+		if d := h.codexDefaults; d != nil && !d.InteractionRequested {
+			var req struct {
+				Method string
+				Params json.RawMessage
+			}
+			if json.Unmarshal(frame, &req) == nil {
+				d.InteractionRequested = CodexInteractionForThread(req.Method, req.Params, d.ThreadID)
+			}
+		}
 		if _, exists := h.pendingRequests[requestID]; !exists {
 			h.pendingRequests[requestID] = &pendingRequest{frame: append([]byte(nil), frame...)}
 			h.pendingOrder = append(h.pendingOrder, requestID)
@@ -1124,6 +1135,22 @@ func (h *host) forwardProvider(stdout io.Reader) error {
 			return err
 		}
 	}
+}
+
+// CodexInteractionForThread identifies human decisions before a refusal
+// removes the request from the replay queue. Unscoped decisions fail closed.
+func CodexInteractionForThread(method string, params json.RawMessage, threadID string) bool {
+	switch method {
+	case codexproto.MethodItemCommandExecutionRequestApproval, codexproto.MethodItemFileChangeRequestApproval,
+		codexproto.MethodItemPermissionsRequestApproval, codexproto.MethodItemToolRequestUserInput,
+		codexproto.MethodMcpServerElicitationRequest, codexproto.MethodApplyPatchApproval, codexproto.MethodExecCommandApproval:
+		var scope struct{ ThreadID, ConversationID string }
+		if json.Unmarshal(params, &scope) != nil {
+			return true
+		}
+		return scope.ThreadID == threadID || scope.ConversationID == threadID || scope.ThreadID == "" && scope.ConversationID == ""
+	}
+	return false
 }
 
 func (h *host) observeRerouteLocked(frame []byte) {

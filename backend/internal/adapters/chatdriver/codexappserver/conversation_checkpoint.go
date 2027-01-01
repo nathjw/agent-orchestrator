@@ -198,40 +198,48 @@ func (d *Driver) compactionProbe(proc *process) *conversation {
 	c := &conversation{proc: proc}
 	c.conn = newConnAt(proc.stdin, proc.stdout, d.log, func(context.Context, serverRequest) (any, error) {
 		return nil, errors.New("checkpoint recovery does not accept provider requests")
-	}, proc.nextRequestID)
+	}, proc.nextRequestID, true)
 	return c
 }
 
 func (c *conversation) recoverCompaction(ctx context.Context, src domain.ConversationSource) (id string, err error) {
 	// Drain from handshake through EOF. The host replays before answering
 	// requests. A reply can beat the notification relay even so.
-	drained := make(chan bool, 1)
+	drained := make(chan error, 1)
 	go func() {
-		rerouted := false
+		var invalid error
 		for n := range c.conn.notifs() {
+			if persistenthost.CodexInteractionForThread(n.Method, n.Params, src.ProviderConversationID) {
+				invalid = domain.ErrCheckpointMissing
+			}
 			if n.Method != codexproto.MethodModelRerouted {
 				continue
 			}
 			var p codexproto.ModelReroutedNotification
 			if json.Unmarshal(n.Params, &p) != nil || (p.ThreadID == "" || p.ThreadID == src.ProviderConversationID) && p.ToModel != src.Model {
-				rerouted = true
+				invalid = domain.ErrCheckpointRerouted
 			}
 		}
-		drained <- rerouted
+		drained <- invalid
 	}()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer func() {
 		stop()
 		_ = c.Close()
-		if <-drained {
-			id, err = "", domain.ErrCheckpointRerouted
+		if invalid := <-drained; invalid != nil {
+			id, err = "", invalid
 		}
 	}()
 	if !c.proc.reconnected {
 		return "", ports.ErrChatRecoveryInconclusive
 	}
-	if d := c.proc.threadDefaults; d != nil && d.ThreadID == src.ProviderConversationID && d.Rerouted {
-		return "", domain.ErrCheckpointRerouted
+	if d := c.proc.threadDefaults; d != nil && d.ThreadID == src.ProviderConversationID {
+		if d.InteractionRequested {
+			return "", domain.ErrCheckpointMissing
+		}
+		if d.Rerouted {
+			return "", domain.ErrCheckpointRerouted
+		}
 	}
 	fresh, err := initializeIfNeeded(ctx, c.conn)
 	if err != nil {

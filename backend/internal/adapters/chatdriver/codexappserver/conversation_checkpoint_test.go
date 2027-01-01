@@ -156,15 +156,35 @@ func TestConversationCheckpointCompaction(t *testing.T) {
 		ConversationBinding: domain.ConversationBinding{ProviderConversationID: "source", Identity: domain.CheckpointLoginFingerprint("work@example.test"), Model: "gpt-test"},
 		TurnCount:           1, ProviderTurnID: "codex:3:xyzwork", HistoryDigest: domain.ExtendCheckpointHistory("", "task", domain.CheckpointDigest("answer")),
 	}
+	for _, method := range []string{"item/commandExecution/requestApproval", "item/tool/requestUserInput"} {
+		t.Run("replayed "+method, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.replyError("initialize", -32600, "Already initialized")
+			srv.reply("account/read", login)
+			srv.reply("thread/read", read)
+			proc, err := d.spawn(t.Context(), "", t.TempDir(), nil)
+			require.NoError(t, err)
+			defer proc.stdin.Close()
+			proc.reconnected = true
+			c := d.compactionProbe(proc)
+			srv.push(fmt.Sprintf(`{"id":99,"method":%q,"params":{"threadId":"source","turnId":"compact"}}`, method))
+			refused := srv.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == "99" })
+			require.NotNil(t, refused.Error)
+			id, err := c.recoverCompaction(t.Context(), source)
+			require.ErrorIs(t, err, domain.ErrCheckpointMissing)
+			require.Empty(t, id)
+		})
+	}
 	for _, tc := range []struct {
-		name, response string
-		rerouted       bool
-		want           error
+		name, response        string
+		rerouted, interaction bool
+		want                  error
 	}{
-		{"detached exact", read, false, nil},
-		{"detached altered history", strings.Replace(read, "answer", "altered", 1), false, domain.ErrCheckpointMissing},
-		{"detached partial history", strings.Replace(read, ","+compact, "", 1), false, ports.ErrChatHistoryUnsettled},
-		{"detached prior reroute", read, true, domain.ErrCheckpointRerouted},
+		{"detached exact", read, false, false, nil},
+		{"detached altered history", strings.Replace(read, "answer", "altered", 1), false, false, domain.ErrCheckpointMissing},
+		{"detached partial history", strings.Replace(read, ","+compact, "", 1), false, false, ports.ErrChatHistoryUnsettled},
+		{"detached prior reroute", read, true, false, domain.ErrCheckpointRerouted},
+		{"detached prior interaction", read, false, true, domain.ErrCheckpointMissing},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, srv := newTestDriver(t)
@@ -183,7 +203,7 @@ func TestConversationCheckpointCompaction(t *testing.T) {
 						io.Writer
 						io.Closer
 					}{proc.stdin, srv.toClient}, Stdout: proc.stdout, Reconnected: true,
-					CodexDefaults: &persistenthost.CodexDefaults{ThreadID: "source", Model: "gpt-test", Rerouted: tc.rerouted},
+					CodexDefaults: &persistenthost.CodexDefaults{ThreadID: "source", Model: "gpt-test", Rerouted: tc.rerouted, InteractionRequested: tc.interaction},
 				}, nil
 			}
 			id, err := d.RecoverCompaction(t.Context(), "original", t.TempDir(), t.TempDir(), source)

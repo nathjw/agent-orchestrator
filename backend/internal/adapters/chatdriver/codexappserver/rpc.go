@@ -108,10 +108,10 @@ const (
 )
 
 func newConn(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequestHandler) *conn {
-	return newConnAt(w, r, log, onReq, 0)
+	return newConnAt(w, r, log, onReq, 0, false)
 }
 
-func newConnAt(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequestHandler, nextID int64) *conn {
+func newConnAt(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequestHandler, nextID int64, mirrorRequests bool) *conn {
 	c := &conn{
 		w:                 w,
 		log:               log,
@@ -123,7 +123,7 @@ func newConnAt(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequ
 	}
 	c.nextID.Store(nextID)
 	go c.relayNotifications()
-	go c.readLoop(r)
+	go c.readLoop(r, mirrorRequests)
 	return c
 }
 
@@ -186,7 +186,7 @@ func (c *conn) err() error {
 	}
 }
 
-func (c *conn) readLoop(r io.Reader) {
+func (c *conn) readLoop(r io.Reader, mirrorRequests bool) {
 	defer func() {
 		c.mu.Lock()
 		c.closed = true
@@ -225,6 +225,11 @@ func (c *conn) readLoop(r io.Reader) {
 
 		switch {
 		case f.ID != nil && f.Method != "":
+			// A recovery probe needs ordered evidence even when the async
+			// refusal races a later successful response or connection close.
+			if mirrorRequests {
+				c.notificationInput <- notification{Method: f.Method, Params: f.Params}
+			}
 			go c.answer(serverRequest{ID: *f.ID, Method: f.Method, Params: f.Params})
 		case f.ID != nil:
 			c.deliver(f)

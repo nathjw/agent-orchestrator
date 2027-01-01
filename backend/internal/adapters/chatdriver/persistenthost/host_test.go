@@ -311,8 +311,8 @@ func TestShutdownReleasesHostBeforeFreshReplacement(t *testing.T) {
 	}
 }
 
-func TestCompactionRerouteSurvivesDetachedReplay(t *testing.T) {
-	h := &host{raw: true, threadOpenRequest: "1"}
+func TestCompactionEvidenceSurvivesDetachedReplay(t *testing.T) {
+	h := &host{raw: true, threadOpenRequest: "1", pendingRequests: make(map[string]*pendingRequest)}
 	h.cond = sync.NewCond(&h.mu)
 	emit := func(frame string) {
 		t.Helper()
@@ -322,11 +322,14 @@ func TestCompactionRerouteSurvivesDetachedReplay(t *testing.T) {
 	}
 	emit(`{"id":1,"result":{"thread":{"id":"source"},"model":"atlas"}}`)
 	emit(`{"method":"model/rerouted","params":{"threadId":"child","toModel":"other"}}`)
-	if h.codexDefaults == nil || h.codexDefaults.Rerouted {
+	emit(`{"id":31,"method":"item/commandExecution/requestApproval","params":{"threadId":"child"}}`)
+	if h.codexDefaults == nil || h.codexDefaults.Rerouted || h.codexDefaults.InteractionRequested {
 		t.Fatal("unrelated thread changed candidate")
 	}
 	emit(`{"method":"model/rerouted","params":{"threadId":"source","toModel":"other"}}`)
 	emit(`{"method":"model/rerouted","params":{"threadId":"source","toModel":"atlas"}}`)
+	emit(`{"id":32,"method":"item/tool/requestUserInput","params":{"threadId":"source","turnId":"compact"}}`)
+	replayCount := len(h.detached)
 	for probe := range 2 {
 		client, server := net.Pipe()
 		done := make(chan struct{})
@@ -345,17 +348,22 @@ func TestCompactionRerouteSurvivesDetachedReplay(t *testing.T) {
 		if reply.CodexDefaults == nil || !reply.CodexDefaults.Rerouted {
 			t.Fatalf("probe %d lost reroute", probe)
 		}
+		if !reply.CodexDefaults.InteractionRequested {
+			t.Fatalf("probe %d lost human interaction", probe)
+		}
 		if probe == 0 {
-			for range 4 {
+			for range replayCount {
 				var frame json.RawMessage
 				if err := decoder.Decode(&frame); err != nil {
 					t.Fatal(err)
 				}
 			}
+			h.observeClientFrame([]byte(`{"id":31,"error":{"code":-32600,"message":"refused"}}`))
+			h.observeClientFrame([]byte(`{"id":32,"error":{"code":-32600,"message":"refused"}}`))
 		}
 		_ = client.Close()
 		<-done
-		if len(h.detached) != 0 {
+		if len(h.detached) != 0 || len(h.pendingRequests) != 0 {
 			t.Fatal("attachment did not consume replay")
 		}
 	}

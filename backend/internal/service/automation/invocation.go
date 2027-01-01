@@ -11,6 +11,8 @@ import (
 
 type invocationStore interface {
 	schedulerStore
+	ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
+	CleanupOwnedControllerWork(context.Context, domain.SessionID, string, string, bool, time.Time) (bool, error)
 	GetAutomationRun(context.Context, domain.AutomationRunID) (domain.AutomationRun, bool, error)
 	CaptureAutomationTurn(context.Context, domain.AutomationTurn) error
 	RecordAutomationStage(context.Context, domain.AutomationRun, string, string, domain.AutomationRunStatus, time.Time) error
@@ -211,6 +213,21 @@ func (s *Service) reconcileInvocation(ctx context.Context, store invocationStore
 	}
 	if !found || !ownsRun(stopped, run) || !stopped.IsTerminated || owner.LaunchInFlight(session.ID) {
 		return block("stop", errors.New("Worker stop has not been confirmed"))
+	}
+	// A detached provider has no controller to project its final stop.
+	// Only interrupt unfinished work once termination and ownership are proven.
+	if run.Checkpoint != nil && run.Checkpoint.Compaction != nil && run.ChatTurnID != "" && (compaction == "failed" || run.StopRequested) {
+		conv, err := store.ConversationForSession(ctx, stopped.ID)
+		if err != nil {
+			return block("cleanup", err)
+		}
+		owned, err := store.CleanupOwnedControllerWork(ctx, stopped.ID, conv.ID, stopped.Metadata.ControllerGeneration, true, now)
+		if err != nil {
+			return block("cleanup", err)
+		}
+		if !owned {
+			return block("cleanup", domain.ErrSessionChanged)
+		}
 	}
 	if err := owner.ReclaimAutomation(ctx, session.ID, run.ID); err != nil {
 		return block("cleanup", err)
