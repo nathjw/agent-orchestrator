@@ -8,6 +8,7 @@ import (
 )
 
 type conversationCheckpointStore interface {
+	ListAgentAccounts(context.Context) ([]domain.AgentAccount, error)
 	AutomationConversation(context.Context, domain.AutomationRunID, domain.SessionID, domain.AgentHarness, string) (*domain.ConversationSource, string, error)
 	BindAutomationConversation(context.Context, domain.AutomationRunID, domain.SessionID, domain.ConversationBinding) error
 }
@@ -15,6 +16,28 @@ type conversationCheckpointStore interface {
 func checkpointCapable(driver ports.ChatDriver, caps ports.ChatCapabilities) bool {
 	_, ok := driver.(ports.ChatIsolatedForker)
 	return ok && caps.Has(ports.ChatCapabilityConversationCheckpoint) && caps.Has(ports.ChatCapabilityFork)
+}
+
+// Read the saved identity for the actual session binding. The account home
+// can change logins between scheduler validation and provider startup.
+func savedCheckpointLogin(ctx context.Context, st conversationCheckpointStore, h domain.AgentHarness, id string) (string, error) {
+	p, managed := domain.AgentAccountProviderFor(h)
+	if !managed || id == domain.DeviceAgentAccountID(p) {
+		return "", nil
+	}
+	accounts, err := st.ListAgentAccounts(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, account := range accounts {
+		if account.ID != id || account.Provider != p || account.Device() {
+			continue
+		}
+		if fingerprint := domain.CheckpointLoginFingerprint(account.Email); fingerprint != "" {
+			return fingerprint, nil
+		}
+	}
+	return "", ports.ErrAgentAccountUnknown
 }
 
 // Keep first-controller admission and the new session's settings. Never use
@@ -26,6 +49,10 @@ func (s *Service) startCheckpoint(ctx context.Context, driver ports.ChatDriver, 
 	}
 	run := *rec.AutomationRunID
 	src, account, err := st.AutomationConversation(ctx, run, rec.ID, rec.Harness, cfg.Model)
+	if err != nil {
+		return nil, err
+	}
+	cfg.ExpectedCheckpointLogin, err = savedCheckpointLogin(ctx, st, rec.Harness, account)
 	if err != nil {
 		return nil, err
 	}
@@ -53,6 +80,7 @@ func (s *Service) startCheckpoint(ctx context.Context, driver ports.ChatDriver, 
 		b.Identity, b.Model = identity.CheckpointIdentity()
 	}
 	if !checkpointCapable(driver, conv.Capabilities()) || conversationReconnectedLive(conv) || b.ProviderConversationID == "" || b.Identity == "" || b.Model == "" ||
+		cfg.ExpectedCheckpointLogin != "" && b.Identity != cfg.ExpectedCheckpointLogin ||
 		cfg.Model != "" && cfg.Model != b.Model || src != nil && (b.ProviderConversationID == src.ProviderConversationID || b.Identity != src.Identity || b.Model != src.Model) {
 		err = domain.ErrCheckpointMissing
 	} else {

@@ -21,6 +21,15 @@ func TestConversationCheckpointProtocol(t *testing.T) {
 	const opened = `{"modelProvider":"openai","model":"gpt-test","cwd":%s,"approvalPolicy":"never","approvalsReviewer":"user","sandbox":{"type":"dangerFullAccess"},"thread":{"id":"%s","status":{"type":"idle"},"forkedFromId":%s,"turns":[%s]}}`
 	d, srv := newTestDriver(t)
 	cfg := ports.ChatStartConfig{WorkspacePath: t.TempDir(), CheckLaunchApproval: true, VerifyCheckpoint: true, Model: "gpt-test", Permissions: domain.PermissionModeDefault}
+	cfg.ExpectedCheckpointLogin = domain.CheckpointLoginFingerprint("work@example.test")
+	t.Run("saved login changed before start", func(t *testing.T) {
+		d, srv := newTestDriver(t)
+		srv.reply("account/read", strings.ReplaceAll(login, "work@", "other@"))
+		conv, err := d.Start(t.Context(), cfg)
+		require.ErrorIs(t, err, ports.ErrAgentAccountSignedOut)
+		require.Nil(t, conv)
+		require.False(t, srv.sentMethod("thread/start") || srv.sentMethod("turn/start"))
+	})
 	srv.reply("account/read", login)
 	srv.reply("thread/start", fmt.Sprintf(opened, quotedPath(cfg.WorkspacePath), "source", "null", ""))
 	conv, err := d.Start(t.Context(), cfg)
@@ -29,6 +38,7 @@ func TestConversationCheckpointProtocol(t *testing.T) {
 	require.NotEmpty(t, fingerprint)
 	require.NotContains(t, fingerprint, "@")
 	require.NoError(t, conv.Close())
+	cfg.ExpectedCheckpointLogin = "" // A device fork relies on the committed identity.
 	cfg.WorkspacePath = t.TempDir()
 	cfg.SystemPrompt = "current instructions"
 	cfg.Source = &domain.ConversationSource{

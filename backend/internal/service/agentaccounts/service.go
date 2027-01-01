@@ -337,6 +337,12 @@ func (s *Service) needsReading(id string, refresh bool) bool {
 	return s.now().Sub(r.at) > ttl
 }
 
+// Saved folders belong to the login used when adding the account. The
+// device account instead follows the CLI's current login.
+func savedLoginMismatch(account domain.AgentAccount, email string) bool {
+	return !account.Device() && !strings.EqualFold(email, account.Email)
+}
+
 // read asks the provider's CLI for the account's identity and limits.
 func (s *Service) read(ctx context.Context, account domain.AgentAccount) *reading {
 	provider := s.providers[account.Provider]
@@ -370,8 +376,7 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	case err != nil:
 	case !identity.SignedIn:
 		r.limitsErr = "signed out"
-	case !account.Device() && account.Email != "" && !strings.EqualFold(identity.Email, account.Email):
-		// The right-account check: the folder must still hold the login it was added with.
+	case account.Email != "" && savedLoginMismatch(account, identity.Email):
 		r.identity.SignedIn = false
 		r.mismatch = true
 		r.identityProblem = domain.AgentAccountProblemOtherLogin
@@ -1117,7 +1122,7 @@ func (s *Service) CheckpointLogin(ctx context.Context, h domain.AgentHarness, id
 		return "", "", err
 	}
 	fingerprint = domain.CheckpointLoginFingerprint(identity.Email)
-	if !identity.SignedIn || fingerprint == "" {
+	if !identity.SignedIn || fingerprint == "" || savedLoginMismatch(account, identity.Email) {
 		return "", "", ports.ErrAgentAccountSignedOut
 	}
 	return account.ID, fingerprint, nil

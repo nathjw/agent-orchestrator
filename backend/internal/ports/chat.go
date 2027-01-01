@@ -315,8 +315,11 @@ type ChatStartConfig struct {
 	// VerifyCheckpoint requires provider confirmation of the effective model,
 	// login and unattended policy. Source is nil on the first run.
 	VerifyCheckpoint bool
-	Source           *domain.ConversationSource
-	SessionID        domain.SessionID
+	// ExpectedCheckpointLogin binds a saved account before opening even the
+	// first thread. Device accounts have no fixed login before the first turn.
+	ExpectedCheckpointLogin string
+	Source                  *domain.ConversationSource
+	SessionID               domain.SessionID
 	// DataDir is AO's state root. Provider bindings may write process-scoped
 	// configuration beneath it, but must never use the worktree or an OS-default
 	// application-data directory for AO-owned state.

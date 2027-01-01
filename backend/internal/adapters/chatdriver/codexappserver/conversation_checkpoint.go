@@ -49,6 +49,9 @@ func (c *conversation) openThread(ctx context.Context, method string, params map
 		return errors.New("conversation continuation requires a verifiable signed-in Codex login")
 	}
 	c.checkpointLogin = domain.CheckpointLoginFingerprint(*login.Account.Email)
+	if cfg.ExpectedCheckpointLogin != "" && c.checkpointLogin != cfg.ExpectedCheckpointLogin {
+		return ports.ErrAgentAccountSignedOut
+	}
 	var source codexproto.ThreadReadResponse
 	if src := cfg.Source; src != nil {
 		if method != "thread/fork" || src.ProviderConversationID != params["threadId"] || src.Identity != c.checkpointLogin || src.Model == "" {

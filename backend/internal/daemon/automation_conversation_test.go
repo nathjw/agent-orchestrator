@@ -420,12 +420,12 @@ func TestAutomationConversationRevokedDuringLaunch(t *testing.T) {
 	}
 }
 
-type checkpointDevice struct {
+type checkpointProvider struct {
 	*fixtureCodex
 	email string
 }
 
-func (d *checkpointDevice) Identity(context.Context, string) (domain.AgentAccountIdentityCheck, error) {
+func (d *checkpointProvider) Identity(context.Context, string) (domain.AgentAccountIdentityCheck, error) {
 	return domain.AgentAccountIdentityCheck{Email: d.email, SignedIn: d.email != "", LoggedIn: true}, nil
 }
 
@@ -438,7 +438,7 @@ func TestAutomationConversationAPIKeyDefault(t *testing.T) {
 	host := startCheckpointFixture(t, ctx, root, t.TempDir(), st, &now, func(d *scheduledDriver) { d.checkpoint = true })
 	defer host.close()
 	// Codex reports an API key as logged in without a ChatGPT subscription.
-	provider := &checkpointDevice{fixtureCodex: &fixtureCodex{agentaccount.Codex{DeviceHome: t.TempDir()}}}
+	provider := &checkpointProvider{fixtureCodex: &fixtureCodex{agentaccount.Codex{DeviceHome: t.TempDir()}}}
 	host.sessions.manager.SetAgentAccounts(agentaccounts.New(st, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, slog.Default()))
 	const settings = `"target":"standalone","harness":"codex","approvalMode":"default","model":"model","effort":"low","rrule":"FREQ=MINUTELY","timezone":"UTC"`
 	const create = `"displayName":"Daily","kind":"worker","prompt":"summarize",`
@@ -469,6 +469,65 @@ func TestAutomationConversationAPIKeyDefault(t *testing.T) {
 	})
 }
 
+func TestAutomationConversationSavedLoginBeforeFirstRun(t *testing.T) {
+	for _, change := range []string{"warm cache", "at provider open"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			root := t.TempDir()
+			st, err := sqlitetest.Open(root)
+			require.NoError(t, err)
+			now := time.Now().UTC()
+			host := startCheckpointFixture(t, ctx, root, t.TempDir(), st, &now, func(d *scheduledDriver) { d.checkpoint = true })
+			defer host.close()
+			saved := domain.AgentAccount{ID: "chosen", Provider: domain.AgentAccountProviderCodex, Home: t.TempDir(), Email: "chosen@example.test", CreatedAt: now}
+			require.NoError(t, st.CreateAgentAccount(ctx, saved))
+			require.NoError(t, st.SetAgentAccountDefault(ctx, saved.Provider, saved.ID))
+			provider := &checkpointProvider{&fixtureCodex{agentaccount.Codex{DeviceHome: t.TempDir()}}, "CHOSEN@example.test"}
+			accounts := agentaccounts.New(st, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, slog.Default())
+			host.sessions.manager.SetAgentAccounts(accounts)
+			input := standaloneInput()
+			input.ContinueConversation = true
+			input.AccountID = saved.ID
+			a, err := host.svc.Create(ctx, input)
+			require.NoError(t, err)
+			require.Nil(t, a.CheckpointHead.ConversationInput)
+			preview := fmt.Sprintf(`{"automationId":%q}`, a.ID)
+			scheduleRequest(t, host.router, "POST", "automations/preview", preview, 200, nil)
+			// The driver reports work@example.test when the provider opens.
+			// Change the account probe too for the warm-cache case only.
+			if change == "warm cache" {
+				provider.email = "work@example.test"
+				require.NoError(t, accounts.ValidateAccount(ctx, input.Harness, saved.ID))
+				for _, id := range []string{saved.ID, ""} {
+					account, login, err := accounts.CheckpointLogin(ctx, input.Harness, id)
+					require.ErrorIs(t, err, ports.ErrAgentAccountSignedOut)
+					require.Empty(t, account)
+					require.Empty(t, login)
+				}
+				body := scheduleRequest(t, host.router, "POST", "automations/preview", preview, 400, nil)
+				require.Contains(t, body, "CONTINUATION_UNAVAILABLE")
+				require.NotContains(t, body, provider.email)
+				input.RequestID = "another"
+				_, err = host.svc.Create(ctx, input)
+				require.Error(t, err)
+			}
+			now = a.NextRunAt
+			require.Error(t, host.svc.Tick(ctx, now))
+			require.Empty(t, host.calls)
+			page, err := host.svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: a.ID})
+			require.NoError(t, err)
+			require.Len(t, page.Items, 1)
+			require.Equal(t, domain.AutomationRunFailed, page.Items[0].Status)
+			if change == "warm cache" {
+				require.Nil(t, page.Items[0].SessionID)
+			}
+			current, err := host.svc.Get(ctx, a.ID)
+			require.NoError(t, err)
+			require.Nil(t, current.CheckpointHead.ConversationInput)
+		})
+	}
+}
+
 func TestAutomationConversationDeviceLoginChanged(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
@@ -477,7 +536,7 @@ func TestAutomationConversationDeviceLoginChanged(t *testing.T) {
 	now := time.Now().UTC()
 	host := startCheckpointFixture(t, ctx, root, t.TempDir(), st, &now, func(d *scheduledDriver) { d.checkpoint = true })
 	defer host.close()
-	provider := &checkpointDevice{&fixtureCodex{agentaccount.Codex{DeviceHome: t.TempDir()}}, "work@example.test"}
+	provider := &checkpointProvider{&fixtureCodex{agentaccount.Codex{DeviceHome: t.TempDir()}}, "work@example.test"}
 	accounts := agentaccounts.New(st, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, slog.Default())
 	host.sessions.manager.SetAgentAccounts(accounts)
 	input := standaloneInput()
