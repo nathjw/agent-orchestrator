@@ -1968,6 +1968,30 @@ it.each([
 const pendingGrant = { markPending: true, hostId: "a", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } };
 const grantPreview = { ...preview, workerInstructions: "Use ao work-queue mark-pending", draftOnlyInstructions: "Leave drafts for human review." };
 
+it("keeps the pickup warning and full brief when Cron resolves to the saved daily timer", async () => {
+	const { user, server, previews, writes } = await authoring({ ...standalone, draftGrant: pendingGrant });
+	server.preview.mockImplementation(async body => json(body.cron === "0 10 * * *" ?
+		{ ...preview, rrule: standalone.rrule.replace("BYHOUR=9", "BYHOUR=10"), workerInstructions: grantPreview.draftOnlyInstructions } :
+		grantPreview));
+	await user.click(await screen.findByText("Edit"));
+	await user.click(button("Repeat"));
+	await user.click(await screen.findByRole("menuitem", { name: "Cron" }));
+	const summary = screen.getByRole("complementary");
+	for (const [cron, equivalent] of [["0 10 * * *", false], ["0 9 * * *", true]] as const) {
+		input("Five-field cron", cron);
+		await waitFor(() => expect(button("Save changes")).toBeEnabled());
+		expect(previews.at(-1)).toMatchObject({ cron });
+		expect(summary).toHaveTextContent(equivalent ? "pick them up immediately" : "Drafts only");
+		await user.click(button("Preview full brief"));
+		const brief = screen.getByRole("dialog");
+		expect(brief).toHaveTextContent(equivalent ? "ao work-queue mark-pending" : "Leave drafts for human review");
+		back();
+	}
+	await user.click(button("Save changes"));
+	await waitFor(() => expect(writes).toHaveLength(1));
+	expect(writes[0]).toEqual({ requestId: expect.any(String), expectedRevision: 1, rrule: standalone.rrule });
+});
+
 it.each(["Instructions", "Time zone"])("shows the effective Pending permission when editing %s", async field => {
 	const { user, server, writes } = await authoring({ ...standalone, harness: "codex", approvalMode: "default",
 		continueConversation: true, draftGrant: pendingGrant }, continuationCaps);

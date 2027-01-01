@@ -37,7 +37,7 @@ func TestAutomationDraftGrantHTTP(t *testing.T) {
 		require.Equal(t, status, w.Code, w.Body.String())
 		return w.Body.String()
 	}
-	const fields = `"target":"standalone","harness":"codex","approvalMode":"default","accountId":"test","model":"demo","effort":"low","useMemories":true,"memoryScope":"host","rrule":"FREQ=MINUTELY","timezone":"UTC"`
+	const fields = `"target":"standalone","harness":"codex","approvalMode":"default","accountId":"test","model":"demo","effort":"low","useMemories":true,"memoryScope":"host","rrule":"FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0","timezone":"UTC"`
 	const grant = `"draftGrant":{"hostId":"host","projectId":"app.api","laneId":"app-lane","expiresAt":"2026-05-01T00:00:00Z","maxDrafts":2,"lead":{"agent":"codex","agentConfig":{"model":"reviewed","permissions":"default"}}}`
 	const body = `{` + fields + `,"displayName":"Daily","kind":"worker","prompt":"proposal","requestId":"create",` + grant + `}`
 	const preview = `{` + fields + `,` + grant + `}`
@@ -99,6 +99,21 @@ func TestAutomationDraftGrantHTTP(t *testing.T) {
 	require.Contains(t, unchanged.WorkerInstructions, command)
 	require.Contains(t, unchanged.DraftOnlyInstructions, "Leave drafts for human review")
 	require.NotContains(t, unchanged.DraftOnlyInstructions, command)
+
+	// Both editors save the preview's anchored RRULE after a Cron conversion.
+	now = now.Add(time.Hour)
+	var equivalent PreviewAutomationResponse
+	require.NoError(t, json.Unmarshal([]byte(call("POST", "/preview", base+`,"cron":"0 9 * * *"}`, 200)), &equivalent))
+	require.Equal(t, saved.Automation.RRule, equivalent.RRule)
+	require.Equal(t, saved.Automation.Timezone, equivalent.Timezone)
+	require.Contains(t, equivalent.WorkerInstructions, command)
+	patch, err := json.Marshal(map[string]any{"expectedRevision": 1, "requestId": "equivalent", "rrule": equivalent.RRule})
+	require.NoError(t, err)
+	var preserved AutomationEnvelope
+	require.NoError(t, json.Unmarshal([]byte(call("PATCH", path, string(patch), 200)), &preserved))
+	require.Equal(t, saved.Automation.Revision, preserved.Automation.Revision)
+	require.True(t, preserved.Automation.DraftGrant.MarkPending)
+
 	changed := base + `,"timezone":"Australia/Brisbane"`
 	require.Contains(t, call("POST", "/preview", changed+","+renewed+"}", 200), command)
 	changedPreview := call("POST", "/preview", changed+"}", 200)

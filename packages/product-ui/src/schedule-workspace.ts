@@ -34,15 +34,21 @@ function draftAccess<T extends DraftGrant>(grant: T | undefined, preview: Brief 
 	return { draftGrant: grant, instructions: preview?.workerInstructions };
 }
 
+type Timer = { rrule: string; timezone: string };
 type ScheduleSettings = ScheduleRecipient & Retention & { displayName: string; enabled: boolean; effort?: string };
 
 // Neither editor renews Pending access. Compare the values that will be
 // saved, excluding inactive controls and whitespace discarded by the host.
 export function editedDraftAccess<T extends DraftGrant>(
-	saved: ScheduleSettings & { draftGrant?: T } | undefined,
-	next: ScheduleSettings & { savedFile: string | null }, scheduleChanged: boolean, preview?: Brief,
+	saved: ScheduleSettings & Timer & { draftGrant?: T; trigger?: { kind: string } } | undefined,
+	next: ScheduleSettings & { savedFile: string | null }, scheduleEdited: boolean, preview?: Brief & Timer,
 ) {
 	if (!saved || saved.projectId !== next.projectId) return draftAccess<T>(undefined, preview, false);
+	// Cron and presets can resolve to the same anchored rule. Both editors
+	// save the verified timer. Event edits have no timer preview.
+	const scheduleChanged = preview && saved.trigger?.kind !== "event"
+		? preview.rrule !== saved.rrule || preview.timezone !== saved.timezone
+		: scheduleEdited;
 	const changed = scheduleChanged || saved.enabled !== next.enabled || saved.displayName !== next.displayName.trim() ||
 		saved.prompt !== next.prompt.trim() || (saved.checkpointName || "") !== (next.savedFile || "") ||
 		!!saved.continueConversation !== !!next.continueConversation || !!saved.compactAfterSuccess !== !!next.compactAfterSuccess ||
