@@ -235,11 +235,12 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		} catch (failure) {
 			if (failure instanceof SaveRejected) {
 				setError(failure.message);
-				// The host checks PATCH receipts before revision, conversation
+				// The host checks PATCH receipts before revision, grant, conversation
 				// compatibility and generation. A proxy rejection is still uncertain.
 				const revisionConflict = write.id !== undefined && failure.code === "AUTOMATION_REVISION_CONFLICT";
 				const incompatible = write.id !== undefined && failure.status === 409 && failure.code === "CONVERSATION_INCOMPATIBLE";
-				if (pending && !revisionConflict && !incompatible && failure.code !== "CHECKPOINT_CHANGED") return;
+				const invalidGrant = failure.status === 400 && failure.code === "INVALID_DRAFT_GRANT";
+				if (pending && !revisionConflict && !incompatible && !invalidGrant && failure.code !== "CHECKPOINT_CHANGED") return;
 				setEdit({ ...edit, pending: undefined });
 				if (revisionConflict) {
 					setConflict(true);

@@ -3294,3 +3294,40 @@ it("keeps the latest workspace grant in a title-only PATCH after a concurrent mo
 	expect(writes[1]).toEqual({ displayName: "Renamed", requestId: expect.any(String), expectedRevision: 2 });
 	expect(server.item.draftGrant).toEqual(grant);
 });
+
+it("unlocks an expired draft grant only after a definitive Check save rejection", async () => {
+	const { user, server, writes } = await authoring({ ...standalone, draftGrant: grant }, grantCaps);
+	server.save.mockRejectedValueOnce(new TypeError("connection lost"))
+		.mockResolvedValueOnce(json({ code: "INVALID_DRAFT_GRANT", message: "Rate limited" }, 429))
+		.mockResolvedValueOnce(json({ code: "INVALID_DRAFT_GRANT", message: "Host rejected the expired grant" }, 400));
+	await user.click(button("Edit"));
+	const expiry = "Expires (local time)";
+	const prompt = "Keep this edit while renewing access";
+	const now = Date.now;
+	const short = localExpiry(new Date(now() + 5 * 60_000).toISOString());
+	input("Instructions", prompt);
+	input(expiry, short);
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText(/Save unconfirmed/);
+	vi.spyOn(Date, "now").mockImplementation(() => now() + 10 * 60_000);
+	await user.click(button("Check save"));
+	await screen.findByText(/Rate limited/);
+	expect(screen.getByLabelText(expiry)).toBeDisabled();
+	expect(screen.getByText(/Save unconfirmed/)).toBeVisible();
+	await user.click(button("Check save"));
+	await screen.findByText(/Host rejected the expired grant/);
+	expect(writes).toEqual([writes[0], writes[0], writes[0]]);
+	expect(screen.queryByText(/Save unconfirmed/)).toBeNull();
+	expect(screen.getByLabelText("Instructions")).toHaveValue(prompt);
+	expect(screen.getByLabelText(expiry)).toBeEnabled();
+	expect(button("Save changes")).toBeDisabled();
+	const renewed = localExpiry(new Date(now() + 60 * 60_000).toISOString());
+	input(expiry, renewed);
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[3]).toEqual({ requestId: expect.any(String), expectedRevision: 1, prompt,
+		draftGrant: { ...grant, expiresAt: new Date(renewed).toISOString() } });
+	expect(writes[3].requestId).not.toBe(writes[0].requestId);
+});

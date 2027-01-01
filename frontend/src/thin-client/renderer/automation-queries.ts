@@ -367,7 +367,7 @@ export async function controlAutomation(host: RemoteHost, d: Decision, check: bo
 	const status = result.response.status;
 	if (currentConnection(host) && (status === 501 || status >= 400 && status < 500 && status !== 408)) {
 		if (status === 401 || apiErrorCode(result.error) === "DEVICE_REVOKED") reject(host);
-		throw new SaveRejected(apiErrorMessage(result.error, "Request declined. Review settings and refresh."), apiErrorCode(result.error));
+		throw new SaveRejected(apiErrorMessage(result.error, "Request declined. Review settings and refresh."), apiErrorCode(result.error), status);
 	}
 	return read(host, result);
 }
