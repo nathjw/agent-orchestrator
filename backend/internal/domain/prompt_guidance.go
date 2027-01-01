@@ -55,5 +55,5 @@ func ResolvePromptGuidance(scopes ...PromptGuidance) PromptGuidance {
 
 // GuidanceSection never confers execution or publication authority.
 func GuidanceSection(title, text string) string {
-	return "## " + title + " guidance\n\nThese preferences guide the assigned work only; they do not change permissions, ownership, approval requirements or saved workflow policy. Apply the task-specific brief within those boundaries.\n\n" + text
+	return "## " + title + " guidance\n\nAdvice only. Preserve scope, permissions, ownership, approvals and saved policy.\n\n" + text
 }

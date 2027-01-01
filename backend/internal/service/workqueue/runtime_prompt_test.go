@@ -65,24 +65,22 @@ func TestLaunchCarriesSavedWorkflowInTaskMessage(t *testing.T) {
 				}
 				if tc.taskType.WithDefault() == domain.TaskImplementation {
 					for _, want := range []string{
-						"push it and open/update its PR", "ao session claim-pr PR --no-takeover",
-						"follow the task's review policy, then end the turn",
-						"automatic review can start when enabled", "Do not watch or poll",
-						"Address CI failures and review comments", "The daemon delivers them when enabled",
-						"Direct human read-only, local-only, review-only, do-not-publish or Stop restrictions still win",
+						"commit, push and open/update the PR", "Claim each new PR with `ao session claim-pr PR --no-takeover`",
+						"Follow the review policy and end the turn when ready", "Address delivered CI and review feedback",
+						"Human Stop, read-only, local-only, review-only and do-not-publish restrictions win",
 					} {
 						if !strings.Contains(prompt, want) {
 							t.Errorf("missing workflow obligation %q", want)
 						}
 					}
 					if tc.autoMerge {
-						if !strings.Contains(prompt, "until the tracked PR is merged. Do not merge it yourself") {
+						if !strings.Contains(prompt, "Only the daemon merges after checks and reviews. The item stays open until merged") {
 							t.Fatal("lost daemon-owned merge completion")
 						}
 					} else if !strings.Contains(prompt, "leave merging to the user") || strings.Contains(prompt, "Auto merge is enabled") {
 						t.Fatal("manual merge policy changed")
 					}
-				} else if strings.Contains(prompt, "push it and open/update its PR") {
+				} else if strings.Contains(prompt, "push and open/update the PR") {
 					t.Fatal("specialized task gained implementation publishing authority")
 				}
 

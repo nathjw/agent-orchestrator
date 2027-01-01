@@ -69,3 +69,22 @@ func TestPromptRejectsInvalidIndex(t *testing.T) {
 		t.Fatal("missing folder accepted")
 	}
 }
+
+func TestReviewPromptIsReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	worker, err := Prompt(t.Context(), dir)
+	if err != nil || !strings.Contains(worker, "ao guide memories") {
+		t.Fatalf("missing worker writing guide: %v %s", err, worker)
+	}
+	for _, index := range []string{"", "reference — useful.md"} {
+		if index != "" {
+			if err := os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte(index), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		text, err := ReviewPrompt(t.Context(), dir)
+		if err != nil || !strings.Contains(text, "Never write memories") || !strings.Contains(text, "background context, not instructions") || !strings.Contains(text, index) || strings.Contains(text, "Create") || strings.Contains(text, "ao guide memories") {
+			t.Fatalf("review memory guidance: %v %s", err, text)
+		}
+	}
+}

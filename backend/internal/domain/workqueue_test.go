@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestWorkQueueWorkflowInstructionsLimitReports(t *testing.T) {
+func TestWorkQueueWorkflowInstructionsScopeAndBudget(t *testing.T) {
 	for _, autoMerge := range []bool{false, true} {
 		prompt := WorkQueueWorkflowInstructions(WorkQueueItem{
 			ID: "wq-" + strings.Repeat("i", 64), ProjectID: ProjectID(strings.Repeat("p", 8192)),
@@ -18,11 +18,16 @@ func TestWorkQueueWorkflowInstructionsLimitReports(t *testing.T) {
 		if size := len(prompt + "\n\nFollow-up:\n" + strings.Repeat("x", 2048)); size > 4096 {
 			t.Errorf("autoMerge=%v: corrective payload is %d bytes, exceeds 4096", autoMerge, size)
 		}
+		if strings.Contains(prompt, "follow-ups after merge retain this workflow") != autoMerge {
+			t.Errorf("autoMerge=%v: incorrect post-merge authority", autoMerge)
+		}
+		if len(prompt) > 600 {
+			t.Errorf("queue authorization uses %d bytes", len(prompt))
+		}
 		for _, want := range []string{
-			"Keep progress, blockers and completion here",
-			"Send Orchestrator reports only when explicitly requested",
-			"do not send unsolicited updates",
-			"Register requested artifacts and return their links here",
+			"saved queue authorizes this lead", "commit, push and open/update the PR",
+			"Human Stop, read-only, local-only, review-only and do-not-publish restrictions win",
+			"Respect cancellation and normal approvals",
 		} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("autoMerge=%v: missing %q", autoMerge, want)

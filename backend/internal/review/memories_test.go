@@ -39,7 +39,7 @@ func TestReviewerMemoryOptInLaunchRefreshRestore(t *testing.T) {
 					}
 					for _, file := range []string{inv.SystemPromptFile, inv.TaskPromptFile} {
 						text, err := os.ReadFile(file)
-						if err != nil || strings.Contains(string(text), current) != want {
+						if err != nil || strings.Contains(string(text), current) != (want && file == inv.TaskPromptFile) {
 							t.Fatalf("memory inclusion %s: %v", file, err)
 						}
 					}
@@ -54,8 +54,17 @@ func TestReviewerMemoryOptInLaunchRefreshRestore(t *testing.T) {
 					t.Fatal(err)
 				}
 				text, err := os.ReadFile(inv.SystemPromptFile)
+				if err != nil || strings.Contains(string(text), "MEMORY") {
+					t.Fatal("idle restore pinned the memory index")
+				}
+				spec.RunID = "next"
+				next, err := l.prepareInvocation(t.Context(), spec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				text, err = os.ReadFile(next.TaskPromptFile)
 				if err != nil || strings.Contains(string(text), current) != want || strings.Contains(string(text), "FIRST MEMORY") {
-					t.Fatal("restore did not refresh memories")
+					t.Fatal("next task did not refresh memories")
 				}
 				failure = errors.New("unreadable memory index")
 				_, err = l.prepareInvocation(t.Context(), spec)

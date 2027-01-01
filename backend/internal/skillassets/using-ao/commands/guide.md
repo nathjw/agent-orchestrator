@@ -12,6 +12,7 @@ failures exit 1. The revision is a SHA-256 of the guide content.
 
 The same content is installed at `using-ao/guides/TOPIC.md` beneath the skill root
 supplied in the session prompt. Use that absolute fallback if the command is
-unavailable. Re-read relevant guidance after a version/policy change or an error
-showing different behavior. Native reviewer transports keep their existing
-restricted submission/inspection surface; these guides target task agents.
+unavailable. Reuse guidance across turns. Refresh after a version/policy change,
+an error showing different behavior or context loss after compaction. These guides
+target task agents. Native reviewers retain restricted inspection and submission
+commands.
