@@ -38,7 +38,7 @@ export function DraftSettings({ c, owner, grant, agent, access, change, refresh 
 				<Choice label="Destination project" value={grant.projectId} change={projectId => update({ projectId, laneId: "", lead: {} })}
 					rows={[["", "Choose a project", true], ...projectChoices(c).map(({ value, label }): [string, string] => [value, label])]} />}
 			{grant.projectId && <Choice label="Destination lane" value={grant.laneId}
-				change={id => update(selectLane(id, current?.settings.worker || "", current?.selected?.id, current?.settings.effort))}
+				change={id => update(selectLane(id, current?.settings.worker || "", current?.selected?.id, current?.settings.effort || current?.selected?.defaultEffort))}
 				rows={[["", "Choose a lane", true], ...access.options.map(({ value, label }): [string, string] => [value, label])]} />}
 			{access.issue && <><p role="alert">{access.issue}</p><button className="ghost" onClick={refresh}>Refresh settings</button></>}
 			{access.paused && <p className="hint">{pausedLane}</p>}

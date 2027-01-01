@@ -20,7 +20,7 @@ import { join } from "./WorkFacts";
 import { HostError, type Automation, type AutomationPreview, type PairedClient, type PreviewFields } from "./client";
 import { useLive, useWriteState } from "./discovery";
 import { activeEvent, capabilities, changes, checkReceipt, editable, initialDraft, modes, previewSchedule, selectionOf,
-	ruleText, scheduleIssue, writingIssue, type ScheduleDraft } from "./schedule";
+	onlyRevoking, rebaseSchedule, restoreGrant, ruleText, scheduleIssue, writingIssue, type ScheduleDraft } from "./schedule";
 import { bridgeIdentifier, useConversationSource, type Schedule } from "./automationModel";
 import { classify } from "./writes";
 
@@ -111,12 +111,13 @@ function receiptChecked(cause: unknown) {
 // identity, so neither the folder key nor device details enter phone storage.
 const reviews = new WeakMap<ScheduleDraft, DraftReview>();
 
-export function AutomationEditor({ author, draft, host, row, current, saved, refresh, reset }: {
+export function AutomationEditor({ author, draft: stored, host, row, current, saved, refresh, reset }: {
 	reset?: React.ReactNode;
 	author: Author; draft: ScheduleDraft; host: string; row?: Automation; current: boolean;
 	saved: (row: Automation, memoryKey?: string) => void; refresh: () => void;
 }) {
 	const { scope, client, ready, catalog, entries, sources, title, rename, prompt, store: save, clear, close, target } = author;
+	const draft = restoreGrant(stored, row);
 	const { base, timing, pending, projectId = "" } = draft;
 	const event = activeEvent(draft);
 	const project = projectId || "";
@@ -142,7 +143,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	const [error, report] = useState("");
 	const conflict = !!base && !!row && row.revision !== base.revision;
 	const supported = c && !workspaceError && (!project || bridgeIdentifier(project)) && current && (!target || row && editable(row, c, entries));
-	const reviewed = reviews.get(draft) ?? {};
+	const reviewed = reviews.get(stored) ?? {};
 	const agent = useScheduledAgent(client, c, profile, { ...reviewed, resolved: draft.resolved }, project);
 	function store(next: ScheduleDraft, review = reviewed) {
 		reviews.set(next, review);
@@ -207,9 +208,10 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	const refreshAll = () => { access.refresh(); sources.refresh(); catalog.refresh(); if (needsRead) scoped.refresh(); agent.refresh(); refresh(); query.refresh(); };
 	const writing = writingIssue(title, prompt);
 	const disabled = saving || !!pending;
-	const canPreview = !!preview || !invalid && !!trigger && supported && agent.valid && !conflict;
-	const allowed = !saving && supported && ready && !invalid && !!title.trim() && !!prompt.trim() && !writing &&
-		agent.valid && (!!pending || canPreview && !conflict && !access.checking);
+	const canPreview = !!preview || !!trigger && supported && agent.valid && !invalid && !conflict;
+	const revokeOnly = !!(base && target && row && onlyRevoking(draft, row, title, prompt));
+	const allowed = !saving && supported && ready && (revokeOnly ? !!c.draftGrantHostId : !invalid && !!title.trim() && !!prompt.trim() && !writing &&
+		agent.valid && (!!pending || canPreview && !conflict && !access.checking));
 	function cancel() {
 		if (lock.current) return;
 		const original = c && initialDraft(c, row, entries);
@@ -219,7 +221,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		else clear();
 	}
 	function saveChanges() {
-		const decision = base && row && !pending && scheduleReview(row, { ...profile, ...policy, projectId, prompt, savedFile: file });
+		const decision = base && row && !pending && !revokeOnly && scheduleReview(row, { ...profile, ...policy, projectId, prompt, savedFile: file });
 		if (decision) show(decision);
 		else void submit();
 	}
@@ -230,7 +232,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		report("");
 		const signal = lifetime.current!.signal;
 		const guard = triggerGuard(client, project, trigger?.scope, draft.draftGrant?.projectId);
-		const attempt = pending ?? { policy, grantChange, requestId: crypto.randomUUID(), rrule: changed.rrule || changed.cron ? preview!.rrule : undefined,
+		const attempt = pending ?? { policy, revokeOnly, grantChange, requestId: crypto.randomUUID(), rrule: changed.rrule || changed.cron ? preview!.rrule : undefined,
 			...chatChanges, confirmCheckpointGeneration: review?.generation, ...(fileChange && { checkpointName: file ?? "" }) };
 		const body = { ...profile, ...attempt.grantChange,
 			...(attempt.continueConversation !== undefined && { continueConversation: attempt.continueConversation }),
@@ -244,6 +246,19 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			store({ ...draft, pending: attempt });
 			await durable();
 			const { author: fresh } = await capabilities(client, signal, project);
+			if (revokeOnly && target && base && row) {
+				if (!fresh?.draftGrantHostId || !fresh.conditionalUpdates || !guard.current()) throw new Error();
+				const result = await client.write("updateAutomation", { automationId: target.automationId, body: {
+					requestId: attempt.requestId, expectedRevision: base.revision, revokeDraftGrant: true,
+				} }, guard, signal, dispatched);
+				if (signal.aborted || client.signal.aborted || guard.continuity !== client.continuity) return;
+				const receipt = checkReceipt(result.body.automation, row, project);
+				if (receipt.draftGrant || receipt.revision !== base.revision + 1) throw new Error();
+				clear();
+				client.invalidate();
+				saved(receipt, reviewed.memory);
+				return;
+			}
 			if (!fresh || conversationIssue(fresh.agents.find(a => a.harness === profile.harness), selection, conversationBase) ||
 				attempt.checkpointName !== undefined && !supportsFile(fresh) || workspaceIssue(fresh, projectId, base && (base.projectId ?? ""))) throw new HostError("getAutomationCapabilities", 501);
 			if (attempt.grantChange?.revokeDraftGrant && !fresh.draftGrantHostId ||
@@ -380,7 +395,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		{panel === "compare" && row && base && <Sheet title="Automation changed" close={dismiss} actions={<>
 			<button className="secondary" onClick={dismiss}>Keep editing</button>
 			<button disabled={!supported || !!pending} onClick={() => {
-				store({ ...draft, draftGrant: row.projectId !== project || base.projectId !== row.projectId ? undefined : draft.draftGrant, enabled: row.enabled, base: initialDraft(c!, row, entries).base });
+				store(rebaseSchedule(draft, initialDraft(c!, row, entries)));
 				report("Review your replacement settings before saving.");
 				dismiss();
 			}}>Use my edits</button>

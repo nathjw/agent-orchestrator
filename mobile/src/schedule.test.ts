@@ -3,7 +3,7 @@ import type { EventEntry } from "./client";
 import { expect, it } from "vitest";
 import { scheduleReview } from "../../packages/product-ui/src/schedule-workspace";
 import type { Automation, AutomationCapabilities } from "./client";
-import { activeEvent, available, canPauseTaskTrigger, changes, checkReceipt, editable, initialDraft, modes, ruleText, scheduleIssue, writingIssue } from "./schedule";
+import { activeEvent, available, canPauseTaskTrigger, changes, checkReceipt, editable, initialDraft, onlyRevoking, rebaseSchedule, restoreGrant, modes, ruleText, scheduleIssue, writingIssue } from "./schedule";
 
 const profile = { useMemories: false, memoryScope: "", harness: "codex", model: "demo", accountId: "work", approvalModes: ["default"], memoryStatus: "unconfigured", approvalMode: "default" };
 const c: AutomationCapabilities = {
@@ -127,4 +127,33 @@ it("keeps task sources independent of workspace, agent, approval and memories wi
 	expect(activeEvent(timer)).toBeUndefined();
 	expect(activeEvent({ ...timer, triggerKind: "event" })).toEqual(event);
 	expect(changes(timer)).toMatchObject({ timezone: draft.timing.timezone, rrule: ruleText(draft.timing) });
+});
+
+const granted = { ...row, draftGrant: { hostId: "host", projectId: "lab", laneId: "triage", maxDrafts: 1,
+	expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex", agentConfig: { model: "demo", permissions: "default" } } } };
+
+it("adopts a concurrent revocation unless Work items was explicitly changed", () => {
+	const original = initialDraft(c, granted);
+	const current = initialDraft(c, { ...row, revision: row.revision + 1 });
+	expect(rebaseSchedule(original, current).draftGrant).toBeUndefined();
+	const edited = { ...original, draftGrant: { ...granted.draftGrant, maxDrafts: 2 } };
+	expect(rebaseSchedule(edited, current).draftGrant).toEqual(edited.draftGrant);
+	expect(rebaseSchedule(edited, { ...current, projectId: "another" }).draftGrant).toBeUndefined();
+});
+
+it("distinguishes legacy settings and retries from explicit Off across checkpoint serialization", () => {
+	const draft = initialDraft(c, granted);
+	delete draft.draftGrant;
+	const off = restoreGrant(JSON.parse(JSON.stringify(draft)), granted);
+	expect(off.draftGrant).toBeUndefined();
+	expect(onlyRevoking(off, granted, row.displayName, row.prompt)).toBe(true);
+	expect(onlyRevoking({ ...off, continueConversation: true }, granted, row.displayName, row.prompt)).toBe(false);
+	expect(onlyRevoking(off, granted, row.displayName, "Changed")).toBe(false);
+	expect(onlyRevoking({ ...off, profile: { ...off.profile, accountId: "" } }, granted, row.displayName, row.prompt)).toBe(false);
+	delete draft.base!.grant;
+	expect(restoreGrant(draft, granted).draftGrant).toEqual(granted.draftGrant);
+	const pending = { requestId: "once" };
+	const retry = restoreGrant({ ...draft, pending }, { ...granted, revision: row.revision + 1 });
+	expect(retry.pending).toEqual(pending);
+	expect(retry.draftGrant).toEqual(granted.draftGrant);
 });

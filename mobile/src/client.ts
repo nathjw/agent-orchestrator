@@ -62,7 +62,7 @@ export type NewAutomation = Pick<GrantChange, "draftGrant"> & Authored & { enabl
 	(EventFields | { trigger?: never; timezone: string; rrule: string }) &
 	WorkspaceFields & { kind: "worker" };
 export type AutomationPatch = { requestId: string; expectedRevision: number } &
-	({ enabled: boolean } | GrantChange & Authored & (EventFields | { trigger?: { kind: "timer" }; timezone?: string; rrule?: string }) & (WorkspaceFields | { target?: never }) & { confirmCheckpointGeneration?: number });
+	({ enabled: boolean } | { revokeDraftGrant: true } | GrantChange & Authored & (EventFields | { trigger?: { kind: "timer" }; timezone?: string; rrule?: string }) & (WorkspaceFields | { target?: never }) & { confirmCheckpointGeneration?: number });
 type AutomationPage = Required<Pick<NonNullable<operations["listAutomationRuns"]["parameters"]["query"]>, "limit" | "cursor">>;
 export type Scope = Readonly<{ handle: string; generation: string }>;
 export type Change = { type: string; seq: string; projectId: string; sessionId: string };

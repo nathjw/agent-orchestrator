@@ -154,7 +154,12 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const validTrigger = event ? test.ready && !catalog.isFetching : !!result && !preview.isFetching;
 	const validFields = validName && bytes > 0 && bytes <= 4096 && !invalid && validTrigger;
 	const validBase = !base || (!!current.data && !current.error && (toggle ? canToggle(current.data) : editable(current.data)) && summary.length > 0);
-	const ready = available && (pausing || (!loginChanged && !checkingCapabilities && selection.ready && !reviewMemory && !chatError)) && (!!pending || (!stale && validBase && (pausing || !access.issue && !access.checking && (toggle && event || validFields))));
+	// Revocation alone does not launch a worker. Keep the narrow write
+	// available even if the saved login can no longer produce a preview.
+	const revokeOnly = !!base?.draftGrant && !draft.draftGrant && !toggle &&
+		JSON.stringify({ ...edit.initial, draftGrant: undefined }) === JSON.stringify(draft);
+	const ready = available && (revokeOnly ? !!caps?.draftGrantHostId && (!!pending || !stale && validBase) :
+		(pausing || (!loginChanged && !checkingCapabilities && selection.ready && !reviewMemory && !chatError)) && (!!pending || (!stale && validBase && (pausing || !access.issue && !access.checking && (toggle && event || validFields)))));
 	const change = (patch: Partial<Draft>) => {
 		if (sending.current || pending) return;
 		setError("");
@@ -175,7 +180,11 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		try {
 			// A directory can change without changing the scope. A failed preflight
 			// has not dispatched a write and must not create an uncertain receipt.
-			if (!pausing && (draft.continueConversation || draft.useMemories || write.body.checkpointName != null || draft.draftGrant || base?.draftGrant)) {
+			if (revokeOnly && !pending && !(await recheckCapabilities().catch(() => undefined))?.draftGrantHostId) {
+				setError("Could not verify draft creation support. Refresh settings.");
+				return;
+			}
+			if (!revokeOnly && !pausing && (draft.continueConversation || draft.useMemories || write.body.checkpointName != null || draft.draftGrant || base?.draftGrant)) {
 				const fresh = await recheckCapabilities().catch(() => undefined);
 				if (!pending && (draft.draftGrant || base?.draftGrant)) {
 					if (!fresh?.draftGrantHostId) {
@@ -204,12 +213,12 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 					return;
 				}
 			}
-			if (!pausing && (draft.continueConversation || event && !toggle) && !await selection.recheckLogin(attempt.loginKey)) {
+			if (!revokeOnly && !pausing && (draft.continueConversation || event && !toggle) && !await selection.recheckLogin(attempt.loginKey)) {
 				setError(pending ? "The login changed. Restore the reviewed login before checking this save." :
 					draft.continueConversation ? "The login changed. Check the account before continuing this conversation." : "The login changed. Check the account before saving.");
 				return;
 			}
-			if (!pausing && selection.recheckDefaults && !await selection.recheckDefaults()) {
+			if (!revokeOnly && !pausing && selection.recheckDefaults && !await selection.recheckDefaults()) {
 				setError("Check the current project model and effort before saving.");
 				return;
 			}
@@ -246,7 +255,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	};
 	const staleReview = review?.generation !== undefined && review.generation !== (current.data?.checkpointGeneration ?? 0);
 	const save = () => {
-		const decision = base && !pending && scheduleReview(current.data ?? base, draft);
+		const decision = base && !revokeOnly && !pending && scheduleReview(current.data ?? base, draft);
 		if (decision) confirm(decision);
 		else void submit();
 	};
@@ -402,7 +411,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 							</fieldset>
 							<DraftSettings caps={options} owner={draft.projectId} grant={draft.draftGrant} access={access}
 								disabled={!!pending || busy || !available || draft.projectId === null} agent={draft.harness}
-								model={selection.model?.id || selection.modelId} effort={selection.effort}
+								model={selection.model?.id || selection.modelId} effort={selection.effort || selection.model?.defaultEffort}
 								change={draftGrant => change({ draftGrant })} />
 						</fieldset>
 						<fieldset className="min-w-0 space-y-4 border-t pt-4">

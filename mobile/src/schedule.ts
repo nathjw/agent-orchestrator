@@ -1,7 +1,8 @@
-import { supportsContext, type Conversation } from "../../packages/product-ui/src/schedule-conversation";
+import { conversationChanges, conversationPolicy, supportsContext, type Conversation } from "../../packages/product-ui/src/schedule-conversation";
 import { eventDraft, knownTaskTrigger, taskTrigger, timer, type EventDraft } from "./automationEvents";
 import { HostError, type Automation, type AutomationCapabilities, type EventEntry, type PairedClient, type PreviewFields,
 	type GrantChange, type ScheduleFields, type ScheduleSelection } from "./client";
+import { sameGrant } from "../../packages/product-ui/src/schedule-drafts";
 import { supportsFile } from "../../packages/product-ui/src/schedule-file";
 import { projectChoices, validRepositories, type Workspace } from "../../packages/product-ui/src/schedule-workspace";
 import { bridgeIdentifier, validDefinition } from "./automationModel";
@@ -25,12 +26,13 @@ export interface ScheduleDraft extends Conversation {
 	triggerKind?: "timer" | "event";
 	event?: EventDraft;
 	enabled: boolean;
-	base?: { event?: boolean; projectId?: string; revision: number; rrule: string; timezone: string };
+	// Null records Off. Older encrypted drafts did not record this field.
+	base?: { grant?: Automation["draftGrant"] | null; event?: boolean; projectId?: string; revision: number; rrule: string; timezone: string };
 	// IDs only. Login details and memory preview keys never enter the draft.
 	resolved?: string;
 	// Bind an interrupted save to the locked draft and the exact previewed
 	// anchor. Reopening this copy never authorizes dispatch.
-	pending?: Conversation & { grantChange?: GrantChange; policy?: Required<Conversation>; requestId: string; rrule?: string; confirmCheckpointGeneration?: number; checkpointName?: string };
+	pending?: Conversation & { revokeOnly?: boolean; grantChange?: GrantChange; policy?: Required<Conversation>; requestId: string; rrule?: string; confirmCheckpointGeneration?: number; checkpointName?: string };
 }
 
 const bounded = (value: string | undefined, limit: number) => typeof value === "string" && !!value.trim() && value.length <= limit && !/[\x00-\x1f\x7f-\x9f]/.test(value);
@@ -121,7 +123,32 @@ export function initialDraft(c: AutomationCapabilities, row?: Automation, source
 	if ((!row || event) && !choices.includes(timing.repeat)) timing.repeat = choices[0];
 	return { draftGrant: row?.draftGrant, projectId: row?.projectId ?? (c.standalone ? "" : null), timing, enabled: row?.enabled ?? true,
 		triggerKind: event ? "event" : "timer", event, profile: row ? selectionOf(row) : newAgent(""),
-		base: row && { event: !!event, projectId: row.projectId, revision: row.revision, rrule: row.rrule, timezone: row.timezone } };
+		base: row && { grant: row.draftGrant ?? null, event: !!event, projectId: row.projectId, revision: row.revision, rrule: row.rrule, timezone: row.timezone } };
+}
+
+export function restoreGrant(draft: ScheduleDraft, row?: Automation): ScheduleDraft {
+	if (!row || !draft.base || draft.base.grant !== undefined) return draft;
+	const sameScope = (draft.projectId ?? "") === row.projectId && (draft.base.projectId ?? "") === row.projectId;
+	return { ...draft, base: { ...draft.base, grant: row.draftGrant ?? null },
+		draftGrant: sameScope ? draft.draftGrant ?? row.draftGrant : undefined };
+}
+
+export function rebaseSchedule(draft: ScheduleDraft, current: ScheduleDraft): ScheduleDraft {
+	const switched = draft.projectId !== current.projectId || draft.base?.projectId !== current.projectId;
+	const untouched = sameGrant(draft.base?.grant ?? undefined, draft.draftGrant);
+	return { ...draft, enabled: current.enabled, base: current.base,
+		draftGrant: switched ? undefined : untouched ? current.draftGrant : draft.draftGrant };
+}
+
+export function onlyRevoking(draft: ScheduleDraft, row: Automation, title: string, prompt: string) {
+	if (draft.pending) return draft.pending.revokeOnly === true;
+	return !!row.draftGrant && !draft.draftGrant && draft.base?.revision === row.revision &&
+		draft.projectId === row.projectId && draft.enabled === row.enabled && title === row.displayName && prompt === row.prompt &&
+		!Object.keys(conversationChanges(conversationPolicy(draft, row), row)).length &&
+		(draft.savedFile === undefined || (draft.savedFile || "") === (row.checkpointName || "")) &&
+		JSON.stringify(selectionOf(draft.profile)) === JSON.stringify(selectionOf(row)) &&
+		(knownTaskTrigger(row.trigger) ? JSON.stringify(activeEvent(draft)) === JSON.stringify(eventDraft(row.trigger)) :
+			timer(row.trigger) && !activeEvent(draft) && !Object.keys(changes(draft)).length);
 }
 
 export function ruleText(t: Timing) {

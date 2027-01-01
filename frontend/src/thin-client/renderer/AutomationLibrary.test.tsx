@@ -3132,7 +3132,7 @@ const grant = { hostId: "host", projectId: "demo", laneId: "maintenance", maxDra
 	lead: { agent: deepseek.harness, agentConfig: { model: "demo", permissions: "default", effort: "medium" } } };
 
 it("opts in separately, checks the reviewed lane and revokes draft creation without changing the scheduled worker", async () => {
-	const { user, previews, writes, server } = await authoring(standalone, grantCaps);
+	const { user, previews, writes, server } = await authoring({ ...standalone, effort: "" }, grantCaps);
 	await user.click(button("Edit"));
 	const toggle = () => screen.getByRole("switch", { name: "Create work items" });
 	expect(toggle()).not.toBeChecked();
@@ -3160,7 +3160,7 @@ it("opts in separately, checks the reviewed lane and revokes draft creation with
 	await user.click(button("No repository"));
 	expect(toggle()).not.toBeChecked();
 	await waitFor(() => expect(button("Save changes")).toBeEnabled());
-	expect(previews.at(-1)).toMatchObject({ revokeDraftGrant: true });
+	await waitFor(() => expect(previews.at(-1)).toMatchObject({ revokeDraftGrant: true }));
 	await user.click(button("Save changes"));
 	await screen.findByText("Next run");
 	expect(server.item?.draftGrant).toBeUndefined();
@@ -3238,4 +3238,18 @@ it("rechecks the saved lane before dispatch and preserves the edits on denial", 
 	expect(writes).toHaveLength(1);
 	expect(limit).toHaveValue(2);
 	expect(server.item?.draftGrant?.maxDrafts).toBe(3);
+});
+
+it("can revoke alone when the saved login is gone, without bypassing checks on other edits", async () => {
+	const { user, writes } = await authoring({ ...standalone, accountId: "lost", draftGrant: grant },
+		{ ...grantCaps, agents: [{ ...deepseek, unavailable: "Login missing" }] });
+	await user.click(button("Edit"));
+	await user.click(screen.getByRole("switch", { name: "Create work items" }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	input("Name", "Another edit");
+	expect(button("Save changes")).toBeDisabled();
+	input("Name", standalone.displayName);
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes).toEqual([{ requestId: expect.any(String), expectedRevision: 1, revokeDraftGrant: true }]);
 });

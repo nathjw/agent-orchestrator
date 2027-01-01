@@ -62,11 +62,16 @@ export function automationHost() {
 			if (op === "getProjectWorkQueue") {
 				reply({ status: 200, body: { queue: { projectId: "lab-0", running: false, revision: 1 }, defaults: settings,
 					lanes: [{ id: window.invalidLane ? "replacement" : "survey", projectId: "lab-0", name: "Maintenance", paused: !!window.pausedLane, maxConcurrency: 2 }],
-					items: window.invalidLane ? [] : [item] } });
+					items: window.invalidLane || window.removedProposal ? [] : [item] } });
+				return true;
+			}
+			if (op === "deleteWorkQueueItem" && args.itemId === "proposal") {
+				window.removedProposal = true;
+				reply({ status: 200, body: { ok: true } });
 				return true;
 			}
 			if (op === "getWorkQueueItem") {
-				reply(args.itemId === "deleted" ? { status: 404, body: { code: "WORK_ITEM_NOT_FOUND" } } :
+				reply(args.itemId === "deleted" || args.itemId === "proposal" && window.removedProposal ? { status: 404, body: { code: "WORK_ITEM_NOT_FOUND" } } :
 					args.itemId === "denied" ? { status: 403, body: { code: "FORBIDDEN" } } : { status: 200, body: { item } });
 				return true;
 			}
@@ -235,6 +240,7 @@ export function automationHost() {
 				...(input.target === "standalone" ? { projectId: "" } : {}),
 				...(input.confirmCheckpointGeneration !== undefined && { checkpointGeneration: input.confirmCheckpointGeneration + 1 }),
 				id: current?.id ?? "new-" + rows.length, revision: (current?.revision ?? 0) + 1 };
+			if (input.revokeDraftGrant) delete automation.draftGrant;
 			if (automation.trigger?.kind === "event") Object.assign(automation, { timezone: "", rrule: "", nextRunAt: "" });
 			if (automation.trigger?.kind === "timer") { delete automation.trigger; automation.nextRunAt = morning.nextRunAt; }
 			if (!prior) save([...rows.filter(row => row.id !== automation.id), automation]);
@@ -1600,6 +1606,13 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 		await page.evaluate(() => { window.changedDraft = true; window.ordered("lab-0"); });
 		await button(/Now · Pending · v2/).waitFor();
 		await shot("changed-proposal");
+		await button(/Open work item/).tap();
+		await button("More").tap();
+		await button("Delete work item").tap();
+		await button("Delete item").tap();
+		await page.getByText("3 drafts created").waitFor();
+		await page.getByText(/since been deleted/).nth(1).waitFor();
+		assert.equal(await button(/Open work item/).count(), 0);
 	}
 	await back();
 	await back();
@@ -1652,7 +1665,82 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 	assert.equal(sent.draftGrant.projectId, "lab-0");
 	assert.equal(sent.draftGrant.laneId, "survey");
 	assert.equal(sent.draftGrant.lead.agentConfig.model, "gpt-5.4");
+	assert.equal(sent.effort, "");
+	assert.equal(sent.draftGrant.lead.agentConfig.effort, "low");
 	assert.equal(sent.memoryScope, "host");
 	assert.equal(sent.approvalMode, "default");
-	console.log("Draft creation, paused lane, original receipts, denied and deleted items, queue Back and split save passed");
+	await page.evaluate(() => { window.agentUnavailable = true; window.ordered(""); });
+	await button("Edit").tap();
+	await button(/^Work items Drafts only/).tap();
+	await toggle.tap();
+	await tick.tap();
+	await button("Save changes").tap();
+	await button("Edit").waitFor();
+	const revoke = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.deepEqual(revoke, { requestId: revoke.requestId, expectedRevision: 1, revokeDraftGrant: true });
+	// Restore a grant on the host and simulate upgrading from the last
+	// checkpoint format, including a lost reply to the title-only edit.
+	await page.evaluate(grant => {
+		window.agentUnavailable = false;
+		const rows = JSON.parse(sessionStorage.schedules);
+		Object.assign(rows.at(-1), { revision: 3, draftGrant: grant, useMemories: false, memoryScope: "" });
+		sessionStorage.schedules = JSON.stringify(rows);
+		window.ordered("");
+	}, sent.draftGrant);
+	await page.getByText(/Drafts only .*lab-0/).first().waitFor();
+	await button("Edit").tap();
+	await page.getByRole("textbox", { name: "Title", exact: true }).fill("Updated digest");
+	await page.addInitScript(() => { window.proposals = window.inspection = window.codexOnly = true; });
+	const reopenLegacy = async pending => {
+		await page.waitForFunction(async pending => {
+			const { handle } = JSON.parse(sessionStorage.view);
+			const { entries } = await window.phoneDrafts({ handle });
+			const key = Object.keys(entries).find(k => k.includes('"automation/chat"') && k.endsWith('"settings"]'));
+			if (!key || !Object.values(entries).includes('"Updated digest"')) return false;
+			const draft = JSON.parse(entries[key]);
+			if (!!draft.pending !== pending || !draft.base.grant) return false;
+			delete draft.base.grant;
+			delete draft.draftGrant;
+			if (draft.pending) {
+				delete draft.pending.revokeOnly;
+				delete draft.pending.grantChange;
+			}
+			await window.phoneDrafts({ handle, changes: { [key]: JSON.stringify(draft) } });
+			return true;
+		}, pending);
+		await page.reload();
+		await button(/^Confirm login/).tap();
+	};
+	await reopenLegacy(false);
+	await button(/^Work items Drafts only/).waitFor();
+	await page.evaluate(() => { window.dropScheduleReceipt = true; });
+	await button("Save changes").tap();
+	await button("Retry save").waitFor();
+	const change = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.equal(change.displayName, "Updated digest");
+	assert.ok(!("draftGrant" in change || "revokeDraftGrant" in change));
+	await reopenLegacy(true);
+	await button("Retry save").tap();
+	await button("Edit").waitFor();
+	assert.deepEqual(await page.evaluate(() => window.scheduleWrites), [change]);
+
+	await button("Edit").tap();
+	await page.getByRole("textbox", { name: "Instructions", exact: true }).fill("Keep this prompt.");
+	await page.evaluate(() => {
+		const rows = JSON.parse(sessionStorage.schedules);
+		delete rows.at(-1).draftGrant;
+		rows.at(-1).revision++;
+		sessionStorage.schedules = JSON.stringify(rows);
+		window.ordered("");
+	});
+	await button(/Compare versions/).tap();
+	await button("Use my edits").tap();
+	await button(/^Work items Off/).waitFor();
+	await button("Save changes").tap();
+	await button("Edit").waitFor();
+	const rebased = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.equal(rebased.prompt, "Keep this prompt.");
+	assert.equal(rebased.expectedRevision, 5);
+	assert.ok(!("draftGrant" in rebased || "revokeDraftGrant" in rebased));
+	console.log("Draft access, effort, receipt deletion, revocation, legacy edit and retry, concurrent revocation passed");
 }

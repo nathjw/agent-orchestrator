@@ -145,6 +145,13 @@ class OperationTest {
         val grant = mapOf("hostId" to "h_test", "projectId" to "lab", "laneId" to "lane-1",
             "maxDrafts" to 2.0, "expiresAt" to "2030-01-01T00:00:00Z", "lead" to lead)
         val revoke = "revokeDraftGrant" to true
+        val revokeOnly = pause - "enabled" + revoke
+        assertTrue(call("updateAutomation", revokeOnly).patchSettings)
+        for (invalid in listOf(revokeOnly - "requestId", revokeOnly - "expectedRevision",
+            revokeOnly + ("revokeDraftGrant" to false), revokeOnly + ("prompt" to "changed"),
+            revokeOnly + ("target" to "standalone"), revokeOnly + ("confirmCheckpointGeneration" to 1.0))) {
+            assertThrows(Exception::class.java) { call("updateAutomation", invalid) }
+        }
         call("updateAutomation", edit + revoke)
         call("previewAutomation", preview + owner + revoke)
         assertThrows(Exception::class.java) { call("createAutomation", create + revoke) }

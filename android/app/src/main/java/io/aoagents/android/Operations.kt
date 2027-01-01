@@ -252,7 +252,12 @@ private fun automationBody(name: String, body: Map<*, *>): String {
             require(body["enabled"] is Boolean)
         }
     }
-    if (!patch || "enabled" !in body) {
+    // The request ID and revision have already been validated. Only this
+    // exact change may drop the grant without supplying a worker profile.
+    if (patch && body.keys == setOf("requestId", "expectedRevision", "revokeDraftGrant")) {
+        require(body["revokeDraftGrant"] == true)
+        fields.add("revokeDraftGrant")
+    } else if (!patch || "enabled" !in body) {
         for (key in listOf("continueConversation", "compactAfterSuccess")) {
             if (key in body) {
                 fields.add(key)
