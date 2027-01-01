@@ -138,6 +138,7 @@ type AutomationCheck struct {
 	Reason       string
 	RunID        string
 	CheckedAt    time.Time
+	Baseline     bool
 }
 
 type AutomationConfig struct {
@@ -209,6 +210,15 @@ type AutomationRun struct {
 	HoldOnRelease     bool
 	ChatTurnID        string
 	EventInput        string
+}
+
+type AutomationRunCreation struct {
+	Sequence     int64
+	ID           string
+	AutomationID string
+	Source       string
+	Origin       string
+	CreatedAt    time.Time
 }
 
 type AutomationSource struct {

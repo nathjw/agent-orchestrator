@@ -328,5 +328,11 @@ func (s *Service) validateTrigger(t *domain.AutomationTrigger, target string, ti
 	if _, err := s.source(*t); err != nil {
 		return nil, err
 	}
+	// Match the persisted JSON representation before revision comparison.
+	if len(t.Filters) == 0 {
+		normalized := *t
+		normalized.Filters = nil
+		return &normalized, nil
+	}
 	return t, nil
 }

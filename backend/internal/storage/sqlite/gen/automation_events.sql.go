@@ -73,7 +73,7 @@ func (q *Queries) AdvanceAutomationSource(ctx context.Context, arg AdvanceAutoma
 }
 
 const automationRunEvents = `-- name: AutomationRunEvents :many
-SELECT sequence,id,automation_id,source,event_input,created_at FROM automation_runs
+SELECT sequence, id, automation_id, source, origin, created_at FROM automation_run_creations
 WHERE sequence>? ORDER BY sequence LIMIT ?
 `
 
@@ -82,30 +82,21 @@ type AutomationRunEventsParams struct {
 	Limit    int64
 }
 
-type AutomationRunEventsRow struct {
-	Sequence     int64
-	ID           domain.AutomationRunID
-	AutomationID domain.AutomationID
-	Source       string
-	EventInput   string
-	CreatedAt    time.Time
-}
-
-func (q *Queries) AutomationRunEvents(ctx context.Context, arg AutomationRunEventsParams) ([]AutomationRunEventsRow, error) {
+func (q *Queries) AutomationRunEvents(ctx context.Context, arg AutomationRunEventsParams) ([]AutomationRunCreation, error) {
 	rows, err := q.db.QueryContext(ctx, automationRunEvents, arg.Sequence, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AutomationRunEventsRow{}
+	items := []AutomationRunCreation{}
 	for rows.Next() {
-		var i AutomationRunEventsRow
+		var i AutomationRunCreation
 		if err := rows.Scan(
 			&i.Sequence,
 			&i.ID,
 			&i.AutomationID,
 			&i.Source,
-			&i.EventInput,
+			&i.Origin,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -122,7 +113,7 @@ func (q *Queries) AutomationRunEvents(ctx context.Context, arg AutomationRunEven
 }
 
 const automationRunHead = `-- name: AutomationRunHead :one
-SELECT CAST(COALESCE(MAX(sequence),0) AS INTEGER) FROM automation_runs
+SELECT CAST(COALESCE(MAX(sequence),0) AS INTEGER) FROM automation_run_creations
 `
 
 func (q *Queries) AutomationRunHead(ctx context.Context) (int64, error) {
@@ -171,8 +162,7 @@ func (q *Queries) DecideAutomationEvent(ctx context.Context, arg DecideAutomatio
 }
 
 const finishAutomationBaseline = `-- name: FinishAutomationBaseline :exec
-UPDATE automation_subscriptions SET baseline=FALSE,
-    checkpoint=COALESCE((SELECT MAX(c.seq) FROM automation_checks c WHERE c.automation_id=automation_subscriptions.automation_id),0)
+UPDATE automation_subscriptions SET baseline=FALSE
 WHERE stream=? AND baseline
 `
 
@@ -220,7 +210,7 @@ func (q *Queries) InsertAutomationEvent(ctx context.Context, arg InsertAutomatio
 }
 
 const listAutomationChecks = `-- name: ListAutomationChecks :many
-SELECT c.seq, c.automation_id, c.revision, c.event_seq, c.reason, c.run_id, c.checked_at,e.identity,e.stream FROM automation_checks c JOIN automation_events e ON e.seq=c.event_seq
+SELECT c.seq, c.automation_id, c.revision, c.event_seq, c.reason, c.run_id, c.checked_at, c.baseline,e.identity,e.stream FROM automation_checks c JOIN automation_events e ON e.seq=c.event_seq
 WHERE c.automation_id=?1 AND c.seq < ?2 AND c.reason<>''
 ORDER BY c.seq DESC LIMIT ?3
 `
@@ -239,6 +229,7 @@ type ListAutomationChecksRow struct {
 	Reason       string
 	RunID        string
 	CheckedAt    time.Time
+	Baseline     bool
 	Identity     string
 	Stream       string
 }
@@ -260,6 +251,7 @@ func (q *Queries) ListAutomationChecks(ctx context.Context, arg ListAutomationCh
 			&i.Reason,
 			&i.RunID,
 			&i.CheckedAt,
+			&i.Baseline,
 			&i.Identity,
 			&i.Stream,
 		); err != nil {
@@ -277,7 +269,7 @@ func (q *Queries) ListAutomationChecks(ctx context.Context, arg ListAutomationCh
 }
 
 const pendingAutomationChecks = `-- name: PendingAutomationChecks :many
-SELECT c.seq, c.automation_id, c.revision, c.event_seq, c.reason, c.run_id, c.checked_at, e.payload, a.enabled, a.revision AS current_revision, v.event_trigger,
+SELECT c.seq, c.automation_id, c.revision, c.event_seq, c.reason, c.run_id, c.checked_at, c.baseline, e.payload, a.enabled, a.revision AS current_revision, v.event_trigger,
     CAST((a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL) AS INTEGER) AS available
 FROM automation_checks c JOIN automations a ON a.id=c.automation_id
 JOIN automation_versions v ON v.automation_id=c.automation_id AND v.revision=c.revision
@@ -293,6 +285,7 @@ type PendingAutomationChecksRow struct {
 	Reason          string
 	RunID           string
 	CheckedAt       time.Time
+	Baseline        bool
 	Payload         string
 	Enabled         bool
 	CurrentRevision int64
@@ -317,6 +310,7 @@ func (q *Queries) PendingAutomationChecks(ctx context.Context, limit int64) ([]P
 			&i.Reason,
 			&i.RunID,
 			&i.CheckedAt,
+			&i.Baseline,
 			&i.Payload,
 			&i.Enabled,
 			&i.CurrentRevision,
@@ -370,8 +364,8 @@ func (q *Queries) QueueAutomationEvent(ctx context.Context, arg QueueAutomationE
 }
 
 const subscribeAutomationEvent = `-- name: SubscribeAutomationEvent :exec
-INSERT INTO automation_checks(automation_id,revision,event_seq,reason,checked_at)
-SELECT a.id, a.revision, ?1, CASE WHEN b.baseline THEN 'baseline' ELSE '' END, ?2
+INSERT INTO automation_checks(automation_id,revision,event_seq,baseline,checked_at)
+SELECT a.id, a.revision, ?1, b.baseline, ?2
 FROM automation_subscriptions b JOIN automations a ON a.id=b.automation_id
 WHERE b.stream=?3 ORDER BY a.id
 `

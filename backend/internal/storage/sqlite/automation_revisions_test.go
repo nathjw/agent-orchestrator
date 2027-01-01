@@ -260,3 +260,30 @@ func TestAutomationEventsUpgrade(t *testing.T) {
 	require.ErrorContains(t, err, "UNIQUE")
 	forkCount(t, db, "SELECT count(*) FROM pragma_foreign_key_check", 0)
 }
+
+func TestAutomationEventDeliveryUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20270101015608429))
+	forkExec(t, db, `INSERT INTO automations(id,target,display_name,prompt,kind,harness,approval_mode,rrule_text,timezone,next_run_at,created_at,updated_at,event_trigger)
+        VALUES('subscriber','standalone','Inbox','report','worker','codex','default','','',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,
+        '{"kind":"event","source":"ao.run.created","scope":"host","match":"all"}')`)
+	forkExec(t, db, "UPDATE automation_sources SET cursor='1' WHERE stream='ao.run.created@host'")
+	forkExec(t, db, `INSERT INTO automation_runs(sequence,id,automation_id,scheduled_for,status,created_at,updated_at,revision,standalone,event_input)
+        VALUES(1,'read','subscriber',1,'pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,1,''),
+        (2,'next','subscriber',2,'pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,1,'{"source":"external","scope":"team","id":"1","origin":["upstream"]}')`)
+	require.NoError(t, migrate(db))
+	forkCount(t, db, "SELECT COUNT(*) FROM automation_run_creations", 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM automation_run_creations WHERE id='next' AND source='event' AND origin='["upstream"]'`, 1)
+	forkExec(t, db, "DELETE FROM automation_runs WHERE id='next'")
+	tx, err := db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(t.Context(), "UPDATE automation_sources SET cursor='2' WHERE stream='ao.run.created@host'")
+	require.NoError(t, err)
+	var left int
+	require.NoError(t, tx.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM automation_run_creations").Scan(&left))
+	require.Zero(t, left)
+	require.NoError(t, tx.Rollback())
+	forkCount(t, db, "SELECT COUNT(*) FROM automation_run_creations", 1)
+	forkExec(t, db, "UPDATE automation_sources SET cursor='2' WHERE stream='ao.run.created@host'")
+	forkCount(t, db, "SELECT COUNT(*) FROM automation_run_creations", 0)
+}

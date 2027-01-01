@@ -21,14 +21,13 @@ INSERT INTO automation_events(stream,identity,payload) VALUES(?,?,?)
 ON CONFLICT(stream,identity) DO NOTHING RETURNING seq;
 
 -- name: SubscribeAutomationEvent :exec
-INSERT INTO automation_checks(automation_id,revision,event_seq,reason,checked_at)
-SELECT a.id, a.revision, sqlc.arg(event_seq), CASE WHEN b.baseline THEN 'baseline' ELSE '' END, sqlc.arg(now)
+INSERT INTO automation_checks(automation_id,revision,event_seq,baseline,checked_at)
+SELECT a.id, a.revision, sqlc.arg(event_seq), b.baseline, sqlc.arg(now)
 FROM automation_subscriptions b JOIN automations a ON a.id=b.automation_id
 WHERE b.stream=sqlc.arg(stream) ORDER BY a.id;
 
 -- name: FinishAutomationBaseline :exec
-UPDATE automation_subscriptions SET baseline=FALSE,
-    checkpoint=COALESCE((SELECT MAX(c.seq) FROM automation_checks c WHERE c.automation_id=automation_subscriptions.automation_id),0)
+UPDATE automation_subscriptions SET baseline=FALSE
 WHERE stream=? AND baseline;
 
 -- name: PendingAutomationChecks :many
@@ -59,8 +58,8 @@ WHERE c.automation_id=sqlc.arg(automation_id) AND c.seq < sqlc.arg(before_seq) A
 ORDER BY c.seq DESC LIMIT sqlc.arg(page_limit);
 
 -- name: AutomationRunHead :one
-SELECT CAST(COALESCE(MAX(sequence),0) AS INTEGER) FROM automation_runs;
+SELECT CAST(COALESCE(MAX(sequence),0) AS INTEGER) FROM automation_run_creations;
 
 -- name: AutomationRunEvents :many
-SELECT sequence,id,automation_id,source,event_input,created_at FROM automation_runs
+SELECT * FROM automation_run_creations
 WHERE sequence>? ORDER BY sequence LIMIT ?;

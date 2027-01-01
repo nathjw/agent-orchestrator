@@ -343,3 +343,121 @@ func TestAutomationEventRevisionFenceAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, detail.Brief, `"id":"after"`)
 }
+
+func TestAutomationEventCreatedBeforeDeletion(t *testing.T) {
+	for _, newest := range []bool{true, false} {
+		t.Run(fmt.Sprintf("newest=%t", newest), func(t *testing.T) {
+			ctx := t.Context()
+			now := time.Now().UTC()
+			_, st, _ := revisionFixture(t, &now)
+			reader := automations.RunEvents{Store: st}
+			svc := New(Deps{Store: st, Readers: []EventReader{reader}, Agents: testScheduledAgents{}})
+			input := subscription()
+			input.Trigger = &domain.AutomationTrigger{Kind: "event", Source: reader.Describe().ID, Scope: "host", Match: "all"}
+			sub, err := svc.Create(ctx, input)
+			require.NoError(t, err)
+			require.NoError(t, svc.collectEvents(ctx, now))
+			queue := func(key string) *domain.AutomationRun {
+				a, err := svc.Create(ctx, intentInput())
+				require.NoError(t, err)
+				result, err := svc.Control(ctx, key, domain.AutomationControl{Action: domain.AutomationRunNow, AutomationID: a.ID, ExpectedRevision: 1})
+				require.NoError(t, err)
+				return result.Run
+			}
+			deleted := queue("deleted")
+			if !newest {
+				queue("retained")
+			}
+			require.NoError(t, svc.Delete(ctx, deleted.AutomationID))
+			_, found, err := st.GetAutomationRun(ctx, deleted.ID)
+			require.NoError(t, err)
+			require.False(t, found)
+			require.NoError(t, svc.collectEvents(ctx, now))
+			runs, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: sub.ID})
+			require.NoError(t, err)
+			want := 1
+			if !newest {
+				want++
+			}
+			require.Len(t, runs.Items, want)
+			event := runs.Items[want-1].Event
+			require.Equal(t, string(deleted.ID), event.ID)
+			require.Equal(t, "manual", *event.Fields["source"].Text)
+			require.Equal(t, []domain.AutomationID{deleted.AutomationID}, event.Origin)
+			page, err := st.AutomationRunEvents(ctx, 0, 100)
+			require.NoError(t, err)
+			for _, row := range page {
+				require.NotEqual(t, deleted.ID, row.ID)
+			}
+		})
+	}
+}
+
+func TestAutomationEventEmptyFiltersNoOp(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	reader := &eventReader{page: domain.EventPage{NextCursor: "head"}}
+	svc := New(Deps{Store: st, Readers: []EventReader{reader}, Agents: testScheduledAgents{}})
+	input := subscription()
+	input.Trigger.Filters = []domain.EventPredicate{}
+	a, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	require.NoError(t, svc.collectEvents(ctx, now))
+	pos, _, err := st.AutomationSourcePosition(ctx, reader.Describe().Stream())
+	require.NoError(t, err)
+	reader.page = domain.EventPage{NextCursor: "after", Events: []domain.SourceEvent{sample("one")}}
+	require.NoError(t, st.CommitAutomationPage(ctx, reader.Describe(), pos, reader.page, "", now))
+	patch := *input.Trigger
+	patch.Filters = []domain.EventPredicate{}
+	saved, err := svc.Update(ctx, a.ID, UpdateInput{Trigger: &patch, RequestID: "unchanged", ExpectedRevision: &a.Revision})
+	require.NoError(t, err)
+	require.Equal(t, a.Revision, saved.Revision)
+	for range 2 {
+		require.NoError(t, svc.collectEvents(ctx, now))
+	}
+	runs, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: a.ID})
+	require.NoError(t, err)
+	require.Len(t, runs.Items, 1)
+	require.Equal(t, "one", runs.Items[0].Event.ID)
+}
+
+func TestAutomationEventBaselineBudget(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	r := &eventReader{page: domain.EventPage{NextCursor: "head"}}
+	svc := New(Deps{Store: st, Readers: []EventReader{r}, Agents: testScheduledAgents{}})
+	now := time.Now().UTC()
+	var ids []domain.AutomationID
+	for i := range 3 {
+		input := subscription()
+		input.RequestID = fmt.Sprintf("create-%d", i)
+		input.Enabled = new(false)
+		a, err := svc.Create(ctx, input)
+		require.NoError(t, err)
+		_, err = svc.Update(ctx, a.ID, UpdateInput{RequestID: fmt.Sprintf("resume-%d", i), ExpectedRevision: &a.Revision, Enabled: new(true)})
+		require.NoError(t, err)
+		ids = append(ids, a.ID)
+	}
+	for i := range pageLimit {
+		r.page.Events = append(r.page.Events, sample(fmt.Sprint(i)))
+	}
+	for _, want := range []int{checkLimit, 3 * pageLimit} {
+		require.NoError(t, svc.collectEvents(ctx, now))
+		total := 0
+		for _, id := range ids {
+			checks, _, err := svc.Checks(ctx, id, 0, 100)
+			require.NoError(t, err)
+			total += len(checks)
+			for _, c := range checks {
+				require.Equal(t, "baseline", c.Reason)
+				require.Empty(t, c.RunID)
+			}
+			runs, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: id})
+			require.NoError(t, err)
+			require.Empty(t, runs.Items)
+		}
+		require.Equal(t, want, total)
+	}
+	require.Len(t, r.cursors, 1)
+}

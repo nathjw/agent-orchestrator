@@ -12,7 +12,7 @@ import (
 type RunEvents struct {
 	Store interface {
 		AutomationRunHead(context.Context) (int64, error)
-		AutomationRunEvents(context.Context, int64, int64) ([]domain.AutomationRun, error)
+		AutomationRunEvents(context.Context, int64, int64) ([]domain.AutomationRunCreation, error)
 	}
 }
 
@@ -41,12 +41,8 @@ func (r RunEvents) Poll(ctx context.Context, cursor string, limit int) (domain.E
 	page := domain.EventPage{NextCursor: cursor, More: len(rows) > limit}
 	for _, row := range rows[:min(len(rows), limit)] {
 		id := string(row.AutomationID)
-		var origin []domain.AutomationID
-		if row.Event != nil {
-			origin = row.Event.Origin
-		}
 		page.Events = append(page.Events, domain.SourceEvent{
-			ID: string(row.ID), OccurredAt: row.CreatedAt, Origin: append(origin, row.AutomationID),
+			ID: string(row.ID), OccurredAt: row.CreatedAt, Origin: append(row.Origin, row.AutomationID),
 			Fields: map[string]domain.EventValue{"automationId": {Text: &id}, "source": {Text: &row.Source}},
 		})
 		page.NextCursor = strconv.FormatInt(row.Sequence, 10)

@@ -110,3 +110,14 @@ type EventDecision struct {
 // EventMatcher evaluates normalized data only. It runs inside the check
 // transaction, without reader I/O or session launch.
 type EventMatcher func(AutomationID, AutomationTrigger, AutomationEvent) (reason string, runID AutomationRunID)
+
+// AutomationRunCreation is the public metadata retained until the run
+// reader advances. It survives the removal of both run and definition.
+type AutomationRunCreation struct {
+	Sequence     int64
+	ID           AutomationRunID
+	AutomationID AutomationID
+	Source       string
+	Origin       []AutomationID
+	CreatedAt    time.Time
+}

@@ -104,6 +104,8 @@ func (s *Store) MatchAutomationEvents(ctx context.Context, now time.Time, limit,
 			t := decodeTrigger(row.EventTrigger)
 			var event domain.AutomationEvent
 			switch {
+			case row.Baseline:
+				reason = "baseline"
 			case !row.Enabled || row.Available == 0:
 				reason = "paused"
 			case row.CurrentRevision != row.Revision:
@@ -151,21 +153,19 @@ func (s *Store) AutomationRunHead(ctx context.Context) (int64, error) {
 }
 
 // AutomationRunEvents reads identifiers and lineage without the session brief or result.
-func (s *Store) AutomationRunEvents(ctx context.Context, after, limit int64) ([]domain.AutomationRun, error) {
+func (s *Store) AutomationRunEvents(ctx context.Context, after, limit int64) ([]domain.AutomationRunCreation, error) {
 	rows, err := s.qr.AutomationRunEvents(ctx, gen.AutomationRunEventsParams{Sequence: after, Limit: limit})
 	if err != nil {
 		return nil, err
 	}
-	runs := make([]domain.AutomationRun, 0, len(rows))
+	runs := make([]domain.AutomationRunCreation, 0, len(rows))
 	for _, r := range rows {
-		run := domain.AutomationRun{ID: r.ID, AutomationID: r.AutomationID, Sequence: r.Sequence, Source: r.Source, CreatedAt: r.CreatedAt}
-		if r.EventInput != "" {
-			if err = json.Unmarshal([]byte(r.EventInput), &run.Event); err != nil {
-				return nil, err
-			}
-			if run.Source == "scheduled" {
-				run.Source = "event"
-			}
+		run := domain.AutomationRunCreation{
+			ID: domain.AutomationRunID(r.ID), AutomationID: domain.AutomationID(r.AutomationID),
+			Sequence: r.Sequence, Source: r.Source, CreatedAt: r.CreatedAt,
+		}
+		if err := json.Unmarshal([]byte(r.Origin), &run.Origin); err != nil {
+			return nil, err
 		}
 		runs = append(runs, run)
 	}
