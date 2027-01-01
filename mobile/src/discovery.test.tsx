@@ -3585,13 +3585,15 @@ const authoring = {
 const reviewCaps = { ...authoring, agents: [{ ...authoring.agents[0], approvalModes: ["auto", "bypass-permissions"],
 	memoryStatus: "available", memoryScope: "host" }] };
 
-async function openOverview({ failPolicy = false, deviceEmail = "", projectId = "", enabled = false,
+async function openOverview({ markPending = false, failPolicy = false, deviceEmail = "", projectId = "", enabled = false,
 	checkpoint = false, continueConversation = false, compactAfterSuccess = false, generation = 0 } = {}) {
 	const api = paired("Home", false, "", "g", true);
 	api.scheduleHost.failPolicy = failPolicy;
 	api.scheduleHost.deviceEmail = deviceEmail;
 	api.client.reconciled(0);
 	const row = { ...schedule, templateId: "custom", target: projectId ? "worktree" : "standalone", projectId, enabled, revision: 1,
+		...(markPending && { draftGrant: { markPending, projectId: "app.api", laneId: "triage", maxDrafts: 2,
+			hostId: "home", expiresAt: "2099-01-01T00:00:00Z", lead: { agent: "codex" } } }),
 		...(checkpoint && { checkpointName: "cursor.txt", checkpointGeneration: 3 }),
 		...(generation && { checkpointGeneration: generation }), continueConversation, compactAfterSuccess,
 		...(deviceEmail ? { harness: "codex", approvalMode: "default", useMemories: false, memoryScope: "" } :
@@ -4166,6 +4168,30 @@ it("accepts the original schedule receipt after a later compaction edit", async 
 	expect(screen.queryByText("Retry save")).toBeNull();
 	await api.respond("getAutomation", { automation: latest });
 	expect(button("Edit")).toBeVisible();
+});
+
+it("shows draft-only access in the timer brief and checkpoint confirmation after editing only the prompt", async () => {
+	const api = await openOverview({ deviceEmail: "First", enabled: true, checkpoint: true, markPending: true });
+	vi.useFakeTimers();
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", { ...api.preview,
+		workerInstructions: "Use ao work-queue mark-pending", draftOnlyInstructions: "Leave drafts for human review." });
+	expect(screen.getByText(/pick them up immediately/)).toBeVisible();
+	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "New instructions" } });
+	await act(async () => {});
+	expect(screen.getByText(/Drafts only/)).toBeVisible();
+	const editor = within(screen.getByRole("region", { name: "Automation draft" }));
+	fireEvent.click(editor.getByRole("button", { name: "Preview full brief" }));
+	const brief = screen.getByRole("dialog", { name: "Agent brief" });
+	expect(brief).toHaveTextContent("Leave drafts for human review");
+	expect(brief).not.toHaveTextContent("mark-pending");
+	back();
+	await act(async () => { fireEvent.click(button("Save changes")); });
+	const review = screen.getByRole("dialog", { name: "Keep checkpoint?" });
+	expect(review).toHaveTextContent("Drafts only");
+	expect(review).not.toHaveTextContent("pick them up immediately");
 });
 
 it("reviews a memory-only change with a conversation checkpoint", async () => {

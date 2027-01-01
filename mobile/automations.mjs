@@ -1148,6 +1148,13 @@ async function checkControls({ page, button, shot, before, back }) {
 	await confirm("Stop run").tap();
 	await page.getByText(/Cancelled · v2/).waitFor();
 	await back();
+	await page.evaluate(() => {
+		const { definition, history } = window.controls;
+		definition.enabled = true;
+		definition.draftGrant = { markPending: true, hostId: "lab", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } };
+		Object.assign(history.find(run => run.id === "denied"), { source: "event", automationOrigin: true });
+		window.ordered("");
+	});
 	await button("Runs").tap();
 	await button(/unexpectedly requested/).tap();
 	await page.getByText(/No approval is pending/).waitFor();
@@ -1156,7 +1163,10 @@ async function checkControls({ page, button, shot, before, back }) {
 	await sheet.getByText(/AO memories · Off → Host/).waitFor();
 	await sheet.getByText(/Effort · low → high/).waitFor();
 	await sheet.getByText(/Conversation · New → Continue/).waitFor();
+	await sheet.getByText(/2 drafts/).scrollIntoViewIfNeeded();
 	await shot("retry-settings");
+	assert.match(await sheet.innerText(), /Drafts only.*2 drafts/);
+	assert.doesNotMatch(await sheet.innerText(), /pick them up immediately/);
 	await confirm("Retry run").tap();
 	await button(/Original run · denied/).waitFor();
 	await back();
@@ -1165,6 +1175,12 @@ async function checkControls({ page, button, shot, before, back }) {
 	for (const label of ["Skip run", "Release run"]) {
 		await button(/Held/).first().tap();
 		await button(label).tap();
+		if (label === "Release run") {
+			await sheet.getByText(/2 drafts/).scrollIntoViewIfNeeded();
+			await shot("release-settings");
+			assert.match(await sheet.innerText(), /Drafts only.*2 drafts/);
+			assert.doesNotMatch(await sheet.innerText(), /pick them up immediately/);
+		}
 		await confirm(label).tap();
 		if (label === "Release run") {
 			await page.getByText(/Last known run details/).waitFor({ state: "attached" });
@@ -1283,7 +1299,14 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 	await button("Overview").tap();
 	await button("Edit").tap();
 	const prompt = page.getByRole("textbox", { name: "Instructions", exact: true });
+	await button(/Confirm host memories/).tap();
 	await prompt.fill("Keep this edited brief.");
+	await button("Preview full brief").tap();
+	await sheet.getByText(/2 drafts/).scrollIntoViewIfNeeded();
+	await shot("edited-brief");
+	assert.match(await sheet.innerText(), /Drafts only.*2 drafts/);
+	assert.doesNotMatch(await sheet.innerText(), /pick them up immediately/);
+	await back();
 	await metrics(true);
 	await page.setViewportSize({ width: 351, height: 485 });
 	await button("Settings").tap();
@@ -1324,7 +1347,6 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 	assert.equal(await page.getByLabel("Value", { exact: true }).inputValue(), "implementation");
 	await button("Close Trigger").tap();
 	assert.equal(await prompt.inputValue(), "Keep this edited brief.");
-	await button(/Confirm host memories/).tap();
 	await button("Save changes").tap();
 	await page.getByText(/Task completed · lab-1/).first().waitFor();
 	const [saved] = await page.evaluate(() => window.scheduleWrites);

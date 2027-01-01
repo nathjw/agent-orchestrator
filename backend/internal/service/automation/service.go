@@ -559,8 +559,9 @@ type PreviewInput struct {
 // partial edits that inherit the target from an existing definition.
 type PreviewResult struct {
 	Schedule
-	WorkerInstructions string
-	Repositories       []domain.AutomationRepository
+	WorkerInstructions    string
+	DraftOnlyInstructions string
+	Repositories          []domain.AutomationRepository
 }
 
 // Preview is read-only. It uses the same clock, edit semantics and recurrence
@@ -668,6 +669,14 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 	if domain.RestrictedAutomation(rec.Target) {
 		rec.RRuleText, rec.Timezone = schedule.RRuleText, schedule.Timezone
 		clearUnrenewedPending(&rec, original, input.DraftGrant)
+		// The timer preview does not see every edit (for example, a prompt
+		// change) or the event carried by a retry. Supply the restricted
+		// brief too so clients never have to rewrite worker instructions.
+		if g := rec.DraftGrant; g != nil && g.MarkPending {
+			drafts := *g
+			drafts.MarkPending = false
+			result.DraftOnlyInstructions = result.WorkerInstructions + draftInstructions(&drafts)
+		}
 		result.WorkerInstructions += draftInstructions(rec.DraftGrant)
 	}
 	if rec.Target == domain.AutomationWorktree {

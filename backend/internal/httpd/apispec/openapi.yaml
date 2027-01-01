@@ -22570,6 +22570,10 @@ components:
           type: integer
         automationId:
           type: string
+        automationOrigin:
+          description: The pinned event originated in automation. A retry inherits
+            this event and cannot mark drafts pending.
+          type: boolean
         checkpoint:
           $ref: '#/components/schemas/AutomationCheckpointResponse'
         claimedAt:
@@ -30446,6 +30450,10 @@ components:
       properties:
         anchor:
           format: date-time
+          type: string
+        draftOnlyInstructions:
+          description: Alternate worker instructions when an edit or run restriction
+            removes Pending permission from this preview.
           type: string
         nextRuns:
           items:

@@ -144,7 +144,7 @@ export function ruleInput(draft: Draft, original?: string) {
 	return { rrule: `${prefix}FREQ=${frequency};BYHOUR=${Number(hour)};BYMINUTE=${Number(minute)};BYSECOND=0` };
 }
 
-function ruleChanged({ draft, initial, base }: Editing) {
+export function ruleChanged({ draft, initial, base }: Editing) {
 	if (draft.repeat === "RRULE" && base && draft.rrule === base.rrule) return false;
 	const before = ruleInput(initial, base?.rrule);
 	const after = ruleInput(draft, base?.rrule);

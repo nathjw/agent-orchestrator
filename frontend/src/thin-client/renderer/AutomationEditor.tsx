@@ -2,7 +2,7 @@ import { openComposerModelPicker } from "../../renderer/lib/composer-shortcuts";
 import { compactHelp, conversationIssue, conversationLabel, conversationSupport, conversationProblem, memoryHistory } from "../../../../packages/product-ui/src/schedule-conversation";
 import { pauseEffects, resumeEffects } from "../../../../packages/product-ui/src/automation-control";
 import { fileIssue, filePolicy, reportsPolicy, supportsFile, unsupportedFile } from "../../../../packages/product-ui/src/schedule-file";
-import { disposable, draftPermission, projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
+import { disposable, draftPermission, editedDraftAccess, projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import { AutomationControls } from "./AutomationControls";
 import { Repositories } from "./AutomationRepositories";
@@ -22,7 +22,7 @@ import { useAutomationAgent } from "./useAutomationAgent";
 import { AgentFields, AgentSummary, modelSummary } from "./AutomationAgent";
 import { control, field, multiline, ScheduleFields, Upcoming } from "./AutomationSchedule";
 import {
-	canToggle, changes, describe, editable, policies, memoryLabel, policyError, policyLabel, mutation, previewInput, rebase, scheduleError, startEditing, supported,
+	canToggle, changes, describe, editable, policies, memoryLabel, policyError, policyLabel, mutation, previewInput, rebase, ruleChanged, scheduleError, startEditing, supported,
 	type Draft, type Editing,
 } from "./automation-draft";
 import {
@@ -127,6 +127,8 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		available && !event && !pausing && !pending && !stale && !invalid && !loginChanged && selection.valid && caps ? previewInput(edit, caps) : undefined, current.data ?? base);
 	const contextProblem = chatProblem ?? (draft.continueConversation && preview.error instanceof ConversationError && preview.error.problem);
 	const result = preview.isEnabled && !preview.error && (!draft.projectId || !preview.isFetching) ? preview.data : undefined;
+	const { draftGrant, instructions } = editedDraftAccess(base, draft,
+		ruleChanged(edit) || draft.timezone.trim() !== edit.initial.timezone, result);
 	const bytes = new TextEncoder().encode(draft.prompt.trim()).length;
 	const validName = !!draft.displayName.trim() && [...draft.displayName.trim()].length <= 120;
 	const validFields = !preview.isFetching && validName && bytes > 0 && bytes <= 4096 && !!result;
@@ -258,7 +260,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			<strong>{base.displayName}</strong>
 			<p>{event ? eventSummary(event) : `${describe(draft)} · ${draft.timezone}`}</p>
 			{feedback}
-			{!pausing && base.draftGrant && <p>{draftPermission(base.draftGrant)}</p>}
+			{!pausing && base.draftGrant && <p>{draftPermission(draftGrant)}</p>}
 			{!pausing && <p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)} · {selection.accountLabel} · {modelSummary(selection)}</p>}
 			{result && <Upcoming preview={result} />}
 			{!pausing && chatError && <p role="alert">{chatError}</p>}
@@ -382,13 +384,13 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 						{preview.error && <Button variant="secondary" disabled={!preview.isEnabled} onClick={() => void preview.refetch()}>Retry preview</Button>}
 					</div>
 					<AgentSummary modelLabel={modelSummary(selection)} switched={switched} reviewingMemory={reviewMemory}
-						agent={{ ...draft, draftGrant: switched ? undefined : base?.draftGrant, memoryScope: draft.useMemories ? source : draft.memoryScope,
+						agent={{ ...draft, draftGrant, memoryScope: draft.useMemories ? source : draft.memoryScope,
 							checkpointName: !fileError && draft.savedFile || undefined,
 							checkpoint: current.data?.checkpoint, checkpointGeneration: current.data?.checkpointGeneration }}
 						invalidFile={!!fileError} source={chatSource.data} conversationReset={!base?.continueConversation}
 						fileReset={!base || draft.savedFile !== edit.initial.savedFile}
 						account={selection.accountLabel} projectId={draft.projectId ?? "Choose a project"}
-						repositories={result?.repositories} instructions={result?.workerInstructions} />
+						repositories={result?.repositories} instructions={instructions} />
 					{base && <div aria-live="polite" className="space-y-2 border-t pt-4">
 						<h2 className="font-semibold">Changes for future runs</h2>
 						{!summary.length && <p className="text-muted-foreground">No changes yet</p>}
@@ -406,7 +408,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 				<p role="alert">Run context changed. Close and review the latest checkpoint.</p>}
 			{review.switched && <p>Current · {base.projectId || "No repository"}</p>}
 			<p>Next run · {draft.projectId || "No repository"}</p>
-			{base.draftGrant && <p>{draftPermission(switched ? undefined : base.draftGrant)}</p>}
+			{base.draftGrant && <p>{draftPermission(draftGrant)}</p>}
 			<p>{conversationLabel(draft)}</p>
 			{review.warning && <p>{review.warning}</p>}
 			{draft.projectId && <Repositories project={draft.projectId} rows={result?.repositories} />}

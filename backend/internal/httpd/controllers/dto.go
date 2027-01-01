@@ -2664,12 +2664,13 @@ type AutomationRepositoryResponse struct {
 
 // PreviewAutomationResponse uses UTC instants and a rule with its durable DTSTART.
 type PreviewAutomationResponse struct {
-	WorkerInstructions string                         `json:"workerInstructions,omitempty" description:"Scheduling instructions supplied alongside the normal Chat instructions."`
-	Repositories       []AutomationRepositoryResponse `json:"repositories,omitempty" description:"Worktree scope and configured branches. Commits are fetched and pinned at launch."`
-	RRule              string                         `json:"rrule"`
-	Timezone           string                         `json:"timezone"`
-	Anchor             time.Time                      `json:"anchor"`
-	NextRuns           []time.Time                    `json:"nextRuns"`
+	DraftOnlyInstructions string                         `json:"draftOnlyInstructions,omitempty" description:"Alternate worker instructions when an edit or run restriction removes Pending permission from this preview."`
+	WorkerInstructions    string                         `json:"workerInstructions,omitempty" description:"Scheduling instructions supplied alongside the normal Chat instructions."`
+	Repositories          []AutomationRepositoryResponse `json:"repositories,omitempty" description:"Worktree scope and configured branches. Commits are fetched and pinned at launch."`
+	RRule                 string                         `json:"rrule"`
+	Timezone              string                         `json:"timezone"`
+	Anchor                time.Time                      `json:"anchor"`
+	NextRuns              []time.Time                    `json:"nextRuns"`
 }
 
 // AutomationVersionResponse is one saved configuration without mutable scheduler state.
@@ -2890,6 +2891,7 @@ type AutomationRetryResponse struct {
 
 // AutomationRunResponse is the API representation of one occurrence.
 type AutomationRunResponse struct {
+	AutomationOrigin    bool                          `json:"automationOrigin,omitempty" description:"The pinned event originated in automation. A retry inherits this event and cannot mark drafts pending."`
 	MarkPendingOverride *bool                         `json:"markPendingOverride,omitempty" description:"Operator decision for this run only. Omission inherits the pinned draft grant."`
 	Checkpoint          *AutomationCheckpointResponse `json:"checkpoint,omitempty"`
 

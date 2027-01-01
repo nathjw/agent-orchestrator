@@ -150,9 +150,10 @@ func (c *AutomationsController) preview(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, PreviewAutomationResponse{
-		WorkerInstructions: result.WorkerInstructions,
-		Repositories:       automationRepositories(result.Repositories),
-		RRule:              result.RRuleText, Timezone: result.Timezone, Anchor: result.Anchor,
+		WorkerInstructions:    result.WorkerInstructions,
+		DraftOnlyInstructions: result.DraftOnlyInstructions,
+		Repositories:          automationRepositories(result.Repositories),
+		RRule:                 result.RRuleText, Timezone: result.Timezone, Anchor: result.Anchor,
 		NextRuns: result.NextRuns,
 	})
 }
@@ -382,6 +383,7 @@ func automationRunSummaryResponse(run domain.AutomationRun) AutomationRunSummary
 }
 func automationRunResponse(run domain.AutomationRun) AutomationRunResponse {
 	response := AutomationRunResponse{
+		AutomationOrigin:    run.Event != nil && run.Event.AutomationOrigin(),
 		Checkpoint:          (*AutomationCheckpointResponse)(run.Checkpoint),
 		MarkPendingOverride: run.MarkPendingOverride, Source: run.Source, RequestID: run.RequestID, RetryOf: string(run.RetryOf), ReleasedFrom: run.ReleasedFrom, StopRequested: run.StopRequested,
 		Repositories: automationRepositories(run.Repositories),

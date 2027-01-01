@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/automations"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/stretchr/testify/require"
@@ -93,12 +94,19 @@ func TestAutomationDraftGrantHTTP(t *testing.T) {
 
 	base := `{"automationId":"` + saved.Automation.ID + `"`
 	const command = "ao work-queue mark-pending"
-	require.Contains(t, call("POST", "/preview", base+`}`, 200), command)
+	var unchanged PreviewAutomationResponse
+	require.NoError(t, json.Unmarshal([]byte(call("POST", "/preview", base+`}`, 200)), &unchanged))
+	require.Contains(t, unchanged.WorkerInstructions, command)
+	require.Contains(t, unchanged.DraftOnlyInstructions, "Leave drafts for human review")
+	require.NotContains(t, unchanged.DraftOnlyInstructions, command)
 	changed := base + `,"timezone":"Australia/Brisbane"`
 	require.Contains(t, call("POST", "/preview", changed+","+renewed+"}", 200), command)
 	changedPreview := call("POST", "/preview", changed+"}", 200)
 	require.Contains(t, changedPreview, "ao work-queue raise")
 	require.NotContains(t, changedPreview, command)
+	var moved PreviewAutomationResponse
+	require.NoError(t, json.Unmarshal([]byte(changedPreview), &moved))
+	require.Equal(t, unchanged.DraftOnlyInstructions, moved.WorkerInstructions)
 
 	call("POST", path+"/run-now", `{"requestId":"invalid","expectedRevision":1,"markPendingOverride":null}`, 400)
 	runs, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: domain.AutomationID(saved.Automation.ID)})
@@ -124,4 +132,37 @@ func TestAutomationDraftGrantHTTP(t *testing.T) {
 	require.NotContains(t, edited, `"markPending":true`)
 	now = now.Add(30 * 24 * time.Hour)
 	call("POST", path+"/run-now", `{"requestId":"expired","expectedRevision":4,"markPendingOverride":true}`, 400)
+}
+
+func TestAutomationRetryOriginHTTP(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	reader := automations.RunEvents{Store: st}
+	svc := automation.New(automation.Deps{Store: st, Readers: []automation.EventReader{reader}, Agents: testScheduledAgents{}})
+	call := automationEventHTTP(t, svc)
+	const body = `{"target":"standalone","harness":"codex","approvalMode":"default","accountId":"test","model":"demo","effort":"low","displayName":"events","prompt":"read","kind":"worker","requestId":"create","trigger":{"kind":"event","source":"ao.run.created","scope":"host","match":"all"}}`
+	var saved AutomationEnvelope
+	call("POST", "", body, 201, &saved)
+	path := "/" + saved.Automation.ID
+	now := time.Now().UTC()
+	require.NoError(t, svc.Tick(ctx, now))
+	src := reader.Describe()
+	pos, found, err := st.AutomationSourcePosition(ctx, src.Stream())
+	require.NoError(t, err)
+	require.True(t, found)
+	page := domain.EventPage{NextCursor: "1", Events: []domain.SourceEvent{{ID: "source", OccurredAt: now, Origin: []domain.AutomationID{"parent"}}}}
+	require.NoError(t, st.CommitAutomationPage(ctx, src, pos, page, "", now))
+	require.NoError(t, st.MatchAutomationEvents(ctx, now, 1, 10, func(domain.AutomationID, domain.AutomationTrigger, domain.AutomationEvent) (string, domain.AutomationRunID) {
+		return "matched", "event-run"
+	}))
+
+	var detail AutomationRunDetailResponse
+	call("GET", path+"/runs/event-run", "", 200, &detail)
+	require.True(t, detail.Run.AutomationOrigin)
+	call("POST", path+"/runs/event-run/stop", `{"requestId":"stop","expectedRevision":1,"expectedAttempt":0}`, 200, nil)
+	var retry, manual AutomationControlResponse
+	call("POST", path+"/runs/event-run/retry", `{"requestId":"retry","expectedRevision":1,"expectedAttempt":0}`, 200, &retry)
+	require.True(t, retry.Run.AutomationOrigin)
+	call("POST", path+"/run-now", `{"requestId":"manual","expectedRevision":1}`, 200, &manual)
+	require.False(t, manual.Run.AutomationOrigin)
 }

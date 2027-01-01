@@ -7186,6 +7186,8 @@ export interface components {
             /** Format: int64 */
             attemptCount: number;
             automationId: string;
+            /** @description The pinned event originated in automation. A retry inherits this event and cannot mark drafts pending. */
+            automationOrigin?: boolean;
             checkpoint?: components["schemas"]["AutomationCheckpointResponse"];
             /** Format: date-time */
             claimedAt?: null | string;
@@ -10210,6 +10212,8 @@ export interface components {
         PreviewAutomationResponse: {
             /** Format: date-time */
             anchor: string;
+            /** @description Alternate worker instructions when an edit or run restriction removes Pending permission from this preview. */
+            draftOnlyInstructions?: string;
             nextRuns: string[];
             /** @description Worktree scope and configured branches. Commits are fetched and pinned at launch. */
             repositories?: components["schemas"]["AutomationRepositoryResponse"][];
