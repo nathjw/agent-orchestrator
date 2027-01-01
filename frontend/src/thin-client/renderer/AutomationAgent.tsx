@@ -1,6 +1,6 @@
 import { approvalCopyFor } from "../../../../packages/product-ui/src/approval";
 import { Bot, FileText, MessageSquare, Monitor, ShieldCheck } from "../../renderer/components/app-icons";
-import { disposable, type Repository } from "../../../../packages/product-ui/src/schedule-workspace";
+import { disposable, validRepositories, type Repository } from "../../../../packages/product-ui/src/schedule-workspace";
 import { Repositories } from "./AutomationRepositories";
 import { MemoryOptIn } from "../../renderer/components/MemoryOptIn";
 import { TurnSettingsBar } from "../../renderer/components/chat/TurnSettingsBar";
@@ -48,10 +48,9 @@ export function AgentFields({ hostId, projectId, agent, selection, change, switc
 				models={models.map(m => ({ id: m.id, displayName: m.label, default: !!m.isDefault,
 					efforts: m.efforts, defaultEffort: m.defaultEffort, unavailableReason: m.unavailableReason }))}
 				settings={{ model: model || undefined, reasoningEffort: effort || undefined }}
-				onChange={next => {
-					// Choosing an effort keeps an inherited model. Picking that model
-					// explicitly pins it and stops following the worker defaults.
-					const pin = !agent.model && model && !next.reasoningEffort;
+				onChange={(next, pickedField) => {
+					// A model pick or favorite pins the inherited model even when the ID matches.
+					const pin = !agent.model && pickedField === "model";
 					if (!pin && (next.model ?? "") === model) return change({ effort: next.reasoningEffort ?? "" });
 					const picked = models.find(m => m.id === next.model);
 					const levels = picked?.efforts ?? [];
@@ -113,6 +112,7 @@ export function AgentSummary({ agent, account, projectId, repositories, instruct
 	reviewingMemory?: boolean;
 }) {
 	const event = agent.trigger?.kind === "event" ? agent.trigger : undefined;
+	const missingBranches = !!projectId && !validRepositories(repositories);
 	const identity = <div className="space-y-3">
 		<div className="flex gap-2"><Bot /><div>
 			<strong>{agent.harness ? agentLabel(agent.harness) : "Choose an agent"} · {account || agent.accountId || "Default login"}</strong>
@@ -124,7 +124,8 @@ export function AgentSummary({ agent, account, projectId, repositories, instruct
 		</div></div>
 		<div className="flex gap-2"><Monitor /><div><strong>{projectId || "No repository"}</strong>
 			{projectId ? "New private worktree" : "New temporary folder"} for each run</div></div>
-		{projectId && <Repositories project={projectId} rows={repositories} />}
+		{event && missingBranches ? <p>Branch details unavailable for this event subscription.</p>
+			: projectId && <Repositories project={projectId} rows={repositories} />}
 		<div className="flex gap-2"><MessageSquare /><div><strong>New conversation</strong>No previous chat or working files</div></div>
 	</div>;
 	return <div className="space-y-4 text-xs text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&_strong]:block [&_strong]:text-sm [&_strong]:text-foreground">
@@ -133,7 +134,7 @@ export function AgentSummary({ agent, account, projectId, repositories, instruct
 		<p className="rounded-md bg-interactive-active p-3">{disposable}</p>
 		<p>No work items · Automatic publishing, Auto Review and Auto Merge off</p>
 		<Dialog>
-			<DialogTrigger asChild><Button variant="ghost" disabled={!agent.prompt.trim() || !!projectId && !repositories}><FileText />Preview full brief</Button></DialogTrigger>
+			<DialogTrigger asChild><Button variant="ghost" disabled={!agent.prompt.trim() || missingBranches && !event}><FileText />Preview full brief</Button></DialogTrigger>
 			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
 				<DialogTitle className={settingsDialogHeaderClass}>Agent brief</DialogTitle>
 				<div className={settingsDialogBodyClass + " [overflow-wrap:anywhere]"}>

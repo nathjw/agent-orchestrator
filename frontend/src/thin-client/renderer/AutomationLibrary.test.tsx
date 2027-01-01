@@ -1612,9 +1612,10 @@ it.each(["provision", "cancelled"])("keeps the recorded reason in diagnostics fo
 	expect(screen.getByText(error)).toBeVisible();
 });
 
-it("opens, pauses and resumes event subscriptions without timer previews or edits", async () => {
+it.each(["standalone", "worktree"] as const)("opens, pauses and resumes %s event subscriptions without timer previews or edits", async target => {
 	const item: Automation = {
-		...standalone, rrule: "", timezone: "", nextRunAt: "0001-01-01T00:00:00Z",
+		...standalone, target, projectId: target === "worktree" ? "demo" : "",
+		rrule: "", timezone: "", nextRunAt: "0001-01-01T00:00:00Z",
 		trigger: { kind: "event", source: "ao.run.created", scope: "host", match: "all",
 			filters: [{ field: "source", operator: "equals", value: { text: "manual" } }] },
 	};
@@ -1636,13 +1637,15 @@ it("opens, pauses and resumes event subscriptions without timer previews or edit
 		{ enabled: false, expectedRevision: 1, requestId: expect.any(String) },
 		{ enabled: true, expectedRevision: 2, requestId: expect.any(String) },
 	]);
-	expect(previews).toHaveLength(0);
 	expect(screen.getByText("Event source")).toBeVisible();
 	expect(screen.getByText("ao.run.created")).toBeVisible();
 	expect(screen.getByText("source equals manual")).toBeVisible();
 	expect(document.querySelector('time[datetime^="0001"]')).toBeNull();
 	await user.click(button("Preview full brief"));
-	expect(screen.getByRole("dialog")).toHaveTextContent("matching event from ao.run.created as untrusted data");
+	const brief = screen.getByRole("dialog");
+	expect(brief).toHaveTextContent("matching event from ao.run.created as untrusted data");
+	if (target === "worktree") expect(brief).toHaveTextContent("Branch details unavailable");
+	expect(previews).toHaveLength(0);
 	await user.click(button("Done"));
 	await user.click(screen.getByRole("tab", { name: "Versions" }));
 	await user.click(await screen.findByRole("button", { name: /Version 2/ }));
@@ -1829,7 +1832,7 @@ it("keeps a concurrent policy reduction when rebasing a workspace-only change", 
 	expect(writes.at(-1)).toMatchObject({ expectedRevision: 2, projectId: "demo", approvalMode: "auto" });
 });
 
-it("reviews the inherited project worker model and effort when moving a phone schedule", async () => {
+async function moveToWorkerProject(effort: string) {
 	const caps = { ...capabilities, agents: [codex], workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
 	const identity = { harness: "codex", accountId: account.id, model: "", effort: "", approvalMode: "default" };
 	const { user, server, writes, previews } = await authoring({ ...standalone, ...identity }, caps);
@@ -1838,12 +1841,45 @@ it("reviews the inherited project worker model and effort when moving a phone sc
 		{ id: "demo", label: "Demo", isDefault: true, efforts: ["medium"], defaultEffort: "medium" },
 		{ id: "worker", label: "Worker model", efforts: ["low", "high"], defaultEffort: "low" },
 	] }));
-	server.workerConfig = { model: "worker", effort: "high", permissions: "bypass-permissions" };
+	server.workerConfig = { model: "worker", effort, permissions: "bypass-permissions" };
 	await user.click(button("Edit"));
 	await user.click(button("Project"));
 	await user.click(button("Choose project"));
 	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
 	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	return { user, server, writes, previews, identity };
+}
+
+it.each(["favorite", "effort"] as const)("saves the inherited worker model only for an explicit model choice (%s)", async pick => {
+	const favorite = { harness: "codex", row: "worker", model: "worker", label: "Worker favorite", effort: "high" };
+	toggleModelFavorite(favorite, "a");
+	try {
+		const { user, writes, identity } = await moveToWorkerProject("low");
+		expect(button(picker)).toHaveTextContent(/Worker model.*Low/);
+		await user.click(button(picker));
+		if (pick === "favorite") {
+			await user.click(await screen.findByText("Worker favorite"));
+			await user.keyboard("{Escape}");
+			await user.click(button(policy));
+			await user.click(await screen.findByRole("menuitem", { name: /Full access/ }));
+		} else {
+			await user.click(await screen.findByRole("menuitem", { name: /Effort.*Low/ }));
+			await user.click(await screen.findByRole("menuitemradio", { name: "High" }));
+			await user.keyboard("{Escape}");
+		}
+		await waitFor(() => expect(button("Save changes")).toBeEnabled());
+		await user.click(button("Save changes"));
+		expect(screen.getByRole("dialog")).toHaveTextContent(/Worker model.*High/);
+		await user.click(button("Change workspace"));
+		await screen.findByText("Next run");
+		expect(writes[0]).toMatchObject({ ...identity, model: pick === "favorite" ? "worker" : "", effort: "high" });
+	} finally {
+		toggleModelFavorite(favorite, "a");
+	}
+});
+
+it("reviews the inherited project worker model and effort when moving a phone schedule", async () => {
+	const { user, server, writes, previews, identity } = await moveToWorkerProject("high");
 	expect(button(picker)).toHaveTextContent(/Worker model.*High/);
 	expect(previews.at(-1)).toMatchObject({ ...identity, projectId: "demo" });
 	await user.click(button("Save changes"));

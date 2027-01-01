@@ -329,7 +329,7 @@ export function TurnSettingsBar({
 					model: id,
 					reasoningEffort: undefined,
 					fastMode: displayModels.find((model) => model.id === id)?.supportsFast ? settings.fastMode : undefined,
-				});
+				}, "model");
 			},
 			efforts: efforts.map((value) => ({ value, label: formatEffortLabel(value) })),
 			effort: effortLabel,
@@ -341,7 +341,7 @@ export function TurnSettingsBar({
 					model: setup.model,
 					reasoningEffort: setup.effort,
 					fastMode: (setup.fast && displayModels.find((model) => model.id === setup.model)?.supportsFast) || undefined,
-				});
+				}, "model");
 			},
 			...nativeFastControls,
 		}
