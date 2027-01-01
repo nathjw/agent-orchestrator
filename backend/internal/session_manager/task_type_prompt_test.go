@@ -82,7 +82,7 @@ func TestSpecializedWorkflowPromptsOnSpawnAndRestore(t *testing.T) {
 					if !strings.Contains(prompt, tc.heading) {
 						t.Errorf("%s lost saved workflow instructions", stage)
 					}
-					for _, unwanted := range []string{"## Native review", "Review policy:", "Complete the assigned implementation task", "## PR branches"} {
+					for _, unwanted := range []string{"## Native review", "Review policy:", "publish a ready verified change", "## PR branches"} {
 						if strings.Contains(prompt, unwanted) {
 							t.Errorf("%s includes ineligible instructions %q", stage, unwanted)
 						}

@@ -69,12 +69,13 @@ func (s SessionRecord) PreferredReviewerHarness() ReviewerHarness {
 	return s.WorkQueueInheritedReviewer.Harness
 }
 
-// WorkQueueWorkflowInstructions carries the user's saved queue workflow across
-// initial launch, controller restore and corrective messages. A task's freeform
-// prompt does not remove this explicitly configured project workflow.
-// Corrective messages reserve 2048 bytes of the 4096-byte transport limit for
-// operator text. Omit redundant item/project IDs: request metadata carries identity,
-// and project IDs have no length cap. Keep the rendered instructions within budget.
+// WorkQueuePostMergeInstructions also travel in follow-ups to a completed
+// lead, which has no active queue section in its restored system prompt.
+const WorkQueuePostMergeInstructions = "Unless directed otherwise, start a fresh branch from the current default branch, then open and claim a new PR in this session namespace."
+
+// WorkQueueWorkflowInstructions keeps the saved grant in the durable task and
+// corrective messages for approval checks. Leave at least 2048 of 4096 bytes
+// for operator text. The lead's standing instructions cover general procedure.
 func WorkQueueWorkflowInstructions(item WorkQueueItem) string {
 	switch item.Settings.TaskType.WithDefault() {
 	case TaskPlanning:
@@ -82,11 +83,14 @@ func WorkQueueWorkflowInstructions(item WorkQueueItem) string {
 	case TaskPRReview:
 		return "## Project work queue workflow\n\nThis is a PR Review task. Perform the requested review. Implementation Auto Merge and automatic CI, conflict and review-comment fixing do not apply. Review completion leaves the task open for passive PR tracking; new commits do not start another review. Existing task stop, pause, cost and queue ownership rules still apply."
 	}
-	finish := "Reach a PR ready to merge after any configured automatic review; leave merging to the user."
+	finish := "Reach merge readiness after configured reviews and leave merging to the user."
 	if item.Settings.AutoMerge {
-		finish = "Auto merge is enabled: the daemon merges after its review/check guards pass. The task stays open until the tracked PR is merged. Do not merge it yourself. Follow-up requests to this same lead after a successful merge retain this saved workflow. For each follow-up, start a fresh branch from the current project default branch unless instructed otherwise, then open and claim a new PR in this session namespace; the daemon resumes automation when that open PR is tracked and the lane is available. Stop and cancellation remain authoritative."
+		finish = "Auto merge is enabled. Only the daemon merges after checks and reviews. The item stays open until merged. Same-lead follow-ups after merge retain this workflow."
+		if item.State == "completed" && item.Outcome == "completed" && !item.CancelRequested {
+			finish = "Auto merge is enabled. Only the daemon merges. " + WorkQueuePostMergeInstructions
+		}
 	}
-	return fmt.Sprintf("## Project work queue workflow\n\nThis user-configured queue workflow authorizes: implement, verify, commit the task branch, push it and open/update its PR. Track the PR with ao session claim-pr PR --no-takeover; branch discovery alone is insufficient. When the PR is ready, follow the task's review policy, then end the turn so automatic review can start when enabled. Do not watch or poll for CI, reviews or merge. Address CI failures and review comments as they arrive. The daemon delivers them when enabled. %s\n\nKeep progress, blockers and completion here. Send Orchestrator reports only when explicitly requested; do not send unsolicited updates. Register requested artifacts and return their links here.\n\nNever diagnose or delegate diagnosis of Orchestrator, daemon, reviewer, harness or transport failures. The daemon owns bounded automatic retries; persistent application failures require manual intervention. Do not manually retrigger failed reviews, change permissions or models, or spend turns investigating application failures. An ended turn, local commit or artifact is not a finished item. The saved queue workflow supplies publishing authority; do not ask again just because the brief is freeform. Direct human read-only, local-only, review-only, do-not-publish or Stop restrictions still win: report conflicts. Keep work in the existing lead; never replace it to bypass a blocker. Use normal harness approvals, requesting an outside-sandbox Git/AO command when needed.", finish)
+	return "## Project work queue workflow\n\nThe saved queue authorizes this lead to implement, verify, commit, push and open/update the PR. Claim each new PR with `ao session claim-pr PR --no-takeover`. Follow the review policy and end the turn when ready. Address delivered CI and review feedback. " + finish + " Human Stop, read-only, local-only, review-only and do-not-publish restrictions win. Respect cancellation and normal approvals."
 }
 
 // Validate bounds settings before any queue item can reserve a lane.

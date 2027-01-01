@@ -2342,7 +2342,7 @@ func TestPRObservation_ReviewCommentsNudgeAgent(t *testing.T) {
 		"fix this",
 		"https://github.com/o/r/pull/1#discussion_r1",
 		`"threadId":"T1"`,
-		"reconcile ALL outstanding actionable feedback",
+		"Reconcile all actionable feedback before re-review",
 	} {
 		if !strings.Contains(msg.msgs[0], want) {
 			t.Fatalf("review nudge missing %q:\n%s", want, msg.msgs[0])

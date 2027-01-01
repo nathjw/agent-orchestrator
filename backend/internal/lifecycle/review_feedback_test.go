@@ -25,6 +25,17 @@ func TestFeedbackPayloadPreservesAuthoredText(t *testing.T) {
 	if !ok || strings.Contains(encoded, "\n") || guidance != domain.ReviewFeedbackGuidance {
 		t.Fatalf("escaped envelope: %q", message)
 	}
+	// The shared desktop/Android parser uses this exact prefix to separate
+	// authored feedback from automation instructions in v1 messages.
+	const marker = "Address the entire feedback set, including any feedback received while working."
+	if !strings.HasPrefix(guidance, marker) || len(guidance) > 320 {
+		t.Fatalf("feedback footer changed format or exceeded budget (%d bytes)", len(guidance))
+	}
+	for _, want := range []string{"fix, test and push", "resolve only fixed threads", "evidence", "No merge authority"} {
+		if !strings.Contains(guidance, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
 	var decoded reviewFeedbackPayload
 	if err := json.Unmarshal([]byte(encoded), &decoded); err != nil {
 		t.Fatal(err)

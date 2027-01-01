@@ -42,6 +42,7 @@ type PRObservation struct {
 
 // PRCheckObservation is one SCM check result on the observed PR.
 type PRCheckObservation struct {
+	ProviderID string
 	Name       string
 	CommitHash string
 	Status     domain.PRCheckStatus

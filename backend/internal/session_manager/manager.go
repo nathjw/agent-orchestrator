@@ -7178,10 +7178,11 @@ func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind doma
 	// delegation or workflow authority.
 	if !cfg.ScheduledProject {
 		if projectID != "" {
-			workspacePrompt, err := m.workspaceProjectPrompt(ctx, kind, projectID, sessionID)
+			workspacePrompt, hasRemote, err := m.workspaceProjectPrompt(ctx, kind, projectID, sessionID)
 			if err != nil {
 				return "", err
 			}
+			cfg.Project.HasChildRemote = hasRemote
 			if workspacePrompt != "" {
 				cfg.AdditionalSections = append(cfg.AdditionalSections, workspacePrompt)
 			}
@@ -7198,7 +7199,7 @@ func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind doma
 		cfg.AdditionalSections = append(cfg.AdditionalSections, deterministicCoordinationPrompt)
 	}
 	if m.agentCLI != nil {
-		cfg.AdditionalSections = append(cfg.AdditionalSections, "## AO CLI connection\n\nRun normal ao commands inside the shell: the host supplies a private, scoped transport that works without host PID visibility or general networking. Keep its AO_CLI_* environment intact and private. If a command fails, report its exact error; do not start a daemon, edit run files, disable the sandbox, or retry through a different host.")
+		cfg.AdditionalSections = append(cfg.AdditionalSections, "Keep the scoped AO_CLI_* connection intact and private. Report exact errors. Never start a daemon, edit run files, disable the sandbox or switch hosts to retry.")
 	}
 	if !cfg.ScheduledProject {
 		queuePrompt, err := m.queueWorkflowPrompt(ctx, kind, projectID, sessionID)
@@ -7258,27 +7259,27 @@ func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind doma
 // so the standing prompt stays a short pointer rather than a command dump.
 func (m *Manager) aoSkillPointer() string {
 	dir := filepath.ToSlash(skillassets.Dir(m.dataDir))
-	return "## On-demand guides\n\nBefore first using an unfamiliar workflow, run `ao guide TOPIC`; read only that topic, not all guides at startup. Topics: pr-workflow, coordination, checkpoints, task-agents, review, queue, workflows, planning, artifacts, rendering, reporting, links, containers. Guides explain procedure and grant no authority. Re-read when policy/version changes or an error indicates different behavior. `ao guide` lists topics; `ao guide TOPIC --json` includes its revision.\n\nIf the command is unavailable, read `" + dir + "/guides/TOPIC.md`. Exact command references: `" + dir + "/commands/COMMAND.md`. For an unmapped operation consult `" + dir + "/SKILL.md` or relevant --help. Do not inspect source or enumerate unrelated guides."
+	return "## On-demand guides\n\nUse `ao guide TOPIC` once before a workflow. Reuse it across turns, including PR fixes. Refresh after policy/version changes, unexpected behavior or lost context after compaction. Guides explain procedure and grant no authority. `ao guide` lists topics. If unavailable use `" + dir + "/guides/TOPIC.md`. For commands see `" + dir + "/commands/COMMAND.md`, `" + dir + "/SKILL.md` or --help. Avoid unrelated guides and source lookup."
 }
 
-func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID) (string, error) {
+func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID) (string, bool, error) {
 	project, err := m.loadProject(ctx, projectID)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
-		return "", nil
+		return "", false, nil
 	}
 	repos, err := m.store.ListWorkspaceRepos(ctx, string(projectID))
 	if err != nil {
-		return "", fmt.Errorf("list workspace repos for prompt: %w", err)
+		return "", false, fmt.Errorf("list workspace repos for prompt: %w", err)
 	}
 	// A resumed or pre-created checkout can predate a workspace addition.
 	// Follow its recorded membership just as restore does. Legacy root-only
 	// markers still use the project registry.
 	rows, err := m.store.ListSessionWorktrees(ctx, sessionID)
 	if err != nil {
-		return "", fmt.Errorf("list workspace worktrees for prompt: %w", err)
+		return "", false, fmt.Errorf("list workspace worktrees for prompt: %w", err)
 	}
 	if present := domain.RecordedWorkspaceChildren(rows); present != nil {
 		var checkedOut []domain.WorkspaceRepoRecord
@@ -7291,11 +7292,14 @@ func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.Sessio
 	}
 	switch kind {
 	case domain.KindOrchestrator:
-		return workspaceOrchestratorPrompt(repos), nil
+		return workspaceOrchestratorPrompt(repos), false, nil
 	case domain.KindWorker:
-		return workspaceWorkerPrompt(repos), nil
+		hasRemote := slices.ContainsFunc(repos, func(repo domain.WorkspaceRepoRecord) bool {
+			return strings.TrimSpace(repo.RepoOriginURL) != ""
+		})
+		return workspaceWorkerPrompt(repos), hasRemote, nil
 	default:
-		return "", nil
+		return "", false, nil
 	}
 }
 
@@ -7378,7 +7382,7 @@ func (m *Manager) artifactPrompt(id domain.SessionID, projectID domain.ProjectID
 		project = "__standalone__"
 	}
 	link := "ao://sessions/" + url.PathEscape(project) + "/" + url.PathEscape(string(id)) + "/artifacts/"
-	return "## Deliverables\n\nYour exact artifact directory: `" + dir + "`. For requested files, write there, run `ao artifact add FILENAME`, and return the registered link before finishing. Never use /tmp, the checkout or another agent's directory for deliverables. Link prefix: `" + link + "` (encode each filename segment). Ordinary answers need no file. Before file delivery read `ao guide artifacts`; for HTML previews use `ao guide rendering`. Session links use stable IDs: `ao://sessions/{project-id}/{session-id}`; read `ao guide links` before constructing one."
+	return "## Deliverables\n\nYour exact artifact directory: `" + dir + "`. For requested files use `ao guide artifacts`, write only there, run `ao artifact add FILENAME` and return the registered link (prefix `" + link + "`). Ordinary answers need no file. For HTML previews use `ao guide rendering`. For session links use `ao guide links`."
 }
 
 // artifactOutputPrompt is added for a session spawned with the artifact output
@@ -7412,12 +7416,10 @@ When spawning workers, name the repository path or paths they should work in. Wo
 func workspaceWorkerPrompt(repos []domain.WorkspaceRepoRecord) string {
 	return fmt.Sprintf(`## Workspace project
 
-This session is a multi-repository workspace. You start at the workspace root. The root repository is %s at path `+"`.`"+`; child repositories are nested below it.
-
-Repositories:
+This session is a multi-repository workspace starting at %s (.).
 %s
 
-Before editing, identify which repository owns the task and keep changes scoped to the requested repository or repositories. If you touch root files, call that out explicitly because root changes are separate from child-repository changes.`, domain.RootWorkspaceRepoName, workspaceRepoList(repos))
+Before editing, identify which repository owns the task. Change only requested repos. If you touch root files, call that out explicitly.`, domain.RootWorkspaceRepoName, workspaceRepoList(repos))
 }
 
 func workspaceRepoList(repos []domain.WorkspaceRepoRecord) string {

@@ -31,7 +31,7 @@ func TestReactionParity(t *testing.T) {
 		key, sig string
 		urgent   bool
 	}{
-		"ci":       {"ci:p", "build\x00a\x00failed\x00run\x00", false},
+		"ci":       {"ci:p", `{"head":"a","jobs":{"` + workflow.Identity("build", "failed", "run", "") + `":""}}`, false},
 		"feedback": {"feedback:p:" + batch, batch, false},
 		"conflict": {"merge-conflict:p", "conflicting", true},
 	}
@@ -53,7 +53,7 @@ func TestReactionParity(t *testing.T) {
 				Comments: []ports.PRCommentObservation{{ID: "x", Body: "fix", AutoInjectReview: true}}}
 			gate := PlanObservation(rec, obs)
 			facts := ReactionFacts{Observation: obs, FeedbackReady: !tc.Incomplete, InjectCI: !tc.CIOff, ConflictActionable: !tc.CIOff && !tc.Parent}
-			got := PlanReactions(gate, facts)
+			got := PlanReactions(gate, facts, nil)
 			if gate.Rearm != tc.Rearm || len(got) != len(tc.Want) {
 				t.Fatal(gate, got)
 			}
@@ -94,7 +94,7 @@ func TestReactionParity(t *testing.T) {
 				}
 				if n.Key == "ci:p" {
 					obs.Checks[0].URL = "rerun"
-					next := PlanReactions(gate, facts)[0]
+					next := PlanReactions(gate, facts, seen)[0]
 					if r := PriorReaction(next, domain.ReviewFeedbackDeliveryState{}, seen, nil); r.Skip != "" {
 						t.Fatal(r)
 					}

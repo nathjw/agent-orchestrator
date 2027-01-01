@@ -95,7 +95,7 @@ func assertWorkerPRHandoff(t *testing.T, prompt string) {
 	t.Helper()
 	for _, want := range []string{
 		"claimed and ready", "end the turn", "after pushing fixes", "Automatic review needs an idle session",
-		"Do not watch, poll or sleep", "gh pr checks --watch", "delivers CI failures and review comments when enabled",
+		"Do not watch, poll or sleep", "Reuse the claim and guide", "already tracked here", "delivers CI failures and review comments when enabled",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("missing PR handoff guidance %q", want)
@@ -120,6 +120,26 @@ func assertWorkerReviewPolicy(t *testing.T, prompt string, automatic, workersReq
 	for i, policy := range policies {
 		if strings.Contains(prompt, policy) != (i == want) {
 			t.Errorf("policy %q present=%v, want %v", policy, strings.Contains(prompt, policy), i == want)
+		}
+	}
+}
+
+func TestWorkerUsesOnlyCheckedOutChildRemotes(t *testing.T) {
+	m, st, _, _ := newManager()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Kind: domain.ProjectKindWorkspace}
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{
+		{Name: "local", RelativePath: "local"},
+		{Name: "remote", RelativePath: "remote", RepoOriginURL: "https://github.com/example/remote"},
+	}
+	st.worktrees["old"] = []domain.SessionWorktreeRecord{{RepoName: domain.RootWorkspaceRepoName}, {RepoName: "local"}}
+	for _, id := range []domain.SessionID{"old", "new"} {
+		st.sessions[id] = domain.SessionRecord{ID: id, ProjectID: "mer", Kind: domain.KindWorker, AutoReviewEnabled: true}
+		system, err := m.buildSystemPrompt(t.Context(), domain.KindWorker, "mer", id, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(system, "Review policy: automatic.") != (id == "new") || strings.Contains(system, "No configured remote") != (id == "old") {
+			t.Errorf("wrong remote guidance for %s", id)
 		}
 	}
 }

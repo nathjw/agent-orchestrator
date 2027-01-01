@@ -1,53 +1,47 @@
 # PR workflow
 
-This guide explains procedure. Publishing still requires authority from the task,
-provider issue workflow or saved queue policy; direct human restrictions win.
-A remote, credential, existing PR or review approval alone is not permission.
+Publish only under task, provider issue or saved queue authority. Human
+restrictions win. A remote, credential, PR or review approval grants nothing.
 
-## Continue an existing implementation PR
+## Continue an implementation PR
 
-1. Attach it with `ao session claim-pr PR`. Inspect its description, diff, CI and
-   review threads. Keep the existing PR; do not create a replacement.
-2. Preserve local edits, fetch the PR, and switch the registered worktree to the
-   provider's verified full head SHA. Never check out `FETCH_HEAD`: a branch with
-   that name can cause an unexpected partial checkout. Check status, branch and
-   HEAD after every checkout, including a failed one; stop on unexpected changes.
-3. Implement scoped fixes, verify, push and resolve every review thread fixed.
-   Review-only work does not enter this implementation lifecycle.
+1. Reuse the existing claim and guide for follow-ups. Only attach an untracked
+   PR with `ao session claim-pr PR`. Keep that PR. Check its current head,
+   description, diff, CI and threads. Review-only tasks stay read-only.
+2. Preserve edits. Fetch and switch the registered worktree to the provider's
+   verified full head SHA. Never check out `FETCH_HEAD` (ambiguous branch name).
+   Check status, branch and HEAD after every checkout, even on failure.
+   Stop on unexpected changes.
+3. Fix in scope, verify, push and resolve each addressed thread.
 
-## New authorized PR
+## Open a PR
 
-Use a feature branch, focused conventional commits, and the project's PR template.
-Describe the change, tests and limitations; link the provider issue when present.
-Do not force-push shared history or merge without authority. Track the PR with
-`ao session claim-pr PR --no-takeover` so daemon automation can find it.
+Use focused conventional commits and the project template. Describe changes,
+tests and limits. Link any provider issue. Track each new PR with
+`ao session claim-pr PR --no-takeover`. Use full URLs for child repos.
 
-Keep branches inside the session namespace:
-- Session branch ending in `/root`: independent topics are siblings,
-  `<namespace>/<topic>`, never `<namespace>/root/<topic>` or the root itself.
-- Workspace branch `<prefix>/<session-id>` (including collision suffix `-2`):
-  use `<session-branch>-<topic>` in each registered repository. Keep the entire
-  collision suffix; explicitly claim child-repository PRs using their full URLs.
-- Otherwise use a child of the session branch, `<session-branch>/<topic>`.
-- Stacked work starts from and targets the parent PR branch. Use a sibling topic
-  if Git cannot create a slash child. Do not merge either PR unless authorized.
+Choose a feature branch within the session namespace.
 
-Linked worktrees share Git configuration/remotes with the human checkout.
-Do not add/remove/change remotes or write `git config --local`. Use an explicit
-URL for one-off fork operations and `git config --worktree` for session settings.
-Never force-delete a dirty registered worktree.
+- Session ends in `/root` — use a sibling `<namespace>/<topic>`. Leave the
+  root branch untouched.
+- Workspace `<prefix>/<session-id>` — use `<session-branch>-<topic>` per repo.
+  Keep any collision suffix such as `-2`.
+- Otherwise use `<session-branch>/<topic>`.
+- Stacked work starts from and targets the parent PR branch. Use a sibling
+  topic if Git cannot create a slash child.
 
-For review launch policy and the distinction between internal and provider
-approval, read `ao guide review`. Follow the policy supplied for this task.
+Never force-push shared history, merge without authority, change shared
+remotes, write `git config --local` or force-delete a dirty registered
+worktree. Use an explicit URL for one-off fork operations and
+`git config --worktree` for session settings.
 
-## When a tracked PR is ready
+## Ready for review
 
-Finish local verification, claim the PR and follow the task's review policy.
-Once you have handled known failures and comments, share the PR link and any
-pending checks, then end the turn. Automatic review needs an idle session and
-can start while CI runs. Repeat after pushing fixes and resolving addressed threads.
+After local verification and known fixes, follow the task's review policy
+(`ao guide review`), share the PR link and pending checks, then end the turn.
+Repeat after pushing fixes and resolving threads. Automatic review requires
+an idle worker and can start during CI.
 
-Leave monitoring to the daemon. Do not run `gh pr checks --watch`, `gh run watch`,
-polling loops, sleeps or background waiters for CI, review or merge. A one-time
-status check is fine. When enabled, the daemon delivers CI failures and review
-comments for you to address. If delivery is off, flag any manual follow-up.
+One status check is fine. Never poll, sleep or start waiters for CI, review or
+merge (`gh pr checks --watch`, `gh run watch`). The daemon delivers CI failures
+and review comments when enabled. Flag manual follow-up if delivery is off.

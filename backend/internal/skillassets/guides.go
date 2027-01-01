@@ -28,6 +28,7 @@ var guideTopics = []Guide{
 	{Topic: "queue", Title: "Work queues", When: "Before proposing work or supervising a queue lead"},
 	{Topic: "workflows", Title: "Project workflows", When: "Before preparing a workflow draft for publication or explaining a recorded run"},
 	{Topic: "planning", Title: "Planning delivery", When: "Before delivering a saved Planning task for acceptance"},
+	{Topic: "memories", Title: "Shared memories", When: "Before saving or updating a shared memory"},
 	{Topic: "artifacts", Title: "File deliverables", When: "Before returning a requested file deliverable"},
 	{Topic: "rendering", Title: "HTML previews", When: "Before rendering or presenting a visual result"},
 	{Topic: "reporting", Title: "Worker reports", When: "When explicitly asked to submit an Orchestrator report"},

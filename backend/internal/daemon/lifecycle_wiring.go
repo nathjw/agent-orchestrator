@@ -432,7 +432,7 @@ func startSession(ctx context.Context, gate *dispatch.Gate, cfg config.Config, r
 				if directory == "" {
 					return "", fmt.Errorf("configure a memory directory for this host or project before using memories")
 				}
-				return memory.Prompt(ctx, directory)
+				return memory.ReviewPrompt(ctx, directory)
 			}),
 			reviewcore.WithRunFilePath(cfg.RunFilePath),
 			reviewcore.WithAgentCLITransport(cliTransport),

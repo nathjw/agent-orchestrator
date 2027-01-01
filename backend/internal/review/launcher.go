@@ -447,8 +447,7 @@ func (l *agentLauncher) prepareInvocation(ctx context.Context, spec LaunchSpec) 
 	}
 	systemPath := filepath.Join(promptRoot, "system.md")
 	systemPrompt := strings.TrimRight(inv.SystemPrompt, "\n") + "\n\n" +
-		"Orchestrator stores each review task in an immutable file. Whenever Orchestrator asks you to start a review task, " +
-		"read the exact file path in that request first and follow it completely.\n"
+		"For each AO review, first read the exact file path in that request and follow its instructions.\n"
 	if err := os.WriteFile(systemPath, []byte(systemPrompt), 0o600); err != nil {
 		return ports.ReviewInvocation{}, fmt.Errorf("write reviewer system prompt: %w", err)
 	}

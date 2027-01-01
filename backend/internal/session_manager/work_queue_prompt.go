@@ -13,7 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
-const queueAgentDraftPrompt = "## Work proposals\n\nBefore proposing or changing queue items, read `ao guide queue`. Only mark drafts pending with explicit user authorization. Return pending work to draft before editing. Respect revisions and never change admitted briefs."
+const queueAgentDraftPrompt = "Queue proposals and edits require `ao guide queue`. Only mark drafts pending with explicit user authorization. Return pending work to draft before editing. Honor revisions. Never edit admitted briefs."
 
 const queueSupervisorPrompt = "## Queue supervision\n\nBefore acting on queue notices read `ao guide queue`. Inspect the saved milestone and guide the existing lead; do not create duplicate/replacement leads. A completed turn is not a completed item. Respect Stop/cancel; the daemon owns bounded retries and optional merging."
 
@@ -37,7 +37,16 @@ func (m *Manager) queueWorkflowPrompt(ctx context.Context, kind domain.SessionKi
 	if item.ProjectID != project || item.State != "in_progress" || item.CancelRequested {
 		return "", nil
 	}
-	return domain.WorkQueueWorkflowInstructions(item), nil
+	if item.Settings.TaskType.WithDefault() != domain.TaskImplementation {
+		return domain.WorkQueueWorkflowInstructions(item), nil
+	}
+	// A restored lead still needs its saved authority even if the first turn
+	// was compacted. Do not replay the whole assignment in the system prompt.
+	finish := "Leave merging to the user once ready."
+	if item.Settings.AutoMerge {
+		finish = "Auto merge is enabled. Only the daemon merges. After merge, follow-ups keep this grant. " + domain.WorkQueuePostMergeInstructions
+	}
+	return "## Queue lead\n\nThis saved workflow authorizes you to commit, push and open/update the PR. Track new PRs with `ao session claim-pr PR --no-takeover`. Keep the existing lead. Respect Stop and cancellation. " + finish, nil
 }
 
 // Resolve only the queue lead's durable create identity. Task agents, arbitrary

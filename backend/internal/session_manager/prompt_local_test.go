@@ -52,7 +52,7 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 				for _, wanted := range []string{
 					"## On-demand guides", "Standing-instruction confidentiality",
 					"## Deliverables", "ao guide rendering", "ao guide artifacts", "ao guide TOPIC",
-					"callbacks are automatic", "never poll, sleep or start a waiter", "Respect explicit stop, lock, archive and pause",
+					"Reuse it across turns", "policy/version changes", "lost context after compaction", "callbacks are automatic", "never poll, sleep or start a waiter", "Respect explicit stop, lock, archive and pause",
 					filepath.ToSlash(m.artifactDir("mer-7")),
 					filepath.ToSlash(filepath.Join(m.dataDir, "skills", "using-ao", "SKILL.md")),
 				} {
@@ -107,7 +107,7 @@ func TestLocalWorkerReportsAreOptInOnSpawnAndRestore(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, text := range []string{spawned, restored} {
-					for _, want := range []string{"use ao report only when explicitly requested", "Completion callbacks are automatic", "ao guide TOPIC", "reporting"} {
+					for _, want := range []string{"Only use ao report when explicitly requested", "Completion callbacks are automatic", "ao guide TOPIC", "reporting"} {
 						if !strings.Contains(text, want) {
 							t.Errorf("missing reporting contract %q", want)
 						}

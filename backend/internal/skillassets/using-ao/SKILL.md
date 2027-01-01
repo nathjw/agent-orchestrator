@@ -55,8 +55,8 @@ Use `ao guide TOPIC` before an unfamiliar workflow. `ao guide` lists topic names
 and when to read them; `--json` includes a content revision. Read only the relevant
 topic, not all guides at startup. The daemon serves the same content installed in
 `guides/TOPIC.md`; read that file if the command is unavailable. Guides explain
-procedure and never grant publishing or execution authority. Re-read after a
-policy/version change or an error indicating changed behavior.
+procedure and never grant publishing or execution authority. Reuse guides across
+turns. Refresh after policy/version changes, unexpected behavior or context loss.
 
 ## Agent communication
 

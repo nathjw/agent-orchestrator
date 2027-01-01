@@ -20,7 +20,7 @@ If you install the CLI yourself, use the daemon account and keep it on the servi
 2. Check **Use memories** before launch. With a folder configured, new tasks and task agents default to on, reviewers to off. Claude Code uses its own memories.
 3. Open **⋮ → Manage memories** on the host or project. Edit the Markdown files, update links in `MEMORY.md` yourself and select **Save**.
 
-The agent gets the index at launch and restore. Keep it under 256 KiB. Shorten it further if OpenCode reports a size error.
+Workers get the index at launch and restore. Reviewers with memories enabled receive a fresh read-only index in each review task. Workers use `ao guide memories` before saving a fact. Keep the index under 256 KiB. Shorten it further if OpenCode reports a size error.
 In Chat, expand **Read memory** to see the current file. It may have changed since the agent read it.
 
 **Automatic backup** — Use a private Git repository rooted at the memory folder.

@@ -36,23 +36,22 @@ func TestQueuePublishingContextRequiresCurrentLeadProvenance(t *testing.T) {
 		{"queue lead", domain.KindWorker, "p", true, "in_progress", true},
 		{"freeform", domain.KindWorker, "p", false, "", false},
 		{"foreign project", domain.KindWorker, "other", true, "in_progress", false},
+		{"cancelled queue", domain.KindWorker, "p", true, "in_progress", false},
 		{"completed queue", domain.KindWorker, "p", true, "completed", false},
 		{"standalone", domain.KindWorker, "", true, "in_progress", false},
 		{"independent extra agent", domain.KindTaskAgent, "p", true, "in_progress", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st, _, _ := newManager()
-			m.store = queuePromptStore{fakeStore: st, found: tc.found, item: domain.WorkQueueItem{ID: "wq-owned", ProjectID: "p", State: tc.state, Settings: domain.WorkQueueSettings{AutoMerge: true}}}
+			m.store = queuePromptStore{fakeStore: st, found: tc.found, item: domain.WorkQueueItem{ID: "wq-owned", ProjectID: "p", State: tc.state, CancelRequested: tc.name == "cancelled queue", Settings: domain.WorkQueueSettings{AutoMerge: true}}}
 			prompt, err := m.queueWorkflowPrompt(t.Context(), tc.kind, tc.project, "lead")
 			if err != nil || (prompt != "") != tc.want {
 				t.Fatal(prompt, err)
 			}
 			if tc.want {
 				for _, want := range []string{
-					"push it", "Auto merge is enabled", "Direct human read-only, local-only",
-					"Never diagnose or delegate diagnosis",
-					"Send Orchestrator reports only when explicitly requested",
-					"Register requested artifacts and return their links here",
+					"commit, push and open/update the PR", "Auto merge is enabled", "Respect Stop and cancellation",
+					"Keep the existing lead", "After merge, follow-ups keep this grant", "current default", "claim a new PR",
 				} {
 					if !strings.Contains(prompt, want) {
 						t.Errorf("queue context missing %q", want)

@@ -5819,10 +5819,10 @@ func TestSpawnWorker_IncludesReviewCIAndPlanningInstructions(t *testing.T) {
 	systemPrompt := agent.lastLaunch.SystemPrompt
 	for _, want := range []string{
 		"## Worker role",
-		"resolve threads fixed",
+		"resolve fixed threads",
 		"Inspect all actionable PRs",
 		"before choosing work order",
-		"not runtime subagents",
+		"never runtime subagents",
 		"Plan complex work briefly",
 	} {
 		if !strings.Contains(systemPrompt, want) {
@@ -5854,16 +5854,11 @@ func TestSpawnWorker_AppendsActiveOrchestratorContact(t *testing.T) {
 
 	// Coordination instructions must be in the system prompt, not the user prompt.
 	systemPrompt := agent.lastLaunch.SystemPrompt
-	for _, want := range []string{
-		"## Project orchestrator",
-		`Session: mer-1`,
-		"Contact it only for blockers, decisions or cross-session coordination",
-	} {
-		if !strings.Contains(systemPrompt, want) {
-			t.Fatalf("system prompt missing %q:\n%s", want, systemPrompt)
-		}
+	contact := workerOrchestratorPrompt("mer-1")
+	if !strings.Contains(systemPrompt, contact) {
+		t.Fatalf("system prompt missing orchestrator contact %q", contact)
 	}
-	if strings.Contains(agent.lastLaunch.Prompt, "## Project orchestrator") {
+	if strings.Contains(agent.lastLaunch.Prompt, contact) {
 		t.Fatalf("orchestrator coordination must not be in the user prompt:\n%s", agent.lastLaunch.Prompt)
 	}
 }
@@ -5949,7 +5944,7 @@ func TestSpawnWorker_SkipsTerminatedOrchestratorContact(t *testing.T) {
 		t.Fatal(err)
 	}
 	systemPrompt := agent.lastLaunch.SystemPrompt
-	if strings.Contains(systemPrompt, "## Project orchestrator") || strings.Contains(systemPrompt, "ao send --session mer-1") {
+	if strings.Contains(systemPrompt, workerOrchestratorPrompt("mer-1")) || strings.Contains(systemPrompt, "ao send --session mer-1") {
 		t.Fatalf("terminated orchestrator should not be added to system prompt:\n%s", systemPrompt)
 	}
 }
@@ -6864,7 +6859,7 @@ func TestRestore_WorkerPointsAtCurrentOrchestrator(t *testing.T) {
 	if _, err := m.RestoreWithMode(ctx, "mer-1"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(agent.lastRestore.SystemPrompt, `Session: mer-9`) {
+	if !strings.Contains(agent.lastRestore.SystemPrompt, workerOrchestratorPrompt("mer-9")) {
 		t.Fatalf("restore system prompt missing current orchestrator contact:\n%s", agent.lastRestore.SystemPrompt)
 	}
 }
