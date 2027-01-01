@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -192,17 +193,37 @@ func (f *queueHTTPFake) Inspect(_ context.Context, id string, caller domain.Sess
 }
 
 func TestCompletedAutoMergeInspectionPreservesFollowupWorkflow(t *testing.T) {
-	for _, outcome := range []string{"completed", "cancelled"} {
-		f := &queueHTTPFake{inspection: &domain.WorkQueueItem{ID: "item", State: "completed", Phase: "completed", Outcome: outcome, Settings: domain.WorkQueueSettings{AutoMerge: true}}}
-		r := chi.NewRouter()
-		(&WorkQueueController{Svc: f}).Register(r)
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/work-queue/items/item/inspect", nil))
-		if w.Code != 200 || strings.Contains(w.Body.String(), "Follow-up requests to this same lead") != (outcome == "completed") {
-			t.Fatal("inspection lost completed workflow scope", outcome, w.Code, w.Body.String())
-		}
+	for _, tc := range []struct {
+		name, outcome                            string
+		autoMerge, cancelRequested, wantWorkflow bool
+	}{
+		{name: "merged", outcome: "completed", autoMerge: true, wantWorkflow: true},
+		{name: "cancelled", outcome: "cancelled", autoMerge: true},
+		{name: "cancellation requested", outcome: "completed", autoMerge: true, cancelRequested: true},
+		{name: "manual merge", outcome: "completed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := domain.WorkQueueItem{
+				ID: "item", State: "completed", Phase: "completed", Outcome: tc.outcome,
+				Settings: domain.WorkQueueSettings{AutoMerge: tc.autoMerge}, CancelRequested: tc.cancelRequested,
+			}
+			r := chi.NewRouter()
+			(&WorkQueueController{Svc: &queueHTTPFake{inspection: &item}}).Register(r)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/work-queue/items/item/inspect", nil))
+			require.Equal(t, http.StatusOK, w.Code)
+			var response WorkQueueInspectionResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+			if tc.wantWorkflow {
+				require.NotEmpty(t, response.Workflow)
+				require.Equal(t, domain.WorkQueueWorkflowInstructions(item), response.Workflow)
+			} else {
+				require.Empty(t, response.Workflow)
+			}
+		})
 	}
 }
+
 func (f *queueHTTPFake) Message(_ context.Context, id string, caller domain.SessionID, requestID, message, delivery string) (domain.CoordinationWork, error) {
 	f.id = id
 	f.caller = caller

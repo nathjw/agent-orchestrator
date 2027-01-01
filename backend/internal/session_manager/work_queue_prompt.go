@@ -44,7 +44,7 @@ func (m *Manager) queueWorkflowPrompt(ctx context.Context, kind domain.SessionKi
 	// was compacted. Do not replay the whole assignment in the system prompt.
 	finish := "Leave merging to the user once ready."
 	if item.Settings.AutoMerge {
-		finish = "Auto merge is enabled. Only the daemon merges. After merge, follow-ups keep this grant. Unless instructed otherwise, branch afresh from the current default and claim a new PR in this namespace."
+		finish = "Auto merge is enabled. Only the daemon merges. After merge, follow-ups keep this grant. " + domain.WorkQueuePostMergeInstructions
 	}
 	return "## Queue lead\n\nThis saved workflow authorizes you to commit, push and open/update the PR. Track new PRs with `ao session claim-pr PR --no-takeover`. Keep the existing lead. Respect Stop and cancellation. " + finish, nil
 }

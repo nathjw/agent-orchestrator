@@ -69,6 +69,10 @@ func (s SessionRecord) PreferredReviewerHarness() ReviewerHarness {
 	return s.WorkQueueInheritedReviewer.Harness
 }
 
+// WorkQueuePostMergeInstructions also travel in follow-ups to a completed
+// lead, which has no active queue section in its restored system prompt.
+const WorkQueuePostMergeInstructions = "Unless directed otherwise, start a fresh branch from the current default branch, then open and claim a new PR in this session namespace."
+
 // WorkQueueWorkflowInstructions keeps the saved grant in the durable task and
 // corrective messages for approval checks. Leave at least 2048 of 4096 bytes
 // for operator text. The lead's standing instructions cover general procedure.
@@ -82,6 +86,9 @@ func WorkQueueWorkflowInstructions(item WorkQueueItem) string {
 	finish := "Reach merge readiness after configured reviews and leave merging to the user."
 	if item.Settings.AutoMerge {
 		finish = "Auto merge is enabled. Only the daemon merges after checks and reviews. The item stays open until merged. Same-lead follow-ups after merge retain this workflow."
+		if item.State == "completed" && item.Outcome == "completed" && !item.CancelRequested {
+			finish = "Auto merge is enabled. Only the daemon merges. " + WorkQueuePostMergeInstructions
+		}
 	}
 	return "## Project work queue workflow\n\nThe saved queue authorizes this lead to implement, verify, commit, push and open/update the PR. Claim each new PR with `ao session claim-pr PR --no-takeover`. Follow the review policy and end the turn when ready. Address delivered CI and review feedback. " + finish + " Human Stop, read-only, local-only, review-only and do-not-publish restrictions win. Respect cancellation and normal approvals."
 }

@@ -307,6 +307,23 @@ func TestCorrectiveMessageHasDurableCompletionAndKeepsItsIdentity(t *testing.T) 
 	if _, err := rt.Message(t.Context(), i, "fix-pr", "Different work", "steer"); err == nil {
 		t.Fatal("changed request reused identity")
 	}
+	t.Run("completed Auto Merge follow-up", func(t *testing.T) {
+		completed := i
+		completed.State, completed.Outcome = "completed", "completed"
+		work, err := rt.Message(t.Context(), completed, "post-merge", "Implement the follow-up.", "queue")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var followup coordination.Input
+		if err := json.Unmarshal([]byte(work.PayloadJSON), &followup); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"Unless directed otherwise", "fresh branch from the current default", "open and claim a new PR in this session namespace", "Implement the follow-up."} {
+			if !strings.Contains(followup.Message, want) {
+				t.Errorf("completed-item message missing %q", want)
+			}
+		}
+	})
 	for _, tc := range []struct {
 		name, delivery string
 		projectLength  int
