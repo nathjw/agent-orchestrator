@@ -1,11 +1,13 @@
 package sessionmanager
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,18 +42,9 @@ func (m *Manager) retainInvocation(pending invocationRecovery) error {
 }
 
 func (m *Manager) invocationRecovery(rec domain.SessionRecord, run domain.AutomationRunID) (invocationRecovery, error) {
-	// Before the upgrade a failed capture could leave a turn instead
-	// of an unpublished workspace. Only detached cleanup can consume it.
-	// Decode just the owner fields. Never replay the answer or artifacts.
-	var file struct {
-		invocationRecovery
-		Turn *struct {
-			ID        domain.AutomationRunID
-			SessionID domain.SessionID
-		}
-	}
+	var pending invocationRecovery
 	if value, ok := m.unwrittenInvocations.Load(run); ok {
-		file.invocationRecovery = value.(invocationRecovery)
+		pending = value.(invocationRecovery)
 	} else {
 		path := m.recoveryPath(run)
 		info, err := os.Lstat(path)
@@ -68,19 +61,19 @@ func (m *Manager) invocationRecovery(rec domain.SessionRecord, run domain.Automa
 		if err != nil {
 			return invocationRecovery{}, err
 		}
-		if err = json.Unmarshal(data, &file); err != nil {
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&pending); err != nil {
 			return invocationRecovery{}, err
 		}
+		if decoder.Decode(new(any)) != io.EOF {
+			return invocationRecovery{}, domain.ErrSessionChanged
+		}
 	}
-	pending := file.invocationRecovery
 	if pending.SessionID != rec.ID || pending.RunID != run {
 		return invocationRecovery{}, domain.ErrSessionChanged
 	}
-	if file.Turn != nil {
-		if rec.AutomationRunID != nil || pending.WorkspacePath != "" || file.Turn.ID != run || file.Turn.SessionID != rec.ID {
-			return invocationRecovery{}, domain.ErrSessionChanged
-		}
-	} else if pending.WorkspacePath == "" || rec.ProjectID != "" ||
+	if pending.WorkspacePath == "" || rec.ProjectID != "" ||
 		(rec.Metadata.WorkspacePath != "" && rec.Metadata.WorkspacePath != pending.WorkspacePath) {
 		return invocationRecovery{}, domain.ErrSessionChanged
 	}

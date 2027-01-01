@@ -1,4 +1,4 @@
-import { approvalCopyFor, approvalOrder } from "../../../../packages/product-ui/src/approval";
+import { approvalCopyFor, approvalOrder, unattendedPolicy } from "../../../../packages/product-ui/src/approval";
 import { agentLabel } from "../../renderer/lib/agent-options";
 import type { Automation, Capabilities, Preview, PreviewInput, Write } from "./automation-queries";
 
@@ -59,11 +59,7 @@ export function offers(caps: Capabilities, repeat: Repeat) {
 // The daemon decides availability. Never interpret an inherited or hybrid
 // Chat policy as unattended, even if it appears in an agent's list.
 export function policies(agent?: ScheduledAgent) {
-	return approvalOrder.filter(mode => agent?.approvalModes.includes(mode) && (
-		mode === "default" && agent.harness === "codex" ||
-		mode === "auto" && agent.harness === "deepseek-harness" ||
-		mode === "bypass-permissions" && agent.harness !== "codex"
-	));
+	return approvalOrder.filter(mode => agent?.approvalModes.includes(mode) && unattendedPolicy(agent.harness, mode));
 }
 
 export function policyLabel(harness?: string, mode?: string) {

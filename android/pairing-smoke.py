@@ -695,8 +695,15 @@ def secondary(emulator):
             type_value("Summarise")
             find("draft under IME", field, text="Summarise", index=1, visible=("Create automation",))
             tap(control("Settings"))
-            tap(control("Close Automation settings", visible=("Account", "Model")))
+            tap(find("scheduled policy", lambda n: n["class"] == "android.widget.Button" and
+                     has_text(n, "Approval policy") and has_text(n, "Future runs"), visible=("Account", "Model")))
+            tap(find("Full access radio", lambda n: n["class"] == "android.widget.RadioButton" and
+                     has_text(n, "Full access")))
+            tap(control("Use full access"))
+            tap(control("Close Automation settings", visible=("Full access",)))
             find("draft after tick", field, text="Summarise", index=1)
+            find("ready before restart", lambda n: n["class"] == "android.widget.Button" and
+                 "Create automation" in (n["text"], n["content-desc"]) and n["enabled"] == "true")
             adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
             adb("shell", "am", "start", "-W", "-S", "-n", component)
             # Cold starts deliberately land in Tasks. Return through the host drawer.
@@ -705,15 +712,22 @@ def secondary(emulator):
             # WebView can restore focus to the prompt while the IME closes.
             # Either the folded Settings button or the Agent summary opens the same sheet.
             tap(find("agent settings", lambda n: n["class"] == "android.widget.Button" and
-                     (has_text(n, "Agent") or "Settings" in (n["text"], n["content-desc"]))))
-            control("Close Automation settings", visible=("Account", "Model"))
+                     (has_text(n, "Codex") or "Settings" in (n["text"], n["content-desc"]))))
+            control("Close Automation settings", visible=("Account", "Model", "Full access"))
             key("BACK")
             find("draft after Back", field, text="Summarise", index=1)
+            # A device login can change while the client is closed. The
+            # recovered draft must wait for a new confirmation.
+            find("blocked until login confirmed", lambda n: n["class"] == "android.widget.Button" and
+                 has_text(n, "Create automation") and n["enabled"] == "false", visible=("Confirm login",))
+            tap(find("confirm device login", lambda n: n["class"] == "android.widget.Button" and
+                     has_text(n, "Confirm login") and has_text(n, "work@example.test")))
             tap(find("create automation", lambda n: n["class"] == "android.widget.Button" and
                      "Create automation" in (n["text"], n["content-desc"]) and n["enabled"] == "true"))
             text("Next run", visible=("Digest", "Pause"))
             saved, = (item for item in api(desktop, "automations")["automations"] if item.get("target") == "standalone")
             assert saved["prompt"] == "Summarise" and saved["enabled"] and not saved["projectId"]
+            assert saved["harness"] == "codex" and saved["approvalMode"] == "default"
             print("Android version history, run details, standalone schedule, IME, Settings tick, recovery, Back and paired create passed")
 
         def check_updates():

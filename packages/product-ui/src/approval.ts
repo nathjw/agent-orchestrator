@@ -22,6 +22,14 @@ export const approvalOrder: ApprovalMode[] = [
 	"bypass-permissions",
 ];
 
+// Intersect this ceiling with the host's unattended offer. In particular,
+// DeepSeek Auto needs a provider guarantee that it cannot ask a person.
+export function unattendedPolicy(harness: string, mode: ApprovalMode) {
+	return harness === "codex" && mode === "default" ||
+		harness === "deepseek-harness" && (mode === "auto" || mode === "bypass-permissions") ||
+		harness === "claude-code" && mode === "bypass-permissions";
+}
+
 // Codex has three distinct permission profiles. Its default is already full
 // access in AO's isolated worktree posture, so expose it as that rather than a
 // fourth, ambiguous "default" option.

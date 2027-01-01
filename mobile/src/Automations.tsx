@@ -16,7 +16,7 @@ import { capitalise, Fact, join } from "./WorkFacts";
 import { ReadingPane, useView } from "./Workspace";
 import { AutomationEditor, ScheduleState, useAuthoring, useSchedulePreview } from "./AutomationEditor";
 import { AgentBrief } from "./ScheduleSettings";
-import { editable, modes, newAgent, profileOf } from "./schedule";
+import { editable, modes, newAgent, selectionOf } from "./schedule";
 import "./automations.css";
 
 interface Context {
@@ -90,12 +90,12 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 function SavedBrief({ row, agent, client }: { row: Automation; agent: ScheduledAgent; client?: PairedClient }) {
 	const [open, show] = useState(false);
 	const preview = useSchedulePreview(open && !agent.issue ? client : undefined, row.revision, row.timezone,
-		{ ...profileOf(row), target: "standalone", count: 1, automationId: row.id });
+		{ ...selectionOf(row), target: "standalone", count: 1, automationId: row.id });
 	const close = () => show(false);
 	return <>
 		<button className="ghost" disabled={!client || !agent.valid} onClick={() => show(true)}><FileText />Preview full brief</button>
 		{open && (!agent.issue && preview.verified && preview.value ?
-			<AgentBrief profile={profileOf(row)} agent={agent} enabled={row.enabled} prompt={row.prompt} preview={preview.value} close={close} /> :
+			<AgentBrief profile={selectionOf(row)} agent={agent} enabled={row.enabled} prompt={row.prompt} preview={preview.value} close={close} /> :
 			<Sheet title="Agent brief" close={close}>
 				{agent.issue ? <p role="alert">{agent.issue}</p> : <ReadStatus query={preview} name="brief" client={client} />}
 			</Sheet>)}
@@ -123,7 +123,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const versions = tab === "Versions" && support?.versions;
 	const overview = !runs && !versions;
 	const agent = useScheduledAgent(canEdit && overview && !target.run && !author.visible && query.verified ? client : undefined,
-		author.c, definition ? profileOf(definition) : newAgent(""));
+		author.c, definition ? selectionOf(definition) : newAgent(""));
 	const latest = definition?.latestRun;
 	const active = (row: AutomationRun) => row.status === "running" || row.status === "spawning";
 	const queued = (row: AutomationRun) => row.status === "pending" && !row.held;

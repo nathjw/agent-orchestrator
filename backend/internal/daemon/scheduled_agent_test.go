@@ -18,6 +18,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/scratch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
@@ -26,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -277,7 +280,61 @@ func testAutomationUnexpectedApproval(t *testing.T, project bool) {
 	require.NoError(t, err)
 	require.True(t, stopped.IsTerminated)
 	require.NoDirExists(t, rec.Metadata.WorkspacePath)
+	require.False(t, sessions.runtime.HasLiveChatController(rec.ID))
+	require.False(t, sessions.manager.LaunchInFlight(rec.ID))
+	require.Error(t, sessions.runtime.Resolve(ctx, rec.ID, "approve", ports.ChatDecision{ID: "yes"}))
+	require.Empty(t, denied)
 	require.NoError(t, svc.Reconcile(ctx))
+	require.NoError(t, svc.Tick(ctx, a.NextRunAt))
+	runs, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: a.ID})
+	require.NoError(t, err)
+	require.Len(t, runs.Items, 1)
+	require.EqualValues(t, 1, runs.Items[0].AttemptCount)
+	require.Equal(t, domain.AutomationRunFailed, runs.Items[0].Status)
+}
+
+func TestOrdinaryChatAndTaskCanApprove(t *testing.T) {
+	for _, project := range []domain.ProjectID{"", "p"} {
+		t.Run(map[bool]string{true: "Task", false: "Chat"}[project != ""], func(t *testing.T) {
+			ctx := t.Context()
+			st := sqlitetest.MustOpen(t)
+			root := t.TempDir()
+			decisions := make(chan string, 1)
+			d := scheduledDriver{deny: decisions}
+			if project != "" {
+				human := filepath.Join(t.TempDir(), "human")
+				worktreeRemote(t, human)
+				require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: string(project), Path: human, RegisteredAt: time.Now()}))
+				ws, err := gitworktree.New(gitworktree.Options{ManagedRoot: filepath.Join(root, "tasks"), RepoResolver: gitworktree.StaticRepoResolver{"p": human}})
+				require.NoError(t, err)
+				d.workspace = ws
+			}
+			sessions := standaloneSessions(st, root, d)
+			cfg := ports.SpawnConfig{ProjectID: project, Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Harness: domain.HarnessCodex,
+				RequestedMode: domain.SessionModeChat, Prompt: "manual", AgentConfig: ports.AgentConfig{Permissions: domain.PermissionModeAcceptEdits}}
+			if project != "" {
+				cfg.Branch = "manual"
+			}
+			ordinary, _, _, err := sessions.Spawn(ctx, cfg)
+			require.NoError(t, err)
+			defer sessions.runtime.StopTaskChat(ctx, ordinary.ID)
+			require.False(t, ordinary.AutomationInvocation)
+			conv, err := st.ConversationForSession(ctx, ordinary.ID)
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				pending, err := st.HasPendingConversationInteractions(ctx, conv.ID)
+				return err == nil && pending
+			}, 3*time.Second, time.Millisecond)
+			require.Empty(t, decisions)
+			require.NoError(t, sessions.runtime.Resolve(ctx, ordinary.ID, "approve", ports.ChatDecision{ID: "yes"}))
+			select {
+			case decision := <-decisions:
+				require.Equal(t, "yes", decision)
+			case <-time.After(3 * time.Second):
+				t.Fatal("manual approval was not forwarded")
+			}
+		})
+	}
 }
 
 type scheduledDefaults struct{ dir string }
@@ -373,23 +430,50 @@ func (*scheduledAccounts) SessionLaunchEnvWith(context.Context, domain.SessionID
 	return map[string]string{"LOGIN": "chosen"}, nil
 }
 
+// Substitute only the signed-in provider response. Account selection,
+// session bindings and credential environment use the normal Codex adapter.
+type fixtureCodex struct{ agentaccount.Codex }
+
+func (*fixtureCodex) Identity(context.Context, string) (domain.AgentAccountIdentityCheck, error) {
+	return domain.AgentAccountIdentityCheck{Email: "work@example.test", SignedIn: true, LoggedIn: true}, nil
+}
+func (*fixtureCodex) Limits(context.Context, string) (domain.AgentAccountLimits, error) {
+	return domain.AgentAccountLimits{}, nil
+}
+
 func TestAutomationLoginAndPolicy(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("OPENAI_API_KEY", "must-not-override-login")
+	t.Run("memories off", func(t *testing.T) { compareCodexLaunch(t, false) })
+	t.Run("host memories", func(t *testing.T) { compareCodexLaunch(t, true) })
+}
+
+func compareCodexLaunch(t *testing.T, useMemories bool) {
 	ctx := t.Context()
 	st := sqlitetest.MustOpen(t)
-	root := t.TempDir()
+	root, dir := t.TempDir(), t.TempDir()
+	const marker = "fixture memory index"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte(marker), 0600))
 	unavailable := standaloneSessions(st, root, scheduledDriver{interactiveOnly: true}).manager.AutomationAgent(ctx, "", domain.HarnessCodex)
 	require.Empty(t, unavailable.ApprovalModes)
 	require.NotEmpty(t, unavailable.Unavailable)
 	launched := make(chan ports.ChatStartConfig, 2)
-	sessions := standaloneSessions(st, root, scheduledDriver{generate: func(_ context.Context, c ports.ChatStartConfig, _ string) (string, error) {
+	sessions := standaloneSessions(st, root, scheduledDriver{defaults: scheduledDefaults{dir}, generate: func(_ context.Context, c ports.ChatStartConfig, _ string) (string, error) {
 		launched <- c
 		return "done", nil
 	}})
-	accounts := &scheduledAccounts{}
+	home := t.TempDir()
+	require.NoError(t, st.CreateAgentAccount(ctx, domain.AgentAccount{ID: "chosen", Provider: domain.AgentAccountProviderCodex, Home: home, Email: "work@example.test", CreatedAt: time.Now()}))
+	provider := &fixtureCodex{agentaccount.Codex{DeviceHome: t.TempDir()}}
+	accounts := agentaccounts.New(st, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, slog.Default())
 	sessions.manager.SetAgentAccounts(accounts)
 	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager})
 	input := standaloneInput()
 	input.AccountID = "chosen"
+	input.UseMemories = useMemories
+	if useMemories {
+		input.MemoryScope = "host"
+	}
 	input.ApprovalMode = ""
 	_, err := svc.Create(ctx, input)
 	require.Error(t, err)
@@ -398,29 +482,55 @@ func TestAutomationLoginAndPolicy(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, svc.Tick(ctx, a.NextRunAt))
 	cfg := <-launched
-	require.Equal(t, "chosen", accounts.bound)
-	require.Equal(t, "chosen", cfg.Env["LOGIN"])
+	require.Equal(t, home, cfg.Env["CODEX_HOME"])
+	require.Empty(t, cfg.Env["ANTHROPIC_API_KEY"])
 	waitTurn(t, st, cfg.SessionID)
 	require.NoError(t, svc.Reconcile(ctx))
 	ordinary, _, _, err := sessions.Spawn(ctx, ports.SpawnConfig{
 		Harness: input.Harness, Kind: domain.KindWorker, TaskType: domain.TaskPlanning,
 		RequestedMode: domain.SessionModeChat, Prompt: "ordinary", AgentAccountID: input.AccountID,
-		EffortOverride: true, ExpectedApprovalMode: input.ApprovalMode,
+		EffortOverride: true, ExpectedApprovalMode: input.ApprovalMode, UseMemories: useMemories,
 		AgentConfig: ports.AgentConfig{Permissions: input.ApprovalMode, Model: input.Model, Effort: input.Effort},
 	})
 	require.NoError(t, err)
 	regular := <-launched
 	require.Equal(t, ordinary.ID, regular.SessionID)
-	require.Equal(t, cfg.Env["LOGIN"], regular.Env["LOGIN"])
+	require.Equal(t, cfg.Env["CODEX_HOME"], regular.Env["CODEX_HOME"])
+	// A missing overlay entry would inherit the daemon's API key.
+	for _, launch := range []ports.ChatStartConfig{cfg, regular} {
+		id := launch.SessionID
+		key, present := launch.Env["OPENAI_API_KEY"]
+		require.True(t, present, "missing API key override for session %s", id)
+		require.True(t, key == "", "expected an empty API key override for session %s", id)
+		binding, found, err := st.GetSessionAgentAccount(ctx, id, domain.AgentAccountProviderCodex)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, input.AccountID, binding)
+		rec, found, err := st.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, input.ApprovalMode, rec.Metadata.Permissions)
+		require.Equal(t, useMemories, rec.UseMemories)
+	}
+	require.Equal(t, useMemories, strings.Contains(cfg.SystemPrompt, marker))
+	require.Equal(t, useMemories, strings.Contains(regular.SystemPrompt, marker))
 	require.Equal(t, cfg.Model, regular.Model)
 	require.Equal(t, cfg.Effort, regular.Effort)
 	require.Equal(t, cfg.Permissions, regular.Permissions)
-	require.Equal(t, len(cfg.MCPServers), len(regular.MCPServers))
+	require.NotEmpty(t, cfg.MCPServers)
+	require.Len(t, regular.MCPServers, len(cfg.MCPServers))
+	for i, server := range cfg.MCPServers {
+		require.Equal(t, server.Name, regular.MCPServers[i].Name)
+		require.Equal(t, server.Type, regular.MCPServers[i].Type)
+	}
+	require.Equal(t, cfg.DisableNetwork, regular.DisableNetwork)
+	require.Equal(t, cfg.DisableTools, regular.DisableTools)
+	require.Equal(t, cfg.ReadOnly, regular.ReadOnly)
 	require.False(t, ordinary.AutomationInvocation)
 	require.NotContains(t, regular.SystemPrompt, automation.WorkerInstructions)
 	err = sessions.runtime.StopTaskChat(ctx, ordinary.ID)
 	require.NoError(t, err)
-	accounts.deleted = true
+	require.NoError(t, st.DeleteAgentAccount(ctx, input.AccountID))
 	_, err = svc.Control(ctx, "manual", domain.AutomationControl{AutomationID: a.ID, ExpectedRevision: a.Revision, Action: domain.AutomationRunNow})
 	require.Error(t, err)
 	require.Error(t, svc.Tick(ctx, a.NextRunAt.Add(time.Minute)))

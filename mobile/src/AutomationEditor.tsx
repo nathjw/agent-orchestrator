@@ -12,7 +12,7 @@ import { WorkTitle } from "./WorkFields";
 import { join } from "./WorkFacts";
 import { HostError, type Automation, type AutomationPreview, type PairedClient, type PreviewFields } from "./client";
 import { useLive, useWriteState } from "./discovery";
-import { capabilities, changes, checkReceipt, editable, initialDraft, modes, previewSchedule, profileOf,
+import { capabilities, changes, checkReceipt, editable, initialDraft, modes, previewSchedule, selectionOf,
 	ruleText, scheduleIssue, writingIssue, type ScheduleDraft } from "./schedule";
 import type { Schedule } from "./automationModel";
 import { classify } from "./writes";
@@ -102,7 +102,9 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	saved: (row: Automation, memoryKey?: string) => void; refresh: () => void;
 }) {
 	const { scope, client, ready, c, catalog, title, rename, prompt, store: save, clear, close, target } = author;
-	const { base, timing, profile, pending } = draft;
+	const { base, timing, pending } = draft;
+	// Project only normal launch fields from the encrypted selection.
+	const profile = selectionOf(draft.profile);
 	const durable = useSaveDrafts();
 	const [saving, busy] = useState(false);
 	const lock = useRef(false);
@@ -196,7 +198,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			const receipt = checkReceipt(result.body.automation, row);
 			if (signal.aborted || client.signal.aborted || guard.continuity !== client.continuity) return;
 			if (receipt.displayName !== body.displayName || receipt.prompt !== body.prompt || receipt.timezone !== timing.timezone ||
-				receipt.enabled !== draft.enabled || Object.entries(profileOf(receipt)).some(([k, v]) => profile[k as keyof typeof profile] !== v) ||
+				receipt.enabled !== draft.enabled || Object.entries(selectionOf(receipt)).some(([k, v]) => profile[k as keyof typeof profile] !== v) ||
 				receipt.revision !== (base?.revision ?? 0) + 1 && receipt.revision !== base?.revision) throw new Error();
 			clear();
 			client.invalidate();

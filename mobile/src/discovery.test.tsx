@@ -3741,7 +3741,7 @@ async function startSchedule(caps = authoring) {
 
 it.each(["CANCELLED", "429", "revoked policy"])("recovers a lost schedule save after %s with exactly the original intent", async failure => {
 	const { respond, writes, preview } = await startSchedule();
-	const profiles = failure === "revoked policy" ? { ...authoring, agents: [] } : authoring;
+	const freshCapabilities = failure === "revoked policy" ? { ...authoring, agents: [] } : authoring;
 	async function submit(label: string, caps: typeof authoring) {
 		expect(button(label)).toBeEnabled();
 		await act(async () => { fireEvent.click(button(label)); });
@@ -3749,7 +3749,7 @@ it.each(["CANCELLED", "429", "revoked policy"])("recovers a lost schedule save a
 	}
 	async function refresh() {
 		await respond("listAutomations", { automations: [] });
-		await respond("getAutomationCapabilities", profiles);
+		await respond("getAutomationCapabilities", freshCapabilities);
 	}
 	await submit("Create automation", authoring);
 	const first = writes()[0].args;
@@ -3761,12 +3761,12 @@ it.each(["CANCELLED", "429", "revoked policy"])("recovers a lost schedule save a
 		expect(writes()).toHaveLength(1);
 		return;
 	} else {
-		await submit("Retry save", profiles);
+		await submit("Retry save", freshCapabilities);
 		await act(async () => writes()[1].reply({}, failure === "429" ? 429 : 0, failure === "429" ? undefined : failure));
 		await refresh();
 	}
 	expect(screen.getByLabelText("Instructions")).toHaveAttribute("readonly");
-	await submit("Retry save", profiles);
+	await submit("Retry save", freshCapabilities);
 	expect(writes()).toHaveLength(3);
 	for (const request of writes()) expect(request.args).toEqual(first);
 	await respond("createAutomation", { automation: { ...schedule, ...preview, displayName: "Digest", target: "standalone",
@@ -3791,7 +3791,7 @@ it("refreshes elapsed schedule previews with the reviewed anchor and withholds s
 	expect(screen.getByLabelText("Instructions")).toHaveValue("Review the map");
 });
 
-it("checks profile availability again before sending a fresh schedule", async () => {
+it("checks agent availability again before sending a fresh schedule", async () => {
 	const { respond, writes } = await startSchedule();
 	await act(async () => { fireEvent.click(button("Create automation")); });
 	const removed = { ...authoring, agents: [] };
@@ -3830,6 +3830,7 @@ it("drops obsolete editor selections and pending requests on recreation before o
 	expect(screen.queryByText("Retry save")).toBeNull();
 	expect(phone.get("Home")).toEqual({});
 	expect(api.saved()).not.toContain("automation/editor");
+	expect(JSON.parse(api.saved()).draftSchema).toBe(2);
 	header("New automation");
 	expect(screen.getByLabelText("Instructions")).toHaveValue("");
 	expect(screen.getByLabelText("Title")).toHaveValue("");

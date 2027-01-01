@@ -357,14 +357,33 @@ throughout a transfer.
    only editable fields in the encrypted workspace. Add duplicate tap,
    conflict and interrupted response cases to `client.test.ts`.
 
+#### Scheduled agents on desktop and Android
+
+From **Automations**, use **New automation**. Choose a signed-in Chat
+agent, account, model and effort. Select a policy that can run without a
+human response. For Codex, explicitly confirm **Full access**. That choice
+does not grant Work Item permissions. **Use memories** controls access to
+the configured AO folder. Check its source separately from any memory
+the provider supports. Each run starts a fresh conversation in a new
+scratch folder or project checkout.
+
+To verify locally, run `go test ./internal/daemon ./internal/storage/sqlite
+-run 'Automation|OrdinaryChatAndTask'` in `backend`. These tests use disposable
+databases, Git repositories and test agents. For a live comparison, use only
+an authorized test host with a disposable data directory and test login.
+Launch Chat and a standalone timer with the same settings. Close both clients
+for two ticks. Compare the recorded account, model, policy and memory source,
+check the distinct sessions and turns, then opt out of memories and repeat.
+In a disposable project, advance main between runs and ask the agent to read
+the changed file and register a copy as an artifact. Check the conversation
+and file in run history. Pause the test schedule when finished.
+
 #### Android standalone automations
 
-From **Automations**, use **New automation** on a host offering a standalone
-worker profile. Open **Schedule** for the host preview and **Keep paused**.
+Open **Schedule** for the host preview and **Keep paused**.
 The tick and Back return to the phone draft. **More → Preview full brief**
-shows the task and the host’s worker instructions. A run uses a fresh
-conversation and scratch folder. Resume schedules future matches and leaves
-held matches alone.
+shows the task and the host’s instructions. Resume schedules future matches
+and leaves held matches alone.
 
 The encrypted draft retains the original revision and, during an uncertain
 save, the request ID and previewed rule. Check the list before using **Retry
@@ -383,7 +402,8 @@ Run `node mobile/discovery.mjs --automations` after building the mobile bundle.
 For the paired WebView, set `AO_ANDROID_FIXTURE` as above and run
 `bash android/emulator-smoke.sh automations android/gradlew -p android assembleDebug`.
 The disposable emulator checks the keyboard, settings tick, cold start,
-Android Back, version history, run inspection and creation through the authenticated secondary.
+Android Back, version history, run inspection, explicit policy confirmation
+and creation through the authenticated secondary.
 
 #### Android daemon updates
 

@@ -81,6 +81,7 @@ it.each([
 	for (const mode of approvalOrder) {
 		const picked = scheduledPolicy(harness, mode, approvalOrder, offer);
 		expect(picked.effective).toBe(allowed.some(m => m === mode) ? mode : undefined);
+		expect(scheduledPolicy(harness, mode, approvalOrder, { ...offer, harness: "stale" }).effective).toBeUndefined();
 		expect(scheduledPolicy(harness, mode, [], offer).effective).toBeUndefined();
 		expect(scheduledPolicy(harness, mode, approvalOrder, { ...offer, modes: [] }).effective).toBeUndefined();
 		expect(scheduledPolicy(harness, mode, approvalOrder, { ...offer, guarded: false }).effective).toBeUndefined();

@@ -334,7 +334,6 @@ type cleanupCandidateStore interface {
 // sessions whose workspace cleanup is unrecorded or unfinished. It finishes
 // only what needs no decision from the user:
 //
-//   - a detached invocation with durable removal instructions,
 //   - a cleanup AO already accepted (kill or `ao session cleanup` recorded it
 //     pending) that the daemon stopped before finishing, and
 //   - sessions with nothing left on disk to remove, whose stale git
@@ -369,8 +368,9 @@ func (m *Manager) reconcileWorkspaceCleanup(ctx context.Context, id domain.Sessi
 	if err != nil || !ok || !rec.IsTerminated {
 		return err
 	}
-	if rec.AutomationInvocation && rec.AutomationRunID == nil {
-		return m.reclaimDetachedInvocation(ctx, id)
+	if rec.AutomationInvocation {
+		// Only the scheduler can verify ownership of a private workspace.
+		return nil
 	}
 	facts, found, err := m.store.GetSessionCleanupFacts(ctx, id)
 	if err != nil {
@@ -495,7 +495,8 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 	if !rec.IsTerminated {
 		return fmt.Errorf("delete %s: %w", id, ErrSessionNotTerminated)
 	}
-	if rec.Metadata.WorkspacePath != "" && !m.workspaceCleanupSettled(ctx, rec) {
+	// A scheduled session can reserve a workspace before publishing its path.
+	if (rec.AutomationInvocation || rec.Metadata.WorkspacePath != "") && !m.workspaceCleanupSettled(ctx, rec) {
 		return fmt.Errorf("delete %s: %w", id, ErrWorkspaceNotReleased)
 	}
 	if rows, err := m.store.ListSessionWorktrees(ctx, id); err != nil {

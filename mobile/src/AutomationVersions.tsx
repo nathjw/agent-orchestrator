@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Bot, CalendarClock, ChevronDown, GitBranch, History, Layers, ShieldCheck } from "lucide-react";
 import { approvalCopyFor, approvalOrder } from "../../packages/product-ui/src/approval";
 import type { ScheduledAgent } from "./scheduledAgent";
-import type { Automation, AutomationVersion, WorkerProfile } from "./client";
+import type { Automation, AutomationVersion, ScheduleSelection } from "./client";
 import { scheduleClock, scheduleLabel } from "./automationModel";
 import { Choice } from "./Choice";
 import { Sheet } from "./Surface";
@@ -17,7 +17,7 @@ const settings = {
 
 type Field = keyof typeof settings;
 const fields = Object.keys(settings) as Field[];
-type Launch = AutomationVersion | Automation | WorkerProfile;
+type Launch = AutomationVersion | Automation | ScheduleSelection;
 function policyLabel(row: Launch, value = row.approvalMode) {
 	const mode = approvalOrder.find(m => m === value);
 	return mode ? approvalCopyFor(row.harness)[mode].label : value || "Not recorded";

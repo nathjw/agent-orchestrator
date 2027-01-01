@@ -43,56 +43,6 @@ func (m *Manager) ReclaimAutomation(ctx context.Context, id domain.SessionID, ru
 	return m.reclaimInvocationWorkspace(ctx, rec, run.Repositories, pending)
 }
 
-type invocationCleanupStore interface {
-	InvocationCleanup(context.Context, domain.SessionRecord) (domain.AutomationRunID, []domain.AutomationRepository, error)
-	FinishInvocationCleanup(context.Context, domain.SessionID, domain.AutomationRunID) error
-}
-
-// A removed schedule cannot confer launch authority. Only the cleanup
-// sweep may use its reservation identity, on a local copy of the owner.
-func (m *Manager) reclaimDetachedInvocation(ctx context.Context, id domain.SessionID) error {
-	st, ok := m.store.(invocationCleanupStore)
-	if !ok {
-		return nil
-	}
-	if m.LaunchInFlight(id) {
-		return domain.ErrSessionChanged
-	}
-	if err := m.beginAgentOperation(ctx, id, agentOperationKill); err != nil {
-		return err
-	}
-	defer m.endAgentOperation(id, agentOperationKill)
-	rec, err := m.getRecord(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !rec.IsTerminated || !rec.AutomationInvocation || rec.AutomationRunID != nil ||
-		rec.Metadata.RuntimeHandleID != "" || rec.Metadata.RuntimeLaunchID != "" {
-		return domain.ErrSessionChanged
-	}
-	runID, pins, err := st.InvocationCleanup(ctx, rec)
-	if err != nil || runID == "" {
-		return err
-	}
-	pending, err := m.invocationRecovery(rec, runID)
-	if err != nil {
-		return err
-	}
-	facts, found, err := m.store.GetSessionCleanupFacts(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !found || facts.SessionGeneration != rec.CleanupGeneration || facts.WorkspaceDisposition != domain.DispositionRemoved {
-		rec.AutomationRunID = &runID
-		if err := m.reclaimInvocationWorkspace(ctx, rec, pins, pending); err != nil {
-			return err
-		}
-	} else if err := m.retireInvocationRecovery(pending); err != nil {
-		return err
-	}
-	return st.FinishInvocationCleanup(ctx, id, runID)
-}
-
 func (m *Manager) reclaimInvocationWorkspace(ctx context.Context, rec domain.SessionRecord, pins []domain.AutomationRepository, pending invocationRecovery) error {
 	path := rec.Metadata.WorkspacePath
 	if pending.WorkspacePath != "" {

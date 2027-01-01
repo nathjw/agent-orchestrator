@@ -171,6 +171,22 @@ func TestAutomationScheduledAgentUpgrade(t *testing.T) {
 	forkExec(t, db, insert, "shared", "worktree", "p", "login", true)
 	forkExec(t, db, insert, "a", "standalone", nil, "claude-api-aaa", true)
 	forkExec(t, db, insert, "b", "worktree", "p", "claude-api-bbb", true)
+	for _, target := range []string{"standalone", "worktree"} {
+		var project any
+		if target == "worktree" {
+			project = "p"
+		}
+		for _, state := range []string{"active", "paused", "archived"} {
+			id := target + "-" + state
+			forkExec(t, db, insert, id, target, project, "claude-api-"+id, true)
+			forkExec(t, db, `UPDATE automations SET revision=2,enabled=?,archived_at=CASE WHEN ? THEN CURRENT_TIMESTAMP END WHERE id=?`, state == "active", state == "archived", id)
+			forkExec(t, db, `INSERT INTO automation_runs(id,automation_id,scheduled_for,status,created_at,updated_at,revision,standalone,worktree_project_id,held,claimed_at,lease_expires_at)
+				VALUES(?,?,1,'pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,?,coalesce(?,''),?,NULL,NULL),
+				(?,?,2,'spawning',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,2,?,coalesce(?,''),0,'2000-01-01','2000-01-02')`,
+				id+"-timer", id, project == nil, project, state != "active", id+"-stale", id, project == nil, project)
+		}
+	}
+	forkExec(t, db, `INSERT INTO automation_requests VALUES('orphan','f','{"id":"gone","accountId":"claude-api-gone"}'),('orphan-control','f','{"run":{"automationId":"gone"}}')`)
 	forkExec(t, db, `UPDATE automations SET enabled=0,archived_at=CURRENT_TIMESTAMP,revision=2 WHERE id='a'`)
 	forkExec(t, db, `UPDATE automations SET account_id='changed', revision=2 WHERE id='b'`)
 	forkExec(t, db, `INSERT INTO automation_runs(id,automation_id,scheduled_for,status,created_at,updated_at,revision,standalone,worktree_project_id,held,stop_requested)
@@ -187,19 +203,33 @@ func TestAutomationScheduledAgentUpgrade(t *testing.T) {
 	forkExec(t, db, `INSERT INTO session_worktrees(session_id,repo_name,branch,base_sha,worktree_path) VALUES('owned','root','old','sha','/old')`)
 	forkExec(t, db, `INSERT INTO session_artifacts(id,session_id,path,created_at) VALUES('artifact','owned','answer',CURRENT_TIMESTAMP)`)
 	forkExec(t, db, `INSERT INTO automation_requests VALUES('create','f','{"id":"a"}'),('archive','f','{"automation":{"id":"b"}}'),('attempt','f','{"run":{"automationId":"a"}}'),('stop','f','{"run":{"automationId":"b"}}'),('other','f','{"id":"keep"}')`)
-	for range 2 {
+	for i := range 2 {
 		require.NoError(t, migrate(db))
-		forkCount(t, db, `SELECT count(*) FROM automations`, 2)
-		forkCount(t, db, `SELECT count(*) FROM automation_versions`, 2)
+		forkCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name='invocation_cleanup' OR sql LIKE '%automation_worker%'", 0)
+		next, err := gen.New(db).GetNextClaimableAutomationRun(t.Context())
+		require.NoError(t, err)
+		require.EqualValues(t, "ordinary", next.ID)
+		forkCount(t, db, `SELECT count(*) FROM automations`, 2+i)
+		forkCount(t, db, `SELECT count(*) FROM automation_versions`, 2+i)
 		forkCount(t, db, `SELECT count(*) FROM automation_runs WHERE id<>'ordinary'`, 0)
-		forkCount(t, db, `SELECT count(*) FROM automation_requests WHERE request_id<>'other'`, 0)
-		forkCount(t, db, `SELECT count(*) FROM automation_requests`, 1)
+		forkCount(t, db, `SELECT count(*) FROM automation_requests WHERE request_id<>'other'`, i)
+		forkCount(t, db, `SELECT count(*) FROM automation_requests`, 1+i)
 		forkCount(t, db, `SELECT count(*) FROM sessions WHERE id='owned' AND is_terminated AND automation_invocation AND automation_run_id IS NULL`, 1)
+		forkCount(t, db, `SELECT count(*) FROM session_cleanup_facts WHERE session_id='owned' AND workspace_disposition='failed' AND next_attempt_at IS NULL`, 1)
 		forkCount(t, db, `SELECT count(*) FROM sessions WHERE id='cli' AND NOT automation_invocation AND NOT is_terminated`, 1)
 		forkCount(t, db, `SELECT count(*) FROM session_worktrees WHERE session_id='owned'`, 0)
 		forkCount(t, db, `SELECT count(*) FROM session_artifacts WHERE id='artifact'`, 1)
 		forkCount(t, db, `SELECT count(*) FROM agent_accounts WHERE id='login'`, 1)
 		forkCount(t, db, `SELECT count(*) FROM pragma_foreign_key_check`, 0)
 		forkCount(t, db, `SELECT count(*) FROM goose_db_version WHERE version_id=20261231100020682 AND is_applied`, 1)
+		if i == 1 {
+			forkCount(t, db, "SELECT count(*) FROM automations WHERE id='after' AND approval_mode='default' AND account_id='login'", 1)
+			forkCount(t, db, "SELECT count(*) FROM automation_versions WHERE automation_id='after'", 1)
+			forkCount(t, db, "SELECT count(*) FROM automation_requests WHERE request_id='create'", 1)
+			continue
+		}
+		forkExec(t, db, `INSERT INTO automations(id,target,display_name,prompt,kind,harness,approval_mode,account_id,rrule_text,timezone,next_run_at,created_at,updated_at)
+			VALUES('after','standalone','Next','ordinary','worker','codex','default','login','FREQ=DAILY','UTC',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+		forkExec(t, db, `INSERT INTO automation_requests VALUES('create','new','{"id":"after"}')`)
 	}
 }

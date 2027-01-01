@@ -10,6 +10,7 @@ import { sessionNavigateTarget } from "../../renderer/lib/navigate-to-session";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { ShellProvider } from "../../renderer/lib/shell-context";
 import type { Automation, Capabilities, Run, RunDetail, Version } from "./automation-queries";
+import { policies } from "./automation-draft";
 import { RemoteHomeContext } from "./RemoteHome";
 import { useHosts } from "./useHosts";
 import { createThinRouter } from "./router";
@@ -1126,6 +1127,18 @@ const picker = "Agent, model, effort and account";
 const policy = "Approval policy";
 const cliLogin = { id: "device-codex", provider: "codex", device: true, default: true, loggedIn: true, signedIn: false };
 const account = { id: "work", email: "work@example.test", signedIn: true, provider: "codex", default: true };
+
+it.each([
+	["codex", ["default"]],
+	["deepseek-harness", ["auto", "bypass-permissions"]],
+	["claude-code", ["bypass-permissions"]],
+	["opencode-v2", []],
+	["unknown", []],
+] as const)("limits stale %s offers to supported unattended modes", (harness, expected) => {
+	const approvalModes = ["default", "accept-edits", "auto", "bypass-permissions"];
+	expect(policies({ ...codex, harness, approvalModes })).toEqual(expected);
+	expect(policies({ ...codex, harness, approvalModes: [] })).toEqual([]);
+});
 
 it("requires explicit Codex Full access on the default CLI login without a subscription and ignores obsolete local state", async () => {
 	const old = JSON.stringify({ draft: { prompt: "Deleted schedule" }, pending: { body: { requestId: "deleted" } } });

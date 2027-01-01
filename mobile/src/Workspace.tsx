@@ -4,7 +4,7 @@ import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef
 import { ChatArrow } from "./ChatArrow";
 import { checkpoint, request, type NativePort } from "./bridge";
 import { connectDrafts, type DraftSession } from "./draftBridge";
-import { DraftStore, draftField, retiredEditor } from "./draftStore";
+import { DraftStore, draftField, purgeV1Field } from "./draftStore";
 import { Confirmation, Sheet } from "./Surface";
 import { workspaceLimit } from "./hosts";
 import type { Detail, Route } from "./Shell";
@@ -77,14 +77,18 @@ class ViewStore {
 	private notify = () => { for (const listener of this.listeners) listener(); };
 
 	constructor(readonly handle: string, session: DraftSession, private port: NativePort) {
+		const parsed = session.workspace && JSON.parse(session.workspace);
+		const valid = parsed && parsed.v === 1 && parsed.handle === handle;
+		const schema = valid && parsed.draftSchema === 2 ? 2 : 1;
 		this.drafts = new DraftStore(session, () => this.snapshot(), this.notify, () => {
 			if (!this.deferred) return;
 			this.deferred = false;
 			this.checkpoint();
-		});
-		if (!session.workspace) return;
-		const parsed = JSON.parse(session.workspace);
-		if (parsed.v !== 1 || parsed.handle !== handle) return;
+		}, schema);
+		// The draft patch and the checkpoint use separate native writes.
+		// Only mark the purge complete after the encrypted deletions commit.
+		this.deferred = this.drafts.atRisk;
+		if (!valid) return;
 		const legacy = new Map<string, unknown>();
 		const entries = new Map<string, unknown>(parsed.entries);
 		// Set the protected window and restore the selected item last before
@@ -92,13 +96,13 @@ class ViewStore {
 		this.activateDestination(entries);
 		let removed = false;
 		for (const [name, value] of entries) {
-			if (retiredEditor(name)) { removed = true; continue; }
+			if (schema === 1 && purgeV1Field(name)) { removed = true; continue; }
 			if (name === key({ project: "" }, "appearance")) continue;
 			if (draftField(name)) legacy.set(name, value);
 			else this.write(name, value);
 		}
 		this.drafts.migrate(legacy);
-		if (removed && !legacy.size) this.checkpoint();
+		if (removed && !legacy.size && !this.deferred) this.checkpoint();
 	}
 
 	close() {
@@ -184,7 +188,7 @@ class ViewStore {
 	}
 
 	private snapshot() {
-		const encode = (entries: [string, unknown][]) => JSON.stringify({ v: 1, handle: this.handle, entries });
+		const encode = (entries: [string, unknown][]) => JSON.stringify({ v: 1, handle: this.handle, draftSchema: 2, entries });
 		const full = encode([...this.values]);
 		if (full.length <= workspaceLimit || !this.recent.size) return full;
 		// Reclaim cache space for receipts without disturbing the live reader

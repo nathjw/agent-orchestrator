@@ -10,10 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	automationobserver "github.com/aoagents/agent-orchestrator/backend/internal/observe/automations"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
@@ -88,6 +90,7 @@ func TestStandaloneAutomationDaemon(t *testing.T) {
 	scheduler, done := startAutomations(ctx, st, sessions.Service, automationobserver.Config{Logger: slog.Default(), Tick: 10 * time.Millisecond, Clock: func() time.Time { return now }}, nil, sessions.manager)
 	defer func() { cancel(); <-done }()
 	var first ports.ChatStartConfig
+	var firstTurn, firstConversation string
 	for i := range 2 {
 		var c ports.ChatStartConfig
 		select {
@@ -140,6 +143,15 @@ func TestStandaloneAutomationDaemon(t *testing.T) {
 		detail, err := scheduler.Detail(ctx, a.ID, *rec.AutomationRunID)
 		require.NoError(t, err)
 		require.NotNil(t, detail.Turn)
+		require.NotEmpty(t, detail.Turn.TurnID)
+		require.Equal(t, detail.Run.ChatTurnID, detail.Turn.TurnID)
+		turn, err := st.TurnByID(ctx, detail.Turn.TurnID)
+		require.NoError(t, err)
+		require.Equal(t, rec.ID, turn.HandledBySessionID)
+		require.Equal(t, rec.Metadata.Permissions, detail.Turn.EffectiveApprovalMode)
+		require.NotEqual(t, firstTurn, turn.ID)
+		require.NotEqual(t, firstConversation, turn.ConversationID)
+		firstTurn, firstConversation = turn.ID, turn.ConversationID
 		require.True(t, detail.Turn.Truncated)
 		require.LessOrEqual(t, len(detail.Turn.Answer), 16<<10)
 		require.Contains(t, detail.Brief, "summarize")
@@ -351,21 +363,33 @@ func TestStandaloneAutomationTerminationIsNotSuccess(t *testing.T) {
 func TestStandaloneAutomationManualStopAndRetry(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	st := sqlitetest.MustOpen(t)
+	root := t.TempDir()
+	st, err := sqlite.Open(root)
+	require.NoError(t, err)
+	defer st.Close()
 	launched := make(chan ports.ChatStartConfig, 2)
-	sessions := standaloneSessions(st, t.TempDir(), scheduledDriver{generate: func(ctx context.Context, c ports.ChatStartConfig, input string) (string, error) {
+	driver := scheduledDriver{generate: func(ctx context.Context, c ports.ChatStartConfig, input string) (string, error) {
 		launched <- c
 		<-ctx.Done()
 		return "", ctx.Err()
-	}})
+	}}
+	sessions := standaloneSessions(st, root, driver)
 	now := time.Now().UTC()
 	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager, Clock: func() time.Time { return now }})
 	input := standaloneInput()
 	input.Enabled = new(bool)
 	a, err := svc.Create(ctx, input)
 	require.NoError(t, err)
-	result, err := svc.Control(ctx, "manual", domain.AutomationControl{AutomationID: a.ID, ExpectedRevision: a.Revision, Action: domain.AutomationRunNow})
-	require.NoError(t, err)
+	mount := func() chi.Router {
+		router := chi.NewRouter()
+		router.Route("/api/v1", (&controllers.AutomationsController{Svc: svc}).Register)
+		return router
+	}
+	router := mount()
+	path := "automations/" + string(a.ID)
+	var result controllers.AutomationControlResponse
+	scheduleRequest(t, router, "POST", path+"/run-now", `{"requestId":"manual","expectedRevision":1}`, 200, &result)
+	require.NotNil(t, result.Run)
 	require.NoError(t, svc.Tick(ctx, now))
 	var cfg ports.ChatStartConfig
 	select {
@@ -373,25 +397,34 @@ func TestStandaloneAutomationManualStopAndRetry(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("manual run did not start")
 	}
-	cmd := domain.AutomationControl{Action: domain.AutomationStop, AutomationID: a.ID, ExpectedRevision: a.Revision, RunID: result.Run.ID, ExpectedAttempt: new(int64(1))}
-	stopped, err := svc.Control(ctx, "stop", cmd)
-	require.NoError(t, err)
-	require.Equal(t, domain.AutomationRunCancelled, stopped.Run.Status)
+	var stop controllers.AutomationControlResponse
+	runPath := path + "/runs/" + result.Run.ID
+	scheduleRequest(t, router, "POST", runPath+"/stop", `{"requestId":"stop","expectedRevision":1,"expectedAttempt":1}`, 200, &stop)
+	require.Equal(t, "cancelled", stop.Run.Status)
 	require.NoDirExists(t, cfg.WorkspacePath)
-	d, err := svc.Detail(ctx, a.ID, result.Run.ID)
+	d, err := svc.Detail(ctx, a.ID, domain.AutomationRunID(result.Run.ID))
 	require.NoError(t, err)
 	require.NotNil(t, d.Turn)
 	require.Equal(t, "cancelled", d.Turn.Outcome)
 	require.Equal(t, cfg.SessionID, d.Turn.SessionID)
-	cmd.Action = domain.AutomationRetryRun
+	require.NoError(t, st.Close())
+	st, err = sqlite.Open(root)
+	require.NoError(t, err)
+	defer st.Close()
+	sessions = standaloneSessions(st, root, driver)
+	svc = automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager, Clock: func() time.Time { return now }})
+	require.NoError(t, svc.Reconcile(ctx))
+	router = mount()
 	now = now.Add(time.Hour)
-	retry, err := svc.Control(ctx, "retry", cmd)
-	require.NoError(t, err)
-	require.Equal(t, cfg.SessionID, retry.Run.RetryContext.PriorSessionID)
+	var retry controllers.AutomationControlResponse
+	const body = `{"requestId":"retry","expectedRevision":1,"expectedAttempt":1}`
+	receipt := scheduleRequest(t, router, "POST", runPath+"/retry", body, 200, &retry)
+	require.JSONEq(t, receipt, scheduleRequest(t, router, "POST", runPath+"/retry", body, 200, nil))
+	require.Equal(t, string(cfg.SessionID), retry.Run.RetryContext.PriorSessionID)
 	require.Equal(t, "cancelled", retry.Run.RetryContext.PriorTurnOutcome)
-	d, err = svc.Detail(ctx, a.ID, retry.Run.ID)
+	d, err = svc.Detail(ctx, a.ID, domain.AutomationRunID(retry.Run.ID))
 	require.NoError(t, err)
-	require.Contains(t, d.Brief, string(cmd.RunID))
+	require.Contains(t, d.Brief, result.Run.ID)
 	require.Contains(t, d.Brief, result.Run.ScheduledFor.Format(time.RFC3339Nano))
 	got, err := svc.Get(ctx, a.ID)
 	require.NoError(t, err)
@@ -407,8 +440,6 @@ func TestStandaloneAutomationManualStopAndRetry(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("retry did not dispatch")
 	}
-	cmd.Action, cmd.RunID = domain.AutomationStop, retry.Run.ID
-	stopped, err = svc.Control(ctx, "stop-retry", cmd)
-	require.NoError(t, err)
-	require.Equal(t, domain.AutomationRunCancelled, stopped.Run.Status)
+	scheduleRequest(t, router, "POST", path+"/runs/"+retry.Run.ID+"/stop", `{"requestId":"stop-retry","expectedRevision":1,"expectedAttempt":1}`, 200, &stop)
+	require.Equal(t, "cancelled", stop.Run.Status)
 }

@@ -42,10 +42,10 @@ export type AutomationDetailRecord = Schema["AutomationRunDetailResponse"];
 export type AutomationVersion = Schema["AutomationVersionResponse"];
 export type AutomationCapabilities = Schema["AutomationCapabilitiesResponse"];
 export type AutomationPreview = Schema["PreviewAutomationResponse"];
-export type WorkerProfile = Required<Pick<Automation, "accountId" | "harness" | "model" | "effort" | "approvalMode" | "useMemories" | "memoryScope">>;
+export type ScheduleSelection = Required<Pick<Automation, "accountId" | "harness" | "model" | "effort" | "approvalMode" | "useMemories" | "memoryScope">>;
 export type ScheduleFields = { timezone?: string; rrule?: string; cron?: string };
-export type PreviewFields = WorkerProfile & ScheduleFields & { target: "standalone"; count: number; automationId?: string };
-type Authored = WorkerProfile & Pick<Automation, "displayName" | "prompt"> & { requestId: string };
+export type PreviewFields = ScheduleSelection & ScheduleFields & { target: "standalone"; count: number; automationId?: string };
+type Authored = ScheduleSelection & Pick<Automation, "displayName" | "prompt"> & { requestId: string };
 export type NewAutomation = Authored & Required<Pick<Automation, "timezone" | "rrule" | "enabled">> &
 	{ target: "standalone"; kind: "worker" };
 export type AutomationPatch = { requestId: string; expectedRevision: number } &

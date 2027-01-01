@@ -107,12 +107,24 @@ class AndroidTransportTest {
                 send("2904", "getAutomationCapabilities")
                 val capabilities = next("2904")["body"] as Map<*, *>
                 assertEquals(true, capabilities["standalone"])
-                val profile = mapOf("target" to "standalone", "harness" to "codex", "approvalMode" to "default", "useMemories" to false, "memoryScope" to "", "accountId" to "test",
-                    "model" to "demo", "effort" to "low", "timezone" to "UTC")
-                send("2905", "previewAutomation", mapOf("body" to profile + mapOf("cron" to "30 8 * * 1-5", "count" to 3)))
+                val codex = (capabilities["agents"] as List<*>).filterIsInstance<Map<*, *>>().single { it["harness"] == "codex" }
+                assertEquals(listOf("default"), codex["approvalModes"])
+                assertEquals("host", codex["memoryScope"])
+                send("2912", "listAgentAccounts")
+                val accounts = (next("2912")["body"] as Map<*, *>)["accounts"] as List<*>
+                val login = accounts.single() as Map<*, *>
+                assertEquals(true, login["signedIn"])
+                assertEquals(true, login["default"])
+                send("2913", "getAgentModels", mapOf("agent" to "codex"))
+                val models = (next("2913")["body"] as Map<*, *>)["models"] as List<*>
+                val model = models.filterIsInstance<Map<*, *>>().single { it["isDefault"] == true }
+                val selection = mapOf("target" to "standalone", "harness" to "codex", "approvalMode" to "default",
+                    "useMemories" to false, "memoryScope" to "", "accountId" to login["id"] as String,
+                    "model" to model["id"] as String, "effort" to "low", "timezone" to "UTC")
+                send("2905", "previewAutomation", mapOf("body" to selection + mapOf("cron" to "30 8 * * 1-5", "count" to 3)))
                 val schedulePreview = next("2905")["body"] as Map<*, *>
                 assertEquals(3, (schedulePreview["nextRuns"] as List<*>).size)
-                val create = profile + mapOf("kind" to "worker", "requestId" to "new", "displayName" to "Digest",
+                val create = selection + mapOf("kind" to "worker", "requestId" to "new", "displayName" to "Digest",
                     "prompt" to "Summarise", "enabled" to false, "rrule" to schedulePreview["rrule"] as String)
                 send("2906", "createAutomation", mapOf("body" to create))
                 val savedSchedule = (next("2906")["body"] as Map<*, *>)["automation"] as Map<*, *>
@@ -121,6 +133,24 @@ class AndroidTransportTest {
                     "expectedRevision" to 1, "enabled" to true))
                 send("2907", "updateAutomation", resume)
                 assertEquals(true, ((next("2907")["body"] as Map<*, *>)["automation"] as Map<*, *>)["enabled"])
+                val digest = mapOf("automationId" to savedSchedule["id"] as String)
+                val scheduleEdit = selection - "target" + mapOf("requestId" to "scheduleEdit", "expectedRevision" to 2,
+                    "prompt" to "List changes", "model" to "other", "effort" to "high", "displayName" to "Digest",
+                    "useMemories" to true, "memoryScope" to "host", "rrule" to "FREQ=DAILY;BYHOUR=10;BYMINUTE=15")
+                send("2910", "updateAutomation", digest + ("body" to scheduleEdit))
+                val edited = (next("2910")["body"] as Map<*, *>)["automation"] as Map<*, *>
+                for (field in listOf("prompt", "model", "effort", "approvalMode", "accountId", "useMemories", "memoryScope")) {
+                    assertEquals(field, scheduleEdit[field], edited[field])
+                }
+                assertEquals(scheduleEdit["rrule"], (edited["rrule"] as String).substringAfter("RRULE:"))
+                send("2911", "listAutomationVersions", schedulePage + digest)
+                val scheduleHistory = (next("2911")["body"] as Map<*, *>)["versions"] as List<*>
+                assertEquals(3, scheduleHistory.size)
+                assertEquals("List changes", (scheduleHistory.first() as Map<*, *>)["prompt"])
+                assertEquals(true, (scheduleHistory.first() as Map<*, *>)["useMemories"])
+                val initialSchedule = scheduleHistory.last() as Map<*, *>
+                assertEquals("Summarise", initialSchedule["prompt"])
+                assertEquals(false, initialSchedule["useMemories"] ?: false)
                 send("700", "getInbox", mapOf("view" to "attention", "project" to "", "page" to 1))
                 val entries = (next("700")["body"] as Map<*, *>)["entries"] as List<*>
                 assertTrue(entries.filterIsInstance<Map<*, *>>().any { it["run"] == "routes" && it["kind"] == "gate" })

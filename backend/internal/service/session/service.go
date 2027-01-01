@@ -2079,7 +2079,7 @@ func mapSessionError(err error) error {
 // returned as-is so callers can map raw or pre-mapped errors.
 func toSpawnAPIError(err error) error {
 	if errors.Is(err, sessionmanager.ErrAutomationUnavailable) {
-		return apierr.Invalid("AUTOMATION_WORKER_UNAVAILABLE", err.Error(), nil)
+		return apierr.Invalid("AUTOMATION_AGENT_UNAVAILABLE", err.Error(), nil)
 	}
 	var unavailable workflow.AgentUnavailable
 	if errors.As(err, &unavailable) {

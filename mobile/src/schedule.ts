@@ -1,5 +1,5 @@
 import { HostError, type Automation, type AutomationCapabilities, type PairedClient, type PreviewFields,
-	type ScheduleFields, type WorkerProfile } from "./client";
+	type ScheduleFields, type ScheduleSelection } from "./client";
 import { validDefinition } from "./automationModel";
 import { instant } from "./ChatTime";
 import { known } from "./workSettings";
@@ -12,7 +12,7 @@ export interface Timing {
 }
 
 export interface ScheduleDraft {
-	profile: WorkerProfile;
+	profile: ScheduleSelection;
 	timing: Timing;
 	enabled: boolean;
 	base?: { revision: number; rrule: string; timezone: string };
@@ -47,7 +47,7 @@ export function modes(c: AutomationCapabilities): Repeat[] {
 	return choices;
 }
 
-export function available(c: AutomationCapabilities, profile: WorkerProfile) {
+export function available(c: AutomationCapabilities, profile: ScheduleSelection) {
 	return c.agents.some(p => p.harness === profile.harness && !p.unavailable && p.approvalModes.includes(profile.approvalMode) &&
 		(profile.useMemories ? p.memoryStatus === "available" && p.memoryScope === "host" && profile.memoryScope === "host" : profile.memoryScope === ""));
 }
@@ -68,7 +68,7 @@ export function editable(row: Automation, c: AutomationCapabilities) {
 		bounded(row.timezone, 128) && supportedRule(c, row.rrule);
 }
 
-export function profileOf({ harness, model, accountId, effort, approvalMode, useMemories, memoryScope }: Automation): WorkerProfile {
+export function selectionOf({ harness, model, accountId, effort, approvalMode, useMemories, memoryScope }: Automation | ScheduleSelection): ScheduleSelection {
 	return { harness: harness ?? "", model: model ?? "", accountId: accountId ?? "", effort: effort ?? "", approvalMode: approvalMode ?? "",
 		useMemories: useMemories ?? false, memoryScope: memoryScope ?? "" };
 }
@@ -90,7 +90,7 @@ export function timingFor(rule: string, timezone: string): Timing {
 		days: selected ?? weekdays, time: fields.get("BYHOUR")!.padStart(2, "0") + ":" + fields.get("BYMINUTE")!.padStart(2, "0") };
 }
 
-export function newAgent(harness: string): WorkerProfile {
+export function newAgent(harness: string): ScheduleSelection {
 	return { harness, accountId: "", model: "", effort: "", approvalMode: "", useMemories: false, memoryScope: "" };
 }
 
@@ -99,7 +99,7 @@ export function initialDraft(c: AutomationCapabilities, row?: Automation): Sched
 	const choices = modes(c);
 	if (!row && !choices.includes(timing.repeat)) timing.repeat = choices[0];
 	return { timing, enabled: row?.enabled ?? true,
-		profile: row ? profileOf(row) : newAgent(""),
+		profile: row ? selectionOf(row) : newAgent(""),
 		base: row && { revision: row.revision, rrule: row.rrule, timezone: row.timezone } };
 }
 

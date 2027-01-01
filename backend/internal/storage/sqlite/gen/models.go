@@ -610,16 +610,6 @@ type InboxVersion struct {
 	Version int64
 }
 
-type InvocationCleanup struct {
-	SessionID         string
-	RunID             string
-	ProjectID         string
-	SessionCreatedAt  time.Time
-	SessionGeneration int64
-	WorkspacePath     string
-	RepositoryPins    string
-}
-
 type ManagedHarnessRelease struct {
 	Harness   string
 	Release   string
