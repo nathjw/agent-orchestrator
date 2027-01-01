@@ -104,7 +104,7 @@ export function WorkQueue({hostId, projectId, initialItemId, initialCreatedAt, r
   void clientForSessionHost(hostId).GET("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{projectId,itemId:initialItemId}}}).then(({data,error})=>{
    if(!active)return;
    if(error)setError(error.message ?? "Unable to open proposal");
-   else if(data && (data.item.id!==initialItemId || data.item.projectId!==projectId || initialCreatedAt && data.item.createdAt!==initialCreatedAt))setError("The linked work item changed. Return to the run and refresh.");
+   else if(data && initialCreatedAt !== undefined && (data.item.id!==initialItemId || data.item.projectId!==projectId || data.item.createdAt!==initialCreatedAt))setError("The linked work item changed. Return to the run and refresh.");
    else if(data)setEditor({item:data.item,laneId:data.item.laneId});
   }).catch(error=>{if(active)setError(String(error));});
   return ()=>{active=false;requestedItem.current=undefined;};
