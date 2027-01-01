@@ -94,7 +94,7 @@ func TestCIRetryNeedsCompleteMatchingEvidence(t *testing.T) {
 		for _, s := range subs {
 			subjects[s.Scope] = s
 		}
-		if got := CIRetryDecision(subjects, pr); (got != "") != want {
+		if got, evidence := CIRetryDecision(subjects, pr); (got != "") != want || (evidence != "") != want {
 			t.Fatalf("sibling %s, partial %v, decision %q, want ready %v", sibling, o.CI.Partial, got, want)
 		}
 		return facts
@@ -114,16 +114,16 @@ func TestCIRetryNeedsCompleteMatchingEvidence(t *testing.T) {
 	observe(domain.PRCheckPassed, false)
 	o.CI.Partial = false
 	observe(domain.PRCheckPassed, true)
-	id := CIRetryDecision(subjects, pr)
+	id, evidence := CIRetryDecision(subjects, pr)
 	o.CI.Partial = true
 	observe(domain.PRCheckPassed, false)
 	o.CI.Partial = false
 	observe(domain.PRCheckPassed, true)
-	if CIRetryDecision(subjects, pr) != id || len(msg.msgs) != 1 {
+	if got, current := CIRetryDecision(subjects, pr); got != id || current != evidence || len(msg.msgs) != 1 {
 		t.Fatal("the same failure generated another decision or input")
 	}
 	pr.HeadSHA = "B"
-	if CIRetryDecision(subjects, pr) != "" {
+	if got, _ := CIRetryDecision(subjects, pr); got != "" {
 		t.Fatal("a stale decision followed a new head")
 	}
 	pr.HeadSHA = "A"
@@ -209,6 +209,9 @@ func TestLegacyCIReplayBindsFirstJobWithoutAcknowledgingNewEvidence(t *testing.T
 			state, err = m.recordedReactions(t.Context(), "url")
 			if err != nil || len(state.Seen) != 1 || state.Attempts["ci:url"] != 2 {
 				t.Fatalf("legacy binding survived delivery: %+v %v", state, err)
+			}
+			if state.CIReceipt != ciDeliveryReceipt(rec.ID, facts[0].Occurrence) {
+				t.Fatal("CI delivery was not bound to the recipient and rerun")
 			}
 			if len(msg.msgs) != 1 || !m.ReactionAccepted(t.Context(), rec.ID, facts[0]) || len(observe()) != 0 {
 				t.Fatalf("new failure was not delivered once: %v", msg.msgs)

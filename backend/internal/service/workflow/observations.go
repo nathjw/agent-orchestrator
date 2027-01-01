@@ -81,12 +81,14 @@ func (a *Implementation) queueRuntime(subjects map[string]flow.Subject) workqueu
 	r.WorkflowConflicts = a.Plan.Observes("ao.stackConflict")
 	if a.Plan.Observes("ao.ciFailure") {
 		r.CIRetryDecision = func(ctx context.Context, facts domain.PRFacts) (string, error) {
-			decision := lifecycle.CIRetryDecision(subjects, facts)
+			decision, evidence := lifecycle.CIRetryDecision(subjects, facts)
 			if decision == "" {
 				return "", nil
 			}
+			// The observer commits checks before the workflow checkpoint.
+			// A rerun can leave both the head and aggregate CI unchanged.
 			pr, found, err := a.Coordinator.Store.GetPR(ctx, facts.URL)
-			if err != nil || !found || pr.SessionID != a.Run.Root || pr.HeadSHA != facts.HeadSHA ||
+			if err != nil || !found || pr.SessionID != a.Run.Root || pr.HeadSHA != facts.HeadSHA || pr.CICheckEvidence != evidence ||
 				!pr.AutoInjectCI || pr.Closed || pr.Merged || pr.Draft || pr.CI != domain.CIFailing {
 				return "", err
 			}

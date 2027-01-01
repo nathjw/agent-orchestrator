@@ -134,7 +134,9 @@ func (m *Manager) SCMFacts(ctx context.Context, id domain.SessionID, o ports.SCM
 		revisions[event] = flow.Revision(prev, scope, identity)
 		subjects = append(subjects, revisions[event])
 	}
-	if retry := ciRetrySubject(prev, head, revisions["ao.ciFailure"], o.CI, state.Seen["ci:"+pr.URL]); retry.Version > 0 {
+	failure := revisions["ao.ciFailure"]
+	delivered := state.CIReceipt == ciDeliveryReceipt(id, failure.Identity)
+	if retry := ciRetrySubject(prev, head, failure, o.CI, delivered); retry.Version > 0 {
 		subjects = append(subjects, retry)
 	}
 	for _, n := range nudges {
