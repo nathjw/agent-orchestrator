@@ -413,3 +413,13 @@ func TestAutomationProviderSweepUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 200, ms)
 }
+
+func TestAutomationObservedWorkflowUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20270101042423858))
+	forkExec(t, db, "INSERT INTO automation_sources(stream,cursor) VALUES('fixture@team','current')")
+	forkExec(t, db, "INSERT INTO automation_events(stream,identity,payload) VALUES('fixture@team','1','{}')")
+	require.NoError(t, migrate(db))
+	forkCount(t, db, "SELECT count(*) FROM automation_events WHERE identity='1' AND release_at='' AND branch_digest=''", 1)
+	forkCount(t, db, "SELECT count(*) FROM automation_sources WHERE cursor='current'", 1)
+}

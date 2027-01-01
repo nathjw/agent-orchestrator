@@ -81,6 +81,9 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 			c.Workflow.Start, c.Workflow.End = c.Workflow.Since, c.Through
 		}
 		since = c.Workflow.Since
+		// A boundary recheck can reveal another completed attempt. Leave
+		// room for both responses within the scheduler's event limit.
+		limit = max(1, limit/2)
 	}
 	token, err := r.credential(ctx)
 	if err != nil {
@@ -93,6 +96,12 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 	if err != nil {
 		return domain.EventPage{}, err
 	}
+	page := domain.EventPage{FrozenCutoff: true, More: currentPage.more, RetainSince: since}
+	if c.Workflow != nil {
+		page.DeliverThrough = c.Through
+		page.Events = currentPage.events
+		c.Workflow.track(currentPage.pending)
+	}
 	// Offset pagination has no snapshot. Check the preceding page *after*
 	// fetching this one, so a deletion that moved a row across the boundary
 	// cannot silently advance High. Only the ordered ID digest is persisted.
@@ -103,16 +112,22 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 			return domain.EventPage{}, err
 		}
 		shifted = previous.fingerprint != c.Previous
+		if c.Workflow != nil {
+			page.Events = append(page.Events, previous.events...)
+			c.Workflow.track(previous.pending)
+		}
 	}
 	if err := r.checkCredential(ctx, token); err != nil {
 		return domain.EventPage{}, err
 	}
-	page := domain.EventPage{FrozenCutoff: true, More: currentPage.more, RetainSince: since}
 	if currentPage.split {
 		if err := c.Workflow.split(); err != nil {
-			return domain.EventPage{}, err
+			// A saturated second cannot be split. Journal the observed
+			// attempts and flag lost coverage without finishing a baseline.
+			page.Gap, page.More = true, false
+		} else {
+			c.Page, c.Previous, page.More = 1, "", true
 		}
-		c.Page, c.Previous, page.More = 1, "", true
 	} else if shifted {
 		// Re-read the original interval. Already committed identities are
 		// deduplicated by the journal. Bound retries on a busy resource.
@@ -123,12 +138,11 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 		c.Restarts++
 		page.More = true
 	} else {
-		if c.Workflow != nil {
-			c.Workflow.track(currentPage.pending)
-		}
-		for _, event := range currentPage.events {
-			if !event.OccurredAt.Before(since) && !event.OccurredAt.After(c.Through) {
-				page.Events = append(page.Events, event)
+		if c.Workflow == nil {
+			for _, event := range currentPage.events {
+				if !event.OccurredAt.Before(since) && !event.OccurredAt.After(c.Through) {
+					page.Events = append(page.Events, event)
+				}
 			}
 		}
 		if page.More {
@@ -205,6 +219,9 @@ func (r *Reader) Schedule(pos domain.SourcePosition, page domain.EventPage, err 
 		case errors.As(err, &limit):
 			code = "rate_limited"
 		}
+	} else if page.Gap {
+		// A successful partial page must commit its events with the gap.
+		return nil, "", true
 	} else if page.More {
 		delay = 0
 	}

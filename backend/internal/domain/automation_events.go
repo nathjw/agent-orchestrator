@@ -1,6 +1,10 @@
 package domain
 
-import "time"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"time"
+)
 
 // TaskCompletionSource identifies the local per-project task journal.
 const TaskCompletionSource = "ao.task.completed"
@@ -85,14 +89,22 @@ type EventSource struct {
 // Stream identifies the cursor and deduplication namespace. Neither part may contain @.
 func (s EventSource) Stream() string { return s.ID + "@" + s.Scope }
 
-// SourceEvent contains only safe, public data. Identity is stable across
+// WorkflowBranchDigest supports equality when the public branch is scrubbed.
+// The comparison value stays in the journal and never enters a run or brief.
+func WorkflowBranchDigest(branch string) string {
+	sum := sha256.Sum256([]byte(branch))
+	return hex.EncodeToString(sum[:])
+}
+
+// SourceEvent serializes only safe public data. Identity is stable across
 // overlapping pages even for late arrivals or corrected event timestamps.
 type SourceEvent struct {
-	Sequence   int64                 `json:"-"` // Local journal fence. Never accepted from clients or included in briefs.
-	ID         string                `json:"id"`
-	OccurredAt time.Time             `json:"occurredAt"`
-	Fields     map[string]EventValue `json:"fields"`
-	Origin     []AutomationID        `json:"origin,omitempty"`
+	BranchDigest string                `json:"-"`
+	Sequence     int64                 `json:"-"` // Local journal fence. Never accepted from clients or included in briefs.
+	ID           string                `json:"id"`
+	OccurredAt   time.Time             `json:"occurredAt"`
+	Fields       map[string]EventValue `json:"fields"`
+	Origin       []AutomationID        `json:"origin,omitempty"`
 }
 
 // AutomationEvent binds public input to its verified source and scope.
@@ -108,6 +120,9 @@ type EventPage struct {
 	// FrozenCutoff means the sweep covers only through its first page's
 	// cutoff. A live journal instead reaches the current head on its last page.
 	FrozenCutoff bool
+	// DeliverThrough holds observed completions newer than this cutoff in
+	// the journal until the first sweep that covers them. Zero disables it.
+	DeliverThrough time.Time
 	// Scheduling and retention are private to managed outbound readers.
 	NextPollAt     *time.Time
 	RetainSince    time.Time

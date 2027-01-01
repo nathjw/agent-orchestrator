@@ -88,10 +88,11 @@ func (githubActions) readPage(ctx context.Context, r *Reader, c cursor, page, li
 	if json.Unmarshal(body.data, &result) != nil || result.Runs == nil || len(result.Runs) > limit {
 		return decodedPage{}, errRead
 	}
-	if result.Total >= 1000 || page*limit >= 1000 && len(result.Runs) == limit {
-		return decodedPage{split: true}, nil
+	// Even a truncated search can be the only observation of an attempt.
+	out := decodedPage{
+		split: result.Total >= 1000 || page*limit >= 1000 && len(result.Runs) == limit,
+		more:  body.more || result.Total > page*limit || result.Total == 0 && len(result.Runs) == limit,
 	}
-	out := decodedPage{more: body.more || result.Total > page*limit || result.Total == 0 && len(result.Runs) == limit}
 	ids := sha256.New()
 	for _, run := range result.Runs {
 		if run.ID <= 0 || strconv.FormatInt(run.Workflow, 10) != r.spec.WorkflowID || run.Attempt <= 0 || run.Status == "" ||
@@ -99,7 +100,7 @@ func (githubActions) readPage(ctx context.Context, r *Reader, c cursor, page, li
 			return decodedPage{}, errRead
 		}
 		fmt.Fprintf(ids, "%d/", run.ID)
-		if run.Status != "completed" || run.Updated.After(c.Through) {
+		if run.Status != "completed" {
 			if out.pending.IsZero() || run.Created.Before(out.pending) {
 				out.pending = run.Created.UTC()
 			}
@@ -126,13 +127,18 @@ func (row workflowRun) event(repo, token string) domain.SourceEvent {
 		"conclusion": {Text: new(publicText(row.Conclusion, token))}, "event": {Text: new(publicText(row.Event, token))},
 		"createdAt": {Text: new(row.Created.UTC().Format(time.RFC3339Nano))}, "updatedAt": {Text: new(row.Updated.UTC().Format(time.RFC3339Nano))},
 	}
+	event := domain.SourceEvent{ID: fmt.Sprintf("%s/%d", id, row.Attempt), OccurredAt: row.Updated.UTC(), Fields: fields}
 	if row.Branch != "" {
-		fields["branch"] = domain.EventValue{Text: new(publicText(row.Branch, token))}
+		display := publicText(row.Branch, token)
+		fields["branch"] = domain.EventValue{Text: &display}
+		if display != row.Branch {
+			event.BranchDigest = domain.WorkflowBranchDigest(row.Branch)
+		}
 	}
 	if !row.Started.IsZero() {
 		fields["startedAt"] = domain.EventValue{Text: new(row.Started.UTC().Format(time.RFC3339Nano))}
 	}
-	return domain.SourceEvent{ID: fmt.Sprintf("%s/%d", id, row.Attempt), OccurredAt: row.Updated.UTC(), Fields: fields}
+	return event
 }
 
 func workflowExamples(repo string, workflow int64) []domain.SourceEvent {

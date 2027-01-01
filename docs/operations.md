@@ -141,14 +141,19 @@ an integer. Branch means GitHub’s `head_branch` when present, including for
 pull requests. The event is the initiating event. Checks and runs include
 a link to the attempt, head SHA and UTC creation, optional start and update
 times. The update time supplies `occurredAt` as a completion estimate.
-Names, paths and branches are bounded and scrubbed. The reader makes only
-GET requests and never fetches job logs or artifacts.
+Names, paths and branches are bounded and scrubbed. Branch filters still
+compare the original name exactly. When the display value changes, the
+daemon keeps a private digest for matching. The reader makes only GET
+requests and never fetches job logs or artifacts.
 
 The first sweep establishes a baseline. Subsequent sweeps revisit the
 [30-day rerun window](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 plus ten minutes and keep the oldest observed unfinished run in range.
 The reader splits creation intervals at GitHub’s
 [1,000-result search limit](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow).
+The daemon records attempts returned by a split search and by page
+rechecks. Completions newer than a sweep’s cutoff stay in the journal
+until a later sweep covers them, even if a rerun replaces the attempt.
 A saturated second requires resync. Scans share the GitHub host budget of
 60 requests per minute and can take multiple ticks. A busy workflow can
 exceed the journal limit above. The provider lists the latest attempt of

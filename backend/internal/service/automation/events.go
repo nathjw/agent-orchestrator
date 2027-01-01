@@ -190,7 +190,11 @@ func predicate(p domain.EventPredicate, e domain.SourceEvent) bool {
 		if p.Operator == "contains" {
 			return strings.Contains(*v.Text, *p.Value.Text)
 		}
-		equal = *v.Text == *p.Value.Text
+		if p.Field == "branch" && e.BranchDigest != "" {
+			equal = domain.WorkflowBranchDigest(*p.Value.Text) == e.BranchDigest
+		} else {
+			equal = *v.Text == *p.Value.Text
+		}
 	case v.Boolean != nil:
 		equal = *v.Boolean == *p.Value.Boolean
 	case v.Integer != nil:

@@ -308,18 +308,26 @@ func (q *Queries) InheritAutomationOrigin(ctx context.Context, arg InheritAutoma
 }
 
 const insertAutomationEvent = `-- name: InsertAutomationEvent :one
-INSERT INTO automation_events(stream,identity,payload) VALUES(?,?,?)
+INSERT INTO automation_events(stream,identity,payload,release_at,branch_digest) VALUES(?,?,?,?,?)
 ON CONFLICT(stream,identity) DO NOTHING RETURNING seq
 `
 
 type InsertAutomationEventParams struct {
-	Stream   string
-	Identity string
-	Payload  string
+	Stream       string
+	Identity     string
+	Payload      string
+	ReleaseAt    string
+	BranchDigest string
 }
 
 func (q *Queries) InsertAutomationEvent(ctx context.Context, arg InsertAutomationEventParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, insertAutomationEvent, arg.Stream, arg.Identity, arg.Payload)
+	row := q.db.QueryRowContext(ctx, insertAutomationEvent,
+		arg.Stream,
+		arg.Identity,
+		arg.Payload,
+		arg.ReleaseAt,
+		arg.BranchDigest,
+	)
 	var seq int64
 	err := row.Scan(&seq)
 	return seq, err
@@ -387,7 +395,7 @@ func (q *Queries) ListAutomationChecks(ctx context.Context, arg ListAutomationCh
 }
 
 const pendingAutomationChecks = `-- name: PendingAutomationChecks :many
-SELECT c.seq, c.automation_id, c.revision, c.event_seq, c.reason, c.run_id, c.checked_at, c.baseline, e.payload, a.enabled, a.revision AS current_revision, v.event_trigger,
+SELECT c.seq, c.automation_id, c.revision, c.event_seq, c.reason, c.run_id, c.checked_at, c.baseline, e.payload, e.branch_digest, a.enabled, a.revision AS current_revision, v.event_trigger,
     CAST((a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL) AS INTEGER) AS available
 FROM automation_checks c JOIN automations a ON a.id=c.automation_id
 JOIN automation_versions v ON v.automation_id=c.automation_id AND v.revision=c.revision
@@ -413,6 +421,7 @@ type PendingAutomationChecksRow struct {
 	CheckedAt       time.Time
 	Baseline        bool
 	Payload         string
+	BranchDigest    string
 	Enabled         bool
 	CurrentRevision int64
 	EventTrigger    string
@@ -439,6 +448,7 @@ func (q *Queries) PendingAutomationChecks(ctx context.Context, arg PendingAutoma
 			&i.CheckedAt,
 			&i.Baseline,
 			&i.Payload,
+			&i.BranchDigest,
 			&i.Enabled,
 			&i.CurrentRevision,
 			&i.EventTrigger,
@@ -499,6 +509,40 @@ func (q *Queries) QueueAutomationEvent(ctx context.Context, arg QueueAutomationE
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const releaseAutomationEvents = `-- name: ReleaseAutomationEvents :many
+UPDATE automation_events SET release_at=''
+WHERE stream=?1 AND release_at<>'' AND release_at<=?2
+RETURNING seq
+`
+
+type ReleaseAutomationEventsParams struct {
+	Stream  string
+	Through string
+}
+
+func (q *Queries) ReleaseAutomationEvents(ctx context.Context, arg ReleaseAutomationEventsParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, releaseAutomationEvents, arg.Stream, arg.Through)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return nil, err
+		}
+		items = append(items, seq)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const restartAutomationBaseline = `-- name: RestartAutomationBaseline :exec
@@ -610,7 +654,7 @@ func (q *Queries) TrimAutomationChecks(ctx context.Context, arg TrimAutomationCh
 }
 
 const trimAutomationHistory = `-- name: TrimAutomationHistory :exec
-DELETE FROM automation_events WHERE stream=? AND automation_events.seq<=?
+DELETE FROM automation_events WHERE stream=? AND automation_events.seq<=? AND release_at=''
 AND NOT EXISTS (SELECT 1 FROM automation_checks WHERE event_seq=automation_events.seq)
 `
 

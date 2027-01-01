@@ -19,8 +19,13 @@ UPDATE automation_sources SET generation=generation+1, checked_at=sqlc.arg(now),
 WHERE stream=sqlc.arg(stream) AND generation=sqlc.arg(generation);
 
 -- name: InsertAutomationEvent :one
-INSERT INTO automation_events(stream,identity,payload) VALUES(?,?,?)
+INSERT INTO automation_events(stream,identity,payload,release_at,branch_digest) VALUES(?,?,?,?,?)
 ON CONFLICT(stream,identity) DO NOTHING RETURNING seq;
+
+-- name: ReleaseAutomationEvents :many
+UPDATE automation_events SET release_at=''
+WHERE stream=sqlc.arg(stream) AND release_at<>'' AND release_at<=sqlc.arg(through)
+RETURNING seq;
 
 -- name: SubscribeAutomationEvent :exec
 INSERT INTO automation_checks(automation_id,revision,event_seq,baseline,checked_at)
@@ -46,7 +51,7 @@ ON CONFLICT(host) DO UPDATE SET until_ms=excluded.until_ms
 WHERE excluded.until_ms>provider_cooldowns.until_ms;
 
 -- name: PendingAutomationChecks :many
-SELECT c.*, e.payload, a.enabled, a.revision AS current_revision, v.event_trigger,
+SELECT c.*, e.payload, e.branch_digest, a.enabled, a.revision AS current_revision, v.event_trigger,
     CAST((a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL) AS INTEGER) AS available
 FROM automation_checks c JOIN automations a ON a.id=c.automation_id
 JOIN automation_versions v ON v.automation_id=c.automation_id AND v.revision=c.revision
@@ -115,7 +120,7 @@ DELETE FROM automation_checks WHERE reason<>'' AND event_seq IN
     (SELECT h.seq FROM automation_events h WHERE h.stream=? AND h.seq<=?);
 
 -- name: TrimAutomationHistory :exec
-DELETE FROM automation_events WHERE stream=? AND automation_events.seq<=?
+DELETE FROM automation_events WHERE stream=? AND automation_events.seq<=? AND release_at=''
 AND NOT EXISTS (SELECT 1 FROM automation_checks WHERE event_seq=automation_events.seq);
 
 -- name: ExpireAutomationHistory :exec
