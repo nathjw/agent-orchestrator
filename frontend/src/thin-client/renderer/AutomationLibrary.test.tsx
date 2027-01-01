@@ -2001,8 +2001,11 @@ it.each(["prompt", "memories", "workspace", "chat and file"])("reviews continued
 	else expect(writes[0]).toMatchObject({ prompt: "Check updated files" });
 });
 
-async function invocationLibrary(accountId = "work", file = false, checkpointPreview?: () => Promise<Response>) {
-	const item = { ...standalone, enabled: false, revision: 3, harness: "codex", approvalMode: "default", accountId, useMemories: true, memoryScope: "host" };
+async function invocationLibrary(accountId = "work", { file = false, checkpointPreview, ...overrides }: Partial<Automation> & {
+	file?: boolean;
+	checkpointPreview?: () => Promise<Response>;
+} = {}) {
+	const item = { ...standalone, enabled: false, revision: 3, harness: "codex", approvalMode: "default", accountId, useMemories: true, memoryScope: "host", ...overrides };
 	const support = { ...capabilities, agents: [{ ...codex, memoryKey: "a".repeat(64) }], runControls: true };
 	const login = { ...account, id: accountId || "device-codex", device: true, loggedIn: true, orgId: "lab" };
 	const fresh = { ...login };
@@ -2084,11 +2087,30 @@ async function invocationLibrary(accountId = "work", file = false, checkpointPre
 }
 
 const dialogAction = (name: string) => within(screen.getByRole("dialog")).getByRole("button", { name });
+
+it("discloses draft-only access for a manual event launch without a timer preview", async () => {
+	const { user } = await invocationLibrary("work", {
+		file: true, enabled: true, rrule: "", timezone: "",
+		trigger: { kind: "event", source: "ao.task.completed", scope: "lab-0", match: "all", permission: "automation.task-completions.read", filters: [] },
+		draftGrant: { hostId: "a", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } },
+	});
+	await user.click(button("Run now"));
+	const modal = screen.getByRole("dialog");
+	expect(modal).toHaveTextContent(/Drafts only.*2 drafts.*app\.api.*triage/);
+	expect(modal).not.toHaveTextContent("No work items");
+	await user.click(within(modal).getByRole("button", { name: "Preview full brief" }));
+	const brief = screen.getAllByRole("dialog").at(-1)!;
+	expect(brief).toHaveTextContent("Drafts only");
+	expect(brief).toHaveTextContent("read the last successful version of state.json");
+	expect(brief).not.toHaveTextContent("Work items, automatic publishing");
+});
+
 it("checks lost manual and stop replies by request and attempt without re-dispatch or a schedule edit", async () => {
 	const { user, writes } = await invocationLibrary();
 	await user.click(button("Run now"));
 	const modal = screen.getByRole("dialog");
 	expect(modal).toHaveTextContent("Stays paused");
+	expect(modal).toHaveTextContent("No work items");
 	expect(modal).toHaveTextContent("work@example.test");
 	expect(modal).toHaveTextContent("Full access");
 	expect(modal).toHaveTextContent("Host memories");
@@ -2295,7 +2317,7 @@ it("opens the original input version and restores focus on Back without treating
 });
 
 it("retries only finalization and fences a clear without editing shared AO memories", async () => {
-	const { user, writes, item } = await invocationLibrary("work", true);
+	const { user, writes, item } = await invocationLibrary("work", { file: true });
 	await user.click(screen.getByRole("tab", { name: "Run context" }));
 	expect(await screen.findByText("Work finished · Save failed")).toBeVisible();
 	expect(screen.getByRole("button", { name: /state.json · v2 .*Run prior/ })).toBeVisible();
@@ -2320,7 +2342,7 @@ it("retries only finalization and fences a clear without editing shared AO memor
 it("reads the selected checkpoint after the owner is gone and rejects a different head during preview", async () => {
 	let reply!: (response: Response) => void;
 	const preview = vi.fn(() => new Promise<Response>(resolve => { reply = resolve; }));
-	const { user, item } = await invocationLibrary("work", true, preview);
+	const { user, item } = await invocationLibrary("work", { file: true, checkpointPreview: preview });
 	await user.click(screen.getByRole("tab", { name: "Run context" }));
 	const link = await screen.findByRole("button", { name: /state.json · v2 .*Run prior/ });
 	await user.click(link);

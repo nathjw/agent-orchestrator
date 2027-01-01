@@ -2,7 +2,7 @@ import { fileIssue, filePolicy, nextFile, reportsPolicy, supportsFile, unsupport
 import { SettingSwitch } from "./SettingSwitch";
 import { TriggerSettings, type TriggerOptions } from "./TriggerSettings";
 import { scopeName, triggerLabel } from "./automationEvents";
-import { conversationSummary, disposable, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
+import { conversationSummary, disposable, draftPermission, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
 import { useMemo } from "react";
 import { CalendarClock, Clock, Layers, ShieldCheck } from "lucide-react";
 import type { Automation, AutomationCapabilities, AutomationPreview, ScheduleSelection } from "./client";
@@ -220,6 +220,7 @@ export function AgentBrief({ savedFile, prompt, trigger, preview, enabled, close
 		<strong>Run context</strong>
 		<p>{nextFile(schedule ?? {}, file || "", !!schedule && schedule.projectId !== project)}</p>
 		<small>{reportsPolicy}</small>
+		{!preview && <p>{draftPermission(schedule?.projectId === project ? schedule.draftGrant : undefined)}</p>}
 		<strong>Your instructions</strong>
 		<div className="schedule-prompt">{prompt.trim()}</div>
 		{preview && <><strong>Added by AO</strong>

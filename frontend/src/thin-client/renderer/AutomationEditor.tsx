@@ -1,6 +1,6 @@
 import { pauseEffects, resumeEffects } from "../../../../packages/product-ui/src/automation-control";
 import { fileIssue, filePolicy, reportsPolicy, supportsFile, unsupportedFile } from "../../../../packages/product-ui/src/schedule-file";
-import { projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
+import { draftPermission, projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import { Repositories } from "./AutomationRepositories";
 import { useQueryClient } from "@tanstack/react-query";
@@ -232,6 +232,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			<strong>{base.displayName}</strong>
 			<p>{event ? eventSummary(event) : `${describe(draft)} · ${draft.timezone}`}</p>
 			{feedback}
+			{!pausing && base.draftGrant && <p>{draftPermission(base.draftGrant)}</p>}
 			{!pausing && <p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)} · {selection.accountLabel} · {modelSummary(selection)}</p>}
 			{result && <Upcoming preview={result} />}
 			{!pending && preview.error && <p role="alert">{preview.error.message}</p>}
@@ -327,7 +328,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 						{preview.error && <Button variant="secondary" disabled={!preview.isEnabled} onClick={() => void preview.refetch()}>Retry preview</Button>}
 					</div>
 					<AgentSummary modelLabel={modelSummary(selection)} switched={switched} reviewingMemory={reviewMemory}
-						agent={{ ...draft, memoryScope: draft.useMemories ? source : draft.memoryScope,
+						agent={{ ...draft, draftGrant: switched ? undefined : base?.draftGrant, memoryScope: draft.useMemories ? source : draft.memoryScope,
 							continueConversation: base?.continueConversation, checkpointName: !fileError && draft.savedFile || undefined,
 							checkpoint: current.data?.checkpoint, checkpointGeneration: current.data?.checkpointGeneration }}
 						fileReset={!base || draft.savedFile !== edit.initial.savedFile}
@@ -348,6 +349,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			confirmDisabled={!ready} onOpenChange={open => { if (!open) confirm(undefined); }} onConfirm={() => { confirm(undefined); void submit(); }}>
 			{review.switched && <p>Current · {base.projectId || "No repository"}</p>}
 			<p>Next run · {draft.projectId || "No repository"}</p>
+			{base.draftGrant && <p>{draftPermission(switched ? undefined : base.draftGrant)}</p>}
 			{review.warning && <p>{review.warning}</p>}
 			{draft.projectId && <Repositories project={draft.projectId} rows={result?.repositories} />}
 			<p>{selection.accountLabel} · {modelSummary(selection)}</p>

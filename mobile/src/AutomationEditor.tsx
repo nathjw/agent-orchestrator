@@ -3,7 +3,7 @@ import { pauseEffects, resumeEffects } from "../../packages/product-ui/src/autom
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
 import { fileIssue, supportsFile, unsupportedFile } from "../../packages/product-ui/src/schedule-file";
-import { projectChoices, scheduleReview, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
+import { draftPermission, projectChoices, scheduleReview, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
 import { BriefEditor } from "./BriefEditor";
 import { AgentBrief, Checkouts, scheduleSections, timingLabel } from "./ScheduleSettings";
 import { Confirmation, Sheet } from "./Surface";
@@ -319,6 +319,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			<p>{agent.recipient} · {agent.modelLabel}</p>
 			<p>Approval policy · {row && row.approvalMode !== profile.approvalMode && policyLabel(row) + " → "}{agent.policy.summary}</p>
 			<p>AO memories · {row?.useMemories ? row.memoryScope : "Off"} → {profile.useMemories ? agent.memory.note : "Off"}</p>
+			{row?.draftGrant && <p>{draftPermission(switched ? undefined : row.draftGrant)}</p>}
 			{review.description}
 		</Sheet>}
 		{panel === "brief" && (canPreview ? <AgentBrief savedFile={file} trigger={trigger} schedule={row} agent={agent} profile={profile} project={project} enabled={draft.enabled} prompt={prompt} preview={preview} close={dismiss} /> :
@@ -420,6 +421,7 @@ export function ScheduleState({ author, row, current, refresh, confirmed, agent,
 			cancel={() => { if (!lock.current) choose(undefined); }} confirm={apply} disabled={!eligible || stale || saving}>
 			<strong>{review.displayName}</strong>
 			{!pause && !stale && <><br />{agent.recipient}</>}
+			{!pause && review.draftGrant && <><br />{draftPermission(review.draftGrant)}</>}
 			<br />{pause ? pauseEffects : resumeEffects}
 			{stale && <span role="alert"><br />Automation changed. Close and check its current status.</span>}
 		</Confirmation>}
