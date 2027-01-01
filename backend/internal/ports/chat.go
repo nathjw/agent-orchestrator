@@ -214,6 +214,9 @@ const (
 	ChatCapabilityRollback ChatCapability = "rollback"
 	// ChatCapabilityFork means a conversation can be branched at a completed turn.
 	ChatCapabilityFork ChatCapability = "fork"
+	// ChatCapabilityConversationCheckpoint requires an exact settled fork in a
+	// new CWD with verified identity and fresh launch policy, without source files.
+	ChatCapabilityConversationCheckpoint ChatCapability = "conversation_checkpoint"
 	// ChatCapabilityForkCurrent copies the current provider context only; it
 	// must not enable historical edits that require an exact turn cutoff.
 	ChatCapabilityForkCurrent ChatCapability = "fork_current"
@@ -309,7 +312,14 @@ var PermissionModesStrictestFirst = []PermissionMode{
 
 // ChatStartConfig is what a driver needs to open a new provider conversation.
 type ChatStartConfig struct {
-	SessionID domain.SessionID
+	// VerifyCheckpoint requires provider confirmation of the effective model,
+	// login and unattended policy. Source is nil on the first run.
+	VerifyCheckpoint bool
+	// ExpectedCheckpointLogin binds a saved account before opening even the
+	// first thread. Device accounts have no fixed login before the first turn.
+	ExpectedCheckpointLogin string
+	Source                  *domain.ConversationSource
+	SessionID               domain.SessionID
 	// DataDir is AO's state root. Provider bindings may write process-scoped
 	// configuration beneath it, but must never use the worktree or an OS-default
 	// application-data directory for AO-owned state.
@@ -1407,4 +1417,10 @@ type ChatDriverRegistry interface {
 	// SupportsChat reports whether a harness has a Chat driver registered at
 	// all, without probing the local install.
 	SupportsChat(harness domain.AgentHarness) bool
+}
+
+// ChatCheckpointIdentity is supplied by a verified fresh or forked host.
+// The opaque login fingerprint must never contain credentials.
+type ChatCheckpointIdentity interface {
+	CheckpointIdentity() (fingerprint, model string)
 }

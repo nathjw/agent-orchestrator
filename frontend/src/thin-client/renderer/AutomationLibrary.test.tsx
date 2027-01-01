@@ -1946,3 +1946,39 @@ it.each([
 	expect(button("Save changes")).toBeDisabled();
 	expect(previews.some(p => p.projectId === "demo")).toBe(false);
 });
+
+it.each(["prompt", "memories", "workspace", "chat and file"])("reviews continued chat before a %s edit", async edit => {
+	const caps = { ...capabilities, agents: [codex], workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const initial = { ...standalone, harness: "codex", approvalMode: "default", continueConversation: true,
+		useMemories: edit === "memories", memoryScope: edit === "memories" ? "host" : "",
+		...(edit === "chat and file" && { checkpointName: "state.md" }),
+		...(edit !== "prompt" && { checkpointGeneration: 5 }) };
+	const { user, writes } = await authoring(initial, caps);
+	expect(await screen.findByText("Continue conversation")).toBeVisible();
+	expect(screen.queryByText(/No previous chat/)).toBeNull();
+	await user.click(button("Edit"));
+	if (edit === "workspace") {
+		await user.click(button("Project"));
+		await user.click(button("Choose project"));
+		await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+		await screen.findByText("origin/main");
+	} else if (edit === "memories") {
+		await user.click(screen.getByLabelText("Use memories"));
+	} else {
+		input("Instructions", "Check updated files");
+	}
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	const review = screen.getByRole("dialog");
+	expect(writes).toHaveLength(0);
+	expect(review).toHaveTextContent(edit === "workspace" ? "clears the retained conversation" : "reuse the conversation from the last successful run");
+	expect(review).not.toHaveTextContent("Future runs start a new conversation");
+	if (edit === "chat and file") expect(review).toHaveTextContent("state.md");
+	if (edit === "memories") expect(review).toHaveTextContent("already in the conversation");
+	await user.click(button(edit === "workspace" ? "Change workspace" : "Keep checkpoint"));
+	await waitFor(() => expect(writes).toHaveLength(1));
+	expect(writes[0]).toMatchObject({ expectedRevision: 1, confirmCheckpointGeneration: edit === "prompt" ? 0 : 5 });
+	if (edit === "workspace") expect(writes[0]).toMatchObject({ target: "worktree", projectId: "demo" });
+	else if (edit === "memories") expect(writes[0]).toMatchObject({ useMemories: false, memoryScope: "" });
+	else expect(writes[0]).toMatchObject({ prompt: "Check updated files" });
+});

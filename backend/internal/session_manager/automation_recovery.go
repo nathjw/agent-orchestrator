@@ -158,6 +158,7 @@ func (m *Manager) PendingAutomationTurn(ctx context.Context, id domain.SessionID
 			break
 		}
 	}
+	var answer string
 	for _, msg := range messages {
 		if phased && msg.AssistantPhase != "final_answer" {
 			continue
@@ -165,9 +166,15 @@ func (m *Manager) PendingAutomationTurn(ctx context.Context, id domain.SessionID
 		if msg.TurnID != t.ID || msg.Role != domain.MessageRoleAssistant || msg.Streaming || strings.TrimSpace(msg.Text) == "" {
 			continue
 		}
+		answer = msg.Text
+	}
+	if answer != "" {
 		const limit = 16 << 10
-		turn.Truncated = len(msg.Text) > limit
-		turn.Answer = strings.ToValidUTF8(msg.Text[:min(len(msg.Text), limit)], "")
+		turn.Truncated = len(answer) > limit
+		if run.Checkpoint != nil && turn.Truncated {
+			turn.AnswerSHA256 = domain.CheckpointDigest(answer)
+		}
+		turn.Answer = strings.ToValidUTF8(answer[:min(len(answer), limit)], "")
 		turn.Outcome, turn.Error = "completed", ""
 	}
 	return turn, nil

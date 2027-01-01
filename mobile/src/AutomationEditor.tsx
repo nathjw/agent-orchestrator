@@ -261,7 +261,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			<SettingSwitch label="Keep paused" enabled={!draft.enabled} disabled={disabled}
 				help="Only run after you resume." change={paused => store({ ...draft, enabled: !paused })} />
 		</div>}
-		sections={catalog.value?.author ? scheduleSections({ agent, refresh: refreshAll, c: c ?? catalog.value.author, workspaceError, draft, change, preview,
+		sections={catalog.value?.author ? scheduleSections({ schedule: row, agent, refresh: refreshAll, c: c ?? catalog.value.author, workspaceError, draft, change, preview,
 			issue: problem || (agent.issue ? agent.issue : conflict ? "Compare versions before previewing this schedule." :
 				!supported ? "Refresh host support to preview." : undefined), retry: query.error ? refreshAll : undefined }) : []}
 		issue={!disabled && !conflict ? issue : undefined}
@@ -297,9 +297,9 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			<p>{agent.recipient} · {agent.modelLabel}</p>
 			<p>Approval policy · {row && row.approvalMode !== profile.approvalMode && policyLabel(row) + " → "}{agent.policy.summary}</p>
 			<p>AO memories · {row?.useMemories ? row.memoryScope : "Off"} → {profile.useMemories ? agent.memory.note : "Off"}</p>
-			Future runs start a new conversation. Earlier runs keep their original settings.
+			{review.description}
 		</Sheet>}
-		{panel === "brief" && (preview ? <AgentBrief agent={agent} profile={profile} project={project} enabled={draft.enabled} prompt={prompt} preview={preview} close={dismiss} /> :
+		{panel === "brief" && (preview ? <AgentBrief schedule={row} agent={agent} profile={profile} project={project} enabled={draft.enabled} prompt={prompt} preview={preview} close={dismiss} /> :
 			<Sheet title="Agent brief" close={dismiss}><p role="status">{problem || "Checking schedule…"}</p></Sheet>)}
 		{panel === "discard" && <Confirmation title="Discard changes?" cancelLabel="Keep editing" cancel={dismiss}
 			confirmLabel="Discard edits" confirm={clear}>

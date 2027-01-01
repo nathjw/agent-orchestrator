@@ -64,7 +64,7 @@ func (s *Store) SaveAutomationWithReceipt(ctx context.Context, req domain.Automa
 			}
 			saved, ok = rec, true
 			saved.Revision = 1
-			if saved.CheckpointName != "" {
+			if saved.ContinueConversation || saved.CheckpointName != "" {
 				saved.CheckpointHead = &domain.CheckpointManifest{Name: saved.CheckpointName, Status: "empty"}
 			}
 		case unchanged:

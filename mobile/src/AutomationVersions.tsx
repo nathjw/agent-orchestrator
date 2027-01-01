@@ -64,7 +64,7 @@ export function VersionFacts({ row, effective }: { row: AutomationVersion; effec
 	return <dl className="review-facts">
 		<LaunchFacts row={row} effective={effective} />
 		{(row.target === "worktree" || row.target === "standalone") &&
-			<Fact icon={Folder} name="Workspace" note="New conversation">{row.projectId || "No repository"}</Fact>}
+			<Fact icon={Folder} name="Workspace" note={row.continueConversation ? "Continue conversation" : "New conversation"}>{row.projectId || "No repository"}</Fact>}
 		<Fact icon={CalendarClock} name={"Version " + row.revision} note={row.timezone}>
 			<span className="schedule-prompt">{scheduleLabel(row.rrule)}</span>
 		</Fact>

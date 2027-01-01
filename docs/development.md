@@ -364,8 +364,8 @@ agent, account, model and effort. Select a policy that can run without a
 human response. For Codex, explicitly confirm **Full access**. That choice
 does not grant Work Item permissions. **Use memories** controls access to
 the configured AO folder. Check its source separately from any memory
-the provider supports. Each run starts a fresh conversation in a new
-scratch folder or project checkout.
+the provider supports. Each run starts in a new scratch folder or project checkout.
+Conversation continuation and file retention are separate API opt-ins.
 
 To verify locally, run `go test ./internal/daemon ./internal/storage/sqlite
 -run 'Automation|OrdinaryChatAndTask'` in `backend`. These tests use disposable
@@ -378,10 +378,44 @@ In a disposable project, advance main between runs and ask the agent to read
 the changed file and register a copy as an artifact. Check the conversation
 and file in run history. Pause the test schedule when finished.
 
+#### Conversation checkpoint API
+
+For No repository (`standalone`) and Project (`worktree`) schedules, check
+`agents[].continueConversation` in `GET /api/v1/automations/capabilities`.
+Absent means unsupported. See `continuationUnavailable` for the reason.
+Pass `continueConversation: true` to preview and save. The first run starts
+empty. Later runs fork through the last successfully committed turn. Only
+signed-in Codex currently verifies a native fork after checkout removal.
+It uses the ordinary Chat login and unattended policy. Provider context
+limits still apply. Preview, save and launch check the selected or default
+login even before the first run. Codex continuation requires a signed-in
+ChatGPT account. An API key alone still works for fresh runs. Before forking,
+Codex verifies every retained prompt and full final answer in order against
+the cumulative digest of the committed exchanges.
+
+Missing, compacted or incomplete history blocks reuse. If the provider
+compacts a run or reroutes its turn to a different model, the run fails at
+`checkpoint-ineligible` and the previous checkpoint remains available.
+Only `checkpoint-finalize` failures allow a retry without another run.
+
+The definition's `checkpoint.conversationInput` and the run's
+`checkpoint.conversationInput` and `conversationOutput` identify the source
+and result. Only a saved output becomes the next input. Failed and cancelled
+attempts leave the previous head intact. Keep the source session and native
+thread available. A reset or confirmed workspace change clears both conversation and file. Turning off
+continuation keeps a separately selected file. Changing agent, account or
+model requires one of these decisions. Confirm the generation on edits to
+the prompt, permissions or memory choice as well. Disabling AO memories
+stops new injection. It cannot erase information in retained turns.
+
+Run `go test ./internal/daemon ./internal/adapters/chatdriver/codexappserver
+-run 'AutomationConversation|ConversationCheckpointProtocol'` in `backend`
+for the isolated scheduler and recorded protocol checks.
+
 #### Named checkpoint API
 
 Scheduled Chat definitions can opt in with `checkpointName`, for example
-`cursor.json`. Omit it to start with checkpoints off. Use one portable basename
+`cursor.json`. Omit it to start with file retention off. Use one portable basename
 ending in `.txt`, `.md`, `.json`, `.jsonl`, `.csv`, `.yaml` or `.yml`. Content
 must be nonempty UTF-8 text up to 256 KiB. AO memories and the agent's
 ordinary permissions remain independent.
@@ -399,7 +433,7 @@ Under `/api/v1/automations/{automationId}`, the operator can use these routes.
 | Operation | Behavior |
 | --- | --- |
 | `GET /checkpoint/{name}` | Preview the selected file as untrusted text and inspect the generation. |
-| `PATCH` on the definition | Include `confirmCheckpointGeneration` when changing the policy, prompt, agent, account, model or approval mode with state enabled. Use zero for an absent generation. Renaming or disabling clears the selection. |
+| `PATCH` on the definition | Include `confirmCheckpointGeneration` when changing the policy, prompt, agent, account, model or approval mode with state enabled. Use zero for an absent generation. Renaming or disabling the file clears its selection. |
 | `POST /reset-checkpoint` | Pass `expectedGeneration` to start empty and prevent an older run from restoring the selection. Historical receipts and pinned files remain. |
 | `POST /runs/{runId}/retry-finalization` | For a failed `checkpoint-finalize` stage, pass `expectedAttempt` and `expectedGeneration` to commit the captured result without another turn. A newer success or reset invalidates the retry. |
 

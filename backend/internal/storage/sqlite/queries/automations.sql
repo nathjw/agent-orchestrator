@@ -1,8 +1,8 @@
 -- name: InsertAutomation :exec
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, account_id, target, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, account_id, target, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, continue_conversation
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetAutomation :one
 SELECT * FROM automations
@@ -25,7 +25,10 @@ WHERE (sqlc.arg(archived) AND archived_at IS NOT NULL OR NOT sqlc.arg(archived) 
 
 -- name: UpdateAutomation :one
 UPDATE automations
-SET event_trigger=sqlc.arg(event_trigger), checkpoint_name=sqlc.arg(checkpoint_name),
+SET continue_conversation=sqlc.arg(continue_conversation),
+    checkpoint_conversation=CASE WHEN sqlc.arg(continue_conversation)
+        AND target=sqlc.arg(target) AND project_id IS sqlc.narg(project_id) THEN checkpoint_conversation ELSE '' END,
+    event_trigger=sqlc.arg(event_trigger), checkpoint_name=sqlc.arg(checkpoint_name),
     checkpoint_files=CASE WHEN checkpoint_name<>sqlc.arg(checkpoint_name)
         OR target<>sqlc.arg(target) OR project_id IS NOT sqlc.narg(project_id) THEN '[]' ELSE checkpoint_files END,
     checkpoint_generation=checkpoint_generation+sqlc.arg(fence_checkpoint),
@@ -331,6 +334,9 @@ SELECT EXISTS (
 -- name: BindAutomationTurn :execrows
 UPDATE automation_runs SET chat_turn_id=sqlc.arg(turn_id)
 WHERE automation_runs.id=sqlc.arg(run_id) AND status='spawning' AND chat_turn_id='' AND NOT stop_requested
+AND (checkpoint='' OR EXISTS (SELECT 1 FROM automations a
+    WHERE a.id=automation_runs.automation_id AND a.checkpoint_generation=json_extract(automation_runs.checkpoint,'$.generation')
+        AND (NOT a.continue_conversation OR automation_runs.conversation_binding<>'')))
 AND EXISTS (SELECT 1 FROM conversation_turns t WHERE t.id=sqlc.arg(turn_id)
     AND t.handled_by_session_id=sqlc.arg(owner_id) AND t.handled_by_review_id IS NULL)
 AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(owner_id)
@@ -340,8 +346,8 @@ AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(owner_id)
 UPDATE automation_runs SET checkpoint=? WHERE id=?;
 
 -- name: AdvanceAutomationCheckpoint :one
-UPDATE automations SET checkpoint_files=?, checkpoint_generation=checkpoint_generation+1
-WHERE id=? AND checkpoint_generation=? AND checkpoint_name=? AND checkpoint_name<>''
+UPDATE automations SET checkpoint_files=?, checkpoint_conversation=?, checkpoint_generation=checkpoint_generation+1
+WHERE id=? AND checkpoint_generation=? AND checkpoint_name=? AND (checkpoint_name<>'' OR continue_conversation)
 RETURNING *;
 
 -- name: InsertAutomationCheckpointFile :exec
@@ -380,3 +386,23 @@ WHERE automation_runs.id=? AND status='failed' AND stage='checkpoint-finalize' A
     AND NOT EXISTS (SELECT 1 FROM automation_runs other WHERE other.automation_id=automation_runs.automation_id
         AND other.status IN ('spawning','running'))
 RETURNING *;
+
+-- name: BindAutomationConversation :execrows
+UPDATE automation_runs SET conversation_binding=?
+WHERE automation_runs.id=? AND status='spawning' AND NOT stop_requested AND conversation_binding=''
+    AND EXISTS (SELECT 1 FROM automations a WHERE a.id=automation_runs.automation_id
+        AND a.continue_conversation AND a.checkpoint_generation=json_extract(automation_runs.checkpoint,'$.generation'))
+    AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(owner_id)
+        AND s.automation_run_id=automation_runs.id AND s.automation_invocation AND NOT s.is_terminated);
+
+-- name: AutomationCheckpointTurn :one
+-- One assigned, successfully settled Chat turn in the stopped worker.
+SELECT t.provider_turn_id, c.model_reroute_json, c.compacted_at FROM conversation_turns t
+JOIN conversations c ON c.id=t.conversation_id AND c.active_branch_id=t.branch_id
+JOIN sessions s ON s.id=c.current_session_id AND t.handled_by_session_id=s.id
+JOIN automation_runs r ON r.id=s.automation_run_id AND r.session_id=s.id AND r.chat_turn_id=t.id
+WHERE r.id=? AND s.automation_invocation AND s.is_terminated AND s.automation_launch_completed
+    AND t.state='completed' AND t.rolled_back_at IS NULL AND t.handled_by_review_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM conversation_activities a WHERE a.conversation_id=c.id
+        AND a.kind IN ('approval','user_input') AND a.status='pending')
+    AND NOT EXISTS (SELECT 1 FROM conversation_turns other WHERE other.conversation_id=c.id AND other.id<>t.id);

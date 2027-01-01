@@ -72,3 +72,16 @@ it("requires consent only for checkpoint-sensitive edits in the same workspace",
 	const timingOnly = { ...row, timezone: "Australia/Brisbane", effort: "low", prompt: "  Read  " };
 	expect(scheduleReview(saved, timingOnly)).toBeUndefined();
 });
+
+it("reviews conversation state independently of the file and defaults a missing generation to zero", () => {
+	const saved = { ...row, continueConversation: true };
+	for (const edit of [{ prompt: "New task" }, { useMemories: true, memoryScope: "host" }, { projectId: "p" }]) {
+		expect(scheduleReview(saved, { ...row, ...edit })).toMatchObject({ generation: 0 });
+	}
+	const memory = { ...saved, useMemories: true, memoryScope: "host", checkpointGeneration: 8 };
+	expect(scheduleReview(memory, { ...memory, memoryScope: "project" })).toMatchObject({ generation: 8 });
+	expect(scheduleReview(saved, { ...row, useMemories: false, memoryScope: "" })).toBeUndefined();
+	expect(scheduleReview({ ...row, checkpointName: "cursor.txt" }, memory)).toBeUndefined();
+	expect(scheduleReview({ ...memory, checkpointName: "cursor.txt" }, { ...memory, projectId: "p" })?.description)
+		.toContain("clears the retained conversation");
+});

@@ -297,12 +297,12 @@ func TestAutomationCheckpointUpgrade(t *testing.T) {
     VALUES('a','standalone','Inbox','check','worker','codex','','',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'default',1,'host',
     '{"kind":"event","source":"fixture","scope":"host","match":"all"}')`)
 	require.NoError(t, migrate(db))
-	forkCount(t, db, `SELECT count(*) FROM automation_versions WHERE checkpoint_name='' AND use_memories AND memory_scope='host' AND approval_mode='default'`, 1)
+	forkCount(t, db, `SELECT count(*) FROM automation_versions WHERE NOT continue_conversation AND checkpoint_name='' AND use_memories AND memory_scope='host' AND approval_mode='default'`, 1)
 	require.NoError(t, goose.DownTo(db, "migrations", before))
 	forkCount(t, db, `SELECT count(*) FROM automation_config WHERE json_extract(event_trigger,'$.source')='fixture'`, 1)
 	require.NoError(t, migrate(db))
-	forkExec(t, db, `UPDATE automations SET revision=2, checkpoint_name='cursor.txt'`)
-	forkCount(t, db, `SELECT count(*) FROM automation_versions WHERE checkpoint_name='cursor.txt' AND revision=2 AND json_extract(event_trigger,'$.source')='fixture'`, 1)
+	forkExec(t, db, `UPDATE automations SET revision=2, continue_conversation=1, checkpoint_name='cursor.txt'`)
+	forkCount(t, db, `SELECT count(*) FROM automation_versions WHERE continue_conversation AND checkpoint_name='cursor.txt' AND revision=2 AND json_extract(event_trigger,'$.source')='fixture'`, 1)
 	forkCount(t, db, `SELECT count(*) FROM pragma_foreign_key_check`, 0)
 	require.Error(t, goose.DownTo(db, "migrations", before))
 }

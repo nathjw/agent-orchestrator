@@ -313,7 +313,7 @@ type checkpointRuntime struct {
 	close    func()
 }
 
-func startCheckpointFixture(t *testing.T, ctx context.Context, root, mem string, st *sqlite.Store, now *time.Time) checkpointRuntime {
+func startCheckpointFixture(t *testing.T, ctx context.Context, root, mem string, st *sqlite.Store, now *time.Time, configure ...func(*scheduledDriver)) checkpointRuntime {
 	t.Helper()
 	ctx, cancel := context.WithCancel(ctx)
 	b, err := agentcli.New(root, st)
@@ -330,7 +330,13 @@ func startCheckpointFixture(t *testing.T, ctx context.Context, root, mem string,
 			return "", ctx.Err()
 		}
 	}}
+	for _, apply := range configure {
+		apply(&driver)
+	}
 	sessions := standaloneSessions(st, root, driver)
+	if driver.checkpoint && driver.Harness() == domain.HarnessCodex {
+		sessions.manager.SetAgentAccounts(checkpointAccounts(t, st))
+	}
 	versions := artifactversions.New(st, root, slog.Default())
 	sessions.Service = session.NewWithDeps(session.Deps{Manager: sessions.manager, Store: st, DataDir: root, ArtifactTracker: versions, ArtifactDeleter: versions})
 

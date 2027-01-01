@@ -26,13 +26,14 @@ type invocationOwner interface {
 
 func (s *Service) dispatchInvocation(ctx context.Context, store invocationStore, v domain.AutomationVersion, run domain.AutomationRun, now time.Time) error {
 	if !ValidCheckpointClaim(v, run) {
-		return store.RecordAutomationStage(ctx, run, "checkpoint-input", "Checkpoint missing, invalid or revoked. Review or reset the selected file.", domain.AutomationRunFailed, now)
+		return store.RecordAutomationStage(ctx, run, "checkpoint-input", "Checkpoint missing, invalid or revoked. Review or reset the selected conversation or file.", domain.AutomationRunFailed, now)
 	}
 	var launchErr error
 	owner, ok := s.spawner.(invocationOwner)
 	if !ok || !domain.RestrictedAutomation(v.Target) || v.ProjectID != run.WorktreeProjectID || (v.Target == domain.AutomationStandalone) != run.Standalone {
 		launchErr = errors.New("Scheduled Chat unavailable")
 	} else if err := s.validateAgent(ctx, domain.Automation{
+		ID: v.AutomationID, ContinueConversation: v.ContinueConversation, CheckpointName: v.CheckpointName, CheckpointHead: run.Checkpoint,
 		ApprovalMode: v.ApprovalMode, UseMemories: v.UseMemories, MemoryScope: v.MemoryScope,
 		Target: v.Target, ProjectID: v.ProjectID, Kind: v.Kind, Harness: v.Harness,
 		AccountID: v.AccountID, Model: v.Model, Mode: v.Mode, Effort: v.Effort,
@@ -42,6 +43,9 @@ func (s *Service) dispatchInvocation(ctx context.Context, store invocationStore,
 		session, _, _, err := owner.Spawn(ctx, WorkerConfig(v, run))
 		if err != nil {
 			launchErr = errors.New("Scheduled Chat launch failed. Check the login, model, approval policy and memory settings.")
+			if v.ContinueConversation {
+				launchErr = errors.New("Could not start verified continuation. Check signed-in login, model, permissions, memories and full provider history. Reset or turn off continuation to start fresh.")
+			}
 		}
 		if err == nil {
 			if !session.AutomationLaunchCompleted || session.ProvisionState.WithDefault() != domain.SessionProvisionReady {

@@ -102,36 +102,38 @@ type ArtifactOperation struct {
 }
 
 type Automation struct {
-	ID                   domain.AutomationID
-	DisplayName          string
-	Prompt               string
-	Kind                 domain.SessionKind
-	Harness              domain.AgentHarness
-	RruleText            string
-	Timezone             string
-	Enabled              bool
-	NextRunAt            time.Time
-	LastRunAt            sql.NullTime
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
-	Model                string
-	Mode                 string
-	Effort               string
-	TemplateID           string
-	UseCase              string
-	Revision             int64
-	ProjectID            *domain.ProjectID
-	AccountID            string
-	Target               string
-	ArchivedAt           sql.NullTime
-	ApprovalMode         string
-	UseMemories          bool
-	MemoryScope          string
-	EventTrigger         string
-	CheckpointName       string
-	CheckpointGeneration int64
-	CheckpointSince      int64
-	CheckpointFiles      string
+	ID                     domain.AutomationID
+	DisplayName            string
+	Prompt                 string
+	Kind                   domain.SessionKind
+	Harness                domain.AgentHarness
+	RruleText              string
+	Timezone               string
+	Enabled                bool
+	NextRunAt              time.Time
+	LastRunAt              sql.NullTime
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	Model                  string
+	Mode                   string
+	Effort                 string
+	TemplateID             string
+	UseCase                string
+	Revision               int64
+	ProjectID              *domain.ProjectID
+	AccountID              string
+	Target                 string
+	ArchivedAt             sql.NullTime
+	ApprovalMode           string
+	UseMemories            bool
+	MemoryScope            string
+	EventTrigger           string
+	CheckpointName         string
+	CheckpointGeneration   int64
+	CheckpointSince        int64
+	CheckpointFiles        string
+	ContinueConversation   bool
+	CheckpointConversation string
 }
 
 type AutomationCheck struct {
@@ -153,29 +155,30 @@ type AutomationCheckpointFile struct {
 }
 
 type AutomationConfig struct {
-	AutomationID   string
-	Revision       int64
-	ProjectID      string
-	DisplayName    string
-	Prompt         string
-	Kind           string
-	Harness        string
-	Model          string
-	Mode           string
-	Effort         string
-	TemplateID     string
-	UseCase        string
-	RruleText      string
-	Timezone       string
-	Enabled        bool
-	SavedAt        time.Time
-	AccountID      string
-	Target         string
-	ApprovalMode   string
-	UseMemories    bool
-	MemoryScope    string
-	EventTrigger   string
-	CheckpointName string
+	AutomationID         string
+	Revision             int64
+	ProjectID            string
+	DisplayName          string
+	Prompt               string
+	Kind                 string
+	Harness              string
+	Model                string
+	Mode                 string
+	Effort               string
+	TemplateID           string
+	UseCase              string
+	RruleText            string
+	Timezone             string
+	Enabled              bool
+	SavedAt              time.Time
+	AccountID            string
+	Target               string
+	ApprovalMode         string
+	UseMemories          bool
+	MemoryScope          string
+	EventTrigger         string
+	CheckpointName       string
+	ContinueConversation bool
 }
 
 type AutomationEvent struct {
@@ -196,37 +199,38 @@ type AutomationRequest struct {
 }
 
 type AutomationRun struct {
-	Sequence          int64
-	ID                domain.AutomationRunID
-	AutomationID      domain.AutomationID
-	ScheduledFor      time.Time
-	SessionID         *domain.SessionID
-	Status            domain.AutomationRunStatus
-	AttemptCount      int64
-	ClaimedAt         sql.NullTime
-	LeaseExpiresAt    sql.NullTime
-	StartedAt         sql.NullTime
-	FinishedAt        sql.NullTime
-	ErrorMessage      sql.NullString
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	Revision          sql.NullInt64
-	Standalone        bool
-	Held              bool
-	TurnResult        string
-	Stage             string
-	WorktreeProjectID string
-	RepositoryPins    string
-	Source            string
-	RequestID         sql.NullString
-	RetryOf           sql.NullString
-	RetryContext      string
-	ReleasedFrom      sql.NullInt64
-	StopRequested     bool
-	HoldOnRelease     bool
-	ChatTurnID        string
-	EventInput        string
-	Checkpoint        string
+	Sequence            int64
+	ID                  domain.AutomationRunID
+	AutomationID        domain.AutomationID
+	ScheduledFor        time.Time
+	SessionID           *domain.SessionID
+	Status              domain.AutomationRunStatus
+	AttemptCount        int64
+	ClaimedAt           sql.NullTime
+	LeaseExpiresAt      sql.NullTime
+	StartedAt           sql.NullTime
+	FinishedAt          sql.NullTime
+	ErrorMessage        sql.NullString
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	Revision            sql.NullInt64
+	Standalone          bool
+	Held                bool
+	TurnResult          string
+	Stage               string
+	WorktreeProjectID   string
+	RepositoryPins      string
+	Source              string
+	RequestID           sql.NullString
+	RetryOf             sql.NullString
+	RetryContext        string
+	ReleasedFrom        sql.NullInt64
+	StopRequested       bool
+	HoldOnRelease       bool
+	ChatTurnID          string
+	EventInput          string
+	Checkpoint          string
+	ConversationBinding string
 }
 
 type AutomationRunCreation struct {
@@ -271,29 +275,30 @@ type AutomationSubscription struct {
 }
 
 type AutomationVersion struct {
-	AutomationID   string
-	Revision       int64
-	ProjectID      string
-	DisplayName    string
-	Prompt         string
-	Kind           string
-	Harness        string
-	Model          string
-	Mode           string
-	Effort         string
-	TemplateID     string
-	UseCase        string
-	RruleText      string
-	Timezone       string
-	Enabled        bool
-	SavedAt        time.Time
-	AccountID      string
-	Target         string
-	ApprovalMode   string
-	UseMemories    bool
-	MemoryScope    string
-	EventTrigger   string
-	CheckpointName string
+	AutomationID         string
+	Revision             int64
+	ProjectID            string
+	DisplayName          string
+	Prompt               string
+	Kind                 string
+	Harness              string
+	Model                string
+	Mode                 string
+	Effort               string
+	TemplateID           string
+	UseCase              string
+	RruleText            string
+	Timezone             string
+	Enabled              bool
+	SavedAt              time.Time
+	AccountID            string
+	Target               string
+	ApprovalMode         string
+	UseMemories          bool
+	MemoryScope          string
+	EventTrigger         string
+	CheckpointName       string
+	ContinueConversation bool
 }
 
 type AwakeState struct {

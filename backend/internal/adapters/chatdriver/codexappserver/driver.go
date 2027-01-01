@@ -147,10 +147,11 @@ func capabilities() ports.ChatCapabilities {
 		// is advertised despite thread/rollback carrying a DEPRECATED annotation:
 		// what the installed provider does is the only honest answer, and gating the
 		// feature off while the call still works would take undo away for no reason.
-		ports.ChatCapabilityRollback: true,
-		ports.ChatCapabilityFork:     true,
-		ports.ChatCapabilityRename:   true,
-		ports.ChatCapabilitySkills:   true,
+		ports.ChatCapabilityRollback:               true,
+		ports.ChatCapabilityFork:                   true,
+		ports.ChatCapabilityConversationCheckpoint: true,
+		ports.ChatCapabilityRename:                 true,
+		ports.ChatCapabilitySkills:                 true,
 		// config/mcpServer/reload plus the status inventory read after it, both
 		// exercised against a live app-server.
 		ports.ChatCapabilityMCPReload: true,
@@ -344,16 +345,10 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		params["developerInstructions"] = cfg.SystemPrompt
 	}
 
-	var resp struct {
-		Thread struct {
-			ID string `json:"id"`
-		} `json:"thread"`
-		Model           string `json:"model"`
-		ReasoningEffort string `json:"reasoningEffort"`
-	}
+	var resp checkpointOpenResponse
 	openCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	if err := conv.conn.request(openCtx, "thread/start", params, &resp); err != nil {
+	if err := conv.openThread(openCtx, "thread/start", params, cfg, &resp); err != nil {
 		_ = conv.Terminate()
 		return nil, fmt.Errorf("thread/start: %w", err)
 	}
@@ -911,8 +906,10 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 		"sandbox":           sandbox,
 	}
 	params["lastTurnId"] = conv.nativeID(lastProviderTurnID)
-	// The child retains native context; copied turns are not needed in this response.
-	params["excludeTurns"] = true
+	// Checkpoint admission compares the full copy with the settled source.
+	if !cfg.VerifyCheckpoint {
+		params["excludeTurns"] = true
+	}
 	if cfg.Model != "" {
 		params["model"] = cfg.Model
 	}
@@ -931,14 +928,8 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	}
 	openCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	var resp struct {
-		Thread struct {
-			ID string `json:"id"`
-		} `json:"thread"`
-		Model           string `json:"model"`
-		ReasoningEffort string `json:"reasoningEffort"`
-	}
-	if err := conv.conn.request(openCtx, "thread/fork", params, &resp); err != nil {
+	var resp checkpointOpenResponse
+	if err := conv.openThread(openCtx, "thread/fork", params, cfg, &resp); err != nil {
 		_ = conv.Terminate()
 		return nil, fmt.Errorf("thread/fork in side host: %w", err)
 	}

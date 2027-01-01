@@ -1,6 +1,6 @@
 import { approvalCopyFor } from "../../../../packages/product-ui/src/approval";
 import { Bot, FileText, MessageSquare, Monitor, ShieldCheck } from "../../renderer/components/app-icons";
-import { disposable, validRepositories, type Repository } from "../../../../packages/product-ui/src/schedule-workspace";
+import { conversationSummary, disposable, validRepositories, type Repository } from "../../../../packages/product-ui/src/schedule-workspace";
 import { Repositories } from "./AutomationRepositories";
 import { MemoryOptIn } from "../../renderer/components/MemoryOptIn";
 import { TurnSettingsBar } from "../../renderer/components/chat/TurnSettingsBar";
@@ -88,7 +88,7 @@ export function AgentFields({ hostId, projectId, agent, selection, change, switc
 			{unsupported && useMemories && <Button variant="quiet" onClick={() => memory(false)}>Turn off AO memories</Button>}
 			<span>{harness === "claude-code" ? "Claude Code uses its own memories. AO memories are unavailable."
 				: unsupported ? "This agent does not support AO memories."
-				: source ? (source === "host" ? projectId ? "Host memories (fallback)" : "Host memories" : "Project memories") + " · Shared across new conversations"
+				: source ? (source === "host" ? projectId ? "Host memories (fallback)" : "Host memories" : "Project memories") + " · Available across runs"
 				: choice?.memoryStatus === "unconfigured" ? "Configure a memory folder in Host settings to use AO memories."
 				: "AO memories unavailable. Check the memory folder and refresh settings."}</span>
 			{!unsupported && !source && <Button variant="quiet" size="xs" onClick={() => void selection.refreshCapabilities()}>Refresh settings</Button>}
@@ -102,15 +102,17 @@ export function modelSummary(selection: ReturnType<typeof useAutomationAgent>) {
 	return effort ? model + " · " + formatEffortLabel(effort) + " effort" : model;
 }
 
-export function AgentSummary({ agent, account, projectId, repositories, instructions, reviewingMemory, modelLabel }: {
+export function AgentSummary({ agent, account, projectId, repositories, instructions, reviewingMemory, modelLabel, switched }: {
 	modelLabel: string;
-	agent: Partial<Agent> & Pick<Automation, "prompt" | "trigger">;
+	agent: Partial<Agent> & Pick<Automation, "prompt" | "trigger" | "continueConversation" | "checkpointName">;
+	switched?: boolean;
 	account?: string;
 	projectId?: string;
 	instructions?: string;
 	repositories?: Repository[];
 	reviewingMemory?: boolean;
 }) {
+	const conversation = conversationSummary(agent, switched);
 	const event = agent.trigger?.kind === "event" ? agent.trigger : undefined;
 	const missingBranches = !!projectId && !validRepositories(repositories);
 	const identity = <div className="space-y-3">
@@ -126,7 +128,8 @@ export function AgentSummary({ agent, account, projectId, repositories, instruct
 			{projectId ? "New private worktree" : "New temporary folder"} for each run</div></div>
 		{event && missingBranches ? <p>Branch details unavailable for this event subscription.</p>
 			: projectId && <Repositories project={projectId} rows={repositories} />}
-		<div className="flex gap-2"><MessageSquare /><div><strong>New conversation</strong>No previous chat or working files</div></div>
+		<div className="flex gap-2"><MessageSquare /><div><strong>{conversation.title}</strong>{conversation.detail}
+			{agent.checkpointName && <p>Checkpoint file · {agent.checkpointName}{switched && " · Starts empty"}</p>}</div></div>
 	</div>;
 	return <div className="space-y-4 text-xs text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&_strong]:block [&_strong]:text-sm [&_strong]:text-foreground">
 		{identity}

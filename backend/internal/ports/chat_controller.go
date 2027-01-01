@@ -20,6 +20,7 @@ const (
 // ChatControllerStart is the resolved launch contract shared by the coordinator and Chat service.
 type ChatControllerStart struct {
 	AutomationInvocation bool
+	ContinueConversation bool
 	// ReconnectOnly restricts startup recovery to an existing provider process.
 	ReconnectOnly bool
 	// AwakeReconnectTarget additionally requires current, unconsumed evidence
