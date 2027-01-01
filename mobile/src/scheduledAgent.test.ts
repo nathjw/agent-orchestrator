@@ -87,3 +87,28 @@ it.each(["email", "orgId", "orgName"] as const)("checks device identity when onl
 	state[field] = "Replacement";
 	expect(await reviewed.recheck(client, capabilities, client.signal)).toBe(false);
 });
+
+it("rechecks the selected project memory folder, including host fallback and loss of access", async () => {
+	const { client, state } = host("Lab");
+	const selected = { ...profile, accountId: "work", model: "large", effort: "high", useMemories: true, memoryScope: "host" };
+	const fallback = { ...capabilities, agents: [{ ...agent, memoryKey: state.key }] };
+	const project = { ...capabilities, agents: [{ ...agent, memoryScope: "project", memoryKey: "b".repeat(64) }] };
+	const hook = renderHook(({ c, p, key }) => useScheduledAgent(client, c, p, { memory: key }, "lab"),
+		{ initialProps: { c: fallback, p: selected, key: state.key } });
+	await waitFor(() => expect(hook.result.current.valid).toBe(true));
+	expect(hook.result.current.memory.note).toBe("Host memories (fallback)");
+	hook.rerender({ c: project, p: selected, key: state.key });
+	expect(hook.result.current.valid).toBe(false);
+	await waitFor(() => expect(hook.result.current.confirmMemory).toBe(true));
+	const confirmed = { c: project, p: { ...selected, memoryScope: "project" }, key: project.agents[0].memoryKey };
+	hook.rerender(confirmed);
+	await waitFor(() => expect(hook.result.current.valid).toBe(true));
+	expect(await hook.result.current.recheck(client, fallback, client.signal)).toBe(false);
+	const lost = { ...project, agents: [{ ...project.agents[0], memoryStatus: "unavailable" }] };
+	hook.rerender({ ...confirmed, c: lost });
+	await waitFor(() => expect(hook.result.current.issue).toMatch(/turn off Use memories/i));
+	expect(hook.result.current.valid).toBe(false);
+	hook.rerender({ ...confirmed, c: lost, p: { ...selected, useMemories: false, memoryScope: "" } });
+	await waitFor(() => expect(hook.result.current.valid).toBe(true));
+	expect(hook.result.current.current?.login?.id).toBe("work");
+});

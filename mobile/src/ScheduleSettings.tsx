@@ -1,3 +1,4 @@
+import { disposable, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
 import { useMemo } from "react";
 import { CalendarClock, Clock, Layers, ShieldCheck } from "lucide-react";
 import type { AutomationCapabilities, AutomationPreview, ScheduleSelection } from "./client";
@@ -39,8 +40,8 @@ function AgentSettings({ draft, agent, change, refresh }: Settings) {
 			<LaunchApproval scheduled policy={policy} recipient="Future runs" model={join(current?.login?.email || accountId, agent.modelLabel)}
 				available={!!options} refresh={refresh} change={pick => update({ ...p, approvalMode: pick?.mode ?? "" })} />
 			<MemorySwitch choice={memory} enabled={p.useMemories}
-				change={enabled => update({ ...p, useMemories: enabled, memoryScope: enabled ? "host" : "" })} />
-			{memory.key ? <small>A fresh conversation can use AO memories from the host folder. In a project, AO can use project memories instead.</small> :
+				change={enabled => update({ ...p, useMemories: enabled, memoryScope: enabled ? agent.memoryScope! : "" })} />
+			{memory.key ? <small>New conversations can use {memory.note}.</small> :
 				agent.unconfigured && <small>Set a memory folder in host settings or run with memories off.</small>}
 		</>}
 		{issue && <p role="alert">{issue}</p>}
@@ -93,12 +94,49 @@ function ScheduleSettings({ c, draft, change, preview, issue, retry }: Settings)
 			<strong>{draft.enabled ? "Upcoming runs" : "Schedule while active"}</strong>
 			{preview.nextRuns.map(run => <span key={run} className="automation-instant"><Clock />{time(run)}</span>)}
 			<small>{t.timezone}</small>
+			<Checkouts project={draft.projectId || ""} rows={preview.repositories} />
 		</>}
 		{retry && <button className="secondary" onClick={retry}>Refresh preview</button>}
 	</>;
 }
 
+export function Checkouts({ project, rows, pinned }: { project: string; rows?: Repository[]; pinned?: boolean }) {
+	if (!validRepositories(rows)) return null;
+	return <div className="schedule-checkouts">
+		<strong>{pinned ? "Pinned base commits" : "Fresh checkouts · Fetched at launch"}</strong>
+		{rows.map(r => <div key={r.relativePath}>
+			<strong>{repositoryLabel(r, project)}</strong>
+			<small>{r.remote}/{r.branch}</small>
+			{pinned && <code>{r.sha || "Commit unavailable"}</code>}
+		</div>)}
+		{!pinned && rows.length > 1 && <small>All repositories must be ready before the agent starts.</small>}
+	</div>;
+}
+
+function WorkspaceSettings({ draft, c, change, preview, workspaceError, agent, issue }: Settings) {
+	const { projectId = "" } = draft;
+	const choices = projectChoices(c);
+	return <>
+		{c.worktree && (!draft.base || c.workspaceUpdates) && (choices.length > 0 || projectId !== "") && <>
+			<div className="schedule-target" role="group" aria-label="Workspace">
+				{c.standalone && <button className="ghost" aria-pressed={projectId === ""} onClick={() => change({ ...draft, projectId: "" })}>No repository</button>}
+				<button className="ghost" aria-pressed={projectId !== ""} onClick={() => change({ ...draft, projectId: projectId || null })}>Project</button>
+			</div>
+			{projectId !== "" && <Choice label="Project" value={projectId ?? ""} change={projectId => change({ ...draft, projectId })}
+				rows={[["", "Choose a project", true], ...choices.map(({ value, label }): [string, string] => [value, label])]} />}
+		</>}
+		{projectId === "" ? <p>Each run starts a new conversation in a temporary folder. No previous messages or working files are shared.</p> :
+			<><p>New conversation · Private checkout for each run</p>
+				<Checkouts project={projectId || ""} rows={preview?.repositories} /></>}
+		{(workspaceError || issue) && <p role="alert">{workspaceError || issue}</p>}
+		<small>{disposable}</small>
+		<small>{agent.recipient} · {agent.policy.summary} · {draft.profile.useMemories ? agent.memory.note : "AO memories off"}</small>
+		<small>Normal tools and artifacts available. Auto Review and Auto Merge off.</small>
+	</>;
+}
+
 interface Settings {
+	workspaceError?: string;
 	agent: ScheduledAgent;
 	refresh: () => void;
 	c: AutomationCapabilities;
@@ -119,24 +157,26 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 			] },
 		{ name: "Schedule", summary: timingLabel(draft.timing), detail: join(draft.timing.timezone, !draft.enabled && "Paused"),
 			fields: <ScheduleSettings {...settings} /> },
-		{ name: "Workspace", summary: "No repository", detail: "Temporary folder · Fresh conversation", fields: <>
-			<p>Each run starts a new conversation in a temporary folder. No previous messages or working files are shared.</p>
-			<small>Normal tools and artifacts available. Auto Review and Auto Merge off.</small>
-		</> },
+		{ name: "Workspace", summary: draft.projectId === null ? "Choose project" : draft.projectId || "No repository",
+			detail: draft.projectId === null ? "Select a workspace" : draft.projectId ? "Private checkout · New conversation" : "Temporary folder · Fresh conversation",
+			fields: <WorkspaceSettings {...settings} /> },
 	];
 }
 
-export function AgentBrief({ prompt, preview, enabled, close, profile, agent }: {
+export function AgentBrief({ prompt, preview, enabled, close, profile, agent, project }: {
+	project: string;
 	prompt: string; enabled: boolean; preview: AutomationPreview; close: () => void; profile: ScheduleSelection; agent: ScheduledAgent;
 }) {
 	return <Sheet title="Agent brief" close={close} actions={<button onClick={close}>Done</button>}>
 		<span className="automation-instant"><CalendarClock />{join(!enabled && "Paused · Schedule while active", scheduleClock(preview.timezone)(preview.nextRuns[0]), preview.timezone)}</span>
 		<dl className="review-facts"><LaunchFacts row={profile} agent={agent} /></dl>
+		<strong>{project || "No repository"}</strong>
+		<Checkouts project={project} rows={preview.repositories} />
 		<strong>Your instructions</strong>
 		<div className="schedule-prompt">{prompt.trim()}</div>
 		<strong>Added by AO</strong>
 		<div className="schedule-prompt">{preview.workerInstructions || "This host doesn’t provide the full worker instructions."}</div>
-		<small>Each run starts a new conversation in a temporary folder with no repository or previous messages.
+		<small>Each run starts a new conversation in a {project ? "private checkout" : "temporary folder with no repository"}. {disposable}
 			Normal tools and artifacts are available. Auto Review and Auto Merge are off. Work-item permissions are separate.</small>
 	</Sheet>;
 }

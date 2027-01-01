@@ -1,3 +1,5 @@
+import { setupFailure } from "../../packages/product-ui/src/schedule-workspace";
+import { Checkouts } from "./ScheduleSettings";
 import { useLayoutEffect, useState } from "react";
 import { ChevronRight, CircleAlert, CircleCheck, CircleStop, Clock, FileText, History, Info, MessageSquare } from "lucide-react";
 import { bridgeIdentifier, readRun, runResult, scheduleClock, terminalRun, type RunPin, type Schedule } from "./automationModel";
@@ -75,7 +77,7 @@ export function RunLinks({ row, project, client, source, changed, open, files, o
 				<p role="alert">The linked session is unavailable on this host. The run record is still here.</p> :
 				<ReadStatus query={linked} client={client} name="linked session" />}
 		{linked.verified && linked.value && <button className="task-row secondary" data-anchor="session" data-destination={sessionId} data-created={linked.value.createdAt} onClick={event => {
-			if (linked.value && client && !client.signal.aborted && linked.continuity === client.continuity) open(taskRoute(linked.value), source ?? event.currentTarget);
+			if (linked.value && client && !client.signal.aborted && linked.continuity === client.continuity) open(taskRoute(linked.value), source ?? event.currentTarget, project);
 		}}><MessageSquare /><span>Open linked session<small>{sessionId}</small></span><ChevronRight /></button>}
 	</>;
 }
@@ -142,6 +144,8 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 		readRun(api, signal, target, { ...pin, sessionId: pin.sessionId ?? previous?.run.sessionId ?? previous?.turn?.sessionId }));
 	const detail = query.value;
 	const { run, settings, turn } = detail ?? {};
+	const owner = settings?.projectId ?? target.projectId;
+	const setup = run && setupFailure(run, settings?.target === "worktree" ? owner : undefined);
 	const result = run && runResult(run, turn?.outcome);
 	const answer = turn?.answer;
 	const long = answer && (answer.length > 800 || answer.split("\n", 12).length === 12);
@@ -171,7 +175,9 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 						{full ? "Collapse answer" : turn.truncated ? "Read saved answer" : "Read full answer"}</button>}
 				</> : finished && <small>No answer recorded.</small>}
 				{turn?.truncated && <p>The host saved only part of this answer.</p>}
-				<RunLinks row={run} project={target.projectId} client={query.verified ? client : undefined} open={nav.open} files={turn?.artifacts} />
+				{setup && <p className="schedule-error">{setup}</p>}
+				<Checkouts project={owner} rows={run.repositories} pinned />
+				<RunLinks row={run} project={owner} client={query.verified ? client : undefined} open={nav.open} files={turn?.artifacts} />
 				<Timeline {...detail} />
 				{settings ? <VersionFacts row={settings} effective={turn?.effectiveApprovalMode} /> : <p>Historical settings unavailable. The original model and instructions are unknown.</p>}
 				{(detail.brief || settings) && <button className="ghost" data-anchor="brief" onClick={() => show(true)}>

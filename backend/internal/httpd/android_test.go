@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -293,6 +294,22 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	projects := &androidProjects{}
 	live := &fakeEventSubscriber{}
 	queue, store := androidQueue(t)
+	// A disposable local remote exercises the phone's real schedule preview
+	// and conditional edits without contacting a provider.
+	lab, found, err := store.GetProject(t.Context(), "lab")
+	if err != nil || !found {
+		t.Fatalf("read lab: %v", err)
+	}
+	remote := filepath.Join(t.TempDir(), "lab.git")
+	for _, args := range [][]string{{"init", "--bare", remote}, {"init", lab.Path}, {"-C", lab.Path, "remote", "add", "origin", remote}} {
+		if err := exec.CommandContext(t.Context(), "git", args...).Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lab.Config.DefaultBranch = "origin/main"
+	if err := store.UpsertProject(t.Context(), lab); err != nil {
+		t.Fatal(err)
+	}
 	projects.Manager = project.New(store)
 	schedules := automation.New(automation.Deps{Store: store, Agents: testScheduledAgents{}})
 	schedule, err := schedules.Create(t.Context(), automation.CreateInput{

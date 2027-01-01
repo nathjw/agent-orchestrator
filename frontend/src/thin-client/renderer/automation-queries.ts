@@ -1,3 +1,4 @@
+import { validRepositories } from "../../../../packages/product-ui/src/schedule-workspace";
 import { queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useLayoutEffect } from "react";
 import { create } from "zustand";
@@ -149,7 +150,7 @@ export function terminal(run: Run) {
 
 // History summaries omit the assigned turn, including cancellation. Share the
 // receipt between the row, Overview and inspector. Only live records need polling.
-export function runDetailOptions(host: RemoteHost, item: Pick<Automation, "id" | "projectId" | "target">, run: Run) {
+export function runDetailOptions(host: RemoteHost, item: Pick<Automation, "id" | "projectId" | "target" | "revision">, run: Run) {
 	const automationId = item.id;
 	const base = options(host);
 	return queryOptions({
@@ -166,10 +167,15 @@ export function runDetailOptions(host: RemoteHost, item: Pick<Automation, "id" |
 			// and detail reads. The assigned turn retains the original owner.
 			const unlinked = record && terminal(record) && !record.sessionId;
 			const owner = record?.sessionId || run.sessionId;
-			if (record?.automationId !== automationId || record.id !== run.id ||
+			const scheduled = item.target === "standalone" || item.target === "worktree";
+			const earlierWorkspace = scheduled && settings?.kind === "worker" && settings.revision < item.revision &&
+				(settings.target === "standalone" && settings.projectId === "" ||
+					settings.target === "worktree" && typeof settings.projectId === "string" && !!settings.projectId);
+			const wrongWorkspace = settings && !earlierWorkspace && (settings.projectId !== item.projectId || settings.target !== item.target);
+			if (record?.automationId !== automationId || record.id !== run.id || record.scheduledFor !== run.scheduledFor ||
 				(record.revision ?? null) !== (run.revision ?? null) || (terminal(run) && record.status !== run.status) ||
 				(!unlinked && run.sessionId && run.sessionId !== record.sessionId) ||
-				(settings && (settings.automationId !== automationId || settings.projectId !== item.projectId || settings.target !== item.target || !record.revision || settings.revision !== record.revision)) ||
+				(settings && (settings.automationId !== automationId || wrongWorkspace || !record.revision || settings.revision !== record.revision)) ||
 				(turn && (turn.id !== record.id || !turn.sessionId || (!unlinked && !record.sessionId) ||
 					(owner && turn.sessionId !== owner)))) {
 				throw new Error("The host returned a different run or settings.");
@@ -225,6 +231,7 @@ export function useAutomationPreview(host: RemoteHost, body?: PreviewInput, sour
 				input = { ...body, rrule: prefix + body.rrule.slice(start.length) };
 			}
 			const result = await preview(input);
+			if (input.target === "worktree" && !validRepositories(result.repositories)) throw new Error("The host did not verify the project branches.");
 			if (!result.rrule || !result.timezone || !result.nextRuns?.length ||
 				result.nextRuns.some(value => !Number.isFinite(Date.parse(value)))) throw new Error("Incomplete schedule preview.");
 			return result;
@@ -253,7 +260,9 @@ export async function saveAutomation(host: RemoteHost, write: Write, base?: Auto
 		throw new SaveRejected(apiErrorMessage(result.error, "Could not save automation."), apiErrorCode(result.error));
 	}
 	const { automation } = read(host, result);
-	if (!automation?.id || automation.target !== (base?.target ?? "standalone") || automation.projectId !== (base?.projectId ?? "") || !(automation.revision > 0) ||
+	const target = write.body.target ?? base?.target;
+	const projectId = target === "standalone" ? "" : write.body.projectId ?? base?.projectId;
+	if (!automation?.id || automation.target !== target || automation.projectId !== projectId || !(automation.revision > 0) ||
 		(write.id !== undefined && automation.id !== write.id)) throw new Error("Invalid automation receipt.");
 	return automation;
 }

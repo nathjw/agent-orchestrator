@@ -1,3 +1,5 @@
+import { projectChoices } from "../../../../packages/product-ui/src/schedule-workspace";
+import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import { useQueries } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -41,6 +43,7 @@ const result = (run: Run) => run.held ? "Held" : run.status === "completed" ? "C
 
 type View = {
 	search: string;
+	projectId?: string;
 	filter: "All" | "Active" | "Paused";
 	id?: string;
 	tab: string;
@@ -91,8 +94,9 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 	const [edit, setEdit] = useState(saved?.edit);
 	const editing = !!edit && !edit.toggle;
 	const [view, setView] = useState<View>(saved?.view ?? { search: "", filter: "All", tab: "Overview", runs: "All", pages: 1 });
-	const active = edit ? edit.base : query.data?.find(item => item.id === view.id);
-	const capabilities = useAutomationCapabilities(host, active?.target === "worktree" ? active.projectId : undefined);
+	const active = query.data?.find(item => item.id === view.id);
+	const projectId = edit ? edit.draft.projectId : active?.target === "worktree" ? active.projectId : undefined;
+	const capabilities = useAutomationCapabilities(host, projectId || undefined);
 	const caps = capabilities.data;
 	const canWrite = host.status === "connected" && supported(caps) && !capabilities.error && !query.error && !!query.data;
 	const newButton = useRef<HTMLButtonElement>(null);
@@ -183,7 +187,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 		if (!toggle || !item?.enabled) void capabilities.refetch();
 		if (!selectedRun) position.top = pane.current?.scrollTop ?? 0;
 		railTop.current = rail.current?.scrollTop ?? 0;
-		setEdit(startEditing(caps, item, toggle));
+		setEdit(startEditing(caps, item, toggle, view.projectId ?? ""));
 	};
 	const editor = edit && <AutomationEditor host={host} checkingCapabilities={capabilities.isFetching} caps={canWrite ? caps : undefined} reconnect={reconnect} edit={edit} setEdit={setEdit}
 		refresh={() => { void capabilities.refetch(); void query.refetch(); }}
@@ -191,6 +195,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 			setEdit(undefined);
 			if (edit.toggle) return;
 			restore.current = edit.base ? "edit" : "new";
+			if (item && view.projectId !== undefined && view.projectId !== item.projectId) update({ projectId: undefined });
 			if (item && item.id !== view.id) {
 				setSelectedRun(undefined);
 				detail.current = { top: 0 };
@@ -202,7 +207,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 	const term = view.search.trim().toLocaleLowerCase();
 	const connected = host.status === "connected";
 	const unsupported = connected && query.error instanceof UnsupportedRead;
-	const rows = unsupported ? [] : (query.data ?? []).filter(item => (view.filter === "All" || status(item) === view.filter) &&
+	const rows = unsupported ? [] : (query.data ?? []).filter(item => (view.projectId === undefined || item.projectId === view.projectId) && (view.filter === "All" || status(item) === view.filter) &&
 		[item.displayName, item.projectId, project(item)].some(text => text.toLocaleLowerCase().includes(term)));
 	const selected = query.data?.find(item => item.id === view.id);
 	return <>
@@ -222,6 +227,12 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 						<Input ref={search} type="search" className="pl-8" placeholder="Find automations" aria-label="Find automations by name or project"
 							value={view.search} onChange={e => update({ search: e.target.value })} />
 					</label>
+					{(!!projectChoices(caps).length || view.projectId !== undefined) && <SettingsOptionMenu aria-label="Filter by workspace" value={view.projectId ?? "*"}
+						triggerClassName="mt-2 w-full justify-between" onChange={value => {
+							setSelectedRun(undefined);
+							update({ projectId: value === "*" ? undefined : value, id: undefined });
+						}}
+						options={[{ value: "*", label: "All workspaces" }, ...(caps?.standalone ? [{ value: "", label: "No repository" }] : []), ...projectChoices(caps)]} />}
 					<nav ref={rail} aria-label="Automation schedules" className="hidden min-h-0 overflow-y-auto @2xl:block">
 						{(["Active", "Paused"] as const).map(group => {
 							const items = rows.filter(item => status(item) === group);
@@ -275,7 +286,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 									project={project(item)} onClick={() => select(item.id, false)} />)}</div>
 							</section> : <div className={emptyClass}>
 								<Search /><strong className="text-foreground">No matches</strong>Try another name or clear the filters.
-								<Button onClick={() => { update({ search: "", filter: "All" }); search.current?.focus(); }}>Clear filters</Button>
+								<Button onClick={() => { update({ search: "", filter: "All", projectId: undefined }); search.current?.focus(); }}>Clear filters</Button>
 							</div>}
 						</>)}
 					</>)}
@@ -331,13 +342,15 @@ function Detail({
 	const scheduled = !!item && canToggle(item);
 	const event = item?.trigger?.kind === "event" ? item.trigger : undefined;
 	const selection = useAutomationAgent(host, scheduled ? caps : undefined, item);
+	const savedPreview = useAutomationPreview(host, scheduled && !event && caps && item && canWrite && selection.valid && !selectedRun &&
+		view.tab === "Overview" && (item.enabled || item.projectId) ? previewInput(startEditing(caps, item), caps) : undefined, item);
 	if (connected && query.error && (!item || query.error instanceof UnsupportedRead || query.error instanceof MissingAutomation)) {
 		return <ReadError error={query.error} retry={() => void query.refetch()} />;
 	}
 	if (!item) return connected ? <Loading label="automation" /> : <p>Reconnect to see this automation.</p>;
 	const runProps = { host, item, linked, inspect: caps?.runDetail ? inspect : undefined };
 	const tab = view.tab === "Versions" && !caps?.versions ? "Overview" : view.tab;
-	const canEdit = canWrite && (item.target !== "worktree" || !!caps?.worktree) && item === query.data && !query.error;
+	const canEdit = canWrite && (item.target === "worktree" ? !!caps?.worktree : !!caps?.standalone) && item === query.data && !query.error;
 	const unavailable = selection.problem;
 	return <>
 		{connected && query.error && <ReadError error={query.error} retry={() => void query.refetch()} cached />}
@@ -386,7 +399,7 @@ function Detail({
 								? <time dateTime={item.nextRunAt} title={item.nextRunAt}>{time(item.nextRunAt, item.timezone, scheduled)}</time>
 								: "No upcoming runs"}</p>
 							<p className="text-xs text-muted-foreground">{item.timezone}</p>
-							{scheduled && item.enabled && caps && canEdit && selection.valid && <SavedPreview host={host} item={item} caps={caps} />}
+							{scheduled && item.enabled && caps && canEdit && selection.valid && <SavedPreview item={item} preview={savedPreview} />}
 						</div>}
 						{caps?.runDetail || scheduled || target
 							? <OverviewRuns {...runProps} target={target} runsReady={runsReady} seekHistory={seekHistory} loadingCaps={loadingCaps} />
@@ -402,7 +415,7 @@ function Detail({
 				<aside className="min-w-0 space-y-4 border-t pt-5 @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-6">
 					<h2 className="font-semibold">Agent instructions</h2>
 					<p className="select-text border-b pb-4 whitespace-pre-wrap">{item.prompt}</p>
-					{scheduled ? <AgentSummary agent={item} projectId={item.projectId} account={selection.accountLabel} /> : <div className="flex items-start gap-2"><Bot className="size-4 shrink-0" />
+					{scheduled ? <AgentSummary agent={item} projectId={item.projectId} repositories={savedPreview.isError ? undefined : savedPreview.data?.repositories} instructions={savedPreview.data?.workerInstructions} account={selection.accountLabel} /> : <div className="flex items-start gap-2"><Bot className="size-4 shrink-0" />
 						<div>
 							<p className="font-medium">{[item.harness && agentLabel(item.harness), item.model, item.effort, item.mode].filter(Boolean).join(" · ") || "Project defaults"}</p>
 							<p className="text-xs text-muted-foreground">{item.kind === "worker" ? "Project worker" : "Orchestrator"}</p>
@@ -420,8 +433,7 @@ function Detail({
 	</>;
 }
 
-function SavedPreview({ item, caps, host }: { item: Automation; caps: Capabilities; host: RemoteHost }) {
-	const preview = useAutomationPreview(host, previewInput(startEditing(caps, item), caps), item);
+function SavedPreview({ item, preview }: { item: Automation; preview: ReturnType<typeof useAutomationPreview> }) {
 	if (preview.error) return <p className="text-xs text-warning">Schedule preview unavailable. Showing the last recorded next run.</p>;
 	if (!preview.data) return null;
 	return <>

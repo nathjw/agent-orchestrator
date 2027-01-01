@@ -121,7 +121,7 @@ internal fun checkLaunchModes(agent: String, body: Map<*, *>) {
         modes.distinct().size != modes.size) fail(Status.INCOMPATIBLE)
 }
 
-// Only standalone schedules cross this bridge. A state change is
+// Only scheduled Chat workers cross this bridge. A state change is
 // intentionally a separate patch so a pause survives credential removal.
 private fun automationBody(name: String, body: Map<*, *>): String {
     val preview = name == "previewAutomation"
@@ -133,9 +133,13 @@ private fun automationBody(name: String, body: Map<*, *>): String {
         require(value.isNotBlank() && value.length <= limit && value.none { it.isISOControl() })
     }
     var payload = body
-    if (!patch) {
+    if (!patch || "target" in body) {
+        require(!patch || "enabled" !in body)
         fields.add("target")
-        require(body["target"] == "standalone")
+        if (body["target"] == "worktree") {
+            fields.add("projectId")
+            body.identifier("projectId")
+        } else require(body["target"] == "standalone")
     }
     if (preview) {
         fields.add("count")
@@ -176,7 +180,8 @@ private fun automationBody(name: String, body: Map<*, *>): String {
         fields.addAll(listOf("useMemories", "memoryScope"))
         require(body["useMemories"] is Boolean)
         if (body["useMemories"] == true) {
-            require(body["harness"] != "claude-code" && body["memoryScope"] == "host")
+            require(body["harness"] != "claude-code" && (body["memoryScope"] == "host" ||
+                body["target"] == "worktree" && body["memoryScope"] == "project"))
         } else require(body["memoryScope"] == "")
         for ((key, limit) in mapOf("model" to 256, "accountId" to 128, "effort" to 32)) {
             if (key in body) {
@@ -688,8 +693,12 @@ internal class Operation private constructor(
                     Operation(route("projects"))
                 }
                 "getAutomationCapabilities" -> {
-                    fields()
-                    Operation(route("automations/capabilities"))
+                    val url = route("automations/capabilities").newBuilder()
+                    if ("projectId" in args) {
+                        fields("projectId")
+                        url.addQueryParameter("projectId", args.identifier("projectId"))
+                    } else fields()
+                    Operation(url.build())
                 }
                 "previewAutomation", "createAutomation", "updateAutomation" -> {
                     val patch = name == "updateAutomation"

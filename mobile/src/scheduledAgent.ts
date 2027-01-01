@@ -4,7 +4,8 @@ import { useLive } from "./discovery";
 import { readLaunchModes, scheduledPolicy, useLaunchModes } from "./launchPolicy";
 import { chatAgents, chatOptions, chatSelection, checkReadiness, type ChatSettings } from "./standalone";
 import { available, newAgent } from "./schedule";
-import { known } from "./workSettings";
+import { memoryChoice } from "./LaunchMemories";
+import { known, providerOptions } from "./workSettings";
 import { agentName, join } from "./WorkFacts";
 import { effortLabel } from "./ModelEffort";
 
@@ -24,6 +25,15 @@ function selection(p: ScheduleSelection, options: Options) {
 	return { settings, login, selected, resolved, device, issue: problem };
 }
 
+async function scheduledOptions(api: PairedClient, harness: string, signal: AbortSignal, project: string, agent?: Agent): Promise<Options> {
+	if (!project || !known(harness)) return chatOptions(api, harness, signal);
+	const memory = memoryChoice(harness, { status: agent?.memoryStatus === "available" ? "available" : "unavailable",
+		source: agent?.memoryScope === "project" ? "project" : agent?.memoryScope === "host" ? "host" : undefined,
+		key: agent?.memoryKey });
+	return { ...await providerOptions(api, harness, signal), worker: harness,
+		memory: agent?.memoryScope === "host" && memory.key ? { ...memory, note: "Host memories (fallback)" } : memory };
+}
+
 function memoryFor(agent: Agent | undefined, options?: Options) {
 	if (!options) return { note: "Checking host memories…" };
 	if (!options.memory.key || agent?.memoryStatus === "available" && agent.memoryScope === "host") return options.memory;
@@ -33,21 +43,21 @@ function memoryFor(agent: Agent | undefined, options?: Options) {
 export type DraftReview = { memory?: string; device?: string };
 
 export function useScheduledAgent(client: PairedClient | undefined, c: AutomationCapabilities | undefined,
-	p: ScheduleSelection, review?: DraftReview & { resolved?: string }) {
+	p: ScheduleSelection, review?: DraftReview & { resolved?: string }, project = "") {
 	const { harness, accountId, model, useMemories, approvalMode } = p;
 	const roster = useLive(client, "", "schedule-agents", chatAgents, { projectEventsOnly: true });
 	const agents = roster.verified ? roster.value ?? [] : [];
 	const installed = agents.find(a => a.id === harness);
 	const agent = c?.agents.find(a => a.harness === harness);
 	const key = JSON.stringify([harness, accountId, model, agent]);
-	const config = useLive(installed ? client : undefined, "", key, (api, signal) => chatOptions(api, harness, signal),
+	const config = useLive(installed ? client : undefined, project, key, (api, signal) => scheduledOptions(api, harness, signal, project, agent),
 		{ projectEventsOnly: true });
 	const options = installed && config.verified ? config.value : undefined;
 	const current = options && selection(p, options);
-	const modes = useLaunchModes(options && agent?.approvalModes.length ? client : undefined, "", harness,
+	const modes = useLaunchModes(options && agent?.approvalModes.length ? client : undefined, project, harness,
 		accountId || current?.login?.id, model || current?.selected?.id);
 	const policy = scheduledPolicy(harness, approvalMode, agent && !agent.unavailable ? agent.approvalModes : [], modes.offer);
-	const memory = !installed && roster.verified || config.error ? { note: "Check agent availability." } : memoryFor(agent, options);
+	const memory = !installed && roster.verified || config.error ? { note: "Check agent availability." } : project && options ? options.memory : memoryFor(agent, options);
 	// Observe changes on the saved overview. Only explicit draft consent
 	// can authorize a new or interrupted write.
 	const observing = useMemories && !review;
@@ -57,7 +67,7 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 		else if (memory.key) observe(previous => previous ?? memory.key);
 	}, [observing, memory.key]);
 	const changed = !!review?.resolved && !!current && !current.issue && current.resolved !== review.resolved;
-	const memoryChanged = useMemories && (review ? memory.key !== review.memory : !!observed && memory.key !== observed);
+	const memoryChanged = useMemories && (p.memoryScope !== agent?.memoryScope || (review ? memory.key !== review.memory : !!observed && memory.key !== observed));
 	const deviceChanged = !!review?.resolved && !!current && current.device !== review.device;
 	function problem() {
 		if (roster.error) return "Couldn’t check Chat agents. Refresh settings.";
@@ -71,8 +81,8 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 			return "Sign in on the host or choose a different account.";
 		if (changed) return "The default login, model or effort changed. Review the new defaults.";
 		if (deviceChanged) return "Check the current host login before saving.";
-		if (useMemories && (!memory.key || p.memoryScope !== "host")) return memory.note + " Check host settings or turn off Use memories.";
-		if (memoryChanged) return review ? "Confirm the current host memory folder or turn off Use memories." :
+		if (useMemories && !memory.key) return memory.note + " Check settings or turn off Use memories.";
+		if (memoryChanged) return review ? "Confirm the current " + agent?.memoryScope + " memory folder or turn off Use memories." :
 			"AO memories changed. Edit the automation to confirm the new source.";
 		return policy.issue;
 	}
@@ -103,7 +113,7 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 	}
 	async function recheck(api: PairedClient, fresh: AutomationCapabilities, signal: AbortSignal) {
 		if (!valid || !current || !available(fresh, p)) return false;
-		const next = await chatOptions(api, harness, signal);
+		const next = await scheduledOptions(api, harness, signal, project, fresh.agents.find(a => a.harness === harness));
 		const checked = selection(p, next);
 		if (checked.issue || checked.resolved !== current.resolved || checked.device !== current.device ||
 			useMemories && next.memory.key !== memory.key ||
@@ -113,7 +123,7 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 		return scheduledPolicy(harness, approvalMode, row?.approvalModes ?? [], offer).effective === approvalMode;
 	}
 	const canConfirm = !!review && !!current && !current.issue && !changed && !config.loading && !roster.loading;
-	return { agents, options, current, recipient, modelLabel, name, policy, memory, resolveModel, recordSavedMemory: observe,
+	return { agents, options, current, recipient, modelLabel, name, policy, memory, project, memoryScope: agent?.memoryScope, resolveModel, recordSavedMemory: observe,
 		confirmDevice: canConfirm && deviceChanged, confirmMemory: canConfirm && memoryChanged && !!memory.key,
 		unconfigured: agent?.memoryStatus === "unconfigured", issue, valid, changed, choose, refresh, recheck };
 }

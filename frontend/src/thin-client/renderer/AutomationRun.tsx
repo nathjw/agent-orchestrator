@@ -1,3 +1,5 @@
+import { setupFailure } from "../../../../packages/product-ui/src/schedule-workspace";
+import { Repositories } from "./AutomationRepositories";
 import { useQuery } from "@tanstack/react-query";
 import { useContext } from "react";
 import {
@@ -199,9 +201,11 @@ function RunArtifact({ host, item, run, file, sessionId, linked }: Props & { fil
 }
 
 export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: HistoryRun) => void }) {
-	const { host, item, linked } = props;
-	const query = useQuery(runDetailOptions(host, item, props.run));
+	const { host, linked } = props;
+	const query = useQuery(runDetailOptions(host, props.item, props.run));
 	const detail = query.data;
+	const item = detail?.settings ? { ...props.item, projectId: detail.settings.projectId, target: detail.settings.target } : props.item;
+	const setup = setupFailure(detail?.run ?? props.run, detail?.settings?.target === "worktree" ? item.projectId : undefined);
 	const run = detail?.run ?? props.run;
 	const turn = detail?.turn;
 	const label = outcome(run, detail);
@@ -220,16 +224,18 @@ export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: Histo
 			{online && query.error && <ReadError error={query.error} cached={!!detail} retry={() => void query.refetch()} />}
 			{!online && !detail && <p>Reconnect to read run details.</p>}
 			{online && query.isPending && <Loading label="run details" />}
-			{!inspect && description && <p>{description}</p>}
+			{!inspect && !setup && description && <p>{description}</p>}
 			{label === "Failed" && turn?.error?.includes("human approval or input") && <p className="text-xs text-muted-foreground">No approval is pending. Earlier actions may have completed. Review the instructions and policy before running again.</p>}
 			{turn?.answer && <div className={inspect ? "max-h-52 overflow-y-auto" : undefined}>
 				<InspectionMarkdown value={turn.answer} />
 			</div>}
 			{turn?.truncated && <p className="text-warning">The host saved only part of this answer.</p>}
 			{!online && run.sessionId && <p>Reconnect to open linked files and sessions.</p>}
+			{setup && <p className="rounded-md bg-warning/10 p-3 text-warning">{setup}</p>}
+			{detail?.settings?.target === "worktree" && <Repositories pinned project={item.projectId} rows={detail.run.repositories} />}
 			{files.map(file => !run.sessionId
 				? <p key={file.id} className="text-warning">{file.path} is unavailable on this host.</p>
-				: online && <RunArtifact key={file.id} {...props} run={run} sessionId={run.sessionId} file={file} />)}
+				: online && <RunArtifact key={file.id} {...props} item={item} run={run} sessionId={run.sessionId} file={file} />)}
 			{detail && (!run.sessionId ? !inspect && <p>No linked session recorded.</p> : online &&
 				<LinkedSession host={host} item={item} sessionId={run.sessionId} open={() => linked(item, run)} />)}
 			{!inspect && diagnostics.length > 0 && <details className="space-y-2 border-t pt-3">

@@ -1,5 +1,7 @@
 import { approvalCopyFor } from "../../../../packages/product-ui/src/approval";
 import { Bot, FileText, MessageSquare, Monitor, ShieldCheck } from "../../renderer/components/app-icons";
+import { disposable, type Repository } from "../../../../packages/product-ui/src/schedule-workspace";
+import { Repositories } from "./AutomationRepositories";
 import { MemoryOptIn } from "../../renderer/components/MemoryOptIn";
 import { TurnSettingsBar } from "../../renderer/components/chat/TurnSettingsBar";
 import { formatEffortLabel } from "../../renderer/components/settings/EffortPicker";
@@ -83,7 +85,7 @@ export function AgentFields({ hostId, projectId, agent, selection, change, switc
 			{unsupported && useMemories && <Button variant="quiet" onClick={() => memory(false)}>Turn off AO memories</Button>}
 			<span>{harness === "claude-code" ? "Claude Code uses its own memories. AO memories are unavailable."
 				: unsupported ? "This agent does not support AO memories."
-				: source ? (source === "host" ? "Host memories" : "Project memories") + " · Shared across new conversations"
+				: source ? (source === "host" ? projectId ? "Host memories (fallback)" : "Host memories" : "Project memories") + " · Shared across new conversations"
 				: choice?.memoryStatus === "unconfigured" ? "Configure a memory folder in Host settings to use AO memories."
 				: "AO memories unavailable. Check the memory folder and refresh settings."}</span>
 			{!unsupported && !source && <Button variant="quiet" size="xs" onClick={() => void selection.refreshCapabilities()}>Refresh settings</Button>}
@@ -91,11 +93,13 @@ export function AgentFields({ hostId, projectId, agent, selection, change, switc
 	</>;
 }
 
-export function AgentSummary({ agent, account, projectId, instructions }: {
+export function AgentSummary({ agent, account, projectId, repositories, instructions, reviewingMemory }: {
 	agent: Partial<Agent> & Pick<Automation, "prompt" | "trigger">;
 	account?: string;
 	projectId?: string;
 	instructions?: string;
+	repositories?: Repository[];
+	reviewingMemory?: boolean;
 }) {
 	const event = agent.trigger?.kind === "event" ? agent.trigger : undefined;
 	const identity = <div className="space-y-3">
@@ -104,19 +108,21 @@ export function AgentSummary({ agent, account, projectId, instructions }: {
 			{agent.model || "Default model"}{agent.effort && " · " + formatEffortLabel(agent.effort) + " effort"}
 		</div></div>
 		<div className="flex gap-2"><ShieldCheck /><div>
-			<strong>{policyLabel(agent.harness, agent.approvalMode)}</strong>{memoryLabel(agent)}
+			<strong>{policyLabel(agent.harness, agent.approvalMode)}</strong>{memoryLabel(agent)}{projectId && agent.memoryScope === "host" && agent.useMemories && " (fallback)"}
+			{reviewingMemory && " · Needs review"}
 		</div></div>
 		<div className="flex gap-2"><Monitor /><div><strong>{projectId || "No repository"}</strong>
 			{projectId ? "New private worktree" : "New temporary folder"} for each run</div></div>
+		{projectId && <Repositories project={projectId} rows={repositories} />}
 		<div className="flex gap-2"><MessageSquare /><div><strong>New conversation</strong>No previous chat or working files</div></div>
 	</div>;
 	return <div className="space-y-4 text-xs text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&_strong]:block [&_strong]:text-sm [&_strong]:text-foreground">
 		{identity}
 		<p className="text-success">Tools allowed by policy · Artifact output available</p>
-		<p>AO keeps the answer, conversation and registered artifacts. Local changes are discarded.</p>
+		<p className="rounded-md bg-interactive-active p-3">{disposable}</p>
 		<p>No work items · Automatic publishing, Auto Review and Auto Merge off</p>
 		<Dialog>
-			<DialogTrigger asChild><Button variant="ghost" disabled={!agent.prompt.trim()}><FileText />Preview full brief</Button></DialogTrigger>
+			<DialogTrigger asChild><Button variant="ghost" disabled={!agent.prompt.trim() || !!projectId && !repositories}><FileText />Preview full brief</Button></DialogTrigger>
 			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
 				<DialogTitle className={settingsDialogHeaderClass}>Agent brief</DialogTitle>
 				<div className={settingsDialogBodyClass + " [overflow-wrap:anywhere]"}>

@@ -1,12 +1,13 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
+import { projectChoices, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
 import { BriefEditor } from "./BriefEditor";
-import { AgentBrief, scheduleSections, timingLabel } from "./ScheduleSettings";
+import { AgentBrief, Checkouts, scheduleSections, timingLabel } from "./ScheduleSettings";
 import { Confirmation, Sheet } from "./Surface";
 import { DraftField, useDraft, useSaveDrafts, useView } from "./Workspace";
 import { effortLabel } from "./ModelEffort";
 import { SettingSwitch } from "./SettingSwitch";
-import { LaunchFacts } from "./AutomationVersions";
+import { LaunchFacts, policyLabel } from "./AutomationVersions";
 import { useScheduledAgent, type DraftReview, type ScheduledAgent } from "./scheduledAgent";
 import { WorkTitle } from "./WorkFields";
 import { join } from "./WorkFacts";
@@ -14,22 +15,25 @@ import { HostError, type Automation, type AutomationPreview, type PairedClient, 
 import { useLive, useWriteState } from "./discovery";
 import { capabilities, changes, checkReceipt, editable, initialDraft, modes, previewSchedule, selectionOf,
 	ruleText, scheduleIssue, writingIssue, type ScheduleDraft } from "./schedule";
-import type { Schedule } from "./automationModel";
+import { bridgeIdentifier, type Schedule } from "./automationModel";
 import { classify } from "./writes";
 
 export function useAuthoring(client?: PairedClient, target?: Schedule) {
 	const scope = { project: "", form: "automation/chat", instance: target?.automationId, version: target?.createdAt };
-	const catalog = useLive(client, "", "automation-capabilities", capabilities, { projectEventsOnly: true });
+	const catalog = useLive(client, target?.projectId ?? "", "automation-capabilities",
+		(api, signal) => capabilities(api, signal, target && bridgeIdentifier(target.projectId) ? target.projectId : undefined), { projectEventsOnly: true });
 	const [draft, store] = useView<ScheduleDraft | undefined>(scope, "settings", undefined);
 	const [open, show] = useView(scope, "writing", false);
 	const [title, rename] = useView(scope, "title", "");
 	const [prompt, write] = useDraft(scope);
-	const c = catalog.verified && !target?.projectId ? catalog.value?.author : undefined;
+	const c = catalog.verified ? catalog.value?.author : undefined;
 	const ready = useWriteState(client) === "ready";
-	function start(row?: Automation) {
+	function start(row?: Automation, filter?: string) {
 		if (!draft) {
 			if (!c || (row ? !editable(row, c) : !modes(c).length)) return;
-			store(initialDraft(c, row));
+			const initial = initialDraft(c, row);
+			if (!row && filter && projectChoices(c).some(p => p.value === filter)) initial.projectId = filter;
+			store(initial);
 			rename(row?.displayName ?? "");
 			write({ ...prompt, text: row?.prompt ?? "" });
 		}
@@ -51,7 +55,7 @@ export function useSchedulePreview(client: PairedClient | undefined, revision: n
 	// Change identity before debouncing. A late read for a different selection
 	// or connection must never enable Save.
 	const key = JSON.stringify([revision, zone, fields]);
-	const query = useLive<AutomationPreview>(fields ? client : undefined, "", key, async (api, signal, previous) => {
+	const query = useLive<AutomationPreview>(fields ? client : undefined, fields?.target === "worktree" ? fields.projectId : "", key, async (api, signal, previous) => {
 		if (!fields) throw new HostError("previewAutomation");
 		if (!previous) await new Promise<void>(resolve => {
 			const timer = setTimeout(resolve, 250);
@@ -101,8 +105,15 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	author: Author; draft: ScheduleDraft; host: string; row?: Automation; current: boolean;
 	saved: (row: Automation, memoryKey?: string) => void; refresh: () => void;
 }) {
-	const { scope, client, ready, c, catalog, title, rename, prompt, store: save, clear, close, target } = author;
-	const { base, timing, pending } = draft;
+	const { scope, client, ready, catalog, title, rename, prompt, store: save, clear, close, target } = author;
+	const { base, timing, pending, projectId = "" } = draft;
+	const project = projectId || "";
+	const switched = project !== (base?.projectId ?? "");
+	const needsRead = project !== (target?.projectId ?? "");
+	const scoped = useLive(needsRead ? client : undefined, project, "draft-capabilities",
+		(api, signal) => capabilities(api, signal, project), { projectEventsOnly: true });
+	const c = needsRead ? scoped.verified ? scoped.value?.author : undefined : author.c;
+	const workspaceError = scoped.error && needsRead ? "Couldn’t verify this workspace. Refresh settings." : c && workspaceIssue(c, projectId, base && (base.projectId ?? ""));
 	// Project only normal launch fields from the encrypted selection.
 	const profile = selectionOf(draft.profile);
 	const durable = useSaveDrafts();
@@ -114,12 +125,12 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		lifetime.current = controller;
 		return () => controller.abort();
 	}, []);
-	const [panel, show] = useState<"discard" | "compare" | "brief">();
+	const [panel, show] = useState<"discard" | "compare" | "brief" | "workspace">();
 	const [error, report] = useState("");
 	const conflict = !!base && !!row && row.revision !== base.revision;
-	const supported = c && current && (!target || row && editable(row, c));
+	const supported = c && !workspaceError && (!project || bridgeIdentifier(project)) && current && (!target || row && editable(row, c));
 	const reviewed = reviews.get(draft) ?? {};
-	const agent = useScheduledAgent(client, c, profile, { ...reviewed, resolved: draft.resolved });
+	const agent = useScheduledAgent(client, c, profile, { ...reviewed, resolved: draft.resolved }, project);
 	function store(next: ScheduleDraft, review = reviewed) {
 		reviews.set(next, review);
 		save(next);
@@ -136,19 +147,21 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	const first = agent.agents.find(a => a.effectiveReadiness === "ready") ?? agent.agents[0];
 	useLayoutEffect(() => {
 		if (saving || pending || !c) return;
-		if (!profile.harness && first) store({ ...draft, profile: agent.choose(first.id) });
+		if (switched && projectId !== null && profile.approvalMode && !agent.policy.checking && agent.policy.modes.length && !agent.policy.effective) {
+			store({ ...draft, profile: { ...profile, approvalMode: "" } });
+		} else if (!profile.harness && first) store({ ...draft, profile: agent.choose(first.id) });
 		else if (agent.current && !agent.current.issue && !draft.resolved)
 			store({ ...draft, resolved: agent.current.resolved }, { ...reviewed, device: reviewed.device ?? agent.current.device });
-	}, [saving, pending, c, first, agent.current?.resolved, agent.current?.issue, draft.resolved, profile.harness]);
+	}, [saving, pending, c, switched, projectId, agent.policy.checking, agent.policy.modes.length, agent.policy.effective, first, agent.current?.resolved, agent.current?.issue, draft.resolved, profile.harness]);
 	const invalid = c && scheduleIssue(c, timing);
 	const fields: PreviewFields | undefined = supported && agent.valid && !invalid && !conflict && !pending ?
-		{ target: "standalone", count: Math.min(3, c.maxPreviewCount), ...profile, ...changes(draft),
+		{ ...workspaceFields(projectId), count: Math.min(3, c.maxPreviewCount), ...profile, ...changes(draft),
 			...(target && { automationId: target.automationId }) } : undefined;
 	const query = useSchedulePreview(client, base?.revision, timing.timezone, fields);
 	const preview = fields && query.verified ? query.value : undefined;
 	const problem = invalid || (fields && query.error && (query.error.status === 400 ?
 		query.error.body?.message || "Check the rule, time zone and agent." : "Couldn’t check the schedule. Refresh the preview."));
-	const refreshAll = () => { catalog.refresh(); agent.refresh(); refresh(); query.refresh(); };
+	const refreshAll = () => { catalog.refresh(); if (needsRead) scoped.refresh(); agent.refresh(); refresh(); query.refresh(); };
 	const writing = writingIssue(title, prompt);
 	const disabled = saving || !!pending;
 	const allowed = !saving && supported && ready && !invalid && !!title.trim() && !!prompt.trim() && !writing &&
@@ -167,7 +180,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		busy(true);
 		report("");
 		const signal = lifetime.current!.signal;
-		const guard = client.guard("", []);
+		const guard = client.guard(project, []);
 		const changed = changes(draft);
 		const attempt = pending ?? { requestId: crypto.randomUUID(), rrule: changed.rrule || changed.cron ? preview!.rrule : undefined };
 		const body = { ...profile, displayName: title.trim(), prompt: prompt.trim(), requestId: attempt.requestId };
@@ -178,8 +191,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			// fields before handing the mutation to the native transport.
 			store({ ...draft, pending: attempt });
 			await durable();
-			const { author: fresh } = await capabilities(client, signal);
-			if (!fresh) throw new HostError("getAutomationCapabilities", 501);
+			const { author: fresh } = await capabilities(client, signal, project);
+			if (!fresh || workspaceIssue(fresh, projectId, base && (base.projectId ?? ""))) throw new HostError("getAutomationCapabilities", 501);
 			if (!await agent.recheck(client, fresh, signal)) {
 				if (signal.aborted) return;
 				report("Agent settings changed. Review the login, model, policy and memories before saving.");
@@ -191,11 +204,11 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			if (scheduleIssue(fresh, timing) || row && !editable(row, fresh) || !guard.current()) throw new Error();
 			const result = base && target ?
 				await client.write("updateAutomation", { automationId: target.automationId, body: {
-					...body, expectedRevision: base.revision, timezone: changed.timezone, rrule: attempt.rrule,
+					...body, ...(switched || project ? workspaceFields(projectId) : {}), expectedRevision: base.revision, timezone: changed.timezone, rrule: attempt.rrule,
 				} }, guard, signal, dispatched) :
-				await client.write("createAutomation", { body: { ...body, target: "standalone", kind: "worker",
+				await client.write("createAutomation", { body: { ...body, ...workspaceFields(projectId), kind: "worker",
 					enabled: draft.enabled, timezone: timing.timezone, rrule: attempt.rrule! } }, guard, signal, dispatched);
-			const receipt = checkReceipt(result.body.automation, row);
+			const receipt = checkReceipt(result.body.automation, row, project);
 			if (signal.aborted || client.signal.aborted || guard.continuity !== client.continuity) return;
 			if (receipt.displayName !== body.displayName || receipt.prompt !== body.prompt || receipt.timezone !== timing.timezone ||
 				receipt.enabled !== draft.enabled || Object.entries(selectionOf(receipt)).some(([k, v]) => profile[k as keyof typeof profile] !== v) ||
@@ -223,8 +236,9 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	}
 	const dismiss = () => show(undefined);
 	const needsChoice = !profile.approvalMode && agent.policy.modes.length && agent.issue === agent.policy.issue;
-	const confirming = agent.confirmMemory || agent.confirmDevice;
-	const issue = agent.issue && !confirming && !needsChoice ? { section: "Agent" as const, message: agent.issue } :
+	const canReviewMemory = agent.confirmMemory && (!pending || profile.memoryScope === agent.memoryScope);
+	const confirming = canReviewMemory || agent.confirmDevice;
+	const issue = workspaceError ? { section: "Workspace" as const, message: workspaceError } : agent.issue && !confirming && !needsChoice ? { section: "Agent" as const, message: agent.issue } :
 		problem ? { section: "Schedule" as const, message: problem } : writing ? { message: writing } : undefined;
 	return <BriefEditor title={base ? "Edit automation" : "New automation"} subtitle={join(host, "Automation")}
 		label="Automation draft" settingsTitle="Automation settings" refresh={refreshAll}
@@ -232,13 +246,13 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		progress={saving ? "Saving…" : !agent.valid && !agent.issue ? "Checking available agents…" : fields && !preview && !problem ? "Checking schedule…" : undefined}
 		heading={<WorkTitle scope={scope} mode="queue" placeholder="Name your automation" title={title} rename={rename} />}
 		brief={<DraftField scope={scope} label="Instructions" placeholder="What should the agent do each time?" showLabel readOnly={disabled} />} attachments={null}
-		settingsSummary={join(agent.name, effortLabel(profile.effort), timingLabel(timing))}
+		settingsSummary={join(projectId === null ? "Choose project" : project || "No repository", agent.name, effortLabel(profile.effort), timingLabel(timing))}
 		summaryFooter={<button className="ghost" disabled={!preview || !prompt.trim() || disabled} onClick={() => show("brief")}><FileText />Preview full brief</button>}
 		settingsFooter={!base && <div className="setting-group automation-pause">
 			<SettingSwitch label="Keep paused" enabled={!draft.enabled} disabled={disabled}
 				help="Only run after you resume." change={paused => store({ ...draft, enabled: !paused })} />
 		</div>}
-		sections={catalog.value?.author ? scheduleSections({ agent, refresh: refreshAll, c: catalog.value.author, draft, change, preview,
+		sections={catalog.value?.author ? scheduleSections({ agent, refresh: refreshAll, c: c ?? catalog.value.author, workspaceError, draft, change, preview,
 			issue: problem || (agent.issue ? agent.issue : conflict ? "Compare versions before previewing this schedule." :
 				!supported ? "Refresh host support to preview." : undefined), retry: query.error ? refreshAll : undefined }) : []}
 		issue={!disabled && !conflict ? issue : undefined}
@@ -246,21 +260,34 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			{base && !pending && <small>Changes apply to future runs. Earlier runs keep their original settings.</small>}
 			{agent.confirmDevice && <button className="secondary" onClick={() =>
 				store({ ...draft }, { ...reviewed, device: agent.current?.device })}>Confirm login · {agent.recipient}</button>}
-			{agent.confirmMemory && <button className="secondary" onClick={() =>
-				store({ ...draft }, { ...reviewed, memory: agent.memory.key })}>Confirm host memories for future runs</button>}
+			{canReviewMemory && <button className="secondary" onClick={() =>
+				store({ ...draft, profile: { ...profile, memoryScope: agent.memoryScope! } }, { ...reviewed, memory: agent.memory.key })}>
+				Confirm {agent.memoryScope} memories for future runs{project && agent.memoryScope === "host" && " (fallback)"}</button>}
 			{pending && agent.issue && !confirming && <button className="ghost" onClick={refreshAll}>{agent.issue} Refresh settings</button>}
 			{pending && <p role="alert">Save unconfirmed. Check Automations first. Retry uses the same request and may complete the save.</p>}
-			{!supported && <button className="ghost" onClick={refreshAll}>Draft kept. Refresh host support to save.</button>}
+			{!supported && !workspaceError && !scoped.loading && <button className="ghost" onClick={refreshAll}>Draft kept. Refresh host support to save.</button>}
 			{conflict && <button className="secondary" onClick={() => show("compare")}>Automation changed · Compare versions</button>}
 			{error && !conflict && <p role="alert">{error}</p>}
 		</>}
 		actions={<><button className="secondary" disabled={saving} onClick={cancel}>Cancel</button>
-			<button disabled={!allowed} onClick={submit}>{saving ? "Saving…" : pending ? "Retry save" : base ? "Save changes" : "Create automation"}</button></>}
+			<button disabled={!allowed} onClick={() => base && switched && !pending ? show("workspace") : void submit()}>{saving ? "Saving…" : pending ? "Retry save" : base ? "Save changes" : "Create automation"}</button></>}
 		more={done => <>
 			<button className="ghost" disabled={!preview || !prompt.trim()} onClick={() => { done(); show("brief"); }}><FileText />Preview full brief</button>
 			<button className="ghost danger" disabled={saving} onClick={() => { done(); show("discard"); }}><Trash2 />Discard edits</button>
 		</>}>
-		{panel === "brief" && (preview ? <AgentBrief agent={agent} profile={profile} enabled={draft.enabled} prompt={prompt} preview={preview} close={dismiss} /> :
+		{panel === "workspace" && <Sheet title="Change workspace?" close={dismiss} actions={<>
+			<button className="secondary" onClick={dismiss}>Cancel</button>
+			<button disabled={!allowed} onClick={() => { dismiss(); void submit(); }}>Change workspace</button>
+		</>}>
+			<strong>Current · {base?.projectId || "No repository"}</strong>
+			<p>Next run · {project || "No repository"}</p>
+			<Checkouts project={project} rows={preview?.repositories} />
+			<p>{agent.recipient} · {agent.modelLabel}</p>
+			<p>Approval policy · {row && row.approvalMode !== profile.approvalMode && policyLabel(row) + " → "}{agent.policy.summary}</p>
+			<p>AO memories · {row?.useMemories ? row.memoryScope : "Off"} → {profile.useMemories ? agent.memory.note : "Off"}</p>
+			Future runs start a new conversation. Earlier runs keep their original settings.
+		</Sheet>}
+		{panel === "brief" && (preview ? <AgentBrief agent={agent} profile={profile} project={project} enabled={draft.enabled} prompt={prompt} preview={preview} close={dismiss} /> :
 			<Sheet title="Agent brief" close={dismiss}><p role="status">{problem || "Checking schedule…"}</p></Sheet>)}
 		{panel === "discard" && <Confirmation title="Discard changes?" cancelLabel="Keep editing" cancel={dismiss}
 			confirmLabel="Discard edits" confirm={clear}>
@@ -276,11 +303,11 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			}}>Use my edits</button>
 		</>}>
 			<strong>Current on host · v{row.revision}</strong>
-			<p>{join(row.displayName, row.timezone)}</p>
+			<p>{join(row.displayName, row.timezone, row.projectId || "No repository")}</p>
 			<dl className="review-facts"><LaunchFacts row={row} /></dl>
 			<div className="schedule-prompt">{row.rrule}{"\n"}{row.prompt}</div>
 			<strong>Your edits · based on v{base.revision}</strong>
-			<p>{join(title, timing.timezone)}</p>
+			<p>{join(title, timing.timezone, project || "No repository")}</p>
 			<dl className="review-facts"><LaunchFacts row={profile} /></dl>
 			<div className="schedule-prompt">{ruleText(timing)}{"\n"}{prompt}</div>
 			<small>Use my edits prepares your name, instructions, agent, approval policy, memory access and schedule to replace the host version. Active or paused status stays as on the host.</small>
@@ -307,14 +334,14 @@ export function ScheduleState({ author, row, current, refresh, confirmed, agent 
 		if (!eligible || !client || !review || stale || lock.current) return;
 		lock.current = true;
 		busy(true);
-		const guard = client.guard("", []);
+		const guard = client.guard(row.projectId, []);
 		const control = new AbortController();
 		active.current = control;
 		const { signal } = control;
 		report("Change unconfirmed. Check the current status before trying again.");
 		try {
 			if (!pause) {
-				const { author: fresh } = await capabilities(client, signal);
+				const { author: fresh } = await capabilities(client, signal, review.projectId);
 				if (!fresh || !editable(review, fresh) || !await agent.recheck(client, fresh, signal) || !guard.current()) {
 					report("Couldn’t verify the saved login, model, approval policy or memories. Edit settings before resuming.");
 					author.catalog.refresh();

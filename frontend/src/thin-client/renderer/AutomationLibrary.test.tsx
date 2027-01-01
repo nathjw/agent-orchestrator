@@ -53,13 +53,13 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
-async function setup(read: (url: URL, request: Request) => Response | Promise<Response>, capabilities?: () => Response | Promise<Response>) {
+async function setup(read: (url: URL, request: Request) => Response | Promise<Response>, capabilities?: (url: URL) => Response | Promise<Response>) {
 	const calls: string[] = [];
 	vi.stubGlobal("fetch", async (input: Request | string) => {
 		const request = typeof input === "string" ? new Request(input) : input;
 		calls.push(request.method + " " + request.url);
 		const url = new URL(request.url);
-		if (url.pathname === path + "/capabilities") return capabilities?.() ?? json({ code: "NOT_IMPLEMENTED" }, 404);
+		if (url.pathname === path + "/capabilities") return capabilities?.(url) ?? json({ code: "NOT_IMPLEMENTED" }, 404);
 		if (url.pathname === "/api/v1/agents/readiness") return json({ agents: ["deepseek-harness", "codex", "claude-code"].map(id => ({
 			id, label: id === "codex" ? "Codex" : id === "claude-code" ? "Claude Code" : "DeepSeek", installation: { state: "installed" }, authentication: { state: "authorized" }, effectiveReadiness: "ready",
 		})) });
@@ -463,15 +463,17 @@ async function authoring(initial?: Automation, caps = capabilities) {
 	const previews: Record<string, unknown>[] = [];
 	const server = {
 		item: initial, caps,
+		projectCaps: undefined as Capabilities | undefined,
 		capabilitiesPending: undefined as Promise<void> | undefined,
 		accounts: vi.fn(() => json({ accounts: [] })),
 		models: vi.fn(async (agentId: string) => json({ agentId, models: [
 			{ id: "demo", label: "Demo", isDefault: true, efforts: ["medium", "high"], defaultEffort: "medium" },
 			{ id: "small", label: "Small" },
 		] })),
-		preview: vi.fn(async (_body: Record<string, unknown>) => json(preview)),
+		preview: vi.fn(async (body: Record<string, unknown>) => json(body.target === "worktree" ?
+			{ ...preview, repositories: [{ remote: "origin", branch: "main", name: "__root__", relativePath: "." }] } : preview)),
 		save: vi.fn(async (body: Record<string, unknown>) => {
-			server.item = { ...(server.item ?? standalone), ...body, revision: (server.item?.revision ?? 0) + 1 };
+			server.item = { ...(server.item ?? standalone), ...body, ...(body.target === "standalone" && { projectId: "" }), revision: (server.item?.revision ?? 0) + 1 };
 			versions.unshift({ ...server.item, automationId: server.item.id, savedAt: server.item.updatedAt });
 			return json({ automation: server.item });
 		}),
@@ -500,7 +502,7 @@ async function authoring(initial?: Automation, caps = capabilities) {
 		});
 		if (url.pathname.endsWith("/runs")) return json({ runs: server.item?.latestRun ? [{ ...server.item.latestRun, automationId: server.item.id }] : [] });
 		return json({ automation: server.item });
-	}, async () => { await server.capabilitiesPending; return json(server.caps); });
+	}, async url => { await server.capabilitiesPending; return json(url.searchParams.has("projectId") ? server.projectCaps ?? server.caps : server.caps); });
 	await screen.findByText(initial ? "1 automation" : "No automations yet");
 	if (initial) await actions.user.click(row(/Morning/));
 	return { ...actions, server, writes, previews };
@@ -1331,11 +1333,13 @@ it("shows the assigned turn's failed human request and original policy after edi
 	expect(screen.getByText("host → None")).toBeVisible();
 });
 
-it("filters worktree results using assigned turns and opens only the run's project session and artifact", async () => {
-	const item: Automation = { ...edited, target: "worktree", projectId: "demo" };
+it.each([true, false])("filters assigned turns and opens the original project session and artifact after switching %s", async switched => {
+	const item: Automation = switched ? edited : { ...edited, target: "worktree", projectId: "demo" };
 	const file = { id: "registered", path: "worktree.md" };
 	const previewUrl = vi.spyOn(aoBridge.remotes, "previewUrl").mockResolvedValue("https://a.test/worktree.md");
-	const record = { ...finished, settings: { ...saved, target: "worktree", projectId: "demo", useMemories: true, memoryScope: "project" },
+	const sha = "abc12345".repeat(5);
+	const record = { ...finished, run: { ...finished.run, repositories: [{ name: "__root__", relativePath: ".", remote: "origin", branch: "release", sha }] },
+		settings: { ...saved, target: "worktree", projectId: "demo", useMemories: true, memoryScope: "project" },
 		turn: { ...finished.turn!, artifacts: [file] } };
 	const { user, onSession } = await historyPage([finished], url => {
 		if (url.pathname === path) return json({ automations: [item] });
@@ -1351,6 +1355,7 @@ it("filters worktree results using assigned turns and opens only the run's proje
 	await user.click(button("Succeeded"));
 	await user.click(await screen.findByRole("button", { name: /Three findings/ }));
 	expect(await screen.findByText("Project memories")).toBeVisible();
+	expect(screen.getByText(sha)).toBeVisible();
 	await user.click(await screen.findByRole("button", { name: "worktree.md" }));
 	expect(await screen.findByText("Project artifact")).toBeVisible();
 	expect(previewUrl).toHaveBeenCalledWith("a", "worker", "http://host/worktree.md");
@@ -1641,4 +1646,105 @@ it("opens, pauses and resumes event subscriptions without timer previews or edit
 	expect(saved.getByText("Event trigger")).toBeInTheDocument();
 	expect(saved.queryByText("Time zone")).toBeNull();
 	expect(saved.queryByText("Schedule")).toBeNull();
+});
+
+it("switches the signed-in Codex schedule both ways, reviewing memory and preserving its policy", async () => {
+	const caps = { ...capabilities, agents: [{ ...codex, memoryKey: "host" }], workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const identity = { harness: "codex", accountId: account.id, model: "demo", effort: "high", approvalMode: "default", useMemories: true };
+	const { user, server, writes, previews } = await authoring({ ...standalone, ...identity, memoryScope: "host" }, caps);
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	server.projectCaps = { ...caps, agents: [{ ...codex, memoryKey: "folder", memoryScope: "project" }] };
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	expect(button("Save changes")).toBeDisabled();
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await user.click(await screen.findByRole("button", { name: "Confirm project memories" }));
+	await screen.findByText("origin/main");
+	expect(previews.at(-1)).toMatchObject({ ...identity, target: "worktree", projectId: "demo", memoryScope: "project" });
+	await user.click(button("Save changes"));
+	expect(writes).toHaveLength(0);
+	back();
+	await waitFor(() => expect(button("Save changes")).toHaveFocus());
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toMatchObject({ ...identity, expectedRevision: 1, target: "worktree", projectId: "demo", memoryScope: "project" });
+	await user.click(button("Edit"));
+	await user.click(button("No repository"));
+	await user.click(await screen.findByRole("button", { name: "Confirm host memories" }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await screen.findByText("Next run");
+	expect(writes[1]).toMatchObject({ ...identity, expectedRevision: 2, target: "standalone", memoryScope: "host" });
+	expect(writes[1]).not.toHaveProperty("projectId");
+});
+
+it("drops slow branch previews on another project selection and blocks an archived project", async () => {
+	const caps = { ...capabilities, workspaceUpdates: true, workspaceProjects: { old: "Old", demo: "Demo" } };
+	const { user, server, previews } = await authoring(standalone, caps);
+	const late = Promise.withResolvers<Response>();
+	const root = { name: "__root__", relativePath: ".", remote: "origin", branch: "release" };
+	server.preview.mockImplementation(async body => body.projectId === "old" ? late.promise :
+		json({ ...preview, repositories: [root, { name: "lib", relativePath: "lib", remote: "upstream", branch: "trunk" }] }));
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Old · old/ }));
+	await waitFor(() => expect(previews.at(-1)?.projectId).toBe("old"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await screen.findByText("upstream/trunk");
+	await act(async () => late.resolve(json({ ...preview, repositories: [{ ...root, branch: "stale" }] })));
+	expect(screen.queryByText("origin/stale")).toBeNull();
+	expect(screen.getByText("origin/release")).toBeVisible();
+	server.caps = { ...caps, workspaceProjects: {} };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations", "a"] }); });
+	expect(button("Save changes")).toBeDisabled();
+	expect(screen.getAllByText(/missing, archived/).length).toBeGreaterThan(0);
+});
+
+it("explains checkout failure using the original project after a switch to No repository", async () => {
+	const { user } = await historyPage([{
+		...failed, settings: { ...saved, target: "worktree", projectId: "demo" },
+		run: { ...failed.run, stage: "provision", errorMessage: "Cannot fetch origin/main" },
+	}]);
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(await screen.findByRole("button", { name: /Worker setup failed/ }));
+	expect(await screen.findByText(/Workspace or agent setup failed/)).toBeVisible();
+	await user.click(screen.getByText("Show diagnostics"));
+	expect(screen.getByText("Cannot fetch origin/main")).toBeVisible();
+});
+
+it("starts a new schedule in the filtered project with the ordinary agent", async () => {
+	const { user, writes } = await authoring(undefined, { ...capabilities, workspaceProjects: { demo: "Demo" }, workspaceUpdates: true });
+	await waitFor(() => expect(screen.getByLabelText("Find automations by name or project")).toHaveFocus());
+	await user.click(button("Filter by workspace"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await user.click(button("New automation"));
+	input("Name", "Morning");
+	input("Instructions", "Report changes");
+	await screen.findByText("origin/main");
+	await user.click(button("Create automation"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toMatchObject({ target: "worktree", projectId: "demo", harness: deepseek.harness, kind: "worker" });
+});
+
+it("clears an incompatible approval policy on switch and never selects bypass automatically", async () => {
+	const caps = { ...capabilities, workspaceProjects: { demo: "Demo" }, workspaceUpdates: true };
+	const { user, server, previews } = await authoring(standalone, caps);
+	server.projectCaps = { ...caps, agents: [{ ...deepseek, approvalModes: ["accept-edits", "bypass-permissions"] }] };
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await waitFor(() => expect(button(policy)).toHaveTextContent("Choose a policy"));
+	expect(button("Save changes")).toBeDisabled();
+	expect(previews.some(p => p.target === "worktree")).toBe(false);
+	await user.click(button(policy));
+	expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+	await user.click(screen.getByRole("menuitem", { name: /Bypass permissions/ }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(previews.at(-1)).toMatchObject({ target: "worktree", approvalMode: "bypass-permissions" });
 });

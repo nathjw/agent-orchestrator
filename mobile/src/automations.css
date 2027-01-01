@@ -56,3 +56,10 @@
 .direct-fields .memory-choice { padding: 0 .875rem .75rem; background: var(--card); border-radius: .875rem; }
 .direct-fields :is(input, select, button) { min-height: 48px; }
 .direct-fields + div, .direct-fields + div + div { background: var(--card); }
+
+.schedule-target { display: flex; gap: .5rem; flex-wrap: wrap; }
+.schedule-target button { min-height: 48px; border: 1px solid var(--border); color: inherit; }
+.schedule-target button[aria-pressed=true] { background: var(--selected); border-color: var(--blue); color: var(--blue); }
+.schedule-checkouts, .schedule-checkouts > div { display: grid; gap: .375rem; min-width: 0; overflow-wrap: anywhere; }
+.schedule-checkouts > div { padding-block: .5rem; border-top: 1px solid var(--border); }
+.schedule-checkouts code { user-select: text; font-size: .8125rem; }
