@@ -389,3 +389,11 @@ func TestAutomationWorkspaceUpgrade(t *testing.T) {
 	forkCount(t, db, "SELECT count(*) FROM automation_versions WHERE revision=1 AND target='standalone' AND project_id=''", 1)
 	forkCount(t, db, "SELECT count(*) FROM automation_versions WHERE revision=2 AND target='worktree' AND project_id='p'", 1)
 }
+
+func TestAutomationProviderReaderUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20270101032324051))
+	forkExec(t, db, "INSERT INTO automation_sources(stream,cursor,gaps) VALUES('ao.run.created@host','12',1)")
+	require.NoError(t, migrate(db))
+	forkCount(t, db, "SELECT count(*) FROM automation_sources WHERE cursor='12' AND gaps=1 AND next_poll_at IS NULL AND NOT resync_required AND failures=0", 1)
+}

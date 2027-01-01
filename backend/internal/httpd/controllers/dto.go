@@ -5390,6 +5390,19 @@ type AutomationSourcesResponse struct {
 	Sources []domain.EventCatalogEntry `json:"sources"`
 }
 
+// TestSourceRequest selects a fixed installed resource by public identity.
+type TestSourceRequest struct {
+	Source string `json:"source"`
+	Scope  string `json:"scope"`
+}
+
+// ResyncSourceRequest acknowledges the gap count shown to the operator.
+type ResyncSourceRequest struct {
+	Source       string `json:"source"`
+	Scope        string `json:"scope"`
+	ExpectedGaps int64  `json:"expectedGaps"`
+}
+
 // PreviewEventsRequest carries user-supplied examples only.
 type PreviewEventsRequest struct {
 	Trigger      domain.AutomationTrigger `json:"trigger"`

@@ -248,14 +248,17 @@ type AutomationSessionParent struct {
 }
 
 type AutomationSource struct {
-	Stream      string
-	Generation  int64
-	Cursor      string
-	CheckedAt   sql.NullTime
-	SucceededAt sql.NullTime
-	Failure     string
-	Gaps        int64
-	More        bool
+	Stream         string
+	Generation     int64
+	Cursor         string
+	CheckedAt      sql.NullTime
+	SucceededAt    sql.NullTime
+	Failure        string
+	Gaps           int64
+	More           bool
+	NextPollAt     sql.NullTime
+	Failures       int64
+	ResyncRequired bool
 }
 
 type AutomationSubscription struct {

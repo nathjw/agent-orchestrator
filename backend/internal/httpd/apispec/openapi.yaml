@@ -3332,6 +3332,110 @@ paths:
         examples and health
       tags:
       - automations
+  /api/v1/automations/sources/resync:
+    post:
+      operationId: resyncAutomationSource
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResyncSourceRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceHealth'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Acknowledge a coverage gap and rebaseline all subscribers
+      tags:
+      - automations
+  /api/v1/automations/sources/test:
+    post:
+      operationId: testAutomationSource
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TestSourceRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceHealth'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Test one installed resource without ingesting events
+      tags:
+      - automations
   /api/v1/awake:
     get:
       operationId: getAwake
@@ -27885,6 +27989,9 @@ components:
           items:
             $ref: '#/components/schemas/EventPredicate'
           type: array
+        resource:
+          description: Host-installed read-only resource.
+          type: string
         scope:
           type: string
       required:
@@ -30727,6 +30834,20 @@ components:
       required:
       - revision
       type: object
+    ResyncSourceRequest:
+      properties:
+        expectedGaps:
+          format: int64
+          type: integer
+        scope:
+          type: string
+        source:
+          type: string
+      required:
+      - source
+      - scope
+      - expectedGaps
+      type: object
     RetryTurnResponse:
       properties:
         providerTurnId:
@@ -33290,6 +33411,13 @@ components:
           type: integer
         more:
           type: boolean
+        nextPollAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        resyncRequired:
+          type: boolean
         succeededAt:
           format: date-time
           type:
@@ -34432,6 +34560,16 @@ components:
       required:
       - default
       - shells
+      type: object
+    TestSourceRequest:
+      properties:
+        scope:
+          type: string
+        source:
+          type: string
+      required:
+      - source
+      - scope
       type: object
     TrackerIntakeConfig:
       properties:

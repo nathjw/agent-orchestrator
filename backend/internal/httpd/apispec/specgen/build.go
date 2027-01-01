@@ -408,6 +408,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainEventDecision":                                  "EventDecision",
 	"DomainEventCheck":                                     "EventCheck",
 	"ControllersAutomationSourcesResponse":                 "AutomationSourcesResponse",
+	"ControllersTestSourceRequest":                         "TestSourceRequest",
+	"ControllersResyncSourceRequest":                       "ResyncSourceRequest",
 	"ControllersPreviewEventsRequest":                      "PreviewEventsRequest",
 	"ControllersPreviewEventsResponse":                     "PreviewEventsResponse",
 	"ControllersAutomationChecksResponse":                  "AutomationChecksResponse",
@@ -1009,6 +1011,8 @@ func automationOperations() []operation {
 	run := []any{controllers.AutomationIDParam{}, controllers.AutomationRunIDParam{}}
 	return []operation{
 		{method: http.MethodGet, path: "/api/v1/automations/sources", id: "listAutomationSources", tag: "automations", summary: "List event sources, scopes, permissions, typed fields, required predicates, examples and health", resps: append([]respUnit{{http.StatusOK, controllers.AutomationSourcesResponse{}}, {http.StatusForbidden, envelope.APIError{}}}, commonErrors...)},
+		{method: http.MethodPost, path: "/api/v1/automations/sources/test", id: "testAutomationSource", tag: "automations", summary: "Test one installed resource without ingesting events", reqBody: controllers.TestSourceRequest{}, resps: append([]respUnit{{http.StatusOK, domain.SourceHealth{}}, {http.StatusForbidden, envelope.APIError{}}}, commonErrors...)},
+		{method: http.MethodPost, path: "/api/v1/automations/sources/resync", id: "resyncAutomationSource", tag: "automations", summary: "Acknowledge a coverage gap and rebaseline all subscribers", reqBody: controllers.ResyncSourceRequest{}, resps: append([]respUnit{{http.StatusOK, domain.SourceHealth{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}, commonErrors...)},
 		{method: http.MethodPost, path: "/api/v1/automations/events/preview", id: "previewAutomationEvents", tag: "automations", summary: "Evaluate supplied samples without polling, saving or dispatching", reqBody: controllers.PreviewEventsRequest{}, resps: append([]respUnit{{http.StatusOK, controllers.PreviewEventsResponse{}}, {http.StatusForbidden, envelope.APIError{}}}, commonErrors...)},
 		{method: http.MethodGet, path: "/api/v1/automations/{automationId}/checks", id: "listAutomationChecks", tag: "automations", summary: "Read event decisions and skip reasons newest first", pathParams: []any{controllers.AutomationIDParam{}, controllers.ListAutomationRunsQuery{}}, resps: append([]respUnit{{http.StatusOK, controllers.AutomationChecksResponse{}}, {http.StatusForbidden, envelope.APIError{}}}, commonErrors...)},
 		control("reset-checkpoint", "resetAutomationCheckpoint", "Clear the selected file and fence in-flight updates", id),

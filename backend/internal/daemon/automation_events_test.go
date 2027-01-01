@@ -1,9 +1,13 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -152,4 +156,34 @@ func TestAutomationEventCannotAnswerInput(t *testing.T) {
 	require.Equal(t, domain.AutomationRunFailed, detail.Run.Status)
 	require.Equal(t, domain.AutomationInteractionFailure, detail.Turn.Error)
 	require.Empty(t, detail.Turn.Answer)
+}
+
+func TestAutomationProviderWiringRedactsConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	ctx := t.Context()
+	st := sqlitetest.MustOpenAt(t, dir)
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	file := filepath.Join(dir, "provider-readers.json")
+	require.Empty(t, providerReaders(ctx, st, dir, "host", logger))
+	require.NoError(t, os.WriteFile(file, []byte(`[{"token":"fixture-reader-secret"}]`), 0600))
+	require.Empty(t, providerReaders(ctx, st, dir, "host", logger))
+	require.Contains(t, logs.String(), "invalid host configuration")
+	require.NoError(t, os.WriteFile(file, []byte(`[{"provider":"github","resource":"team/repo","credential":"private-ref","account":42}]`), 0600))
+	readers := providerReaders(ctx, st, dir, "host", logger)
+	require.Len(t, readers, 1)
+	svc := automation.New(automation.Deps{Readers: readers, Store: st})
+	catalog, err := svc.EventCatalog(ctx)
+	require.NoError(t, err)
+	source := catalog[0].Source
+	require.Equal(t, "team/repo", source.Resource)
+	health, err := svc.TestSource(ctx, source.ID, source.Scope)
+	require.NoError(t, err)
+	require.Equal(t, "access_revoked", health.Failure)
+	data, err := json.Marshal(catalog)
+	require.NoError(t, err)
+	for _, value := range []string{"fixture-reader-secret", "private-ref", "provider-credentials"} {
+		require.NotContains(t, logs.String(), value)
+		require.NotContains(t, string(data), value)
+	}
 }

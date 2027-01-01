@@ -14,7 +14,7 @@ import (
 )
 
 const activeAutomationSource = `-- name: ActiveAutomationSource :one
-SELECT s.stream, s.generation, s.cursor, s.checked_at, s.succeeded_at, s.failure, s.gaps, s.more FROM automation_sources s WHERE s.stream=? AND EXISTS (
+SELECT s.stream, s.generation, s.cursor, s.checked_at, s.succeeded_at, s.failure, s.gaps, s.more, s.next_poll_at, s.failures, s.resync_required FROM automation_sources s WHERE s.stream=? AND EXISTS (
     SELECT 1 FROM automation_subscriptions b WHERE b.stream=s.stream
 ) AND NOT EXISTS (
     SELECT 1 FROM automation_checks c JOIN automation_events e ON e.seq=c.event_seq
@@ -34,31 +34,40 @@ func (q *Queries) ActiveAutomationSource(ctx context.Context, stream string) (Au
 		&i.Failure,
 		&i.Gaps,
 		&i.More,
+		&i.NextPollAt,
+		&i.Failures,
+		&i.ResyncRequired,
 	)
 	return i, err
 }
 
 const advanceAutomationSource = `-- name: AdvanceAutomationSource :execrows
 UPDATE automation_sources SET generation=generation+1, checked_at=?1,
-    failure=?2, cursor=?3,
-    succeeded_at=CASE WHEN ?2='' THEN ?1 ELSE succeeded_at END,
-    gaps=gaps+?4, more=?5
-WHERE stream=?6 AND generation=?7
+    next_poll_at=?2, resync_required=?3,
+    failures=CASE WHEN ?4='' THEN 0 ELSE failures+1 END,
+    failure=?4, cursor=?5,
+    succeeded_at=CASE WHEN ?4='' THEN ?1 ELSE succeeded_at END,
+    gaps=gaps+?6, more=?7
+WHERE stream=?8 AND generation=?9
 `
 
 type AdvanceAutomationSourceParams struct {
-	Now        sql.NullTime
-	Failure    string
-	Cursor     string
-	Gap        int64
-	More       bool
-	Stream     string
-	Generation int64
+	Now            sql.NullTime
+	NextPollAt     sql.NullTime
+	ResyncRequired bool
+	Failure        string
+	Cursor         string
+	Gap            int64
+	More           bool
+	Stream         string
+	Generation     int64
 }
 
 func (q *Queries) AdvanceAutomationSource(ctx context.Context, arg AdvanceAutomationSourceParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, advanceAutomationSource,
 		arg.Now,
+		arg.NextPollAt,
+		arg.ResyncRequired,
 		arg.Failure,
 		arg.Cursor,
 		arg.Gap,
@@ -70,6 +79,33 @@ func (q *Queries) AdvanceAutomationSource(ctx context.Context, arg AdvanceAutoma
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const automationHistoryBoundary = `-- name: AutomationHistoryBoundary :one
+SELECT e.seq, CAST(COALESCE(MAX(json_extract(old.payload,'$.occurredAt')),'') AS TEXT) AS latest
+FROM (SELECT h.seq FROM automation_events h WHERE h.stream=?1
+      ORDER BY h.seq DESC LIMIT 1 OFFSET ?2) e
+JOIN automation_events old ON old.stream=?1 AND old.seq<=e.seq
+GROUP BY e.seq
+`
+
+type AutomationHistoryBoundaryParams struct {
+	Stream string
+	Retain int64
+}
+
+type AutomationHistoryBoundaryRow struct {
+	Seq    int64
+	Latest string
+}
+
+// Only evict events outside the reader's replay window. Protect obligations
+// regardless of how far a subscriber is behind.
+func (q *Queries) AutomationHistoryBoundary(ctx context.Context, arg AutomationHistoryBoundaryParams) (AutomationHistoryBoundaryRow, error) {
+	row := q.db.QueryRowContext(ctx, automationHistoryBoundary, arg.Stream, arg.Retain)
+	var i AutomationHistoryBoundaryRow
+	err := row.Scan(&i.Seq, &i.Latest)
+	return i, err
 }
 
 const automationRunEvents = `-- name: AutomationRunEvents :many
@@ -188,6 +224,16 @@ func (q *Queries) DecideAutomationEvent(ctx context.Context, arg DecideAutomatio
 	return result.RowsAffected()
 }
 
+const expireAutomationHistory = `-- name: ExpireAutomationHistory :exec
+UPDATE automation_sources SET resync_required=TRUE, gaps=gaps+1, next_poll_at=NULL,
+    failure='history_expired' WHERE stream=?
+`
+
+func (q *Queries) ExpireAutomationHistory(ctx context.Context, stream string) error {
+	_, err := q.db.ExecContext(ctx, expireAutomationHistory, stream)
+	return err
+}
+
 const finishAutomationBaseline = `-- name: FinishAutomationBaseline :exec
 UPDATE automation_subscriptions SET baseline=FALSE
 WHERE stream=? AND baseline
@@ -199,7 +245,7 @@ func (q *Queries) FinishAutomationBaseline(ctx context.Context, stream string) e
 }
 
 const getAutomationSource = `-- name: GetAutomationSource :one
-SELECT stream, generation, cursor, checked_at, succeeded_at, failure, gaps, more FROM automation_sources WHERE stream=?
+SELECT stream, generation, cursor, checked_at, succeeded_at, failure, gaps, more, next_poll_at, failures, resync_required FROM automation_sources WHERE stream=?
 `
 
 func (q *Queries) GetAutomationSource(ctx context.Context, stream string) (AutomationSource, error) {
@@ -214,6 +260,9 @@ func (q *Queries) GetAutomationSource(ctx context.Context, stream string) (Autom
 		&i.Failure,
 		&i.Gaps,
 		&i.More,
+		&i.NextPollAt,
+		&i.Failures,
+		&i.ResyncRequired,
 	)
 	return i, err
 }
@@ -419,6 +468,34 @@ func (q *Queries) QueueAutomationEvent(ctx context.Context, arg QueueAutomationE
 	return result.RowsAffected()
 }
 
+const restartAutomationBaseline = `-- name: RestartAutomationBaseline :exec
+UPDATE automation_subscriptions SET baseline=TRUE WHERE stream=?
+`
+
+func (q *Queries) RestartAutomationBaseline(ctx context.Context, stream string) error {
+	_, err := q.db.ExecContext(ctx, restartAutomationBaseline, stream)
+	return err
+}
+
+const resyncAutomationSource = `-- name: ResyncAutomationSource :execrows
+UPDATE automation_sources SET cursor='',generation=generation+1,more=FALSE,
+    failure='', failures=0, next_poll_at=NULL, resync_required=FALSE
+WHERE stream=? AND gaps=? AND resync_required
+`
+
+type ResyncAutomationSourceParams struct {
+	Stream string
+	Gaps   int64
+}
+
+func (q *Queries) ResyncAutomationSource(ctx context.Context, arg ResyncAutomationSourceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, resyncAutomationSource, arg.Stream, arg.Gaps)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const subscribeAutomationEvent = `-- name: SubscribeAutomationEvent :exec
 INSERT INTO automation_checks(automation_id,revision,event_seq,baseline,checked_at)
 SELECT a.id, a.revision, ?1, b.baseline, ?2
@@ -445,9 +522,13 @@ func (q *Queries) SubscribeAutomationEvent(ctx context.Context, arg SubscribeAut
 }
 
 const subscribedAutomationStreams = `-- name: SubscribedAutomationStreams :many
-SELECT DISTINCT stream FROM automation_subscriptions
+SELECT s.stream FROM automation_sources s
+WHERE EXISTS (SELECT 1 FROM automation_subscriptions b WHERE b.stream=s.stream)
+AND NOT s.resync_required ORDER BY s.checked_at,s.succeeded_at,s.stream
 `
 
+// Rotate ties within one scheduler tick toward resources that still need
+// their first successful read or last succeeded furthest in the past.
 func (q *Queries) SubscribedAutomationStreams(ctx context.Context) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, subscribedAutomationStreams)
 	if err != nil {
@@ -469,4 +550,34 @@ func (q *Queries) SubscribedAutomationStreams(ctx context.Context) ([]string, er
 		return nil, err
 	}
 	return items, nil
+}
+
+const trimAutomationChecks = `-- name: TrimAutomationChecks :exec
+DELETE FROM automation_checks WHERE reason<>'' AND event_seq IN
+    (SELECT h.seq FROM automation_events h WHERE h.stream=? AND h.seq<=?)
+`
+
+type TrimAutomationChecksParams struct {
+	Stream string
+	Seq    int64
+}
+
+func (q *Queries) TrimAutomationChecks(ctx context.Context, arg TrimAutomationChecksParams) error {
+	_, err := q.db.ExecContext(ctx, trimAutomationChecks, arg.Stream, arg.Seq)
+	return err
+}
+
+const trimAutomationHistory = `-- name: TrimAutomationHistory :exec
+DELETE FROM automation_events WHERE stream=? AND automation_events.seq<=?
+AND NOT EXISTS (SELECT 1 FROM automation_checks WHERE event_seq=automation_events.seq)
+`
+
+type TrimAutomationHistoryParams struct {
+	Stream string
+	Seq    int64
+}
+
+func (q *Queries) TrimAutomationHistory(ctx context.Context, arg TrimAutomationHistoryParams) error {
+	_, err := q.db.ExecContext(ctx, trimAutomationHistory, arg.Stream, arg.Seq)
+	return err
 }

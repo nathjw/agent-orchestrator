@@ -37,7 +37,11 @@ func (s *Store) AutomationSourceHealth(ctx context.Context, stream string) (doma
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.SourceHealth{}, nil
 	}
-	return domain.SourceHealth{CheckedAt: nullTimeToTimePtr(row.CheckedAt), SucceededAt: nullTimeToTimePtr(row.SucceededAt), Failure: row.Failure, Gaps: row.Gaps, More: row.More}, err
+	return domain.SourceHealth{
+		NextPollAt: nullTimeToTimePtr(row.NextPollAt), ResyncRequired: row.ResyncRequired,
+		CheckedAt: nullTimeToTimePtr(row.CheckedAt), SucceededAt: nullTimeToTimePtr(row.SucceededAt),
+		Failure: row.Failure, Gaps: row.Gaps, More: row.More,
+	}, err
 }
 
 // AutomationSourcePosition pauses ingestion until earlier checks drain.
@@ -46,7 +50,10 @@ func (s *Store) AutomationSourcePosition(ctx context.Context, stream string) (do
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.SourcePosition{}, false, nil
 	}
-	return domain.SourcePosition{Generation: row.Generation, Cursor: row.Cursor}, err == nil, err
+	return domain.SourcePosition{
+		NextPollAt: nullTimeToTimePtr(row.NextPollAt), ResyncRequired: row.ResyncRequired,
+		Failures: row.Failures, More: row.More, Generation: row.Generation, Cursor: row.Cursor,
+	}, err == nil, err
 }
 
 // CommitAutomationPage fences concurrent polls, then journals each first
@@ -56,9 +63,12 @@ func (s *Store) CommitAutomationPage(ctx context.Context, src domain.EventSource
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "commit automation page", func(q *gen.Queries) error {
 		args := gen.AdvanceAutomationSourceParams{Stream: src.Stream(), Generation: pos.Generation, Now: timePtrToNullTime(&now), Cursor: page.NextCursor, More: page.More, Failure: failure}
+		args.NextPollAt = timePtrToNullTime(page.NextPollAt)
+		args.ResyncRequired = page.ResyncRequired
 		if failure != "" {
-			args.Cursor = pos.Cursor
-		} else if page.Gap {
+			args.Cursor, args.More = pos.Cursor, pos.More
+		}
+		if page.ResyncRequired || page.Gap {
 			args.Gap = 1
 		}
 		n, err := q.AdvanceAutomationSource(ctx, args)
@@ -78,6 +88,11 @@ func (s *Store) CommitAutomationPage(ctx context.Context, src domain.EventSource
 				return err
 			}
 			if err = q.SubscribeAutomationEvent(ctx, gen.SubscribeAutomationEventParams{Stream: src.Stream(), SourceSequence: e.Sequence, EventSeq: seq, Now: now}); err != nil {
+				return err
+			}
+		}
+		if !page.RetainSince.IsZero() {
+			if err := trimReaderHistory(ctx, q, src.Stream(), page.RetainSince); err != nil {
 				return err
 			}
 		}
@@ -208,4 +223,48 @@ func (s *Store) TaskCompletionEvents(ctx context.Context, scope string, after, l
 		out = append(out, domain.TaskCompletion{Sequence: r.Sequence, TaskID: domain.SessionID(r.TaskID), Epoch: r.Epoch, TaskType: domain.TaskType(r.TaskType), Reason: r.Reason, AutomationOrigin: r.AutomationOrigin, CompletedAt: r.CompletedAt})
 	}
 	return out, nil
+}
+
+// Never evict a replayable identity and turn a duplicate into a fresh match.
+// At capacity stop collection with a gap. A resync acknowledges that loss,
+// and baseline membership prevents replay from dispatching historical events.
+func trimReaderHistory(ctx context.Context, q *gen.Queries, stream string, since time.Time) error {
+	const retain = 10000
+	b, err := q.AutomationHistoryBoundary(ctx, gen.AutomationHistoryBoundaryParams{Stream: stream, Retain: retain})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !since.IsZero() {
+		latest, err := time.Parse(time.RFC3339Nano, b.Latest)
+		if err != nil || !latest.Before(since) {
+			return q.ExpireAutomationHistory(ctx, stream)
+		}
+	}
+	if err = q.TrimAutomationChecks(ctx, gen.TrimAutomationChecksParams{Stream: stream, Seq: b.Seq}); err != nil {
+		return err
+	}
+	return q.TrimAutomationHistory(ctx, gen.TrimAutomationHistoryParams{Stream: stream, Seq: b.Seq})
+}
+
+// ResyncAutomationSource fences stale operator actions and in-flight reads.
+// Already journaled checks retain their original revision and baseline flag.
+func (s *Store) ResyncAutomationSource(ctx context.Context, stream string, gaps int64) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "resync automation source", func(q *gen.Queries) error {
+		n, err := q.ResyncAutomationSource(ctx, gen.ResyncAutomationSourceParams{Stream: stream, Gaps: gaps})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return domain.ErrAutomationChanged
+		}
+		if err := q.RestartAutomationBaseline(ctx, stream); err != nil {
+			return err
+		}
+		return trimReaderHistory(ctx, q, stream, time.Time{})
+	})
 }

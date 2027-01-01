@@ -43,6 +43,7 @@ type EventField struct {
 
 // EventSource describes one host-registered stream. Required predicates always apply.
 type EventSource struct {
+	Resource                string           `json:"resource,omitempty" description:"Host-installed read-only resource."`
 	Permission              string           `json:"permission,omitempty"`
 	ExcludeAutomationOrigin bool             `json:"excludeAutomationOrigin,omitempty"`
 	Examples                []SourceEvent    `json:"examples,omitempty" description:"Synthetic samples for match preview, including ineligible events."`
@@ -75,18 +76,24 @@ type AutomationEvent struct {
 // EventPage advances the opaque cursor even when all observations overlap.
 // More delays the end of a baseline. Gap reports a loss of coverage.
 type EventPage struct {
-	Events     []SourceEvent
-	NextCursor string
-	More, Gap  bool
+	// Scheduling and retention are private to managed outbound readers.
+	NextPollAt     *time.Time
+	RetainSince    time.Time
+	ResyncRequired bool
+	Events         []SourceEvent
+	NextCursor     string
+	More, Gap      bool
 }
 
 // SourceHealth exposes durable read outcomes without provider diagnostics or cursors.
 type SourceHealth struct {
-	CheckedAt   *time.Time `json:"checkedAt,omitempty"`
-	SucceededAt *time.Time `json:"succeededAt,omitempty"`
-	Failure     string     `json:"failure,omitempty"`
-	Gaps        int64      `json:"gaps"`
-	More        bool       `json:"more"`
+	NextPollAt     *time.Time `json:"nextPollAt,omitempty"`
+	ResyncRequired bool       `json:"resyncRequired,omitempty"`
+	CheckedAt      *time.Time `json:"checkedAt,omitempty"`
+	SucceededAt    *time.Time `json:"succeededAt,omitempty"`
+	Failure        string     `json:"failure,omitempty"`
+	Gaps           int64      `json:"gaps"`
+	More           bool       `json:"more"`
 }
 
 // EventCatalogEntry combines a reader declaration with its last known health.
@@ -97,8 +104,12 @@ type EventCatalogEntry struct {
 
 // SourcePosition is host-private, including in errors and diagnostics.
 type SourcePosition struct {
-	Generation int64
-	Cursor     string
+	NextPollAt     *time.Time
+	Failures       int64
+	ResyncRequired bool
+	More           bool
+	Generation     int64
+	Cursor         string
 }
 
 // EventCheck records a committed match or the reason an event was skipped.
