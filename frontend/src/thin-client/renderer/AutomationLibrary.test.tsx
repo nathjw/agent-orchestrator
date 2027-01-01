@@ -3716,3 +3716,158 @@ it("authors a merge rule and distinguishes provider confirmation from observatio
 	await user.click(button("Done"));
 	await waitFor(() => expect(button("Test filters")).toHaveFocus());
 });
+
+const linearId = (i: number) => "11111111-1111-4111-8111-11111111111" + i;
+const linearRoot: Entry = {
+	health: { gaps: 0, more: false },
+	source: { id: "linear.issue.label.added", permission: "automation.linear.read", resource: linearId(0),
+		scope: rootScope, discoverLinear: true,
+		fields: ["labelId", "teamId", "statusId", "priority", "issueId", "issueKey"].map(name =>
+			({ name, type: name === "priority" ? "integer" : "text", operators: ["equals", "differs"] })) },
+};
+const labelScope = rootScope + "." + linearId(3);
+const linearTrigger: Trigger = { kind: "event", source: linearRoot.source.id, permission: linearRoot.source.permission,
+	scope: labelScope, match: "all", filters: [
+		{ field: "teamId", operator: "equals", value: { text: linearId(1) } },
+		{ field: "priority", operator: "equals", value: { integer: 1 } },
+		{ field: "statusId", operator: "equals", value: { text: linearId(4) } },
+	] };
+const linearPage = { workspaceName: "Engineering", workspaceId: linearId(0), health: workflowHealth };
+const labels = [2, 3].map(i => ({ id: linearId(i), name: "Ready", scope: rootScope + "." + linearId(i), teamId: linearId(1) }));
+function linearDiscovery(url: URL, request: Request, issue?: string) {
+	if (url.pathname.endsWith("/sources")) return json({ sources: [linearRoot] });
+	if (url.pathname.endsWith("/linear")) return request.json().then(body => {
+		expect(body.scope).toBe(rootScope);
+		if (issue === "access") return json({ health: { ...workflowHealth, failure: "access_revoked" } });
+		if (body.kind === "teams") return json({ ...linearPage, choices: issue === "team" ? [] :
+			[{ id: linearId(1), name: "ENG" }, { id: linearId(5), name: "OPS" }] });
+		if (body.kind === "statuses") return json({ ...linearPage, choices: issue === "status" ? [] : [{ name: "Backlog", id: linearId(4), teamId: linearId(1) }] });
+		return json({ ...linearPage, choices: issue === "label" ? labels.slice(0, 1) : labels });
+	});
+	if (url.pathname.endsWith("/events/preview")) return request.json().then(({ samples }) => {
+		expect(samples[0].fields.labelId.text).toBe(linearId(3));
+		expect(samples[2].fields.labelId).toBeUndefined();
+		expect(samples[0].fields.issueId).toEqual(samples[3].fields.issueId);
+		expect(samples[0].id).not.toBe(samples[3].id);
+		return json({ decisions: ["matched", "filter", "required", "matched", "filter"].slice(0, samples.length).map(reason => ({ reason, matched: reason === "matched" })) });
+	});
+	return undefined;
+}
+
+it("previews Linear additions, retained labels and re-adds, then saves only the selected IDs", async () => {
+	const { user, writes } = await authoring(undefined, capabilities, linearDiscovery);
+	await user.click(button("New automation"));
+	input("Name", "Urgent intake");
+	input("Instructions", "Triage.");
+	await screen.findByRole("button", { name: "Trigger" });
+	await choose(user, "Trigger", "Linear · Label added");
+	await screen.findByRole("button", { name: "Team" });
+	await choose(user, "Team", "ENG");
+	await choose(user, "Label", "Ready · " + linearId(3).slice(-8));
+	await choose(user, "Priority", "Urgent");
+	await choose(user, "Status", "Backlog");
+	await user.click(button("Test filters"));
+	const modal = within(screen.getByRole("dialog"));
+	await modal.findByText(/Would run · Label added/);
+	expect(modal.getByText(/Skipped · Label already present/)).toBeVisible();
+	expect(modal.getByText(/Would run · Re-added/)).toBeVisible();
+	expect(modal.getByText(/Skipped · Priority is Medium/)).toBeVisible();
+	expect(modal.getByText(/Skipped · Different status/)).toBeVisible();
+	expect(writes).toHaveLength(0);
+	await user.keyboard("{Escape}");
+	await waitFor(() => expect(button("Test filters")).toHaveFocus());
+	await user.click(button("Create automation"));
+	await waitFor(() => expect(writes[0]).toMatchObject({ trigger: linearTrigger }));
+});
+
+it.each([["access", /reconnect the workspace/], ["team", /Team unavailable/], ["label", /Label no longer visible/],
+	["status", /Status unavailable/]] as const)("preserves the saved rule when Linear reports %s", async (issue, message) => {
+	const { writes, user } = await authoring({ ...subscription, enabled: false, trigger: linearTrigger }, capabilities,
+		(url, req) => linearDiscovery(url, req, issue));
+	await screen.findByText(message);
+	expect(button("Resume")).toBeDisabled();
+	await user.click(button("Review team and label"));
+	await screen.findByText(message);
+	expect(button("Save changes")).toBeDisabled();
+	expect(writes).toHaveLength(0);
+});
+
+it("drops a late Linear label page after switching teams", async () => {
+	let release: (() => void) | undefined;
+	let hold = true;
+	const { user, writes } = await authoring(undefined, capabilities, (url, request) => {
+		if (url.pathname.endsWith("/linear")) return request.clone().json().then(body => {
+			if (body.kind === "labels" && hold) return new Promise<Response>(resolve => {
+				hold = false;
+				release = () => resolve(json({ ...linearPage, choices: labels }));
+			});
+			return linearDiscovery(url, request)!;
+		});
+		return linearDiscovery(url, request);
+	});
+	await user.click(button("New automation"));
+	await screen.findByRole("button", { name: "Trigger" });
+	await choose(user, "Trigger", "Linear · Label added");
+	await screen.findByRole("button", { name: "Team" });
+	await choose(user, "Team", "ENG");
+	await waitFor(() => expect(release).toBeDefined());
+	await choose(user, "Team", "OPS");
+	await act(async () => release!());
+	await screen.findByText(/Label no longer visible/);
+	expect(button("Label")).toHaveTextContent("Choose label");
+	expect(button("Create automation")).toBeDisabled();
+	expect(writes).toHaveLength(0);
+});
+
+it("shows the Linear baseline and opens a confirmed event run with the original issue and filter revision", async () => {
+	const event = { id: linearId(8) + "/" + linearId(9), occurredAt: completed.scheduledFor, fields: {
+		issueKey: { text: "ENG-324" }, issueId: { text: linearId(8) }, teamId: { text: linearId(1) },
+		labelId: { text: linearId(3) }, statusId: { text: linearId(4) }, priority: { integer: 1 },
+	} };
+	const run = { ...completed, automationId: subscription.id, source: "event", revision: 2, sessionId: undefined, attemptCount: 1 };
+	const saved = { ...subscription, trigger: linearTrigger };
+	const { user } = await authoring(saved, capabilities, (url, request) => {
+		if (url.pathname.endsWith("/checks")) return json({ checks: [{ sequence: 1, reason: "matched", event, eventId: event.id,
+			stream: linearRoot.source.id + "@" + labelScope, checkedAt: completed.scheduledFor, revision: 2, runId: run.id }] });
+		if (url.pathname.endsWith("/versions")) return json({ versions: [{ ...saved, automationId: saved.id, revision: 2 }] });
+		if (url.pathname.endsWith("/runs/run-1")) return json({ run, brief: JSON.stringify({ trigger: {
+			runId: run.id, automationId: subscription.id, revision: 2, event: { ...event, source: linearRoot.source.id, scope: labelScope },
+		} }) });
+		return linearDiscovery(url, request);
+	});
+	await screen.findByText("Awaiting baseline");
+	await user.click(screen.getByRole("tab", { name: "Checks" }));
+	await user.click(await screen.findByText("ENG-324 · Label added · Urgent"));
+	await screen.findByText("Filter revision 2");
+	await user.click(button("View run run-1"));
+	await screen.findByText("Run run-1");
+	await user.click(await screen.findByText("View ENG-324 · Issue evidence"));
+	expect(screen.getByText("History entry · " + linearId(9))).toBeVisible();
+	back();
+	await waitFor(() => expect(button("View run run-1")).toHaveFocus());
+});
+
+it("requires confirmation before resyncing only the affected Linear label", async () => {
+	const resyncs: unknown[] = [];
+	const { user } = await authoring({ ...subscription, trigger: linearTrigger }, capabilities, (url, request) => {
+		if (url.pathname.endsWith("/sources")) return json({ sources: [linearRoot, {
+			source: { ...linearRoot.source, discoverLinear: false, labelId: linearId(3), scope: labelScope },
+			health: { ...workflowHealth, gaps: 2, resyncRequired: !resyncs.length },
+		}] });
+		if (url.pathname.endsWith("/resync")) return request.json().then(body => {
+			resyncs.push(body);
+			return json({ gaps: 2, more: false });
+		});
+		return linearDiscovery(url, request);
+	});
+	await screen.findByText(/Coverage lost/);
+	await user.click(button("Event sources"));
+	await user.click(await screen.findByRole("button", { name: "Review resync" }));
+	expect(screen.getByRole("dialog")).toHaveTextContent("All automations using this label");
+	await user.keyboard("{Escape}");
+	expect(resyncs).toHaveLength(0);
+	await user.click(button("Review resync"));
+	await user.click(button("Resume from now"));
+	await screen.findByText(/Resync accepted/);
+	expect(resyncs).toEqual([{ source: linearTrigger.source, scope: labelScope, expectedGaps: 2 }]);
+});

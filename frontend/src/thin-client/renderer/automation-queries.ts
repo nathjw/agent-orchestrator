@@ -1,3 +1,4 @@
+import { linearEntry, linearSource } from "../../../../packages/product-ui/src/linear-source";
 import { workflowEntry, workflowSource } from "../../../../packages/product-ui/src/workflow-source";
 import { mergePermission, mergeSource, repositoryScope } from "../../../../packages/product-ui/src/automation-merge";
 import { sameTrigger, taskCompletion } from "./automation-events";
@@ -384,7 +385,7 @@ export function useEventSources(host: RemoteHost, enabled: boolean) {
 			const { sources } = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/sources", { signal }));
 			if (!Array.isArray(sources)) throw new UnsupportedRead("Event sources unavailable.");
 			return sources.filter(({ source, health }) => source?.permission && source.scope && health && Array.isArray(source.fields) &&
-				(source.id === taskCompletion || source.id === mergeSource && source.permission === mergePermission && repositoryScope(source.scope) || workflowEntry({ source, health })));
+				(source.id === taskCompletion || source.id === mergeSource && source.permission === mergePermission && repositoryScope(source.scope) || linearEntry({ source, health }) || workflowEntry({ source, health })));
 		},
 	});
 }
@@ -471,16 +472,21 @@ export function useDraftItem(host: RemoteHost, projectId: string, itemId: string
 	});
 }
 
+export async function discoverLinear(host: RemoteHost, body: components["schemas"]["DiscoverLinearRequest"], signal: AbortSignal) {
+	if (!currentConnection(host)) throw new Error("Host connection changed.");
+	return read(host, await clientForHost(host.hostId).POST("/api/v1/automations/sources/linear", { body, signal }));
+}
+
 export async function discoverWorkflows(host: RemoteHost, body: components["schemas"]["DiscoverWorkflowsRequest"], signal: AbortSignal) {
 	if (!currentConnection(host)) throw new Error("Host connection changed.");
 	return read(host, await clientForHost(host.hostId).POST("/api/v1/automations/sources/workflows", { body, signal }));
 }
 
-export async function checkWorkflow(host: RemoteHost, scope: string, expectedGaps?: number) {
+export async function checkEventSource(host: RemoteHost, scope: string, expectedGaps?: number, linear = false) {
 	if (!currentConnection(host)) throw new Error("Host connection changed.");
 	const client = clientForHost(host.hostId);
 	const signal = AbortSignal.timeout(30_000);
-	const body = { source: workflowSource, scope };
+	const body = { source: linear ? linearSource : workflowSource, scope };
 	return expectedGaps === undefined
 		? read(host, await client.POST("/api/v1/automations/sources/test", { body, signal }))
 		: read(host, await client.POST("/api/v1/automations/sources/resync", { body: { ...body, expectedGaps }, signal }));

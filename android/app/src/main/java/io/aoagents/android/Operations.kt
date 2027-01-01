@@ -127,8 +127,26 @@ private fun validCheckpointName(file: String) =
 
 // Only scheduled Chat workers cross this bridge. A state change is
 // intentionally a separate patch so a pause survives credential removal.
-// The host supplies opaque repository scopes. Only decimal workflow IDs
-// can select a child, and no provider endpoint crosses the bridge.
+// The host supplies opaque scopes. Only decimal workflow IDs and Linear
+// label UUIDs can select a child. No provider endpoint crosses the bridge.
+private const val linearSource = "linear.issue.label.added"
+private const val uuidPattern = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"
+private val linearId = Regex(uuidPattern)
+private val linearScope = Regex("[a-f0-9]{64}[.]$uuidPattern")
+
+private fun linearValue(field: Any?, input: Any?, sample: Boolean): Map<*, *> {
+    val value = input as? Map<*, *> ?: fail(Status.CANCELLED)
+    require(value.size == 1)
+    when (field) {
+        "priority" -> return mapOf("integer" to value.integer("integer", 0.0).also { require(it <= 4) })
+        "teamId", "statusId" -> require(linearId.matches(value.text("text")))
+        "labelId", "issueId" -> require(sample && linearId.matches(value.text("text")))
+        "issueKey" -> require(sample && Regex("[A-Z0-9]{1,32}-[1-9][0-9]{0,18}").matches(value.text("text")))
+        else -> fail(Status.CANCELLED)
+    }
+    return value
+}
+
 private const val workflowSource = "github.workflow.completed"
 private val repositoryScope = Regex("[a-f0-9]{64}")
 private val workflowScope = Regex("[a-f0-9]{64}[.][1-9][0-9]{0,18}")
@@ -169,7 +187,10 @@ private fun eventTrigger(input: Any?): Map<*, *> {
     require(trigger.keys == keys || trigger.keys == keys + "filters")
     require(trigger["kind"] == "event")
     val github = trigger["source"] == workflowSource
-    if (github) {
+    val linear = trigger["source"] == linearSource
+    if (linear) {
+        require(trigger["permission"] == "automation.linear.read" && linearScope.matches(trigger.text("scope")) && trigger["match"] == "all")
+    } else if (github) {
         require(trigger["permission"] == "automation.github-actions.read" && workflowScope.matches(trigger.text("scope")))
     } else if (trigger["source"] == mergeSource) {
         require(trigger["permission"] == "automation.pr-merges.read")
@@ -182,11 +203,15 @@ private fun eventTrigger(input: Any?): Map<*, *> {
     val filters = if ("filters" in trigger) trigger["filters"] as? List<*> ?: fail(Status.CANCELLED) else emptyList<Any>()
     require(filters.size <= 32 && (trigger["match"] == "all" || trigger["match"] == "any" && filters.isNotEmpty()))
     if ("filters" !in trigger) return trigger
+    val linearFields = mutableSetOf<Any?>()
     return trigger + ("filters" to filters.map {
         val rule = it as? Map<*, *> ?: fail(Status.CANCELLED)
         require(rule.keys == setOf("field", "operator", "value"))
         require(rule["operator"] == "equals" || rule["operator"] == "differs")
-        val value = if (github) workflowValue(rule["field"], rule["value"], false) else eventValue(trigger["source"], rule["field"], rule["value"])
+        val value = if (linear) {
+            require(rule["operator"] == "equals" && linearFields.add(rule["field"]))
+            linearValue(rule["field"], rule["value"], false)
+        } else if (github) workflowValue(rule["field"], rule["value"], false) else eventValue(trigger["source"], rule["field"], rule["value"])
         rule + ("value" to value)
     })
 }
@@ -210,12 +235,18 @@ private fun eventPreview(body: Map<*, *>): String {
         }
         val fields = sample["fields"] as? Map<*, *> ?: fail(Status.CANCELLED)
         val values = fields.mapValues { (key, value) ->
-            if (trigger["source"] == workflowSource) workflowValue(key, value, true) else eventValue(trigger["source"], key, value)
+            if (trigger["source"] == linearSource) linearValue(key, value, true)
+            else if (trigger["source"] == workflowSource) workflowValue(key, value, true) else eventValue(trigger["source"], key, value)
         }
         if (trigger["source"] == workflowSource) {
             require("origin" !in sample && values["workflowId"]?.get("text") == trigger.text("scope").substringAfter('.'))
         }
         if (trigger["source"] == mergeSource) require(values["repository"]?.get("text") == trigger["scope"])
+        if (trigger["source"] == linearSource) {
+            require("origin" !in sample && ("labelId" !in values || values["labelId"]?.get("text") == trigger.text("scope").substringAfter('.')))
+            require('/' in sample.text("id") && sample.text("id").substringBefore('/') == values["issueId"]?.get("text") &&
+                linearId.matches(sample.text("id").substringAfter('/')))
+        }
         require("projectId" !in values || values["projectId"]?.get("text") == trigger["scope"])
         sample + ("fields" to values)
     }
@@ -863,6 +894,15 @@ internal class Operation private constructor(
                     fields()
                     Operation(route("automations/sources"), largeRead = true)
                 }
+                "discoverAutomationLinear" -> {
+                    fields("body")
+                    val body = args["body"] as? Map<*, *> ?: fail(Status.CANCELLED)
+                    require(body.keys - "after" == setOf("kind", "scope") && repositoryScope.matches(body.text("scope")))
+                    require(body["kind"] in setOf("workspace", "teams", "labels", "statuses"))
+                    if ("after" in body) require(body["kind"] != "workspace" &&
+                        Regex("[A-Za-z0-9_./+=:-]{1,512}").matches(body.text("after")))
+                    Operation(route("automations/sources/linear"), json.toJson(body), readOnlyPost = true)
+                }
                 "discoverAutomationWorkflows" -> {
                     fields("body")
                     val body = args["body"] as? Map<*, *> ?: fail(Status.CANCELLED)
@@ -876,12 +916,16 @@ internal class Operation private constructor(
                     fields("body")
                     val body = args["body"] as? Map<*, *> ?: fail(Status.CANCELLED)
                     val scope = body.text("scope")
-                    require(body["source"] == workflowSource)
+                    val selected = when (body["source"]) {
+                        workflowSource -> workflowScope.matches(scope)
+                        linearSource -> linearScope.matches(scope)
+                        else -> fail(Status.CANCELLED)
+                    }
                     if (name == "testAutomationSource") {
-                        require(body.keys == setOf("source", "scope") && (workflowScope.matches(scope) || repositoryScope.matches(scope)))
+                        require(body.keys == setOf("source", "scope") && (selected || repositoryScope.matches(scope)))
                         Operation(route("automations/sources/test"), json.toJson(body), readOnlyPost = true)
                     } else {
-                        require(body.keys == setOf("source", "scope", "expectedGaps") && workflowScope.matches(scope))
+                        require(body.keys == setOf("source", "scope", "expectedGaps") && selected)
                         val gaps = body.positive("expectedGaps")
                         Operation(route("automations/sources/resync"), json.toJson(body + ("expectedGaps" to gaps)))
                     }

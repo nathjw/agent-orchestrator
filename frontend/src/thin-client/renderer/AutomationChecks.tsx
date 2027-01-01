@@ -1,3 +1,5 @@
+import { linearEvidence, linearReadds, linearRule, linearSource, priorities } from "../../../../packages/product-ui/src/linear-source";
+import { LinearEvidence } from "../../../../packages/product-ui/src/LinearPicker";
 import { attemptTitle } from "../../../../packages/product-ui/src/workflow-source";
 import { mergeEvidence } from "../../../../packages/product-ui/src/automation-merge";
 import { openLinkInSystemBrowser } from "../../renderer/lib/external-link-policy";
@@ -25,8 +27,8 @@ type Links = {
 	openTask: (project: string, task: string, check: number) => void;
 };
 
-function CheckRow({ host, item, check, inspect, openTask, trigger, projectIssue }: Links & {
-	check: Check; trigger?: Trigger; projectIssue: (id: string) => Promise<string | undefined>;
+function CheckRow({ host, item, check, inspect, openTask, trigger, projectIssue, readded }: Links & {
+	check: Check; readded: boolean; trigger?: Trigger; projectIssue: (id: string) => Promise<string | undefined>;
 }) {
 	const cache = useQueryClient();
 	const connection = useHostConnection(host.hostId);
@@ -34,6 +36,7 @@ function CheckRow({ host, item, check, inspect, openTask, trigger, projectIssue 
 	const [error, setError] = useState("");
 	const { event, reason, revision, runId, stream } = check;
 	const merge = mergeEvidence(stream, event);
+	const issue = linearEvidence(stream, event);
 	const matched = reason === "matched";
 	const Icon = matched ? CircleCheck : Minus;
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -69,22 +72,23 @@ function CheckRow({ host, item, check, inspect, openTask, trigger, projectIssue 
 			<Icon className={matched ? "size-4 shrink-0 text-success" : "size-4 shrink-0 text-muted-foreground"} />
 			<span className="min-w-0 flex-1">
 				{merge?.commit && <span className="mr-2 rounded-full bg-status-merged/10 px-2 py-1 text-xs font-medium text-status-merged">Merged</span>}
-				<strong>{merge?.label ?? (attemptTitle(event) || event?.fields?.taskId?.text || check.eventId)}</strong>
+				<strong>{merge?.label ?? (issue ? issue.key + (readded ? " · Re-added · " : " · Label added · ") + priorities[issue.fields.priority.integer!] : attemptTitle(event) || event?.fields?.taskId?.text || check.eventId)}</strong>
 				{merge?.commit && <span className="block">{merge.title}<span className="block text-xs text-status-merged">AO merge confirmed · {merge.detail}</span></span>}
 				<span className={merge?.warning ? "block text-xs text-warning" : "block text-xs text-muted-foreground"}>{matched ? "Matched" : "Skipped · " + reasonText(reason, event)} · v{revision}</span>
 			</span>
 			<time className="text-xs text-muted-foreground" dateTime={check.checkedAt}>{time(check.checkedAt, zone)}</time>
 			<ChevronRight className="size-4 shrink-0 text-muted-foreground group-open/check:rotate-90" />
 		</summary>
+		<LinearEvidence evidence={issue} />
 		<p className="text-xs select-text">{stream} · {check.eventId}</p>
 		{event ? <>
 			<p>Occurred · {time(event.occurredAt, zone, true)}</p>
-			<Evidence sample={event} names={trigger?.filters?.map(f => f.field)} />
+			{!issue && <Evidence sample={event} names={trigger?.filters?.map(f => f.field)} />}
 		</> : <p>Event details unavailable.</p>}
 		<p className="font-medium">Filter revision {revision}</p>
 		{trigger && trigger.source + "@" + trigger.scope === stream ? <>
-			<p>{trigger.match === "any" ? "Match any" : "Match all"}</p>
-			{eventFilters(trigger).map((filter, i) => <p key={i} className="select-text whitespace-pre-wrap">{filter}</p>)}
+			<p>{trigger.source === linearSource ? linearRule(trigger) : trigger.match === "any" ? "Match any" : "Match all"}</p>
+			{trigger.source !== linearSource && eventFilters(trigger).map((filter, i) => <p key={i} className="select-text whitespace-pre-wrap">{filter}</p>)}
 		</> : <p>Original filters unavailable.</p>}
 		<div className="flex flex-wrap gap-2">
 			{merge?.url && <Button variant="ghost" onClick={() => void openLinkInSystemBrowser(merge.url!)}>View merged PR</Button>}
@@ -113,6 +117,7 @@ export function Checks({ versions, ready, target, ...props }: Links & {
 			: "The source project is unavailable on this host.";
 	});
 	const rows = [...new Map(history.data?.pages.flatMap(p => p.checks).map(c => [c.sequence, c])).values()];
+	const readded = linearReadds(rows);
 	const online = host.status === "connected";
 	const previous = useAutomationVersions(host, item.id, versions && rows.some(c => c.revision !== item.revision));
 	const revisions = new Map(previous.data?.pages.flatMap(p => p.versions).map(v => [v.revision, v.trigger]));
@@ -134,9 +139,9 @@ export function Checks({ versions, ready, target, ...props }: Links & {
 		{online && history.error && <ReadError cached={!!history.data} error={history.error} retry={() => void history.refetch()} />}
 		{history.data && !rows.length && !history.error && <div className={emptyClass}>
 			<Zap /><strong className="text-foreground">No events checked yet</strong>
-			<p>New completions will appear here after polling.</p>
+			<p>{item.trigger?.source === linearSource ? "Only recorded additions appear here. Retained labels don’t create checks." : "New completions will appear here after polling."}</p>
 		</div>}
-		<div className="divide-y">{rows.map(check => <CheckRow key={check.sequence} {...props} check={check} projectIssue={projectIssue}
+		<div className="divide-y">{rows.map(check => <CheckRow key={check.sequence} {...props} check={check} readded={readded.has(check.sequence)} projectIssue={projectIssue}
 			trigger={check.revision === item.revision ? item.trigger : revisions.get(check.revision)} />)}</div>
 		{online && history.hasNextPage && <Button variant="quiet" disabled={history.isFetching} onClick={() => void history.fetchNextPage()}>Load older checks</Button>}
 		{online && previous.isEnabled && previous.error && <ReadError error={previous.error} cached retry={() => void previous.refetch()} />}

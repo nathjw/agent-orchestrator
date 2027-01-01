@@ -1,3 +1,5 @@
+import { frozenLinear, linearRule, linearSource } from "../../packages/product-ui/src/linear-source";
+import { LinearEvidence } from "../../packages/product-ui/src/LinearPicker";
 import { frozenAttempt } from "../../packages/product-ui/src/workflow-source";
 import { frozenMerge } from "../../packages/product-ui/src/automation-merge";
 import { ConversationEvidence, FileEvidence } from "../../packages/product-ui/src/ScheduleContext";
@@ -223,6 +225,8 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				<ConversationEvidence run={run} settings={settings} />
 				<FileEvidence run={run} name={settings?.checkpointName} reader={savedFileReader(query.verified ? client : undefined, owner, evidence.open)} />
 				<RunLinks row={run} project={owner} client={query.verified ? client : undefined} open={nav.open} files={reports(turn?.artifacts, run, settings?.checkpointName)} />
+				{run && <LinearEvidence evidence={frozenLinear(run, detail.brief)} />}
+				{settings?.trigger?.source === linearSource && <small className="schedule-prompt">{linearRule(settings.trigger)}</small>}
 				{attempt && <div className="schedule-prompt attempt-reference">{attempt}</div>}
 				<Timeline {...detail} />
 				{settings ? <VersionFacts row={settings} run={run} effective={turn?.effectiveApprovalMode} /> : <p>Historical settings unavailable. The original model and instructions are unknown.</p>}

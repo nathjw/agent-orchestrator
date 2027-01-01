@@ -20,13 +20,13 @@ import type { useAutomationAgent } from "./useAutomationAgent";
 const usePending = create<Record<string, Decision | undefined>>(() => ({}));
 
 type Props = {
-	host: RemoteHost; item: Automation; caps: Capabilities; enabled: boolean;
+	host: RemoteHost; item: Automation; caps: Capabilities; enabled: boolean; sourceUnavailable?: boolean;
 	recheckCapabilities: () => Promise<Capabilities | undefined>;
 	selection: ReturnType<typeof useAutomationAgent>; context?: boolean; checkpointRun?: RunDetail["run"]; detail?: RunDetail;
 	inspect?: (run: HistoryRun) => void; edit?: () => void;
 };
 
-export function AutomationControls({ host, item, caps, enabled, selection, detail, context, checkpointRun, inspect, edit, recheckCapabilities }: Props) {
+export function AutomationControls({ host, item, caps, enabled, sourceUnavailable, selection, detail, context, checkpointRun, inspect, edit, recheckCapabilities }: Props) {
 	const run = checkpointRun ?? detail?.run;
 	const checkpoint = context || run && saveFailed(run);
 	const scope = JSON.stringify([host.hostId, host.url, item.id, item.createdAt, run?.id, !!checkpoint]);
@@ -67,10 +67,11 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 	const original = prior ? originalQuery.data : detail;
 	const regular = caps.runControls && caps.runDetail;
 	const archived = !!item.archivedAt;
-	const actions: Action[] = checkpoint ? (supportsContext(caps) ? checkpointActions(item, run) : [])
+	const available: Action[] = checkpoint ? (supportsContext(caps) ? checkpointActions(item, run) : [])
 		: !regular ? []
 		: run ? runActions(run, archived, !!detail?.settings && (!run.retryOf || !!prior), !!detail?.turn)
 		: archived ? ["restore"] : ["run-now", "archive"];
+	const actions = sourceUnavailable && !checkpoint ? available.filter(a => !launches(a)) : available;
 	const access = useDraftAccess(host, caps, item.projectId, launch && !checking ? draftGrant : undefined);
 	const issue = access.issue || selection.problem || conversationIssue(selection.choice, item, item) || workspaceIssue(caps, item.projectId, item.projectId);
 	const outdated = request && (request.automationId !== item.id || request.createdAt !== item.createdAt || request.runId !== run?.id ||

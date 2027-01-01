@@ -354,6 +354,7 @@ export async function checkAutomations({ page, button, before, capture, back, un
 	await button("Menu").tap();
 	await page.locator(".drawer .sheet-content").evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
 	if (process.argv.includes("--proposals")) return checkProposals({ page, button, back, shot, unfold, before });
+	if (process.argv.includes("--linear-events")) return checkLinearEvents({ page, button, back, shot, before, unfold });
 	if (process.argv.includes("--github-events")) return checkWorkflowEvents({ page, button, back, shot, before, unfold });
 	if (process.argv.includes("--events")) {
 		await button("Automations").tap();
@@ -2119,4 +2120,134 @@ async function checkWorkflowEvents({ page, button, back, shot, before, unfold })
 	await button("Checks").tap();
 	await page.getByText("Run 982 · Attempt 1").waitFor();
 	console.log("GitHub workflow, host samples, checks, rate limit, gap confirmation and split navigation passed");
+}
+
+async function checkLinearEvents({ page, button, back, shot, before, unfold }) {
+	const id = n => "11111111-1111-4111-8111-11111111111" + n;
+	const root = "a".repeat(64);
+	await page.evaluate(({ root, ids }) => {
+		const [workspaceId, teamId, other, label, status, ops] = ids;
+		const at = "2026-12-16T22:28:50Z";
+		const source = { id: "linear.issue.label.added", scope: root, permission: "automation.linear.read", resource: workspaceId,
+			discoverLinear: true, fields: ["priority", "teamId", "labelId", "issueId", "issueKey", "statusId"].map(name =>
+				({ name, type: name === "priority" ? "integer" : "text", operators: ["equals", "differs"] })) };
+		const health = { more: false, gaps: 0 };
+		window.taskSources = [{ source, health }];
+		window.inspection = true;
+		const previous = window.automationReply;
+		window.automationReply = (op, args, reply) => {
+			const ok = body => { reply({ status: 200, body }); return true; };
+			if (op === "discoverAutomationLinear") {
+				if (window.linearDenied) return ok({ health: { ...health, failure: "access_revoked" } });
+				const catalog = { workspaceId, workspaceName: "Engineering", health: { ...health, succeededAt: at } };
+				const { kind, after } = args.body;
+				if (kind === "teams") return ok({ ...catalog, choices: [{ id: teamId, name: "ENG" }, { id: ops, name: "OPS" }] });
+				if (kind === "statuses") return ok({ ...catalog, choices: window.staleStatus ? [] : [{ id: status, name: "Backlog", teamId }] });
+				const row = id => ({ id, name: "agent-ready", teamId, scope: root + "." + id });
+				if (window.deferLabels) {
+					window.deferLabels = false;
+					window.releaseLabels = () => ok({ ...catalog, choices: [row(label)] });
+					return true;
+				}
+				return ok({ ...catalog, choices: after ? [row(label)] : [row(other)], nextCursor: after ? undefined : "more" });
+			}
+			if (op === "previewAutomationEvents") {
+				window.previewed = args.body;
+				return ok({ decisions: ["matched", "filter", "required", "matched", "filter"].map(reason => ({ reason, matched: reason === "matched" })) });
+			}
+			if (op === "createAutomation") window.taskSources.push({ source: { ...source, discoverLinear: false,
+				labelId: label, scope: root + "." + label }, health });
+			if (op === "listAutomationChecks" || op === "getAutomationRun" || op === "listAutomationRuns") {
+				const event = window.previewed.samples[0];
+				const later = window.previewed.samples[3];
+				const run = { id: "matched", automationId: args.automationId, scheduledFor: at, status: "completed", source: "event", revision: 1, attemptCount: 1 };
+				const scope = root + "." + label;
+				if (op === "listAutomationChecks") return ok({ checks: [
+					{ sequence: 2, checkedAt: at, event: later, eventId: later.id, reason: "queue_limit", stream: source.id + "@" + scope, revision: 1 },
+					{ sequence: 1, checkedAt: at, event, eventId: event.id,
+					runId: run.id, reason: "matched", stream: source.id + "@" + scope, revision: 1 }] });
+				if (op === "listAutomationRuns") return ok({ runs: [run] });
+				return ok({ run, brief: JSON.stringify({ trigger: { runId: run.id, automationId: run.automationId, revision: 1,
+					event: { ...event, source: source.id, scope } } }) });
+			}
+			return previous(op, args, reply);
+		};
+	}, { root, ids: Array.from({ length: 6 }, (_, i) => id(i)) });
+	await button("Automations").tap();
+	await button("New automation").tap();
+	await page.getByRole("textbox", { name: "Title", exact: true }).fill("Urgent ticket intake");
+	await page.getByRole("textbox", { name: "Instructions", exact: true }).fill("Triage this issue.");
+	await button(/^Weekdays/).tap();
+	if (before) return shot("linear-before");
+	const choice = name => page.getByRole("combobox", { name, exact: true });
+	await choice("Trigger").selectOption("linear");
+	await page.evaluate(() => { window.deferLabels = true; });
+	await choice("Team").selectOption(id(1));
+	await page.waitForFunction(() => !!window.releaseLabels);
+	await choice("Team").selectOption(id(5));
+	await page.evaluate(() => window.releaseLabels());
+	await button("More labels").tap();
+	assert.equal(await choice("Label").locator("option").count(), 1);
+	await choice("Team").selectOption(id(1));
+	await button("More labels").tap();
+	await choice("Label").selectOption(id(3));
+	assert.match(await choice("Label").locator("option:checked").innerText(), /agent-ready · 1111/);
+	await choice("Priority").selectOption("1");
+	await choice("Status").selectOption(id(4));
+	await shot("linear-trigger");
+	await button("Test filters").tap();
+	await page.getByText(/Would run · Label added/).waitFor();
+	await page.getByText(/Re-added after removal/).waitFor();
+	await page.getByText(/Label already present/).waitFor();
+	await page.getByText(/Priority is Medium/).waitFor();
+	await page.getByText(/Different status/).waitFor();
+	await shot("linear-preview");
+	assert.equal(await page.evaluate(() => window.scheduleWrites.length), 0);
+	await back();
+	await page.evaluate(() => { window.staleStatus = true; });
+	await button("Refresh connection").tap();
+	await page.getByText(/Status unavailable/).waitFor();
+	assert.ok(await button("Test filters").isDisabled());
+	await page.evaluate(() => { window.staleStatus = false; });
+	await button("Refresh connection").tap();
+	await choice("Status").waitFor();
+	await button("Close Trigger").tap();
+	await button("Create automation").tap();
+	await button("Checks").tap();
+	const [saved] = await page.evaluate(() => window.scheduleWrites);
+	assert.equal(saved.trigger.scope, root + "." + id(3));
+	assert.deepEqual(saved.trigger.filters.map(f => f.value), [{ text: id(1) }, { integer: 1 }, { text: id(4) }]);
+	await page.getByText(/first check sets a baseline/).waitFor();
+	await page.getByText("Awaiting baseline", { exact: true }).waitFor();
+	await page.evaluate(() => {
+		window.taskSources[1].health = { more: false, gaps: 0, checkedAt: "2026-12-16T22:28:50Z", succeededAt: "2026-12-16T22:28:50Z", nextPollAt: "2026-12-16T22:29:52Z" };
+		window.ordered("");
+	});
+	await page.getByText("Listening", { exact: true }).waitFor();
+	await page.getByText("ENG-324 · Label added").waitFor();
+	await page.getByText("ENG-324 · Re-added").waitFor();
+	await shot("linear-checks");
+	await button("View run · matched").tap();
+	await page.getByText("View ENG-324 · Issue evidence").tap();
+	await page.getByText(/History entry ·/).waitFor();
+	await shot("linear-run");
+	await back();
+	await button("Runs").tap();
+	await button(/Completed.*Event/).tap();
+	await page.getByText("View ENG-324 · Issue evidence").waitFor();
+	await back();
+	await button("Menu").tap();
+	await button("Settings").tap();
+	await page.getByText("Light", { exact: true }).tap();
+	await back();
+	await unfold();
+	await button("Checks").tap();
+	await page.getByText("Listening", { exact: true }).waitFor();
+	await page.evaluate(() => { window.linearDenied = true; });
+	await button("Check connection").tap();
+	await page.getByText(/reconnect the workspace/).waitFor();
+	await page.locator(".next-schedule").scrollIntoViewIfNeeded();
+	await shot("linear-access");
+	assert.equal(await page.evaluate(() => window.scheduleWrites.length), 1);
+	console.log("Linear scope changes, duplicate names, filters, stale status, baseline, linked run and split access warning passed");
 }

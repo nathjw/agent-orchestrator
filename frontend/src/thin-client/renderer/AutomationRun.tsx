@@ -1,3 +1,5 @@
+import { frozenLinear } from "../../../../packages/product-ui/src/linear-source";
+import { LinearEvidence } from "../../../../packages/product-ui/src/LinearPicker";
 import { frozenAttempt } from "../../../../packages/product-ui/src/workflow-source";
 import { frozenMerge } from "../../../../packages/product-ui/src/automation-merge";
 import { ConversationEvidence, FileEvidence } from "../../../../packages/product-ui/src/ScheduleContext";
@@ -125,6 +127,8 @@ function recordedEvent({ run, brief }: RunDetail) {
 
 function runInput(detail: RunDetail) {
 	const { run } = detail;
+	const issue = frozenLinear(run, detail.brief);
+	if (issue) return "Linear · " + issue.key + " · Label added";
 	const event = frozenAttempt(run, detail.brief) ?? frozenMerge(detail.brief, run) ?? recordedEvent(detail);
 	if (event) return event;
 	if (run.source === "retry") return "Retry input unavailable";
@@ -149,6 +153,7 @@ function FrozenBrief({ detail, input }: { detail: RunDetail; input?: string }) {
 				<p className="select-text whitespace-pre-wrap">{settings?.prompt || "Unavailable"}</p>
 				<strong className="border-t pt-4">{label}</strong>
 				{input && <p className="select-text whitespace-pre-wrap">{input}</p>}
+				{detail && <LinearEvidence evidence={frozenLinear(detail.run, detail.brief)} />}
 				<p className="select-text">{run.automationId} · {time(run.scheduledFor, settings?.timezone || "UTC", true)}</p>
 				{brief ? <details className="space-y-2">
 					<summary className="cursor-pointer font-medium">Frozen brief and trigger</summary>
@@ -188,6 +193,7 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 			<li><CalendarClock /><div>
 				<strong>{label} · {when(run.scheduledFor)}</strong>
 				{input && <p className="select-text whitespace-pre-wrap">{input}</p>}
+				{detail && <LinearEvidence evidence={frozenLinear(detail.run, detail.brief)} />}
 				{settings ? <p>Saved definition · v{settings.revision} · {settings.trigger && settings.trigger.kind !== "timer"
 					? eventSummary(settings.trigger) : `${schedule(settings.rrule)} · ${settings.timezone}`}</p>
 					: <>Original schedule unavailable{run.revision && " · v" + run.revision}</>}

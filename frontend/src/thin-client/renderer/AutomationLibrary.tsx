@@ -1,3 +1,5 @@
+import { disconnected, linearBaseline, linearCoverage, linearSource, linearTitle } from "../../../../packages/product-ui/src/linear-source";
+import { useLinearPicker } from "../../../../packages/product-ui/src/LinearPicker";
 import { connectedHost } from "../../renderer/lib/host-clients";
 import { workflowLabel } from "../../../../packages/product-ui/src/WorkflowPicker";
 import { EventSources } from "../../../../packages/product-ui/src/EventSources";
@@ -5,7 +7,7 @@ import { healthLabel, workflowSource } from "../../../../packages/product-ui/src
 import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
 import { Checks } from "./AutomationChecks";
 import { EventCard, SavedEventTest, PollStatus } from "./AutomationEvents";
-import { supportedSource, eventTrigger, timerTrigger } from "./automation-events";
+import { subscription, supportedSource, eventTrigger, timerTrigger } from "./automation-events";
 import { conversationIssue, supportsContext } from "../../../../packages/product-ui/src/schedule-conversation";
 import { ProposalNavigation } from "./AutomationReceipts";
 import { ScheduleContext } from "../../../../packages/product-ui/src/ScheduleContext";
@@ -38,7 +40,7 @@ import { cn } from "../../renderer/lib/utils";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import {
-	checkWorkflow, ConversationError, MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useConversationSource, useAutomationRuns, useAutomations, useEventSources, type Automation, type Capabilities, type HistoryRun, type RunDetail, type Run,
+	checkEventSource, discoverLinear, ConversationError, MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useConversationSource, useAutomationRuns, useAutomations, useEventSources, type Automation, type Capabilities, type HistoryRun, type RunDetail, type Run,
 } from "./automation-queries";
 import { canToggle, editable, previewInput, startEditing, supported, type Editing } from "./automation-draft";
 import { AutomationControls } from "./AutomationControls";
@@ -321,7 +323,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 						{sources.error && <ReadError error={sources.error} cached={!!sources.data} retry={() => void sources.refetch()} />}
 						{sources.data && <EventSources owner={connectedHost(host.hostId)} key={JSON.stringify([host.hostId, host.url, host.revision, connected])}
 							entries={sources.data} items={query.data ?? []} current={connected && !sources.error && !query.error && !!query.data}
-							refresh={() => void sources.refetch()} check={(scope, gaps) => checkWorkflow(host, scope, gaps)}
+							refresh={() => void sources.refetch()} check={(scope, gaps, linear) => checkEventSource(host, scope, gaps, linear)}
 							consumer={item => <Button key={item.id} variant="quiet" data-row={"list-" + item.id} onClick={() => select(item.id, false)}>
 								{item.displayName} · {status(item)}<ChevronRight /></Button>}
 							button={(label, click, disabled) => <Button variant="quiet" disabled={disabled} onClick={click}>{label}</Button>}
@@ -362,7 +364,7 @@ function ScheduleRow({ item, project, active, onClick }: {
 }) {
 	const event = item.trigger?.kind === "event" ? item.trigger : undefined;
 	const Icon = !item.enabled ? Pause : event ? Zap : CalendarClock;
-	const summary = event?.source === workflowSource ? "GitHub · Workflow completed" : eventTrigger(event) ? "Event trigger · " + event?.scope : event ? eventSummary(event)
+	const summary = event?.source === linearSource ? linearTitle : event?.source === workflowSource ? "GitHub · Workflow completed" : eventTrigger(event) ? "Event trigger · " + event?.scope : event ? eventSummary(event)
 		: timerTrigger(item.trigger) ? schedule(item.rrule) : "Unknown trigger";
 	return <Pressable data-row={(project ? "list-" : "rail-") + item.id} className={cn(rowClass, active && "bg-interactive-active")}
 		aria-current={active ? "page" : undefined} onClick={onClick}>
@@ -410,6 +412,9 @@ function Detail({
 	const catalog = useEventSources(host, knownEvent);
 	const entry = supportedSource(item?.trigger, catalog.data);
 	const event = item?.trigger?.kind === "event" ? item.trigger : undefined;
+	const isLinear = event?.source === linearSource;
+	const linear = useLinearPicker(connected && !catalog.error && !query.error ? JSON.stringify([host.hostId, host.url, host.revision, item?.revision]) : "",
+		catalog.data ?? [], isLinear ? subscription(event) : undefined, (body, signal) => discoverLinear(host, body, signal));
 	const scheduled = !!item && (timer || !!event) && canToggle(item);
 	const selection = useAutomationAgent(host, scheduled ? caps : undefined, item);
 	const source = useConversationSource(host, item, !!caps?.runDetail && !selectedRun);
@@ -426,16 +431,27 @@ function Detail({
 	const tab = tabs.includes(view.tab) ? view.tab : "Overview";
 	const canEdit = canWrite && (item.target === "worktree" ? !!caps?.worktree : !!caps?.standalone) && item === query.data && !query.error;
 	const stale = !connected || !!query.error || item !== query.data || !!catalog.error || !entry || !!entry.health.resyncRequired;
-	const checking = connected && (catalog.isPending || query.isPending);
+	const checking = connected && (catalog.isPending || query.isPending || !!isLinear && linear.loading);
+	const unavailableLinear = isLinear && (!linear.ready || item.enabled && !!entry?.health.failure);
 	const allowEdit = editable(item) && (!knownEvent || !stale);
+	const card = knownEvent && event && <EventCard linearSummary={linear.summary} workflow={workflowLabel(connectedHost(host.hostId), event.scope)}
+		resource={entry?.source.resource} trigger={event} enabled={item.enabled && !item.archivedAt}
+		status={item.archivedAt || !item.enabled ? "Paused" : checking ? "Checking source…" : stale || unavailableLinear ? "Source unavailable" :
+			isLinear && (!entry?.health.succeededAt || entry.health.gaps > 0 && !entry.health.nextPollAt) ? "Awaiting baseline" : entry?.source.workflowId ? healthLabel(entry.health) : "Listening"} />;
 	const eventTools = knownEvent && event && <>
 		{checking ? <Loading label="source" /> : <PollStatus item={item} entry={entry} stale={stale} />}
-		{!checking && stale && connected && <Button variant="quiet" onClick={() => { void catalog.refetch(); void query.refetch(); }}>Check connection</Button>}
-		{!stale && entry && <SavedEventTest host={host} source={entry.source} item={item} />}
+		{isLinear && <>
+			<p className="text-xs text-muted-foreground">{linearBaseline} {entry?.source.coverage || linearCoverage}</p>
+			{!checking && (linear.error || !entry) && <p role="alert" className="text-warning">{linear.error || disconnected}</p>}
+			{linear.continueSearch && <Button variant="quiet" onClick={linear.continueSearch}>Continue checking Linear</Button>}
+			{allowEdit && canEdit && <Button variant="quiet" onClick={() => openEditor(item)}>Review team and label</Button>}
+		</>}
+		{!checking && (stale || unavailableLinear) && connected && <Button variant="quiet" onClick={() => { linear.refresh(); void catalog.refetch(); void query.refetch(); }}>Check connection</Button>}
+		{!stale && !unavailableLinear && entry && <SavedEventTest host={host} source={entry.source} item={item} />}
 	</>;
 	const unavailable = selection.problem || (savedPreview.error instanceof ConversationError && savedPreview.error.message) || (caps && conversationIssue(selection.choice, item, item)) || (caps && workspaceIssue(caps, item.projectId, item.projectId));
 	const controls = caps && (caps.runControls && caps.runDetail || supportsContext(caps)) && chat && {
-		host, item, caps, selection, inspect, recheckCapabilities, enabled: connected && canWrite && item === query.data && !query.error && !query.isFetching,
+		host, item, caps, selection, inspect, recheckCapabilities, sourceUnavailable: isLinear && (stale || unavailableLinear), enabled: connected && canWrite && item === query.data && !query.error && !query.isFetching,
 		edit: canEdit && allowEdit ? () => openEditor(item) : undefined,
 	};
 	return <>
@@ -452,7 +468,7 @@ function Detail({
 			</div>
 			{controls && caps?.runControls && caps.runDetail && !selectedRun && <AutomationControls {...controls} />}
 			{scheduled && <>
-				<Button variant="secondary" disabled={!canEdit || (!item.enabled && (knownEvent && stale || !selection.ready || !!(controls && item.latestRun?.held)))}
+				<Button variant="secondary" disabled={!canEdit || (!item.enabled && (knownEvent && (stale || unavailableLinear) || !selection.ready || !!(controls && item.latestRun?.held)))}
 					onClick={() => openEditor(item, true)}>{item.enabled ? "Pause" : "Resume"}</Button>
 				{editable(item) && <Button data-edit variant="secondary" disabled={!canEdit || !allowEdit} onClick={() => openEditor(item)}><Pencil />Edit</Button>}
 			</>}
@@ -476,8 +492,7 @@ function Detail({
 				<div className="min-w-0">
 					<TabsContent value="Overview" className="space-y-4">
 						{knownEvent && event ? <>
-							<EventCard workflow={workflowLabel(connectedHost(host.hostId), event.scope)} resource={entry?.source.resource} trigger={event} enabled={item.enabled && !item.archivedAt}
-								status={item.archivedAt || !item.enabled ? "Paused" : checking ? "Checking source…" : stale ? "Source unavailable" : entry?.source.workflowId ? healthLabel(entry.health) : "Listening"} />
+							{card}
 							{eventTools}
 						</> : event ? <div className="space-y-2 rounded-xl border bg-muted/50 p-4">
 							<span className="flex items-center gap-2"><Zap className="size-4" />Event source</span>
@@ -503,6 +518,7 @@ function Detail({
 						<Button variant="quiet" onClick={() => update({ tab: "Runs" })}><History />View run history</Button>
 					</TabsContent>
 					{knownEvent && <TabsContent value="Checks" className="space-y-3">
+						{isLinear && card}
 						<h2 className="font-semibold">Recent checks</h2>
 						{eventTools}
 						<Checks {...runProps} versions={!!caps?.versions} ready={runsReady} target={checkTarget} openTask={openTask} />

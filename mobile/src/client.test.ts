@@ -891,3 +891,23 @@ it("guards the draft destination without requiring the merge repository to be a 
 	guard.dispose();
 	client.close();
 });
+
+it("isolates Linear discovery and confirmed resync by pairing generation", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	client.reconciled(0);
+	const scope = "e".repeat(64);
+	const body = { scope, kind: "labels", after: "page2" } as const;
+	const read = client.read("discoverAutomationLinear", { body });
+	expect(f.sent.at(-1)).toMatchObject({ ...a, args: { body } });
+	f.deliver({ generation: b.generation, status: 200, body: { workspaceName: "other" } });
+	f.reply({ workspaceName: "Engineering" });
+	expect((await read).body.workspaceName).toBe("Engineering");
+	const guard = client.guard("", []);
+	const resync = { source: "linear.issue.label.added", scope: scope + ".11111111-1111-4111-8111-111111111111", expectedGaps: 1 } as const;
+	const write = client.write("resyncAutomationSource", { body: resync }, guard);
+	expect(f.sent.at(-1)).toMatchObject({ ...a, args: { body: resync } });
+	client.close();
+	await expect(write).rejects.toThrow();
+	guard.dispose();
+});

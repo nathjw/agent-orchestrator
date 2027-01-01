@@ -1,9 +1,11 @@
+import { useLinearPicker } from "../../packages/product-ui/src/LinearPicker";
+import { linearSource } from "../../packages/product-ui/src/linear-source";
 import { EventSources } from "../../packages/product-ui/src/EventSources";
 import { mergeSource } from "../../packages/product-ui/src/automation-merge";
 import { workflowSource } from "../../packages/product-ui/src/workflow-source";
 import { cleanRun, conversationIssue, nextConversation } from "../../packages/product-ui/src/schedule-conversation";
 import { draftPermission } from "../../packages/product-ui/src/schedule-drafts";
-import { checksPage, completion, knownEventTrigger, sourceFor, supportedTrigger, timer, triggerLabel } from "./automationEvents";
+import { eventDraft, checksPage, completion, knownEventTrigger, sourceFor, supportedTrigger, timer, triggerLabel } from "./automationEvents";
 import { CheckRows, EventStatus } from "./AutomationChecks";
 import { conversationSummary, disposable, setupFailure, workspaceFields } from "../../packages/product-ui/src/schedule-workspace";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
@@ -77,9 +79,9 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 					{author.sources.value && <EventSources owner={client} key={JSON.stringify([client?.scope, client?.continuity])}
 						entries={author.sources.value} items={query.value?.rows ?? []} refresh={refresh}
 						current={author.sources.verified && query.verified && !query.value?.cursor && author.ready}
-						check={async (scope, expectedGaps) => {
+						check={async (scope, expectedGaps, linear) => {
 							if (!client) throw new Error();
-							const body = { source: workflowSource, scope } as const;
+							const body = { source: linear ? linearSource : workflowSource, scope } as const;
 							if (expectedGaps === undefined) return (await client.read("testAutomationSource", { body })).body;
 							const guard = client.guard("", []);
 							try {
@@ -212,8 +214,13 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	}, [query.verified, definition, target, nav]);
 	const event = definition && !timer(definition.trigger) ? definition.trigger : undefined;
 	const author = useAuthoring(client, target, !!event);
-	const showChecks = event?.kind === "event" && (event.source === completion || event.source === mergeSource || event.source === workflowSource);
+	const showChecks = event?.kind === "event" && (event.source === linearSource || event.source === completion || event.source === mergeSource || event.source === workflowSource);
 	const source = showChecks ? sourceFor(author.sources.value, event.scope, event.source) : undefined;
+	const isLinear = event?.source === linearSource;
+	const linear = useLinearPicker(client && query.verified ? JSON.stringify([client.scope, client.continuity, definition?.revision]) : "",
+		author.entries ?? [], isLinear && knownEventTrigger(event) && !author.visible ? eventDraft(event) : undefined,
+		async (body, signal) => (await client!.read("discoverAutomationLinear", { body }, signal)).body);
+	const unavailableLinear = isLinear && (!linear.ready || !!definition?.enabled && !!source?.health.failure);
 	const standalone = definition?.target === "standalone";
 	const canEdit = definition && author.c && !!editable(definition, author.c, author.entries);
 	if (standalone) projectLabel = "No repository";
@@ -250,7 +257,9 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const history = useAutomationPages(!target.run && (runs || listWork || context) && query.verified ? client : undefined,
 		historyScope, (api, signal, cursor) => historyPage(api, signal, cursor, target.automationId));
 	const versionScope = { ...scope, form: "automation-versions" };
-	const saved = useAutomationPages(!target.run && versions && query.verified && author.catalog.verified ? client : undefined,
+	const pastRules = checks && support?.versions && decisions.value?.rows.some(r =>
+		r.stream.startsWith(linearSource + "@") && r.revision !== definition?.revision);
+	const saved = useAutomationPages(!target.run && (versions || pastRules) && query.verified && author.catalog.verified ? client : undefined,
 		versionScope, (api, signal, cursor) => versionPage(api, signal, cursor, target));
 	const loaded = history.value?.rows ?? [];
 	const work = listWork && loaded.length ? loaded : latest ? [latest] : [];
@@ -279,7 +288,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 		<ChevronDown />Load older runs</button>;
 	const status = <ReadStatus query={query} name="automation" client={client} />;
 	const controlProps = controllable && definition && { caps: author.c, regular: support.runControls, detailed, contextSupport: support.context, client, row: definition, target, nav, agent, host: host.label,
-		sourceUnavailable: !!event && !supportedTrigger(event, author.entries),
+		sourceUnavailable: unavailableLinear || !!event && !supportedTrigger(event, author.entries),
 		edit: canEdit ? () => author.start(definition) : undefined };
 	const editor = author.visible && <AutomationEditor author={author} draft={author.visible} host={host.label} row={definition}
 		reset={controlProps && <AutomationControls {...controlProps} context current={query.verified} />}
@@ -337,9 +346,10 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 			{author.catalog.error && !author.catalog.error.unsupported &&
 				<ReadStatus query={author.catalog} name="automation support" client={client} />}
 			{definition && <section className="schedule-detail">
-				{event && (overview || checks) && <EventStatus row={definition} entry={source} client={client}
+				{event && (overview || checks) && <EventStatus row={definition} entry={source} client={client} linear={isLinear ? linear : undefined}
+					review={isLinear && canEdit && query.verified ? () => author.start(definition) : undefined}
 					current={query.verified && author.sources.verified} failed={!!(author.sources.error || query.error)}
-					refresh={() => { query.refresh(); author.sources.refresh(); }} />}
+					refresh={() => { linear.refresh(); query.refresh(); author.sources.refresh(); }} />}
 				{context ? <>
 					<ReadStatus query={history} name="run history" client={client} />
 					<ScheduleContext receipt={chatSource} item={definition} rows={loaded} limit={support?.author?.checkpointMaxBytes}
@@ -359,9 +369,11 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 				</> : checks ? <>
 					<strong>Recent checks</strong>
 					<ReadStatus query={decisions} name="checks" client={client} />
-					{decisions.verified && !decisions.value?.rows.length && <p>No events checked yet.</p>}
-					<CheckRows rows={decisions.value?.rows ?? []} target={target} nav={nav} detailed={detailed}
+					{decisions.verified && !decisions.value?.rows.length && <p>{isLinear ? "Only recorded additions appear here. Retained labels don’t create checks." : "No events checked yet."}</p>}
+					<CheckRows definition={definition} versions={saved.value?.rows} rows={decisions.value?.rows ?? []} target={target} nav={nav} detailed={detailed}
 						client={query.verified && decisions.verified && author.catalog.verified ? client : undefined} />
+					{pastRules && saved.value?.cursor && <button className="ghost" disabled={!saved.verified || saved.loading}
+						onClick={saved.more}>Load older filters</button>}
 					{decisions.value?.cursor && <button className="ghost" disabled={!decisions.verified || decisions.loading}
 						onClick={decisions.more}><ChevronDown />Load older checks</button>}
 				</> : versions ? <>
@@ -442,7 +454,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 		</ReadingPane>
 		{evidence.viewer}
 		{overview && definition && author.c && (canEdit || canPauseTaskTrigger(definition, author.c)) &&
-			<ScheduleState canEdit={!!canEdit} agent={agent} author={author} row={definition} current={query.verified} held={!!controls && !!held.length}
+			<ScheduleState unavailableLinear={unavailableLinear} canEdit={!!canEdit} agent={agent} author={author} row={definition} current={query.verified} held={!!controls && !!held.length}
 				refresh={query.refresh} confirmed={nav.confirmed} />}
 		{overview && author.draft && !canEdit && <button className="secondary" onClick={() => author.start()}>Continue editing</button>}
 		{editor}

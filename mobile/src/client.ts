@@ -58,6 +58,7 @@ export type EventTrigger = {
 	scope: string; match: "all" | "any"; filters?: EventRule[];
 } & ({ source: "ao.task.completed"; permission: "automation.task-completions.read" } |
 	{ source: "ao.pr.merged"; permission: "automation.pr-merges.read" } |
+	{ source: "linear.issue.label.added"; permission: "automation.linear.read" } |
 	{ source: "github.workflow.completed"; permission: "automation.github-actions.read" });
 type EventFields = { trigger: EventTrigger; timezone?: never; rrule?: never };
 export type NewAutomation = Pick<GrantChange, "draftGrant"> & Authored & { enabled: boolean } &
@@ -259,8 +260,9 @@ interface Reads {
 	getAutomationCapabilities: { projectId?: string };
 	previewAutomation: { body: PreviewFields };
 	listAutomationSources: Record<string, never>;
+	discoverAutomationLinear: { body: Schema["DiscoverLinearRequest"] };
 	discoverAutomationWorkflows: { body: Schema["DiscoverWorkflowsRequest"] };
-	testAutomationSource: { body: { source: "github.workflow.completed"; scope: string } };
+	testAutomationSource: { body: { source: "github.workflow.completed" | "linear.issue.label.added"; scope: string } };
 	previewAutomationEvents: { body: { trigger: EventTrigger; samples: EventSample[]; automationId?: string } };
 	listAutomationChecks: Path<"listAutomationChecks"> & AutomationPage;
 	listAutomations: AutomationPage & ({ projectId?: string } | { archived: true });
@@ -291,7 +293,7 @@ type Controls = { [K in DefinitionAction | RunAction]: Path<K> & {
 		(K extends RunAction ? { expectedAttempt: number } : unknown) & (K extends "skipAutomationRun" ? { reason: string } : unknown)
 } };
 type Mutations = Controls & {
-	resyncAutomationSource: { body: { source: "github.workflow.completed"; scope: string; expectedGaps: number } };
+	resyncAutomationSource: { body: { source: "github.workflow.completed" | "linear.issue.label.added"; scope: string; expectedGaps: number } };
 	createAutomation: { body: NewAutomation };
 	updateAutomation: Path<"updateAutomation"> & { body: AutomationPatch };
 } & Writes & FileWrites & TaskWrites & QueueWrites & { requestDaemonUpdate: UpdateDecision };

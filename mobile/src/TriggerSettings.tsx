@@ -1,3 +1,5 @@
+import { linearExample, linearRule, linearSamples, linearSource, linearTitle, priorities } from "../../packages/product-ui/src/linear-source";
+import { LinearPicker, type LinearPickerState } from "../../packages/product-ui/src/LinearPicker";
 import { mergeHint, mergeSource, mergeLabel, mergeSample } from "../../packages/product-ui/src/automation-merge";
 import { WorkflowPicker, type Picker } from "../../packages/product-ui/src/WorkflowPicker";
 import { workflowSource, attemptTitle, conclusions, workflowFacts, workflowTitle } from "../../packages/product-ui/src/workflow-source";
@@ -17,7 +19,8 @@ export function TestFilters({ client, entry, trigger, automationId }: {
 }) {
 	const [open, show] = useState(false);
 	const close = () => show(false);
-	const samples = entry?.source.examples;
+	const linear = trigger?.source === linearSource;
+	const samples = linear ? linearSamples(trigger) : entry?.source.examples;
 	const available = client && trigger && samples?.length && samples.length <= 50;
 	const query = useLive(open && available ? client : undefined, "", open ? JSON.stringify([trigger, samples, automationId]) : "",
 		(api, signal) => testSamples(api, signal, trigger!, samples!, automationId), { watch: false });
@@ -26,6 +29,7 @@ export function TestFilters({ client, entry, trigger, automationId }: {
 		{entry && !samples?.length && <small>This host has no samples for this source.</small>}
 		{open && <Sheet title="Test filters" close={close} actions={<button onClick={close}>Done</button>}>
 			<p className="hint">These are sample events. No agent will run and the poll position will stay unchanged.</p>
+			{linear && <small className="schedule-prompt">{linearRule(trigger)}</small>}
 			<ReadStatus query={query} name="sample decisions" client={available ? client : undefined} />
 			{query.verified && query.value && <section>
 				{query.value.map(({ matched, reason }, i) => {
@@ -33,9 +37,9 @@ export function TestFilters({ client, entry, trigger, automationId }: {
 					const fields = event.fields;
 					return <div className="task-row sample-result" key={i}>
 						{matched ? <CircleCheck className="schedule-success" /> : <Minus />}
-						<span><strong>{trigger?.source === mergeSource ? mergeSample(event) : attemptTitle(event) || fields?.taskId?.text || event.id}</strong>
+						<span><strong>{linear ? join(fields?.issueKey.text, priorities[fields?.priority.integer!]) : trigger?.source === mergeSource ? mergeSample(event) : attemptTitle(event) || fields?.taskId?.text || event.id}</strong>
 							<small>{join(matched ? "Would run" : "Skipped", fields?.taskType?.text && capitalise(fields.taskType.text),
-								workflowFacts(event), trigger?.source === mergeSource && (matched || reason === "filter") ? "Target " + fields?.targetBranch?.text : !matched && reasonLabel(reason, event, trigger))}</small></span>
+								workflowFacts(event), linear ? linearExample(reason, event, i) : trigger?.source === mergeSource && (matched || reason === "filter") ? "Target " + fields?.targetBranch?.text : !matched && reasonLabel(reason, event, trigger))}</small></span>
 					</div>;
 				})}
 				{!query.value.some(d => d.matched) && <p>No examples matched. Adjust the filters to test again.</p>}
@@ -44,9 +48,9 @@ export function TestFilters({ client, entry, trigger, automationId }: {
 	</>;
 }
 
-export interface TriggerOptions { picker: Picker; client?: PairedClient; sources: EventEntry[]; automationId?: string }
+export interface TriggerOptions { linear: LinearPickerState; picker: Picker; client?: PairedClient; sources: EventEntry[]; automationId?: string }
 
-export function TriggerSettings({ picker, sources, client, automationId, draft, change, issue, children }: TriggerOptions & {
+export function TriggerSettings({ linear, picker, sources, client, automationId, draft, change, issue, children }: TriggerOptions & {
 	draft: ScheduleDraft; change: (next: ScheduleDraft) => void; issue?: string; children: ReactNode;
 }) {
 	const event = activeEvent(draft);
@@ -55,7 +59,9 @@ export function TriggerSettings({ picker, sources, client, automationId, draft, 
 	const scopes = sources.filter(s => s.source.id === (event?.source ?? completion));
 	const tasks = sources.filter(e => e.source.id === completion);
 	const github = event?.github;
-	const entry = !github || picker.selected ? sourceFor(sources, event?.scope, github ? workflowSource : event?.source) : undefined;
+	const isLinear = event?.linear !== undefined;
+	const verified = isLinear ? linear.ready : !github || picker.selected;
+	const entry = verified ? sourceFor(sources, event?.scope, isLinear ? linearSource : github ? workflowSource : event?.source) : undefined;
 	const trigger = event && buildTrigger(event, entry);
 	const fields = entry?.source.fields ?? [];
 	const ruleFor = (field: typeof fields[number]): Filter =>
@@ -63,22 +69,30 @@ export function TriggerSettings({ picker, sources, client, automationId, draft, 
 	const patch = (index: number, change: Partial<Filter>) => event && update({ ...event,
 		rules: event.rules.map((rule, i) => i === index ? { ...rule, ...change } : rule) });
 	return <>
-		<Choice label="Trigger" value={github ? "github" : merge ? mergeSource : event ? "event" : "timer"}
+		<Choice label="Trigger" value={isLinear ? "linear" : github ? "github" : merge ? mergeSource : event ? "event" : "timer"}
 			rows={[["timer", "Schedule"], ["event", "AO · Task completed", !tasks.length],
 				...(sources.some(s => s.source.id === mergeSource) || merge ? [[mergeSource, mergeLabel] as [string, string]] : []),
+				...(linear.workspaces.length || isLinear ? [["linear", linearTitle] as [string, string]] : []),
 				...(picker.connections.length || github ? [["github", workflowTitle] as [string, string]] : [])]}
 			change={kind => {
 				if (kind === "timer") change({ ...draft, triggerKind: "timer" });
+				else if (kind === "linear") update(draft.event?.linear !== undefined ? draft.event : {
+					source: linearSource, linear: linear.workspaces.length === 1 ? linear.workspaces[0].value : "", scope: "", match: "all", rules: [] });
 				else if (kind === "github") update(draft.event?.github ? draft.event : { scope: "", match: "all", rules: [],
 					github: { connection: picker.connections.length === 1 ? picker.connections[0].value : "", repository: "" } });
 				else {
 					const source = kind === mergeSource ? mergeSource : completion;
 					const rows = sources.filter(s => s.source.id === source);
-					update(draft.event && !draft.event.github && (draft.event.source ?? completion) === source ? draft.event :
+					update(draft.event && !draft.event.github && draft.event.linear === undefined && (draft.event.source ?? completion) === source ? draft.event :
 						{ source, scope: rows.length === 1 ? rows[0].source.scope : "", match: "all", rules: [] });
 				}
 			}} />
 		{!event ? children : <>
+			{isLinear ? <LinearPicker picker={linear}
+				update={(linear, scope, rules) => update({ source: linearSource, linear, scope, rules, match: "all" })}
+				choice={(label, value, options, change) => <Choice label={label} value={value} change={change}
+					rows={[["", "Choose " + label.toLowerCase(), true], ...options.map(c => [c.value, c.label] as [string, string])]} />}
+				action={(label, click) => <button className="ghost" onClick={click}>{label}</button>} /> : <>
 			{github ? <WorkflowPicker selection={github} scope={event.scope} picker={picker}
 				update={(github, scope) => update({ ...event, github, scope })}
 				choice={(label, value, options, change) => <Choice label={label} value={value} change={change}
@@ -112,7 +126,7 @@ export function TriggerSettings({ picker, sources, client, automationId, draft, 
 			{issue && <p role="alert">{issue}</p>}
 			<button className="ghost" disabled={!entry || event.rules.length >= 32}
 				onClick={() => update({ ...event, rules: [...event.rules, ruleFor(fields.find(f => f.name === (merge ? "targetBranch" : "taskType")) ?? fields[0])] })}>
-				<Plus />Add filter</button>
+				<Plus />Add filter</button></>}
 			<TestFilters {...{ entry, client, trigger, automationId }} />
 		</>}
 	</>;
