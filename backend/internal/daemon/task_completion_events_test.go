@@ -193,6 +193,14 @@ func TestAutomationTaskCompletionDaemon(t *testing.T) {
 }
 
 func TestAutomationTaskCompletionDirectSpawn(t *testing.T) {
+	testAutomationSpawnOrigin(t, false)
+}
+
+func TestAutomationTaskCompletionForkBeforeLineageWrite(t *testing.T) {
+	testAutomationSpawnOrigin(t, true)
+}
+
+func testAutomationSpawnOrigin(t *testing.T, fork bool) {
 	ctx := t.Context()
 	st := sqlitetest.MustOpen(t)
 	sessions := standaloneSessions(st, t.TempDir(), scheduledDriver{generate: func(context.Context, ports.ChatStartConfig, string) (string, error) { return "done", nil }})
@@ -216,9 +224,21 @@ func TestAutomationTaskCompletionDirectSpawn(t *testing.T) {
 	input.Trigger = &domain.AutomationTrigger{Kind: "event", Scope: spec.Scope, Source: spec.ID, Permission: spec.Permission, Match: "all"}
 	a, err := svc.Create(ctx, input)
 	require.NoError(t, err)
-	// ao spawn --notify none goes through Spawn without a coordination request.
-	child, _, _, err := sessions.Spawn(ctx, ports.SpawnConfig{ParentSessionID: worker.ID, Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat})
+	cfg := ports.SpawnConfig{Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat}
+	if fork {
+		cfg.Fork = &ports.SpawnFork{SourceSessionID: worker.ID, StartPoint: "abc"}
+	} else {
+		// ao spawn --notify none goes through Spawn without a coordination request.
+		cfg.ParentSessionID = worker.ID
+	}
+	child, _, _, err := sessions.Spawn(ctx, cfg)
 	require.NoError(t, err)
+	if fork {
+		// Simulate interruption after Spawn but before ForkTurn records lineage.
+		_, found, err := st.GetSessionFork(ctx, child.ID)
+		require.NoError(t, err)
+		require.False(t, found)
+	}
 	require.NoError(t, sessions.runtime.StopTaskChat(ctx, child.ID))
 	task, ok, err := st.GetTaskWorkflow(ctx, child.ID)
 	require.NoError(t, err)

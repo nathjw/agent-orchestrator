@@ -3,6 +3,7 @@ package sqlite
 import (
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
@@ -329,4 +330,48 @@ func TestAutomationTaskCompletionUpgrade(t *testing.T) {
         VALUES('grandchild','derived','old',2,CURRENT_TIMESTAMP)`)
 	forkCount(t, db, "SELECT count(*) FROM automation_session_origins WHERE session_id='grandchild'", 1)
 	forkCount(t, db, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+}
+
+func TestAutomationTaskCompletionUpgradeDirectSpawn(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20270101024231452))
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	for i, id := range []string{"owner", "pending", "delivered", "workflow", "unrelated", "mismatch", "native"} {
+		forkSession(t, db, id, "codex", i+1)
+	}
+	forkExec(t, db, "UPDATE sessions SET automation_launch_completed=TRUE WHERE id='owner'")
+	forkExec(t, db, `INSERT INTO workflow_chat_openings(root,epoch,sender,reserved_at)
+		SELECT task_id,epoch,'owner',CURRENT_TIMESTAMP FROM task_workflows WHERE task_id='pending'`)
+
+	metadata := func(parent, child domain.SessionID, id string, intent domain.MessageIntent) *domain.MessageMetadata {
+		sender := domain.SessionMessageIdentity(domain.SessionRecord{ID: parent, ProjectID: "p"})
+		recipient := domain.SessionMessageIdentity(domain.SessionRecord{ID: child, ProjectID: "p"})
+		meta := domain.NewMessageMetadata(domain.MessageSourceAgent, id, domain.MessagePurpose{Intent: intent}, sender)
+		meta.Sender, meta.Recipient = &sender, &recipient
+		return meta
+	}
+	message := func(key string, meta *domain.MessageMetadata) {
+		t.Helper()
+		child := meta.Recipient.SessionID
+		forkExec(t, db, `INSERT INTO conversations(id,scope,project_id,session_id,current_session_id,created_at,updated_at)
+			VALUES(?,'session','p',?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, child, child, child)
+		forkExec(t, db, `INSERT INTO conversation_messages(id,conversation_id,sequence,role,origin,client_message_id,sender_session_id,message_metadata_json,created_at,updated_at)
+			VALUES(?,?,1,'user','human',?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, key, child, key, meta.Sender.SessionID, meta.JSON())
+	}
+	message("spawn:delivered", metadata("owner", "delivered", "spawn:delivered", domain.MessageIntentTaskStartRequest))
+	// Workflow delivery uses its own key, preserving the original spawn ID in metadata.
+	message("workflow-key", metadata("delivered", "workflow", "spawn:workflow", domain.MessageIntentTaskStartRequest))
+	message("ordinary", metadata("owner", "unrelated", "ordinary", domain.MessageIntentRequest))
+	message("other-key", metadata("owner", "mismatch", "spawn:other", domain.MessageIntentTaskStartRequest))
+
+	// Native prompts leave only a reservation in the sender's conversation.
+	forkExec(t, db, `INSERT INTO conversations(id,scope,project_id,current_session_id,created_at,updated_at)
+		VALUES('project','project','p','owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	opening := metadata("owner", "native", "spawn:native", domain.MessageIntentTaskStartRequest)
+	forkExec(t, db, `INSERT INTO conversation_activities(id,conversation_id,sequence,kind,status,detail_json,created_at,updated_at)
+		VALUES(?,'project',1,'ao_action','pending',json_object('action','message.outgoing','sourceKind','native_send','messageMetadata',json(?)),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`,
+		domain.OutgoingDeliveryActivityID("native", opening.ID), opening.JSON())
+	require.NoError(t, migrate(db))
+	forkCount(t, db, "SELECT count(*) FROM automation_session_origins WHERE session_id IN ('pending','delivered','workflow','native')", 4)
+	forkCount(t, db, "SELECT count(*) FROM automation_session_origins WHERE session_id IN ('unrelated','mismatch')", 0)
 }

@@ -17,10 +17,40 @@ WHERE s.client_request_id LIKE 'work:queue-lead-%'
 UNION ALL
 SELECT fork_session_id, source_session_id FROM session_forks;
 
-WITH RECURSIVE descendants(id) AS (
+-- Older direct spawns have no parent column. Chat stores the attributed
+-- opening on the recipient. Native launches reserve it on the sender using
+-- OutgoingDeliveryActivityID. Only the upgrade needs to consult history.
+WITH RECURSIVE openings(child,parent,metadata) AS (
+    SELECT c.session_id,m.sender_session_id,m.message_metadata_json
+    FROM conversations c JOIN conversation_messages m ON m.conversation_id=c.id
+    WHERE c.scope='session' AND m.role='user' AND m.origin='human' AND m.sender_session_id<>''
+    UNION ALL
+    -- Project conversations can change owner, so use the recorded emitter.
+    SELECT s.id,
+           CASE WHEN json_valid(a.detail_json) THEN json_extract(a.detail_json,'$.messageMetadata.emitter.sessionId') END,
+           CASE WHEN json_valid(a.detail_json) THEN json_extract(a.detail_json,'$.messageMetadata') END
+    FROM sessions s JOIN conversation_activities a
+      ON a.id='ao-outgoing:delivery:' || length(s.id) || ':' || s.id || ':spawn:' || s.id
+    WHERE a.kind='ao_action'
+), creation_edges(child,parent) AS (
+    SELECT child,parent FROM automation_session_parents
+    UNION ALL
+    SELECT root,sender FROM workflow_chat_openings WHERE sender<>''
+    UNION ALL
+    -- Workflow delivery may use a different client key. The spawn ID in
+    -- metadata, sender and recipient must all agree with the creation edge.
+    SELECT child,parent FROM openings
+    WHERE CASE WHEN json_valid(metadata) THEN
+        json_extract(metadata,'$.id')='spawn:' || child
+        AND json_extract(metadata,'$.sourceKind')='agent_message'
+        AND json_extract(metadata,'$.intent')='task_start_request'
+        AND json_extract(metadata,'$.sender.sessionId')=parent
+        AND json_extract(metadata,'$.recipient.sessionId')=child
+    END
+), descendants(id) AS (
     SELECT id FROM sessions WHERE automation_invocation OR automation_run_id IS NOT NULL OR automation_launch_completed
     UNION
-    SELECT p.child FROM automation_session_parents p JOIN descendants d ON d.id=p.parent
+    SELECT p.child FROM creation_edges p JOIN descendants d ON d.id=p.parent
 )
 INSERT INTO automation_session_origins SELECT s.id FROM sessions s JOIN descendants d ON d.id=s.id;
 
