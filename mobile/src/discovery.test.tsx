@@ -63,6 +63,7 @@ function paired(label = "Home", editor = false, saved = "", generation = "g", sc
 			const agent = scheduleHost.deviceEmail ? "codex" : "deepseek-harness";
 			const ready = { agents: [{ id: agent, installation: { state: "installed" }, effectiveReadiness: "ready" }] };
 			const body = ({
+				listAutomationSources: { sources: [] },
 				getStandaloneLaunch: { worker: request.args.worker, chatHarnesses: [agent],
 					memories: { status: "available", source: "host", key: scheduleHost.memory } },
 				getAgentReadiness: ready, ensureAgentReadiness: ready,
@@ -3873,8 +3874,9 @@ it.each(["Back", "interrupted", "recreated"])("schedule review checks memory con
 	if (route === "recreated") {
 		api.app.unmount();
 		render(api.view());
-		await api.respond("listAutomations", { automations: [] });
+		// The recreated editor can fill all four read slots before the list request starts.
 		await api.respond("getAutomationCapabilities", reviewCaps);
+		await api.respond("listAutomations", { automations: [] });
 	} else {
 		back();
 		api.scheduleHost.memory = "b".repeat(64);
