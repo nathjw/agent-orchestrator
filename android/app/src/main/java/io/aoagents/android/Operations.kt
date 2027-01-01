@@ -121,6 +121,10 @@ internal fun checkLaunchModes(agent: String, body: Map<*, *>) {
         modes.distinct().size != modes.size) fail(Status.INCOMPATIBLE)
 }
 
+private fun validCheckpointName(file: String) =
+    file.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,89}[.](json|txt|md|csv|yaml|yml|jsonl)")) &&
+        ".." !in file && !Regex("(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])[.]").containsMatchIn(file)
+
 // Only scheduled Chat workers cross this bridge. A state change is
 // intentionally a separate patch so a pause survives credential removal.
 // Task completions are the only event source the phone can author. Keep
@@ -228,6 +232,13 @@ private fun automationBody(name: String, body: Map<*, *>): String {
         }
     }
     if (!patch || "enabled" !in body) {
+        if ("checkpointName" in body) {
+            fields.add("checkpointName")
+            val file = body.text("checkpointName")
+            require(file.isEmpty() && (patch || preview && "automationId" in body) ||
+                validCheckpointName(file))
+            if (patch) require("confirmCheckpointGeneration" in body)
+        }
         fields.add("harness")
         require(body["harness"] in chatAgents)
         fields.add("approvalMode")
@@ -793,9 +804,12 @@ internal class Operation private constructor(
                     val body = args["body"] as? Map<*, *> ?: fail(Status.CANCELLED)
                     Operation(route(path), automationBody(name, body), patchSettings = patch, readOnlyPost = name == "previewAutomation")
                 }
+                "resetAutomationCheckpoint", "retryAutomationFinalization",
                 "runAutomationNow", "archiveAutomation", "restoreAutomation",
                 "stopAutomationRun", "retryAutomationRun", "releaseAutomationRun", "skipAutomationRun" -> {
                     val action = when (name) {
+                        "resetAutomationCheckpoint" -> "reset-checkpoint"
+                        "retryAutomationFinalization" -> "retry-finalization"
                         "runAutomationNow" -> "run-now"
                         "archiveAutomation" -> "archive"
                         "restoreAutomation" -> "restore"
@@ -804,7 +818,7 @@ internal class Operation private constructor(
                         "releaseAutomationRun" -> "release"
                         else -> "skip"
                     }
-                    val run = action in setOf("stop", "retry", "release", "skip")
+                    val run = action in setOf("stop", "retry-finalization", "retry", "release", "skip")
                     if (run) fields("automationId", "runId", "body") else fields("automationId", "body")
                     val path = "automations/${args.identifier("automationId")}" +
                         if (run) "/runs/${args.identifier("runId")}" else ""
@@ -812,6 +826,8 @@ internal class Operation private constructor(
                     val request = body.text("requestId")
                     require(creationId.matches(request))
                     val payload = mutableMapOf<String, Any>("requestId" to request, "expectedRevision" to body.positive("expectedRevision"))
+                    if (action == "reset-checkpoint" || action == "retry-finalization")
+                        payload["expectedGeneration"] = body.integer("expectedGeneration", 0.0)
                     if (run) payload["expectedAttempt"] = body.integer("expectedAttempt", 0.0)
                     if (action == "skip") {
                         val reason = body.text("reason")
@@ -824,6 +840,13 @@ internal class Operation private constructor(
                 "getAutomation" -> {
                     fields("automationId")
                     Operation(route("automations/${args.identifier("automationId")}"))
+                }
+                "previewAutomationCheckpoint" -> {
+                    fields("automationId", "name")
+                    val file = args.text("name")
+                    require(validCheckpointName(file))
+                    // Escaped JSON can exceed the small read limit for 256 KiB of text.
+                    Operation(route("automations/${args.identifier("automationId")}/checkpoint/$file"), largeRead = true)
                 }
                 "getAutomationRun" -> {
                     fields("automationId", "runId")

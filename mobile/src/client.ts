@@ -45,8 +45,8 @@ export type AutomationCapabilities = Schema["AutomationCapabilitiesResponse"];
 export type AutomationPreview = Schema["PreviewAutomationResponse"];
 export type ScheduleSelection = Required<Pick<Automation, "accountId" | "harness" | "model" | "effort" | "approvalMode" | "useMemories" | "memoryScope">>;
 export type ScheduleFields = { timezone?: string; rrule?: string; cron?: string };
-export type PreviewFields = ScheduleSelection & ScheduleFields & WorkspaceFields & { count: number; automationId?: string };
-type Authored = ScheduleSelection & Pick<Automation, "displayName" | "prompt"> & { requestId: string };
+export type PreviewFields = ScheduleSelection & ScheduleFields & WorkspaceFields & { count: number; automationId?: string; checkpointName?: string };
+type Authored = ScheduleSelection & Pick<Automation, "displayName" | "prompt" | "checkpointName"> & { requestId: string };
 export type EventEntry = Schema["EventCatalogEntry"];
 export type EventCheck = Schema["EventCheck"];
 export type EventSample = Schema["SourceEvent"];
@@ -262,6 +262,7 @@ interface Reads {
 	getAutomation: Path<"getAutomation">;
 	listAutomationRuns: Path<"listAutomationRuns"> & AutomationPage;
 	getAutomationRun: Path<"getAutomationRun">;
+	previewAutomationCheckpoint: Path<"previewAutomationCheckpoint">;
 	listAutomationVersions: Path<"listAutomationVersions"> & AutomationPage;
 	getProjectWorkQueue: Path<"getProjectWorkQueue">;
 	getWorkQueueItem: Path<"getWorkQueueItem">;
@@ -275,10 +276,11 @@ export interface Writes {
 	createDraft: Path<"createWorkQueueItem"> & { body: Draft };
 	moveWorkQueueItem: Path<"moveWorkQueueItem"> & { body: Input<"moveWorkQueueItem"> };
 }
-type DefinitionAction = "runAutomationNow" | "archiveAutomation" | "restoreAutomation";
-type RunAction = "stopAutomationRun" | "retryAutomationRun" | "releaseAutomationRun" | "skipAutomationRun";
+type DefinitionAction = "resetAutomationCheckpoint" | "runAutomationNow" | "archiveAutomation" | "restoreAutomation";
+type RunAction = "retryAutomationFinalization" | "stopAutomationRun" | "retryAutomationRun" | "releaseAutomationRun" | "skipAutomationRun";
 type Controls = { [K in DefinitionAction | RunAction]: Path<K> & {
 	body: Pick<Schema["AutomationControlRequest"], "requestId" | "expectedRevision"> &
+		(K extends "resetAutomationCheckpoint" | "retryAutomationFinalization" ? { expectedGeneration: number } : unknown) &
 		(K extends RunAction ? { expectedAttempt: number } : unknown) & (K extends "skipAutomationRun" ? { reason: string } : unknown)
 } };
 type Mutations = Controls & {
@@ -319,7 +321,7 @@ export class HostError extends Error {
 			// Decoding can fail after a write committed. Only an explicit
 			// missing route should disable further guarded edits.
 			this.failure === "INCOMPATIBLE" &&
-			!["runAutomationNow", "archiveAutomation", "restoreAutomation", "stopAutomationRun", "retryAutomationRun", "releaseAutomationRun", "skipAutomationRun",
+			!["resetAutomationCheckpoint", "retryAutomationFinalization", "runAutomationNow", "archiveAutomation", "restoreAutomation", "stopAutomationRun", "retryAutomationRun", "releaseAutomationRun", "skipAutomationRun",
 				"createAutomation", "updateAutomation", "compactSessionConversation", "listChatPermissionModes", "renameSession", "updateWorkQueueLane", "setSessionAutoReview", "setTaskReviewerSettings", "setTaskAutoMerge", "switchToImplementation",
 					"stopAgents", "spawnOrchestrator", "resumeMember", "resumeOrchestrator", "resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(this.operation);
 	}

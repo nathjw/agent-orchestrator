@@ -24,6 +24,7 @@ class OperationTest {
             Triple("listHostAutomationRuns", page, "$base/runs?limit=25&cursor=MjU"),
             Triple("listAutomations", page + ("archived" to true), "$base?limit=25&archived=true&cursor=MjU"),
             Triple("getAutomation", owner, "$base/automation-1"),
+            Triple("previewAutomationCheckpoint", owner + ("name" to "state.md"), "$base/automation-1/checkpoint/state.md"),
             Triple("getAutomationRun", owner + ("runId" to "run-1"), "$base/automation-1/runs/run-1"),
             Triple("listAutomationSources", emptyMap<String, Any>(), "$base/sources"),
             Triple("listAutomationChecks", page + owner, "$base/automation-1/checks?limit=25&cursor=MjU"),
@@ -41,6 +42,10 @@ class OperationTest {
         }
         assertThrows(Exception::class.java) { Operation.from(url, "listAutomationRuns", page) }
         assertThrows(Exception::class.java) { Operation.from(url, "getAutomationRun", owner) }
+        for (bad in listOf("", "state.html", "../state.md", "nul.txt", "a%2fb.md", "x".repeat(91) + ".txt")) {
+            assertThrows(Exception::class.java) { Operation.from(url, "previewAutomationCheckpoint", owner + ("name" to bad)) }
+        }
+        assertTrue(Operation.from(url, "previewAutomationCheckpoint", owner + ("name" to "state.json")).largeRead)
         assertThrows(Exception::class.java) { Operation.from(url, "listAutomationVersions", owner) }
         assertThrows(Exception::class.java) { Operation.from(url, "deleteAutomation", owner) }
     }
@@ -48,12 +53,14 @@ class OperationTest {
     @Test fun automationControlsOnlyAcceptReviewedIdsAndAttempts() {
         val owner = mapOf("automationId" to "digest")
         val request = mapOf("requestId" to "confirmed", "expectedRevision" to 2.0)
-        for ((op, suffix) in mapOf("runAutomationNow" to "run-now", "archiveAutomation" to "archive",
+        for ((op, suffix) in mapOf("resetAutomationCheckpoint" to "reset-checkpoint",
+            "retryAutomationFinalization" to "retry-finalization", "runAutomationNow" to "run-now", "archiveAutomation" to "archive",
             "restoreAutomation" to "restore", "retryAutomationRun" to "retry", "stopAutomationRun" to "stop",
             "releaseAutomationRun" to "release", "skipAutomationRun" to "skip")) {
-            val selected = op.endsWith("Run")
+            val selected = op.endsWith("Run") || op == "retryAutomationFinalization"
             val args = if (selected) owner + ("runId" to "one") else owner
             val body = request.toMutableMap()
+            if (suffix == "reset-checkpoint" || suffix == "retry-finalization") body["expectedGeneration"] = 0.0
             if (selected) body["expectedAttempt"] = 0.0
             if (suffix == "skip") body["reason"] = "No longer needed"
             fun call(fields: Map<*, *>) = Operation.from(url, op, args + ("body" to fields))
@@ -62,7 +69,7 @@ class OperationTest {
             assertFalse(result.jsonRead)
             assertEquals(body, json.fromJson(result.post!!))
             for (field in body.keys) assertThrows(Exception::class.java) { call(body - field) }
-            for (extra in listOf("expectedRevision" to 0.0, "expectedAttempt" to -1.0, "expectedAttempt" to 0.1,
+            for (extra in listOf("expectedGeneration" to -1.0, "expectedGeneration" to 1.5, "expectedRevision" to 0.0, "expectedAttempt" to -1.0, "expectedAttempt" to 0.1,
                 "enabled" to true, "accountId" to "other", "requestId" to "", "reason" to "é".repeat(257))) {
                 assertThrows(Exception::class.java) { call(body + extra) }
             }
@@ -136,7 +143,16 @@ class OperationTest {
         val generation = "confirmCheckpointGeneration"
         val move = edit + ("target" to "standalone")
         assertTrue(call("updateAutomation", move + (generation to 0.0)).patchSettings)
-        assertTrue(call("updateAutomation", edit + (generation to 1.0)).patchSettings)
+        val file = "checkpointName"
+        val confirmed = edit + (generation to 1.0)
+        assertTrue(call("updateAutomation", confirmed + (file to "")).patchSettings)
+        assertThrows(Exception::class.java) { call("updateAutomation", edit + (file to "state.json")) }
+        assertThrows(Exception::class.java) { call("updateAutomation", pause + (file to "state.json")) }
+        for ((op, body) in listOf("previewAutomation" to preview, "createAutomation" to create, "updateAutomation" to confirmed)) {
+            call(op, body + (file to "state.json"))
+            for (bad in listOf("../a.md", "CON.txt", "a..b.csv", "a.exe", "x".repeat(91) + ".md"))
+                assertThrows(Exception::class.java) { call(op, body + (file to bad)) }
+        }
         assertThrows(Exception::class.java) { call("updateAutomation", pause + (generation to 1.0)) }
         assertThrows(Exception::class.java) { call("updateAutomation", move + (generation to -1.0)) }
         assertThrows(Exception::class.java) { call("updateAutomation", move + (generation to 1.5)) }

@@ -1,3 +1,4 @@
+import { saveFailed } from "./schedule-file";
 import { approvalCopyFor, approvalOrder } from "./approval";
 
 // A failed identity probe can return the previous signed-in login. Older
@@ -8,6 +9,7 @@ export function identityCheckFailed(account?: { problem?: string; problemKind?: 
 }
 
 export const actionLabels = {
+	"reset-checkpoint": "Clear run context", "retry-finalization": "Retry save only",
 	"run-now": "Run now", retry: "Retry run", stop: "Stop run", release: "Release run",
 	skip: "Skip run", archive: "Archive", restore: "Restore paused",
 };
@@ -29,14 +31,23 @@ export function unexpectedApproval(run: { errorMessage?: string }, turn?: { erro
 }
 
 type Run = {
+	checkpoint?: { generation: number; status: string; name: string };
 	id: string; automationId: string; scheduledFor: string; revision?: number | null; attemptCount: number;
 	sessionId?: string; status: string; stage?: string; source?: string; held?: boolean; requestId?: string; retryOf?: string;
 	stopRequested?: boolean; releasedFrom?: number | null;
 };
-type Definition = { id: string; createdAt: string; revision: number; enabled: boolean; archivedAt?: string | null };
+type Definition = { continueConversation?: boolean; checkpointGeneration?: number; checkpointName?: string; checkpoint?: { status: string }; id: string; createdAt: string; revision: number; enabled: boolean; archivedAt?: string | null };
+
+export function checkpointActions(item: Definition, run?: Run): Action[] {
+	if (item.archivedAt || !item.checkpointName && !item.continueConversation) return [];
+	if (!run) return ["reset-checkpoint"];
+	return saveFailed(run) && run.checkpoint?.status === "failed" && run.checkpoint.name === (item.checkpointName ?? "") &&
+		run.checkpoint.generation === (item.checkpointGeneration ?? 0) && Number.isSafeInteger(run.attemptCount) && run.attemptCount >= 0 ? ["retry-finalization"] : [];
+}
 
 export function runActions(run: Run, archived: boolean, evidence: boolean, turnCaptured: boolean): Action[] {
 	if (!Number.isSafeInteger(run.attemptCount) || run.attemptCount < 0) return [];
+	if (saveFailed(run)) return [];
 	if (run.held) return archived || run.status !== "pending" ? [] : ["skip", "release"];
 	if (run.status === "failed" || run.status === "cancelled")
 		return !archived && evidence && run.revision ? ["retry"] : [];
@@ -47,6 +58,8 @@ export function runActions(run: Run, archived: boolean, evidence: boolean, turnC
 
 export function effects(action: Action, definition: Definition) {
 	switch (action) {
+		case "reset-checkpoint": return "The next run starts without a saved conversation or file. Active runs cannot restore cleared state. Earlier reports and pinned files remain available. AO memories and the Use memories setting stay unchanged.";
+		case "retry-finalization": return "Save the captured checkpoint without repeating the agent’s work. A newer save or reset prevents this retry.";
 		case "archive": return "Stops new triggers and holds waiting runs. Current work can finish. History and saved outputs remain available. Restoring leaves the automation paused.";
 		case "restore": return "Restore this automation paused. Review its settings and held runs before resuming.";
 		case "stop": return "Stop only this attempt and its linked turn. Existing outputs and previous work remain. The next waiting run can still start.";
@@ -60,6 +73,7 @@ export function effects(action: Action, definition: Definition) {
 export function decision(action: Action, item: Definition, run?: Run) {
 	return { action, automationId: item.id, createdAt: item.createdAt, runId: run?.id, scheduledFor: run?.scheduledFor,
 		body: { requestId: crypto.randomUUID(), expectedRevision: item.revision,
+			...((action === "reset-checkpoint" || action === "retry-finalization") && { expectedGeneration: item.checkpointGeneration ?? 0 }),
 			...(run && { expectedAttempt: run.attemptCount }),
 			...(action === "skip" && { reason: "Skipped by operator before release" }) } };
 }
@@ -70,6 +84,9 @@ export type Decision = ReturnType<typeof decision>;
 export function matches(d: Decision, receipt: { automation?: Definition; run?: Run }) {
 	const { action, automationId, body, runId, scheduledFor } = d;
 	const { automation: item, run } = receipt;
+	if (action === "reset-checkpoint")
+		return item?.id === automationId && item.createdAt === d.createdAt && item.revision === body.expectedRevision &&
+			item.checkpointGeneration === body.expectedGeneration! + 1 && item.checkpoint?.status === "empty";
 	if (action === "archive" || action === "restore")
 		return item?.id === automationId && item.createdAt === d.createdAt && item.revision === body.expectedRevision + 1 &&
 			item.enabled === false && !!item.archivedAt === (action === "archive");
@@ -80,6 +97,8 @@ export function matches(d: Decision, receipt: { automation?: Definition; run?: R
 	if (run.id !== runId || run.scheduledFor !== scheduledFor) return false;
 	if (action === "release") return !run.held && run.revision === body.expectedRevision && run.releasedFrom != null;
 	if (run.attemptCount !== body.expectedAttempt) return false;
+	if (action === "retry-finalization") return run.status === "completed" && run.checkpoint?.generation === body.expectedGeneration &&
+		(run.checkpoint?.status === "saved" || run.checkpoint?.status === "unchanged");
 	return action === "skip" ? run.status === "skipped" : !!run.stopRequested || run.status === "cancelled";
 }
 

@@ -39,6 +39,7 @@ def has_text(node, value):
 
 
 def find(description, predicate, *, index=0, visible=(), attempts=6, interval=0, recover_window=None, **expected):
+    absent = 0
     for attempt in range(attempts):
         if attempt and interval:
             time.sleep(interval)
@@ -48,10 +49,12 @@ def find(description, predicate, *, index=0, visible=(), attempts=6, interval=0,
             tree = ElementTree.fromstring(xml.split("</hierarchy>")[0] + "</hierarchy>")
             nodes = [node.attrib for node in tree.iter("node") if node.get("package") == package]
         if not nodes:
-            if recover_window and attempt >= 2:
+            absent += 1
+            if recover_window and absent == 3 and attempt + 1 < attempts:
                 recover_window()
-                recover_window = None
+                absent = 0
             continue
+        absent = 0
         # Check the current screen and the next target together, always fresh after an action.
         if not all(any(has_text(node, label) for node in nodes) for label in visible):
             continue
@@ -1176,20 +1179,28 @@ def launch_candidate(name):
 
 def check_cold_pairing():
     pid = adb("shell", "pidof", "-s", package).strip()
+    restored = False
 
     def check_process():
         if not pid or adb("shell", "pidof", "-s", package).strip() != pid:
             raise RuntimeError("Candidate process changed during cold launch")
 
     def recover_window():
-        # A successful am start -W does not guarantee the candidate still
-        # owns the active window. Bring its singleTask activity back once,
-        # without force-stopping it or accepting a replacement process.
+        nonlocal restored
         check_process()
         print("Candidate window absent during cold launch, restoring foreground")
         key("KEYCODE_WAKEUP")
         adb("shell", "wm", "dismiss-keyguard")
-        adb("shell", "am", "start", "-W", "-n", component)
+        # Android can lose the active window again after a successful start.
+        # Go through Home on a repeated loss so singleTask gets a real
+        # foreground transition without force-stopping the cold process.
+        if restored:
+            key("HOME")
+        launch = adb("shell", "am", "start", "-W", "-n", component)
+        if "Status: ok" not in launch.splitlines():
+            raise RuntimeError("Candidate activity did not return to foreground")
+        restored = True
+        check_process()
 
     find("Pair a host", lambda n: has_text(n, "Pair a host"), visible=("No host paired.",),
          attempts=12, interval=1, recover_window=recover_window)

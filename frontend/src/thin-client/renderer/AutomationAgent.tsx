@@ -1,3 +1,4 @@
+import { filePolicy, nextFile, reportsPolicy } from "../../../../packages/product-ui/src/schedule-file";
 import { approvalCopyFor } from "../../../../packages/product-ui/src/approval";
 import { Bot, FileText, MessageSquare, Monitor, ShieldCheck } from "../../renderer/components/app-icons";
 import { conversationSummary, disposable, validRepositories, type Repository } from "../../../../packages/product-ui/src/schedule-workspace";
@@ -102,9 +103,10 @@ export function modelSummary(selection: ReturnType<typeof useAutomationAgent>) {
 	return effort ? model + " · " + formatEffortLabel(effort) + " effort" : model;
 }
 
-export function AgentSummary({ agent, account, projectId, repositories, instructions, reviewingMemory, modelLabel, switched }: {
+export function AgentSummary({ agent, fileReset, account, projectId, repositories, instructions, reviewingMemory, modelLabel, switched }: {
 	modelLabel: string;
-	agent: Partial<Agent> & Pick<Automation, "prompt" | "trigger" | "continueConversation" | "checkpointName">;
+	agent: Partial<Agent> & Pick<Automation, "prompt" | "trigger" | "continueConversation" | "checkpointName" | "checkpoint" | "checkpointGeneration">;
+	fileReset?: boolean;
 	switched?: boolean;
 	account?: string;
 	projectId?: string;
@@ -129,7 +131,10 @@ export function AgentSummary({ agent, account, projectId, repositories, instruct
 		{event && missingBranches ? <p>Branch details unavailable for this event subscription.</p>
 			: projectId && <Repositories project={projectId} rows={repositories} />}
 		<div className="flex gap-2"><MessageSquare /><div><strong>{conversation.title}</strong>{conversation.detail}
-			{agent.checkpointName && <p>Checkpoint file · {agent.checkpointName}{switched && " · Starts empty"}</p>}</div></div>
+			</div></div>
+		<div className="flex gap-2"><FileText /><div><strong>Saved file · {agent.checkpointName || "Off"}</strong>
+			{(agent.checkpointName || agent.checkpoint?.status === "missing") && <p>{nextFile(agent, agent.checkpointName, switched || fileReset)}</p>}
+			{reportsPolicy}</div></div>
 	</div>;
 	return <div className="space-y-4 text-xs text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&_strong]:block [&_strong]:text-sm [&_strong]:text-foreground">
 		{identity}
@@ -148,6 +153,7 @@ export function AgentSummary({ agent, account, projectId, repositories, instruct
 					<strong className="border-t pt-4">Added by AO</strong>
 					{event ? <p>AO supplies the run ID, automation ID, saved revision and matching event from {event.source} as untrusted data.</p>
 						: <p>AO supplies the run ID, automation ID, saved revision, scheduled instant and time zone as untrusted data.</p>}
+					{agent.checkpointName && !instructions && <p>{filePolicy(agent.checkpointName)}</p>}
 					<p>{instructions || "Use permitted Chat tools. Register deliverables as AO artifacts. AO keeps the answer, conversation and registered artifacts. Local changes are discarded. Work items, automatic publishing, Auto Review and Auto Merge are off."}</p>
 				</div>
 				<div className={settingsDialogFooterClass}><DialogClose asChild><Button>Done</Button></DialogClose></div>

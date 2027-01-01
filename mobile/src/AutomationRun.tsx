@@ -1,3 +1,6 @@
+import { FileEvidence } from "../../packages/product-ui/src/ScheduleContext";
+import { pinLabel, readablePin, reports, saveFailureLabel, type FilePin } from "../../packages/product-ui/src/schedule-file";
+import { useEvidence } from "./Evidence";
 import { denied, unexpectedApproval } from "../../packages/product-ui/src/automation-control";
 import { setupFailure } from "../../packages/product-ui/src/schedule-workspace";
 import { Checkouts } from "./ScheduleSettings";
@@ -106,7 +109,7 @@ export function RunSheet({ row, definition, host, client, changed, close, open, 
 
 export function ResultIcon({ result }: { result: string }) {
 	if (result === "Succeeded") return <CircleCheck className="schedule-success" />;
-	if (result === "Failed") return <CircleAlert className="danger" />;
+	if (result === "Failed" || result === saveFailureLabel) return <CircleAlert className="danger" />;
 	if (result === "Cancelled") return <CircleStop />;
 	return <Clock />;
 }
@@ -132,6 +135,18 @@ function Timeline({ run, settings, turn }: AutomationDetailRecord) {
 	</>;
 }
 
+export function savedFileReader(client: PairedClient | undefined, project: string, open: (file: Artifact) => void) {
+	return (pin: FilePin) => {
+		if (!readablePin(pin) || !bridgeIdentifier(pin.sessionId)) return <p>Saved file version unavailable.</p>;
+		return <button className="task-row secondary" disabled={!client} data-anchor={"file-" + pin.runId} onClick={event => {
+			if (!client || client.signal.aborted) return;
+			event.currentTarget.focus({ preventScroll: true });
+			open({ handle: client.scope.handle, project, sessionId: pin.sessionId, path: pin.name, artifactId: pin.artifactId,
+				version: pin.version, fingerprint: pin.sha256, size: pin.size, pinned: true, checkpoint: true });
+		}}><FileText /><span>{pinLabel(pin)}</span><ChevronRight /></button>;
+	};
+}
+
 export function RunInspector({ target, pin, client, nav, host, name, refresh, status, controls }: {
 	controls?: (detail: AutomationDetailRecord, current: boolean) => React.ReactNode;
 	target: Schedule; pin: RunPin; client?: PairedClient; nav: Navigation; host: Host; name?: string;
@@ -139,6 +154,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 }) {
 	const scope = { project: target.projectId, form: "automation/run", instance: target.automationId, agent: pin.id,
 		version: JSON.stringify([target.createdAt, pin.scheduledFor, pin.revision]) };
+	const evidence = useEvidence(scope, client, true);
 	const [diagnostics, expand] = useView(scope, "diagnostics", false);
 	const [brief, show] = useState(false);
 	const [full, readAll] = useView(scope, "full", false);
@@ -188,7 +204,8 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				{turn?.truncated && <p>The host saved only part of this answer.</p>}
 				{setup && <p className="schedule-error">{setup}</p>}
 				<Checkouts project={owner} rows={run.repositories} pinned />
-				<RunLinks row={run} project={owner} client={query.verified ? client : undefined} open={nav.open} files={turn?.artifacts} />
+				<FileEvidence run={run} name={settings?.checkpointName} reader={savedFileReader(query.verified ? client : undefined, owner, evidence.open)} />
+				<RunLinks row={run} project={owner} client={query.verified ? client : undefined} open={nav.open} files={reports(turn?.artifacts, run, settings?.checkpointName)} />
 				<Timeline {...detail} />
 				{settings ? <VersionFacts row={settings} effective={turn?.effectiveApprovalMode} /> : <p>Historical settings unavailable. The original model and instructions are unknown.</p>}
 				{(detail.brief || settings) && <button className="ghost" data-anchor="brief" onClick={() => show(true)}>
@@ -207,6 +224,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				{brief && <Sheet title="Agent brief" subtitle={join(host.label, !!run.revision && "Version " + run.revision)}
 					close={() => show(false)} actions={<button onClick={() => show(false)}>Done</button>}>
 					{settings && <VersionFacts row={settings} effective={turn?.effectiveApprovalMode} />}
+					<FileEvidence run={run} name={settings?.checkpointName} />
 					{settings && settings.prompt !== detail.brief && <><strong>Saved instructions</strong>
 						<div className="schedule-prompt">{settings.prompt}</div></>}
 					{detail.brief ? <><strong>{turn ? "Prompt as run" : "Prepared prompt"}</strong>
@@ -214,5 +232,6 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				</Sheet>}
 			</section>}
 		</ReadingPane>
+		{evidence.viewer}
 	</>;
 }

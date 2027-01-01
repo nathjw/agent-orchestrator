@@ -1,3 +1,5 @@
+import { fileIssue, filePolicy, nextFile, reportsPolicy, supportsFile, unsupportedFile } from "../../packages/product-ui/src/schedule-file";
+import { SettingSwitch } from "./SettingSwitch";
 import { TriggerSettings, type TriggerOptions } from "./TriggerSettings";
 import { scopeName, triggerLabel } from "./automationEvents";
 import { conversationSummary, disposable, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
@@ -131,10 +133,10 @@ function WorkspaceSettings({ draft, c, change, preview, workspaceError, agent, i
 			{projectId !== "" && <Choice label="Project" value={projectId ?? ""} change={projectId => change({ ...draft, projectId })}
 				rows={[["", "Choose a project", true], ...choices.map(({ value, label }): [string, string] => [value, label])]} />}
 		</>}
-		{schedule?.continueConversation ? <p>{conversation.detail}</p> : projectId === "" ?
+		{schedule?.continueConversation ? <p>{conversation.detail}</p> : draft.savedFile || draft.savedFile === undefined && schedule?.checkpointName ?
+			<p>New conversation · The selected file and any enabled AO memories are available.</p> : projectId === "" ?
 			<p>Each run starts a new conversation in a temporary folder. No previous messages or working files are shared.</p> :
 			<p>New conversation · Private checkout for each run</p>}
-		{schedule?.checkpointName && <p>Checkpoint file · {schedule.checkpointName}{switched && " · Starts empty"}</p>}
 		{projectId && <Checkouts project={projectId} rows={preview?.repositories} />}
 		{(workspaceError || issue) && <p role="alert">{workspaceError || issue}</p>}
 		<small>{disposable}</small>
@@ -157,10 +159,35 @@ interface Settings {
 	retry?: () => void;
 }
 
+function FileSettings({ draft, schedule, change, c, agent }: Settings) {
+	const file = draft.savedFile === undefined ? schedule?.checkpointName || null : draft.savedFile;
+	const issue = fileIssue(file, c);
+	const switched = !!schedule && draft.projectId !== schedule.projectId;
+	const conversation = conversationSummary({ continueConversation: schedule?.continueConversation, checkpointName: file || undefined }, switched);
+	return <>
+		<strong>{conversation.title}</strong>
+		<small>{conversation.detail}</small>
+		<SettingSwitch label="Pass a saved file" enabled={file !== null} disabled={!supportsFile(c)}
+			help={supportsFile(c) ? "Only successful runs can update this file." : unsupportedFile}
+			change={on => change({ ...draft, savedFile: on ? schedule?.checkpointName || "" : null })} />
+		{supportsFile(c) && file !== null && <>
+			<label>Saved file name<input placeholder="triage.json" autoCapitalize="none" spellCheck={false} value={file}
+				aria-invalid={!!issue} onChange={e => change({ ...draft, savedFile: e.target.value })} /></label>
+			{issue ? <p role="alert">{issue}</p> : <>
+				<div className="hint">{filePolicy(file, c.checkpointMaxBytes)}</div>
+				<p>{nextFile(schedule ?? {}, file, switched)}</p>
+			</>}
+		</>}
+		<small>{reportsPolicy}</small>
+		<small>Use memories · {draft.profile.useMemories ? agent.memory.note : "Off"} · Manage under Agent</small>
+	</>;
+}
+
 export function scheduleSections(settings: Settings): SettingSection[] {
 	const { draft, agent, schedule, triggers } = settings;
 	const timing = <ScheduleSettings {...settings} />;
 	const event = activeEvent(draft);
+	const file = draft.savedFile === undefined ? schedule?.checkpointName : draft.savedFile;
 	const conversation = conversationSummary(schedule, draft.projectId !== (schedule?.projectId ?? ""));
 	return [
 		{ name: "Agent", summary: agent.recipient, detail: agent.modelLabel, fields: <AgentSettings {...settings} />,
@@ -174,19 +201,25 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 		{ name: "Workspace", summary: draft.projectId === null ? "Choose project" : draft.projectId || "No repository",
 			detail: draft.projectId === null ? "Select a workspace" : join(draft.projectId ? "Private checkout" : "Temporary folder", conversation.title),
 			fields: <WorkspaceSettings {...settings} /> },
+		{ name: "Run context", summary: "Run context", detail: join(conversation.title, file || "No saved file"), fields: <FileSettings {...settings} /> },
 	];
 }
 
-export function AgentBrief({ prompt, trigger, preview, enabled, close, profile, agent, project, schedule }: {
+export function AgentBrief({ savedFile, prompt, trigger, preview, enabled, close, profile, agent, project, schedule }: {
 	schedule?: Automation;
+	savedFile?: string | null;
 	project: string;
 	prompt: string; enabled: boolean; trigger?: Automation["trigger"]; preview?: AutomationPreview; close: () => void; profile: ScheduleSelection; agent: ScheduledAgent;
 }) {
+	const file = savedFile === undefined ? schedule?.checkpointName : savedFile;
 	return <Sheet title="Agent brief" close={close} actions={<button onClick={close}>Done</button>}>
 		{preview ? <span className="automation-instant"><CalendarClock />{join(!enabled && "Paused · Schedule while active", scheduleClock(preview.timezone)(preview.nextRuns[0]), preview.timezone)}</span> : <strong>{triggerLabel(trigger)}</strong>}
 		<dl className="review-facts"><LaunchFacts row={profile} agent={agent} /></dl>
 		<strong>{project || "No repository"}</strong>
 		<Checkouts project={project} rows={preview?.repositories} />
+		<strong>Run context</strong>
+		<p>{nextFile(schedule ?? {}, file || "", !!schedule && schedule.projectId !== project)}</p>
+		<small>{reportsPolicy}</small>
 		<strong>Your instructions</strong>
 		<div className="schedule-prompt">{prompt.trim()}</div>
 		{preview && <><strong>Added by AO</strong>

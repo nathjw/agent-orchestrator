@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { reports, saveFailed, saveFailureLabel } from "../../packages/product-ui/src/schedule-file";
 import { validRepositories } from "../../packages/product-ui/src/schedule-workspace";
 import { HostError, type Automation, type AutomationRun, type AutomationVersion, type AutomationDetailRecord, type PairedClient } from "./client";
 import { instant, localClock } from "./ChatTime";
@@ -21,7 +22,7 @@ export function validRun(run: AutomationRun) {
 	return run && bridgeIdentifier(run.id) && date(run.scheduledFor) &&
 		["pending", "spawning", "running", "completed", "failed", "cancelled", "skipped"].includes(run.status) &&
 		(run.stopRequested === undefined || typeof run.stopRequested === "boolean") && optional(run.source) &&
-		optional(run.sessionId) && optional(run.errorMessage) && optional(run.stage) && (run.held === undefined || typeof run.held === "boolean") &&
+		optional(run.sessionId) && optional(run.errorMessage) && optional(run.stage) && optional(run.checkpoint?.name) && (run.held === undefined || typeof run.held === "boolean") &&
 		(run.revision == null || Number.isSafeInteger(run.revision) && run.revision > 0) &&
 		(run.startedAt == null || date(run.startedAt)) && (run.finishedAt == null || date(run.finishedAt));
 }
@@ -32,7 +33,7 @@ function validSettings(row: Automation | AutomationVersion) {
 			optional(row.trigger.source) && optional(row.trigger.scope)) &&
 		[row.displayName, row.prompt, ...(row.trigger && row.trigger.kind !== "timer" ? [] : [row.timezone, row.rrule])].every(value => typeof value === "string" && value.trim()) &&
 		(row.kind === "worker" || row.kind === "orchestrator") &&
-		[row.target, row.model, row.mode, row.effort, row.harness, row.accountId, row.templateId, row.useCase, row.approvalMode, row.memoryScope].every(optional) &&
+		[row.target, row.model, row.mode, row.effort, row.harness, row.accountId, row.templateId, row.useCase, row.approvalMode, row.memoryScope, row.checkpointName].every(optional) &&
 		(row.useMemories === undefined || typeof row.useMemories === "boolean");
 }
 
@@ -125,6 +126,7 @@ export function terminalRun(row: AutomationRun) {
 }
 
 export function runResult(row: AutomationRun, outcome?: Outcome) {
+	if (saveFailed(row)) return saveFailureLabel;
 	if (row.status === "skipped") return "Skipped";
 	if (row.status === "cancelled") return "Cancelled";
 	if (row.held) return "Held";
@@ -233,7 +235,7 @@ export function useRunResults(client: PairedClient | undefined, target: Schedule
 				const { run, turn, settings } = await readRun(api, signal, target, row);
 				const text = turn?.error || row.errorMessage || turn?.answer;
 				results.set(key, { projectId: settings?.projectId, repositories: run.repositories, sessionId: run.sessionId, outcome: turn?.outcome, zone: settings?.timezone,
-					files: turn?.artifacts, text: text?.trim().slice(0, 240) });
+					files: reports(turn?.artifacts, run, settings?.checkpointName), text: text?.trim().slice(0, 240) });
 			} catch {
 				results.set(key, { missing: true });
 			}

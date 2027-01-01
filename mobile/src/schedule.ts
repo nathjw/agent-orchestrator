@@ -1,6 +1,7 @@
 import { eventDraft, knownTaskTrigger, taskTrigger, timer, type EventDraft } from "./automationEvents";
 import { HostError, type Automation, type AutomationCapabilities, type EventEntry, type PairedClient, type PreviewFields,
 	type ScheduleFields, type ScheduleSelection } from "./client";
+import { supportsFile } from "../../packages/product-ui/src/schedule-file";
 import { projectChoices, validRepositories, type Workspace } from "../../packages/product-ui/src/schedule-workspace";
 import { bridgeIdentifier, validDefinition } from "./automationModel";
 import { instant } from "./ChatTime";
@@ -14,6 +15,8 @@ export interface Timing {
 }
 
 export interface ScheduleDraft {
+	// Undefined follows the saved definition, null explicitly disables handoff.
+	savedFile?: string | null;
 	projectId?: Workspace;
 	profile: ScheduleSelection;
 	timing: Timing;
@@ -25,13 +28,13 @@ export interface ScheduleDraft {
 	resolved?: string;
 	// Bind an interrupted save to the locked draft and the exact previewed
 	// anchor. Reopening this copy never authorizes dispatch.
-	pending?: { requestId: string; rrule?: string; confirmCheckpointGeneration?: number };
+	pending?: { requestId: string; rrule?: string; confirmCheckpointGeneration?: number; checkpointName?: string };
 }
 
 const bounded = (value: string | undefined, limit: number) => typeof value === "string" && !!value.trim() && value.length <= limit && !/[\x00-\x1f\x7f-\x9f]/.test(value);
 export async function capabilities(api: PairedClient, signal: AbortSignal, projectId?: string) {
 	const { body: c } = await api.read("getAutomationCapabilities", projectId ? { projectId } : {}, signal);
-	return { runControls: c.runControls === true && c.runDetail === true, runDetail: c.runDetail === true, versions: c.versions === true, author: authoring(c) };
+	return { files: supportsFile(c), runControls: c.runControls === true && c.runDetail === true, runDetail: c.runDetail === true, versions: c.versions === true, author: authoring(c) };
 }
 
 function authoring(c: AutomationCapabilities) {

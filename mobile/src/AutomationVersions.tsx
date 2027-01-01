@@ -12,7 +12,7 @@ import { agentName, capitalise, Fact, join } from "./WorkFacts";
 const settings = {
 	displayName: "Title", trigger: "Trigger", enabled: "Schedule state", timezone: "Time zone", rrule: "Schedule rule",
 	target: "Target", projectId: "Project", kind: "Agent type", harness: "Harness", accountId: "Account",
-	approvalMode: "Approval policy", useMemories: "Use memories", memoryScope: "Memory source",
+	checkpointName: "Saved file", approvalMode: "Approval policy", useMemories: "Use memories", memoryScope: "Memory source",
 	model: "Model", effort: "Reasoning effort", mode: "Mode", templateId: "Template", useCase: "Use case", prompt: "Instructions",
 };
 
@@ -54,6 +54,7 @@ function display(key: Field, row: AutomationVersion) {
 	const value = row[key];
 	if (key === "approvalMode") return policyLabel(row);
 	if (key === "useMemories") return value ? "On" : "Off";
+	if (key === "checkpointName") return row.checkpointName || "Off";
 	if (key === "memoryScope" && !row.useMemories) return "Off";
 	if (key === "target" && value === "worktree") return "Project";
 	if (key === "target" && value === "standalone") return "No repository";
@@ -67,6 +68,7 @@ export function VersionFacts({ row, effective }: { row: AutomationVersion; effec
 		<LaunchFacts row={row} effective={effective} />
 		{(row.target === "worktree" || row.target === "standalone") &&
 			<Fact icon={Folder} name="Workspace" note={row.continueConversation ? "Continue conversation" : "New conversation"}>{row.projectId || "No repository"}</Fact>}
+		{row.checkpointName && <Fact icon={Layers} name="Saved file">{row.checkpointName}</Fact>}
 		<Fact icon={CalendarClock} name={"Version " + row.revision} note={row.timezone}>
 			<span className="schedule-prompt">{timer(row.trigger) ? scheduleLabel(row.rrule) : triggerLabel(row.trigger)}</span>
 		</Fact>
