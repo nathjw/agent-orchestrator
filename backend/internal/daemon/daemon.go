@@ -1051,7 +1051,7 @@ func Run(version, commit string) (retErr error) {
 	}
 	agentSvc.WarmCodexAccounts()
 	scheduledAgents, _ := wiredSessMgr.(automationsvc.AgentSettings)
-	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, automationobserver.Config{Logger: log}, gate, scheduledAgents)
+	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, automationobserver.Config{Logger: log}, gate, scheduledAgents, providerReaders(ctx, store, cfg.DataDir, hostIdentity.HostID, log)...)
 	// Stop admissions before waiting on the background group. Also drain
 	// on startup errors after the observer has begun dispatching.
 	drainSessionWorkers := sync.OnceFunc(func() {

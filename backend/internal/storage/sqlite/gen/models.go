@@ -248,22 +248,26 @@ type AutomationSessionParent struct {
 }
 
 type AutomationSource struct {
-	Stream      string
-	Generation  int64
-	Cursor      string
-	CheckedAt   sql.NullTime
-	SucceededAt sql.NullTime
-	Failure     string
-	Gaps        int64
-	More        bool
+	Stream         string
+	Generation     int64
+	Cursor         string
+	CheckedAt      sql.NullTime
+	SucceededAt    sql.NullTime
+	Failure        string
+	Gaps           int64
+	More           bool
+	NextPollAt     sql.NullTime
+	Failures       int64
+	ResyncRequired bool
 }
 
 type AutomationSubscription struct {
-	AutomationID string
-	Stream       string
-	Baseline     bool
-	Checkpoint   int64
-	StartAfter   int64
+	AutomationID    string
+	Stream          string
+	Baseline        bool
+	Checkpoint      int64
+	StartAfter      int64
+	BaselineStarted bool
 }
 
 type AutomationVersion struct {
@@ -910,6 +914,11 @@ type ProjectWorkQueue struct {
 	Error          string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+}
+
+type ProviderCooldown struct {
+	Host    string
+	UntilMs int64
 }
 
 type RemovedWorkflowGraph struct {

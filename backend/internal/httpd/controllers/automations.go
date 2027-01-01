@@ -19,6 +19,8 @@ import (
 
 // AutomationService defines the automation operations exposed over HTTP.
 type AutomationService interface {
+	TestSource(context.Context, string, string) (domain.SourceHealth, error)
+	ResyncSource(context.Context, string, string, int64) (domain.SourceHealth, error)
 	EventCatalog(context.Context) ([]domain.EventCatalogEntry, error)
 	PreviewEvents(domain.AutomationTrigger, domain.AutomationID, []domain.SourceEvent) ([]domain.EventDecision, error)
 	Checks(context.Context, domain.AutomationID, int64, int64) ([]domain.EventCheck, int64, error)
@@ -45,6 +47,8 @@ func (c *AutomationsController) Register(r chi.Router) {
 	r.Get("/automations/{automationId}/checkpoint/{name}", c.checkpoint)
 	r.Get("/automations/runs", c.feed)
 	r.Get("/automations/sources", c.sources)
+	r.Post("/automations/sources/test", c.sourceAction(false))
+	r.Post("/automations/sources/resync", c.sourceAction(true))
 	r.Post("/automations/events/preview", c.previewEvents)
 	r.Get("/automations/{automationId}/checks", c.checks)
 	for _, action := range []string{domain.AutomationResetCheckpoint, domain.AutomationRunNow, domain.AutomationArchive, domain.AutomationRestore} {
@@ -596,4 +600,38 @@ func (c *AutomationsController) checkpoint(w http.ResponseWriter, r *http.Reques
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	envelope.WriteJSON(w, http.StatusOK, AutomationCheckpointPreviewResponse{Checkpoint: AutomationCheckpointResponse(*m), Text: text})
+}
+
+func (c *AutomationsController) sourceAction(resync bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !allowLaunchControl(w, r) {
+			return
+		}
+		if c.Svc == nil {
+			apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+			return
+		}
+		var health domain.SourceHealth
+		var err error
+		if resync {
+			var req ResyncSourceRequest
+			if !validAutomationBody(w, r, &req) || req.ExpectedGaps < 1 {
+				envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Provide the source, scope and current gap count", nil)
+				return
+			}
+			health, err = c.Svc.ResyncSource(r.Context(), req.Source, req.Scope, req.ExpectedGaps)
+		} else {
+			var req TestSourceRequest
+			if !validAutomationBody(w, r, &req) {
+				envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+				return
+			}
+			health, err = c.Svc.TestSource(r.Context(), req.Source, req.Scope)
+		}
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		envelope.WriteJSON(w, http.StatusOK, health)
+	}
 }

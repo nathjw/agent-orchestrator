@@ -523,3 +523,47 @@ func TestAutomationTaskCompletionFullArchivedTarget(t *testing.T) {
 	require.Len(t, runs.Items, 2)
 	require.Equal(t, fmt.Sprintf("task-%d:1", seq), runs.Items[0].Event.ID)
 }
+
+func TestAutomationRunSubscriberJoiningBetweenPages(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	reader := automations.RunEvents{Store: st}
+	svc := New(Deps{Store: st, Readers: []EventReader{reader}, Agents: testScheduledAgents{}})
+	subscribe := func(key string) domain.Automation {
+		input := subscription()
+		input.RequestID = key
+		input.Trigger = &domain.AutomationTrigger{Kind: "event", Source: reader.Describe().ID, Scope: "host", Match: "all"}
+		a, err := svc.Create(ctx, input)
+		require.NoError(t, err)
+		return a
+	}
+	// Own-origin checks keep the first subscriber from generating more runs.
+	first := subscribe("first")
+	collect := func() { require.NoError(t, svc.collectEvents(ctx, time.Now().UTC())) }
+	manual := func(key string) domain.AutomationRunID {
+		result, err := svc.Control(ctx, key, domain.AutomationControl{Action: domain.AutomationRunNow, AutomationID: first.ID, ExpectedRevision: first.Revision})
+		require.NoError(t, err)
+		return result.Run.ID
+	}
+	collect()
+	for i := range pageLimit {
+		manual(fmt.Sprintf("backlog-%d", i))
+	}
+	last := manual("last")
+	collect()
+	late := subscribe("late")
+	collect()
+	fresh := manual("fresh")
+	collect()
+	checks, _, err := svc.Checks(ctx, late.ID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, checks, 2)
+	require.Equal(t, string(last), checks[1].EventID)
+	require.Equal(t, "baseline", checks[1].Reason)
+	require.Equal(t, string(fresh), checks[0].EventID)
+	require.Equal(t, "matched", checks[0].Reason)
+	runs, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: late.ID})
+	require.NoError(t, err)
+	require.Len(t, runs.Items, 1)
+	require.Equal(t, string(fresh), runs.Items[0].Event.ID)
+}

@@ -26,6 +26,58 @@ If switching from a LAN listener, run `~/.ao/local-host/ao remote-host disable` 
 
 Forward only the authenticated port. Never expose the primary API.
 
+## Outbound automation readers
+
+The daemon can watch issue updates on github.com and gitlab.com with both
+clients closed. This is opt-in and independent of tracker intake. In the
+daemon data directory, create `provider-readers.json` with the resources
+operators may discover. For example, to watch one repository and one project,
+use the corresponding numeric provider account IDs and local credential names.
+
+```json
+[
+  {"provider":"github","account":42,"credential":"triage","resource":"example/repo"},
+  {"provider":"gitlab","account":51,"credential":"team","resource":"group/subgroup/project"}
+]
+```
+
+Create a private `provider-credentials` directory beside the file. Store one
+read-only token per file, named `github-42-triage.token` and
+`gitlab-51-team.token` for this example. Use mode 0700 on the directory
+and 0600 on the files. Restrict access to the daemon user. As with other
+host files, a process with full access as that same user can read them.
+Use a dedicated token for each access scope. It must be able to read the
+account identity and the configured issues. Never put it in the automation,
+agent environment or a repository.
+
+Restart the daemon to change the allowlist. Rotate a token for the same
+account and access scope by atomically replacing its file. Use a new
+credential name and reselect the source when changing scope. A different
+host, account, credential name or resource has an independent stream.
+
+- Discover resources and health with `GET /api/v1/automations/sources`.
+  Copy the source ID and opaque scope into the event trigger. Use the
+  ordinary scheduled Chat login. Issue events contain a number and an
+  open flag, along with the event identity and update time.
+- Send `source` and `scope` to `POST /api/v1/automations/sources/test` to
+  check access. This consumes the shared host request budget without
+  changing the cursor, saved health or run queue. A provider rate limit
+  pauses reads for that endpoint across resources and daemon restarts.
+- Enabled subscriptions share a scan approximately once a minute. The first
+  complete scan after each subscription establishes its baseline. The
+  daemon rechecks the previous page before accepting a continuation. If
+  rows moved, it retries from the original lower bound up to three times.
+  Subsequent scans overlap by ten minutes for late updates. The provider
+  exposes current issue state, so intermediate edits between scans and
+  updates delayed beyond the overlap can be missed.
+- If `resyncRequired` is true, review the gap before sending `source`, `scope`
+  and the displayed gap count as `expectedGaps` to
+  `POST /api/v1/automations/sources/resync`. This starts a new baseline for
+  **all subscribers** to that stream. It cannot recover missed events.
+  Repeated page shifts, a cursor older than seven days, a scan exceeding
+  200 pages or a full 10,000-event journal that still needs its oldest
+  identities can require this action.
+
 ## Managing daemon updates
 
 On Android, [check or force a daemon update](android-release.md#update-the-daemon-from-android)

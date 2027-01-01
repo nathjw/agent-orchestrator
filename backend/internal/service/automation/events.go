@@ -32,7 +32,15 @@ type EventReader interface {
 	Poll(ctx context.Context, cursor string, limit int) (domain.EventPage, error)
 }
 
+// Managed readers supply their own cadence and classify private provider
+// failures. Only these sources support operator probes and explicit resync.
+type managedReader interface {
+	EventReader
+	Schedule(domain.SourcePosition, domain.EventPage, error, time.Time) (next *time.Time, failure string, resync bool)
+}
+
 type eventStore interface {
+	ResyncAutomationSource(context.Context, string, int64) error
 	AutomationSourceProjects(context.Context) ([]domain.ProjectID, error)
 	SubscribedAutomationStreams(context.Context) ([]string, error)
 	AutomationSourceHealth(context.Context, string) (domain.SourceHealth, error)
@@ -299,22 +307,28 @@ func (s *Service) matchEvent(id domain.AutomationID, t domain.AutomationTrigger,
 
 func pollSource(ctx context.Context, store eventStore, src registeredSource, now, deadline time.Time) error {
 	pos, ok, err := store.AutomationSourcePosition(ctx, src.spec.Stream())
-	if err != nil || !ok {
+	if err != nil || !ok || pos.ResyncRequired || pos.NextPollAt != nil && now.Before(*pos.NextPollAt) {
 		return err
 	}
+	page, failure := readPage(ctx, src, pos, now, deadline, pageLimit)
+	return store.CommitAutomationPage(ctx, src.spec, pos, page, failure, now)
+}
+
+func readPage(ctx context.Context, src registeredSource, pos domain.SourcePosition, now, deadline time.Time, limit int) (domain.EventPage, string) {
 	// Keep the writer on the scheduler context so a timed out reader can
 	// still record its health without advancing the provider cursor.
 	readCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	page, err := src.reader.Poll(readCtx, pos.Cursor, pageLimit)
+	page, err := src.reader.Poll(readCtx, pos.Cursor, limit)
 	failure := ""
 	switch {
 	case readCtx.Err() != nil:
+		err = readCtx.Err()
 		failure = "timeout"
 	case err != nil:
 		// Provider errors may include authorization headers or private URLs.
 		failure = "read_failed"
-	case page.NextCursor == "" || len(page.NextCursor) > 4096 || len(page.Events) > pageLimit || page.More && page.NextCursor == pos.Cursor:
+	case page.NextCursor == "" || len(page.NextCursor) > 4096 || len(page.Events) > limit || page.More && page.NextCursor == pos.Cursor:
 		failure = "invalid_page"
 	default:
 		for _, e := range page.Events {
@@ -326,8 +340,68 @@ func pollSource(ctx context.Context, store eventStore, src registeredSource, now
 	}
 	if failure != "" {
 		page = domain.EventPage{}
+		if err == nil {
+			err = errors.New(failure)
+		}
 	}
-	return store.CommitAutomationPage(ctx, src.spec, pos, page, failure, now)
+	if reader, ok := src.reader.(managedReader); ok {
+		page.NextPollAt, failure, page.ResyncRequired = reader.Schedule(pos, page, err, now)
+	}
+	return page, failure
+}
+
+func (s *Service) managedSource(id, scope string) (registeredSource, eventStore, error) {
+	src, found := s.lookupSource(id, scope)
+	_, managed := src.reader.(managedReader)
+	store, ok := s.store.(eventStore)
+	if !found || !managed || !ok {
+		return registeredSource{}, nil, apierr.Invalid("INVALID_EVENT_SOURCE", "Select an installed provider resource", nil)
+	}
+	return src, store, nil
+}
+
+// TestSource reads one row without changing the journal, saved health,
+// baseline, subscriptions or dispatch queue. Never return the row or cursor.
+func (s *Service) TestSource(ctx context.Context, id, scope string) (domain.SourceHealth, error) {
+	src, store, err := s.managedSource(id, scope)
+	if err != nil {
+		return domain.SourceHealth{}, err
+	}
+	health, err := store.AutomationSourceHealth(ctx, src.spec.Stream())
+	if err != nil {
+		return domain.SourceHealth{}, apierr.Internal("AUTOMATION_SOURCE_FAILED", "Failed to read source health")
+	}
+	now := s.clock().UTC()
+	if health.Failure == "rate_limited" && health.NextPollAt != nil && now.Before(*health.NextPollAt) {
+		return domain.SourceHealth{Failure: health.Failure, NextPollAt: health.NextPollAt}, nil
+	}
+	page, failure := readPage(ctx, src, domain.SourcePosition{}, now, time.Now().Add(5*time.Second), 1)
+	result := domain.SourceHealth{CheckedAt: &now, Failure: failure}
+	if failure == "" {
+		result.SucceededAt = &now
+	} else {
+		result.NextPollAt = page.NextPollAt
+	}
+	return result, nil
+}
+
+// ResyncSource acknowledges one specific coverage gap for all subscribers.
+func (s *Service) ResyncSource(ctx context.Context, id, scope string, gaps int64) (domain.SourceHealth, error) {
+	src, store, err := s.managedSource(id, scope)
+	if err != nil {
+		return domain.SourceHealth{}, err
+	}
+	if err = store.ResyncAutomationSource(ctx, src.spec.Stream(), gaps); errors.Is(err, domain.ErrAutomationChanged) {
+		return domain.SourceHealth{}, apierr.Conflict("SOURCE_CHANGED", "Refresh source health before resyncing", nil)
+	}
+	if err != nil {
+		return domain.SourceHealth{}, apierr.Internal("AUTOMATION_SOURCE_FAILED", "Failed to resync source")
+	}
+	health, err := store.AutomationSourceHealth(ctx, src.spec.Stream())
+	if err != nil {
+		return domain.SourceHealth{}, apierr.Internal("AUTOMATION_SOURCE_FAILED", "Failed to read source health")
+	}
+	return health, nil
 }
 
 func (s *Service) collectEvents(ctx context.Context, now time.Time) error {

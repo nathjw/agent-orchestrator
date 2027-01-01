@@ -158,3 +158,69 @@ func TestAutomationTaskCompletionHTTP(t *testing.T) {
 	require.NotNil(t, checks.Checks[1].Event)
 	require.Equal(t, "ao://sessions/inbox/example-2", *checks.Checks[1].Event.Fields["taskLink"].Text)
 }
+
+type managedHTTPReader struct {
+	httpEventReader
+	expired bool
+}
+
+func (r *managedHTTPReader) Schedule(_ domain.SourcePosition, _ domain.EventPage, _ error, now time.Time) (*time.Time, string, bool) {
+	if r.expired {
+		return nil, "history_expired", true
+	}
+	next := now.Add(time.Minute)
+	return &next, "", false
+}
+
+func TestAutomationProviderHTTP(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	reader := &managedHTTPReader{}
+	svc := automation.New(automation.Deps{Store: st, Readers: []automation.EventReader{reader}, Agents: testScheduledAgents{}})
+	call := automationEventHTTP(t, svc)
+	const body = `{"source":"fixture","scope":"host"}`
+	const create = `{"target":"standalone","harness":"codex","approvalMode":"default","accountId":"test","model":"demo","effort":"low","displayName":"triage","prompt":"read","kind":"worker","requestId":"create","trigger":{"kind":"event","source":"fixture","scope":"host","match":"all"}}`
+	var created AutomationEnvelope
+	call("POST", "", create, 201, &created)
+	pos, _, err := st.AutomationSourcePosition(ctx, "fixture@host")
+	require.NoError(t, err)
+	call("POST", "/sources/test", body, 403, nil)
+	call("POST", "/sources/test", strings.Replace(body, "host", "other", 1), 400, nil)
+	for _, extra := range []string{"url", "token", "account", "permissions", "script", "events"} {
+		call("POST", "/sources/test", strings.TrimSuffix(body, "}")+",\""+extra+"\":\"private\"}", 400, nil)
+	}
+	require.Zero(t, reader.calls)
+	var probe domain.SourceHealth
+	call("POST", "/sources/test", body, 200, &probe)
+	require.NotNil(t, probe.SucceededAt)
+	require.Equal(t, 1, reader.calls)
+	after, _, err := st.AutomationSourcePosition(ctx, "fixture@host")
+	require.NoError(t, err)
+	require.Equal(t, pos, after)
+	var catalog AutomationSourcesResponse
+	call("GET", "/sources", "", 200, &catalog)
+	require.Equal(t, domain.SourceHealth{}, catalog.Sources[0].Health)
+	var runs ListAutomationRunsResponse
+	call("GET", "/"+created.Automation.ID+"/runs", "", 200, &runs)
+	require.Empty(t, runs.Runs)
+	var checks AutomationChecksResponse
+	call("GET", "/"+created.Automation.ID+"/checks", "", 200, &checks)
+	require.Empty(t, checks.Checks)
+	now := time.Now().UTC()
+	require.NoError(t, svc.Tick(ctx, now))
+	reader.expired = true
+	require.NoError(t, svc.Tick(ctx, now.Add(time.Minute)))
+	call("GET", "/sources", "", 200, &catalog)
+	health := catalog.Sources[0].Health
+	require.True(t, health.ResyncRequired)
+	require.Equal(t, now, *health.SucceededAt)
+	const resync = `{"source":"fixture","scope":"host","expectedGaps":1}`
+	call("POST", "/sources/resync", resync, 403, nil)
+	call("POST", "/sources/resync", body, 400, nil)
+	call("POST", "/sources/resync", strings.Replace(resync, "1", "2", 1), 409, nil)
+	var result domain.SourceHealth
+	call("POST", "/sources/resync", resync, 200, &result)
+	require.False(t, result.ResyncRequired)
+	require.EqualValues(t, 1, result.Gaps)
+	call("POST", "/sources/resync", resync, 409, nil)
+}

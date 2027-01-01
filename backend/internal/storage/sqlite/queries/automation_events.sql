@@ -11,6 +11,8 @@ SELECT s.* FROM automation_sources s WHERE s.stream=? AND EXISTS (
 
 -- name: AdvanceAutomationSource :execrows
 UPDATE automation_sources SET generation=generation+1, checked_at=sqlc.arg(now),
+    next_poll_at=sqlc.narg(next_poll_at), resync_required=sqlc.arg(resync_required),
+    failures=CASE WHEN sqlc.arg(failure)='' THEN 0 ELSE failures+1 END,
     failure=sqlc.arg(failure), cursor=sqlc.arg(cursor),
     succeeded_at=CASE WHEN sqlc.arg(failure)='' THEN sqlc.arg(now) ELSE succeeded_at END,
     gaps=gaps+sqlc.arg(gap), more=sqlc.arg(more)
@@ -27,9 +29,21 @@ FROM automation_subscriptions b JOIN automations a ON a.id=b.automation_id
 WHERE b.stream=sqlc.arg(stream) AND (b.start_after=0 OR b.start_after<CAST(sqlc.arg(source_sequence) AS INTEGER))
 ORDER BY a.id;
 
+-- name: StartAutomationBaseline :exec
+UPDATE automation_subscriptions SET baseline_started=TRUE WHERE stream=? AND baseline;
+
 -- name: FinishAutomationBaseline :exec
-UPDATE automation_subscriptions SET baseline=FALSE
-WHERE stream=? AND baseline;
+UPDATE automation_subscriptions SET baseline=FALSE, baseline_started=FALSE
+WHERE stream=sqlc.arg(stream) AND baseline
+AND (baseline_started OR CAST(sqlc.arg(include_joiners) AS INTEGER)=1);
+
+-- name: ProviderCooldown :one
+SELECT until_ms FROM provider_cooldowns WHERE host=?;
+
+-- name: ExtendProviderCooldown :exec
+INSERT INTO provider_cooldowns(host,until_ms) VALUES(?,?)
+ON CONFLICT(host) DO UPDATE SET until_ms=excluded.until_ms
+WHERE excluded.until_ms>provider_cooldowns.until_ms;
 
 -- name: PendingAutomationChecks :many
 SELECT c.*, e.payload, a.enabled, a.revision AS current_revision, v.event_trigger,
@@ -73,7 +87,40 @@ WHERE sequence>? ORDER BY sequence LIMIT ?;
 SELECT id FROM projects WHERE archived_at IS NULL ORDER BY id;
 
 -- name: SubscribedAutomationStreams :many
-SELECT DISTINCT stream FROM automation_subscriptions;
+SELECT s.stream FROM automation_sources s
+WHERE EXISTS (SELECT 1 FROM automation_subscriptions b WHERE b.stream=s.stream)
+-- Rotate ties within one scheduler tick toward resources that still need
+-- their first successful read or last succeeded furthest in the past.
+AND NOT s.resync_required ORDER BY s.checked_at,s.succeeded_at,s.stream;
+
+-- name: ResyncAutomationSource :execrows
+UPDATE automation_sources SET cursor='',generation=generation+1,more=FALSE,
+    failure='', failures=0, next_poll_at=NULL, resync_required=FALSE
+WHERE stream=? AND gaps=? AND resync_required;
+
+-- name: RestartAutomationBaseline :exec
+UPDATE automation_subscriptions SET baseline=TRUE, baseline_started=FALSE WHERE stream=?;
+
+-- name: AutomationHistoryBoundary :one
+-- Only evict events outside the reader's replay window. Protect obligations
+-- regardless of how far a subscriber is behind.
+SELECT e.seq, CAST(COALESCE(MAX(json_extract(old.payload,'$.occurredAt')),'') AS TEXT) AS latest
+FROM (SELECT h.seq FROM automation_events h WHERE h.stream=sqlc.arg(stream)
+      ORDER BY h.seq DESC LIMIT 1 OFFSET sqlc.arg(retain)) e
+JOIN automation_events old ON old.stream=sqlc.arg(stream) AND old.seq<=e.seq
+GROUP BY e.seq;
+
+-- name: TrimAutomationChecks :exec
+DELETE FROM automation_checks WHERE reason<>'' AND event_seq IN
+    (SELECT h.seq FROM automation_events h WHERE h.stream=? AND h.seq<=?);
+
+-- name: TrimAutomationHistory :exec
+DELETE FROM automation_events WHERE stream=? AND automation_events.seq<=?
+AND NOT EXISTS (SELECT 1 FROM automation_checks WHERE event_seq=automation_events.seq);
+
+-- name: ExpireAutomationHistory :exec
+UPDATE automation_sources SET resync_required=TRUE, gaps=gaps+1, next_poll_at=NULL,
+    failure='history_expired' WHERE stream=?;
 
 -- name: InheritAutomationOrigin :exec
 -- Direct spawns have no coordination request. A tracked spawn may already
