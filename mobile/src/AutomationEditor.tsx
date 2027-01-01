@@ -184,14 +184,17 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 	const file = draft.savedFile === undefined ? row?.checkpointName || null : draft.savedFile;
 	const fileChange = draft.savedFile !== undefined && (file || "") !== (row?.checkpointName || "");
 	const fileError = c && draft.savedFile !== undefined && (fileChange && !supportsFile(c) ? unsupportedFile : fileIssue(file, c));
-	const picker = useWorkflowPicker(client ? JSON.stringify([client.scope, client.continuity]) : "", entries ?? [], event?.github, event?.scope,
+	const picker = useWorkflowPicker(client ? JSON.stringify([client.scope, client.continuity]) : "", entries ?? [], pending ? undefined : event?.github, event?.scope,
 		async (body, signal) => (await client!.read("discoverAutomationWorkflows", { body }, signal)).body, client);
-	const entry = !event?.github || picker.selected ? sourceFor(entries, event?.scope, !!event?.github) : undefined;
+	// A locked retry replays the original scope, even if discovery would
+	// need more pages. The live catalog is checked again before dispatch.
+	const needsWorkflow = event?.github && !pending && !picker.selected;
+	const entry = needsWorkflow ? undefined : sourceFor(entries, event?.scope, !!event?.github);
 	const trigger = event && buildTrigger(event, entry);
 	const triggers = entries?.length || event ? { picker, client, sources: entries ?? [], automationId: target?.automationId } : undefined;
 	const access = useDraftAccess(client, c, projectId, draft.draftGrant);
 	const grantChange = grantFields(draft.draftGrant, row?.draftGrant, switched);
-	const invalid = (!pending && access.issue) || chatProblem?.message || fileError || (event ? event.github && !picker.selected ? "Choose a verified workflow." : !event.scope ? "Choose a source project." : !entry ? "Source unavailable. Refresh host support." :
+	const invalid = (!pending && access.issue) || chatProblem?.message || fileError || (event ? needsWorkflow ? "Choose a verified workflow." : !event.scope ? "Choose a source project." : !entry ? "Source unavailable. Refresh host support." :
 		!trigger ? "Choose a valid value for each filter or remove it." : undefined : c && scheduleIssue(c, timing));
 	const changed = changes(draft);
 	const fields: PreviewFields | undefined = !event && supported && agent.valid && !invalid && !conflict && !pending ?

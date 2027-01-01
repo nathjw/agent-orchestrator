@@ -1828,6 +1828,8 @@ async function checkWorkflowEvents({ page, button, back, shot, before, unfold })
 		window.automationReply = (op, args, reply) => {
 			const ok = body => { reply({ status: 200, body }); return true; };
 			const child = window.taskSources[1];
+			if (op === "discoverAutomationWorkflows" && args.body.page === 1)
+				return ok({ health, nextPage: 2, repositoryId: "42", repository: root.resource });
 			if (op === "discoverAutomationWorkflows") return ok(args.body.kind === "repositories" ?
 				{ health, repositories: [{ id: "42", name: root.resource, scope }] } :
 				{ health, repositoryId: "42", repository: root.resource, workflows: [{ id, scope: scope + "." + id, name: "Build", path: "build.yml" }] });
@@ -1835,7 +1837,7 @@ async function checkWorkflowEvents({ page, button, back, shot, before, unfold })
 				window.previewed = args.body;
 				return ok({ decisions: [{ matched: true, reason: "matched" }, { matched: false, reason: "filter" }] });
 			}
-			if (op === "createAutomation") window.taskSources.push({ source: { ...root, workflowId: id, discoverWorkflows: false,
+			if (op === "createAutomation" && !child) window.taskSources.push({ source: { ...root, workflowId: id, discoverWorkflows: false,
 				scope: scope + "." + id, examples: window.previewed.samples }, health: { ...health, nextPollAt: "2026-12-16T22:30:00Z" } });
 			if (op === "listAutomationChecks") return ok({ checks: examples.map((event, i) => ({
 				sequence: 2 - i, revision: 1, event: { ...event, fields: { ...event.fields, workflowId: { text: id } } },
@@ -1858,7 +1860,9 @@ async function checkWorkflowEvents({ page, button, back, shot, before, unfold })
 	if (before) return shot("github-before");
 	const select = (name, value) => page.getByRole("combobox", { name, exact: true }).selectOption(value);
 	await select("Trigger", "github");
+	await button("More repositories").tap();
 	await select("Repository", "a".repeat(64));
+	await button("More workflows").tap();
 	await select("Workflow", "a".repeat(64) + ".9007199254740993");
 	await button("Add filter").tap();
 	await select("Value", "failure");
@@ -1870,7 +1874,25 @@ async function checkWorkflowEvents({ page, button, back, shot, before, unfold })
 	assert.equal(await page.evaluate(() => window.previewed.samples[0].fields.workflowId.text), "9007199254740993");
 	await back();
 	await button("Close Trigger").tap();
+	await page.evaluate(() => window.holdNext("createAutomation"));
 	await button("Create automation").tap();
+	await page.waitForFunction(() => window.held.has("createAutomation"));
+	await page.evaluate(() => { sessionStorage.offline = "1"; window.disconnect(); });
+	await page.getByText(/Save unconfirmed/).waitFor();
+	const [sent] = await page.evaluate(() => window.scheduleWrites);
+	assert.ok(sent.requestId);
+	assert.equal(sent.trigger.scope, "a".repeat(64) + ".9007199254740993");
+	await back();
+	await page.evaluate(() => {
+		delete sessionStorage.offline;
+		window.savedGeneration = "e".repeat(36);
+		window.dispatchEvent(new Event("ao-network"));
+	});
+	await button("Continue automation draft").tap();
+	await page.evaluate(() => window.held.get("createAutomation")());
+	assert.deepEqual(await page.evaluate(() => window.scheduleWrites), [sent]);
+	await button("Retry save").tap({ timeout: 5000 });
+	assert.deepEqual(await page.evaluate(() => window.scheduleWrites), [sent, sent]);
 	await button("Checks").tap();
 	await page.getByText("Run 982 · Attempt 2").waitFor();
 	await shot("github-checks");
@@ -1900,6 +1922,7 @@ async function checkWorkflowEvents({ page, button, back, shot, before, unfold })
 	await button("Review resync").tap();
 	await button("Resume from now").tap();
 	await page.getByText(/Resync accepted/).waitFor();
+	await page.getByText("Awaiting a successful check", { exact: true }).waitFor();
 	assert.deepEqual(await page.evaluate(() => window.resynced), {
 		expectedGaps: 2, source: "github.workflow.completed", scope: "a".repeat(64) + ".9007199254740993",
 	});

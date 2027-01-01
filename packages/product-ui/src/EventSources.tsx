@@ -55,7 +55,7 @@ function Source<T extends Consumer>({ entry: { source, health }, owner, items, c
 	return <section className="next-schedule space-y-2 rounded-xl border bg-muted/50 p-4">
 		<h3 className="font-semibold">{name}</h3>
 		<p>{!current ? "Last known status · " : ""}{source.discoverWorkflows ? "Host connection" :
-			users.length && !activeUsers && !issue ? "Polling paused" : healthLabel(health)}</p>
+			users.length && !activeUsers && !issue ? "Polling paused" : healthLabel(health, source.id)}</p>
 		{!source.discoverWorkflows && <>
 			<small className="block text-muted-foreground">Last successful check · {time(health.succeededAt)}</small>
 			<small className="block text-muted-foreground">Next poll · {current && !health.resyncRequired && activeUsers ? time(health.nextPollAt) : "—"}</small>

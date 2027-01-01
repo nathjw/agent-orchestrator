@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { useWorkflowPicker, workflowLabel, type DiscoveryRequest } from "./WorkflowPicker";
-import { attemptReference, frozenAttempt, guidance, selectedWorkflow, workflowPermission, workflowSource } from "./workflow-source";
+import { attemptReference, frozenAttempt, guidance, healthLabel, selectedWorkflow, workflowPermission, workflowSource } from "./workflow-source";
 
 const health = { gaps: 0, more: false, succeededAt: "2026-01-01T00:00:00Z" };
 const a = "a".repeat(64), b = "b".repeat(64);
@@ -77,4 +77,14 @@ it("only presents a canonical GitHub attempt reference from the matching frozen 
 	for (const text of [link + "?token=1", link.replace("github.com", "github.com.evil"), link.slice(0, -1) + "3", link.replace("app", "..")]) {
 		expect(attemptReference({ ...event, fields: { ...event.fields, runLink: { text } } })).toBeUndefined();
 	}
+});
+
+it("waits for the first poll after resync even with a previous successful check", () => {
+	const acknowledged = { ...health, gaps: 2, nextPollAt: null };
+	expect(healthLabel({ ...acknowledged, resyncRequired: true })).toBe("Coverage gap");
+	expect(healthLabel(acknowledged)).toBe("Awaiting a successful check");
+	expect(healthLabel(acknowledged, "ao.task.completed")).toBe("Healthy");
+	const polled = { ...acknowledged, nextPollAt: "2026-01-02T00:01:00Z" };
+	expect(healthLabel({ ...polled, failure: "access_revoked" })).toBe("Reconnect GitHub");
+	expect(healthLabel({ ...polled, succeededAt: "2026-01-02T00:00:00Z" })).toBe("Healthy");
 });

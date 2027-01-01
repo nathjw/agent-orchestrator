@@ -1,4 +1,4 @@
-import { workflowSource, workflowFields, savedWorkflow, type WorkflowSelection } from "../../../../packages/product-ui/src/workflow-source";
+import { workflowSource, workflowFields, savedWorkflow, selectedWorkflow, type WorkflowSelection } from "../../../../packages/product-ui/src/workflow-source";
 import type { components } from "../../api/schema";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 
@@ -78,7 +78,8 @@ export function sameTrigger(a?: Trigger, b?: Trigger) {
 
 export function supportedSource(trigger?: Trigger, entries?: Entry[]) {
 	if (!trigger || !eventTrigger(trigger)) return;
-	const entry = entries?.find(row => row.source.id === trigger.source && row.source.scope === trigger.scope);
+	const entry = trigger.source === workflowSource ? selectedWorkflow(entries ?? [], trigger.scope ?? "")
+		: entries?.find(row => row.source.id === trigger.source && row.source.scope === trigger.scope);
 	if (!entry || !sameTrigger(trigger, triggerFor(subscription(trigger), entry.source))) return;
 	return entry;
 }

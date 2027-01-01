@@ -29,8 +29,8 @@ export function workflowEntry({ source: s, health }: Catalog) {
 		!!health && Number.isSafeInteger(health.gaps) && health.gaps >= 0;
 }
 
-// Before the first save only the repository is catalogued. The daemon
-// registers the selected scope on demand and evaluates the examples itself.
+// Only subscribed workflows are catalogued. Resolve new and paused
+// workflows from their repository and let the host evaluate the examples.
 export function selectedWorkflow<T extends Catalog>(entries: T[], scope: string): T | undefined {
 	const match = workflowScope.exec(scope);
 	if (!match) return;
@@ -45,11 +45,13 @@ export function selectedWorkflow<T extends Catalog>(entries: T[], scope: string)
 	return { ...root, source: { ...root.source, discoverWorkflows: false, workflowId, scope, examples } };
 }
 
-export function healthLabel(h: Health) {
+export function healthLabel(h: Health, source = workflowSource) {
 	if (h.resyncRequired) return "Coverage gap";
 	if (h.failure === "rate_limited") return "Rate limited";
 	if (h.failure === "access_revoked") return "Reconnect GitHub";
 	if (h.failure) return "Check failed";
+	// Resync clears the poll schedule but preserves the pre-gap success.
+	if (source === workflowSource && h.gaps > 0 && !h.nextPollAt) return "Awaiting a successful check";
 	return h.more ? "Checking more events" : h.succeededAt ? "Healthy" : "Awaiting a successful check";
 }
 
