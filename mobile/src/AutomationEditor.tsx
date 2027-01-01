@@ -2,6 +2,7 @@ import { buildTrigger, eventDraft, triggerGuard, sourceFor, taskSources, taskTri
 import { pauseEffects, resumeEffects } from "../../packages/product-ui/src/automation-control";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
+import { fileIssue, supportsFile, unsupportedFile } from "../../packages/product-ui/src/schedule-file";
 import { projectChoices, scheduleReview, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
 import { BriefEditor } from "./BriefEditor";
 import { AgentBrief, Checkouts, scheduleSections, timingLabel } from "./ScheduleSettings";
@@ -159,13 +160,16 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		else if (agent.current && !agent.current.issue && !draft.resolved)
 			store({ ...draft, resolved: agent.current.resolved }, { ...reviewed, device: reviewed.device ?? agent.current.device });
 	}, [saving, pending, c, switched, projectId, agent.policy.checking, agent.policy.modes.length, agent.policy.effective, first, agent.current?.resolved, agent.current?.issue, draft.resolved, profile.harness]);
+	const file = draft.savedFile === undefined ? row?.checkpointName || null : draft.savedFile;
+	const fileChange = draft.savedFile !== undefined && (file || "") !== (row?.checkpointName || "");
+	const fileError = c && draft.savedFile !== undefined && (fileChange && !supportsFile(c) ? unsupportedFile : fileIssue(file, c));
 	const entry = sourceFor(entries, event?.scope);
 	const trigger = event && buildTrigger(event, entry);
 	const triggers = entries?.length || event ? { client, sources: entries ?? [], automationId: target?.automationId } : undefined;
-	const invalid = event ? !event.scope ? "Choose a source project." : !entry ? "Source unavailable. Refresh host support." :
-		!trigger ? "Choose a valid value for each filter or remove it." : undefined : c && scheduleIssue(c, timing);
+	const invalid = fileError || (event ? !event.scope ? "Choose a source project." : !entry ? "Source unavailable. Refresh host support." :
+		!trigger ? "Choose a valid value for each filter or remove it." : undefined : c && scheduleIssue(c, timing));
 	const fields: PreviewFields | undefined = !event && supported && agent.valid && !invalid && !conflict && !pending ?
-		{ ...workspaceFields(projectId), count: Math.min(3, c.maxPreviewCount), ...profile, ...changes(draft),
+		{ ...workspaceFields(projectId), count: Math.min(3, c.maxPreviewCount), ...profile, ...changes(draft), ...(fileChange && { checkpointName: file ?? "" }),
 			...(target && { automationId: target.automationId }) } : undefined;
 	const query = useSchedulePreview(client, base?.revision, timing.timezone, fields);
 	const preview = fields && query.verified ? query.value : undefined;
@@ -186,7 +190,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		else clear();
 	}
 	function saveChanges() {
-		const decision = base && row && !pending && scheduleReview(row, { ...profile, projectId, prompt });
+		const decision = base && row && !pending && scheduleReview(row, { ...profile, projectId, prompt, savedFile: file });
 		if (decision) show(decision);
 		else void submit();
 	}
@@ -199,8 +203,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		const guard = triggerGuard(client, project, trigger?.scope);
 		const changed = changes(draft);
 		const attempt = pending ?? { requestId: crypto.randomUUID(), rrule: changed.rrule || changed.cron ? preview!.rrule : undefined,
-			confirmCheckpointGeneration: review?.generation };
-		const body = { ...profile, displayName: title.trim(), prompt: prompt.trim(), requestId: attempt.requestId };
+			confirmCheckpointGeneration: review?.generation, ...(fileChange && { checkpointName: file ?? "" }) };
+		const body = { ...profile, ...(attempt.checkpointName !== undefined && { checkpointName: attempt.checkpointName }), displayName: title.trim(), prompt: prompt.trim(), requestId: attempt.requestId };
 		let sent = false;
 		const dispatched = () => { sent = true; };
 		try {
@@ -209,7 +213,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			store({ ...draft, pending: attempt });
 			await durable();
 			const { author: fresh } = await capabilities(client, signal, project);
-			if (!fresh || workspaceIssue(fresh, projectId, base && (base.projectId ?? ""))) throw new HostError("getAutomationCapabilities", 501);
+			if (!fresh || attempt.checkpointName !== undefined && !supportsFile(fresh) || workspaceIssue(fresh, projectId, base && (base.projectId ?? ""))) throw new HostError("getAutomationCapabilities", 501);
 			if (!await agent.recheck(client, fresh, signal)) {
 				if (signal.aborted) return;
 				report("Agent settings changed. Review the login, model, policy and memories before saving.");
@@ -232,7 +236,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 					enabled: draft.enabled, ...(trigger ? { trigger } : { timezone: timing.timezone, rrule: attempt.rrule! }) } }, guard, signal, dispatched);
 			const receipt = checkReceipt(result.body.automation, row, project);
 			if (signal.aborted || client.signal.aborted || guard.continuity !== client.continuity) return;
-			if (receipt.displayName !== body.displayName || receipt.prompt !== body.prompt || (trigger ?
+			if (attempt.checkpointName !== undefined && (receipt.checkpointName || "") !== attempt.checkpointName ||
+				receipt.displayName !== body.displayName || receipt.prompt !== body.prompt || (trigger ?
 				!taskTrigger(receipt.trigger, verified) || JSON.stringify(eventDraft(receipt.trigger)) !== JSON.stringify(eventDraft(trigger)) :
 				!timer(receipt.trigger) || receipt.timezone !== timing.timezone) ||
 				receipt.enabled !== draft.enabled || Object.entries(selectionOf(receipt)).some(([k, v]) => profile[k as keyof typeof profile] !== v) ||
@@ -263,7 +268,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	const canReviewMemory = agent.confirmMemory && (!pending || profile.memoryScope === agent.memoryScope);
 	const defaults = pending && agent.changed && agent.current;
 	const confirming = canReviewMemory || agent.confirmDevice || defaults;
-	const issue = workspaceError ? { section: "Workspace" as const, message: workspaceError } : agent.issue && !confirming && !needsChoice ? { section: "Agent" as const, message: agent.issue } :
+	const issue = fileError ? { section: "Run context" as const, message: fileError } : workspaceError ? { section: "Workspace" as const, message: workspaceError } : agent.issue && !confirming && !needsChoice ? { section: "Agent" as const, message: agent.issue } :
 		problem ? { section: triggers ? "Trigger" as const : "Schedule" as const, message: problem } : writing ? { message: writing } : undefined;
 	return <BriefEditor title={base ? "Edit automation" : "New automation"} subtitle={join(host, "Automation")}
 		label="Automation draft" settingsTitle="Automation settings" refresh={refreshAll}
@@ -316,7 +321,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			<p>AO memories · {row?.useMemories ? row.memoryScope : "Off"} → {profile.useMemories ? agent.memory.note : "Off"}</p>
 			{review.description}
 		</Sheet>}
-		{panel === "brief" && (canPreview ? <AgentBrief trigger={trigger} schedule={row} agent={agent} profile={profile} project={project} enabled={draft.enabled} prompt={prompt} preview={preview} close={dismiss} /> :
+		{panel === "brief" && (canPreview ? <AgentBrief savedFile={file} trigger={trigger} schedule={row} agent={agent} profile={profile} project={project} enabled={draft.enabled} prompt={prompt} preview={preview} close={dismiss} /> :
 			<Sheet title="Agent brief" close={dismiss}><p role="status">{problem || "Checking schedule…"}</p></Sheet>)}
 		{panel === "discard" && <Confirmation title="Discard changes?" cancelLabel="Keep editing" cancel={dismiss}
 			confirmLabel="Discard edits" confirm={clear}>
@@ -333,10 +338,12 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		</>}>
 			<strong>Current on host · v{row.revision}</strong>
 			<p>{join(row.displayName, row.timezone, row.projectId || "No repository")}</p>
+			<p>Saved file · {row.checkpointName || "Off"}</p>
 			<dl className="review-facts"><LaunchFacts row={row} /></dl>
 			<div className="schedule-prompt">{timer(row.trigger) ? row.rrule : triggerLabel(row.trigger)}{"\n"}{row.prompt}</div>
 			<strong>Your edits · based on v{base.revision}</strong>
 			<p>{join(title, !event && timing.timezone, project || "No repository")}</p>
+			<p>Saved file · {file ?? "Off"}</p>
 			<dl className="review-facts"><LaunchFacts row={profile} /></dl>
 			<div className="schedule-prompt">{event ? triggerLabel(trigger) : ruleText(timing)}{"\n"}{prompt}</div>
 			<small>Use my edits prepares your name, instructions, agent, approval policy, memory access and schedule to replace the host version. Active or paused status stays as on the host.</small>

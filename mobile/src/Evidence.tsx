@@ -26,7 +26,7 @@ import { useView, type Scope } from "./Workspace";
 type Version = components["schemas"]["ArtifactVersionSummary"];
 export interface Artifact {
 	handle: string; project: string; sessionId: string; path: string;
-	html?: boolean; size?: number; requireLatest?: boolean; deliveredVersion?: number; pinned?: boolean;
+	html?: boolean; size?: number; requireLatest?: boolean; deliveredVersion?: number; pinned?: boolean; checkpoint?: boolean;
 	instance?: string; artifactId?: string; version?: number; fingerprint?: string;
 }
 export interface LocalFile { handle: string; scope: FileScope; file: string; name: string; bytes?: number; mimeType?: string }
@@ -160,12 +160,13 @@ export async function versions(api: PairedClient, target: Artifact, signal: Abor
 		target.instance && instance(session) !== target.instance) throw missing;
 	const file = target.artifactId ? session.artifactFiles?.find(f => f.id === target.artifactId) :
 		artifactAtPath(session.artifactFiles, target.path);
-	// A stable ID may follow a rename. A saved HTML reference must never
-	// become a text preview just because the current path changed suffix.
-	if (!file || !session.createdAt || (target.html || isHtmlArtifact(target)) && !isHtmlArtifact(file)) throw missing;
+	// A stable ID can follow a rename. Keep checkpoint text and HTML reports
+	// in their original reader even if the current path changed suffix.
+	if (!file || !session.createdAt) throw missing;
+	const html = isHtmlArtifact(file);
+	if (target.checkpoint && html || (target.html || isHtmlArtifact(target)) && !html) throw missing;
 	const { body } = await api.read("listSessionArtifactVersions", { sessionId, path: file.path }, signal);
 	if (body.path !== file.path || !Array.isArray(body.versions)) throw missing;
-	const html = isHtmlArtifact(file);
 	if (html && body.versions.some((v, i, rows) => !Number.isSafeInteger(v?.version) || v.version < 1 ||
 		i > 0 && rows[i - 1].version <= v.version || !Number.isSafeInteger(v.size) || v.size < 0 ||
 		!/^[0-9a-f]{64}$/.test(v.fileFingerprint))) throw missing;
@@ -519,7 +520,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	const stale = prompt ? () => refreshEntry?.(prompt.sequence, prompt.token) : undefined;
 	const body = preview.renderBody(download);
 	const versionLabel = (row: Version) => "v" + row.version + (rows[0] === row ? " · Latest" : "");
-	const status = file?.pinned ? (pinned ? versionLabel(pinned) : "v" + file.version) + " · Delivered · Pinned" :
+	const status = file?.checkpoint ? "Read only · Run context · v" + file.version : file?.pinned ? (pinned ? versionLabel(pinned) : "v" + file.version) + " · Delivered · Pinned" :
 		pinned ? versionLabel(pinned) : file?.version ? "v" + file.version + " · Unavailable" : undefined;
 	const bytes = prompt ? prompt.bytes : "file" in target ? target.bytes : pinned?.size;
 	const options: FileOptions = {
@@ -537,12 +538,13 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 		const available = ready && (!client || !!api);
 		return <MarkdownReader ref={markdownReader} name={name} scope={preview.scope} pane={pane} inline={inline} single={!!pane && !slot?.split}
 			close={close} content={available ? preview.text : undefined} {...options}>
+			{file?.checkpoint && <small>{status}</small>}
 			{warnings}
 			{available && body}
 		</MarkdownReader>;
 	}
 	const title = preview.image ? name.split("/").pop() || name : name;
-	const subtitle = prompt ? "Chat attachment · " + sizeLabel(prompt.bytes) : preview.image && file?.version ? (file.pinned ? "Delivered version " : "Version ") + file.version : file ? (file.pinned ? "Delivered version" : "Saved") +
+	const subtitle = prompt ? "Chat attachment · " + sizeLabel(prompt.bytes) : preview.image && file?.version ? (file.pinned ? "Delivered version " : "Version ") + file.version : file ? (file.checkpoint ? "Read only · Run context" : file.pinned ? "Delivered version" : "Saved") +
 		(file.version ? " · v" + file.version : "") + (pinned ? " · " + sizeLabel(pinned.size) : "") : "On this device";
 	if (preview.archive) return <ArchiveReader key={preview.archive.source.archive} nav={preview.archive}
 		download={download} markdownRef={markdownReader} {...{ pane, inline, close, showDialogs, warnings, subtitle, imageAnchor, action }}

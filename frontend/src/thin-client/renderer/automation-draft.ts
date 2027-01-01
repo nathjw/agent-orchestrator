@@ -12,6 +12,7 @@ const weekdays = days.slice(0, 5);
 
 export type Draft = Agent & {
 	projectId: Workspace;
+	savedFile: string | null;
 	displayName: string;
 	prompt: string;
 	enabled: boolean;
@@ -109,6 +110,7 @@ export function preset(rule: string): Partial<Draft> {
 
 export function startEditing(caps: Capabilities, base?: Automation, toggle = false, projectId = ""): Editing {
 	const draft: Draft = {
+		savedFile: base?.checkpointName || null,
 		projectId: base?.projectId ?? (projectId || (caps.standalone ? "" : null)), displayName: "", prompt: "", enabled: true, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
 		repeat: offers(caps, "Weekdays") ? "Weekdays" : repeats.find(value => offers(caps, value)) ?? "RRULE",
 		at: "08:30", selected: weekdays, minutes: "60", cron: "30 8 * * 1-5", rrule: "",
@@ -177,6 +179,7 @@ export function previewInput(edit: Editing, caps: Capabilities): PreviewInput {
 	const { draft, base } = edit;
 	return {
 		...workspaceFields(draft.projectId), automationId: base?.id, ...agentFields(draft),
+		...(caps.checkpointMaxBytes && (draft.savedFile || base?.checkpointName) ? { checkpointName: draft.savedFile ?? "" } : {}),
 		count: draft.repeat !== "Interval" && caps.maxPreviewCount >= 7 ? 7 : 3,
 		...(!base || ruleChanged(edit) ? ruleInput(draft, base?.rrule) : {}),
 		...(!base || draft.timezone !== base.timezone ? { timezone: draft.timezone.trim() } : {}),
@@ -193,6 +196,7 @@ export function changes(edit: Editing) {
 		if (draft[key] === initial[key]) continue;
 		lines.push(key === "prompt" ? "Instructions updated" : `${fields[key]} · ${show(initial[key])} → ${show(draft[key])}`);
 	}
+	if (draft.savedFile !== initial.savedFile) lines.push("Saved file · " + (initial.savedFile || "Off") + " → " + (draft.savedFile ?? "Off"));
 	if (draft.harness !== initial.harness) lines.push(`Agent · ${agentLabel(initial.harness)} → ${agentLabel(draft.harness)}`);
 	for (const [key, label] of [["accountId", "Account"], ["model", "Model"], ["effort", "Effort"]] as const) {
 		if (draft[key] !== initial[key]) lines.push(`${label} · ${initial[key] || "Default"} → ${draft[key] || "Default"}`);
@@ -216,7 +220,7 @@ export function rebase(edit: Editing, current: Automation, caps: Capabilities) {
 	const next = startEditing(caps, current);
 	next.draft = { ...next.initial };
 	const { draft, initial } = edit;
-	for (const key of ["displayName", "prompt", "timezone", "enabled"] as const) {
+	for (const key of ["displayName", "prompt", "timezone", "enabled", "savedFile"] as const) {
 		if (draft[key] !== initial[key]) Object.assign(next.draft, { [key]: draft[key] });
 	}
 	if (draft.projectId !== initial.projectId) next.draft.projectId = draft.projectId;
@@ -244,10 +248,12 @@ export function mutation(edit: Editing, preview?: Preview, confirmCheckpointGene
 		return { body: {
 			requestId, ...workspaceFields(draft.projectId), kind: "worker", displayName, prompt, enabled, ...agentFields(draft),
 			rrule: preview.rrule, timezone: preview.timezone,
+			...(draft.savedFile && { checkpointName: draft.savedFile }),
 		} };
 	}
 	return { id: base.id, body: {
 		requestId, expectedRevision: base.revision,
+		...(draft.savedFile !== initial.savedFile && { checkpointName: draft.savedFile ?? "" }),
 		...(enabled !== initial.enabled && { enabled }),
 		...(displayName !== initial.displayName && { displayName }),
 		...(prompt !== initial.prompt && { prompt }),

@@ -1,3 +1,6 @@
+import { FileEvidence } from "../../../../packages/product-ui/src/ScheduleContext";
+import { reports, saveFailed, saveFailureLabel } from "../../../../packages/product-ui/src/schedule-file";
+import { AutomationFile } from "./AutomationFile";
 import { unexpectedApproval } from "../../../../packages/product-ui/src/automation-control";
 import { setupFailure } from "../../../../packages/product-ui/src/schedule-workspace";
 import { Repositories } from "./AutomationRepositories";
@@ -36,6 +39,7 @@ type Props = {
 };
 
 export function outcome(run: Run, detail?: RunDetail) {
+	if (saveFailed(run)) return saveFailureLabel;
 	if (run.held) return "Held";
 	// Turn evidence can arrive while the worker is still being stopped or
 	// its workspace reclaimed. Only the daemon can finish the run.
@@ -60,6 +64,7 @@ export function launchFailed(run: Run) {
 function summary(run: Run, detail?: RunDetail) {
 	if (launchFailed(run)) return run.stage === "provision" ? "Worker setup failed. No agent start was confirmed." : "Launch failed. The agent did not start.";
 	switch (outcome(run, detail)) {
+		case saveFailureLabel: return "The agent finished. The checkpoint could not be saved.";
 		case "Skipped": return "This occurrence was skipped.";
 		case "Cancelled":
 			if (detail?.turn?.outcome === "cancelled") return "The assigned turn was cancelled. No successful result was recorded.";
@@ -82,11 +87,11 @@ export function RunButton({ run, detail, inspect, overview }: {
 	run: HistoryRun; detail?: RunDetail; inspect: (run: HistoryRun) => void; overview?: boolean;
 }) {
 	const label = outcome(run, detail);
-	const Icon = label === "Succeeded" ? CircleCheck : label === "Failed" ? CircleAlert : label === "Cancelled" ? CircleStop : Clock;
+	const Icon = label === "Succeeded" ? CircleCheck : (label === "Failed" || saveFailed(run)) ? CircleAlert : label === "Cancelled" ? CircleStop : Clock;
 	const duration = timestamp(run.finishedAt) - timestamp(run.startedAt);
 	const title = overview && label === "Succeeded" ? "View run" : summary(run, detail);
 	return <Pressable data-row={"run-" + run.id} className={rowClass} onClick={() => inspect(run)}>
-		<Icon className={cn("size-4 shrink-0", label === "Succeeded" ? "text-success" : label === "Failed" ? "text-destructive" : "text-muted-foreground")} />
+		<Icon className={cn("size-4 shrink-0", label === "Succeeded" ? "text-success" : (label === "Failed" || saveFailed(run)) ? "text-destructive" : "text-muted-foreground")} />
 		<span className="min-w-0 flex-1">
 			<span className="block truncate font-medium">{title}</span>
 			<span className="block text-xs text-muted-foreground">
@@ -116,6 +121,7 @@ function FrozenBrief({ detail }: { detail: RunDetail }) {
 					<pre className="select-text text-xs whitespace-pre-wrap">{brief}</pre>
 				</details> : <p>Frozen brief unavailable.</p>}
 				{turnPolicy(detail)}
+				<FileEvidence run={run} name={settings?.checkpointName} />
 				{settings && <SavedSettings version={settings} />}
 			</div>
 			<div className={settingsDialogFooterClass}><DialogClose asChild><Button>Done</Button></DialogClose></div>
@@ -224,13 +230,13 @@ export function RunRecord({ inspect, controls, openOriginal, ...props }: Props &
 	const liveTurnError = !terminal(run) && turn?.error;
 	const diagnostics = [...new Set([run.errorMessage, turn?.error])]
 		.filter(message => message && message !== description && message !== liveTurnError);
-	const files = turn?.artifacts.filter(file => file.id && file.path) ?? [];
+	const files = reports(turn?.artifacts, run, detail?.settings?.checkpointName)?.filter(file => file.id && file.path) ?? [];
 	const online = host.status === "connected";
 	return <div className={cn("min-w-0", !inspect && "grid gap-6 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]")}>
 		<div className="min-w-0 space-y-4">
 			{inspect ? <RunButton overview run={run} detail={detail} inspect={inspect} /> : <div>
 				<h2 className="select-text text-lg font-semibold">Run {run.id}</h2>
-				<p className={cn("font-medium", label === "Succeeded" ? "text-success" : label === "Failed" ? "text-destructive" : "text-muted-foreground")}>{label}</p>
+				<p className={cn("font-medium", label === "Succeeded" ? "text-success" : (label === "Failed" || saveFailed(run)) ? "text-destructive" : "text-muted-foreground")}>{label}</p>
 			</div>}
 			{online && query.error && <ReadError error={query.error} cached={!!detail} retry={() => void query.refetch()} />}
 			{!online && !detail && <p>Reconnect to read run details.</p>}
@@ -252,6 +258,9 @@ export function RunRecord({ inspect, controls, openOriginal, ...props }: Props &
 			{!online && run.sessionId && <p>Reconnect to open linked files and sessions.</p>}
 			{setup && <p className="rounded-md bg-warning/10 p-3 text-warning">{setup}</p>}
 			{detail?.settings?.target === "worktree" && <Repositories pinned project={item.projectId} rows={detail.run.repositories} />}
+			{detail && <FileEvidence run={run} name={detail.settings?.checkpointName}
+				reader={pin => <AutomationFile host={host} project={item.projectId} pin={pin} />} />}
+			{!!files.length && <h3 className="font-semibold">Reports for you · Stay in history</h3>}
 			{files.map(file => !run.sessionId
 				? <p key={file.id} className="text-warning">{file.path} is unavailable on this host.</p>
 				: online && <RunArtifact key={file.id} {...props} item={item} run={run} sessionId={run.sessionId} file={file} />)}

@@ -554,6 +554,17 @@ it("pages only through the selected queue PDF and refuses external raster URLs",
 	expect(calls[1].args).toEqual({ document: "verified-pdf", page: 2 });
 });
 
+it("rejects a historical checkpoint renamed to HTML before opening the live report", async () => {
+	const { client, calls } = paired(() => ({ body: { session: { projectId: "lab", id: "archived", createdAt: "one",
+		artifactFiles: [{ id: "cursor", path: "report.html", kind: "html" }] } } }));
+	const target = { ...artifactReference(handle, link, 2)!, pinned: true, checkpoint: true,
+		artifactId: "cursor", fingerprint: "2".repeat(64) };
+	render(<Workspace handle={handle} port={checkpoint}><View client={client} target={target} /></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	await screen.findByText(/saved version is unavailable/);
+	expect(calls.map(c => c.op)).toEqual(["getSession"]);
+});
+
 it("keeps a delivered report pinned across reader modes without loading a replacement", async () => {
 	const target = { ...artifactReference(handle, link, 2)!, pinned: true, instance: JSON.stringify(["archived", "one"]),
 		fingerprint: "2".repeat(64) };

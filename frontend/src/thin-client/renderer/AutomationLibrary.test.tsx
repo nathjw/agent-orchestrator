@@ -1,3 +1,4 @@
+import { ScheduleContext } from "../../../../packages/product-ui/src/ScheduleContext";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -2000,7 +2001,7 @@ it.each(["prompt", "memories", "workspace", "chat and file"])("reviews continued
 	else expect(writes[0]).toMatchObject({ prompt: "Check updated files" });
 });
 
-async function invocationLibrary(accountId = "work") {
+async function invocationLibrary(accountId = "work", file = false, checkpointPreview?: () => Promise<Response>) {
 	const item = { ...standalone, enabled: false, revision: 3, harness: "codex", approvalMode: "default", accountId, useMemories: true, memoryScope: "host" };
 	const support = { ...capabilities, agents: [{ ...codex, memoryKey: "a".repeat(64) }], runControls: true };
 	const login = { ...account, id: accountId || "device-codex", device: true, loggedIn: true, orgId: "lab" };
@@ -2013,6 +2014,15 @@ async function invocationLibrary(accountId = "work") {
 		turn: { id: run.id, sessionId: "worker", turnId: "turn-1", outcome: "failed", truncated: false, artifacts: [],
 			startedAt: item.createdAt, finishedAt: item.updatedAt, error: "Scheduled Chat unexpectedly requested human approval or input." } };
 	const history = [original];
+	if (file) {
+		const pin = { name: "state.json", runId: "prior", sessionId: "previous", artifactId: "pin", version: 2,
+			size: 14, sha256: "a".repeat(64) };
+		const head = { name: pin.name, generation: 3, status: "ready" as const, inputs: [pin] };
+		Object.assign(support, { checkpointMaxBytes: 262144 });
+		Object.assign(item, { checkpointName: pin.name, checkpoint: head, checkpointGeneration: 3 });
+		Object.assign(original.run, { stage: "checkpoint-finalize", checkpoint: { ...head, status: "failed" } });
+		Object.assign(original.turn!, { outcome: "completed", error: undefined, answer: "Work done" });
+	}
 	const writes: { path: string; body: Record<string, unknown> }[] = [];
 	const { user } = await setup(async (url, request) => {
 		expect(url.host).toBe("a.test");
@@ -2022,10 +2032,21 @@ async function invocationLibrary(accountId = "work") {
 		}
 		if (url.pathname.endsWith("/models")) return json({ agentId: "codex", models: [{ id: "demo", label: "Demo", efforts: ["high", "medium"] }] });
 		if (url.pathname.endsWith("/preview")) return json(preview);
+		if (file && url.pathname === path + "/" + item.id + "/checkpoint/state.json") return checkpointPreview?.() ?? json({}, 404);
 		if (url.pathname.endsWith("/worker")) return json({ session: { id: "worker", projectId: "", isTerminated: true } });
 		if (request.method === "POST") {
 			const body = await request.json();
 			writes.push({ path: url.pathname, body });
+			if (file && url.pathname.endsWith("/reset-checkpoint")) {
+				Object.assign(item, { checkpointGeneration: 5, checkpoint: { name: "state.json", generation: 5, status: "empty" } });
+				return json({ automation: item });
+			}
+			if (file && url.pathname.endsWith("/retry-finalization")) {
+				Object.assign(original.run, { status: "completed", stage: "completed" });
+				original.run.checkpoint!.status = "unchanged";
+				Object.assign(item, { checkpointGeneration: 4, checkpoint: { ...original.run.checkpoint, generation: 4, status: "ready" } });
+				return json({ run: original.run });
+			}
 			if (url.pathname.endsWith("/run-now")) {
 				if (writes.length > 1) return json({}, 403);
 				history.unshift({ run: { ...original.run, id: "manual", status: "pending", attemptCount: 0,
@@ -2207,4 +2228,143 @@ it("blocks a cached default identity on failed refresh and accepts a limits-only
 	await user.click(dialogAction("Check status"));
 	await screen.findByText("Run manual");
 	expect(writes).toHaveLength(1);
+});
+
+it.each([true, false])("edits only the saved file with AO memories %s", async useMemories => {
+	const identity = { harness: "codex", accountId: account.id, model: "demo", effort: "high",
+		approvalMode: "default", useMemories, memoryScope: useMemories ? "host" : "" };
+	const { user, server, previews, writes } = await authoring({ ...standalone, ...identity },
+		{ ...capabilities, checkpointMaxBytes: 262144, agents: [{ ...codex, memoryKey: "host" }] });
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	await user.click(button("Edit"));
+	const toggle = screen.getByRole("switch", { name: "Pass a saved file" });
+	expect(toggle).not.toBeChecked();
+	await user.click(toggle);
+	input("Saved file name", "../triage.json");
+	expect(button("Save changes")).toBeDisabled();
+	expect(screen.getByText(/plain file name/)).toBeVisible();
+	input("Saved file name", "triage.json");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(previews.at(-1)).toMatchObject({ ...identity, checkpointName: "triage.json" });
+	expect(screen.getByText(/No checkpoint yet/)).toBeVisible();
+	await user.click(button("Save changes"));
+	await user.click(button("Change file handoff"));
+	await screen.findByText("Next run");
+	expect(writes).toEqual([{ checkpointName: "triage.json", confirmCheckpointGeneration: 0, expectedRevision: 1, requestId: expect.any(String) }]);
+	expect(server.item).toMatchObject(identity);
+	await user.click(button("Edit"));
+	await user.click(screen.getByRole("switch", { name: "Pass a saved file" }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(previews.at(-1)).toMatchObject({ ...identity, checkpointName: "" });
+	await user.click(button("Save changes"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("will be cleared");
+	await user.click(button("Change file handoff"));
+	await waitFor(() => expect(writes[1]).toMatchObject({ checkpointName: "", expectedRevision: 2 }));
+	expect(server.item).toMatchObject(identity);
+});
+
+it("leaves old hosts editable without sending a handoff field", async () => {
+	const { user, previews } = await authoring(standalone);
+	await user.click(button("Edit"));
+	expect(screen.getByRole("switch", { name: "Pass a saved file" })).toBeDisabled();
+	await waitFor(() => expect(previews.length).toBeGreaterThan(0));
+	expect(previews.at(-1)).not.toHaveProperty("checkpointName");
+});
+
+it("opens the original input version and restores focus on Back without treating it as a live report", async () => {
+	const pin = { name: "state.md", runId: "previous", sessionId: "prior-owner", artifactId: "cursor",
+		size: 21, sha256: "b".repeat(64), version: 2 };
+	const record: RunDetail = { ...finished, run: { ...finished.run,
+		checkpoint: { name: pin.name, generation: 2, status: "unchanged", inputs: [pin] } } };
+	const preview = vi.spyOn(aoBridge.remotes, "previewUrl").mockResolvedValue("https://a.test/state.md");
+	const { user } = await historyPage([record], url => {
+		if (url.pathname.endsWith("/prior-owner")) return json({ session: { id: "prior-owner", artifactFiles: [
+			{ id: "cursor", path: "state.md", name: "state.md", kind: "markdown", rawUrl: "http://host/state.md" },
+		] } });
+		if (url.pathname.endsWith("/prior-owner/artifact-versions"))
+			return json({ versions: [{ version: 2, fileFingerprint: pin.sha256 }] });
+		if (url.pathname === "/state.md" && url.searchParams.get("artifactVersion") === "2") return new Response("## Pinned state");
+		return undefined;
+	});
+	const link = await screen.findByRole("button", { name: /state.md · v2/ });
+	await user.click(link);
+	expect(await screen.findByText("Pinned state")).toBeVisible();
+	expect(preview).toHaveBeenCalledWith("a", "prior-owner", "http://host/state.md");
+	back();
+	await waitFor(() => expect(link).toHaveFocus());
+});
+
+it("retries only finalization and fences a clear without editing shared AO memories", async () => {
+	const { user, writes, item } = await invocationLibrary("work", true);
+	await user.click(screen.getByRole("tab", { name: "Run context" }));
+	expect(await screen.findByText("Work finished · Save failed")).toBeVisible();
+	expect(screen.getByRole("button", { name: /state.json · v2 .*Run prior/ })).toBeVisible();
+	await user.click(button("Retry save only"));
+	await user.click(dialogAction("Retry save only"));
+	await screen.findByText(/Output · File unchanged/);
+	expect(writes[0]).toEqual({ path: path + "/" + item.id + "/runs/original/retry-finalization",
+		body: { expectedAttempt: 1, expectedGeneration: 3, expectedRevision: 3, requestId: expect.any(String) } });
+	back();
+	const clear = await screen.findByRole("button", { name: "Clear run context" });
+	await waitFor(() => expect(clear).toBeEnabled());
+	await user.click(clear);
+	expect(screen.getByRole("dialog")).toHaveTextContent("Active runs cannot restore cleared state");
+	await user.click(dialogAction("Clear run context"));
+	await waitFor(() => expect(writes).toHaveLength(2));
+	expect(writes[1]).toEqual({ path: path + "/" + item.id + "/reset-checkpoint",
+		body: { expectedGeneration: 4, expectedRevision: 3, requestId: expect.any(String) } });
+	await waitFor(() => expect(screen.getAllByText(/No checkpoint yet/).length).toBeGreaterThan(0));
+	expect(screen.getByText(/Host memories/)).toBeVisible();
+});
+
+it("reads the selected checkpoint after the owner is gone and rejects a different head during preview", async () => {
+	let reply!: (response: Response) => void;
+	const preview = vi.fn(() => new Promise<Response>(resolve => { reply = resolve; }));
+	const { user, item } = await invocationLibrary("work", true, preview);
+	await user.click(screen.getByRole("tab", { name: "Run context" }));
+	const link = await screen.findByRole("button", { name: /state.json · v2 .*Run prior/ });
+	await user.click(link);
+	await waitFor(() => expect(preview).toHaveBeenCalledTimes(1));
+	reply(json({ checkpoint: item.checkpoint, text: "retained bytes" }));
+	expect(await screen.findByText("retained bytes")).toBeVisible();
+	back();
+	await waitFor(() => expect(link).toHaveFocus());
+	await user.click(link);
+	await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+	reply(json({ checkpoint: { ...item.checkpoint, generation: 4 }, text: "different head" }));
+	expect(await screen.findByText(/selection changed/i)).toBeVisible();
+	expect(screen.queryByText("different head")).toBeNull();
+	expect(screen.queryByText("retained bytes")).toBeNull();
+});
+
+it("rejects historical checkpoint HTML renames even when the prior version is still listed", async () => {
+	const pin = { name: "state.md", runId: "previous", sessionId: "prior-owner", artifactId: "cursor",
+		size: 21, sha256: "b".repeat(64), version: 2 };
+	const record: RunDetail = { ...finished, run: { ...finished.run,
+		checkpoint: { name: pin.name, generation: 2, status: "unchanged", inputs: [pin] } } };
+	vi.spyOn(aoBridge.remotes, "previewUrl").mockResolvedValue("https://a.test/report.html");
+	const { user } = await historyPage([record], url => {
+		if (url.pathname.endsWith("/prior-owner")) return json({ session: { id: "prior-owner", artifactFiles: [
+			{ id: "cursor", path: "report.html", name: "report.html", kind: "html", rawUrl: "http://host/report.html" },
+		] } });
+		if (url.pathname.endsWith("/prior-owner/artifact-versions"))
+			return json({ versions: [{ version: 3, fileFingerprint: "c".repeat(64) }, { version: 2, fileFingerprint: pin.sha256 }] });
+		return undefined;
+	});
+	await user.click(await screen.findByRole("button", { name: /state.md · v2/ }));
+	expect(await screen.findByText(/renamed to HTML/)).toBeVisible();
+	expect(document.querySelector("iframe")).toBeNull();
+});
+
+it("orders checkpoint commits by generation and finds a held run that failed to save after a manual run", () => {
+	const manifest = { name: "state.md", generation: 4, status: "ready" };
+	const item = { checkpointName: manifest.name, checkpointGeneration: 4, checkpoint: manifest };
+	const rows = [
+		{ id: "manual", status: "completed", checkpoint: { ...manifest, generation: 2, status: "saved" } },
+		{ id: "released", status: "completed", checkpoint: { ...manifest, generation: 3, status: "unchanged" } },
+		{ id: "held", status: "failed", stage: "checkpoint-finalize", checkpoint: { ...manifest, status: "failed" } },
+	];
+	render(<ScheduleContext item={item} rows={rows} view={() => null} reader={() => null} retry={run => "Retry " + run.id} />);
+	expect(screen.getByText("Latest successful run · released")).toBeVisible();
+	expect(screen.getByText("Retry held")).toBeVisible();
 });

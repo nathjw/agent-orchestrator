@@ -1,4 +1,5 @@
 import { pauseEffects, resumeEffects } from "../../../../packages/product-ui/src/automation-control";
+import { fileIssue, filePolicy, reportsPolicy, supportsFile, unsupportedFile } from "../../../../packages/product-ui/src/schedule-file";
 import { projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import { Repositories } from "./AutomationRepositories";
@@ -45,6 +46,7 @@ function Comparison({ label, draft }: { label: string; draft: Draft }) {
 		<p>{draft.projectId || "No repository"}</p>
 		<p>{[draft.harness, draft.accountId, draft.model, draft.effort].join(" · ")}</p>
 		<p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)}</p>
+		<p>Saved file · {draft.savedFile ?? "Off"}</p>
 		<p className="whitespace-pre-wrap">{draft.prompt}</p>
 	</section>;
 }
@@ -100,7 +102,9 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const source = selection.choice?.memoryStatus === "available" ? selection.choice.memoryScope : undefined;
 	const reviewMemory = draft.useMemories && (source === "host" || source === "project") &&
 		(source !== draft.memoryScope || edit.memoryKey !== selection.choice?.memoryKey);
-	const invalid = workspaceError || reviewMemory && "Review the new memory source or turn memories off." || caps && !event && scheduleError(draft, caps);
+	const fileError = supportsFile(options) ? fileIssue(draft.savedFile, options)
+		: draft.savedFile !== edit.initial.savedFile ? unsupportedFile : undefined;
+	const invalid = fileError || workspaceError || reviewMemory && "Review the new memory source or turn memories off." || caps && !event && scheduleError(draft, caps);
 	useEffect(() => {
 		if (!switched || draft.projectId === null || !caps || checkingCapabilities || !draft.approvalMode || pending || busy || !selection.choice) return;
 		if (!policies(selection.choice).some(mode => mode === draft.approvalMode))
@@ -132,11 +136,15 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		try {
 			// A directory can change without changing the scope. A failed preflight
 			// has not dispatched a write and must not create an uncertain receipt.
-			if (!pausing && draft.useMemories) {
+			if (!pausing && (draft.useMemories || write.body.checkpointName != null)) {
 				const fresh = await recheckCapabilities().catch(() => undefined);
+				if (write.body.checkpointName != null && !supportsFile(fresh)) {
+					setError("Could not verify saved file support. Refresh the host settings.");
+					return;
+				}
 				const agent = fresh?.agents?.find(a => a.harness === draft.harness);
 				if (!fresh || !supported(fresh) || workspaceIssue(fresh, draft.projectId, base?.projectId) ||
-					!agent || policyError(agent, draft) || agent.memoryKey !== edit.memoryKey) {
+					draft.useMemories && (!agent || policyError(agent, draft) || agent.memoryKey !== edit.memoryKey)) {
 					setError("Could not verify the reviewed memory source and agent. Review settings before saving.");
 					return;
 				}
@@ -271,6 +279,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 								{workspaceError && <p role="alert" className="text-warning">{workspaceError}</p>}
 							</fieldset>}
 						<fieldset disabled={!available || draft.projectId === null} className="min-w-0 space-y-4">
+							<h2 className="font-semibold">Agent</h2>
 							<AgentFields hostId={host.hostId} projectId={draft.projectId || undefined} agent={draft} selection={selection} change={change}
 								disabled={!!pending || busy || !available || draft.projectId === null}
 								switchAgent={(harness, model = "", effort = "") => {
@@ -282,8 +291,25 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 										approvalMode: "", useMemories: false, memoryScope: "" } });
 								}} />
 							{!pending && confirmMemory}
+							<fieldset className="min-w-0 space-y-3 border-t pt-4">
+								<legend className="font-semibold">Run context</legend>
+								<div className="flex items-center justify-between gap-3">
+									<div>Pass a saved file<p className="text-xs text-muted-foreground">Only successful runs can update this file.</p></div>
+									<Switch aria-label="Pass a saved file" checked={draft.savedFile !== null} disabled={!supportsFile(options) || busy || !!pending}
+										onCheckedChange={on => change({ savedFile: on ? edit.initial.savedFile ?? "" : null })} />
+								</div>
+								{!supportsFile(options) ? <p>{unsupportedFile}</p> : draft.savedFile !== null && <>
+									<label className={field}>Saved file name
+										<Input className={control} spellCheck={false} placeholder="triage.json" value={draft.savedFile}
+											aria-invalid={!!fileError} onChange={e => change({ savedFile: e.target.value })} />
+									</label>
+									{fileError ? <p role="alert" className="text-destructive">{fileError}</p> :
+										<p className="rounded-md bg-interactive-active p-3">{filePolicy(draft.savedFile, options.checkpointMaxBytes)}</p>}
+								</>}
+								<p className="text-xs text-muted-foreground">{reportsPolicy} Manage AO memories under Agent.</p>
+							</fieldset>
 							<ScheduleFields draft={draft} change={change} caps={options} preview={result}
-								error={invalid || preview.error?.message} />
+								error={fileError ? undefined : invalid || preview.error?.message} />
 						</fieldset>
 						<div className="flex items-center justify-between gap-2">
 							<div>Keep paused<p className="text-xs text-muted-foreground">Run only after you resume.</p></div>
@@ -302,7 +328,9 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 					</div>
 					<AgentSummary modelLabel={modelSummary(selection)} switched={switched} reviewingMemory={reviewMemory}
 						agent={{ ...draft, memoryScope: draft.useMemories ? source : draft.memoryScope,
-							continueConversation: base?.continueConversation, checkpointName: base?.checkpointName }}
+							continueConversation: base?.continueConversation, checkpointName: !fileError && draft.savedFile || undefined,
+							checkpoint: current.data?.checkpoint, checkpointGeneration: current.data?.checkpointGeneration }}
+						fileReset={!base || draft.savedFile !== edit.initial.savedFile}
 						account={selection.accountLabel} projectId={draft.projectId ?? "Choose a project"}
 						repositories={result?.repositories} instructions={result?.workerInstructions} />
 					{base && <div aria-live="polite" className="space-y-2 border-t pt-4">

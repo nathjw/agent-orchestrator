@@ -183,6 +183,23 @@ class AndroidTransportTest {
                 send("2920", "stopAutomationRun", digest + mapOf("runId" to manualRun["id"]!!,
                     "body" to mapOf("expectedRevision" to 5, "expectedAttempt" to 0, "requestId" to "cancel-once")))
                 assertEquals("cancelled", ((next("2920")["body"] as Map<*, *>)["run"] as Map<*, *>)["status"])
+                val fileEdit = scheduleEdit + mapOf("requestId" to "save-file", "expectedRevision" to 5,
+                    "checkpointName" to "cursor.json", "confirmCheckpointGeneration" to 0)
+                send("2931", "updateAutomation", digest + ("body" to fileEdit))
+                val named = (next("2931")["body"] as Map<*, *>)["automation"] as Map<*, *>
+                assertEquals("cursor.json", named["checkpointName"])
+                send("2934", "previewAutomationCheckpoint", digest + ("name" to "cursor.json"))
+                val previewed = next("2934")["body"] as Map<*, *>
+                assertEquals(named["checkpoint"], previewed["checkpoint"])
+                assertFalse(previewed.containsKey("text"))
+                val reset = mapOf("expectedGeneration" to named["checkpointGeneration"]!!, "expectedRevision" to 6, "requestId" to "reset-file")
+                send("2932", "resetAutomationCheckpoint", digest + ("body" to reset))
+                val cleared = (next("2932")["body"] as Map<*, *>)["automation"] as Map<*, *>
+                assertEquals("empty", (cleared["checkpoint"] as Map<*, *>)["status"])
+                assertEquals(true, cleared["useMemories"])
+                send("2933", "retryAutomationFinalization", digest + mapOf("runId" to manualRun["id"]!!,
+                    "body" to reset + mapOf("requestId" to "stale-save", "expectedAttempt" to 0)))
+                assertEquals(409.0, next("2933")["status"])
                 send("2921", "listAutomationSources")
                 val taskCatalog = (next("2921")["body"] as Map<*, *>)["sources"] as List<*>
                 val taskSource = taskCatalog.map { (it as Map<*, *>)["source"] as Map<*, *> }
@@ -191,7 +208,7 @@ class AndroidTransportTest {
                 val trigger = mapOf("kind" to "event", "source" to taskSource["id"], "scope" to "lab",
                     "permission" to taskSource["permission"], "match" to "all", "filters" to listOf(filter))
                 val eventEdit = scheduleEdit - "timezone" - "rrule" +
-                    mapOf("requestId" to "listen", "expectedRevision" to 5, "trigger" to trigger)
+                    mapOf("requestId" to "listen", "expectedRevision" to 6, "trigger" to trigger)
                 send("2922", "updateAutomation", digest + ("body" to eventEdit))
                 val listening = (next("2922")["body"] as Map<*, *>)["automation"] as Map<*, *>
                 assertEquals(trigger, listening["trigger"])

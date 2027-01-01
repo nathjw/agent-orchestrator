@@ -709,6 +709,13 @@ it("discards run and version responses from other pairings and retired generatio
 	f.deliver({ generation: b.generation, status: 200, body: { run: { id: "stale" } } });
 	f.reply({ run: { id: "first" } });
 	expect((await detail).body.run.id).toBe("first");
+	const selection = { automationId: "morning", name: "state.md" };
+	const preview = client.read("previewAutomationCheckpoint", selection);
+	expect(f.sent.at(-1)).toMatchObject({ ...a, op: "previewAutomationCheckpoint", args: selection });
+	f.deliver({ handle: b.handle, status: 200, body: { text: "other" } });
+	f.deliver({ generation: b.generation, status: 200, body: { text: "retired" } });
+	f.reply({ text: "current" });
+	expect((await preview).body.text).toBe("current");
 	const page = { automationId: "morning", limit: 25, cursor: "" };
 	const versions = client.read("listAutomationVersions", page);
 	expect(f.sent.at(-1)).toMatchObject({ ...a, op: "listAutomationVersions", args: page });

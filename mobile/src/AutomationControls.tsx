@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { AttemptReview } from "../../packages/product-ui/src/AttemptReview";
-import { actionLabels, changed, controlConflict, decision, effects, findReceipt, launches, matches, newRun, runActions, unknownResult,
+import { nextFile, reportsPolicy, saveFailed } from "../../packages/product-ui/src/schedule-file";
+import { checkpointActions, actionLabels, changed, controlConflict, decision, effects, findReceipt, launches, matches, newRun, runActions, unknownResult,
 	type Action, type Decision } from "../../packages/product-ui/src/automation-control";
 import { conversationSummary, disposable, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
 import { historyPage, readAutomation, readRun, validRun, type Schedule } from "./automationModel";
@@ -18,11 +19,15 @@ import { useView } from "./Workspace";
 function sendControl(api: PairedClient, d: Decision, guard: WriteGuard, signal: AbortSignal) {
 	const { action, automationId, runId, body } = d;
 	const owner = { automationId, body };
+	if (action === "reset-checkpoint") return api.write("resetAutomationCheckpoint",
+		{ automationId, body: { ...body, expectedGeneration: body.expectedGeneration! } }, guard, signal);
 	if (action === "archive") return api.write("archiveAutomation", owner, guard, signal);
 	if (action === "restore") return api.write("restoreAutomation", owner, guard, signal);
 	if (action === "run-now") return api.write("runAutomationNow", owner, guard, signal);
 	if (!runId || body.expectedAttempt === undefined) throw new Error("Missing attempt");
 	const args = { automationId, runId, body: { ...body, expectedAttempt: body.expectedAttempt } };
+	if (action === "retry-finalization") return api.write("retryAutomationFinalization",
+		{ ...args, body: { ...args.body, expectedGeneration: body.expectedGeneration! } }, guard, signal);
 	if (action === "skip") return api.write("skipAutomationRun", { ...args, body: { ...args.body, reason: body.reason! } }, guard, signal);
 	if (action === "stop") return api.write("stopAutomationRun", args, guard, signal);
 	if (action === "retry") return api.write("retryAutomationRun", args, guard, signal);
@@ -38,14 +43,15 @@ async function checkControl(client: PairedClient, target: Schedule, d: Decision,
 	return { run: body.run };
 }
 
-export function AutomationControls({ client, row, target, nav, agent, detail, host, edit, current, sourceUnavailable }: {
+export function AutomationControls({ client, row, target, nav, agent, detail, regular, detailed, fileSupport, context, checkpointRun, host, edit, current, sourceUnavailable }: {
 	sourceUnavailable: boolean;
 	client?: PairedClient; row: Automation; target: Schedule; nav: Navigation; agent: ScheduledAgent;
-	detail?: AutomationDetailRecord; host: string; edit?: () => void; current: boolean;
+	regular: boolean; detailed: boolean; fileSupport: boolean; context?: boolean; checkpointRun?: AutomationDetailRecord["run"]; detail?: AutomationDetailRecord; host: string; edit?: () => void; current: boolean;
 }) {
-	const run = detail?.run;
+	const run = checkpointRun ?? detail?.run;
+	const checkpoint = context || run && saveFailed(run);
 	const conversation = conversationSummary(row);
-	const scope = { project: "", form: "automation/control", instance: row.id, version: row.createdAt, agent: run?.id };
+	const scope = { project: "", form: checkpoint ? "automation/checkpoint" : "automation/control", instance: row.id, version: row.createdAt, agent: run?.id };
 	const [pending, save] = useView<Decision | undefined>(scope, "request", undefined);
 	const [review, show] = useState<{ request: Decision; identity: string; source: HTMLButtonElement }>();
 	const [error, report] = useState("");
@@ -54,7 +60,7 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 	const checking = !!pending && !redeliver;
 	const lock = useRef<AbortController | null>(null);
 	useLayoutEffect(() => () => lock.current?.abort(), [client]);
-	const identity = (action: Action) => JSON.stringify([client?.scope.handle, client?.scope.generation, client?.continuity,
+	const identity = (action: Action) => JSON.stringify([client?.scope.handle, client?.scope.generation, client?.continuity, row.checkpointGeneration,
 		...(launches(action) ? [agent.current?.resolved, agent.current?.device, agent.memory.key] : [])]);
 	const request = review?.request;
 	const action = request?.action;
@@ -72,10 +78,13 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 			id: prior!.originalRunId, scheduledFor: prior!.originalScheduledFor, revision: prior!.originalRevision,
 		}), { watch: false });
 	const original = prior ? evidence.verified && evidence.value : detail;
-	const available: Action[] = run ? runActions(run, !!row.archivedAt, !!detail.settings && (!run.retryOf || !!prior), !!detail.turn)
+	const available: Action[] = checkpoint ? (fileSupport ? checkpointActions(row, run) : [])
+		: !regular ? []
+		: run ? runActions(run, !!row.archivedAt, !!detail?.settings && (!run.retryOf || !!prior), !!detail?.turn)
 		: row.archivedAt ? ["restore"] : ["run-now", "archive"];
 	const actions = sourceUnavailable ? available.filter(a => a === "stop" || a === "archive") : available;
 	const outdated = request && (request.automationId !== row.id || request.createdAt !== row.createdAt || request.runId !== run?.id ||
+		request.body.expectedGeneration !== undefined && request.body.expectedGeneration !== (row.checkpointGeneration ?? 0) ||
 		request.body.expectedRevision !== row.revision || request.body.expectedAttempt !== run?.attemptCount ||
 		!actions.includes(request.action));
 	const stale = outdated || request && (review.identity !== identity(request.action));
@@ -93,7 +102,7 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 		try {
 			if (!check) {
 				const fresh = await capabilities(client, signal, row.projectId);
-				if (!fresh.runControls || launch && (!fresh.author || workspaceIssue(fresh.author, row.projectId, row.projectId) ||
+				if ((checkpoint ? !fresh.files : !fresh.runControls) || launch && (!fresh.author || workspaceIssue(fresh.author, row.projectId, row.projectId) ||
 					!await agent.recheck(client, fresh.author, signal)) || !guard.current()) {
 					report("Couldn’t verify the saved login, settings or host support. Review the definition.");
 					agent.refresh();
@@ -111,12 +120,13 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 			}
 			save(undefined);
 			show(undefined);
-			if (result) {
+			if (result && detailed) {
 				const { id, revision, sessionId, scheduledFor } = result;
 				const route = { ...target, run: { id, revision, sessionId, scheduledFor } };
 				if (id === target.run?.id) nav.replace(route);
 				else nav.open(route);
-			} else nav.confirmed(request.action === "archive" ? "Automation archived" : "Restored paused");
+			} else if (result) nav.confirmed("Checkpoint saved");
+			else nav.confirmed(request.action === "reset-checkpoint" ? "Run context cleared" : request.action === "archive" ? "Automation archived" : "Restored paused");
 		} catch (cause) {
 			if (signal.aborted || client.signal.aborted || guard.continuity !== client.continuity) return;
 			const rejected = cause instanceof HostError && (cause.status === 501 ||
@@ -159,6 +169,7 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 				<button disabled={busy || !(checking ? canCheck : ready)} onClick={() => void submit(checking)}>
 					{busy ? "Checking…" : checking ? "Check status" : actionLabels[action]}</button></>}>
 			<strong>{row.displayName} · v{request.body.expectedRevision}</strong>
+			{checkpoint && <p>{row.checkpointName || "Conversation"} · Generation {request.body.expectedGeneration}</p>}
 			{request.runId && <p>{request.runId} · Attempt {request.body.expectedAttempt} · {request.scheduledFor}</p>}
 			{checking ? <>
 				<p role="status">{unknownResult}</p>
@@ -180,7 +191,8 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 					<dl className="review-facts"><LaunchFacts row={row} agent={agent} effective={agent.policy.effective} /></dl>
 					<strong>{row.projectId ? "Project · " + row.projectId : "No repository · New temporary folder"}</strong>
 					<Checkouts project={row.projectId} rows={preview.value?.repositories} />
-					{row.checkpointName && <p>Checkpoint · {row.checkpointName}</p>}
+					<p>Saved file · {nextFile(row)}</p>
+					<small>{reportsPolicy}</small>
 					<p><strong>{conversation.title}</strong> · {conversation.detail}</p>
 					<p>No work items, Auto Review or Auto Merge. {disposable}</p>
 					{preview.value?.workerInstructions && <details><summary>Added by AO</summary>{preview.value.workerInstructions}</details>}

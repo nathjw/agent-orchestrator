@@ -87,6 +87,31 @@ export function automationHost() {
 			}
 			if (op === "previewAutomation") body = { timezone: definition.timezone, rrule: definition.rrule,
 				anchor: definition.createdAt, nextRuns: [definition.nextRunAt], workerInstructions: "Save reports as AO artifacts." };
+			if (op === "previewAutomationCheckpoint") {
+				if (args.automationId !== definition.id || args.name !== definition.checkpointName) {
+					reply({ status: 404, body: {} });
+				} else if (window.controls.delayPreview) {
+					window.controls.changeHead = () => reply({ status: 200, body: {
+						checkpoint: { ...definition.checkpoint, generation: 5 }, text: "newer contents",
+					} });
+				} else reply({ status: 200, body: { checkpoint: definition.checkpoint, text: "retained bytes" } });
+				return true;
+			}
+			if (op === "resetAutomationCheckpoint" || op === "retryAutomationFinalization") {
+				writes.push({ op, args });
+				definition.checkpointGeneration++;
+				if (op === "resetAutomationCheckpoint") {
+					definition.checkpoint = { name: definition.checkpointName ?? "", status: "empty", generation: definition.checkpointGeneration };
+					body = { automation: definition };
+				} else {
+					const run = history.find(r => r.id === args.runId);
+					run.status = "completed";
+					run.stage = "completed";
+					run.checkpoint.status = "unchanged";
+					definition.checkpoint.generation++;
+					body = { run };
+				}
+			}
 			if (["runAutomationNow", "retryAutomationRun", "stopAutomationRun", "skipAutomationRun", "releaseAutomationRun",
 				"archiveAutomation", "restoreAutomation"].includes(op)) {
 				writes.push({ op, args });
@@ -145,7 +170,7 @@ export function automationHost() {
 				reply({ status: 503, body: {} });
 				return true;
 			}
-			reply({ status: 200, body: { runControls: !!window.controls || !!window.taskSources, versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
+			reply({ status: 200, body: { checkpointMaxBytes: 262144, runControls: !!window.controls || !!window.taskSources, versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
 				preview: true, kinds: ["worker"], conditionalUpdates: true,
 				timezoneFormat: "IANA", minimumIntervalSeconds: 60, maxPreviewCount: 16, rruleInterval: true,
 				rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], agents: workers.map(a => args.projectId && a === codex ?
@@ -727,10 +752,26 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await page.getByText("Host memories", { exact: true }).last().waitFor();
 	await shot("codex-brief");
 	await back();
+	await button(/^Run context /).tap();
+	const pass = page.getByRole("switch", { name: "Pass a saved file" });
+	assert.equal(await pass.getAttribute("aria-checked"), "false");
+	await pass.tap();
+	const fileName = page.getByRole("textbox", { name: "Saved file name" });
+	await fileName.fill("../state.md");
+	await panel.getByText(/plain file name/).last().waitFor();
+	await shot("invalid-file");
+	await tick.tap();
+	assert.ok(await submit.isDisabled());
+	await button(/^Run context /).tap();
+	await fileName.fill("state.md");
+	await panel.getByText(/No checkpoint yet/).waitFor();
+	await shot("file-policy");
+	await tick.tap();
 	await submit.tap();
 	await button("Pause").waitFor();
 	const created = await page.evaluate(() => window.scheduleWrites.at(-1));
 	assert.equal(created.enabled, true);
+	assert.equal(created.checkpointName, "state.md");
 	assert.equal(created.accountId, "login-1");
 	assert.equal(created.model, "gpt-5.4");
 	assert.equal(created.effort, "high");
@@ -739,7 +780,7 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	assert.equal(created.memoryScope, "host");
 	assert.ok(!("expectedMemoryKey" in created));
 	await shot("codex-overview");
-	// Another client enables a checkpoint before the workspace edit.
+	// Another run advances the checkpoint before the workspace edit.
 	await page.evaluate(() => {
 		const rows = JSON.parse(sessionStorage.schedules);
 		Object.assign(rows.at(-1), { checkpointName: "state.md", checkpointGeneration: 3 });
@@ -882,6 +923,116 @@ async function checkControls({ page, button, shot, before, back }) {
 	if (before) return;
 	const sheet = page.locator("dialog[open]").last();
 	const confirm = label => sheet.getByRole("button", { name: label, exact: true });
+	await page.evaluate(() => {
+		const { definition, history } = window.controls;
+		const pin = { name: "state.md", runId: "6", sessionId: "deleted-owner", artifactId: "cursor",
+			size: 14, version: 2, sha256: "2".repeat(64) };
+		const checkpoint = { name: pin.name, status: "ready", generation: 4, inputs: [pin] };
+		Object.assign(definition, { checkpointName: pin.name, checkpointGeneration: 4, checkpoint });
+		history.unshift({ ...history[2], id: "7", revision: 2, stage: "checkpoint-finalize",
+			errorMessage: "Could not save", checkpoint: { ...checkpoint, status: "failed" } },
+			{ ...history[2], id: "6", revision: 2, status: "completed", errorMessage: "",
+				checkpoint: { generation: 3, name: pin.name, status: "saved", outputs: [pin] } });
+		window.ordered("");
+	});
+	await button("Run context").tap();
+	await page.getByText(/Latest successful run · 6/).waitFor();
+	await page.evaluate(() => {
+		window.controls.definition.checkpoint.status = "missing";
+		window.ordered("");
+	});
+	await page.getByText(/Launch is blocked/).waitFor();
+	assert.equal(await button(/state.md · v2/).count(), 0);
+	await shot("missing-version");
+	await page.evaluate(() => {
+		window.controls.definition.checkpoint.status = "ready";
+		window.ordered("");
+	});
+	await button(/state.md · v2/).tap();
+	await sheet.getByText("retained bytes").waitFor();
+	await shot("saved-version");
+	await back();
+	await page.evaluate(() => { window.controls.delayPreview = true; });
+	await button(/state.md · v2/).tap();
+	await page.waitForFunction(() => !!window.controls.changeHead);
+	await page.evaluate(() => window.controls.changeHead());
+	await sheet.getByText(/selection changed/i).waitFor();
+	await shot("changed-selection");
+	assert.equal(await sheet.getByText(/newer contents|retained bytes/).count(), 0);
+	await back();
+	await button("Retry save only").waitFor();
+	await shot("save-failed");
+	await button("Retry save only").tap();
+	await confirm("Retry save only").tap();
+	await page.getByText(/File unchanged/).waitFor();
+	await back();
+	await page.evaluate(() => {
+		const { definition, history } = window.controls;
+		definition.latestRun = { ...history[0], id: "8", status: "running", stage: "turn", checkpoint: definition.checkpoint };
+		history.unshift(definition.latestRun);
+		window.ordered("");
+	});
+	await button("Clear run context").tap();
+	await sheet.getByText(/Active runs cannot restore/).waitFor();
+	await shot("reset-file");
+	await confirm("Clear run context").tap();
+	await page.getByText(/No checkpoint yet/).waitFor();
+	await page.getByText("Host memories", { exact: true }).waitFor();
+	await shot("empty-file");
+	// Turning off file handoff keeps conversation recovery available. The
+	// released run was scheduled before the manual one but finished later.
+	await page.evaluate(() => {
+		const { definition, history } = window.controls;
+		delete definition.checkpointName;
+		definition.checkpointGeneration = 7;
+		definition.checkpoint = { name: "", status: "missing", generation: 7, conversationInput: { runId: "manual" } };
+		history.splice(0, 3);
+		history.unshift({ ...history[2], id: "manual", revision: 2, status: "completed", errorMessage: "",
+			checkpoint: { generation: 6, name: "", status: "saved" } },
+			{ ...history[2], id: "released", revision: 2, stage: "checkpoint-finalize", errorMessage: "Save failed",
+				checkpoint: { generation: 7, name: "", status: "failed" } });
+		definition.latestRun = history[0];
+		window.ordered("");
+	});
+	await page.getByText(/verify retained context.*Launch is blocked/).waitFor();
+	await page.getByText(/released could not save the conversation/).waitFor();
+	await page.evaluate(() => {
+		window.controls.definition.checkpoint.status = "ready";
+		window.ordered("");
+	});
+	await page.getByText(/No file passed to the next run/).waitFor();
+	await button("Retry save only").tap();
+	await sheet.getByText("Conversation · Generation 7").waitFor();
+	await shot("conversation-save");
+	await confirm("Retry save only").tap();
+	await page.getByText("Run released", { exact: true }).first().waitFor();
+	await back();
+	await page.getByText("Latest successful run · released").waitFor();
+	await button("Clear run context").tap();
+	await confirm("Clear run context").tap();
+	await page.waitForFunction(() => window.controls.writes.length === 4);
+	await page.getByText(/No saved conversation yet/).waitFor();
+	await button("Clear run context").tap();
+	await sheet.getByText("Conversation · Generation 9").waitFor();
+	await shot("conversation-reset");
+	await back();
+	const fileWrites = await page.evaluate(() => {
+		const { definition, history, writes } = window.controls;
+		history.splice(0, 2);
+		definition.latestRun = history[0];
+		window.ordered("");
+		return writes.splice(0);
+	});
+	assert.deepEqual(fileWrites.map(w => w.op), ["retryAutomationFinalization", "resetAutomationCheckpoint",
+		"retryAutomationFinalization", "resetAutomationCheckpoint"]);
+	assert.equal(fileWrites[2].args.runId, "released");
+	assert.equal(fileWrites[2].args.body.expectedGeneration, 7);
+	assert.equal(fileWrites[2].args.body.expectedAttempt, 1);
+	assert.equal(fileWrites[3].args.body.expectedGeneration, 8);
+	assert.equal(fileWrites[0].args.body.expectedAttempt, 1);
+	assert.equal(fileWrites[0].args.body.expectedGeneration, 4);
+	assert.equal(fileWrites[1].args.body.expectedGeneration, 5);
+	await button("Overview").tap();
 	await button("Run now").tap();
 	await sheet.getByText(/Stays paused/).waitFor();
 	await sheet.getByText("Full access", { exact: true }).waitFor();

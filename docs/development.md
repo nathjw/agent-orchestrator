@@ -447,6 +447,17 @@ those bytes. Other reports stay in the turn's artifact list. Omission or
 identical bytes retain the prior version. A failed turn or an unregistered
 output cannot replace it. A missing selected version blocks launch.
 
+Desktop and Android show this setting under **Run context**. The agent login,
+workspace and **Use memories** choice never enable file handoff. Clearing run
+context removes the retained conversation and file for future launches,
+including protection against older runs publishing a replacement. It leaves
+shared AO memories and earlier reports intact. Preview the current selection
+through the automation even after its original session is deleted. Both
+clients verify the returned generation and file reference before displaying
+the text. Inspect a run's frozen input and output through the original
+session's versioned artifact reader. If the agent finishes but saving fails,
+**Retry save only** repeats finalization without launching the worker again.
+
 Under `/api/v1/automations/{automationId}`, the operator can use these routes.
 
 | Operation | Behavior |

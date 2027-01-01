@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { create } from "zustand";
-import { actionLabels, changed, controlConflict, decision, effects, launches, matches, runActions, unknownResult, type Action, type Decision } from "../../../../packages/product-ui/src/automation-control";
+import { supportsFile, saveFailed } from "../../../../packages/product-ui/src/schedule-file";
+import { checkpointActions, actionLabels, changed, controlConflict, decision, effects, launches, matches, runActions, unknownResult, type Action, type Decision } from "../../../../packages/product-ui/src/automation-control";
 import { AttemptReview } from "../../../../packages/product-ui/src/AttemptReview";
 import { workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
 import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
@@ -18,13 +19,14 @@ const usePending = create<Record<string, Decision | undefined>>(() => ({}));
 type Props = {
 	host: RemoteHost; item: Automation; caps: Capabilities; enabled: boolean;
 	recheckCapabilities: () => Promise<Capabilities | undefined>;
-	selection: ReturnType<typeof useAutomationAgent>; detail?: RunDetail;
+	selection: ReturnType<typeof useAutomationAgent>; context?: boolean; checkpointRun?: RunDetail["run"]; detail?: RunDetail;
 	inspect: (run: HistoryRun) => void; edit?: () => void;
 };
 
-export function AutomationControls({ host, item, caps, enabled, selection, detail, inspect, edit, recheckCapabilities }: Props) {
-	const run = detail?.run;
-	const scope = JSON.stringify([host.hostId, host.url, item.id, item.createdAt, run?.id]);
+export function AutomationControls({ host, item, caps, enabled, selection, detail, context, checkpointRun, inspect, edit, recheckCapabilities }: Props) {
+	const run = checkpointRun ?? detail?.run;
+	const checkpoint = context || run && saveFailed(run);
+	const scope = JSON.stringify([host.hostId, host.url, item.id, item.createdAt, run?.id, !!checkpoint]);
 	const pending = usePending(state => state[scope]);
 	const cache = useQueryClient();
 	const [review, show] = useState<{ request: Decision; identity: string }>();
@@ -38,7 +40,7 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 		active.current = true;
 		return () => { active.current = false; };
 	}, []);
-	const identity = JSON.stringify([host.revision, selection.loginKey, selection.model?.id, modelSummary(selection), selection.choice?.memoryKey]);
+	const identity = JSON.stringify([host.revision, item.checkpointGeneration, checkpoint ? [] : [selection.loginKey, selection.model?.id, modelSummary(selection), selection.choice?.memoryKey]]);
 	const request = review?.request;
 	const action = request?.action;
 	const launch = !!action && launches(action);
@@ -52,14 +54,18 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 		enabled: enabled && !!prior && action === "retry" && !checking,
 	});
 	const original = prior ? originalQuery.data : detail;
+	const regular = caps.runControls && caps.runDetail;
 	const archived = !!item.archivedAt;
-	const actions: Action[] = run ? runActions(run, archived, !!detail.settings && (!run.retryOf || !!prior), !!detail.turn)
+	const actions: Action[] = checkpoint ? (supportsFile(caps) ? checkpointActions(item, run) : [])
+		: !regular ? []
+		: run ? runActions(run, archived, !!detail?.settings && (!run.retryOf || !!prior), !!detail?.turn)
 		: archived ? ["restore"] : ["run-now", "archive"];
 	const issue = selection.problem || workspaceIssue(caps, item.projectId, item.projectId);
 	const outdated = request && (request.automationId !== item.id || request.createdAt !== item.createdAt || request.runId !== run?.id ||
+		request.body.expectedGeneration !== undefined && request.body.expectedGeneration !== (item.checkpointGeneration ?? 0) ||
 		request.body.expectedRevision !== item.revision || request.body.expectedAttempt !== run?.attemptCount ||
 		!actions.includes(request.action));
-	const stale = outdated || request && (launch && review.identity !== identity);
+	const stale = outdated || request && (launch || checkpoint) && review.identity !== identity;
 	const ready = enabled && !stale && !error && (!launch || !issue && selection.ready && (event || preview.data && !preview.isError && !preview.isFetching)
 		&& (action !== "retry" || original?.settings && !originalQuery.error));
 	const refresh = () => cache.invalidateQueries({ queryKey: ["automations", host.hostId, host.url, host.revision] });
@@ -71,6 +77,10 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 		try {
 			if (!check && launch && (!await selection.recheckLogin() || selection.recheckDefaults && !await selection.recheckDefaults())) {
 				report("Could not verify the reviewed login or project defaults. Review settings first.");
+				return;
+			}
+			if (!check && checkpoint && !supportsFile(await recheckCapabilities().catch(() => undefined))) {
+				report("Could not verify saved file support. Refresh the host settings.");
 				return;
 			}
 			if (!check && launch && item.useMemories) {
@@ -92,7 +102,7 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 			usePending.setState({ [scope]: undefined });
 			if (!active.current) return;
 			show(undefined);
-			if ("run" in receipt && receipt.run) inspect(receipt.run);
+			if (caps.runDetail && "run" in receipt && receipt.run) inspect(receipt.run);
 		} catch (cause) {
 			if (cause instanceof SaveRejected && !check && (!pending || controlConflict(cause.code))) {
 				usePending.setState({ [scope]: undefined });
@@ -123,13 +133,14 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 			<p role="status">Stop requested. Waiting for the host to verify the outcome.</p>
 			{!pending && <Button variant="quiet" onClick={() => void refresh()}>Check status</Button>}
 		</>}
-		{run && edit && run.status === "failed" && <Button variant="quiet" onClick={edit}>Review automation settings</Button>}
+		{!checkpoint && run && edit && run.status === "failed" && <Button variant="quiet" onClick={edit}>Review automation settings</Button>}
 		{request && action && <ConfirmDialog open title={checking && !busy ? "Checking the host" : actionLabels[action] + (run ? " " + run.id : " · " + item.displayName)}
 			description={host.label + " · " + item.displayName + " · v" + request.body.expectedRevision}
 			confirmLabel={checking && !busy ? "Check status" : actionLabels[action]} busy={busy} confirmDisabled={!checking && !ready}
 			cancelLabel={checking ? "Close" : "Cancel"} onOpenChange={value => { if (!value) show(undefined); }}
 			onConfirm={() => void submit(checking)} error={error || (!checking && stale ? changed : undefined)}>
 			<div className="space-y-3 select-text [overflow-wrap:anywhere]">
+				{checkpoint && <p>{item.checkpointName || "Conversation"} · Generation {request.body.expectedGeneration}</p>}
 				{request.runId && <p>{request.runId} · Attempt {request.body.expectedAttempt} · {request.scheduledFor}</p>}
 				{checking ? <>
 					<p role="status">{unknownResult}</p>

@@ -143,8 +143,8 @@ export function RunFiles({ scope, files, client, owner, openFile }: {
 }) {
 	const [file, select] = useView<Artifact | undefined>(scope, "evidence", undefined);
 	return <>
-		<strong data-anchor="files">Pinned artifacts</strong>
-		<small>The run recorded file IDs only. Open a file to see its saved versions.</small>
+		<strong data-anchor="files">Reports for you</strong>
+		<small>These stay in run history. Open a report to see its saved versions.</small>
 		<div className="action-list">{files.map(({ id, path }) => {
 			const saved = owner?.artifactFiles?.find(row => row.id === id && row.registered);
 			return <ActionRow key={id} icon={<FileIcon path={path} />} disabled={!saved || !client}

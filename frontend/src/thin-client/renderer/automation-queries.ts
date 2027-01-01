@@ -1,3 +1,4 @@
+import { checkpointText, type FilePin } from "../../../../packages/product-ui/src/schedule-file";
 import { findReceipt, newRun, type Decision } from "../../../../packages/product-ui/src/automation-control";
 import { validRepositories } from "../../../../packages/product-ui/src/schedule-workspace";
 import { queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -105,6 +106,22 @@ export function useAutomation(host: RemoteHost, automationId: string, enabled = 
 			}));
 			if (automation.id !== automationId) throw new Error("The host returned a different automation.");
 			return automation;
+		},
+	});
+}
+
+export function useCheckpointPreview(host: RemoteHost, automationId: string, generation: number, pin: FilePin) {
+	const base = options(host);
+	return useQuery({
+		...base,
+		queryKey: [...base.queryKey, automationId, "checkpoint", generation, pin],
+		gcTime: 0,
+		refetchInterval: false,
+		queryFn: async ({ signal }) => {
+			const response = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/{automationId}/checkpoint/{name}", {
+				signal, params: { path: { automationId, name: pin.name } },
+			}));
+			return checkpointText(pin, generation, response) ?? null;
 		},
 	});
 }
@@ -287,7 +304,7 @@ export async function saveAutomation(host: RemoteHost, write: Write, base?: Auto
 	const { automation } = read(host, result);
 	const target = write.body.target ?? base?.target;
 	const projectId = target === "standalone" ? "" : write.body.projectId ?? base?.projectId;
-	if (!automation?.id || automation.target !== target || automation.projectId !== projectId || !(automation.revision > 0) ||
+	if (!automation?.id || write.body.checkpointName != null && (automation.checkpointName || "") !== write.body.checkpointName || automation.target !== target || automation.projectId !== projectId || !(automation.revision > 0) ||
 		(write.id !== undefined && automation.id !== write.id)) throw new Error("Invalid automation receipt.");
 	return automation;
 }
@@ -313,7 +330,7 @@ export async function controlAutomation(host: RemoteHost, d: Decision, check: bo
 		}));
 		return { run };
 	}
-	const result = action === "archive" || action === "restore" || action === "run-now"
+	const result = action === "reset-checkpoint" || action === "archive" || action === "restore" || action === "run-now"
 		? await client.POST(`/api/v1/automations/{automationId}/${action}`, { body, signal, params: { path } })
 		: await client.POST(`/api/v1/automations/{automationId}/runs/{runId}/${action}`, {
 			body, signal, params: { path: { automationId, runId: runId! } },
