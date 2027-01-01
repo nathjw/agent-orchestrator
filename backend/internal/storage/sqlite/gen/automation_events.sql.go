@@ -257,12 +257,12 @@ AND (baseline_started OR CAST(?2 AS INTEGER)=1)
 `
 
 type FinishAutomationBaselineParams struct {
-	Stream     string
-	SinglePage int64
+	Stream         string
+	IncludeJoiners int64
 }
 
 func (q *Queries) FinishAutomationBaseline(ctx context.Context, arg FinishAutomationBaselineParams) error {
-	_, err := q.db.ExecContext(ctx, finishAutomationBaseline, arg.Stream, arg.SinglePage)
+	_, err := q.db.ExecContext(ctx, finishAutomationBaseline, arg.Stream, arg.IncludeJoiners)
 	return err
 }
 

@@ -96,14 +96,14 @@ func (s *Store) CommitAutomationPage(ctx context.Context, src domain.EventSource
 				return err
 			}
 		}
-		// Freeze baseline membership in the same transaction as page one.
-		// A subscriber joining later must wait for the next complete scan.
-		if page.More && !pos.More {
+		// A frozen sweep only covers subscriptions present at page one.
+		// A journal that drains to its live head also covers mid-page joins.
+		if page.FrozenCutoff && page.More && !pos.More {
 			return q.StartAutomationBaseline(ctx, src.Stream())
 		}
 		if !page.More {
 			return q.FinishAutomationBaseline(ctx, gen.FinishAutomationBaselineParams{
-				Stream: src.Stream(), SinglePage: boolInt(!pos.More),
+				Stream: src.Stream(), IncludeJoiners: boolInt(!page.FrozenCutoff || !pos.More),
 			})
 		}
 		return nil

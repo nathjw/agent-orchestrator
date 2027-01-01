@@ -76,6 +76,9 @@ type AutomationEvent struct {
 // EventPage advances the opaque cursor even when all observations overlap.
 // More delays the end of a baseline. Gap reports a loss of coverage.
 type EventPage struct {
+	// FrozenCutoff means the sweep covers only through its first page's
+	// cutoff. A live journal instead reaches the current head on its last page.
+	FrozenCutoff bool
 	// Scheduling and retention are private to managed outbound readers.
 	NextPollAt     *time.Time
 	RetainSince    time.Time

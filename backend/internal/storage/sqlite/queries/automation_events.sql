@@ -35,7 +35,7 @@ UPDATE automation_subscriptions SET baseline_started=TRUE WHERE stream=? AND bas
 -- name: FinishAutomationBaseline :exec
 UPDATE automation_subscriptions SET baseline=FALSE, baseline_started=FALSE
 WHERE stream=sqlc.arg(stream) AND baseline
-AND (baseline_started OR CAST(sqlc.arg(single_page) AS INTEGER)=1);
+AND (baseline_started OR CAST(sqlc.arg(include_joiners) AS INTEGER)=1);
 
 -- name: ProviderCooldown :one
 SELECT until_ms FROM provider_cooldowns WHERE host=?;

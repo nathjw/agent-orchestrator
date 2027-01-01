@@ -111,7 +111,7 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 	} else if current != token {
 		return domain.EventPage{}, errRotated
 	}
-	page := domain.EventPage{More: currentPage.more, RetainSince: since}
+	page := domain.EventPage{FrozenCutoff: true, More: currentPage.more, RetainSince: since}
 	if shifted {
 		// Re-read the original interval. Already committed identities are
 		// deduplicated by the journal. Bound retries on a busy resource.
