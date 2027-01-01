@@ -41,9 +41,10 @@ type ScheduleSettings = ScheduleRecipient & Retention & { displayName: string; e
 // saved, excluding inactive controls and whitespace discarded by the host.
 export function editedDraftAccess<T extends DraftGrant>(
 	saved: ScheduleSettings & Timer & { draftGrant?: T; trigger?: { kind: string } } | undefined,
-	next: ScheduleSettings & { savedFile: string | null }, scheduleEdited: boolean, preview?: Brief & Timer,
+	next: ScheduleSettings & { draftGrant?: T; savedFile: string | null }, scheduleEdited: boolean, preview?: Brief & Timer,
 ) {
-	if (!saved || saved.projectId !== next.projectId) return draftAccess<T>(undefined, preview, false);
+	if (!saved || saved.projectId !== next.projectId || !next.draftGrant?.markPending)
+		return draftAccess(next.draftGrant, preview, true);
 	// Cron and presets can resolve to the same anchored rule. Both editors
 	// save the verified timer. Event edits have no timer preview.
 	const scheduleChanged = preview && saved.trigger?.kind !== "event"

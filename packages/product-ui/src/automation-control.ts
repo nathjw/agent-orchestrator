@@ -1,4 +1,4 @@
-import { draftPermission, type DraftGrant } from "./schedule-drafts";
+import { draftMode, grantSummary, type DraftGrant } from "./schedule-drafts";
 import { saveFailed } from "./schedule-file";
 import { approvalCopyFor, approvalOrder } from "./approval";
 
@@ -132,7 +132,7 @@ function facts(row: Settings, effective = row.approvalMode) {
 		Workspace: row.projectId || "No repository", Agent: row.harness, Login: row.accountId || "Default login",
 		Model: row.model || "Default", Effort: row.effort || "Default",
 		"Approval policy": mode ? approvalCopyFor(row.harness)[mode].label : effective || "Unknown",
-		"Work items": draftPermission(row.draftGrant),
+		"Work items": row.draftGrant ? draftMode(row.draftGrant) + " · " + grantSummary(row.draftGrant) : "Off",
 		"AO memories": row.useMemories ? row.memoryScope === "project" ? "Project" : row.memoryScope === "host" ? "Host" : "Unknown" : "Off",
 		Conversation: row.continueConversation ? "Continue" : "New", "Compact after success": row.compactAfterSuccess ? "On" : "Off",
 		Instructions: row.prompt, Checkpoint: row.checkpointName || "Off", Name: row.displayName,

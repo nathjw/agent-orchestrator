@@ -288,7 +288,7 @@ export function mutation(edit: Editing, preview?: Preview, confirmCheckpointGene
 	if (draft.event ? !trigger : !preview) throw new Error("Missing trigger preview");
 	if (!base) {
 		return { body: {
-			requestId, ...(draft.draftGrant && { draftGrant: draft.draftGrant }), ...conversationChanges(draft), ...workspaceFields(draft.projectId), kind: "worker", displayName, prompt, enabled, ...agentFields(draft),
+			requestId, ...grantFields(draft.draftGrant), ...conversationChanges(draft), ...workspaceFields(draft.projectId), kind: "worker", displayName, prompt, enabled, ...agentFields(draft),
 			...(draft.event ? { trigger } : { rrule: preview?.rrule, timezone: preview?.timezone }),
 			...(draft.savedFile && { checkpointName: draft.savedFile }),
 		} };

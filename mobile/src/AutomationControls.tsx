@@ -94,7 +94,7 @@ export function AutomationControls({ caps, client, row, target, nav, agent, deta
 		request.body.expectedRevision !== row.revision || request.body.expectedAttempt !== run?.attemptCount ||
 		!actions.includes(request.action));
 	const stale = outdated || request && (review.identity !== identity(request.action));
-	const access = useDraftAccess(client, caps, row.projectId, launch && !checking ? row.draftGrant : undefined);
+	const access = useDraftAccess(client, caps, row.projectId, launch && !checking ? draftGrant : undefined);
 	const ready = !access.issue && !access.checking && enabled && !stale && !error && (!launch || agent.valid && (event || preview.verified) && (action !== "retry" || original && original.settings));
 	async function submit(check: boolean) {
 		if (!request || !client || lock.current || !(check ? canCheck : ready)) return;
@@ -104,13 +104,13 @@ export function AutomationControls({ caps, client, row, target, nav, agent, deta
 		lock.current = control;
 		setBusy(true);
 		report("");
-		const guard = launch ? triggerGuard(client, row.projectId, undefined, row.draftGrant?.projectId) : client.guard("", []);
+		const guard = launch ? triggerGuard(client, row.projectId, undefined, draftGrant?.projectId) : client.guard("", []);
 		let sent = false;
 		try {
 			if (!check) {
 				const fresh = await capabilities(client, signal, row.projectId);
 				if ((checkpoint ? !fresh.context : !fresh.runControls) || launch && (!fresh.author || conversationIssue(fresh.author.agents.find(a => a.harness === row.harness), row, row) || workspaceIssue(fresh.author, row.projectId, row.projectId) ||
-					row.draftGrant && await recheckGrant(client, signal, fresh.author, row.projectId, row.draftGrant) || !await agent.recheck(client, fresh.author, signal)) || !guard.current()) {
+					draftGrant && await recheckGrant(client, signal, fresh.author, row.projectId, draftGrant) || !await agent.recheck(client, fresh.author, signal)) || !guard.current()) {
 					report("Couldn’t verify the saved login, settings or host support. Review the definition.");
 					agent.refresh();
 					return;
@@ -186,7 +186,7 @@ export function AutomationControls({ caps, client, row, target, nav, agent, deta
 			</> : <>
 				{redeliver && <p>Sending the same request ID will recover the original receipt or apply the action once if it never reached the host.</p>}
 				{action === "stop" && run?.sessionId && <p>Linked session · {run.sessionId}</p>}
-				{action === "retry" && detail && (original && original.settings ? <AttemptReview previous={detail} original={original} current={row} />
+				{action === "retry" && detail && (original && original.settings ? <AttemptReview previous={detail} original={original} current={{ ...row, draftGrant }} />
 					: <p>{evidence.error ? "Original evidence unavailable." : "Checking original evidence…"}</p>)}
 				{launch && <>
 					{event && action === "run-now" && <>

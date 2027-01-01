@@ -1,6 +1,6 @@
 import { cleanRun, compactHelp, conversationPolicy, conversationSupport, type ConversationProblem, memoryHistory, nextConversation, type Conversation } from "../../packages/product-ui/src/schedule-conversation";
 import { DraftSettings, type useDraftAccess } from "./AutomationDrafts";
-import { draftPermission } from "../../packages/product-ui/src/schedule-drafts";
+import { draftMode, draftPermission } from "../../packages/product-ui/src/schedule-drafts";
 import { fileIssue, filePolicy, nextFile, reportsPolicy, supportsFile, unsupportedFile } from "../../packages/product-ui/src/schedule-file";
 import { SettingSwitch } from "./SettingSwitch";
 import { TriggerSettings, type TriggerOptions } from "./TriggerSettings";
@@ -156,6 +156,7 @@ interface Settings {
 	contextProblem?: ConversationProblem;
 	reset?: React.ReactNode;
 	source?: AutomationRun;
+	draftGrant?: Automation["draftGrant"];
 	access: ReturnType<typeof useDraftAccess>;
 	triggers?: TriggerOptions;
 	schedule?: Automation;
@@ -215,7 +216,7 @@ function ContextSettings({ draft, schedule, change, c, agent, contextProblem, re
 }
 
 export function scheduleSections(settings: Settings): SettingSection[] {
-	const { draft, agent, schedule, triggers, c, access } = settings;
+	const { draft, agent, schedule, triggers, c, access, draftGrant } = settings;
 	const timing = <ScheduleSettings {...settings} />;
 	const event = activeEvent(draft);
 	const file = draft.savedFile === undefined ? schedule?.checkpointName : draft.savedFile;
@@ -233,9 +234,9 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 			detail: draft.projectId === null ? "Select a workspace" : join(draft.projectId ? "Private checkout" : "Temporary folder", conversation.title),
 			fields: <WorkspaceSettings {...settings} /> },
 		...(!unknownPendingGrant(draft) && (c.draftGrantHostId || draft.draftGrant) ? [{ name: "Work items" as const, summary: "Work items",
-			detail: draft.draftGrant ? join("Drafts only", draft.draftGrant.projectId, draft.draftGrant.laneId) : "Off",
+			detail: draftGrant ? join(draftMode(draftGrant), draftGrant.projectId, draftGrant.laneId) : "Off",
 			fields: <DraftSettings c={c} owner={draft.projectId === undefined ? "" : draft.projectId} agent={agent} access={access}
-				refresh={settings.refresh} grant={draft.draftGrant} change={draftGrant => settings.change({ ...draft, draftGrant })} /> }] : []),
+				refresh={settings.refresh} grant={draftGrant} change={draftGrant => settings.change({ ...draft, draftGrant })} /> }] : []),
 		{ name: "Run context", summary: "Run context", detail: join(conversation.title, file || "No saved file"), fields: open => <ContextSettings {...settings} choose={() => open("Agent")} /> },
 	];
 }

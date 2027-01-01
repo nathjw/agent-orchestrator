@@ -1,4 +1,4 @@
-import { destinationIssue, grantIssue, laneOptions, localExpiry, newGrant, noAccess, pausedLane, planningSettings, selectLane, unchanged, type DraftGrant } from "../../packages/product-ui/src/schedule-drafts";
+import { draftMode, draftsOnly, pendingWarning, destinationIssue, grantIssue, laneOptions, localExpiry, newGrant, noAccess, pausedLane, planningSettings, selectLane, unchanged, type DraftGrant } from "../../packages/product-ui/src/schedule-drafts";
 import { projectChoices, type Workspace } from "../../packages/product-ui/src/schedule-workspace";
 import type { AutomationCapabilities, PairedClient } from "./client";
 import { Choice } from "./Choice";
@@ -28,10 +28,10 @@ export function DraftSettings({ c, owner, grant, agent, access, change, refresh 
 	change: (grant?: DraftGrant) => void; refresh: () => void;
 }) {
 	const host = c.draftGrantHostId;
-	const update = (patch: Partial<DraftGrant>) => grant && change({ ...grant, ...patch });
+	const update = (patch: Partial<DraftGrant>) => grant && change({ ...draftsOnly(grant), ...patch });
 	const current = agent.current;
 	return <>
-		<SettingSwitch label="Create work items" enabled={!!grant} help={grant ? "Drafts only" : "Off"}
+		<SettingSwitch label="Create work items" enabled={!!grant} help={draftMode(grant)}
 			disabled={!host || owner === null} change={on => change(on && host ? newGrant(host, owner) : undefined)} />
 		{!grant ? <p>{noAccess}</p> : <>
 			{owner ? <strong>Project · {owner}</strong> :
@@ -47,7 +47,7 @@ export function DraftSettings({ c, owner, grant, agent, access, change, refresh 
 			<label>Expires (local time)<input type="datetime-local" value={localExpiry(grant.expiresAt)}
 				onChange={e => update({ expiresAt: e.target.value ? new Date(e.target.value).toISOString() : "" })} /></label>
 			{grant.laneId && <><strong>{planningSettings(grant.lead)}</strong><small>Publishing, Auto Review and Auto Merge off</small></>}
-			<p className="hint">Drafts await human approval. {unchanged}</p>
+			<p className="hint">{grant.markPending ? pendingWarning : "Drafts await human approval."} {unchanged}</p>
 			<small>{agent.recipient} · {agent.modelLabel} · {owner || "No repository"}</small>
 		</>}
 	</>;

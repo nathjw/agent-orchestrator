@@ -1,4 +1,4 @@
-import { destinationIssue, grantIssue, laneOptions, localExpiry, newGrant, noAccess, pausedLane, planningSettings, selectLane, unchanged, type DraftGrant } from "../../../../packages/product-ui/src/schedule-drafts";
+import { draftMode, draftsOnly, pendingWarning, destinationIssue, grantIssue, laneOptions, localExpiry, newGrant, noAccess, pausedLane, planningSettings, selectLane, unchanged, type DraftGrant } from "../../../../packages/product-ui/src/schedule-drafts";
 import { projectChoices, type Workspace } from "../../../../packages/product-ui/src/schedule-workspace";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import { Button } from "../../renderer/components/ui/button";
@@ -29,11 +29,11 @@ export function DraftSettings({ caps, owner, grant, access, change, agent, model
 	const hostId = caps.draftGrantHostId;
 	if (!hostId && !grant) return null;
 	const projects = projectChoices(caps);
-	const update = (patch: Partial<DraftGrant>) => grant && change({ ...grant, ...patch });
+	const update = (patch: Partial<DraftGrant>) => grant && change({ ...draftsOnly(grant), ...patch });
 	return <fieldset className="min-w-0 space-y-3 border-t pt-4">
 		<legend className="font-semibold">Work items</legend>
 		<div className="flex items-center justify-between gap-3">
-			<div>Create work items<p className="text-xs text-muted-foreground">{grant ? "Drafts only" : "Off"}</p></div>
+			<div>Create work items<p className="text-xs text-muted-foreground">{draftMode(grant)}</p></div>
 			<Switch aria-label="Create work items" checked={!!grant} disabled={disabled || !hostId}
 				onCheckedChange={on => change(on && hostId ? newGrant(hostId, owner) : undefined)} />
 		</div>
@@ -65,7 +65,7 @@ export function DraftSettings({ caps, owner, grant, access, change, agent, model
 			</div>
 			{grant.laneId && <div><strong>{planningSettings(grant.lead)}</strong>
 				<p className="text-xs text-muted-foreground">Publishing, Auto Review and Auto Merge off</p></div>}
-			<p className="rounded-md bg-interactive-active p-3">Drafts await human approval. {unchanged}</p>
+			<p className="rounded-md bg-interactive-active p-3">{grant.markPending ? pendingWarning : "Drafts await human approval."} {unchanged}</p>
 		</>}
 	</fieldset>;
 }

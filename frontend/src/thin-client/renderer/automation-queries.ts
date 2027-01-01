@@ -1,6 +1,6 @@
 import { sameTrigger, taskCompletion } from "./automation-events";
 import { conversationError, conversationSource, type ConversationProblem } from "../../../../packages/product-ui/src/schedule-conversation";
-import { sameGrant } from "../../../../packages/product-ui/src/schedule-drafts";
+import { matchesGrantReceipt } from "../../../../packages/product-ui/src/schedule-drafts";
 import { checkpointText, type FilePin } from "../../../../packages/product-ui/src/schedule-file";
 import { findReceipt, newRun, type Decision } from "../../../../packages/product-ui/src/automation-control";
 import { validRepositories } from "../../../../packages/product-ui/src/schedule-workspace";
@@ -331,7 +331,7 @@ export async function saveAutomation(host: RemoteHost, write: Write, base?: Auto
 	const target = write.body.target ?? base?.target;
 	const projectId = target === "standalone" ? "" : write.body.projectId ?? base?.projectId;
 	const grant = "revokeDraftGrant" in write.body && write.body.revokeDraftGrant ? undefined : write.body.draftGrant ?? base?.draftGrant;
-	if (!automation?.id || !sameGrant(automation.draftGrant, grant) || !sameTrigger(automation.trigger, write.body.trigger ?? base?.trigger) || !!automation.continueConversation !== (write.body.continueConversation ?? !!base?.continueConversation) ||
+	if (!automation?.id || !matchesGrantReceipt(automation.draftGrant, grant) || !sameTrigger(automation.trigger, write.body.trigger ?? base?.trigger) || !!automation.continueConversation !== (write.body.continueConversation ?? !!base?.continueConversation) ||
 		!!automation.compactAfterSuccess !== (write.body.compactAfterSuccess ?? !!base?.compactAfterSuccess) ||
 		write.body.checkpointName != null && (automation.checkpointName || "") !== write.body.checkpointName || automation.target !== target || automation.projectId !== projectId || !(automation.revision > 0) ||
 		(write.id !== undefined && automation.id !== write.id)) throw new Error("Invalid automation receipt.");

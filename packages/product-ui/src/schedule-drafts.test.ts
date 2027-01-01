@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { attributed, currentDraft, draftPermission, grantFields, grantIssue, newGrant, selectLane } from "./schedule-drafts";
+import { attributed, currentDraft, draftPermission, grantFields, grantIssue, matchesGrantReceipt, newGrant, selectLane } from "./schedule-drafts";
 
 const caps = { standalone: true, worktree: true, draftGrantHostId: "host", workspaceProjects: { api: "API" } };
 const lanes = [{ id: "triage", projectId: "api", paused: true, name: "Triage" }];
@@ -19,6 +19,18 @@ it("keeps approval out of the opt-in, requires an explicit destination and revok
 	expect(grantIssue(caps, "api", { ...grant, expiresAt: "2000-01-01" }, lanes)).toMatch(/expired/);
 	expect(draftPermission(grant, false)).toMatch(/off while paused/);
 	expect(grantIssue(caps, "api", { ...grant, lead: { agent: "codex" } }, lanes)).toMatch(/Planning lead/);
+});
+
+it("never renews Pending access through a draft edit or workspace move", () => {
+	const saved = { ...grant, markPending: true };
+	expect(draftPermission(saved)).toContain("pick them up immediately");
+	expect(draftPermission(saved)).not.toContain("await human approval");
+	expect(grantFields(saved, saved)).toEqual({});
+	expect(grantFields(saved, saved, true)).toEqual({ draftGrant: grant });
+	expect(grantFields({ ...saved, maxDrafts: 3 }, saved)).toEqual({ draftGrant: { ...grant, maxDrafts: 3 } });
+	expect(grantFields(grant, saved)).toEqual({ draftGrant: grant });
+	expect(matchesGrantReceipt(grant, saved)).toBe(true);
+	expect(matchesGrantReceipt(saved, grant)).toBe(false);
 });
 
 it("binds a retry receipt to the original occurrence, pinned settings and actual worker before reading the item", () => {

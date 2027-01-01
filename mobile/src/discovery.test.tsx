@@ -3592,8 +3592,8 @@ async function openOverview({ markPending = false, failPolicy = false, deviceEma
 	api.scheduleHost.deviceEmail = deviceEmail;
 	api.client.reconciled(0);
 	const row = { ...schedule, templateId: "custom", target: projectId ? "worktree" : "standalone", projectId, enabled, revision: 1,
-		...(markPending && { draftGrant: { markPending, projectId: "app.api", laneId: "triage", maxDrafts: 2,
-			hostId: "home", expiresAt: "2099-01-01T00:00:00Z", lead: { agent: "codex" } } }),
+		...(markPending && { draftGrant: { markPending, projectId: project.id, laneId: "lane", maxDrafts: 2,
+			hostId: "home", expiresAt: "2099-01-01T00:00:00Z", lead: { agent: "codex", agentConfig: { model: "demo", permissions: "default" } } } }),
 		...(checkpoint && { checkpointName: "cursor.txt", checkpointGeneration: 3 }),
 		...(generation && { checkpointGeneration: generation }), continueConversation, compactAfterSuccess,
 		...(deviceEmail ? { harness: "codex", approvalMode: "default", useMemories: false, memoryScope: "" } :
@@ -3601,7 +3601,8 @@ async function openOverview({ markPending = false, failPolicy = false, deviceEma
 	const profile = deviceEmail ? { ...authoring, agents: [
 		{ harness: "codex", approvalModes: ["default"], memoryStatus: "available", memoryScope: "host" },
 	] } : reviewCaps;
-	const supported = { ...profile, agents: profile.agents.map(a => ({ ...a, continueConversation, compactAfterSuccess: continueConversation })) };
+	const supported = { ...profile, ...(markPending && { draftGrantHostId: "home", worktree: true, workspaceProjects: { [project.id]: "Atlas" } }),
+		agents: profile.agents.map(a => ({ ...a, continueConversation, compactAfterSuccess: continueConversation })) };
 	const caps = projectId ? { ...supported, worktree: true, workspaceUpdates: true, workspaceProjects: { [projectId]: "Atlas" },
 		agents: supported.agents.map(agent => ({ ...agent, memoryKey: api.scheduleHost.memory })) } : supported;
 	const app = render(api.view());
@@ -4175,14 +4176,15 @@ it("shows draft-only access in the timer brief and checkpoint confirmation after
 	vi.useFakeTimers();
 	fireEvent.click(button("Edit"));
 	await act(async () => {});
+	await api.respond("getProjectWorkQueue", queue);
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	await api.respond("previewAutomation", { ...api.preview,
 		workerInstructions: "Use ao work-queue mark-pending", draftOnlyInstructions: "Leave drafts for human review." });
-	expect(screen.getByText(/pick them up immediately/)).toBeVisible();
+	const editor = within(screen.getByRole("region", { name: "Automation draft" }));
+	expect(screen.getByText(/pick them up immediately/, { selector: "small" })).toBeVisible();
 	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "New instructions" } });
 	await act(async () => {});
-	expect(screen.getByText(/Drafts only/)).toBeVisible();
-	const editor = within(screen.getByRole("region", { name: "Automation draft" }));
+	expect(screen.getByText(/Drafts only.*2 drafts/, { selector: "small" })).toBeVisible();
 	fireEvent.click(editor.getByRole("button", { name: "Preview full brief" }));
 	const brief = screen.getByRole("dialog", { name: "Agent brief" });
 	expect(brief).toHaveTextContent("Leave drafts for human review");

@@ -410,7 +410,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 								{draft.continueConversation && <p className="text-xs text-muted-foreground">{memoryHistory}</p>}
 								<p className="rounded-md bg-interactive-active p-3">{disposable}</p>
 							</fieldset>
-							<DraftSettings caps={options} owner={draft.projectId} grant={draft.draftGrant} access={access}
+							<DraftSettings caps={options} owner={draft.projectId} grant={draftGrant} access={access}
 								disabled={!!pending || busy || !available || draft.projectId === null} agent={draft.harness}
 								model={selection.model?.id || selection.modelId} effort={selection.effort || selection.model?.defaultEffort}
 								change={draftGrant => change({ draftGrant })} />

@@ -1971,11 +1971,13 @@ it.each([
 	expect(previews.some(p => p.projectId === "demo")).toBe(false);
 });
 
-const pendingGrant = { markPending: true, hostId: "a", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } };
+const pendingGrant = { markPending: true, hostId: "host", projectId: "demo", laneId: "maintenance", maxDrafts: 2,
+	expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex", agentConfig: { model: "demo", permissions: "default" } } };
+const draftSupport = { draftGrantHostId: "host", workspaceProjects: { demo: "Demo" } };
 const grantPreview = { ...preview, workerInstructions: "Use ao work-queue mark-pending", draftOnlyInstructions: "Leave drafts for human review." };
 
 it("keeps the pickup warning and full brief when Cron resolves to the saved daily timer", async () => {
-	const { user, server, previews, writes } = await authoring({ ...standalone, draftGrant: pendingGrant });
+	const { user, server, previews, writes } = await authoring({ ...standalone, draftGrant: pendingGrant }, { ...capabilities, ...draftSupport });
 	server.preview.mockImplementation(async body => json(body.cron === "0 10 * * *" ?
 		{ ...preview, rrule: standalone.rrule.replace("BYHOUR=9", "BYHOUR=10"), workerInstructions: grantPreview.draftOnlyInstructions } :
 		grantPreview));
@@ -2000,7 +2002,7 @@ it("keeps the pickup warning and full brief when Cron resolves to the saved dail
 
 it.each(["Instructions", "Time zone"])("shows the effective Pending permission when editing %s", async field => {
 	const { user, server, writes } = await authoring({ ...standalone, harness: "codex", approvalMode: "default",
-		continueConversation: true, draftGrant: pendingGrant }, continuationCaps);
+		continueConversation: true, draftGrant: pendingGrant }, { ...continuationCaps, ...draftSupport });
 	server.preview.mockImplementation(async body => json(body.timezone ? { ...preview, timezone: body.timezone,
 		workerInstructions: grantPreview.draftOnlyInstructions } : grantPreview));
 	await user.click(await screen.findByText("Edit"));
@@ -2072,7 +2074,7 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 	checkpointPreview?: () => Promise<Response>;
 } = {}) {
 	const item = { ...standalone, enabled: false, revision: 3, harness: "codex", approvalMode: "default", accountId, useMemories: true, memoryScope: "host", ...overrides };
-	const support = { ...capabilities, agents: [{ ...codex, memoryKey: "a".repeat(64) }], runControls: true };
+	const support = { ...capabilities, ...draftSupport, agents: [{ ...codex, memoryKey: "a".repeat(64) }], runControls: true };
 	const login = { ...account, id: accountId || "device-codex", device: true, loggedIn: true, orgId: "lab" };
 	const fresh = { ...login };
 	const saved = { ...item, automationId: item.id, savedAt: item.createdAt };
@@ -2104,6 +2106,8 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 		}
 		if (url.pathname.endsWith("/models")) return json({ agentId: "codex", models: [{ id: "demo", label: "Demo", efforts: ["high", "medium"] }] });
 		if (url.pathname.endsWith("/preview")) return json(preview);
+		if (url.pathname === "/api/v1/projects/demo/work-queue") return json({ queue: { projectId: "demo" },
+			lanes: [{ id: "maintenance", projectId: "demo", name: "Maintenance", paused: false }] });
 		if (file && url.pathname === path + "/" + item.id + "/checkpoint/state.json") return checkpointPreview?.() ?? json({}, 404);
 		if (url.pathname.endsWith("/worker")) return json({ session: { id: "worker", projectId: "", isTerminated: true } });
 		if (request.method === "POST") {
@@ -2173,7 +2177,7 @@ it.each([false, true])("discloses markPending=%s for a manual event launch and f
 	expect(modal).toHaveTextContent("Full access");
 	expect(modal).toHaveTextContent("Host memories");
 	expect(modal).toHaveTextContent(permission);
-	expect(modal).toHaveTextContent(/2 drafts.*app\.api.*triage/);
+	expect(modal).toHaveTextContent(/2 drafts.*demo.*maintenance/);
 	expect(modal.textContent?.includes("pick them up immediately")).toBe(markPending);
 	expect(modal).not.toHaveTextContent("No work items");
 	await user.click(within(modal).getByRole("button", { name: "Preview full brief" }));
@@ -2611,7 +2615,7 @@ it.each([false, true])("changes conversation policy independently of a saved fil
 it.each([false, true])("retries a compaction-only edit after a newer model saves a turn (previously on=%s)", async on => {
 	const initial = { ...standalone, harness: "codex", approvalMode: "default", accountId: account.id,
 		continueConversation: true, compactAfterSuccess: on, draftGrant: pendingGrant };
-	const { user, server, writes } = await authoring(initial, continuationCaps);
+	const { user, server, writes } = await authoring(initial, { ...continuationCaps, ...draftSupport });
 	server.accounts.mockImplementation(() => json({ accounts: [account] }));
 	await user.click(button("Edit"));
 	expect(screen.getByRole("complementary")).toHaveTextContent("pick them up immediately");
@@ -3168,6 +3172,24 @@ it("opts in separately, checks the reviewed lane and revokes draft creation with
 	expect(writes[1]).toEqual({ requestId: expect.any(String), expectedRevision: 2, revokeDraftGrant: true });
 });
 
+it("limits an edited Pending grant to drafts in the preview, brief and saved request", async () => {
+	const { user, previews, writes } = await authoring({ ...standalone, draftGrant: pendingGrant }, grantCaps);
+	await user.click(button("Edit"));
+	input("Drafts per run including retries", "3");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	const { markPending: _, ...drafts } = pendingGrant;
+	const expected = { ...drafts, maxDrafts: 3 };
+	expect(previews.at(-1)?.draftGrant).toEqual(expected);
+	await user.click(button("Preview full brief"));
+	const brief = screen.getByRole("dialog");
+	expect(brief).toHaveTextContent(/Drafts only.*3 drafts.*human approval/);
+	expect(brief).not.toHaveTextContent("pick them up immediately");
+	back();
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[0].draftGrant).toEqual(expected);
+});
+
 it("fixes the project owner and blocks invalid lanes or archived draft destinations", async () => {
 	const { user, server } = await authoring({ ...standalone, target: "worktree", projectId: "demo",
 		draftGrant: { ...grant, laneId: "gone" } }, grantCaps);
@@ -3185,7 +3207,7 @@ it("fixes the project owner and blocks invalid lanes or archived draft destinati
 it("keeps original draft receipts on a failed run and distinguishes changed, deleted and denied items", async () => {
 	const drafts = ["changed", "deleted", "denied"].map(itemId => ({
 		automationId: standalone.id, revision: 1, originalRunId: finished.run.id, runId: finished.run.id, sessionId: "worker",
-		hostId: "host", projectId: "demo", laneId: "maintenance", itemId, createdAt: completed.scheduledFor, requestId: itemId, link: "/ignored",
+		hostId: "host", projectId: "demo", laneId: "maintenance", itemId, itemRevision: 1, createdAt: completed.scheduledFor, requestId: itemId, link: "/ignored",
 	}));
 	const settings = { lead: grant.lead, taskAgents: [], mode: "chat", taskType: "planning", autoReview: false };
 	const { user, calls } = await historyPage([{ ...finished, drafts, settings: { ...saved, draftGrant: grant },

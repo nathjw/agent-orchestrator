@@ -1,6 +1,6 @@
 import { conversationChanges, conversationError, conversationIssue, conversationLabel, conversationPolicy, conversationProblem } from "../../packages/product-ui/src/schedule-conversation";
 import { recheckGrant, useDraftAccess } from "./AutomationDrafts";
-import { draftPermission, grantFields, sameGrant, pausedLane } from "../../packages/product-ui/src/schedule-drafts";
+import { draftPermission, grantFields, matchesGrantReceipt, pausedLane } from "../../packages/product-ui/src/schedule-drafts";
 import { buildTrigger, eventDraft, triggerGuard, sourceFor, taskSources, taskTrigger, timer, triggerLabel } from "./automationEvents";
 import { pauseEffects, resumeEffects } from "../../packages/product-ui/src/automation-control";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -199,7 +199,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 		JSON.stringify(eventDraft(trigger)) !== JSON.stringify(eventDraft(row.trigger)) :
 		!!base?.event || !!changed.rrule || !!changed.cron || !!changed.timezone;
 	const { draftGrant, instructions } = editedDraftAccess(row, {
-		...selection, displayName: title, prompt, enabled: draft.enabled, savedFile: file,
+		...selection, draftGrant: draft.draftGrant, displayName: title, prompt, enabled: draft.enabled, savedFile: file,
 	}, scheduleChanged, preview);
 	const contextProblem = chatProblem ?? (policy.continueConversation && fields ?
 		conversationError(query.error?.body?.code, query.error?.body?.message) : undefined);
@@ -290,7 +290,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 					enabled: draft.enabled, ...(trigger ? { trigger } : { timezone: timing.timezone, rrule: attempt.rrule! }) } }, guard, signal, dispatched);
 			const receipt = checkReceipt(result.body.automation, row, project);
 			if (signal.aborted || client.signal.aborted || guard.continuity !== client.continuity) return;
-			if (!unknownPendingGrant(draft) && !sameGrant(receipt.draftGrant, draft.draftGrant) ||
+			if (!unknownPendingGrant(draft) && !matchesGrantReceipt(receipt.draftGrant, draft.draftGrant) ||
 				!!receipt.continueConversation !== policy.continueConversation || !!receipt.compactAfterSuccess !== policy.compactAfterSuccess ||
 				attempt.checkpointName !== undefined && (receipt.checkpointName || "") !== attempt.checkpointName ||
 				receipt.displayName !== body.displayName || receipt.prompt !== body.prompt || (trigger ?
@@ -341,12 +341,12 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 			<SettingSwitch label="Keep paused" enabled={!draft.enabled} disabled={disabled}
 				help="Only run after you resume." change={paused => store({ ...draft, enabled: !paused })} />
 		</div>}
-		sections={catalog.value?.author ? scheduleSections({ access, triggers, source, reset: !switched && !conflict && !pending && reset, contextProblem, schedule: row, agent, refresh: refreshAll, c: c ?? catalog.value.author, workspaceError, draft, change, preview,
+		sections={catalog.value?.author ? scheduleSections({ draftGrant, access, triggers, source, reset: !switched && !conflict && !pending && reset, contextProblem, schedule: row, agent, refresh: refreshAll, c: c ?? catalog.value.author, workspaceError, draft, change, preview,
 			issue: problem || (event ? undefined : agent.issue ? agent.issue : conflict ? "Compare versions before previewing this schedule." :
 				!supported ? "Refresh host support to preview." : undefined), retry: !event && query.error ? refreshAll : undefined }) : []}
 		issue={!disabled && !conflict ? issue : undefined}
 		notices={saving ? <p role="status">Saving changes… Checking the host for confirmation.</p> : <>
-			{row?.draftGrant && <small>{draftPermission(draftGrant)}</small>}
+			{row?.draftGrant && !unknownPendingGrant(draft) && <small>{draftPermission(draftGrant)}</small>}
 			{base && !pending && <small>Changes apply to future runs. Earlier runs keep their original settings.</small>}
 			{defaults && <button className="secondary" onClick={() => store({ ...draft, resolved: defaults.resolved })}>
 				Use these defaults · {agent.recipient} · {agent.modelLabel}</button>}

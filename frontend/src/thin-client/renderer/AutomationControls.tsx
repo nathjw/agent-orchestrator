@@ -64,7 +64,7 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 		: !regular ? []
 		: run ? runActions(run, archived, !!detail?.settings && (!run.retryOf || !!prior), !!detail?.turn)
 		: archived ? ["restore"] : ["run-now", "archive"];
-	const access = useDraftAccess(host, caps, item.projectId, launch && !checking ? item.draftGrant : undefined);
+	const access = useDraftAccess(host, caps, item.projectId, launch && !checking ? draftGrant : undefined);
 	const issue = access.issue || selection.problem || conversationIssue(selection.choice, item, item) || workspaceIssue(caps, item.projectId, item.projectId);
 	const outdated = request && (request.automationId !== item.id || request.createdAt !== item.createdAt || request.runId !== run?.id ||
 		request.body.expectedGeneration !== undefined && request.body.expectedGeneration !== (item.checkpointGeneration ?? 0) ||
@@ -88,7 +88,7 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 				report("Could not verify run context support. Refresh the host settings.");
 				return;
 			}
-			if (!check && launch && (item.useMemories || item.draftGrant)) {
+			if (!check && launch && (item.useMemories || draftGrant)) {
 				const fresh = await recheckCapabilities().catch(() => undefined);
 				const problem = await access.recheck(fresh);
 				if (problem) { report(problem); return; }
@@ -158,7 +158,7 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 					{redeliver && <p>Sending the same request ID will recover the original receipt or apply the action once if it never reached the host.</p>}
 					{action === "stop" && run?.sessionId && <p>Linked session · {run.sessionId}</p>}
 					{action === "retry" && detail && (original?.settings && !originalQuery.error
-						? <AttemptReview previous={detail} original={original} current={item} />
+						? <AttemptReview previous={detail} original={original} current={{ ...item, draftGrant }} />
 						: <p>{originalQuery.error ? "Original evidence unavailable." : "Checking original evidence…"}</p>)}
 					{launch && <>
 						<strong>Run settings · v{item.revision}</strong>

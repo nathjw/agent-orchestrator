@@ -4,7 +4,7 @@ import { approvalCopyFor, approvalOrder } from "./approval";
 
 type Lead = { agent?: string; agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string } };
 export type DraftGrant = {
-	hostId: string; projectId: string; laneId: string; maxDrafts: number; expiresAt: string; lead: Lead;
+	hostId: string; projectId: string; laneId: string; maxDrafts: number; expiresAt: string; lead: Lead; markPending?: boolean;
 };
 type Support = Parameters<typeof projectChoices>[0] & { draftGrantHostId?: string };
 type Lane = { id: string; name: string; paused: boolean; projectId: string };
@@ -39,18 +39,28 @@ export function sameGrant(a?: DraftGrant, b?: DraftGrant) {
 	if (!a || !b) return a === b;
 	const key = (g: DraftGrant) => {
 		const config = g.lead?.agentConfig;
-		return JSON.stringify([g.hostId, g.projectId, g.laneId, g.maxDrafts, Date.parse(g.expiresAt), g.lead?.agent,
+		return JSON.stringify([g.hostId, g.projectId, g.laneId, !!g.markPending, g.maxDrafts, Date.parse(g.expiresAt), g.lead?.agent,
 			config?.model, config?.mode, config?.effort, config?.permissions]);
 	};
 	return key(a) === key(b);
 }
 
+// Only the host can carry forward a previously authorized Pending permission.
+// Omit the field altogether on explicit edits, including native bridge calls.
+export function draftsOnly({ markPending: _, ...grant }: DraftGrant): DraftGrant {
+	return grant;
+}
+
+export function matchesGrantReceipt(actual?: DraftGrant, expected?: DraftGrant) {
+	// The host clears Pending on a changed schedule. Never accept an upgrade.
+	return sameGrant(actual, expected?.markPending && !actual?.markPending ? draftsOnly(expected) : expected);
+}
+
 export function grantFields(next?: DraftGrant, base?: DraftGrant, workspaceChanged = false) {
 	// The daemon clears the old grant on a move. An explicit reselection
 	// must travel with both preview and save even when every value matches.
-	if (workspaceChanged && next) return { draftGrant: next };
-	if (sameGrant(next, base)) return {};
-	return next ? { draftGrant: next } : { revokeDraftGrant: true };
+	if (!(workspaceChanged && next) && sameGrant(next, base)) return {};
+	return next ? { draftGrant: draftsOnly(next) } : { revokeDraftGrant: true };
 }
 
 export function destinationIssue(caps: Support | undefined, owner: Workspace, grant: DraftGrant) {
@@ -120,12 +130,24 @@ export function currentDraft(receipt: Receipt, item: Item) {
 
 export const deletedDraft = "This item has since been deleted. Its original receipt remains here.";
 
+export const pendingWarning = "May mark its own unchanged drafts pending. A running queue can pick them up immediately.";
+
+export function draftMode(grant?: DraftGrant) {
+	return grant?.markPending ? "Drafts and Pending" : grant ? "Drafts only" : "Off";
+}
+
+export function grantSummary(grant: DraftGrant) {
+	const { maxDrafts, projectId, laneId, expiresAt } = grant;
+	return `Up to ${maxDrafts} ${maxDrafts === 1 ? "draft" : "drafts"} per run including retries · Project ${projectId} · Lane ${laneId} · Expiry ${new Date(expiresAt).toLocaleString()} · ${planningSettings(grant.lead)}`;
+}
+
 export function draftPermission(grant?: DraftGrant, enabled = true) {
 	if (!grant) return "Draft creation off · No work items";
-	const { maxDrafts, projectId, laneId, expiresAt } = grant;
+	const { projectId, laneId, expiresAt } = grant;
 	if (!projectId || !laneId) return "Draft creation · Choose a destination and lane.";
 	if (!Number.isFinite(Date.parse(expiresAt))) return "Draft creation · Choose an expiry.";
 	const status = !enabled ? "Draft creation is off while paused. When active · " :
 		Date.parse(expiresAt) <= Date.now() ? "Draft permission expired. Saved settings · " : "";
-	return status + `Drafts only · Up to ${maxDrafts} ${maxDrafts === 1 ? "draft" : "drafts"} per run including retries · Project ${projectId} · Lane ${laneId} · Expiry ${new Date(expiresAt).toLocaleString()} · ${planningSettings(grant.lead)} · Drafts await human approval.`;
+	const permission = grant.markPending ? pendingWarning : "Drafts only";
+	return status + permission + " · " + grantSummary(grant) + (grant.markPending ? "" : " · Drafts await human approval.");
 }

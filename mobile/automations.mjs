@@ -47,7 +47,7 @@ export function automationHost() {
 		let body;
 		const rows = store();
 		const current = rows.find(row => row.id === args.automationId);
-		if (window.taskSources && args.projectId === "lab-0" && op === "getProjectWorkQueue") {
+		if ((window.taskSources || window.controls) && args.projectId === "lab-0" && op === "getProjectWorkQueue") {
 			reply({ status: 200, body: { queue: { projectId: "lab-0", revision: 1, running: false }, items: [],
 				lanes: [{ projectId: "lab-0", id: "triage", name: "Triage", paused: false, maxConcurrency: 2 }] } });
 			return true;
@@ -203,7 +203,7 @@ export function automationHost() {
 				reply({ status: 503, body: {} });
 				return true;
 			}
-			reply({ status: 200, body: { draftGrantHostId: window.proposals ? "host" : window.taskSources ? "lab" : undefined, checkpointMaxBytes: 262144, runControls: !!window.controls || !!window.taskSources, versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
+			reply({ status: 200, body: { draftGrantHostId: window.proposals ? "host" : window.taskSources || window.controls ? "lab" : undefined, checkpointMaxBytes: 262144, runControls: !!window.controls || !!window.taskSources, versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
 				preview: true, kinds: ["worker"], conditionalUpdates: true,
 				timezoneFormat: "IANA", minimumIntervalSeconds: 60, maxPreviewCount: 16, rruleInterval: true,
 				rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], agents: workers.map(a => args.projectId && a === codex ?
@@ -288,7 +288,7 @@ export function automationHost() {
 					body.settings = { ...settings, target: "standalone", projectId: "", draftGrant: grant };
 					body.run = { ...run, repositories: undefined };
 					body.drafts = ["proposal", "deleted", "denied"].map(itemId => ({ hostId: "host", projectId: "lab-0", laneId: "survey",
-						sessionId: "river-200", runId: run.id, originalRunId: run.id, revision: 1, automationId: morning.id, itemId, createdAt: run.scheduledFor }));
+						sessionId: "river-200", runId: run.id, originalRunId: run.id, revision: 1, automationId: morning.id, itemId, itemRevision: 1, createdAt: run.scheduledFor }));
 				}
 				window.detailReads = (window.detailReads ?? 0) + 1;
 			}
@@ -1195,7 +1195,8 @@ async function checkControls({ page, button, shot, before, back }) {
 	await page.evaluate(() => {
 		const { definition, history } = window.controls;
 		definition.enabled = true;
-		definition.draftGrant = { markPending: true, hostId: "lab", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } };
+		definition.draftGrant = { markPending: true, hostId: "lab", projectId: "lab-0", laneId: "triage", maxDrafts: 2,
+			expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex", agentConfig: { model: "gpt-5.4", permissions: "default" } } };
 		Object.assign(history.find(run => run.id === "denied"), { source: "event", automationOrigin: true });
 		window.ordered("");
 	});
@@ -1207,7 +1208,7 @@ async function checkControls({ page, button, shot, before, back }) {
 	await sheet.getByText(/AO memories · Off → Host/).waitFor();
 	await sheet.getByText(/Effort · low → high/).waitFor();
 	await sheet.getByText(/Conversation · New → Continue/).waitFor();
-	await sheet.getByText(/2 drafts/).scrollIntoViewIfNeeded();
+	await sheet.getByText(/^Drafts only.*2 drafts/).scrollIntoViewIfNeeded();
 	await shot("retry-settings");
 	assert.match(await sheet.innerText(), /Drafts only.*2 drafts/);
 	assert.doesNotMatch(await sheet.innerText(), /pick them up immediately/);
@@ -1314,7 +1315,7 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 		await back();
 		await button(/Propose drafts/).tap();
 		await button("Run now").tap();
-		await sheet.getByText(/Drafts only.*2 drafts.*app\.api.*triage/).waitFor();
+		await sheet.getByText(/Drafts only.*2 drafts.*lab-0.*triage/).waitFor();
 		assert.doesNotMatch(await sheet.innerText(), /pick them up immediately/);
 		await back();
 		await back();
@@ -1663,6 +1664,7 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 	const sent = await page.evaluate(() => window.scheduleWrites.at(-1));
 	assert.equal(sent.target, "standalone");
 	assert.ok(!("projectId" in sent));
+	assert.ok(!("markPending" in sent.draftGrant));
 	assert.equal(sent.draftGrant.projectId, "lab-0");
 	assert.equal(sent.draftGrant.laneId, "survey");
 	assert.equal(sent.draftGrant.lead.agentConfig.model, "gpt-5.4");
