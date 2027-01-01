@@ -528,6 +528,7 @@ func Run(version, commit string) (retErr error) {
 	if err != nil {
 		return fmt.Errorf("agent CLI transport: %w", err)
 	}
+	cliTransport.HostID = hostIdentity.HostID
 	defer func() { _ = cliTransport.Close() }()
 
 	reviewerChatsRecovered := make(chan struct{})
@@ -842,7 +843,7 @@ func Run(version, commit string) (retErr error) {
 		return fmt.Errorf("resolve queue CLI executable: %w", err)
 	}
 	taskRuntime := workqueuesvc.SessionRuntime{FeedbackReady: lcStack.LCM.ReviewFeedbackReady, CLIPath: queueCLIPath, Merger: prActions, Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}
-	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{Attachments: attachmentstore.New(cfg.DataDir), Store: store, Notifications: notificationWriter, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: taskRuntime})
+	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{HostID: hostIdentity.HostID, Attachments: attachmentstore.New(cfg.DataDir), Store: store, Notifications: notificationWriter, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: taskRuntime})
 	workQueueSvc.DispatchGate = gate
 	unsubscribeQueue := cdcPipe.Broadcaster.Subscribe(func(event cdc.Event) {
 		workQueueSvc.WakeProject(domain.ProjectID(event.ProjectID))
@@ -1051,7 +1052,7 @@ func Run(version, commit string) (retErr error) {
 	}
 	agentSvc.WarmCodexAccounts()
 	scheduledAgents, _ := wiredSessMgr.(automationsvc.AgentSettings)
-	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, automationobserver.Config{Logger: log}, gate, scheduledAgents, providerReaders(ctx, store, cfg.DataDir, hostIdentity.HostID, log)...)
+	automationSvc, automationDone := startAutomations(ctx, hostIdentity.HostID, store, sessionSvc, automationobserver.Config{Logger: log}, gate, scheduledAgents, providerReaders(ctx, store, cfg.DataDir, hostIdentity.HostID, log)...)
 	// Stop admissions before waiting on the background group. Also drain
 	// on startup errors after the observer has begun dispatching.
 	drainSessionWorkers := sync.OnceFunc(func() {

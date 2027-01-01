@@ -8384,7 +8384,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/WorkQueueItemResponse'
+                $ref: '#/components/schemas/WorkQueueRaiseResponse'
           description: Created
         "400":
           content:
@@ -8422,7 +8422,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Raise a draft with project defaults and an optional workflow revision
+      summary: Raise a project draft or return only a creation receipt for a scheduled
+        Chat draft grant
       tags:
       - projects
   /api/v1/projects/{projectId}/workflows:
@@ -22206,6 +22207,77 @@ components:
       - weekdayMin
       - weekdayMax
       type: object
+    AutomationDraftGrant:
+      properties:
+        expiresAt:
+          format: date-time
+          type: string
+        hostId:
+          type: string
+        laneId:
+          type: string
+        lead:
+          $ref: '#/components/schemas/RoleOverride'
+          description: Reviewed lead for proposed Planning tasks only.
+        maxDrafts:
+          description: Shared by the occurrence and all its retries.
+          format: int64
+          maximum: 10
+          minimum: 1
+          type: integer
+        projectId:
+          type: string
+      required:
+      - hostId
+      - projectId
+      - laneId
+      - maxDrafts
+      - expiresAt
+      - lead
+      type: object
+    AutomationDraftReceipt:
+      properties:
+        automationId:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        hostId:
+          type: string
+        itemId:
+          type: string
+        laneId:
+          type: string
+        link:
+          description: Item resource relative to the issuing host.
+          type: string
+        originalRunId:
+          type: string
+        projectId:
+          type: string
+        requestId:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        runId:
+          type: string
+        sessionId:
+          type: string
+      required:
+      - hostId
+      - automationId
+      - revision
+      - originalRunId
+      - runId
+      - sessionId
+      - projectId
+      - laneId
+      - requestId
+      - itemId
+      - link
+      - createdAt
+      type: object
     AutomationEnvelope:
       properties:
         automation:
@@ -22268,6 +22340,10 @@ components:
           type: string
         displayName:
           type: string
+        draftGrant:
+          $ref: '#/components/schemas/AutomationDraftGrant'
+          description: Optional permission to create Planning drafts only. Standalone
+            destinations grant queue access only. Off by default.
         effort:
           type: string
         enabled:
@@ -22401,6 +22477,10 @@ components:
         brief:
           description: Exact task and trigger instructions for this scheduled session.
           type: string
+        drafts:
+          items:
+            $ref: '#/components/schemas/AutomationDraftReceipt'
+          type: array
         run:
           $ref: '#/components/schemas/AutomationRunResponse'
         settings:
@@ -22673,6 +22753,10 @@ components:
           type: boolean
         displayName:
           type: string
+        draftGrant:
+          $ref: '#/components/schemas/AutomationDraftGrant'
+          description: Optional permission to create Planning drafts only. Standalone
+            destinations grant queue access only. Off by default.
         effort:
           type: string
         enabled:
@@ -26910,6 +26994,10 @@ components:
           type: string
         displayName:
           type: string
+        draftGrant:
+          $ref: '#/components/schemas/AutomationDraftGrant'
+          description: Optional permission to create Planning drafts only. Standalone
+            destinations grant queue access only. Off by default.
         effort:
           type: string
         enabled:
@@ -30162,6 +30250,10 @@ components:
           type:
           - "null"
           - string
+        draftGrant:
+          $ref: '#/components/schemas/AutomationDraftGrant'
+          description: Optional permission to create Planning drafts only. Standalone
+            destinations grant queue access only. Off by default.
         effort:
           type:
           - "null"
@@ -30182,6 +30274,9 @@ components:
         projectId:
           description: Registered repository or workspace for the worktree target.
           type: string
+        revokeDraftGrant:
+          description: Remove the draft grant. Cannot be combined with draftGrant.
+          type: boolean
         rrule:
           type:
           - "null"
@@ -34946,6 +35041,10 @@ components:
           type:
           - "null"
           - string
+        draftGrant:
+          $ref: '#/components/schemas/AutomationDraftGrant'
+          description: Optional permission to create Planning drafts only. Standalone
+            destinations grant queue access only. Off by default.
         effort:
           type:
           - "null"
@@ -34998,6 +35097,9 @@ components:
             request with this ID to recover its original response.
           maxLength: 128
           type: string
+        revokeDraftGrant:
+          description: Remove the draft grant. Cannot be combined with draftGrant.
+          type: boolean
         rrule:
           type:
           - "null"
@@ -35457,6 +35559,8 @@ components:
     WorkQueueAgent:
       properties:
         name:
+          type: string
+        runId:
           type: string
         sessionId:
           type: string
@@ -36216,6 +36320,13 @@ components:
       required:
       - found
       - agents
+      type: object
+    WorkQueueRaiseResponse:
+      properties:
+        item:
+          $ref: '#/components/schemas/WorkQueueItem'
+        receipt:
+          $ref: '#/components/schemas/AutomationDraftReceipt'
       type: object
     WorkQueueResponse:
       properties:

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -231,6 +232,25 @@ func (s *Store) DeleteWorkQueueLane(ctx context.Context, project domain.ProjectI
 
 // CreateWorkQueueItem preserves one immutable create-request identity across retries.
 func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) (domain.WorkQueueItem, error) {
+	if caller.HasAutomationScope(ctx) {
+		return domain.WorkQueueItem{}, domain.ErrAutomationDraftDenied
+	}
+	return s.createWorkQueueItem(ctx, item, "", "")
+}
+
+func (s *Store) CreateAutomationDraft(ctx context.Context, item domain.WorkQueueItem, host, request string) (domain.WorkQueueItem, error) {
+	if !caller.HasAutomationScope(ctx) || host == "" || request == "" {
+		return domain.WorkQueueItem{}, domain.ErrAutomationDraftDenied
+	}
+	g, err := s.AutomationDraftGrant(ctx, host, item.ProjectID, item.LaneID)
+	if err != nil {
+		return domain.WorkQueueItem{}, err
+	}
+	item.Settings = g.Settings()
+	return s.createWorkQueueItem(ctx, item, host, request)
+}
+
+func (s *Store) createWorkQueueItem(ctx context.Context, item domain.WorkQueueItem, host, request string) (domain.WorkQueueItem, error) {
 	if item.Category == "" {
 		item.Category = "other"
 	}
@@ -244,8 +264,9 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 	if item.Attachments == nil {
 		attachments = []byte("[]")
 	}
-	var raisedBySession, raisedByName string
+	var raisedBySession, raisedByName, raisedByRun string
 	if item.RaisedByAgent != nil {
+		raisedByRun = string(item.RaisedByAgent.RunID)
 		raisedBySession, raisedByName = string(item.RaisedByAgent.SessionID), item.RaisedByAgent.Name
 	}
 	item.Settings.TaskType = item.Settings.TaskType.WithDefault()
@@ -260,9 +281,15 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	err = s.inTx(ctx, "add queue item", func(q *gen.Queries) error {
+		if host != "" {
+			replay, err := reserveAutomationDraft(ctx, q, host, request, &item)
+			if err != nil || replay {
+				return err
+			}
+		}
 		old, err := q.GetWorkQueueItem(ctx, item.ID)
 		if err == nil {
-			if old.ProjectID != string(item.ProjectID) || old.CreationHash != item.CreationHash {
+			if host != "" || old.ProjectID != string(item.ProjectID) || old.CreationHash != item.CreationHash {
 				return domain.ErrWorkQueueConflict
 			}
 			item, err = itemFromGen(old)
@@ -284,8 +311,8 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		if retired {
 			return domain.ErrWorkQueueItemRetired
 		}
-		if item.RaisedByAgent != nil {
-			if !item.Draft {
+		if item.RaisedByAgent != nil && host == "" {
+			if !item.Draft || raisedByRun != "" {
 				return domain.ErrWorkQueueConflict
 			}
 			if err := authorizeDraftActor(ctx, q, item.ProjectID, item.RaisedByAgent.SessionID); err != nil {
@@ -313,7 +340,7 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		if err := saveGraph(ctx, q, launch); err != nil {
 			return err
 		}
-		err = q.InsertWorkQueueItem(ctx, gen.InsertWorkQueueItemParams{TaskGroupID: group, ID: item.ID, ProjectID: string(item.ProjectID), LaneID: item.LaneID, Position: pos, Title: item.Title, Category: item.Category, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), CreationHash: item.CreationHash, RaisedBySessionID: raisedBySession, RaisedByName: raisedByName, Parallelisable: item.Parallelisable, CreatedAt: item.CreatedAt, UpdatedAt: item.CreatedAt})
+		err = q.InsertWorkQueueItem(ctx, gen.InsertWorkQueueItemParams{TaskGroupID: group, ID: item.ID, ProjectID: string(item.ProjectID), LaneID: item.LaneID, Position: pos, Title: item.Title, Category: item.Category, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), CreationHash: item.CreationHash, RaisedBySessionID: raisedBySession, RaisedByName: raisedByName, RaisedByRunID: raisedByRun, Parallelisable: item.Parallelisable, CreatedAt: item.CreatedAt, UpdatedAt: item.CreatedAt})
 		if err != nil {
 			return err
 		}
@@ -324,7 +351,9 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		if err != nil {
 			return err
 		}
+		receipt := item.DraftReceipt
 		item, err = itemFromGen(row)
+		item.DraftReceipt = receipt
 		if err != nil {
 			return err
 		}
@@ -888,7 +917,7 @@ func itemFromGen(r gen.WorkQueueItem) (domain.WorkQueueItem, error) {
 	}
 	var raisedBy *domain.WorkQueueAgent
 	if r.RaisedBySessionID != "" {
-		raisedBy = &domain.WorkQueueAgent{SessionID: domain.SessionID(r.RaisedBySessionID), Name: r.RaisedByName}
+		raisedBy = &domain.WorkQueueAgent{RunID: domain.AutomationRunID(r.RaisedByRunID), SessionID: domain.SessionID(r.RaisedBySessionID), Name: r.RaisedByName}
 	}
 	settings.TaskType = settings.TaskType.WithDefault()
 	return domain.WorkQueueItem{ObsoleteAgents: r.ObsoleteAgents, TaskGroupID: r.TaskGroupID.String, RootHoldOperationID: r.RootHoldOperationID, LastTaskHoldAt: queueTime(r.LastTaskHoldAt), RaisedByAgent: raisedBy, Attachments: attachments, ID: r.ID, CreationHash: r.CreationHash, ProjectID: domain.ProjectID(r.ProjectID), LaneID: r.LaneID, Position: r.Position, Title: r.Title, Parallelisable: r.Parallelisable, Category: r.Category, Draft: r.Draft, Prompt: r.Prompt, Settings: settings, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error, LeadSessionID: domain.SessionID(r.LeadSessionID), OrchestratorID: domain.SessionID(r.OrchestratorID), Attempt: r.Attempt, DispatchID: r.DispatchID, DispatchAccepted: r.DispatchAccepted, CancelRequested: r.CancelRequested, PRCycle: r.PRCycle, FollowupFailureRevision: r.FollowupFailureRevision, ResumeGeneration: r.ResumeGeneration, RuntimeFailures: r.RuntimeFailures, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: queueTime(r.StartedAt), CompletedAt: queueTime(r.CompletedAt)}, nil

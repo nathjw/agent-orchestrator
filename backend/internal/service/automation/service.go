@@ -36,6 +36,7 @@ type Store interface {
 
 // Deps are the automation service's injectable dependencies.
 type Deps struct {
+	HostID string
 	// ProjectReaders bind a host adapter to the selected source project.
 	ProjectReaders map[string]func(scope string) EventReader
 	Readers        []EventReader
@@ -50,6 +51,7 @@ type Deps struct {
 
 // Service owns automation validation and scheduling behavior.
 type Service struct {
+	hostID          string
 	projectReaders  map[string]func(string) EventReader
 	sources         map[string]registeredSource
 	stopping        sync.Map
@@ -70,15 +72,16 @@ func New(deps Deps) *Service {
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
-	return &Service{projectReaders: deps.ProjectReaders, sources: registerSources(deps.Readers), agents: deps.Agents, store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
+	return &Service{hostID: deps.HostID, projectReaders: deps.ProjectReaders, sources: registerSources(deps.Readers), agents: deps.Agents, store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
 type CreateInput struct {
-	Trigger              *domain.AutomationTrigger `json:",omitempty"`
-	ContinueConversation bool                      `json:",omitempty"`
-	CompactAfterSuccess  bool                      `json:",omitempty"`
-	CheckpointName       string                    `json:",omitempty"`
+	DraftGrant           *domain.AutomationDraftGrant `json:",omitempty"`
+	Trigger              *domain.AutomationTrigger    `json:",omitempty"`
+	ContinueConversation bool                         `json:",omitempty"`
+	CompactAfterSuccess  bool                         `json:",omitempty"`
+	CheckpointName       string                       `json:",omitempty"`
 
 	ApprovalMode domain.PermissionMode
 	UseMemories  bool
@@ -105,13 +108,15 @@ type CreateInput struct {
 // UpdateInput distinguishes omitted fields from explicit false/empty values.
 // Supplying either schedule source replaces the schedule atomically.
 type UpdateInput struct {
-	Trigger                     *domain.AutomationTrigger `json:",omitempty"`
-	Target                      *string                   `json:",omitempty"`
-	ProjectID                   *string                   `json:",omitempty"`
-	ContinueConversation        *bool                     `json:",omitempty"`
-	CompactAfterSuccess         *bool                     `json:",omitempty"`
-	CheckpointName              *string                   `json:",omitempty"`
-	ConfirmCheckpointGeneration *int64                    `json:",omitempty"`
+	DraftGrant                  *domain.AutomationDraftGrant `json:",omitempty"`
+	RevokeDraftGrant            bool                         `json:",omitempty"`
+	Trigger                     *domain.AutomationTrigger    `json:",omitempty"`
+	Target                      *string                      `json:",omitempty"`
+	ProjectID                   *string                      `json:",omitempty"`
+	ContinueConversation        *bool                        `json:",omitempty"`
+	CompactAfterSuccess         *bool                        `json:",omitempty"`
+	CheckpointName              *string                      `json:",omitempty"`
+	ConfirmCheckpointGeneration *int64                       `json:",omitempty"`
 
 	ApprovalMode     *domain.PermissionMode
 	UseMemories      *bool
@@ -147,7 +152,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		if err != nil || replay {
 			return saved, err
 		}
-	} else if input.ContinueConversation || input.CompactAfterSuccess || input.CheckpointName != "" || input.Target != "" && input.Target != domain.AutomationProject || input.ApprovalMode != "" || input.UseMemories || input.MemoryScope != "" || input.AccountID != "" || input.RequestID != "" {
+	} else if input.DraftGrant != nil || input.ContinueConversation || input.CompactAfterSuccess || input.CheckpointName != "" || input.Target != "" && input.Target != domain.AutomationProject || input.ApprovalMode != "" || input.UseMemories || input.MemoryScope != "" || input.AccountID != "" || input.RequestID != "" {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone or worktree for scheduled Chat agents", nil)
 	}
 	if input.TemplateID == "" {
@@ -202,7 +207,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		enabled = *input.Enabled
 	}
 	rec := domain.Automation{
-		Trigger:              trigger,
+		DraftGrant: input.DraftGrant, Trigger: trigger,
 		ContinueConversation: input.ContinueConversation, CompactAfterSuccess: input.CompactAfterSuccess, CheckpointName: input.CheckpointName, Target: input.Target, AccountID: input.AccountID, ApprovalMode: input.ApprovalMode, UseMemories: input.UseMemories, MemoryScope: input.MemoryScope,
 		ID:          domain.AutomationID("automation-" + s.newID()),
 		ProjectID:   input.ProjectID,
@@ -310,7 +315,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, err
 	}
 	var req domain.AutomationRequest
-	if !domain.RestrictedAutomation(rec.Target) && (input.ContinueConversation != nil || input.CompactAfterSuccess != nil || input.CheckpointName != nil || input.ConfirmCheckpointGeneration != nil || input.AccountID != nil || input.ApprovalMode != nil || input.MemoryScope != nil || input.UseMemories != nil) {
+	if !domain.RestrictedAutomation(rec.Target) && (input.DraftGrant != nil || input.RevokeDraftGrant || input.ContinueConversation != nil || input.CompactAfterSuccess != nil || input.CheckpointName != nil || input.ConfirmCheckpointGeneration != nil || input.AccountID != nil || input.ApprovalMode != nil || input.MemoryScope != nil || input.UseMemories != nil) {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Project automations do not support standalone settings", nil)
 	}
 	if domain.RestrictedAutomation(rec.Target) || input.RequestID != "" {
@@ -334,6 +339,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, revisionConflict(rec.Revision)
 	}
 	original := rec
+	if err := applyDraftGrant(&rec, input.DraftGrant, input.RevokeDraftGrant); err != nil {
+		return domain.Automation{}, err
+	}
 	applyConversationPolicy(&rec, input.ContinueConversation, input.CompactAfterSuccess)
 	if input.CheckpointName != nil {
 		rec.CheckpointName = *input.CheckpointName
@@ -457,7 +465,18 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 			}
 			rec.FenceCheckpoint = true
 		}
-		// Pausing must remain possible if the selected credential disappeared.
+		if checkpointWorkspaceChanged(original, rec) && input.DraftGrant == nil {
+			rec.DraftGrant = nil
+		}
+		// Pausing and revoking must remain possible after credential loss.
+		if input.RevokeDraftGrant {
+			withoutGrant := original
+			withoutGrant.DraftGrant = nil
+			if rec == withoutGrant {
+				rec.UpdatedAt = now
+				return s.save(ctx, req, rec, nil, original.DraftGrant == nil)
+			}
+		}
 		pauseOnly := input.Enabled != nil && !*input.Enabled
 		withoutPause := rec
 		withoutPause.Enabled = original.Enabled
@@ -517,8 +536,10 @@ func (s *Service) Versions(ctx context.Context, id domain.AutomationID, before, 
 
 // PreviewInput can describe a new schedule or a partial edit to an existing one.
 type PreviewInput struct {
-	ContinueConversation *bool `json:",omitempty"`
-	CompactAfterSuccess  *bool `json:",omitempty"`
+	DraftGrant           *domain.AutomationDraftGrant `json:",omitempty"`
+	RevokeDraftGrant     bool                         `json:",omitempty"`
+	ContinueConversation *bool                        `json:",omitempty"`
+	CompactAfterSuccess  *bool                        `json:",omitempty"`
 	CheckpointName       *string
 
 	ApprovalMode             *domain.PermissionMode
@@ -580,6 +601,16 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 		} else if input.Target != "" && input.Target != rec.Target || input.ProjectID != "" && input.ProjectID != rec.ProjectID {
 			return PreviewResult{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Cannot change the automation target", nil)
 		}
+		if checkpointWorkspaceChanged(original, rec) {
+			rec.DraftGrant = nil
+		}
+		if err := applyDraftGrant(&rec, input.DraftGrant, input.RevokeDraftGrant); err != nil {
+			return PreviewResult{}, err
+		}
+		if err := s.validateDraftGrant(ctx, rec); err != nil {
+			return PreviewResult{}, err
+		}
+		result.WorkerInstructions += draftInstructions(rec.DraftGrant)
 		rec.Kind = domain.KindWorker
 		if input.Harness != nil && *input.Harness != rec.Harness {
 			rec.Harness = *input.Harness
@@ -627,7 +658,7 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 		if err := s.validateAgent(ctx, rec); err != nil {
 			return PreviewResult{}, err
 		}
-	} else if input.ContinueConversation != nil || input.CompactAfterSuccess != nil || input.CheckpointName != nil || input.ProjectID != "" || input.Target != "" && input.Target != domain.AutomationProject || input.ApprovalMode != nil || input.UseMemories != nil || input.MemoryScope != nil || input.AccountID != nil || input.Harness != nil || input.Model != nil || input.Effort != nil {
+	} else if input.DraftGrant != nil || input.RevokeDraftGrant || input.ContinueConversation != nil || input.CompactAfterSuccess != nil || input.CheckpointName != nil || input.ProjectID != "" || input.Target != "" && input.Target != domain.AutomationProject || input.ApprovalMode != nil || input.UseMemories != nil || input.MemoryScope != nil || input.AccountID != nil || input.Harness != nil || input.Model != nil || input.Effort != nil {
 		return PreviewResult{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone or worktree to preview a scheduled agent", nil)
 	}
 	schedule, err := scheduleForEdit(rec, input.RRule, input.Cron, input.Timezone, s.clock().UTC())

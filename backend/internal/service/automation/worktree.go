@@ -9,6 +9,9 @@ import (
 )
 
 func (s *Service) validateRestricted(ctx context.Context, rec domain.Automation) error {
+	if err := s.validateDraftGrant(ctx, rec); err != nil {
+		return err
+	}
 	if err := s.validateAgent(ctx, rec); err != nil {
 		return err
 	}

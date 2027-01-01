@@ -1,0 +1,28 @@
+package sqlite
+
+import (
+	"github.com/pressly/goose/v3"
+	"github.com/stretchr/testify/require"
+	"testing"
+)
+
+func TestAutomationDraftGrantUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	const before = 20270101055646623
+	require.NoError(t, goose.UpTo(db, "migrations", before))
+	forkExec(t, db, `INSERT INTO automations(id,target,display_name,prompt,kind,harness,rrule_text,timezone,next_run_at,created_at,updated_at,approval_mode,use_memories,memory_scope)
+ VALUES('a','standalone','Daily','work','worker','codex','FREQ=DAILY','UTC',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'default',1,'host')`)
+	require.NoError(t, migrate(db))
+	forkCount(t, db, "SELECT count(*) FROM automation_versions WHERE draft_grant='' AND project_id='' AND use_memories AND memory_scope='host'", 1)
+	require.NoError(t, goose.DownTo(db, "migrations", before))
+	require.NoError(t, migrate(db))
+	forkExec(t, db, `UPDATE automations SET revision=2,draft_grant='{"laneId":"chosen"}'`)
+	forkExec(t, db, `UPDATE automations SET revision=3,draft_grant=''`)
+	forkCount(t, db, `SELECT count(*) FROM automation_versions WHERE revision=2 AND draft_grant='{"laneId":"chosen"}'`, 1)
+	forkExec(t, db, `INSERT INTO automation_draft_receipts VALUES('host','a',2,'first','first','s','p','chosen','key','hash','item',CURRENT_TIMESTAMP)`)
+	for _, stmt := range []string{"DELETE FROM automation_draft_receipts", "UPDATE automation_draft_receipts SET session_id='other'"} {
+		_, err := db.Exec(stmt)
+		require.ErrorContains(t, err, "immutable")
+	}
+	require.Error(t, goose.DownTo(db, "migrations", before))
+}

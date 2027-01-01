@@ -113,6 +113,7 @@ func (s *Service) save(ctx context.Context, req domain.AutomationRequest, rec do
 }
 
 type RunDetail struct {
+	Drafts  []domain.AutomationDraftReceipt
 	Run     domain.AutomationRun
 	Version domain.AutomationVersion
 	Brief   string
@@ -136,6 +137,14 @@ func (s *Service) Detail(ctx context.Context, id domain.AutomationID, runID doma
 		return RunDetail{}, apierr.NotFound("AUTOMATION_RUN_NOT_FOUND", "Unknown automation run")
 	}
 	detail := RunDetail{Run: run}
+	if reader, ok := s.store.(interface {
+		ListAutomationDraftReceipts(context.Context, domain.AutomationRunID) ([]domain.AutomationDraftReceipt, error)
+	}); ok && run.Restricted() {
+		detail.Drafts, err = reader.ListAutomationDraftReceipts(ctx, run.ID)
+		if err != nil {
+			return RunDetail{}, failure
+		}
+	}
 	if run.Revision != nil {
 		detail.Version, err = store.RunVersion(ctx, runID)
 		if err != nil {

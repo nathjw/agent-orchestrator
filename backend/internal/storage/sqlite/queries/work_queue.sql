@@ -43,7 +43,7 @@ AND NOT EXISTS(SELECT 1 FROM work_queue_items WHERE lane_id=sqlc.arg(id))
 AND (SELECT COUNT(*) FROM work_queue_lanes WHERE project_id=sqlc.arg(project_id) AND completed=FALSE)>1;
 
 -- name: InsertWorkQueueItem :exec
-INSERT INTO work_queue_items(task_group_id,id,project_id,lane_id,position,title,category,draft,prompt,settings_json,attachments_json,creation_hash,raised_by_session_id,raised_by_name,parallelisable,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);
+INSERT INTO work_queue_items(task_group_id,id,project_id,lane_id,position,title,category,draft,prompt,settings_json,attachments_json,creation_hash,raised_by_session_id,raised_by_name,raised_by_run_id,parallelisable,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);
 
 -- name: GetWorkQueueItem :one
 SELECT * FROM work_queue_items WHERE id=?;

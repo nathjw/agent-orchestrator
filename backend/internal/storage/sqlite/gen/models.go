@@ -135,6 +135,7 @@ type Automation struct {
 	ContinueConversation   bool
 	CheckpointConversation string
 	CompactAfterSuccess    bool
+	DraftGrant             string
 }
 
 type AutomationCheck struct {
@@ -181,6 +182,22 @@ type AutomationConfig struct {
 	CheckpointName       string
 	ContinueConversation bool
 	CompactAfterSuccess  bool
+	DraftGrant           string
+}
+
+type AutomationDraftReceipt struct {
+	HostID        string
+	AutomationID  string
+	Revision      int64
+	OriginalRunID string
+	RunID         string
+	SessionID     string
+	ProjectID     string
+	LaneID        string
+	RequestID     string
+	Fingerprint   string
+	ItemID        string
+	CreatedAt     time.Time
 }
 
 type AutomationEvent struct {
@@ -304,6 +321,7 @@ type AutomationVersion struct {
 	CheckpointName       string
 	ContinueConversation bool
 	CompactAfterSuccess  bool
+	DraftGrant           string
 }
 
 type AwakeState struct {
@@ -1576,6 +1594,7 @@ type WorkQueueItem struct {
 	Parallelisable          bool
 	ObsoleteAgents          bool
 	Prompt                  string
+	RaisedByRunID           string
 }
 
 type WorkQueueLane struct {

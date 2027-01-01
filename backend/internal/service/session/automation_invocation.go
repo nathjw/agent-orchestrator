@@ -49,10 +49,10 @@ func (s *Service) CheckAgentRoute(ctx context.Context, method, uri string) error
 	if err != nil {
 		return err
 	}
-	if !found || !rec.AutomationInvocation {
+	if (!found || !rec.AutomationInvocation) && !caller.HasAutomationScope(ctx) {
 		return nil
 	}
-	if caller.InvocationRoute(method, uri, actor) && workerArtifactOwner(ctx, rec) {
+	if found && rec.AutomationInvocation && caller.InvocationRoute(method, uri, actor) && workerArtifactOwner(ctx, rec) {
 		return nil
 	}
 	return automationForbidden()

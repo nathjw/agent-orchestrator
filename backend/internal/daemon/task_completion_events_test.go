@@ -36,7 +36,7 @@ func TestAutomationTaskCompletionDaemon(t *testing.T) {
 	// Stop the observer before subscribing. There is no baseline tick before
 	// the first task completes, and no client driving the restarted daemon.
 	boot, cancel := context.WithCancel(ctx)
-	svc, done := startAutomations(boot, st, sessions.Service, automations.Config{Logger: slog.Default()}, nil, sessions.manager)
+	svc, done := startAutomations(boot, "test", st, sessions.Service, automations.Config{Logger: slog.Default()}, nil, sessions.manager)
 	cancel()
 	<-done
 	now := time.Now().UTC()
@@ -149,7 +149,7 @@ func TestAutomationTaskCompletionDaemon(t *testing.T) {
 		return "done", nil
 	}})
 	live, stop := context.WithCancel(ctx)
-	svc, done = startAutomations(live, st, sessions.Service, automations.Config{Logger: slog.Default(), Tick: 10 * time.Millisecond}, nil, sessions.manager)
+	svc, done = startAutomations(live, "test", st, sessions.Service, automations.Config{Logger: slog.Default(), Tick: 10 * time.Millisecond}, nil, sessions.manager)
 	defer func() { stop(); <-done }()
 	for _, epoch := range []string{"1", "3"} {
 		select {

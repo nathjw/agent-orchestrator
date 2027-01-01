@@ -111,8 +111,8 @@ func updateAutomation(ctx context.Context, q *gen.Queries, rec domain.Automation
 		rec.Target = domain.AutomationProject
 	}
 	row, err := q.UpdateAutomation(ctx, gen.UpdateAutomationParams{
-		EventTrigger:         encodeTrigger(rec.Trigger),
-		ContinueConversation: rec.ContinueConversation, CompactAfterSuccess: rec.CompactAfterSuccess, CheckpointName: rec.CheckpointName, CheckpointGeneration: rec.CheckpointGeneration, FenceCheckpoint: boolInt(rec.FenceCheckpoint),
+		EventTrigger: encodeTrigger(rec.Trigger),
+		DraftGrant:   encodeDraftGrant(rec.DraftGrant), ContinueConversation: rec.ContinueConversation, CompactAfterSuccess: rec.CompactAfterSuccess, CheckpointName: rec.CheckpointName, CheckpointGeneration: rec.CheckpointGeneration, FenceCheckpoint: boolInt(rec.FenceCheckpoint),
 		Target: rec.Target, ProjectID: optionalProjectID(rec.ProjectID),
 		AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 		DisplayName: rec.DisplayName, Prompt: rec.Prompt, UseCase: rec.UseCase,
@@ -141,8 +141,8 @@ func updateAutomation(ctx context.Context, q *gen.Queries, rec domain.Automation
 
 func automationVersionFromGen(row gen.AutomationVersion) domain.AutomationVersion {
 	return domain.AutomationVersion{
-		Trigger:              decodeTrigger(row.EventTrigger),
-		ContinueConversation: row.ContinueConversation, CompactAfterSuccess: row.CompactAfterSuccess, CheckpointName: row.CheckpointName,
+		Trigger:    decodeTrigger(row.EventTrigger),
+		DraftGrant: decodeDraftGrant(row.DraftGrant), ContinueConversation: row.ContinueConversation, CompactAfterSuccess: row.CompactAfterSuccess, CheckpointName: row.CheckpointName,
 		ApprovalMode: domain.PermissionMode(row.ApprovalMode), UseMemories: row.UseMemories, MemoryScope: row.MemoryScope, Target: row.Target, AccountID: row.AccountID,
 
 		AutomationID: domain.AutomationID(row.AutomationID), Revision: row.Revision, ProjectID: domain.ProjectID(row.ProjectID),
@@ -172,7 +172,8 @@ func (s *Store) ListAutomationVersions(ctx context.Context, id domain.Automation
 	return page, nil
 }
 
-// GetAutomationDispatch checks the live gates and loads the occurrence's snapshot in one read.
+// GetAutomationDispatch keeps the pinned task, omitting a draft offer that
+// expired or was revoked while the occurrence waited for a worker.
 func (s *Store) GetAutomationDispatch(ctx context.Context, id domain.AutomationRunID) (domain.AutomationVersion, bool, error) {
 	row, err := s.qr.GetAutomationDispatch(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -181,7 +182,11 @@ func (s *Store) GetAutomationDispatch(ctx context.Context, id domain.AutomationR
 	if err != nil {
 		return domain.AutomationVersion{}, false, err
 	}
-	return automationVersionFromGen(row), true, nil
+	v := automationVersionFromGen(row)
+	if v.DraftGrant != nil && !s.draftOffered(ctx, v.DraftGrant.HostID, v) {
+		v.DraftGrant = nil
+	}
+	return v, true, nil
 }
 
 // DeleteAutomation removes a definition. Database foreign keys cascade its
@@ -293,8 +298,8 @@ func (s *Store) ClaimNextAutomationRun(ctx context.Context, now, leaseExpiresAt 
 
 func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 	return gen.InsertAutomationParams{
-		EventTrigger:         encodeTrigger(rec.Trigger),
-		ContinueConversation: rec.ContinueConversation, CompactAfterSuccess: rec.CompactAfterSuccess, CheckpointName: rec.CheckpointName,
+		EventTrigger: encodeTrigger(rec.Trigger),
+		DraftGrant:   encodeDraftGrant(rec.DraftGrant), ContinueConversation: rec.ContinueConversation, CompactAfterSuccess: rec.CompactAfterSuccess, CheckpointName: rec.CheckpointName,
 		Target: rec.Target, AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 
 		TemplateID:  rec.TemplateID,
@@ -320,8 +325,8 @@ func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 
 func automationFromGen(row gen.Automation) domain.Automation {
 	return domain.Automation{
-		Trigger:              decodeTrigger(row.EventTrigger),
-		ContinueConversation: row.ContinueConversation, CompactAfterSuccess: row.CompactAfterSuccess, CheckpointName: row.CheckpointName, CheckpointGeneration: row.CheckpointGeneration, CheckpointHead: checkpointHead(row),
+		Trigger:    decodeTrigger(row.EventTrigger),
+		DraftGrant: decodeDraftGrant(row.DraftGrant), ContinueConversation: row.ContinueConversation, CompactAfterSuccess: row.CompactAfterSuccess, CheckpointName: row.CheckpointName, CheckpointGeneration: row.CheckpointGeneration, CheckpointHead: checkpointHead(row),
 		ArchivedAt: nullTimeToTimePtr(row.ArchivedAt), ApprovalMode: domain.PermissionMode(row.ApprovalMode), UseMemories: row.UseMemories, MemoryScope: row.MemoryScope, Target: row.Target, AccountID: row.AccountID,
 
 		Revision:    row.Revision,

@@ -54,7 +54,7 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 	// Check before reviewer, project, queue and same-session grants. A
 	// previously issued project key must never widen an invocation.
 	if actor.AutomationInvocation || p.AutomationRunID != "" {
-		return authorizeAutomation(actor, p, in)
+		return b.authorizeAutomation(ctx, actor, p, in)
 	}
 	if p.ReviewID != "" {
 		return b.authorizeReview(ctx, p, in, u.Path)
@@ -340,11 +340,31 @@ func (b *Broker) authorizeReview(ctx context.Context, p Principal, in request, p
 	return nil // original service retains current-run, verdict and retry guards
 }
 
-func authorizeAutomation(actor domain.SessionRecord, p Principal, in request) error {
+func (b *Broker) authorizeAutomation(ctx context.Context, actor domain.SessionRecord, p Principal, in request) error {
 	denied := fmt.Errorf("this operation is outside the scheduled session")
 	if !actor.AutomationInvocation || actor.AutomationRunID == nil || p.AutomationRunID == "" || string(*actor.AutomationRunID) != p.AutomationRunID ||
 		actor.IsTerminated || actor.CreatedAt.IsZero() || p.ReviewID != "" || in.Headers.Get("X-AO-Side-Conversation") != "" || !caller.InvocationRoute(in.Method, in.Path, p.SessionID) {
 		return denied
+	}
+	if project, ok := caller.InvocationDraftProject(in.Method, in.Path); ok {
+		var body struct {
+			ClientRequestID string `json:"clientRequestId"`
+			Title           string `json:"title"`
+			Description     string `json:"description"`
+			Category        string `json:"category"`
+			LaneID          string `json:"laneId"`
+		}
+		store, ok := b.store.(interface {
+			AutomationDraftGrant(context.Context, string, domain.ProjectID, string) (*domain.AutomationDraftGrant, error)
+		})
+		if !ok || b.HostID == "" || readJSON(in.Body, &body) != nil || body.LaneID == "" || body.ClientRequestID == "" {
+			return denied
+		}
+		signed := caller.WithAutomationIdentity(ctx, p.SessionID, p.ProjectID, p.Epoch, p.AutomationRunID)
+		if _, err := store.AutomationDraftGrant(signed, b.HostID, domain.ProjectID(project), body.LaneID); err != nil {
+			return denied
+		}
+		return nil
 	}
 	if in.Path != "/api/v1/sessions/"+p.SessionID+"/artifact-registrations" {
 		return nil

@@ -32,10 +32,12 @@ const (
 	EnvSigningSeed = "AO_CLI_SIGNING_SEED"
 	// EnvIdentity selects the daemon-owned public identity record.
 	EnvIdentity = "AO_CLI_IDENTITY"
+	// EnvAutomationQueue only narrows CLI help. The broker never trusts it.
+	EnvAutomationQueue = "AO_CLI_AUTOMATION_QUEUE"
 )
 
 // EnvKeys must be protected from project overrides and inherited agent identity.
-var EnvKeys = []string{EnvSocket, EnvMailbox, EnvSigningSeed, EnvIdentity}
+var EnvKeys = []string{EnvSocket, EnvMailbox, EnvSigningSeed, EnvIdentity, EnvAutomationQueue}
 
 // Principal is issued by the daemon, not read from request bodies or headers.
 // A review credential never acts as its worker's credential.
@@ -121,7 +123,16 @@ func (b *Broker) Env(ctx context.Context, p Principal) (map[string]string, error
 	if err := b.watcher.Add(dir); err != nil {
 		return nil, fmt.Errorf("watch agent CLI mailbox: %w", err)
 	}
-	return map[string]string{EnvSocket: b.address, EnvMailbox: dir, EnvIdentity: id, EnvSigningSeed: base64.RawURLEncoding.EncodeToString(private.Seed())}, nil
+	env := map[string]string{EnvSocket: b.address, EnvMailbox: dir, EnvIdentity: id, EnvSigningSeed: base64.RawURLEncoding.EncodeToString(private.Seed())}
+	if p.AutomationRunID != "" {
+		env[EnvAutomationQueue] = "off"
+		if st, ok := b.store.(interface {
+			AutomationDraftOffered(context.Context, string, domain.AutomationRunID) bool
+		}); ok && st.AutomationDraftOffered(ctx, b.HostID, domain.AutomationRunID(p.AutomationRunID)) {
+			env[EnvAutomationQueue] = "draft"
+		}
+	}
+	return env, nil
 }
 
 // Mailbox returns a validated directory from the protected launch environment.

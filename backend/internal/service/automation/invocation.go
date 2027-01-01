@@ -32,7 +32,7 @@ func (s *Service) dispatchInvocation(ctx context.Context, store invocationStore,
 	}
 	var launchErr error
 	owner, ok := s.spawner.(invocationOwner)
-	if !ok || !domain.RestrictedAutomation(v.Target) || v.ProjectID != run.WorktreeProjectID || (v.Target == domain.AutomationStandalone) != run.Standalone {
+	if !ok || v.DraftGrant != nil && v.DraftGrant.HostID != s.hostID || !domain.RestrictedAutomation(v.Target) || v.ProjectID != run.WorktreeProjectID || (v.Target == domain.AutomationStandalone) != run.Standalone {
 		launchErr = errors.New("Scheduled Chat unavailable")
 	} else if err := s.validateAgent(ctx, domain.Automation{
 		ID: v.AutomationID, ContinueConversation: v.ContinueConversation, CompactAfterSuccess: v.CompactAfterSuccess, CheckpointName: v.CheckpointName, CheckpointHead: run.Checkpoint,

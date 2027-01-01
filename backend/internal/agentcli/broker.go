@@ -34,6 +34,7 @@ type Store interface {
 // Broker serves authenticated local HTTP, over a private socket or signed
 // filesystem envelopes when the caller cannot make network connections.
 type Broker struct {
+	HostID  string // Set by the daemon before Serve. Empty disables automation drafts.
 	root    string
 	address string
 	store   Store

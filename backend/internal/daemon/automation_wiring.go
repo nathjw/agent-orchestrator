@@ -17,8 +17,8 @@ import (
 // startAutomations repairs crash-interrupted durable state before launching the
 // cadence-only observer. Reconciliation is best effort so one malformed legacy
 // row cannot prevent daemon readiness.
-func startAutomations(ctx context.Context, store *sqlite.Store, sessions *sessionsvc.Service, cfg automationobserver.Config, gate *dispatch.Gate, agents automationsvc.AgentSettings, readers ...automationsvc.EventReader) (*automationsvc.Service, <-chan struct{}) {
-	service := automationsvc.New(automationsvc.Deps{
+func startAutomations(ctx context.Context, hostID string, store *sqlite.Store, sessions *sessionsvc.Service, cfg automationobserver.Config, gate *dispatch.Gate, agents automationsvc.AgentSettings, readers ...automationsvc.EventReader) (*automationsvc.Service, <-chan struct{}) {
+	service := automationsvc.New(automationsvc.Deps{HostID: hostID,
 		ProjectReaders: map[string]func(string) automationsvc.EventReader{
 			domain.TaskCompletionSource: func(scope string) automationsvc.EventReader {
 				return automationobserver.TaskCompletions{Scope: scope, Store: store}

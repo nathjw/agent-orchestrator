@@ -189,6 +189,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersWorkQueueResponse":                         "WorkQueueResponse",
 	"ControllersWorkQueueCreateItemRequest":                "WorkQueueCreateItemRequest",
 	"ControllersWorkQueueItemRequest":                      "WorkQueueItemRequest",
+	"ControllersWorkQueueRaiseResponse":                    "WorkQueueRaiseResponse",
+	"DomainAutomationDraftGrant":                           "AutomationDraftGrant",
+	"DomainAutomationDraftReceipt":                         "AutomationDraftReceipt",
 	"ControllersWorkQueueItemResponse":                     "WorkQueueItemResponse",
 	"ControllersWorkQueueStateResponse":                    "WorkQueueStateResponse",
 	"ControllersWorkQueueRunningRequest":                   "WorkQueueRunningRequest",
@@ -4470,7 +4473,7 @@ func workQueueOperations() []operation {
 	inspect.resps = append(inspect.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
 	message := makeOp("POST", "/api/v1/work-queue/items/{itemId}/message", "messageWorkQueueLead", "Guide this item's existing lead with a completion callback", []any{controllers.WorkQueueItemIDParam{}}, controllers.WorkQueueMessageRequest{}, controllers.CoordinationWorkResponse{}, 202)
 	message.resps = append(message.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
-	raise := makeOp("POST", base+"/raise", "raiseWorkQueueDraft", "Raise a draft with project defaults and an optional workflow revision", project, controllers.WorkQueueAgentDraftRequest{}, controllers.WorkQueueItemResponse{}, 201)
+	raise := makeOp("POST", base+"/raise", "raiseWorkQueueDraft", "Raise a project draft or return only a creation receipt for a scheduled Chat draft grant", project, controllers.WorkQueueAgentDraftRequest{}, controllers.WorkQueueRaiseResponse{}, 201)
 	raise.resps = append(raise.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
 	draftOp := func(method, id, summary string, params []any, body, response any) operation {
 		op := makeOp(method, base+"/drafts/{itemId}", id, summary, params, body, response, 200)

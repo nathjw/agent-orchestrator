@@ -2738,7 +2738,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Raise a draft with project defaults and an optional workflow revision */
+        /** Raise a project draft or return only a creation receipt for a scheduled Chat draft grant */
         post: operations["raiseWorkQueueDraft"];
         delete?: never;
         options?: never;
@@ -7031,6 +7031,37 @@ export interface components {
             weekdayMax: number;
             weekdayMin: number;
         };
+        AutomationDraftGrant: {
+            /** Format: date-time */
+            expiresAt: string;
+            hostId: string;
+            laneId: string;
+            /** @description Reviewed lead for proposed Planning tasks only. */
+            lead: components["schemas"]["RoleOverride"];
+            /**
+             * Format: int64
+             * @description Shared by the occurrence and all its retries.
+             */
+            maxDrafts: number;
+            projectId: string;
+        };
+        AutomationDraftReceipt: {
+            automationId: string;
+            /** Format: date-time */
+            createdAt: string;
+            hostId: string;
+            itemId: string;
+            laneId: string;
+            /** @description Item resource relative to the issuing host. */
+            link: string;
+            originalRunId: string;
+            projectId: string;
+            requestId: string;
+            /** Format: int64 */
+            revision: number;
+            runId: string;
+            sessionId: string;
+        };
         AutomationEnvelope: {
             automation: components["schemas"]["AutomationResponse"];
         };
@@ -7062,6 +7093,8 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             displayName: string;
+            /** @description Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default. */
+            draftGrant?: components["schemas"]["AutomationDraftGrant"];
             effort?: string;
             enabled: boolean;
             harness?: string;
@@ -7112,6 +7145,7 @@ export interface components {
         AutomationRunDetailResponse: {
             /** @description Exact task and trigger instructions for this scheduled session. */
             brief?: string;
+            drafts?: components["schemas"]["AutomationDraftReceipt"][];
             run: components["schemas"]["AutomationRunResponse"];
             /** @description Pinned settings. Absent for unversioned legacy runs. */
             settings?: components["schemas"]["AutomationVersionResponse"];
@@ -7224,6 +7258,8 @@ export interface components {
             /** @description Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history. */
             continueConversation?: boolean;
             displayName: string;
+            /** @description Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default. */
+            draftGrant?: components["schemas"]["AutomationDraftGrant"];
             effort?: string;
             enabled: boolean;
             harness?: string;
@@ -8833,6 +8869,8 @@ export interface components {
             continueConversation?: boolean;
             cron?: string;
             displayName: string;
+            /** @description Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default. */
+            draftGrant?: components["schemas"]["AutomationDraftGrant"];
             effort?: string;
             enabled?: null | boolean;
             harness?: string;
@@ -10089,6 +10127,8 @@ export interface components {
             /** @description Defaults to five future instants. */
             count?: null | number;
             cron?: null | string;
+            /** @description Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default. */
+            draftGrant?: components["schemas"]["AutomationDraftGrant"];
             effort?: null | string;
             harness?: null | string;
             /** @description Reviewed host or project source when AO memories are enabled. */
@@ -10096,6 +10136,8 @@ export interface components {
             model?: null | string;
             /** @description Registered repository or workspace for the worktree target. */
             projectId?: string;
+            /** @description Remove the draft grant. Cannot be combined with draftGrant. */
+            revokeDraftGrant?: boolean;
             rrule?: null | string;
             /** @enum {string} */
             target?: "project" | "standalone" | "worktree";
@@ -11962,6 +12004,8 @@ export interface components {
             continueConversation?: null | boolean;
             cron?: null | string;
             displayName?: null | string;
+            /** @description Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default. */
+            draftGrant?: components["schemas"]["AutomationDraftGrant"];
             effort?: null | string;
             enabled?: null | boolean;
             /** @description Reject a stale save with HTTP 409. Omit for legacy clients. */
@@ -11978,6 +12022,8 @@ export interface components {
             prompt?: null | string;
             /** @description Required for standalone and worktree writes. Replay the same request with this ID to recover its original response. */
             requestId?: string;
+            /** @description Remove the draft grant. Cannot be combined with draftGrant. */
+            revokeDraftGrant?: boolean;
             rrule?: null | string;
             /**
              * @description Changing workspace starts the next checkpoint empty. Confirm the current generation if checkpoints are enabled.
@@ -12156,6 +12202,7 @@ export interface components {
         };
         WorkQueueAgent: {
             name: string;
+            runId?: string;
             sessionId: string;
         };
         WorkQueueAgentDraftRequest: {
@@ -12420,6 +12467,10 @@ export interface components {
         WorkQueuePresetsResponse: {
             agents: components["schemas"]["AgentPreset"][];
             found: boolean;
+        };
+        WorkQueueRaiseResponse: {
+            item?: components["schemas"]["WorkQueueItem"];
+            receipt?: components["schemas"]["AutomationDraftReceipt"];
         };
         WorkQueueResponse: {
             defaults: components["schemas"]["WorkQueueSettings"];
@@ -24127,7 +24178,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkQueueItemResponse"];
+                    "application/json": components["schemas"]["WorkQueueRaiseResponse"];
                 };
             };
             /** @description Bad Request */

@@ -252,7 +252,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newAgentPresetCommand(ctx))
 	root.AddCommand(newSendCommand(ctx))
 	root.AddCommand(newWorkCommand(ctx))
-	root.AddCommand(newWorkQueueCommand(ctx))
+	if os.Getenv(agentcli.EnvAutomationQueue) != "off" {
+		root.AddCommand(newWorkQueueCommand(ctx))
+	}
 	root.AddCommand(newReportCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
 	root.AddCommand(newPaneCommand(ctx))
