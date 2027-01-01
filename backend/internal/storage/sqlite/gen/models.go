@@ -825,6 +825,7 @@ type PR struct {
 	ProviderID               string
 	AuthorAvatarURL          string
 	ReviewPartial            bool
+	CICheckEvidence          string
 }
 
 type PRCheck struct {

@@ -218,6 +218,9 @@ type SCMPRObservation struct {
 type SCMCIObservation struct {
 	// Summary is AO's normalized aggregate CI state: unknown, pending, passing, or failing.
 	Summary string
+	// Recorded marks a projection of stored check rows. Names can collide,
+	// so this projection cannot certify settlement or replace a provider list.
+	Recorded bool
 	// HeadSHA is the commit SHA that the check data applies to.
 	HeadSHA string
 	// FailedFingerprint is a stable semantic signature of current failing checks.
@@ -234,6 +237,19 @@ type SCMCIObservation struct {
 	// complete CI state — the observer must not overwrite durable checks as
 	// Fetched=true complete (review Item 13). Mirrors SCMReviewObservation.Partial.
 	Partial bool
+}
+
+// CheckRows preserves the full provider listing until the store has bound
+// its evidence. A partial read or a review-only pass leaves prior rows alone.
+func (ci SCMCIObservation) CheckRows(now time.Time) []domain.PullRequestCheck {
+	if ci.Recorded || ci.Partial {
+		return nil
+	}
+	checks := make([]domain.PullRequestCheck, 0, len(ci.Checks))
+	for _, ch := range ci.Checks {
+		checks = append(checks, domain.PullRequestCheck{Name: ch.Name, CommitHash: ci.HeadSHA, Status: domain.PRCheckStatus(ch.Status), Conclusion: ch.Conclusion, URL: ch.URL, Details: ch.ProviderID, LogTail: ch.LogTail, CreatedAt: now})
+	}
+	return checks
 }
 
 // ApplyStoredLogTails fills the failed checks' log tails from stored checks of

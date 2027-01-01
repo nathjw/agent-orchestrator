@@ -1974,6 +1974,11 @@ func (o *Observer) prepareForPersistence(obs ports.SCMObservation, local domain.
 		CI:       ciHash != local.CIHash,
 		Review:   reviewHash != local.ReviewHash,
 	}
+	// A partial listing suspends settlement even if metadata is unchanged.
+	// A later complete read must release it even if the last hash matches.
+	if !obs.CI.Recorded && obs.CI.Partial != (local.CICheckEvidence == domain.PartialCIChecks) {
+		obs.Changed.CI = true
+	}
 	// A successful fetch that changes completeness (partial <-> full) must
 	// persist even when the provider content is unchanged: rows upgraded by the
 	// conservative review_partial default start uncertain, and without this a
@@ -1994,7 +1999,13 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 	}
 	ciHash := ciSemanticHash(obs.CI)
 	if opts.preserveLocalCIHash {
-		ciHash = local.CIHash
+		// After a partial read, the full listing may match the last
+		// acknowledged hash. Keep it retryable until lifecycle captures it.
+		if obs.Changed.CI && !obs.CI.Partial && ciHash == local.CIHash {
+			ciHash = ""
+		} else {
+			ciHash = local.CIHash
+		}
 	}
 	reviewHash := reviewSemanticHash(obs.Review)
 	reviewDecision := domain.ReviewDecision(firstNonEmpty(obs.Review.Decision, string(domain.ReviewNone)))
@@ -2011,7 +2022,7 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 		observedAt = local.ObservedAt
 	}
 	ciObservedAt := local.CIObservedAt
-	if obs.Changed.CI || ciObservedAt.IsZero() {
+	if !obs.CI.Partial && (obs.Changed.CI || ciObservedAt.IsZero()) {
 		ciObservedAt = obs.ObservedAt
 	}
 	// Only a successful review-thread fetch establishes a review observation:
@@ -2077,9 +2088,9 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 		details.ObservedAt = obs.ObservedAt
 		pr.Details = &details
 	}
-	checks := make([]domain.PullRequestCheck, 0, len(obs.CI.Checks))
-	for _, ch := range obs.CI.Checks {
-		checks = append(checks, domain.PullRequestCheck{Name: ch.Name, CommitHash: obs.CI.HeadSHA, Status: domain.PRCheckStatus(ch.Status), Conclusion: ch.Conclusion, URL: ch.URL, Details: ch.ProviderID, LogTail: ch.LogTail, CreatedAt: now})
+	checks := obs.CI.CheckRows(now)
+	if obs.CI.Partial && !obs.CI.Recorded {
+		pr.CICheckEvidence = domain.PartialCIChecks
 	}
 	reviews := make([]domain.PullRequestReview, 0, len(obs.Review.Reviews))
 	for _, review := range obs.Review.Reviews {
@@ -2125,6 +2136,8 @@ func observationFromLocal(repo ports.SCMRepo, pr domain.PullRequest, checks []do
 
 func ciObservationFromLocal(pr domain.PullRequest, checks []domain.PullRequestCheck) ports.SCMCIObservation {
 	ci := ports.SCMCIObservation{
+		Recorded:          true,
+		Partial:           pr.CICheckEvidence == domain.PartialCIChecks,
 		Summary:           firstNonEmpty(string(pr.CI), string(domain.CIUnknown)),
 		HeadSHA:           pr.HeadSHA,
 		FailedFingerprint: failedFingerprintFromCIHash(pr.CIHash),

@@ -6,10 +6,10 @@ INSERT INTO pr (
     is_draft, is_merged, is_closed,
     provider_state, provider_mergeable, provider_merge_state_status, html_url,
     created_at_provider, updated_at_provider, merged_at_provider, closed_at_provider,
-    metadata_hash, ci_hash, review_hash, observed_at, ci_observed_at, review_observed_at, review_partial, auto_inject_ci
+    metadata_hash, ci_hash, review_hash, observed_at, ci_observed_at, review_observed_at, review_partial, ci_check_evidence, auto_inject_ci
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    COALESCE((SELECT auto_inject_ci FROM sessions WHERE id = ?), TRUE))
+    ?, COALESCE((SELECT auto_inject_ci FROM sessions WHERE id = ?), TRUE))
 ON CONFLICT (url) DO UPDATE SET
     number = excluded.number,
     -- A successful merge is authoritative and irreversible. A poll that
@@ -65,6 +65,12 @@ ON CONFLICT (url) DO UPDATE SET
     closed_at_provider = excluded.closed_at_provider,
     metadata_hash = excluded.metadata_hash,
     ci_hash = excluded.ci_hash,
+    -- A review-only refresh has no new CI listing.
+    ci_check_evidence = CASE
+        WHEN excluded.ci_check_evidence = '' AND excluded.head_sha = pr.head_sha AND excluded.ci_state = pr.ci_state
+            THEN pr.ci_check_evidence
+        ELSE excluded.ci_check_evidence
+    END,
     review_hash = excluded.review_hash,
     observed_at = CASE WHEN pr.pr_state = 'merged' AND excluded.pr_state != 'merged' THEN pr.observed_at ELSE excluded.observed_at END,
     ci_observed_at = excluded.ci_observed_at,
