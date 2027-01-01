@@ -1,3 +1,6 @@
+import { Checks } from "./AutomationChecks";
+import { EventCard, SavedEventTest, PollStatus } from "./AutomationEvents";
+import { supportedSource, taskTrigger, timerTrigger } from "./automation-events";
 import { conversationIssue, supportsContext } from "../../../../packages/product-ui/src/schedule-conversation";
 import { ScheduleContext } from "../../../../packages/product-ui/src/ScheduleContext";
 import { pinLabel, saveFailed, supportsFile } from "../../../../packages/product-ui/src/schedule-file";
@@ -29,7 +32,7 @@ import { cn } from "../../renderer/lib/utils";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import {
-	ConversationError, MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useConversationSource, useAutomationRuns, useAutomations, type Automation, type Capabilities, type HistoryRun, type RunDetail, type Run,
+	ConversationError, MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useConversationSource, useAutomationRuns, useAutomations, useTaskSources, type Automation, type Capabilities, type HistoryRun, type RunDetail, type Run,
 } from "./automation-queries";
 import { canToggle, editable, previewInput, startEditing, supported, type Editing } from "./automation-draft";
 import { AutomationControls } from "./AutomationControls";
@@ -58,7 +61,7 @@ type View = {
 	runs: "All" | "Completed" | "Failed" | "Succeeded" | "Cancelled" | "Skipped";
 };
 type RunTarget = Pick<Run, "id" | "scheduledFor"> & { offset?: number };
-type Position = { top: number; focus?: string; run?: RunTarget };
+type Position = { top: number; check?: number; focus?: string; run?: RunTarget };
 type Snapshot = { edit?: Editing; view: View; list: Position; detail: Position; rail: number };
 
 // One lightweight snapshot per browser history slot. Verify the entry key
@@ -111,7 +114,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 	const newButton = useRef<HTMLButtonElement>(null);
 	const restore = useRef<"new" | "edit" | undefined>(undefined);
 	const railTop = useRef(saved?.rail ?? 0);
-	const [waitingForRuns, setWaitingForRuns] = useState(!!saved?.view.id && (saved.view.tab === "Runs" || !!saved.detail.run));
+	const [waitingForRuns, setWaitingForRuns] = useState(!!saved?.view.id && (saved.view.tab === "Runs" || saved.view.tab === "Checks" || !!saved.detail.run));
 
 	const list = useRef<Position>({ top: 0, ...saved?.list });
 	const detail = useRef<Position>({ top: 0, ...saved?.detail });
@@ -129,12 +132,12 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 		const row = Array.from(root?.querySelectorAll<HTMLElement>("[data-row]") ?? [])
 			.find(node => node.dataset.row === "run-" + run.id);
 		const offset = root && row ? row.getBoundingClientRect().top - root.getBoundingClientRect().top : undefined;
-		detail.current = { top: root?.scrollTop ?? 0, run: { id: run.id, scheduledFor: run.scheduledFor, offset } };
+		detail.current = { top: root?.scrollTop ?? 0, check: Number(row?.dataset.check) || undefined, run: { id: run.id, scheduledFor: run.scheduledFor, offset } };
 		setSelectedRun(run);
 	};
 	const leave = () => {
 		if (!view.id) return update({ section: undefined });
-		if (!selectedRun || view.section === "All runs") {
+		if (!selectedRun || view.section === "All runs" && view.tab !== "Checks") {
 			setSelectedRun(undefined);
 			return update({ id: undefined });
 		}
@@ -184,8 +187,8 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 			const disclosure = row && row.closest("details");
 			if (disclosure) disclosure.open = true;
 			((!trigger?.disabled && trigger) || row || (view.id ? back.current : search.current))?.focus({ preventScroll: true });
-			if (!trigger && row && position.run) {
-				if (root && position.run.offset !== undefined) {
+			if (!trigger && row && (position.run || position.focus?.startsWith("task-"))) {
+				if (root && position.run?.offset !== undefined) {
 					root.scrollTop += row.getBoundingClientRect().top - root.getBoundingClientRect().top - position.run.offset;
 				}
 				row.scrollIntoView({ block: "nearest" });
@@ -211,6 +214,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 			if (edit.toggle) return;
 			restore.current = edit.base ? "edit" : "new";
 			if (item && view.projectId !== undefined && view.projectId !== item.projectId) update({ projectId: undefined });
+			if (item && view.tab === "Checks" && !taskTrigger(item.trigger)) update({ tab: "Overview" });
 			if (item && item.id !== view.id) {
 				setSelectedRun(undefined);
 				detail.current = { top: 0 };
@@ -292,6 +296,9 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 								detail.current = { top: 0 };
 							}
 							update(patch);
+						}} checkTarget={waitingForRuns ? detail.current.check : undefined} openTask={(projectId, taskId, check) => {
+							detail.current = { top: pane.current?.scrollTop ?? 0, check, focus: "task-" + check };
+							openSession(projectId, taskId, host.hostId);
 						}} linked={linked} target={waitingForRuns ? detail.current.run : undefined} seekHistory={() => {
 							setView(current => ({ ...current, tab: "Runs", runs: "All" }));
 						}} runsReady={pages => {
@@ -332,12 +339,14 @@ function ScheduleRow({ item, project, active, onClick }: {
 }) {
 	const event = item.trigger?.kind === "event" ? item.trigger : undefined;
 	const Icon = !item.enabled ? Pause : event ? Zap : CalendarClock;
+	const summary = taskTrigger(event) ? "Event trigger · " + event?.scope : event ? eventSummary(event)
+		: timerTrigger(item.trigger) ? schedule(item.rrule) : "Unknown trigger";
 	return <Pressable data-row={(project ? "list-" : "rail-") + item.id} className={cn(rowClass, active && "bg-interactive-active")}
 		aria-current={active ? "page" : undefined} onClick={onClick}>
 		<Icon className="size-4 shrink-0 text-muted-foreground" />
 		<span className="min-w-0 flex-1">
 			<span className="block truncate font-medium">{item.displayName}</span>
-			<span className="block truncate text-xs text-muted-foreground">{project && project + " · "}{event ? eventSummary(event) : schedule(item.rrule)}</span>
+			<span className="block truncate text-xs text-muted-foreground">{project && project + " · "}{summary}</span>
 		</span>
 		{project && <span className="text-xs text-muted-foreground">{status(item)}</span>}
 	</Pressable>;
@@ -358,6 +367,8 @@ type DetailProps = {
 	project: LibraryProps["project"];
 	view: View;
 	update: (patch: Partial<View>) => void;
+	checkTarget?: number;
+	openTask: (projectId: string, taskId: string, check: number) => void;
 	linked: (item: Automation, run: Run) => void;
 	target?: RunTarget;
 	runsReady: (pages: number) => void;
@@ -366,16 +377,20 @@ type DetailProps = {
 
 function Detail({
 	host, id, fallback, caps, canWrite, loadingCaps, recheckCapabilities, selectedRun, inspect, close, openEditor, project,
-	view, update, linked, target, runsReady, seekHistory,
+	view, update, linked, openTask, checkTarget, target, runsReady, seekHistory,
 }: DetailProps) {
 	const query = useAutomation(host, id);
 	const connected = host.status === "connected";
 	const item = fallback && query.data && fallback.revision > query.data.revision ? fallback : query.data ?? fallback;
-	const scheduled = !!item && canToggle(item);
+	const timer = timerTrigger(item?.trigger);
+	const task = taskTrigger(item?.trigger);
+	const catalog = useTaskSources(host, task);
+	const entry = supportedSource(item?.trigger, catalog.data);
 	const event = item?.trigger?.kind === "event" ? item.trigger : undefined;
+	const scheduled = !!item && (timer || !!event) && canToggle(item);
 	const selection = useAutomationAgent(host, scheduled ? caps : undefined, item);
 	const source = useConversationSource(host, item, !!caps?.runDetail && !selectedRun);
-	const savedPreview = useAutomationPreview(host, scheduled && !event && caps && item && canWrite && selection.valid && !selectedRun &&
+	const savedPreview = useAutomationPreview(host, scheduled && timer && caps && item && canWrite && selection.valid && !selectedRun &&
 		(view.tab === "Overview" || view.tab === "Run context") && (item.enabled || item.projectId || item.checkpointName || item.continueConversation) ? previewInput(startEditing(caps, item), caps) : undefined, item);
 	if (connected && query.error && (!item || query.error instanceof UnsupportedRead || query.error instanceof MissingAutomation)) {
 		return <ReadError error={query.error} retry={() => void query.refetch()} />;
@@ -384,12 +399,21 @@ function Detail({
 	const runProps = { host, item, linked, inspect: caps?.runDetail ? inspect : undefined };
 	const chat = scheduled || item.archivedAt && canToggle({ ...item, archivedAt: undefined });
 	const showContext = chat && (supportsContext(caps) || !!item.checkpointName || !!item.continueConversation);
-	const tab = view.tab === "Run context" && !showContext || view.tab === "Versions" && !caps?.versions ? "Overview" : view.tab;
+	const tabs = ["Overview", "Runs", ...(task ? ["Checks"] : []), ...(showContext ? ["Run context"] : []), ...(caps?.versions ? ["Versions"] : [])];
+	const tab = tabs.includes(view.tab) ? view.tab : "Overview";
 	const canEdit = canWrite && (item.target === "worktree" ? !!caps?.worktree : !!caps?.standalone) && item === query.data && !query.error;
+	const stale = !connected || !!query.error || item !== query.data || !!catalog.error || !entry || !!entry.health.failure || !!entry.health.resyncRequired;
+	const checking = connected && (catalog.isPending || query.isPending);
+	const allowEdit = editable(item) && (!task || !stale);
+	const eventTools = task && event && <>
+		{checking ? <Loading label="source" /> : <PollStatus item={item} entry={entry} stale={stale} />}
+		{!checking && stale && connected && <Button variant="quiet" onClick={() => { void catalog.refetch(); void query.refetch(); }}>Check connection</Button>}
+		{!stale && entry && <SavedEventTest host={host} source={entry.source} item={item} />}
+	</>;
 	const unavailable = selection.problem || (savedPreview.error instanceof ConversationError && savedPreview.error.message) || (caps && conversationIssue(selection.choice, item, item)) || (caps && workspaceIssue(caps, item.projectId, item.projectId));
 	const controls = caps && (caps.runControls && caps.runDetail || supportsContext(caps)) && chat && {
 		host, item, caps, selection, inspect, recheckCapabilities, enabled: connected && canWrite && item === query.data && !query.error && !query.isFetching,
-		edit: canEdit && editable(item) ? () => openEditor(item) : undefined,
+		edit: canEdit && allowEdit ? () => openEditor(item) : undefined,
 	};
 	return <>
 		{connected && query.error && <ReadError error={query.error} retry={() => void query.refetch()} cached />}
@@ -405,22 +429,22 @@ function Detail({
 			</div>
 			{controls && caps?.runControls && caps.runDetail && !selectedRun && <AutomationControls {...controls} />}
 			{scheduled && <>
-				<Button variant="secondary" disabled={!canEdit || (!item.enabled && (!selection.ready || !!(controls && item.latestRun?.held)))}
+				<Button variant="secondary" disabled={!canEdit || (!item.enabled && (task && stale || !selection.ready || !!(controls && item.latestRun?.held)))}
 					onClick={() => openEditor(item, true)}>{item.enabled ? "Pause" : "Resume"}</Button>
-				{editable(item) && <Button data-edit variant="secondary" disabled={!canEdit} onClick={() => openEditor(item)}><Pencil />Edit</Button>}
+				{editable(item) && <Button data-edit variant="secondary" disabled={!canEdit || !allowEdit} onClick={() => openEditor(item)}><Pencil />Edit</Button>}
 			</>}
 		</div>
 		{item.archivedAt && <p>No triggers are active. Restore paused to review this automation.</p>}
 		{scheduled && canEdit && unavailable && <p className="text-warning">{unavailable} {controls && controls.edit && <Button variant="quiet" onClick={controls.edit}>Edit definition</Button>} <Button variant="quiet" onClick={() => { selection.refresh(); void selection.refreshCapabilities(); }}>Refresh settings</Button></p>}
 		<Tabs value={tab} onValueChange={tab => update({ tab })}>
-			<div className="mb-5 border-b">
+			<div className="mb-5 overflow-x-auto border-b">
 				<TabsList aria-label="Automation details" className="gap-4 rounded-none bg-transparent p-0">
-					{["Overview", "Runs", ...(showContext ? ["Run context"] : []), ...(caps?.versions ? ["Versions"] : [])].map(tab => <TabsTrigger key={tab} value={tab}
+					{tabs.map(tab => <TabsTrigger key={tab} value={tab}
 						className="rounded-none border-0 border-b-2 px-0 data-[state=active]:border-foreground data-[state=active]:bg-transparent dark:data-[state=active]:border-foreground dark:data-[state=active]:bg-transparent">{tab}</TabsTrigger>)}
 				</TabsList>
 			</div>
 			{selectedRun ? <TabsContent value={tab} className="space-y-4">
-				<Button data-run-back variant="quiet" onClick={close}><ArrowLeft />Back to {view.section === "All runs" ? "all runs" : tab.toLowerCase()}</Button>
+				<Button data-run-back variant="quiet" onClick={close}><ArrowLeft />Back to {view.section === "All runs" && tab !== "Checks" ? "all runs" : tab.toLowerCase()}</Button>
 				{caps?.runDetail ? <RunRecord host={host} item={item} linked={linked} run={selectedRun}
 					controls={controls ? (detail, current) => <AutomationControls key={detail.run.id} {...controls} detail={detail} enabled={controls.enabled && current} /> : undefined}
 					openOriginal={inspect} />
@@ -428,7 +452,11 @@ function Detail({
 			</TabsContent> : <div className="grid gap-6 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
 				<div className="min-w-0">
 					<TabsContent value="Overview" className="space-y-4">
-						{event ? <div className="space-y-2 rounded-xl border bg-muted/50 p-4">
+						{task && event ? <>
+							<EventCard trigger={event} enabled={item.enabled && !item.archivedAt}
+								status={item.archivedAt || !item.enabled ? "Paused" : checking ? "Checking source…" : stale ? "Source unavailable" : "Listening"} />
+							{eventTools}
+						</> : event ? <div className="space-y-2 rounded-xl border bg-muted/50 p-4">
 							<span className="flex items-center gap-2"><Zap className="size-4" />Event source</span>
 							<p className="select-text text-xl font-semibold">{event.source}</p>
 							<p className="text-xs text-muted-foreground">Scope · {event.scope}</p>
@@ -436,7 +464,8 @@ function Detail({
 								<p className="text-xs text-muted-foreground">{event.match === "any" ? "Match any filter" : "Match all filters"}</p>
 								{eventFilters(event).map((filter, i) => <p className="select-text whitespace-pre-wrap" key={i}>{filter}</p>)}
 							</div>}
-						</div> : <div className="space-y-2 rounded-xl border bg-muted/50 p-4">
+						</div> : !timer ? <p role="alert">Unknown trigger · {item.trigger?.kind}. Editing unavailable.</p> :
+						<div className="space-y-2 rounded-xl border bg-muted/50 p-4">
 							<span className="flex items-center gap-2">{item.enabled ? <><CalendarClock className="size-4" />Next run</> : <><Pause className="size-4" />Paused</>}</span>
 							<p className="text-xl font-semibold">{item.enabled
 								? <time dateTime={item.nextRunAt} title={item.nextRunAt}>{time(item.nextRunAt, item.timezone, scheduled)}</time>
@@ -450,6 +479,11 @@ function Detail({
 								{item.latestRun ? <RunRow key={item.latestRun.id} {...runProps} run={item.latestRun} /> : <p className="text-muted-foreground">No runs recorded.</p>}</>}
 						<Button variant="quiet" onClick={() => update({ tab: "Runs" })}><History />View run history</Button>
 					</TabsContent>
+					{task && <TabsContent value="Checks" className="space-y-3">
+						<h2 className="font-semibold">Recent checks</h2>
+						{eventTools}
+						<Checks {...runProps} versions={!!caps?.versions} ready={runsReady} target={checkTarget} openTask={openTask} />
+					</TabsContent>}
 					{showContext && <TabsContent value="Run context" className="space-y-4">
 						<ContextPanel receipt={source.data} {...runProps} limit={caps?.checkpointMaxBytes} runsReady={runsReady} target={target}
 							actions={(run, current) => controls && <AutomationControls {...controls} context checkpointRun={run}
@@ -469,7 +503,7 @@ function Detail({
 							<p className="text-xs text-muted-foreground">{item.kind === "worker" ? "Project worker" : "Orchestrator"}</p>
 						</div>
 					</div>}
-					{!event && <div className="flex items-start gap-2"><CalendarClock className="size-4 shrink-0" />
+					{timer && <div className="flex items-start gap-2"><CalendarClock className="size-4 shrink-0" />
 						<div>
 							<p className="select-text whitespace-pre-wrap">{schedule(item.rrule)}</p>
 							<p className="text-xs text-muted-foreground">{item.timezone}</p>

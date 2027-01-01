@@ -114,7 +114,7 @@ function FrozenBrief({ detail }: { detail: RunDetail }) {
 				<DialogDescription>Run {run.id}{run.revision && " · Version " + run.revision}</DialogDescription>
 				<strong>Your instructions</strong>
 				<p className="select-text whitespace-pre-wrap">{settings?.prompt || "Unavailable"}</p>
-				<strong className="border-t pt-4">Schedule trigger</strong>
+				<strong className="border-t pt-4">{run.source === "manual" ? "Manual trigger" : run.source === "event" ? "Event trigger" : "Schedule trigger"}</strong>
 				<p className="select-text">{run.automationId} · {time(run.scheduledFor, settings?.timezone || "UTC", true)}</p>
 				{brief ? <details className="space-y-2">
 					<summary className="cursor-pointer font-medium">Frozen brief and trigger</summary>
@@ -147,7 +147,7 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 		<ol className="space-y-4 text-xs text-muted-foreground [&_li]:flex [&_li]:gap-2 [&_strong]:block [&_strong]:text-sm [&_strong]:text-foreground [&_svg]:size-4 [&_svg]:shrink-0">
 			<li><CalendarClock /><div>
 				<strong>{run.source === "event" ? "Event matched" : run.source === "manual" ? "Manual" : run.source === "retry" ? "Retry" : "Scheduled"} · {when(run.scheduledFor)}</strong>
-				{settings ? <>{settings.trigger?.kind === "event" ? eventSummary(settings.trigger) : `${schedule(settings.rrule)} · ${settings.timezone}`} · v{settings.revision}</> : <>Original schedule unavailable{run.revision && " · v" + run.revision}</>}
+				{settings ? <>{settings.trigger && settings.trigger.kind !== "timer" ? run.source === "manual" ? "No event input" : eventSummary(settings.trigger) : `${schedule(settings.rrule)} · ${settings.timezone}`} · v{settings.revision}</> : <>Original schedule unavailable{run.revision && " · v" + run.revision}</>}
 			</div></li>
 			<li><History /><div>
 				<strong>Attempts · {run.attemptCount ?? "Unavailable"}</strong>

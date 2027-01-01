@@ -1,3 +1,5 @@
+import { EventCard, EventTest, TriggerFields, useFilterTest } from "./AutomationEvents";
+import { sameTrigger, supportedSource, triggerFor } from "./automation-events";
 import { openComposerModelPicker } from "../../renderer/lib/composer-shortcuts";
 import { compactHelp, conversationIssue, conversationLabel, conversationSupport, conversationProblem, memoryHistory } from "../../../../packages/product-ui/src/schedule-conversation";
 import { pauseEffects, resumeEffects } from "../../../../packages/product-ui/src/automation-control";
@@ -26,7 +28,7 @@ import {
 	type Draft, type Editing,
 } from "./automation-draft";
 import {
-	ConversationError, SaveRejected, saveAutomation, useAutomation, useConversationSource, useAutomationPreview, type Automation, type Capabilities,
+	ConversationError, SaveRejected, saveAutomation, useAutomation, useTaskSources, useConversationSource, useAutomationPreview, type Automation, type Capabilities,
 } from "./automation-queries";
 
 type Props = {
@@ -45,7 +47,7 @@ function Comparison({ label, draft }: { label: string; draft: Draft }) {
 	return <section className="min-w-0 space-y-1 text-sm select-text [overflow-wrap:anywhere]">
 		<h3 className="font-semibold">{label}</h3>
 		<p>{draft.displayName} · {draft.enabled ? "Active" : "Paused"}</p>
-		<p className="whitespace-pre-wrap">{describe(draft)} · {draft.timezone}</p>
+		<p className="whitespace-pre-wrap">{describe(draft)}{!draft.event && " · " + draft.timezone}</p>
 		<p>{draft.projectId || "No repository"}</p>
 		<p>{[draft.harness, draft.accountId, draft.model, draft.effort].join(" · ")}</p>
 		<p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)}</p>
@@ -87,7 +89,17 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const available = online && supported(caps) && (base?.target !== "worktree" || !!caps?.worktree);
 	const options = caps ?? edit.capabilities;
 	const pausing = toggle && !draft.enabled;
-	const event = toggle && base?.trigger?.kind === "event" ? base.trigger : undefined;
+	const event = draft.event;
+	const catalog = useTaskSources(host, !toggle);
+	const entries = catalog.isError || !online ? [] : catalog.data ?? [];
+	const entry = entries.find(e => e.source.scope === draft.subscription?.scope);
+	const sourceAvailable = entry && !entry.health.failure && !entry.health.resyncRequired;
+	const trigger = event && sourceAvailable ? triggerFor(draft.subscription, entry.source) : undefined;
+	const lostSource = !toggle && edit.initial.event && !supportedSource(base?.trigger, entries);
+	const eventProblem = lostSource ? "Saved event source unavailable. Your edits have been kept."
+		: !event ? undefined : !draft.subscription?.scope ? "Choose a source project."
+		: !sourceAvailable ? "Source unavailable. Check the connection and try again."
+		: !trigger ? "Finish the filter to see matching examples." : undefined;
 	const selection = useAutomationAgent(host, pausing ? undefined : caps, draft, edit.selecting, edit.logins);
 	// Only an existing default binding for this agent can follow a new
 	// named login. A fresh CLI choice must not silently switch billing.
@@ -100,6 +112,8 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			initial: draft.harness ? edit.initial : { ...edit.initial, ...initial } });
 	}, [edit, draft, initial, checkingCapabilities, pending, setEdit]);
 	const stale = conflict || !!(base && current.data && current.data.revision !== base.revision);
+	const canTest = !toggle && !stale && !pending && available && !current.error && !eventProblem;
+	const test = useFilterTest(host, base, canTest ? trigger : undefined, entry?.source, true);
 	const projects = projectChoices(options);
 	const switched = draft.projectId !== edit.initial.projectId;
 	const workspaceError = caps && workspaceIssue(caps, draft.projectId, base?.projectId);
@@ -117,7 +131,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const chatSource = useConversationSource(host, current.data, !!caps?.runDetail && draft.continueConversation && !switched);
 	const fileError = supportsFile(options) ? fileIssue(draft.savedFile, options)
 		: draft.savedFile !== edit.initial.savedFile ? unsupportedFile : undefined;
-	const invalid = chatError || fileError || workspaceError || reviewMemory && "Review the new memory source or turn memories off." || caps && !event && scheduleError(draft, caps);
+	const invalid = eventProblem || chatError || fileError || workspaceError || reviewMemory && "Review the new memory source or turn memories off." || caps && !event && scheduleError(draft, caps);
 	useEffect(() => {
 		if (!switched || draft.projectId === null || !caps || checkingCapabilities || !draft.approvalMode || pending || busy || !selection.choice) return;
 		if (!policies(selection.choice).some(mode => mode === draft.approvalMode))
@@ -127,13 +141,15 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		available && !event && !pausing && !pending && !stale && !invalid && !loginChanged && selection.valid && caps ? previewInput(edit, caps) : undefined, current.data ?? base);
 	const contextProblem = chatProblem ?? (draft.continueConversation && preview.error instanceof ConversationError && preview.error.problem);
 	const result = preview.isEnabled && !preview.error && (!draft.projectId || !preview.isFetching) ? preview.data : undefined;
-	const { draftGrant, instructions } = editedDraftAccess(base, draft,
-		ruleChanged(edit) || draft.timezone.trim() !== edit.initial.timezone, result);
+	const triggerEdited = event ? !trigger || !sameTrigger(base?.trigger, trigger)
+		: ruleChanged(edit) || draft.timezone.trim() !== edit.initial.timezone;
+	const { draftGrant, instructions } = editedDraftAccess(base, draft, triggerEdited, result);
 	const bytes = new TextEncoder().encode(draft.prompt.trim()).length;
 	const validName = !!draft.displayName.trim() && [...draft.displayName.trim()].length <= 120;
-	const validFields = !preview.isFetching && validName && bytes > 0 && bytes <= 4096 && !!result;
+	const validTrigger = event ? test.ready && !catalog.isFetching : !!result && !preview.isFetching;
+	const validFields = validName && bytes > 0 && bytes <= 4096 && !invalid && validTrigger;
 	const validBase = !base || (!!current.data && !current.error && (toggle ? canToggle(current.data) : editable(current.data)) && summary.length > 0);
-	const ready = available && (pausing || (!loginChanged && !checkingCapabilities && selection.ready && !reviewMemory && !chatError)) && (!!pending || (!stale && validBase && (pausing || !!event || validFields)));
+	const ready = available && (pausing || (!loginChanged && !checkingCapabilities && selection.ready && !reviewMemory && !chatError)) && (!!pending || (!stale && validBase && (pausing || toggle && event || validFields)));
 	const change = (patch: Partial<Draft>) => {
 		if (sending.current || pending) return;
 		setError("");
@@ -145,7 +161,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	};
 	const submit = async () => {
 		if (!ready || sending.current) return;
-		const attempt = pending ?? { write: mutation(edit, result, review?.generation), loginKey: selection.loginKey };
+		const attempt = pending ?? { write: mutation(edit, result, review?.generation, trigger), loginKey: selection.loginKey };
 		const { write } = attempt;
 		sending.current = true;
 		setBusy(true);
@@ -170,9 +186,9 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 					return;
 				}
 			}
-			if (!pausing && draft.continueConversation && !await selection.recheckLogin(attempt.loginKey)) {
+			if (!pausing && (draft.continueConversation || event && !toggle) && !await selection.recheckLogin(attempt.loginKey)) {
 				setError(pending ? "The login changed. Restore the reviewed login before checking this save." :
-					"The login changed. Check the account before continuing this conversation.");
+					draft.continueConversation ? "The login changed. Check the account before continuing this conversation." : "The login changed. Check the account before saving.");
 				return;
 			}
 			if (!pausing && selection.recheckDefaults && !await selection.recheckDefaults()) {
@@ -258,7 +274,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			description={pausing ? pauseEffects : resumeEffects}
 			busy={busy} confirmDisabled={!ready} confirmLabel={action} onConfirm={submit} onOpenChange={open => { if (!open) leave(); }}>
 			<strong>{base.displayName}</strong>
-			<p>{event ? eventSummary(event) : `${describe(draft)} · ${draft.timezone}`}</p>
+			<p>{event && base.trigger ? eventSummary(base.trigger) : `${describe(draft)} · ${draft.timezone}`}</p>
 			{feedback}
 			{!pausing && base.draftGrant && <p>{draftPermission(draftGrant)}</p>}
 			{!pausing && <p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)} · {selection.accountLabel} · {modelSummary(selection)}</p>}
@@ -269,7 +285,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		{confirmation}
 	</>;
 	const latest = current.data;
-	const compareReady = caps && latest && base && editable(latest) && latest.revision > base.revision && !current.error;
+	const compareReady = caps && latest && base && editable(latest) && (latest.trigger?.kind !== "event" || supportedSource(latest.trigger, entries)) && latest.revision > base.revision && !current.error;
 	return <>
 		<PageTopbar lead={<>
 			<Button style={noDragStyle} variant="quiet" size="icon-sm" aria-label="Back" disabled={busy} onClick={leave}><ArrowLeft /></Button>
@@ -365,8 +381,18 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 								{draft.continueConversation && <p className="text-xs text-muted-foreground">{memoryHistory}</p>}
 								<p className="rounded-md bg-interactive-active p-3">{disposable}</p>
 							</fieldset>
-							<ScheduleFields draft={draft} change={change} caps={options} preview={result}
-								error={fileError || contextProblem ? undefined : invalid || preview.error?.message} />
+						</fieldset>
+						<fieldset className="min-w-0 space-y-4 border-t pt-4">
+							{(!!entries.length || event || !!draft.subscription) && <TriggerFields draft={draft} change={change} caps={options}
+								entries={entries} source={entry?.source} />}
+							{online && (catalog.isError || catalog.isSuccess && (!entries.length || lostSource || event && draft.subscription?.scope && !sourceAvailable)) && <p className="text-xs text-muted-foreground">
+								{!event && "Task completion events unavailable on this host."} <Button variant="quiet" onClick={() => void catalog.refetch()}>Check connection</Button>
+							</p>}
+							{eventProblem && <p role="alert" className="text-warning">{eventProblem}</p>}
+							{event ? trigger && entry && canTest &&
+								<EventTest test={test} trigger={trigger} source={entry.source} />
+								: <ScheduleFields draft={draft} change={change} caps={options} preview={result}
+									error={fileError || contextProblem ? undefined : invalid || preview.error?.message} />}
 						</fieldset>
 						<div className="flex items-center justify-between gap-2">
 							<div>Keep paused<p className="text-xs text-muted-foreground">Run only after you resume.</p></div>
@@ -377,17 +403,21 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 				<aside className="min-w-0 space-y-5 rounded-xl border border-border bg-muted/50 p-5 @3xl:sticky @3xl:top-6">
 					<div aria-live="polite" className="space-y-3 border-b pb-4">
 						<p className="text-xs text-muted-foreground sm:hidden">{host.label}</p>
-						<h2 className="font-semibold">{draft.enabled ? "Upcoming runs" : "Schedule preview · Paused"}</h2>
-						{result ? <><Upcoming preview={result} /><p className="text-xs text-muted-foreground">{result.timezone} · {draft.repeat}</p></>
-							: invalid || preview.error ? <p className="text-warning">Review the settings to see upcoming runs.</p>
-								: <p className="text-muted-foreground">{preview.isFetching ? "Checking schedule…" : "Preview unavailable"}</p>}
-						{preview.error && <Button variant="secondary" disabled={!preview.isEnabled} onClick={() => void preview.refetch()}>Retry preview</Button>}
+						{event && (trigger && !eventProblem ? <EventCard trigger={trigger} enabled={draft.enabled}
+							status={draft.enabled ? "Listening after activation" : "Polling paused"} /> : <p className="text-warning">{eventProblem}</p>)}
+						{!event && <>
+							<h2 className="font-semibold">{draft.enabled ? "Upcoming runs" : "Schedule preview · Paused"}</h2>
+							{result ? <><Upcoming preview={result} /><p className="text-xs text-muted-foreground">{result.timezone} · {draft.repeat}</p></>
+								: invalid || preview.error ? <p className="text-warning">Review the settings to see upcoming runs.</p>
+									: <p className="text-muted-foreground">{preview.isFetching ? "Checking schedule…" : "Preview unavailable"}</p>}
+							{preview.error && <Button variant="secondary" disabled={!preview.isEnabled} onClick={() => void preview.refetch()}>Retry preview</Button>}
+						</>}
 					</div>
 					<AgentSummary modelLabel={modelSummary(selection)} switched={switched} reviewingMemory={reviewMemory}
-						agent={{ ...draft, draftGrant, memoryScope: draft.useMemories ? source : draft.memoryScope,
+						agent={{ ...draft, trigger, draftGrant, memoryScope: draft.useMemories ? source : draft.memoryScope,
 							checkpointName: !fileError && draft.savedFile || undefined,
 							checkpoint: current.data?.checkpoint, checkpointGeneration: current.data?.checkpointGeneration }}
-						invalidFile={!!fileError} source={chatSource.data} conversationReset={!base?.continueConversation}
+						invalidFile={!!fileError} invalidTrigger={event && !trigger} source={chatSource.data} conversationReset={!base?.continueConversation}
 						fileReset={!base || draft.savedFile !== edit.initial.savedFile}
 						account={selection.accountLabel} projectId={draft.projectId ?? "Choose a project"}
 						repositories={result?.repositories} instructions={instructions} />
@@ -411,7 +441,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			{base.draftGrant && <p>{draftPermission(draftGrant)}</p>}
 			<p>{conversationLabel(draft)}</p>
 			{review.warning && <p>{review.warning}</p>}
-			{draft.projectId && <Repositories project={draft.projectId} rows={result?.repositories} />}
+			{draft.projectId && !event && <Repositories project={draft.projectId} rows={result?.repositories} />}
 			<p>{selection.accountLabel} · {modelSummary(selection)}</p>
 			<p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)}</p>
 			{summary.filter(line => /^(Memories|Approval policy)/.test(line)).map(line => <p key={line}>{line}</p>)}

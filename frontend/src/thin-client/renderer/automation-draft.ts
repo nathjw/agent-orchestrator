@@ -1,3 +1,4 @@
+import { subscription, taskTrigger, timerTrigger, type Subscription, type Trigger } from "./automation-events";
 import { conversationChanges, conversationPolicy, type Conversation } from "../../../../packages/product-ui/src/schedule-conversation";
 import { projectChoices, workspaceFields, type Workspace } from "../../../../packages/product-ui/src/schedule-workspace";
 import { approvalCopyFor, approvalOrder, unattendedPolicy } from "../../../../packages/product-ui/src/approval";
@@ -13,6 +14,8 @@ const weekdays = days.slice(0, 5);
 
 export type Draft = Agent & Required<Conversation> & {
 	projectId: Workspace;
+	event: boolean;
+	subscription?: Subscription;
 	savedFile: string | null;
 	displayName: string;
 	prompt: string;
@@ -45,7 +48,7 @@ export function supported(caps?: Capabilities) {
 }
 
 export function editable(item: Automation) {
-	return canToggle(item) && item.trigger?.kind !== "event";
+	return canToggle(item) && (timerTrigger(item.trigger) || taskTrigger(item.trigger));
 }
 
 export function canToggle(item: Automation) {
@@ -110,7 +113,9 @@ export function preset(rule: string): Partial<Draft> {
 }
 
 export function startEditing(caps: Capabilities, base?: Automation, toggle = false, projectId = ""): Editing {
+	const timer = timerTrigger(base?.trigger);
 	const draft: Draft = {
+		event: !timer, subscription: !timer && base?.trigger ? subscription(base.trigger) : undefined,
 		...conversationPolicy({}, base),
 		savedFile: base?.checkpointName || null,
 		projectId: base?.projectId ?? (projectId || (caps.standalone ? "" : null)), displayName: "", prompt: "", enabled: true, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
@@ -118,10 +123,10 @@ export function startEditing(caps: Capabilities, base?: Automation, toggle = fal
 		at: "08:30", selected: weekdays, minutes: "60", cron: "30 8 * * 1-5", rrule: "",
 		harness: "", accountId: "", model: "", effort: "", approvalMode: "", useMemories: false, memoryScope: "",
 		...(base && {
-			displayName: base.displayName, prompt: base.prompt, enabled: base.enabled, timezone: base.timezone,
+			displayName: base.displayName, prompt: base.prompt, enabled: base.enabled,
 			useMemories: !!base.useMemories, memoryScope: base.memoryScope ?? "",
 			approvalMode: base.approvalMode ?? "", harness: base.harness ?? "", accountId: base.accountId ?? "", model: base.model ?? "", effort: base.effort ?? "",
-			rrule: base.rrule, ...preset(base.rrule),
+			...(timer && { timezone: base.timezone, rrule: base.rrule, ...preset(base.rrule) }),
 		}),
 	};
 	return { base, memoryKey: base?.useMemories ? caps.agents.find(a => a.harness === base.harness)?.memoryKey : undefined, selecting: !base, capabilities: caps, initial: draft, draft: toggle ? { ...draft, enabled: !draft.enabled } : draft, toggle };
@@ -145,10 +150,16 @@ export function ruleInput(draft: Draft, original?: string) {
 }
 
 export function ruleChanged({ draft, initial, base }: Editing) {
+	if (draft.event) return false;
+	if (initial.event) return true;
 	if (draft.repeat === "RRULE" && base && draft.rrule === base.rrule) return false;
 	const before = ruleInput(initial, base?.rrule);
 	const after = ruleInput(draft, base?.rrule);
 	return before.rrule !== after.rrule || before.cron !== after.cron;
+}
+
+function eventChanged({ draft, initial }: Editing) {
+	return draft.event && (!initial.event || JSON.stringify(draft.subscription) !== JSON.stringify(initial.subscription));
 }
 
 function selectionChanged({ draft, initial }: Editing) {
@@ -195,7 +206,7 @@ export function changes(edit: Editing) {
 	const lines: string[] = [];
 	if (draft.projectId !== initial.projectId) lines.push(`Workspace · ${initial.projectId || "No repository"} → ${(draft.projectId ?? "Choose project") || "No repository"}`);
 	for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
-		if (draft[key] === initial[key]) continue;
+		if (key === "timezone" && draft.event || draft[key] === initial[key]) continue;
 		lines.push(key === "prompt" ? "Instructions updated" : `${fields[key]} · ${show(initial[key])} → ${show(draft[key])}`);
 	}
 	if (draft.continueConversation !== initial.continueConversation) lines.push("Conversation · " + (draft.continueConversation ? "New → Continue" : "Continue → New"));
@@ -208,11 +219,17 @@ export function changes(edit: Editing) {
 	if (draft.approvalMode !== initial.approvalMode || draft.harness !== initial.harness)
 		lines.push(`Approval policy · ${policyLabel(initial.harness, initial.approvalMode)} → ${policyLabel(draft.harness, draft.approvalMode)}`);
 	if (memoryLabel(draft) !== memoryLabel(initial)) lines.push(`Memories · ${memoryLabel(initial)} → ${memoryLabel(draft)}`);
-	if (ruleChanged(edit)) lines.push(`Schedule · ${describe(initial)} → ${describe(draft)}`);
+	if (eventChanged(edit) || draft.event !== initial.event) lines.push(`Trigger · ${describe(initial)} → ${describe(draft)}`);
+	else if (ruleChanged(edit)) lines.push(`Schedule · ${describe(initial)} → ${describe(draft)}`);
 	return lines;
 }
 
 export function describe(draft: Draft) {
+	if (draft.event) {
+		const sub = draft.subscription;
+		return ["AO · Task completed", sub?.scope || "Choose source", sub?.rules.length && "Match " + sub.match,
+			...sub?.rules.map(r => [r.field, r.operator, r.input].join(" ")) ?? []].filter(Boolean).join(" · ");
+	}
 	if (draft.repeat === "Interval") return `Every ${draft.minutes} minutes`;
 	if (!plain(draft.repeat)) return draft.repeat === "Cron" ? draft.cron : draft.rrule;
 	return (draft.repeat === "Selected days" ? draft.selected.join(", ") : draft.repeat) + " · " + draft.at;
@@ -224,7 +241,7 @@ export function rebase(edit: Editing, current: Automation, caps: Capabilities) {
 	const next = startEditing(caps, current);
 	next.draft = { ...next.initial };
 	const { draft, initial } = edit;
-	for (const key of ["displayName", "prompt", "timezone", "enabled", "savedFile"] as const) {
+	for (const key of ["displayName", "prompt", "enabled", "savedFile"] as const) {
 		if (draft[key] !== initial[key]) Object.assign(next.draft, { [key]: draft[key] });
 	}
 	if (draft.continueConversation !== initial.continueConversation || draft.compactAfterSuccess !== initial.compactAfterSuccess)
@@ -237,23 +254,33 @@ export function rebase(edit: Editing, current: Automation, caps: Capabilities) {
 	}
 	// The destination catalog does not imply consent on the latest revision.
 	if (next.draft.useMemories) next.memoryKey = edit.memoryKey;
-	if (ruleChanged(edit)) {
-		const { repeat, at, selected, minutes, cron, rrule } = draft;
-		next.draft = { ...next.draft, repeat, at, selected, minutes, cron, rrule };
+	if (eventChanged(edit)) {
+		next.draft.event = true;
+		next.draft.subscription = draft.subscription;
+	}
+	if (!draft.event) {
+		const changedZone = draft.timezone !== initial.timezone;
+		const changedRule = ruleChanged(edit);
+		// Replacing a newer event definition requires a complete timer.
+		if (initial.event || changedZone || next.initial.event && changedRule) next.draft.timezone = draft.timezone;
+		if (changedRule || next.initial.event && changedZone) {
+			const { repeat, at, selected, minutes, cron, rrule } = draft;
+			next.draft = { ...next.draft, event: false, repeat, at, selected, minutes, cron, rrule };
+		}
 	}
 	return next;
 }
 
-export function mutation(edit: Editing, preview?: Preview, confirmCheckpointGeneration?: number): Write {
+export function mutation(edit: Editing, preview?: Preview, confirmCheckpointGeneration?: number, trigger?: Trigger): Write {
 	const { draft, base, initial } = edit;
 	const requestId = crypto.randomUUID();
 	const { displayName, prompt, enabled, timezone } = draft;
 	if (base && edit.toggle) return { id: base.id, body: { requestId, expectedRevision: base.revision, enabled } };
+	if (draft.event ? !trigger : !preview) throw new Error("Missing trigger preview");
 	if (!base) {
-		if (!preview) throw new Error("Missing preview");
 		return { body: {
 			requestId, ...conversationChanges(draft), ...workspaceFields(draft.projectId), kind: "worker", displayName, prompt, enabled, ...agentFields(draft),
-			rrule: preview.rrule, timezone: preview.timezone,
+			...(draft.event ? { trigger } : { rrule: preview?.rrule, timezone: preview?.timezone }),
 			...(draft.savedFile && { checkpointName: draft.savedFile }),
 		} };
 	}
@@ -267,7 +294,9 @@ export function mutation(edit: Editing, preview?: Preview, confirmCheckpointGene
 		...(initial.projectId !== draft.projectId && workspaceFields(draft.projectId)),
 		...(confirmCheckpointGeneration !== undefined && { confirmCheckpointGeneration }),
 		...((agentChanged(edit) || initial.projectId !== draft.projectId) && agentFields(draft)),
-		...(timezone !== initial.timezone && { timezone: timezone.trim() }),
+		...(eventChanged(edit) && { trigger }),
+		...(initial.event && !draft.event && { trigger: { kind: "timer" as const } }),
+		...(!draft.event && (initial.event || timezone !== initial.timezone) && { timezone: timezone.trim() }),
 		...(ruleChanged(edit) && { rrule: preview?.rrule }),
 	} };
 }

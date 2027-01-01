@@ -10,6 +10,7 @@ import { toggleModelFavorite } from "../../renderer/lib/model-favorites";
 import { sessionNavigateTarget } from "../../renderer/lib/navigate-to-session";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { ShellProvider } from "../../renderer/lib/shell-context";
+import type { Entry, Sample, Trigger } from "./automation-events";
 import type { Automation, Capabilities, Run, RunDetail, Version } from "./automation-queries";
 import { policies } from "./automation-draft";
 import { RemoteHomeContext } from "./RemoteHome";
@@ -458,7 +459,7 @@ const preview = {
 const button = (name: string) => screen.getByRole("button", { name });
 const input = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
-async function authoring(initial?: Automation, caps = capabilities) {
+async function authoring(initial?: Automation, caps = capabilities, events?: (url: URL, request: Request) => Response | Promise<Response> | undefined) {
 	const versions: Version[] = [];
 	const writes: Record<string, unknown>[] = [];
 	const previews: Record<string, unknown>[] = [];
@@ -475,13 +476,15 @@ async function authoring(initial?: Automation, caps = capabilities) {
 		preview: vi.fn(async (body: Record<string, unknown>) => json(body.target === "worktree" ?
 			{ ...preview, repositories: [{ remote: "origin", branch: "main", name: "__root__", relativePath: "." }] } : preview)),
 		save: vi.fn(async (body: Record<string, unknown>) => {
-			server.item = { ...(server.item ?? standalone), ...body, ...(body.target === "standalone" && { projectId: "" }), revision: (server.item?.revision ?? 0) + 1 };
+			server.item = { ...(server.item ?? standalone), ...body, ...((body.trigger as Trigger)?.kind === "event" && { rrule: "", timezone: "", nextRunAt: "0001-01-01T00:00:00Z" }), ...(body.target === "standalone" && { projectId: "" }), revision: (server.item?.revision ?? 0) + 1 };
 			versions.unshift({ ...server.item, automationId: server.item.id, savedAt: server.item.updatedAt });
 			return json({ automation: server.item });
 		}),
 	};
 	const actions = await setup(async (url, request) => {
 		expect(url.host).toBe("a.test");
+		const response = events?.(url, request);
+		if (response) return response;
 		if (url.pathname === "/api/v1/agents/accounts") return server.accounts();
 		if (url.pathname === "/api/v1/projects/demo/task-launch") return json({ defaults: {
 			projectId: "demo", worker: url.searchParams.get("worker"), config: server.workerConfig,
@@ -2163,6 +2166,9 @@ it.each([false, true])("discloses markPending=%s for a manual event launch and f
 	});
 	await user.click(button("Run now"));
 	const modal = screen.getByRole("dialog");
+	expect(modal).toHaveTextContent("Manual input · No event is supplied");
+	expect(modal).toHaveTextContent("Full access");
+	expect(modal).toHaveTextContent("Host memories");
 	expect(modal).toHaveTextContent(permission);
 	expect(modal).toHaveTextContent(/2 drafts.*app\.api.*triage/);
 	expect(modal.textContent?.includes("pick them up immediately")).toBe(markPending);
@@ -2170,6 +2176,8 @@ it.each([false, true])("discloses markPending=%s for a manual event launch and f
 	await user.click(within(modal).getByRole("button", { name: "Preview full brief" }));
 	const brief = screen.getAllByRole("dialog").at(-1)!;
 	expect(brief).toHaveTextContent(permission);
+	expect(brief).toHaveTextContent("no event input");
+	expect(brief).not.toHaveTextContent("matching event");
 	expect(brief).toHaveTextContent("read the last successful version of state.json");
 	expect(brief).not.toHaveTextContent("Work items, automatic publishing");
 });
@@ -2737,4 +2745,286 @@ it("requires another review when a run advances the generation during confirmati
 	await screen.findByText(/Close and review the latest checkpoint/);
 	expect(button("Keep checkpoint")).toBeDisabled();
 	expect(writes).toHaveLength(0);
+});
+
+const trigger: Trigger = {
+	kind: "event", source: "ao.task.completed", permission: "automation.task-completions.read", scope: "demo", match: "all",
+	filters: [{ field: "taskType", operator: "equals", value: { text: "implementation" } }],
+};
+const subscription: Automation = { ...standalone, trigger, revision: 3, rrule: "", timezone: "", nextRunAt: "0001-01-01T00:00:00Z" };
+const root: Sample = {
+	id: "worker:1", occurredAt: completed.scheduledFor,
+	fields: {
+		taskId: { text: "worker" }, taskType: { text: "implementation" }, taskLink: { text: "ao://sessions/demo/worker" },
+		projectId: { text: "demo" }, outcome: { text: "completed" }, automationOrigin: { boolean: false }, epoch: { integer: 1 },
+	},
+};
+const examples = [
+	root, { ...root, id: "cancel", fields: { outcome: { text: "cancelled" } } },
+	{ ...root, id: "empty", fields: { taskType: { text: "" } } }, { ...root, id: "missing", fields: null },
+];
+const decisions = [
+	{ matched: true, reason: "matched" }, { matched: false, reason: "required" },
+	{ matched: false, reason: "filter" }, { matched: false, reason: "filter" },
+];
+const taskEntry: Entry = {
+	health: { checkedAt: completed.scheduledFor, nextPollAt: morning.nextRunAt, more: false, gaps: 0 },
+	source: {
+		id: "ao.task.completed", scope: "demo", permission: trigger.permission, examples,
+		fields: [
+			{ name: "taskType", type: "text", operators: ["equals", "differs", "contains"] },
+			{ name: "epoch", type: "integer", operators: ["equals"] },
+			{ name: "automationOrigin", type: "boolean", operators: ["equals", "differs"] },
+		],
+	},
+};
+const sourceList = () => json({ sources: [taskEntry, { ...taskEntry, source: { ...taskEntry.source, scope: "other" } }] });
+async function choose(user: ReturnType<typeof userEvent.setup>, name: string, option: string) {
+	await user.click(button(name));
+	await user.click(await screen.findByRole("menuitem", { name: option }));
+}
+
+it("previews draft-only access when the event changes and restores pending access on revert", async () => {
+	const { user } = await authoring({ ...subscription, draftGrant: pendingGrant }, capabilities, url => {
+		if (url.pathname.endsWith("/sources")) return sourceList();
+		if (url.pathname.endsWith("/events/preview")) return json({ decisions });
+		return undefined;
+	});
+	await screen.findByText("Listening");
+	await user.click(button("Edit"));
+	const summary = screen.getByRole("complementary");
+	expect(summary).toHaveTextContent("pick them up immediately");
+	input("Value", "planning");
+	expect(summary).toHaveTextContent("Drafts only");
+	await user.click(button("Preview full brief"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Drafts only");
+	await user.click(button("Done"));
+	input("Value", "implementation");
+	expect(summary).toHaveTextContent("pick them up immediately");
+	await choose(user, "Source project", "other");
+	expect(summary).toHaveTextContent("Drafts only");
+});
+
+it("keeps timer and event drafts independent of the agent, memory and target and sends only the selected trigger", async () => {
+	const agent = { ...deepseek, memoryStatus: "available", memoryScope: "host", memoryKey: "home" };
+	const { user, writes, calls } = await authoring({ ...standalone, useMemories: true, memoryScope: "host" },
+		{ ...capabilities, agents: [agent], versions: false, runDetail: false }, url => {
+			if (url.pathname.endsWith("/sources")) return sourceList();
+			if (url.pathname.endsWith("/events/preview")) return json({ decisions });
+			return undefined;
+		});
+	await user.click(button("Edit"));
+	input("At", "14:30");
+	await screen.findByRole("button", { name: "Trigger" });
+	await choose(user, "Trigger", "AO · Task completed");
+	await choose(user, "Source project", "other");
+	await user.click(button("Match any"));
+	await user.click(button("Add filter"));
+	expect(button("Save changes")).toBeDisabled();
+	expect(screen.queryByText("Test filters")).toBeNull();
+	await choose(user, "Field", "Epoch");
+	await user.click(button("Condition"));
+	expect(screen.queryByRole("menuitem", { name: "Contains" })).toBeNull();
+	await user.keyboard("{Escape}");
+	input("Value", "9007199254740993");
+	expect(button("Save changes")).toBeDisabled();
+	await choose(user, "Field", "Automation origin");
+	await choose(user, "Value", "false");
+	await user.click(button("Remove filter"));
+	expect(button("Add filter")).toHaveFocus();
+	expect(button("Match all")).toHaveAttribute("aria-pressed", "true");
+	await user.click(button("Add filter"));
+	input("Value", "implementation");
+	await choose(user, "Trigger", "Schedule");
+	expect(screen.getByLabelText("At")).toHaveValue("14:30");
+	await choose(user, "Trigger", "AO · Task completed");
+	expect(button("Source project")).toHaveTextContent("other");
+	expect(screen.getByLabelText("Value")).toHaveValue("implementation");
+	await choose(user, "Source project", "demo");
+	expect(screen.getByRole("complementary")).toHaveTextContent("Host memories");
+	await screen.findByText("1 of 4 examples matched.");
+	await user.click(button("Save changes"));
+	await screen.findByText("Listening");
+	expect(writes).toEqual([{ requestId: expect.any(String), expectedRevision: 1, trigger }]);
+	expect(calls.filter(call => call.includes("capabilities?projectId"))).toHaveLength(0);
+	expect(screen.queryByRole("tab", { name: "Run context" })).toBeNull();
+	expect(screen.getByRole("tab", { name: "Checks" })).toBeVisible();
+	await user.click(button("Edit"));
+	await choose(user, "Trigger", "Schedule");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[1]).toMatchObject({ expectedRevision: 2, trigger: { kind: "timer" }, timezone: expect.any(String), rrule: preview.rrule });
+});
+
+it("tests only catalog examples, ignores late decisions and explains cancellations and absent or empty facts", async () => {
+	const late = Promise.withResolvers<Response>();
+	const bodies: unknown[] = [];
+	const { user, writes, previews, calls } = await authoring(subscription, capabilities, (url, request) => {
+		if (url.pathname.endsWith("/sources")) return sourceList();
+		if (url.pathname.endsWith("/events/preview")) return request.json().then(body => {
+			bodies.push(body);
+			return bodies.length === 1 ? late.promise : json({ decisions });
+		});
+		return undefined;
+	});
+	await screen.findByText("Listening");
+	await user.click(button("Edit"));
+	await waitFor(() => expect(bodies).toHaveLength(1));
+	input("Value", "planning");
+	await user.click(button("Test filters"));
+	const modal = within(screen.getByRole("dialog"));
+	expect(await modal.findByText(/Would run/)).toBeVisible();
+	await act(async () => late.resolve(json({ decisions: decisions.map(() => decisions[1]) })));
+	expect(modal.getByText(/poll position will stay unchanged/)).toBeVisible();
+	expect(modal.getByText(/Task was cancelled/)).toBeVisible();
+	expect(modal.getByText("Empty")).toBeVisible();
+	expect(modal.getAllByText("Missing").length).toBeGreaterThan(0);
+	expect(modal.getByText(/Would run/)).toBeVisible();
+	expect(bodies[0]).toEqual({ automationId: subscription.id, samples: examples, trigger });
+	expect(bodies[1]).toMatchObject({ trigger: { filters: [{ value: { text: "planning" } }] } });
+	await user.keyboard("{Escape}");
+	await waitFor(() => expect(button("Test filters")).toHaveFocus());
+	expect(previews).toHaveLength(0);
+	expect(writes).toHaveLength(0);
+	expect(calls.filter(call => call.startsWith("POST"))).toEqual(Array(2).fill("POST https://a.test" + path + "/events/preview"));
+});
+
+it("shows committed evidence and restores Checks focus after a run and the source task", async () => {
+	let shifted = false;
+	const check = { reason: "matched", runId: "run-1", event: root, eventId: root.id, stream: "ao.task.completed@demo",
+		sequence: 2, revision: 2, checkedAt: completed.scheduledFor };
+	const { user, onSession, disconnect } = await authoring(subscription, capabilities, url => {
+		if (url.pathname.endsWith("/sources")) return sourceList();
+		if (url.pathname.endsWith("/checks") && shifted && !url.searchParams.has("cursor")) return json({
+			checks: [{ ...check, sequence: 3, runId: undefined, eventId: "new", event: undefined, reason: "filter" }], nextCursor: "older",
+		});
+		if (url.pathname.endsWith("/checks")) return json({ checks: [check, {
+			...check, reason: "origin", sequence: 1, runId: undefined, event: undefined, eventId: "skip",
+		}] });
+		if (url.pathname.endsWith("/versions")) return json({ versions: [{ ...subscription, automationId: subscription.id, revision: 2,
+			trigger: { ...trigger, filters: [{ field: "epoch", operator: "equals", value: { integer: 1 } }] } }] });
+		if (url.pathname.endsWith("/runs/run-1")) return json({ run: {
+			...completed, automationId: subscription.id, source: "event", revision: 2, sessionId: undefined, attemptCount: 1,
+		} });
+		if (url.pathname.endsWith("/sessions/worker")) return json({ session: { id: "worker", projectId: "demo" } });
+		return undefined;
+	});
+	onSession.mockImplementation((projectId, sessionId, hostId) => router.navigate(sessionNavigateTarget(projectId, sessionId, hostId)));
+	await screen.findByText("Listening");
+	expect(screen.getByText(/Every 15 seconds/)).toBeVisible();
+	expect(screen.getByText(/Last check ·/)).toBeVisible();
+	expect(screen.getByText(/Next check ·/)).toBeVisible();
+	expect(screen.queryByText("Next run")).toBeNull();
+	await user.click(screen.getByRole("tab", { name: "Checks" }));
+	await user.click(await screen.findByText("Matched · v2"));
+	expect((await screen.findAllByText("epoch equals 1"))[0]).toBeVisible();
+	expect(screen.getByText("Skipped · Automation origin excluded · v2")).toBeVisible();
+	await user.click(button("View run run-1"));
+	await screen.findByText("Run run-1");
+	back();
+	await waitFor(() => expect(button("View run run-1")).toHaveFocus());
+	await user.click(button("View source task"));
+	await screen.findByText("Linked transcript");
+	expect(onSession).toHaveBeenCalledWith("demo", "worker", "a");
+	shifted = true;
+	await act(async () => { router.history.back(); });
+	await waitFor(() => expect(button("View source task")).toHaveFocus());
+	expect(screen.getByRole("tab", { name: "Checks", selected: true })).toBeVisible();
+	await disconnect();
+	expect(await screen.findByText(/Last known checks may be stale/)).toBeVisible();
+	expect(screen.queryByText("Test filters")).toBeNull();
+	expect(button("View source task")).toBeDisabled();
+});
+
+it("keeps paused and missing sources distinct from empty checks and protects unknown triggers", async () => {
+	let old = false;
+	const { user, server, previews, writes } = await authoring({ ...subscription, enabled: false }, capabilities, url => {
+		if (url.pathname.endsWith("/sources")) return old ? json({ code: "NOT_IMPLEMENTED" }, 404) : sourceList();
+		if (url.pathname.endsWith("/checks")) return json({ checks: [] });
+		return undefined;
+	});
+	await screen.findByText(/Polling paused/);
+	expect(screen.queryByText(/Next check/)).toBeNull();
+	await user.click(screen.getByRole("tab", { name: "Checks" }));
+	expect(await screen.findByText("No events checked yet")).toBeVisible();
+	old = true;
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations"] }); });
+	expect(await screen.findByText(/Source unavailable/)).toBeVisible();
+	expect(button("Edit")).toBeDisabled();
+	expect(screen.queryByText("Test filters")).toBeNull();
+	server.item = { ...subscription, revision: 4, trigger: { kind: "future" } as unknown as Trigger };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations"] }); });
+	expect(await screen.findByText(/Unknown trigger · future/)).toBeVisible();
+	expect(screen.queryByText("Next run")).toBeNull();
+	expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+	expect(writes).toHaveLength(0);
+	expect(previews).toHaveLength(0);
+});
+
+it("creates a task subscription with typed any filters after a failed preview, without a timer or a matching sample", async () => {
+	let failed = true;
+	const { user, writes } = await authoring(undefined, capabilities, url => {
+		if (url.pathname.endsWith("/sources")) return sourceList();
+		if (url.pathname.endsWith("/events/preview")) return failed ? json({ code: "UNAVAILABLE" }, 503) :
+			json({ decisions: decisions.map(() => decisions[2]) });
+		return undefined;
+	});
+	await user.click(button("New automation"));
+	input("Name", "Digest");
+	input("Instructions", "Review the completed task.");
+	await screen.findByRole("button", { name: "Trigger" });
+	await choose(user, "Trigger", "AO · Task completed");
+	await choose(user, "Source project", "demo");
+	await user.click(button("Match any"));
+	expect(button("Create automation")).toBeDisabled();
+	await user.click(button("Add filter"));
+	await choose(user, "Field", "Epoch");
+	input("Value", "5");
+	await user.click(button("Add filter"));
+	await user.click(screen.getAllByRole("button", { name: "Field" })[1]);
+	await user.click(await screen.findByRole("menuitem", { name: "Automation origin" }));
+	await choose(user, "Value", "false");
+	await screen.findByText("Preview unavailable.");
+	expect(button("Create automation")).toBeDisabled();
+	await user.click(button("Test filters"));
+	failed = false;
+	await user.click(button("Retry preview"));
+	expect(await within(screen.getByRole("dialog")).findByText(/No examples matched/)).toBeVisible();
+	await user.click(button("Done"));
+	await waitFor(() => expect(button("Create automation")).toBeEnabled());
+	await user.click(button("Create automation"));
+	await screen.findByText("Listening");
+	expect(writes[0]).toMatchObject({ target: "standalone", harness: deepseek.harness, approvalMode: "auto", useMemories: false,
+		trigger: { ...trigger, match: "any", filters: [
+			{ field: "epoch", operator: "equals", value: { integer: 5 } },
+			{ field: "automationOrigin", operator: "equals", value: { boolean: false } },
+		] },
+	});
+	for (const key of ["rrule", "cron", "timezone", "projectId"]) expect(writes[0]).not.toHaveProperty(key);
+});
+
+it("edits only the read scope on a project worker and tests saved samples without launching a run", async () => {
+	const item: Automation = { ...subscription, target: "worktree", projectId: "demo", useMemories: true, memoryScope: "project" };
+	const caps = { ...capabilities, workspaceProjects: { demo: "Target" },
+		agents: [{ ...deepseek, memoryStatus: "available", memoryScope: "project", memoryKey: "folder" }] };
+	const { user, writes, previews, calls } = await authoring(item, caps, url => {
+		if (url.pathname.endsWith("/sources")) return sourceList();
+		if (url.pathname.endsWith("/events/preview")) return json({ decisions });
+		return undefined;
+	});
+	await screen.findByText("Listening");
+	await user.click(button("Test filters"));
+	expect(await screen.findByText("1 of 4 examples matched.")).toBeVisible();
+	await user.click(button("Done"));
+	expect(writes).toHaveLength(0);
+	await user.click(button("Edit"));
+	await choose(user, "Source project", "other");
+	await screen.findByText("1 of 4 examples matched.");
+	expect(screen.getByRole("complementary")).toHaveTextContent("Project memories");
+	await user.click(button("Save changes"));
+	await screen.findByText("Listening");
+	expect(writes).toEqual([{ trigger: { ...trigger, scope: "other" }, expectedRevision: 3, requestId: expect.any(String) }]);
+	expect(calls.some(call => call.includes("projectId=other"))).toBe(false);
+	expect(previews).toHaveLength(0);
 });

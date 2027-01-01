@@ -26,7 +26,8 @@ const keys = Object.keys(fields) as Field[];
 function value(version: Version, field: Field) {
 	if (field === "trigger") {
 		const trigger = version.trigger;
-		if (trigger?.kind !== "event") return "Timer";
+		if (!trigger || trigger.kind === "timer") return "Timer";
+		if (trigger.kind !== "event") return JSON.stringify(trigger);
 		const filters = eventFilters(trigger);
 		if (!filters.length) return eventSummary(trigger);
 		return [eventSummary(trigger), trigger.match === "any" ? "Match any filter" : "Match all filters", ...filters].join("\n");
@@ -49,7 +50,7 @@ function value(version: Version, field: Field) {
 export function SavedSettings({ version }: { version: Version }) {
 	const visible = keys.filter(key => {
 		if (key === "prompt" || (key === "projectId" && version.target === "standalone") || (key === "mode" && !version.mode)) return false;
-		return version.trigger?.kind === "event" ? key !== "rrule" && key !== "timezone" : key !== "trigger";
+		return version.trigger && version.trigger.kind !== "timer" ? key !== "rrule" && key !== "timezone" : key !== "trigger";
 	});
 	return <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
 		{visible.map(field => <div key={field} className="contents">

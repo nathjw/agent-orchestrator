@@ -1,3 +1,4 @@
+import { sameTrigger, taskCompletion } from "./automation-events";
 import { conversationError, conversationSource, type ConversationProblem } from "../../../../packages/product-ui/src/schedule-conversation";
 import { checkpointText, type FilePin } from "../../../../packages/product-ui/src/schedule-file";
 import { findReceipt, newRun, type Decision } from "../../../../packages/product-ui/src/automation-control";
@@ -154,10 +155,10 @@ export function useAutomationRuns(host: RemoteHost, automationId: string | undef
 	});
 }
 
-export function useAutomationVersions(host: RemoteHost, automationId: string) {
+export function useAutomationVersions(host: RemoteHost, automationId: string, enabled = true) {
 	const base = options(host);
 	return useInfiniteQuery({
-		...base,
+		...base, enabled: base.enabled && enabled,
 		queryKey: [...base.queryKey, automationId, "versions"],
 		initialPageParam: undefined as string | undefined,
 		queryFn: async ({ signal, pageParam }) => {
@@ -328,7 +329,7 @@ export async function saveAutomation(host: RemoteHost, write: Write, base?: Auto
 	const { automation } = read(host, result);
 	const target = write.body.target ?? base?.target;
 	const projectId = target === "standalone" ? "" : write.body.projectId ?? base?.projectId;
-	if (!automation?.id || !!automation.continueConversation !== (write.body.continueConversation ?? !!base?.continueConversation) ||
+	if (!automation?.id || !sameTrigger(automation.trigger, write.body.trigger ?? base?.trigger) || !!automation.continueConversation !== (write.body.continueConversation ?? !!base?.continueConversation) ||
 		!!automation.compactAfterSuccess !== (write.body.compactAfterSuccess ?? !!base?.compactAfterSuccess) ||
 		write.body.checkpointName != null && (automation.checkpointName || "") !== write.body.checkpointName || automation.target !== target || automation.projectId !== projectId || !(automation.revision > 0) ||
 		(write.id !== undefined && automation.id !== write.id)) throw new Error("Invalid automation receipt.");
@@ -367,4 +368,67 @@ export async function controlAutomation(host: RemoteHost, d: Decision, check: bo
 		throw new SaveRejected(apiErrorMessage(result.error, "Request declined. Review settings and refresh."), apiErrorCode(result.error));
 	}
 	return read(host, result);
+}
+
+export function useTaskSources(host: RemoteHost, enabled: boolean) {
+	const base = options(host);
+	return useQuery({
+		...base, enabled: base.enabled && enabled,
+		queryKey: [...base.queryKey, { taskSources: true }],
+		queryFn: async ({ signal }) => {
+			const { sources } = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/sources", { signal }));
+			if (!Array.isArray(sources)) throw new UnsupportedRead("Event sources unavailable.");
+			return sources.filter(({ source, health }) => source.id === taskCompletion && source.permission && source.scope && health && Array.isArray(source.fields));
+		},
+	});
+}
+
+export function useEventPreview(host: RemoteHost, body?: components["schemas"]["PreviewEventsRequest"], revision?: number) {
+	const base = options(host);
+	return useQuery({
+		...base, enabled: base.enabled && !!body?.samples.length,
+		queryKey: [...base.queryKey, { eventPreview: body, revision }],
+		gcTime: 0, refetchInterval: false,
+		queryFn: async ({ signal }) => {
+			await new Promise(resolve => setTimeout(resolve, 250));
+			signal.throwIfAborted();
+			if (!body || !currentConnection(host)) throw new Error("Host connection changed.");
+			const { decisions } = read(host, await clientForHost(host.hostId).POST("/api/v1/automations/events/preview", { signal, body }));
+			if (decisions?.length !== body.samples.length || decisions.some(d => typeof d.matched !== "boolean" || !d.reason))
+				throw new Error("Incomplete event preview.");
+			return decisions;
+		},
+	});
+}
+
+export function useEventChecks(host: RemoteHost, automationId: string) {
+	const base = options(host);
+	return useInfiniteQuery({
+		...base,
+		queryKey: [...base.queryKey, automationId, "checks"],
+		initialPageParam: undefined as string | undefined,
+		queryFn: async ({ signal, pageParam }) => {
+			const page = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/{automationId}/checks", {
+				signal, params: { path: { automationId }, query: { cursor: pageParam, limit: 25 } },
+			}));
+			if (!Array.isArray(page.checks) || page.checks.some(row => row.event && row.event.id !== row.eventId))
+				throw new Error("Invalid event check evidence.");
+			if (page.nextCursor && page.nextCursor === pageParam) throw new Error("The host repeated a check cursor.");
+			return page;
+		},
+		getNextPageParam: (page, _pages, _cursor, cursors) =>
+			page.nextCursor && !cursors.includes(page.nextCursor) ? page.nextCursor : undefined,
+	});
+}
+
+// Checks identify an occurrence by ID and revision, without its scheduled
+// instant or current status. Resolve that receipt before opening RunRecord.
+export async function checkedRun(host: RemoteHost, automationId: string, runId: string, revision: number) {
+	if (!currentConnection(host)) throw new Error("Host connection changed.");
+	const { run } = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/{automationId}/runs/{runId}", {
+		signal: AbortSignal.timeout(30_000), params: { path: { automationId, runId } },
+	}));
+	if (run?.id !== runId || run.automationId !== automationId || run.source !== "event" || (run.releasedFrom ?? run.revision) !== revision)
+		throw new Error("The host returned a different event run.");
+	return run;
 }
