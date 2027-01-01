@@ -2310,7 +2310,9 @@ async function checkOpenings({ page, button, back, shot, unfold }) {
 			} })),
 		} });
 		const pr = source(true);
-		window.taskSources = [github, source(false), pr];
+		const other = "b".repeat(64);
+		const unused = source(false);
+		window.taskSources = [github, unused, pr, { health, source: { ...pr.source, resource: "tools/web", scope: other } }];
 		window.inspection = true;
 		const previous = window.automationReply;
 		window.automationReply = (op, args, reply) => {
@@ -2321,6 +2323,17 @@ async function checkOpenings({ page, button, back, shot, unfold }) {
 				window.previewed = args.body;
 				return ok({ decisions: args.body.samples.map((_, i) => ({ matched: !i, reason: !i ? "matched" :
 					args.body.trigger.source === pr.source.id ? "filter" : "required" })) });
+			}
+			if (op === "listAutomationVersions") {
+				const saved = JSON.parse(sessionStorage.schedules).find(row => row.id === args.automationId);
+				return ok({ versions: [scope, other].map((scope, i) => ({
+					...saved, automationId: saved.id, revision: 2 - i, savedAt: at, trigger: { ...saved.trigger, scope },
+				})) });
+			}
+			if (op === "resyncAutomationSource") {
+				window.resynced = args.body;
+				unused.health = { ...health, gaps: 3 };
+				return ok(unused.health);
 			}
 			if (op === "listAutomationChecks") return ok({ checks: pr.source.examples.map((event, i) => ({
 				sequence: 3 - i, revision: 1, event, eventId: event.id, stream: pr.source.id + "@" + scope,
@@ -2378,7 +2391,29 @@ async function checkOpenings({ page, button, back, shot, unfold }) {
 	await back();
 	await page.getByText("PR #434 · main").waitFor();
 	await shot("opening-light");
+	await button("Versions").tap();
+	await button(/Version 1/).tap();
+	await page.getByText(/tools\/web.*→.*tools\/app/).waitFor();
+	await shot("opening-versions");
+	await back();
+	await button("Checks").tap();
+	await back();
+	await page.evaluate(() => {
+		window.taskSources[1].health = { more: false, gaps: 3, resyncRequired: true };
+		window.ordered("");
+	});
+	await button("Event sources").tap();
+	await button("Review resync").tap();
+	await page.getByText(/0 automations affected/).waitFor();
+	await shot("opening-gap");
+	await button("Resume from now").tap();
+	await page.getByText("GitHub · Issue opened · tools/app").waitFor({ state: "hidden" });
+	assert.deepEqual(await page.evaluate(() => window.resynced), {
+		source: "github.issue.opened", scope: "a".repeat(64), expectedGaps: 3,
+	});
 	await unfold();
+	await button(/Review openings/).tap();
+	await button("Checks").tap();
 	await page.getByText("PR #434 · main").waitFor();
 	console.log("Issue and PR switch, preview, Back, typed save, Checks and split view passed");
 }

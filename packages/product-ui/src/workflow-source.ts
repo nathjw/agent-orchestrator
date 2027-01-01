@@ -137,6 +137,16 @@ export function openingEntry({ source, health }: Catalog) {
 		!!health && Number.isSafeInteger(health.gaps) && health.gaps >= 0;
 }
 
+// Resolve names only from the caller’s host catalog. A saved scope can
+// outlive its connection, or refer to another grant for the same repo.
+export function openingRepository(source: string, scope?: string, entries: Catalog[] = []) {
+	if (!scope) return "Choose repository";
+	const name = entries.find(e => e.source.id === source && e.source.scope === scope && openingEntry(e))?.source.resource;
+	if (!name) return "Scope " + scope;
+	const ambiguous = entries.some(e => e.source.id === source && e.source.scope !== scope && e.source.resource === name);
+	return ambiguous ? name + " · " + scope : name;
+}
+
 export function openingTitle(event?: Sample) {
 	const f = event?.fields;
 	const n = f?.number?.integer;

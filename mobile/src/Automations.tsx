@@ -126,7 +126,7 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 					return !!group.length && <Fragment key={String(enabled)}>
 						<h3>{archived ? "Archived" : enabled ? "Active" : "Paused"}</h3>
 						<div className="schedule-rows">{group.map(row => {
-							const label = timer(row.trigger) ? scheduleLabel(row.rrule) : triggerLabel(row.trigger, client);
+							const label = timer(row.trigger) ? scheduleLabel(row.rrule) : triggerLabel(row.trigger, client, author.entries);
 							const selected = nav.automation;
 							return <button className="task-row" key={row.id} data-anchor={row.id} data-created={row.createdAt}
 								aria-pressed={selected?.automationId === row.id && selected.createdAt === row.createdAt}
@@ -379,7 +379,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 				</> : versions ? <>
 					<ReadStatus query={saved} name="version history" client={client} />
 					{saved.verified && !saved.value?.rows.length && <p>No saved versions available.</p>}
-					{!!saved.value?.rows.length && <VersionList rows={saved.value.rows} current={definition} host={host.label}
+					{!!saved.value?.rows.length && <VersionList entries={author.entries} rows={saved.value.rows} current={definition} host={host.label}
 						more={saved.value.cursor ? saved.more : undefined} disabled={!saved.verified || !!saved.loading} />}
 				</> : runs ? <>
 					<div className="review-tabs" role="group" aria-label="Run status">

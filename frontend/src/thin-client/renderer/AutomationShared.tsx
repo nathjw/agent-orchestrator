@@ -1,5 +1,6 @@
 import { linearRule, linearSource } from "../../../../packages/product-ui/src/linear-source";
-import { openingFor, workflowSource, workflowTitle } from "../../../../packages/product-ui/src/workflow-source";
+import type { Entry } from "./automation-events";
+import { openingRepository, openingFor, workflowSource, workflowTitle } from "../../../../packages/product-ui/src/workflow-source";
 import { AlertTriangle, LoaderCircle, Server } from "../../renderer/components/app-icons";
 import { Button } from "../../renderer/components/ui/button";
 import { Skeleton } from "../../renderer/components/ui/skeleton";
@@ -21,10 +22,10 @@ export function time(value: string, zone: string, exact = false) {
 	}
 }
 
-export function eventSummary(trigger: NonNullable<Automation["trigger"]>) {
+export function eventSummary(trigger: NonNullable<Automation["trigger"]>, entries?: Entry[]) {
 	if (trigger.source === linearSource) return "Linear · " + linearRule(trigger);
 	const opening = openingFor(trigger.source);
-	if (opening) return opening.title;
+	if (opening) return opening.title + " · " + openingRepository(opening.source, trigger.scope, entries);
 	if (trigger.source === workflowSource) return workflowTitle + " · " + trigger.scope?.split(".")[1];
 	return [trigger.source, trigger.scope].filter(Boolean).join(" · ");
 }

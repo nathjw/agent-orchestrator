@@ -4004,3 +4004,54 @@ it("switches GitHub opening kinds at a verified repository without carrying filt
 		permission: "automation.github-pulls.read", match: "all", filters: [{ field: "draft", operator: "equals", value: { boolean: false } }] } }));
 	expect(reads).toEqual(["repositories", "repositories"]);
 });
+
+function issueEntry(scope: string, resource: string): Entry {
+	return { health: workflowHealth, source: { id: "github.issue.opened", permission: "automation.github-issues.read", scope, resource,
+		fields: [{ name: "label", type: "text", operators: ["equals"] }] } };
+}
+
+it("can resync a GitHub opening gap with zero consumers", async () => {
+	const resyncs: unknown[] = [];
+	const issue = issueEntry(rootScope, "org/app");
+	const { user } = await authoring(undefined, capabilities, (url, request) => {
+		if (url.pathname.endsWith("/sources")) return json({ sources: [githubRoot,
+			{ ...issue, health: { ...workflowHealth, gaps: 4, resyncRequired: !resyncs.length } }] });
+		if (url.pathname.endsWith("/resync")) return request.json().then(body => {
+			resyncs.push(body);
+			return json({ ...workflowHealth, gaps: 4 });
+		});
+		return undefined;
+	});
+	await user.click(await screen.findByRole("button", { name: "Event sources" }));
+	await user.click(await screen.findByRole("button", { name: "Review resync" }));
+	expect(screen.getByRole("dialog")).toHaveTextContent("0 automations affected");
+	await user.click(button("Resume from now"));
+	await waitFor(() => expect(resyncs).toEqual([{ source: issue.source.id, scope: rootScope, expectedGaps: 4 }]));
+	await waitFor(() => expect(screen.queryByText("GitHub · Issue opened · org/app")).toBeNull());
+});
+
+it("distinguishes GitHub opening repositories with identical filters in edits and versions", async () => {
+	const other = "b".repeat(64);
+	const entries = [issueEntry(rootScope, "org/app"), issueEntry(other, "org/web")];
+	const repositories = entries.map(({ source }, i) => ({ id: String(i + 1), scope: source.scope, name: source.resource }));
+	const initial = { ...subscription, trigger: { ...githubTrigger, scope: rootScope, source: entries[0].source.id,
+		permission: entries[0].source.permission, filters: [{ field: "label", operator: "equals" as const, value: { text: "bug" } }] } };
+	const { user } = await authoring(initial, capabilities, url => {
+		if (url.pathname.endsWith("/sources")) return json({ sources: [...entries, ...entries.map(({ source }) => ({
+			...githubRoot, source: { ...githubRoot.source, resource: source.resource, scope: source.scope },
+		}))] });
+		if (url.pathname.endsWith("/workflows")) return json({ health: workflowHealth, repositories });
+		if (url.pathname.endsWith("/versions")) return json({ versions: [other, rootScope].map((scope, i) => ({
+			...initial, revision: 4 - i, automationId: initial.id, savedAt: initial.updatedAt, trigger: { ...initial.trigger, scope },
+		})) });
+		return undefined;
+	});
+	await user.click(await screen.findByRole("tab", { name: "Versions" }));
+	await user.click(await screen.findByRole("button", { name: /Version 4/ }));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/org\/app.*→.*org\/web/);
+	await user.click(button("Done"));
+	await user.click(button("Edit"));
+	await screen.findByRole("button", { name: "Repository" });
+	await choose(user, "Repository", "org/web");
+	expect(screen.getByRole("complementary")).toHaveTextContent(/org\/app.*→.*org\/web/);
+});

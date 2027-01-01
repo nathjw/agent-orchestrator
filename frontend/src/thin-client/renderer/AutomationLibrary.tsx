@@ -531,7 +531,7 @@ function Detail({
 					<TabsContent value="Runs">
 						{!loadingCaps && <HistoryList {...runProps} view={view} update={update} target={target} runsReady={runsReady} />}
 					</TabsContent>
-					{caps?.versions && <TabsContent value="Versions"><Versions host={host} item={item} /></TabsContent>}
+					{caps?.versions && <TabsContent value="Versions"><Versions host={host} item={item} entries={connected && !catalog.error ? catalog.data : undefined} /></TabsContent>}
 				</div>
 				<aside className="min-w-0 space-y-4 border-t pt-5 @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-6">
 					<h2 className="font-semibold">Agent instructions</h2>

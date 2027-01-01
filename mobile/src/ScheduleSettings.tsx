@@ -9,7 +9,7 @@ import { eventName, scopeName, triggerLabel } from "./automationEvents";
 import { conversationSummary, disposable, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
 import { useMemo } from "react";
 import { CalendarClock, Clock, Layers, ShieldCheck } from "lucide-react";
-import type { Automation, AutomationRun, AutomationCapabilities, AutomationPreview, ScheduleSelection } from "./client";
+import type { EventEntry, Automation, AutomationRun, AutomationCapabilities, AutomationPreview, ScheduleSelection } from "./client";
 import { Choice, ProviderFields } from "./WorkFields";
 import { LaunchApproval } from "./LaunchApproval";
 import { MemorySwitch } from "./LaunchMemories";
@@ -242,8 +242,9 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 	];
 }
 
-export function AgentBrief({ draftGrant, policy, source, savedFile, prompt, trigger, preview, enabled, close, profile, agent, project, schedule }: {
+export function AgentBrief({ entries, draftGrant, policy, source, savedFile, prompt, trigger, preview, enabled, close, profile, agent, project, schedule }: {
 	schedule?: Automation;
+	entries?: EventEntry[];
 	draftGrant?: Automation["draftGrant"];
 	source?: AutomationRun; policy?: Conversation; savedFile?: string | null;
 	project: string;
@@ -254,7 +255,7 @@ export function AgentBrief({ draftGrant, policy, source, savedFile, prompt, trig
 	const conversation = conversationSummary(selected, switched);
 	const file = savedFile === undefined ? schedule?.checkpointName : savedFile;
 	return <Sheet title="Agent brief" close={close} actions={<button onClick={close}>Done</button>}>
-		{preview ? <span className="automation-instant"><CalendarClock />{join(!enabled && "Paused · Schedule while active", scheduleClock(preview.timezone)(preview.nextRuns[0]), preview.timezone)}</span> : <strong>{triggerLabel(trigger)}</strong>}
+		{preview ? <span className="automation-instant"><CalendarClock />{join(!enabled && "Paused · Schedule while active", scheduleClock(preview.timezone)(preview.nextRuns[0]), preview.timezone)}</span> : <strong>{triggerLabel(trigger, undefined, entries)}</strong>}
 		<dl className="review-facts"><LaunchFacts row={profile} agent={agent} /></dl>
 		<strong>{project || "No repository"}</strong>
 		<Checkouts project={project} rows={preview?.repositories} />

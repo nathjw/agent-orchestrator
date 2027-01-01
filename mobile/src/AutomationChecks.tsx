@@ -39,7 +39,7 @@ export function EventStatus({ row, entry, current, failed, client, refresh, line
 				<details className="attempt-reference"><summary>Exact rule</summary>{linearRule(t)}</details>
 				<small>{linearCadence} {linearBaseline} {entry?.source.coverage || linearCoverage}</small>
 				{current && !linear.loading && (linear.error || !entry) && <p role="alert">{linear.error || disconnected}</p>}
-			</> : <small>{join(entry?.source.resource, triggerLabel(t, client, false))}</small>}
+			</> : <small>{join(!opening && entry?.source.resource, triggerLabel(t, client, entry && [entry], false))}</small>}
 			{supported && !linear && <small>Read-only source · Polled by the host</small>}
 			{health && <>
 				<small>Last poll · {health.checkedAt ? pollTime(health.checkedAt) : "Pending"}</small>

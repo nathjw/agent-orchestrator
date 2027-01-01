@@ -81,9 +81,9 @@ function Source<T extends Consumer>({ entry: { source, health }, owner, items, c
 export function EventSources<T extends Consumer>(props: Props<T>) {
 	const { entries, items } = props;
 	const subscribed = new Set(entries.filter(e => e.source.workflowId || e.source.labelId).map(e => e.source.scope.split(".")[0]));
-	const rows = entries.filter(({ source }) => source.id === workflowSource || source.id === linearSource
+	const rows = entries.filter(({ source, health }) => source.id === workflowSource || source.id === linearSource
 		? !(source.discoverWorkflows || source.discoverLinear) || !subscribed.has(source.scope)
-		: items.some(item => item.trigger?.source === source.id && item.trigger.scope === source.scope));
+		: (openingFor(source.id) && health.resyncRequired) || items.some(item => item.trigger?.source === source.id && item.trigger.scope === source.scope));
 	return <>
 		<p>The host checks for events. No inbound webhooks.</p>
 		{!entries.some(e => e.source.discoverWorkflows) && <p role="status" className="hint rounded-md bg-warning/10 p-3">{noConnection}</p>}

@@ -5,7 +5,7 @@ import { selectedWorkflow } from "../../../../packages/product-ui/src/workflow-s
 import { useWorkflowPicker } from "../../../../packages/product-ui/src/WorkflowPicker";
 import { EventCard, EventTest, TriggerFields, useFilterTest } from "./AutomationEvents";
 import { mergeSource } from "../../../../packages/product-ui/src/automation-merge";
-import { sameTrigger, supportedSource, triggerFor } from "./automation-events";
+import { type Entry, sameTrigger, supportedSource, triggerFor } from "./automation-events";
 import { DraftSettings, useDraftAccess } from "./AutomationDrafts";
 import { agentLabel } from "../../renderer/lib/agent-options";
 import { grantFields, draftPermission, downstream, pendingHelp, pendingEffect, pickupWarning, planningSettings, pendingDestination, pendingLimits, revokePending, pendingSupported } from "../../../../packages/product-ui/src/schedule-drafts";
@@ -52,11 +52,11 @@ type Props = {
 	reconnect?: () => void;
 };
 
-function Comparison({ label, draft }: { label: string; draft: Draft }) {
+function Comparison({ label, draft, entries }: { label: string; draft: Draft; entries: Entry[] }) {
 	return <section className="min-w-0 space-y-1 text-sm select-text [overflow-wrap:anywhere]">
 		<h3 className="font-semibold">{label}</h3>
 		<p>{draft.displayName} · {draft.enabled ? "Active" : "Paused"}</p>
-		<p className="whitespace-pre-wrap">{describe(draft)}{!draft.event && " · " + draft.timezone}</p>
+		<p className="whitespace-pre-wrap">{describe(draft, entries)}{!draft.event && " · " + draft.timezone}</p>
 		<p>{draft.projectId || "No repository"}</p>
 		<p>{[draft.harness, draft.accountId, draft.model, draft.effort].join(" · ")}</p>
 		<p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)}</p>
@@ -81,7 +81,10 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const renew = !toggle && !!(pending ? pending.write.body.draftGrant?.markPending :
 		draft.draftGrant?.markPending && pendingSupported(caps, draft.draftGrant));
 	const submitted = pending ? pending.write.body.draftGrant : grantFields(draft.draftGrant, base?.draftGrant, draft.projectId !== base?.projectId, renew).draftGrant;
-	const summary = changes(edit, submitted);
+	const pausing = toggle && !draft.enabled;
+	const catalog = useEventSources(host, !toggle || !pausing && draft.subscription?.linear !== undefined);
+	const entries = catalog.isError || host.status !== "connected" ? [] : catalog.data ?? [];
+	const summary = changes(edit, submitted, entries);
 	// Include text retained in inactive fields, but switching editor modes
 	// without changing the schedule needs no discard confirmation.
 	const dirty = !!pending || (!toggle && (summary.length > 0 ||
@@ -101,10 +104,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const online = host.status === "connected";
 	const available = online && supported(caps) && (base?.target !== "worktree" || !!caps?.worktree);
 	const options = caps ?? edit.capabilities;
-	const pausing = toggle && !draft.enabled;
 	const event = draft.event;
-	const catalog = useEventSources(host, !toggle || !pausing && draft.subscription?.linear !== undefined);
-	const entries = catalog.isError || !online ? [] : catalog.data ?? [];
 	const sub = draft.subscription;
 	const github = event && sub?.github;
 	const picker = useWorkflowPicker(online ? JSON.stringify([host.hostId, host.url, host.revision]) : "", entries,
@@ -325,7 +325,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			description={pausing ? pauseEffects : resumeEffects}
 			busy={busy} confirmDisabled={!ready} confirmLabel={action} onConfirm={submit} onOpenChange={open => { if (!open) leave(); }}>
 			<strong>{base.displayName}</strong>
-			<p>{event && base.trigger ? eventSummary(base.trigger) : `${describe(draft)} · ${draft.timezone}`}</p>
+			<p>{event && base.trigger ? eventSummary(base.trigger, entries) : `${describe(draft)} · ${draft.timezone}`}</p>
 			{feedback}
 			{!pausing && isLinear && <p>{linearFirstScan}</p>}
 			{!pausing && isLinear && !trigger && (linear.continueSearch ?
@@ -527,9 +527,9 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 				setConflict(false);
 				setError("");
 			}}>
-			{compareReady && caps && latest ? <Comparison label={`Current on host · v${latest.revision}`} draft={startEditing(caps, latest).draft} />
+			{compareReady && caps && latest ? <Comparison entries={entries} label={`Current on host · v${latest.revision}`} draft={startEditing(caps, latest).draft} />
 				: <Button variant="secondary" disabled={current.isFetching || !online} onClick={() => void current.refetch()}>Refresh host version</Button>}
-			<Comparison label={`Your edits · based on v${base.revision}`} draft={draft} />
+			<Comparison entries={entries} label={`Your edits · based on v${base.revision}`} draft={draft} />
 		</ConfirmDialog>}
 	</>;
 }

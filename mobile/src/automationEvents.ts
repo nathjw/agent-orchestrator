@@ -1,6 +1,6 @@
 import { knownLinear, linearEntry, linearPermission, linearRule, linearSource, linearTitle, selectedLinear } from "../../packages/product-ui/src/linear-source";
 import { workflowLabel } from "../../packages/product-ui/src/WorkflowPicker";
-import { openingEntry, openingFor, openingLabels, openingReason, openingValue, repositoryScope, savedWorkflow, selectedWorkflow, workflowEntry, workflowFields, workflowPermission, workflowScope, workflowSource, workflowTitle, type WorkflowSelection } from "../../packages/product-ui/src/workflow-source";
+import { openingRepository, openingEntry, openingFor, openingLabels, openingReason, openingValue, repositoryScope, savedWorkflow, selectedWorkflow, workflowEntry, workflowFields, workflowPermission, workflowScope, workflowSource, workflowTitle, type WorkflowSelection } from "../../packages/product-ui/src/workflow-source";
 import { mergeFields, mergeSource, mergePermission, mergeReason, repositoryScope as mergeScope } from "../../packages/product-ui/src/automation-merge";
 import { bridgeIdentifier } from "./automationModel";
 import { instant } from "./ChatTime";
@@ -133,7 +133,7 @@ export function timer(t: Trigger) {
 	return t === undefined || t?.kind === "timer" && Object.keys(t).length === 1;
 }
 
-export function triggerLabel(t: Trigger, client?: PairedClient, includeTitle = true) {
+export function triggerLabel(t: Trigger, client?: PairedClient, entries?: EventEntry[], includeTitle = true) {
 	if (!t || timer(t)) return "Schedule";
 	if (t.source === linearSource) return linearTitle + " · " + linearRule(t);
 	const opening = openingFor(t.source);
@@ -142,7 +142,8 @@ export function triggerLabel(t: Trigger, client?: PairedClient, includeTitle = t
 		[fieldLabels[r.field] ?? r.field, r.operator === "equals" ? "is" : r.operator === "differs" ? "is not" : r.operator,
 			openingValue(r.field, String(Object.values(r.value)[0]))].join(" ")) : [];
 	const match = t.match === "any" ? "Match any" : "Match all";
-	if (opening) return (includeTitle ? opening.title + " · " : "") + (rules.length ? match + " · " + rules.join(", ") : "All openings");
+	if (opening) return [includeTitle && opening.title, openingRepository(opening.source, t.scope, entries),
+		rules.length ? match + " · " + rules.join(", ") : "All openings"].filter(Boolean).join(" · ");
 	const github = t.source === workflowSource;
 	return [github ? workflowTitle : eventName(t.source), github ? workflowLabel(client, t.scope) ?? "Workflow " + t.scope.split(".")[1] : scopeName(t.scope),
 		rules.length ? match + " · " + rules.join(", ") : github ? "All completed attempts" : t.source === mergeSource ? "All eligible merges" : "All eligible tasks"].join(" · ");

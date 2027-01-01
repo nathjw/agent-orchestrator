@@ -1,4 +1,4 @@
-import { buildTrigger, removeRule } from "./automationEvents";
+import { buildTrigger, removeRule, triggerLabel } from "./automationEvents";
 import type { EventEntry } from "./client";
 import { expect, it } from "vitest";
 import { scheduleReview } from "../../packages/product-ui/src/schedule-workspace";
@@ -195,4 +195,16 @@ it.each([false, true])("round trips GitHub opening filters only with the selecte
 	expect(buildTrigger(draft, entry)).toEqual(trigger);
 	expect(buildTrigger(draft, { ...entry, source: { ...entry.source, permission: "automation.github-actions.read" } })).toBeUndefined();
 	expect(buildTrigger({ ...draft, rules: [{ field: pull ? "label" : "baseBranch", operator: "equals", input: "bad" }] }, entry)).toBeUndefined();
+});
+
+it("identifies GitHub opening repositories in comparisons even when only saved scopes remain", () => {
+	const entries: EventEntry[] = ["org/app", "org/web"].map((resource, i) => ({
+		health: { gaps: 0, more: false },
+		source: { id: "github.pull_request.opened", scope: (i ? "b" : "a").repeat(64), resource,
+			permission: "automation.github-pulls.read", fields: [{ name: "draft", type: "boolean", operators: ["equals"] }] },
+	}));
+	const triggers = entries.map(({ source }) => ({ kind: "event" as const, source: source.id, scope: source.scope, match: "all" as const,
+		permission: source.permission, filters: [{ field: "draft", operator: "equals" as const, value: { boolean: false } }] }));
+	expect(triggerLabel(triggers[0])).not.toBe(triggerLabel(triggers[1]));
+	for (const [i, t] of triggers.entries()) expect(triggerLabel(t, undefined, entries)).toContain(entries[i].source.resource);
 });

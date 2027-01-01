@@ -415,7 +415,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 			{!review.pendingScope && <p>{draftPermission(draftGrant)}</p>}
 			{review.description}
 		</Sheet>}
-		{panel === "brief" && (canPreview ? <AgentBrief source={source} policy={policy} savedFile={file} trigger={trigger} schedule={row} draftGrant={draftGrant} agent={agent}
+		{panel === "brief" && (canPreview ? <AgentBrief entries={entries} source={source} policy={policy} savedFile={file} trigger={trigger} schedule={row} draftGrant={draftGrant} agent={agent}
 			profile={profile} project={project} enabled={draft.enabled} prompt={prompt}
 			preview={preview && { ...preview, workerInstructions: instructions }} close={dismiss} /> :
 			<Sheet title="Agent brief" close={dismiss}><p role="status">{problem || "Checking schedule…"}</p></Sheet>)}
@@ -438,14 +438,14 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 			<p>{draftPermission(row.draftGrant)}</p>
 			<p>Saved file · {row.checkpointName || "Off"}</p>
 			<dl className="review-facts"><LaunchFacts row={row} /></dl>
-			<div className="schedule-prompt">{timer(row.trigger) ? row.rrule : triggerLabel(row.trigger)}{"\n"}{row.prompt}</div>
+			<div className="schedule-prompt">{timer(row.trigger) ? row.rrule : triggerLabel(row.trigger, client, entries)}{"\n"}{row.prompt}</div>
 			<strong>Your edits · based on v{base.revision}</strong>
 			<p>{join(title, !event && timing.timezone, project || "No repository")}</p>
 			<p>{conversationLabel(policy)}</p>
 			<p>{draftPermission(draft.draftGrant)}</p>
 			<p>Saved file · {file ?? "Off"}</p>
 			<dl className="review-facts"><LaunchFacts row={profile} /></dl>
-			<div className="schedule-prompt">{event ? triggerLabel(trigger) : ruleText(timing)}{"\n"}{prompt}</div>
+			<div className="schedule-prompt">{event ? triggerLabel(trigger, client, entries) : ruleText(timing)}{"\n"}{prompt}</div>
 			<small>Use my edits prepares your name, instructions, agent, approval policy, memory access and schedule to replace the host version. Active or paused status stays as on the host.</small>
 		</Sheet>}
 	</BriefEditor>;
