@@ -3869,5 +3869,64 @@ it("requires confirmation before resyncing only the affected Linear label", asyn
 	await user.click(button("Review resync"));
 	await user.click(button("Resume from now"));
 	await screen.findByText(/Resync accepted/);
+	await screen.findByText("Awaiting baseline");
+	expect(screen.queryByText("Healthy")).toBeNull();
 	expect(resyncs).toEqual([{ source: linearTrigger.source, scope: labelScope, expectedGaps: 2 }]);
+});
+
+it("opens, previews and resumes a Linear label with priority and status but no team filter", async () => {
+	const trigger = { ...linearTrigger, filters: linearTrigger.filters!.slice(1) };
+	const { user, writes } = await authoring({ ...subscription, enabled: false, trigger }, capabilities, linearDiscovery);
+	await waitFor(() => expect(button("Resume")).toBeEnabled());
+	await user.click(button("Test filters"));
+	await screen.findByText(/Would run · Label added/);
+	await user.click(button("Done"));
+	await user.click(button("Resume"));
+	await waitFor(() => expect(dialogAction("Resume")).toBeEnabled());
+	await user.click(dialogAction("Resume"));
+	await waitFor(() => expect(writes).toEqual([{ requestId: expect.any(String), expectedRevision: 3, enabled: true }]));
+	await screen.findByRole("button", { name: "Pause" });
+	await user.click(button("Edit"));
+	await waitFor(() => expect(button("Status")).toHaveTextContent("Backlog"));
+	expect(button("Team")).toHaveTextContent("Any team");
+	await choose(user, "Team", "ENG");
+	await waitFor(() => expect(button("Status")).toHaveTextContent("Backlog"));
+	expect(button("Priority")).toHaveTextContent("Urgent");
+	expect(button("Label")).toHaveTextContent(linearId(3).slice(-8));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await waitFor(() => expect(writes[1]).toMatchObject({ trigger: linearTrigger }));
+});
+
+it("continues Linear label discovery on page six in both details and Resume", async () => {
+	const { user, writes } = await authoring({ ...subscription, enabled: false, trigger: linearTrigger }, capabilities, (url, request) => {
+		if (url.pathname.endsWith("/linear")) return request.clone().json().then(body => {
+			if (body.kind !== "labels") return linearDiscovery(url, request)!;
+			const page = Number(body.after ?? "1");
+			return json({ ...linearPage, ...(page < 6 ? { nextCursor: String(page + 1) } : { choices: labels }) });
+		});
+		return linearDiscovery(url, request);
+	});
+	await user.click(await screen.findByRole("button", { name: "Continue checking Linear" }));
+	await waitFor(() => expect(button("Resume")).toBeEnabled());
+	await user.click(button("Resume"));
+	const dialog = within(screen.getByRole("dialog"));
+	await user.click(await dialog.findByRole("button", { name: "Continue checking Linear" }));
+	await waitFor(() => expect(dialogAction("Resume")).toBeEnabled());
+	await user.click(dialogAction("Resume"));
+	await waitFor(() => expect(writes).toEqual([{ requestId: expect.any(String), expectedRevision: 3, enabled: true }]));
+});
+
+it("keeps the Linear first poll in progress after a successful partial page", async () => {
+	const { user } = await authoring({ ...subscription, trigger: linearTrigger }, capabilities, (url, request) => {
+		if (url.pathname.endsWith("/sources")) return json({ sources: [linearRoot, {
+			source: { ...linearRoot.source, discoverLinear: false, labelId: linearId(3), scope: labelScope },
+			health: { ...workflowHealth, more: true, nextPollAt: morning.nextRunAt },
+		}] });
+		return linearDiscovery(url, request);
+	});
+	await screen.findByText("Checking more events");
+	expect(screen.queryByText("Listening")).toBeNull();
+	await user.click(button("Event sources"));
+	await screen.findByText("Checking more events");
 });

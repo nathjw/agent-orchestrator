@@ -1,4 +1,4 @@
-import { disconnected, linearBaseline, linearCoverage, linearSource, linearTitle } from "../../../../packages/product-ui/src/linear-source";
+import { disconnected, linearBaseline, linearCoverage, linearPollStatus, linearSource, linearTitle } from "../../../../packages/product-ui/src/linear-source";
 import { useLinearPicker } from "../../../../packages/product-ui/src/LinearPicker";
 import { connectedHost } from "../../renderer/lib/host-clients";
 import { workflowLabel } from "../../../../packages/product-ui/src/WorkflowPicker";
@@ -437,7 +437,7 @@ function Detail({
 	const card = knownEvent && event && <EventCard linearSummary={linear.summary} workflow={workflowLabel(connectedHost(host.hostId), event.scope)}
 		resource={entry?.source.resource} trigger={event} enabled={item.enabled && !item.archivedAt}
 		status={item.archivedAt || !item.enabled ? "Paused" : checking ? "Checking source…" : stale || unavailableLinear ? "Source unavailable" :
-			isLinear && (!entry?.health.succeededAt || entry.health.gaps > 0 && !entry.health.nextPollAt) ? "Awaiting baseline" : entry?.source.workflowId ? healthLabel(entry.health) : "Listening"} />;
+			isLinear && entry ? linearPollStatus(entry.health, "Listening") : entry?.source.workflowId ? healthLabel(entry.health) : "Listening"} />;
 	const eventTools = knownEvent && event && <>
 		{checking ? <Loading label="source" /> : <PollStatus item={item} entry={entry} stale={stale} />}
 		{isLinear && <>

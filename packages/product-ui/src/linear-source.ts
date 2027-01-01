@@ -72,6 +72,14 @@ export function linearRule(t: Trigger) {
 		.filter(Boolean).join(" · ");
 }
 
+// Each successful page updates succeededAt. Only the last page completes
+// the baseline, and resync leaves the previous success but clears nextPollAt.
+export function linearPollStatus(health: Health, active: "Healthy" | "Listening") {
+	if (health.more) return "Checking more events";
+	if (!health.succeededAt || health.gaps > 0 && !health.nextPollAt) return "Awaiting baseline";
+	return active;
+}
+
 export function linearGuidance(h: Health) {
 	if (h.resyncRequired) return "Coverage lost. Polling paused. Review resync in Event sources. Missed additions won’t be replayed.";
 	if (h.failure === "rate_limited") return "Linear rate limit reached. The host will retry automatically.";

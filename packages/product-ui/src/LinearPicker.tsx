@@ -115,25 +115,30 @@ export function useLinearPicker(identity: string, entries: Parameters<typeof lin
 		id: s.scope, name: s.scope === scope && teams.name || names?.get(s.scope) || s.resource!,
 	})));
 	const team = teams.rows.find(r => r.id === teamId);
-	const teamKey = team ? JSON.stringify([key, team.id]) : "";
-	const labels = usePage(teamKey, scope, resource, "labels", read, draft?.scope.split(".")[1]);
+	// The label is bound by workspace scope. A saved rule may have no
+	// team predicate, even when the label itself belongs to a team.
+	const selectedScope = draft?.scope ?? "";
+	const canReadLabels = !!teams.name && !discovery && (teamId ? !!team : !!selectedScope);
+	const teamKey = canReadLabels ? JSON.stringify([key, teamId]) : "";
+	const labels = usePage(teamKey, scope, resource, "labels", read, selectedScope.split(".")[1]);
 	const states = usePage(teamKey, scope, resource, "statuses", read, statusId);
-	const labelRows = labels.rows.filter(r => !r.teamId || r.teamId === teamId);
-	const statuses = states.rows.filter(r => r.teamId === teamId);
-	const label = labelRows.find(r => r.scope === draft?.scope);
+	const labelRows = labels.rows.filter(r => !teamId || !r.teamId || r.teamId === teamId);
+	const label = labelRows.find(r => r.scope === selectedScope);
+	const statusTeam = teamId || label?.teamId;
+	const statuses = states.rows.filter(r => !statusTeam || r.teamId === statusTeam);
 	const status = statuses.find(r => r.id === statusId);
 	const priority = input("priority");
 	const loading = teams.loading || labels.loading || states.loading;
 	const error = teams.error || labels.error || states.error ||
 		(!source && (scope || !roots.length) ? disconnected : discovery && teams.name ? "Ask the host owner to bind this workspace before choosing a team." :
-			!loading && teams.name && !teams.more && !team && (teamId || !teams.rows.length) ? "Team unavailable. Review team access or choose another team." :
-			!loading && team && !labels.more && !label && (draft?.scope || !labelRows.length) ? "Label no longer visible in this team. Check access or choose another label." :
-			!loading && team && !states.more && statusId && !status ? "Status unavailable. Choose another status or explicitly clear this filter." : undefined);
-	const ready = !!(team && label && (!statusId || status) && !loading && !error);
-	const summary = teams.name ? [teams.name, team?.name, options(labelRows).find(r => r.value === label?.id)?.label,
+			!loading && teams.name && !teams.more && !team && (teamId || !selectedScope && !teams.rows.length) ? "Team unavailable. Review team access or choose another team." :
+			!loading && canReadLabels && !labels.more && !label && (draft?.scope || !labelRows.length) ? "Label no longer visible in this team. Check access or choose another label." :
+			!loading && canReadLabels && !states.more && statusId && !status ? "Status unavailable. Choose another status or explicitly clear this filter." : undefined);
+	const ready = !!(canReadLabels && label && (!statusId || status) && !loading && !error);
+	const summary = teams.name ? [teams.name, team?.name ?? (!teamId && selectedScope ? "Any team" : ""), options(labelRows).find(r => r.value === label?.id)?.label,
 		priority && priorities[Number(priority)], status?.name].filter(Boolean).join(" · ") : "";
 	const continueSearch = [teams, labels, states].find(page => page.seek && page.more)?.more;
-	return { continueSearch, workspaces, scope, teams, teamId, team, labels, labelRows, label, states, statuses, statusId, priority,
+	return { continueSearch, workspaces, scope, teams, teamId, selectedScope, canReadLabels, labels, labelRows, label, states, statuses, statusId, priority,
 		loading, error, ready, summary, refresh: () => refresh(g => g + 1), coverage: source?.coverage };
 }
 
@@ -144,7 +149,7 @@ export function LinearPicker({ picker, update, choice, action }: {
 	choice: (label: string, value: string, options: Option[], change: (value: string) => void) => ReactNode;
 	action: (label: string, click: () => void) => ReactNode;
 }) {
-	const { workspaces, scope, teams, teamId, team, labels, labelRows, label, states, statuses, statusId, priority } = picker;
+	const { workspaces, scope, teams, teamId, selectedScope, canReadLabels, labels, labelRows, label, states, statuses, statusId, priority } = picker;
 	function select(id: string, child = "", level = "", status = "") {
 		const rules = [["teamId", id], ["priority", level], ["statusId", status]].filter(([, input]) => input)
 			.map(([field, input]) => ({ field, input, operator: "equals" as const }));
@@ -152,9 +157,13 @@ export function LinearPicker({ picker, update, choice, action }: {
 	}
 	return <>
 		{!!workspaces.length && choice("Workspace", scope, workspaces, root => { if (root !== scope) update(root, "", []); })}
-		{!!teams.rows.length && choice("Team", teamId, options(teams.rows), id => { if (id !== teamId) select(id); })}
+		{(!!teams.rows.length || canReadLabels) && choice("Team", teamId || (selectedScope ? "any" : ""),
+			[...(selectedScope ? [{ value: "any", label: "Any team" }] : []), ...options(teams.rows)], value => {
+				const id = value === "any" ? "" : value;
+				if (id !== teamId) select(id, selectedScope, priority, statusId);
+			})}
 		{teams.more && action("More teams", teams.more)}
-		{team && <>
+		{canReadLabels && <>
 			{choice("Label", label?.id ?? "", options(labelRows), id => select(teamId, labelRows.find(r => r.id === id)!.scope, priority, statusId))}
 			{labels.more && action("More labels", labels.more)}
 			{label && <>

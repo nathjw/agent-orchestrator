@@ -1,4 +1,4 @@
-import { disconnected, linearBaseline, linearCadence, linearCoverage, linearEvidence, linearReadds, linearGuidance, linearRule, linearSource, priorities } from "../../packages/product-ui/src/linear-source";
+import { disconnected, linearBaseline, linearCadence, linearCoverage, linearEvidence, linearReadds, linearGuidance, linearPollStatus, linearRule, linearSource, priorities } from "../../packages/product-ui/src/linear-source";
 import { LinearEvidence, type LinearPickerState } from "../../packages/product-ui/src/LinearPicker";
 import { healthLabel, attemptReference, attemptTitle, guidance, workflowFacts, workflowSource } from "../../packages/product-ui/src/workflow-source";
 import { mergeEvidence, mergeSource } from "../../packages/product-ui/src/automation-merge";
@@ -25,7 +25,8 @@ export function EventStatus({ row, entry, current, failed, client, refresh, line
 	const time = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium", hour12: window.aoWindow?.hour24 === undefined ? undefined : !window.aoWindow.hour24 });
 	const pollTime = (value: string) => time.format(Date.parse(value));
 	const status = row.archivedAt ? "Archived" : !client ? "Offline" : failed ? "Source unavailable" : !current || linear?.loading ? "Checking source…" :
-		health?.resyncRequired ? "Coverage gap" : !supported ? "Source unavailable" : !row.enabled ? "Polling paused" : linear && (!health?.succeededAt || health.gaps > 0 && !health.nextPollAt) ? "Awaiting baseline" : entry.source.workflowId ? healthLabel(entry.health) :
+		health?.resyncRequired ? "Coverage gap" : !supported ? "Source unavailable" : !row.enabled ? "Polling paused" :
+		linear ? linearPollStatus(entry.health, "Listening") : entry.source.workflowId ? healthLabel(entry.health) :
 			health?.failure ? "Poll failed" : "Listening";
 	return <>
 		<section className="next-schedule">

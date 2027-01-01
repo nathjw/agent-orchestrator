@@ -327,7 +327,9 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			<strong>{base.displayName}</strong>
 			<p>{event && base.trigger ? eventSummary(base.trigger) : `${describe(draft)} · ${draft.timezone}`}</p>
 			{feedback}
-			{!pausing && isLinear && !trigger && <p role="alert">{linear.loading ? "Checking Linear access…" : linear.error || eventProblem}</p>}
+			{!pausing && isLinear && !trigger && (linear.continueSearch ?
+				<Button variant="quiet" onClick={linear.continueSearch}>Continue checking Linear</Button> :
+				<p role="alert">{linear.loading ? "Checking Linear access…" : linear.error || eventProblem}</p>)}
 			{!pausing && access.issue && <p role="alert">{access.issue}</p>}
 			{!pausing && base.draftGrant && <p>{draftPermission(draftGrant)}</p>}
 			{!pausing && <p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)} · {selection.accountLabel} · {modelSummary(selection)}</p>}
