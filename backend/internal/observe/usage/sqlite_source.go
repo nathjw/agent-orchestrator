@@ -16,6 +16,7 @@ type snapshotUsageReader func(ctx context.Context, path, nativeSessionID string,
 
 var snapshotUsageReaders = map[domain.UsageSourceKind]snapshotUsageReader{
 	domain.UsageSourceDeepSeekSession: readDeepSeekReplies,
+	domain.UsageSourceGrokUsage:       readGrokTurns,
 }
 
 func sqliteUsageSource(kind domain.UsageSourceKind) bool {

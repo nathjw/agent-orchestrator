@@ -19,8 +19,8 @@ func TestShippedChatDrivers(t *testing.T) {
 	if r.SupportsChat("opencode") {
 		t.Fatal("retired ID has a chat driver")
 	}
-	if got := len(r.Harnesses()); got != 4 {
-		t.Fatalf("registered Chat harnesses = %d, want 4", got)
+	if got := len(r.Harnesses()); got != 5 {
+		t.Fatalf("registered Chat harnesses = %d, want 5", got)
 	}
 
 	for _, harness := range []domain.AgentHarness{
@@ -28,6 +28,7 @@ func TestShippedChatDrivers(t *testing.T) {
 		domain.HarnessClaudeCode,
 		domain.HarnessOpenCodeV2,
 		domain.HarnessDeepSeek,
+		domain.HarnessGrok,
 	} {
 		if !r.SupportsChat(harness) {
 			t.Errorf("%s has no chat driver", harness)

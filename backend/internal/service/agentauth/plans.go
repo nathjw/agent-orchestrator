@@ -17,6 +17,7 @@ var plans = []Plan{
 	// page writes it)"). The profile prints a tokenised URL and opens it, so
 	// setup lands on the page that does the work rather than on a docs link.
 	plan("deepseek-harness", ActionSetup, "Set up DeepSeek", []string{"dsh", "--profile", "web"}, "Opens DeepSeek's Models page to store an API key and pick a model route; leave it running until the key is saved", "https://github.com/deepseek-ai/deepseek-harness"),
+	plan("grok", ActionLogin, "Log in to Grok", []string{"grok", "login"}, "Opens your browser to sign in; run grok login --device-auth on a host without one", "https://docs.grok.com/build/cli/reference"),
 }
 
 func loginMenuPlan(agentID, launcher string, launcherArgs []string, title string, command []string, guidance, docs string) Plan {
@@ -60,6 +61,8 @@ func logoutCommand(agentID string) []string {
 		return []string{"codex", "logout"}
 	case "opencode-v2":
 		return []string{"opencode", "auth", "logout"}
+	case "grok":
+		return []string{"grok", "logout"}
 	default:
 		return nil
 	}

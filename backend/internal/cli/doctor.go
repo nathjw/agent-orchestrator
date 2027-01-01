@@ -78,6 +78,7 @@ type harnessProbeSpec struct {
 // defaults to the harness ID and VersionArg is empty for PATH-only probing).
 var harnessProbeSpecs = map[string]harnessProbeSpec{
 	"claude-code": {BinaryName: "claude", VersionArg: "--version"},
+	"grok":        {BinaryName: "grok", VersionArg: "--version"},
 	"codex":       {BinaryName: "codex", VersionArg: "--version"},
 }
 

@@ -20,7 +20,7 @@ func TestEveryExactTerminalResumeHarnessResumesExactConversation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX executable fixtures")
 	}
-	binaries := map[string]string{"claude-code": "claude", "codex": "codex", "opencode-v2": "opencode", "deepseek-harness": "dsh"}
+	binaries := map[string]string{"claude-code": "claude", "codex": "codex", "opencode-v2": "opencode", "deepseek-harness": "dsh", "grok": "grok"}
 	for _, harness := range agentregistry.Harnessed() {
 		t.Run(string(harness.Harness), func(t *testing.T) {
 			capability, ok := harness.Agent.(ports.AgentExactTerminalResumer)

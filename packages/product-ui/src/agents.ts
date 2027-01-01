@@ -1,11 +1,14 @@
-export const AGENT_OPTIONS = [
-	"claude-code",
-	"codex",
-	"opencode-v2",
-	"deepseek-harness",
-] as const;
+/** Every supported agent, in display order. The ids and options derive from this. */
+export const AGENT_LABELS = {
+	"claude-code": "Claude Code",
+	codex: "Codex",
+	"opencode-v2": "OpenCode",
+	"deepseek-harness": "DeepSeek",
+	grok: "Grok",
+} as const;
 
-export type AgentId = (typeof AGENT_OPTIONS)[number];
+export type AgentId = keyof typeof AGENT_LABELS;
+export const AGENT_OPTIONS = Object.keys(AGENT_LABELS) as AgentId[];
 export type AgentOption = AgentId;
 
 export type AgentIdentity = {
@@ -13,13 +16,6 @@ export type AgentIdentity = {
 	label: string;
 	logoKey?: string;
 	initial: string;
-};
-
-export const AGENT_LABELS: Record<AgentId, string> = {
-	"claude-code": "Claude Code",
-	codex: "Codex",
-	"opencode-v2": "OpenCode",
-	"deepseek-harness": "DeepSeek",
 };
 
 export const AGENT_IDENTITIES: ReadonlyMap<AgentId, AgentIdentity> = new Map(

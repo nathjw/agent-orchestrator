@@ -423,3 +423,37 @@ func TestToolPrecedence_NotificationCorrelationSiblingDoesNotClear(t *testing.T)
 		t.Fatalf("after approved failure post: state = %q, want active", got)
 	}
 }
+
+// Grok's permission notification names no tool, so its approved tool is known
+// only when a single one is in flight.
+func TestToolPrecedence_GrokPromptCorrelatesSoleInflightTool(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		harness domain.AgentHarness
+		tools   []string
+		want    domain.ActivityState
+	}{
+		{"one tool", domain.HarnessGrok, []string{"call-1"}, domain.ActivityActive},
+		{"two tools", domain.HarnessGrok, []string{"call-1", "call-2"}, domain.ActivityBlocked},
+		{"another harness", domain.HarnessClaudeCode, []string{"call-1"}, domain.ActivityBlocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, _ := newManager()
+			seedSignaled(st, "mer-1", domain.ActivityActive)
+			rec := st.sessions["mer-1"]
+			rec.Harness = tc.harness
+			st.sessions["mer-1"] = rec
+			for _, id := range tc.tools {
+				mustApply(t, m, "mer-1", sig(domain.ActivityActive, "pre-tool-use", "run_terminal_command", id))
+			}
+			mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "notification", "", ""))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityBlocked {
+				t.Fatalf("state at prompt = %q, want blocked", got)
+			}
+			mustApply(t, m, "mer-1", sig(domain.ActivityActive, "post-tool-use", "run_terminal_command", "call-1"))
+			if got := stateOf(st, "mer-1"); got != tc.want {
+				t.Fatalf("state after approval = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

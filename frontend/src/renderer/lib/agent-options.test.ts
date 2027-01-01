@@ -3,7 +3,7 @@ import { AGENT_OPTIONS, agentLabel } from "./agent-options";
 describe("AGENT_OPTIONS", () => {
 	it("offers exactly the supported harnesses without duplicates", () => {
 		expect([...AGENT_OPTIONS].sort()).toEqual([
-			"claude-code", "codex", "deepseek-harness", "opencode-v2",
+			"claude-code", "codex", "deepseek-harness", "grok", "opencode-v2",
 		]);
 	});
 	it("uses the concise DeepSeek display name", () => {

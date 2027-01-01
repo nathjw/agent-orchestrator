@@ -23,6 +23,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		{"codex", "Log in to Codex", "codex", "Choose ChatGPT, device code, API key, or access token", "https://github.com/openai/codex", ActionLogin, []string{"codex", "login"}},
 		{"opencode-v2", "Log in to OpenCode", "opencode", "Native provider chooser", "https://opencode.ai/v2/docs", ActionLogin, []string{"opencode", "auth", "login"}},
 		{"deepseek-harness", "Set up DeepSeek", "dsh", "Opens DeepSeek's Models page to store an API key and pick a model route; leave it running until the key is saved", "https://github.com/deepseek-ai/deepseek-harness", ActionSetup, []string{"dsh", "--profile", "web"}},
+		{"grok", "Log in to Grok", "grok", "Opens your browser to sign in; run grok login --device-auth on a host without one", "https://docs.grok.com/build/cli/reference", ActionLogin, []string{"grok", "login"}},
 	}
 
 	svc := New(foundExecutables(cases), nil)

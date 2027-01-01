@@ -2114,13 +2114,21 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	base, resolved := spawnAgentConfigs(cfg, project)
 	requested := cfg.AgentConfig
+	if cfg.Harness == domain.HarnessGrok {
+		// `grok models` lists no effort levels, so an inherited level tuned for
+		// another model cannot be checked. Grok validates an explicit one.
+		if !cfg.EffortOverride {
+			resolved.Effort = ""
+		}
+		return resolved, nil
+	}
 	if cfg.Harness != domain.HarnessCodex && cfg.Harness != domain.HarnessClaudeCode && cfg.Harness != domain.HarnessOpenCodeV2 && cfg.Harness != domain.HarnessDeepSeek {
 		// Only a flagged explicit override (the spawn API and delegation mark
 		// request-carried effort) fails loudly: the caller asked for something
 		// the harness cannot honor. Unflagged or inherited effort still clears
 		// silently so role/project defaults keep working for every harness.
 		if cfg.EffortOverride && strings.TrimSpace(requested.Effort) != "" {
-			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort is only supported for Codex, Claude Code, OpenCode, or DeepSeek", ports.ErrUnsupportedEffort, cfg.Harness)
+			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q", ports.ErrUnsupportedEffort, cfg.Harness)
 		}
 		resolved.Effort = ""
 		return resolved, nil

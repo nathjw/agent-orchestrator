@@ -17,6 +17,7 @@ const (
 	UsageSourceClaudeSubagent  UsageSourceKind = "claude_subagent"
 	UsageSourceCodexRollout    UsageSourceKind = "codex_rollout"
 	UsageSourceDeepSeekSession UsageSourceKind = "deepseek_session"
+	UsageSourceGrokUsage       UsageSourceKind = "grok_usage"
 )
 
 // AllUsageSourceKinds lists every certified usage artifact shape.
@@ -25,6 +26,7 @@ var AllUsageSourceKinds = []UsageSourceKind{
 	UsageSourceClaudeSubagent,
 	UsageSourceCodexRollout,
 	UsageSourceDeepSeekSession,
+	UsageSourceGrokUsage,
 }
 
 // IsKnown reports whether k is a certified usage source kind.

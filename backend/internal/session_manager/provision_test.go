@@ -641,8 +641,8 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 		if !errors.Is(err, ports.ErrUnsupportedEffort) {
 			t.Fatalf("harness %q override error = %v, want ErrUnsupportedEffort", harness, err)
 		}
-		if !strings.Contains(err.Error(), "only supported for Codex, Claude Code, OpenCode") {
-			t.Fatalf("harness %q error = %v, want support hint", harness, err)
+		if !strings.Contains(err.Error(), string(harness)) {
+			t.Fatalf("error = %v, want it to name harness %q", err, harness)
 		}
 		// Unflagged request-carried effort still clears silently, matching the
 		// long-standing contract for harnesses without effort support.
@@ -1098,5 +1098,17 @@ func TestRESTRestoreExtendsItsBudgetOnlyWhenItRunsSetup(t *testing.T) {
 				t.Fatalf("request budget extended to %s, want %s", extended, tc.want)
 			}
 		})
+	}
+}
+
+func TestResolveAgentConfigGrokUsesOnlyExplicitEffort(t *testing.T) {
+	for _, explicit := range []bool{true, false} {
+		resolved, err := (&Manager{}).resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessGrok,
+			AgentConfig: ports.AgentConfig{Model: "grok-4.7", Effort: "high"}, EffortOverride: explicit,
+		}, domain.ProjectConfig{})
+		if err != nil || resolved.Model != "grok-4.7" || (resolved.Effort == "high") != explicit {
+			t.Errorf("explicit=%v resolved %+v, %v", explicit, resolved, err)
+		}
 	}
 }

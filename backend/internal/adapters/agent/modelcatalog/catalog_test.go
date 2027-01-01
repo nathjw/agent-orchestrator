@@ -532,3 +532,13 @@ func TestModelDiscoveryErrorNamesACrashedCLIsError(t *testing.T) {
 		t.Fatalf("detail = %q, want the error line", detail)
 	}
 }
+
+func TestParseGrokModelsIgnoresStatusLines(t *testing.T) {
+	got, err := parseGrokModels([]byte("You are logged in with example.com.\n\nDefault model: grok-4.7\n\nAvailable models:\n  * grok-4.7 (default)\n  - grok-code-fast\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != "grok-4.7" || !got[0].IsDefault || got[1].ID != "grok-code-fast" || got[1].IsDefault {
+		t.Fatalf("models = %+v", got)
+	}
+}

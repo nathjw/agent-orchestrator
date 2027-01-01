@@ -8729,7 +8729,7 @@ export interface components {
         DelegateTaskRequest: {
             accountId?: string;
             /** @enum {string} */
-            agent?: "claude-code" | "codex" | "opencode-v2" | "deepseek-harness";
+            agent?: "claude-code" | "codex" | "opencode-v2" | "deepseek-harness" | "grok";
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             attachments?: components["schemas"]["AttachmentInput"][];
@@ -9203,7 +9203,7 @@ export interface components {
              * @description Fixed install target this job ran (or is running) for.
              * @enum {string}
              */
-            target: "tmux" | "gh" | "claude" | "claude-code" | "codex" | "opencode-v2" | "deepseek-harness";
+            target: "tmux" | "gh" | "claude" | "claude-code" | "codex" | "opencode-v2" | "deepseek-harness" | "grok";
             /** Format: date-time */
             updatedAt?: null | string;
         };
@@ -11094,7 +11094,7 @@ export interface components {
             /** @description With useMemories true, require the reviewed memory configuration for this worker and scope. */
             expectedMemoryKey?: string;
             /** @enum {string} */
-            harness?: "claude-code" | "codex" | "opencode-v2" | "deepseek-harness";
+            harness?: "claude-code" | "codex" | "opencode-v2" | "deepseek-harness" | "grok";
             issueId?: string;
             /** @enum {string} */
             kind?: "worker" | "orchestrator";
@@ -11626,7 +11626,7 @@ export interface components {
         };
         UsageHookMetadata: {
             /** @enum {string} */
-            harness: "claude-code" | "codex" | "opencode-v2" | "deepseek-harness";
+            harness: "claude-code" | "codex" | "opencode-v2" | "deepseek-harness" | "grok";
             modelId?: string;
             /** @description Canonical provider routing hint derived by the trusted local Claude hook. */
             providerId?: string;

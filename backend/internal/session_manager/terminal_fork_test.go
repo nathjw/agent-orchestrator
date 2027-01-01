@@ -19,6 +19,7 @@ func TestTerminalForkArgvPerAgent(t *testing.T) {
 		want    []string
 	}{
 		{domain.HarnessCodex, []string{"codex", "resume", "-c", "x=1", "--model", "m", "S"}, []string{"codex", "fork", "-c", "x=1", "--model", "m", "S"}},
+		{domain.HarnessGrok, []string{"/bin/sh", "-c", "launcher", "grok", "--model", "m", "-r", "S"}, []string{"/bin/sh", "-c", "launcher", "grok", "--model", "m", "--resume", "S", "--fork-session"}},
 	} {
 		got, ok := terminalForkArgv(tc.harness, tc.restore, "S")
 		if !ok || !slices.Equal(got, tc.want) {

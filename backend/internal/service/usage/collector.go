@@ -66,6 +66,10 @@ type SourceRoots struct {
 	CodexSessions    string
 	CodexArchived    string
 	DeepSeekSessions string
+	// GrokSessions holds <session>/usage.json since Grok 2. Earlier releases
+	// used GrokLegacySessions/<workspace>/<session>/usage.json.
+	GrokSessions       string
+	GrokLegacySessions string
 }
 
 // DefaultSourceRoots resolves provider-owned transcript directories.
@@ -88,10 +92,12 @@ func DefaultSourceRoots(ctx context.Context) (SourceRoots, error) {
 		claudeHome = filepath.Join(home, ".claude")
 	}
 	return SourceRoots{
-		ClaudeProjects:   filepath.Join(claudeHome, "projects"),
-		CodexSessions:    filepath.Join(codexHome, "sessions"),
-		CodexArchived:    filepath.Join(codexHome, "archived_sessions"),
-		DeepSeekSessions: filepath.Join(deepseekHome(home), "sessions"),
+		ClaudeProjects:     filepath.Join(claudeHome, "projects"),
+		CodexSessions:      filepath.Join(codexHome, "sessions"),
+		CodexArchived:      filepath.Join(codexHome, "archived_sessions"),
+		DeepSeekSessions:   filepath.Join(deepseekHome(home), "sessions"),
+		GrokSessions:       filepath.Join(grokHome(home), "agent-host", "sessions"),
+		GrokLegacySessions: filepath.Join(grokHome(home), "sessions"),
 	}, nil
 }
 
@@ -102,9 +108,20 @@ func deepseekHome(home string) string {
 	return filepath.Join(home, ".dsh")
 }
 
+func grokHome(home string) string {
+	if dir := strings.TrimSpace(os.Getenv("GROK_HOME")); dir != "" && filepath.IsAbs(dir) {
+		return dir
+	}
+	return filepath.Join(home, ".grok")
+}
+
 const deepseekSessionLogName = "session.v4.jsonl.zstd"
 
 const deepseekSnapshotIdentity = "deepseek-session-log"
+
+const grokUsageFileName = "usage.json"
+
+const grokSnapshotIdentity = "grok-usage-snapshot"
 
 type collectorStore interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
@@ -1965,6 +1982,8 @@ func (c *Collector) validateSourcePath(ctx context.Context, harness domain.Agent
 	switch harness {
 	case domain.HarnessDeepSeek:
 		wantExt, whole, pinnedIdentity = ".zstd", true, deepseekSnapshotIdentity
+	case domain.HarnessGrok:
+		wantExt, whole, pinnedIdentity = ".json", true, grokSnapshotIdentity
 	}
 	if !filepath.IsAbs(path) || strings.ToLower(filepath.Ext(path)) != wantExt {
 		return "", "", 0, errors.New(domain.UsageErrorArtifactPathRejected)
@@ -2060,6 +2079,12 @@ func validateSourceAttribution(
 			family.transcriptName != "" && filepath.Base(resolved) != family.transcriptName {
 			return rejected()
 		}
+	case domain.UsageSourceGrokUsage:
+		if binding.Harness != domain.HarnessGrok || nativeSessionID != binding.NativeRootID ||
+			subagentID != "" || filepath.Base(resolved) != grokUsageFileName ||
+			filepath.Base(filepath.Dir(resolved)) != nativeSessionID {
+			return rejected()
+		}
 	default:
 		return rejected()
 	}
@@ -2075,6 +2100,8 @@ func (c *Collector) allowedRoots(harness domain.AgentHarness) []string {
 	case domain.HarnessDeepSeek:
 		family, _ := nativeSessionForHarness(harness)
 		return c.nativeSessionRoots(family)
+	case domain.HarnessGrok:
+		return []string{c.roots.GrokSessions, c.roots.GrokLegacySessions}
 	default:
 		return nil
 	}
@@ -2088,6 +2115,8 @@ func sourceKindForHarness(harness domain.AgentHarness) (domain.UsageSourceKind, 
 		return domain.UsageSourceCodexRollout, true
 	case domain.HarnessDeepSeek:
 		return domain.UsageSourceDeepSeekSession, true
+	case domain.HarnessGrok:
+		return domain.UsageSourceGrokUsage, true
 	default:
 		return "", false
 	}
@@ -2138,6 +2167,11 @@ func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarnes
 	case domain.HarnessDeepSeek:
 		family, _ := nativeSessionForHarness(harness)
 		return c.discoverNativeSessionPath(ctx, family, nativeID)
+	case domain.HarnessGrok:
+		patterns = []string{
+			filepath.Join(c.roots.GrokSessions, nativeID, grokUsageFileName),
+			filepath.Join(c.roots.GrokLegacySessions, "*", nativeID, grokUsageFileName),
+		}
 	}
 	type candidate struct {
 		path string

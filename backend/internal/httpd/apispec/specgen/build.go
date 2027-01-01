@@ -18,6 +18,7 @@ import (
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	workflowsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -48,6 +49,7 @@ func Build() ([]byte, error) {
 	r.DefaultOptions = append(r.DefaultOptions,
 		func(rc *jsonschema.ReflectContext) { rc.EnvelopNullability = true },
 		jsonschema.InterceptProp(requiredFromJSONTag),
+		jsonschema.InterceptProp(enumFromVocabulary),
 		jsonschema.InterceptNullability(nonNullableSlices),
 		jsonschema.InterceptNullability(validNullableReferenceUnions),
 		// Clean component schema names (which become the generated TS type names):
@@ -860,6 +862,35 @@ func validNullableReferenceUnions(p jsonschema.InterceptNullabilityParams) {
 			return
 		}
 	}
+}
+
+// vocabularies are the enums a field names with an `enumOf` tag, so an agent is
+// listed once in Go instead of in every DTO.
+var vocabularies = map[string][]any{
+	"harness":       anySlice(domain.AllHarnesses),
+	"reviewer":      anySlice(domain.AllReviewerHarnesses),
+	"installTarget": anySlice(systeminstall.Targets()),
+}
+
+func anySlice[T ~string](values []T) []any {
+	out := make([]any, len(values))
+	for i, value := range values {
+		out[i] = string(value)
+	}
+	return out
+}
+
+func enumFromVocabulary(p jsonschema.InterceptPropParams) error {
+	name := p.Field.Tag.Get("enumOf")
+	if !p.Processed || name == "" {
+		return nil
+	}
+	values, ok := vocabularies[name]
+	if !ok {
+		return fmt.Errorf("unknown enumOf vocabulary %q on %s", name, p.Name)
+	}
+	p.PropertySchema.Enum = values
+	return nil
 }
 
 // requiredFromJSONTag marks a property required when its json tag has neither

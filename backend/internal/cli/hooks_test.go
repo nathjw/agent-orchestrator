@@ -1806,7 +1806,7 @@ func TestHooks_ReviewerPermissionRequestAnswersInsteadOfBlocking(t *testing.T) {
 }
 
 func TestHooksSessionDeliveryPreservesCoordinationOrigin(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessGrok} {
 		t.Run(string(harness), func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "ao-worker")
 			t.Setenv("AO_RUNTIME_LAUNCH_ID", "launch-1")
@@ -1887,5 +1887,43 @@ func TestClaudeHookArtifactNudgeFailsOpen(t *testing.T) {
 	}, "hooks", "claude-code", "pre-tool-use")
 	if err != nil || stdout != "" {
 		t.Fatalf("stdout=%q err=%v", stdout, err)
+	}
+}
+
+// A Grok subagent runs the same hooks under its own session ID.
+func TestHooksGrokReportsOnlyTheMainSession(t *testing.T) {
+	for _, tc := range []struct {
+		name, event, payload string
+		want                 *setActivityAPIRequest
+	}{
+		{"main prompt", "user-prompt-submit", `{"sessionId":"main","session_id":"main","prompt":"hi"}`,
+			&setActivityAPIRequest{State: "active", Event: "user-prompt-submit", AgentSessionID: "main", TurnUserRequest: "hi"}},
+		{"permission prompt", "notification", `{"sessionId":"main","notificationType":"permission_prompt"}`,
+			&setActivityAPIRequest{State: "blocked", Event: "notification"}},
+		{"subagent prompt", "user-prompt-submit", `{"sessionId":"child","prompt":"explore","subagentType":"explore"}`, nil},
+		{"subagent end", "session-end", `{"sessionId":"child","reason":"shutdown","subagentType":"explore"}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "ao-7")
+			cfg := setConfigEnv(t)
+			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+			writeRunFileFor(t, cfg, srv)
+			if _, _, err := executeCLI(t, Deps{In: strings.NewReader(tc.payload), ProcessAlive: func(int) bool { return true }}, "hooks", "grok", tc.event); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == nil {
+				if capture.hits != 0 {
+					t.Fatalf("reported a subagent event: %s", capture.body)
+				}
+				return
+			}
+			var got setActivityAPIRequest
+			if err := json.Unmarshal([]byte(capture.body), &got); err != nil {
+				t.Fatalf("decode %q: %v", capture.body, err)
+			}
+			if got.State != tc.want.State || got.Event != tc.want.Event || got.AgentSessionID != tc.want.AgentSessionID || got.TurnUserRequest != tc.want.TurnUserRequest {
+				t.Fatalf("reported %+v, want %+v", got, *tc.want)
+			}
+		})
 	}
 }

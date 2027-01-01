@@ -46,6 +46,8 @@ func parseRecordsWithState(
 		result.pendingCodexSpawnCalls = len(state.Codex.PendingSpawnCallIDs)
 	case domain.UsageSourceDeepSeekSession:
 		parseDeepSeek(source, records, &result)
+	case domain.UsageSourceGrokUsage:
+		parseGrok(source, records, &result)
 	default:
 		result.Cursor.AnomalyCount++
 		result.Cursor.LastErrorCode = domain.UsageErrorUnsupportedSourceFormat

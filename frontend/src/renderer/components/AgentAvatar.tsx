@@ -8,6 +8,8 @@ import claudeCodeLogo from "../assets/agents/claude-code.svg";
 import codexLogo from "../assets/agents/codex.svg";
 import deepseekHarnessDarkLogo from "../assets/agents/deepseek-harness-dark.svg";
 import deepseekHarnessLightLogo from "../assets/agents/deepseek-harness-light.svg";
+import grokDarkLogo from "../assets/agents/grok-dark.svg";
+import grokLightLogo from "../assets/agents/grok-light.svg";
 import opencodeDarkLogo from "../assets/agents/opencode-dark.svg";
 import opencodeLightLogo from "../assets/agents/opencode-light.svg";
 
@@ -21,6 +23,7 @@ const LOGOS: AgentLogoSources = {
 	claude: claudeLogo,
 	"opencode-v2": { light: opencodeLightLogo, dark: opencodeDarkLogo },
 	"deepseek-harness": { light: deepseekHarnessLightLogo, dark: deepseekHarnessDarkLogo },
+	grok: { light: grokLightLogo, dark: grokDarkLogo },
 };
 
 /**
