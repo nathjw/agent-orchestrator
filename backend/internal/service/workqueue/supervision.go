@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -20,7 +21,7 @@ const manualInterventionPrefix = "Manual intervention required: "
 const unsupportedReviewFeedbackReason = manualInterventionPrefix + "automatic review feedback delivery requires a Chat lead; this lead uses TUI. A person must address the feedback or switch the lead to Chat. No feedback was queued and agents must not repeatedly message or restart the lead."
 
 const workflowAttentionPrefix = "Queue workflow needs attention: "
-const missingPRAttention = workflowAttentionPrefix + "worker finished its turn without a pull request. Waiting for orchestrator follow-up."
+const missingPRAttention = workflowAttentionPrefix + "the lead finished its turn without a tracked pull request."
 
 // Inspection is a read-only, item-scoped view of the saved workflow and receipts.
 type Inspection struct {
@@ -217,11 +218,18 @@ func (r SessionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem)
 }
 
 func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (Progress, error) {
+	return r.progress(ctx, item, "")
+}
+
+func (r *leadChecks) progress(ctx context.Context, item domain.WorkQueueItem, dispatching string) (Progress, error) {
 	unknown := Progress{State: "unknown"}
 	if store, ok := r.Store.(interface {
 		CooperativePauseActive(context.Context, domain.SessionID) (bool, error)
 	}); ok {
 		held, err := store.CooperativePauseActive(ctx, item.LeadSessionID)
+		if held && err == nil && dispatching != "" {
+			return unknown, coordination.ErrDeliveryDeferred
+		}
 		if err != nil || held {
 			return unknown, err
 		}
@@ -263,16 +271,23 @@ func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (P
 	if err != nil || !plan.RootFinished(found, root.Phase) {
 		return unknown, err
 	}
-	settled, err := r.settledOwnedWork(ctx, item)
-	if err != nil {
-		return unknown, err
-	}
-	if !settled {
-		return plan.Attention(item, task, false, domain.ConversationTurn{}, nil), nil
-	}
 	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, item.ID)
 	if err != nil {
 		return unknown, err
+	}
+	// At delivery, the corrective input itself is pending. All other work
+	// must still be settled, including new human prompts and child requests.
+	if dispatching != "" {
+		requests = slices.DeleteFunc(slices.Clone(requests), func(w domain.CoordinationWork) bool {
+			return w.ID == dispatching && (w.Phase == "pending" || w.Phase == "dispatching")
+		})
+	}
+	work, err := r.checkOwnedWork(ctx, item, requests)
+	if err != nil {
+		return unknown, err
+	}
+	if !work.Settlement().OK() {
+		return plan.Attention(item, task, false, domain.ConversationTurn{}, nil), nil
 	}
 	var turn domain.ConversationTurn
 	if domain.NormalizeSessionMode(task.Mode) == domain.SessionModeChat {
@@ -284,6 +299,9 @@ func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (P
 		if err != nil {
 			return unknown, err
 		}
+	}
+	if len(task.PRs) == 0 && item.Settings.TaskType.WithDefault() == domain.TaskImplementation && item.Settings.WorkflowRef != "" {
+		return missingPRProgress(item, task, root, turn, requests), nil
 	}
 	progress := plan.Attention(item, task, true, turn, requests)
 	if progress.State != "needs_attention" || item.OrchestratorID == "" {
@@ -450,7 +468,7 @@ func (r SessionRuntime) notifyAttention(ctx context.Context, item domain.WorkQue
 	if progress.State == "manual_intervention" || strings.HasPrefix(progress.Reason, manualInterventionPrefix) {
 		return fmt.Errorf("application failures require human intervention, not an orchestrator message")
 	}
-	supervisor := progress.supervisor(item)
+	supervisor := progress.recipient(item)
 	boundary, saved, found, err := r.attentionRequest(ctx, item, progress.Boundary)
 	if err != nil {
 		return err

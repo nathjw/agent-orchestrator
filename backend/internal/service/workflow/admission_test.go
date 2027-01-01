@@ -350,18 +350,9 @@ func testSupervisorReceipt(t *testing.T, replace bool) {
 	h.id.Root = supervisor.ID
 	f := launchQueueOn(h, false, uninterrupted, "", "", "")
 	item, runtime := f.item, f.host.Merge.Runtime
-	// Record the controlled lead's accepted Chat turn before the queue goes idle.
-	conv, err := h.Store.CreateConversation(h.ctx, "chat", domain.ConversationScopeSession, item.ProjectID, h.id.Root, h.now)
-	must(t, err)
-	must(t, h.Store.ClaimChatControllerGeneration(h.ctx, h.id.Root, "gen"))
-	_, err = h.Store.AppendUserMessage(h.ctx, conv.ID, h.id.Root, "gen", domain.ConversationMessage{
-		ID: "msg", Origin: domain.MessageOriginAutomation, ClientMessageID: f.lead.key, Text: f.lead.brief, SenderSessionID: string(supervisor.ID),
-	}, "turn", h.now)
-	must(t, err)
-	must(t, h.Store.BindTurnToProvider(h.ctx, "turn", "turn", h.now))
-	advanceLive(h, f.host)
-	must(t, h.Store.SettleTurn(h.ctx, conv.ID, "turn", domain.TurnStateCompleted, "", h.now))
-	must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(item.ID), "completed", "", "", h.now))
+	settleLeadForAttention(t, f)
+	// Draft PRs still use the regular supervisor, including replacement.
+	f.sessions.current.PRs = []domain.PRFacts{{URL: "https://github.com/o/r/pull/1", Draft: true}}
 	receiver := func(host *Host) *Implementation {
 		o, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
 		must(t, err)
@@ -548,4 +539,22 @@ func testReactionAdmission(t *testing.T, scenario string) {
 	if sink.messages != 1 || len(h.view().Commands) != 0 {
 		t.Fatal("expected one delivery")
 	}
+}
+
+func settleLeadForAttention(t *testing.T, f liveQueue) {
+	t.Helper()
+	h, item := f.h, f.item
+	f.sessions.current.StatusReadiness = "ready"
+	// Record the controlled lead's accepted Chat turn before the queue goes idle.
+	conv, err := h.Store.CreateConversation(h.ctx, "chat", domain.ConversationScopeSession, item.ProjectID, h.id.Root, h.now)
+	must(t, err)
+	must(t, h.Store.ClaimChatControllerGeneration(h.ctx, h.id.Root, "gen"))
+	_, err = h.Store.AppendUserMessage(h.ctx, conv.ID, h.id.Root, "gen", domain.ConversationMessage{
+		ID: "msg", Origin: domain.MessageOriginAutomation, ClientMessageID: f.lead.key, Text: f.lead.brief, SenderSessionID: string(item.OrchestratorID),
+	}, "turn", h.now)
+	must(t, err)
+	must(t, h.Store.BindTurnToProvider(h.ctx, "turn", "turn", h.now))
+	advanceLive(h, f.host)
+	must(t, h.Store.SettleTurn(h.ctx, conv.ID, "turn", domain.TurnStateCompleted, "", h.now))
+	must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(item.ID), "completed", "", "", h.now))
 }

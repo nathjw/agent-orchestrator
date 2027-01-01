@@ -829,6 +829,12 @@ func (r SessionRuntime) ownedWork(ctx context.Context, i domain.WorkQueueItem) (
 	if err != nil {
 		return work, err
 	}
+	return r.checkOwnedWork(ctx, i, requests)
+}
+
+func (r SessionRuntime) checkOwnedWork(ctx context.Context, i domain.WorkQueueItem, requests []domain.CoordinationWork) (workflow.OwnedWork, error) {
+	var work workflow.OwnedWork
+	var err error
 	// Avoid loading the project's sessions for active work. A pending
 	// callback may require that snapshot to verify supervisor retirement.
 	check := workflow.RequestSettlement(i, requests, nil)
