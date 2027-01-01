@@ -268,7 +268,7 @@ func taskAgentCoordinationPrompt(kind domain.SessionKind, id domain.SessionID) s
 	if kind == domain.KindWorker {
 		target = string(id)
 	}
-	return "Task: " + target + ". Additional agents share files and have separate conversations. The lead owns workflow and PRs. Coordinate extra agents via `ao guide task-agents`. They cannot replace native review."
+	return "Task: " + target + ". Additional agents share files and have independent conversations. The lead owns workflow and PRs. Coordinate extra agents via `ao guide task-agents`. They cannot replace native review."
 }
 
 // A cost-only execution hold requests a reversible process stop. It must never
