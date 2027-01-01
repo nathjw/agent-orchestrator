@@ -32,11 +32,45 @@ func TestConversationCheckpointProtocol(t *testing.T) {
 	cfg.WorkspacePath = t.TempDir()
 	cfg.SystemPrompt = "current instructions"
 	cfg.Source = &domain.ConversationSource{
-		PromptDigest: domain.CheckpointDigest("remember saffron"), AnswerDigest: domain.CheckpointDigest("saffron"),
-		TurnCount: 1, ConversationBinding: domain.ConversationBinding{ProviderConversationID: "source", Identity: fingerprint, Model: model}, ProviderTurnID: "turn-1"}
+		HistoryDigest:       domain.ExtendCheckpointHistory("", "remember saffron", domain.CheckpointDigest("saffron")),
+		TurnCount:           1,
+		ConversationBinding: domain.ConversationBinding{ProviderConversationID: "source", Identity: fingerprint, Model: model},
+		ProviderTurnID:      "turn-1",
+	}
 	fork := fmt.Sprintf(opened, quotedPath(cfg.WorkspacePath), "child", `"source"`, turn)
 	withoutAnswer := func(s string) string {
 		return strings.ReplaceAll(s, `,{"type":"agentMessage","id":"msg_1","text":"saffron"}`, "")
+	}
+	earlier := strings.NewReplacer("turn-1", "turn-0", "saffron", "pepper", "msg_1", "msg_0")
+	first := earlier.Replace(turn)
+	for _, tc := range []struct{ name, earlier string }{
+		{"exact earlier exchange", first},
+		{"both omit first answer", earlier.Replace(withoutAnswer(turn))},
+		{"both alter first answer", strings.ReplaceAll(first, `"text":"pepper"`, `"text":"salt"`)},
+		{"both alter first prompt", strings.ReplaceAll(first, "remember pepper", "remember salt")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.reply("account/read", login)
+			history := tc.earlier + "," + turn
+			srv.reply("thread/read", strings.Replace(read, turn, history, 1))
+			srv.reply("thread/fork", strings.Replace(fork, turn, history, 1))
+			source := *cfg.Source
+			source.TurnCount = 2
+			prefix := domain.ExtendCheckpointHistory("", "remember pepper", domain.CheckpointDigest("pepper"))
+			source.HistoryDigest = domain.ExtendCheckpointHistory(prefix, "remember saffron", domain.CheckpointDigest("saffron"))
+			next := cfg
+			next.Source = &source
+			child, err := d.ForkIntoHost(t.Context(), "source", "turn-1", next)
+			if tc.earlier == first {
+				require.NoError(t, err)
+				require.NoError(t, child.Close())
+				return
+			}
+			require.ErrorIs(t, err, domain.ErrCheckpointMissing)
+			require.Nil(t, child)
+			require.False(t, srv.sentMethod("thread/fork"))
+		})
 	}
 	for _, tc := range []struct{ name, account, history, child string }{
 		{"both omit answer", login, withoutAnswer(read), withoutAnswer(fork)},

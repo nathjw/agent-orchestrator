@@ -76,18 +76,21 @@ func settledConversation(ctx context.Context, q *gen.Queries, r gen.AutomationRu
 		turn.Outcome != "completed" || turn.Brief == "" || turn.Answer == "" {
 		return ref, src, domain.ErrCheckpointMissing
 	}
-	src.PromptDigest = domain.CheckpointDigest(turn.Brief)
-	src.AnswerDigest = domain.CheckpointDigest(turn.Answer)
-	if turn.Truncated {
-		src.AnswerDigest = turn.AnswerSHA256
+	answerDigest := turn.AnswerSHA256
+	if !turn.Truncated {
+		answerDigest = domain.CheckpointDigest(turn.Answer)
 	}
-	if src.AnswerDigest == "" || src.ProviderTurnID == "" {
+	if answerDigest == "" || src.ProviderTurnID == "" {
 		return ref, src, domain.ErrCheckpointMissing
 	}
 	src.TurnCount = 1
 	if m := automationRunFromGen(r).Checkpoint; m != nil && m.ConversationInput != nil {
 		src.TurnCount += m.ConversationInput.TurnCount
 	}
+	if (src.TurnCount > 1) != (src.InputHistoryDigest != "") {
+		return ref, src, domain.ErrCheckpointMissing
+	}
+	src.HistoryDigest = domain.ExtendCheckpointHistory(src.InputHistoryDigest, turn.Brief, answerDigest)
 	ref = domain.ConversationCheckpointRef{ProviderTurnID: src.ProviderTurnID, TurnCount: src.TurnCount, RunID: r.ID, SessionID: s.ID, TurnID: r.ChatTurnID, Driver: s.Harness, AccountID: account, Model: src.Model}
 	return ref, src, nil
 }

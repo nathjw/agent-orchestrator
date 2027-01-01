@@ -34,6 +34,12 @@ func CheckpointDigest(text string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
 }
 
+// ExtendCheckpointHistory binds each exchange to the ordered history that
+// preceded it. The full answer digest survives truncation of the run receipt.
+func ExtendCheckpointHistory(previous, prompt, answerDigest string) string {
+	return CheckpointDigest(previous + ":" + CheckpointDigest(prompt) + ":" + answerDigest)
+}
+
 // A claim selects conversation and file inputs independently. Outputs are
 // candidates until the run and its generation commit together.
 type CheckpointManifest struct {
@@ -80,6 +86,7 @@ type ConversationCheckpointRef struct {
 }
 
 type ConversationBinding struct {
+	InputHistoryDigest     string
 	ProviderConversationID string
 	AccountID              string
 	Identity               string
@@ -87,8 +94,8 @@ type ConversationBinding struct {
 }
 
 type ConversationSource struct {
-	PromptDigest, AnswerDigest string
-	TurnCount                  int
+	HistoryDigest string
+	TurnCount     int
 	ConversationBinding
 	ProviderTurnID string
 }

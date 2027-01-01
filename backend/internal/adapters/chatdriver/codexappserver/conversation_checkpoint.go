@@ -63,17 +63,18 @@ func (c *conversation) openThread(ctx context.Context, method string, params map
 			len(t.Turns) == 0 || len(t.Turns) != src.TurnCount || t.Turns[len(t.Turns)-1].ID != params["lastTurnId"] {
 			return ports.ErrChatHistoryUnsettled
 		}
+		var history string
 		for _, turn := range t.Turns {
 			if turn.ItemsView != nil && *turn.ItemsView != codexproto.TurnItemsViewFull || turn.Status != "completed" || turn.ID == "" || len(turn.Items) == 0 {
 				return ports.ErrChatHistoryUnsettled
 			}
-			for _, item := range turn.Items {
-				if item.Type == codexproto.ThreadItemTypeContextCompaction {
-					return ports.ErrChatHistoryUnavailable
-				}
+			next, err := checkpointExchange(history, t.ID, turn)
+			if err != nil {
+				return err
 			}
+			history = next
 		}
-		if !matchesCheckpointExchange(t.ID, t.Turns[len(t.Turns)-1], src) {
+		if history != src.HistoryDigest {
 			return domain.ErrCheckpointMissing
 		}
 	} else if method != "thread/start" {
@@ -104,27 +105,29 @@ func (c *conversation) openThread(ctx context.Context, method string, params map
 }
 
 // A faithful fork of an incomplete source is still incomplete. Check the
-// assigned exchange against AO's committed receipt before making any copy.
-func matchesCheckpointExchange(threadID string, turn codexproto.Turn, src *domain.ConversationSource) bool {
+// entire sequence against AO's committed receipts before making any copy.
+func checkpointExchange(previous, threadID string, turn codexproto.Turn) (string, error) {
 	var prompt, answer, final string
 	phased := false
 	citations := newCitationFormatter()
 	for _, item := range turn.Items {
 		citations.observeItem(threadID, turn.ID, item)
 		switch item.Type {
+		case codexproto.ThreadItemTypeContextCompaction:
+			return "", ports.ErrChatHistoryUnavailable
 		case itemUserMessage:
 			// Scheduled opening turns have one text input and no attachments.
 			var inputs []codexproto.UserInput
 			if prompt != "" || json.Unmarshal(item.Content, &inputs) != nil || len(inputs) != 1 || inputs[0].Type != codexproto.UserInputTypeText {
-				return false
+				return "", domain.ErrCheckpointMissing
 			}
 			prompt = deref(inputs[0].Text)
 			if prompt == "" {
-				return false
+				return "", domain.ErrCheckpointMissing
 			}
 		case itemAgentMessage:
 			if prompt == "" {
-				return false
+				return "", domain.ErrCheckpointMissing
 			}
 			text := deref(item.Text)
 			if item.Phase != nil && *item.Phase != "" {
@@ -142,6 +145,9 @@ func matchesCheckpointExchange(threadID string, turn codexproto.Turn, src *domai
 	if phased {
 		answer = final
 	}
-	return answer != "" && domain.CheckpointDigest(prompt) == src.PromptDigest &&
-		domain.CheckpointDigest(citations.markdown(answer, threadID, turn.ID)) == src.AnswerDigest
+	if answer == "" {
+		return "", domain.ErrCheckpointMissing
+	}
+	answer = citations.markdown(answer, threadID, turn.ID)
+	return domain.ExtendCheckpointHistory(previous, prompt, domain.CheckpointDigest(answer)), nil
 }

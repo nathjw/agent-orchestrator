@@ -46,6 +46,9 @@ func (s *Service) startCheckpoint(ctx context.Context, driver ports.ChatDriver, 
 	}
 	identity, ok := conv.(ports.ChatCheckpointIdentity)
 	b := domain.ConversationBinding{ProviderConversationID: conv.ProviderConversationID(), AccountID: account}
+	if src != nil {
+		b.InputHistoryDigest = src.HistoryDigest
+	}
 	if ok {
 		b.Identity, b.Model = identity.CheckpointIdentity()
 	}

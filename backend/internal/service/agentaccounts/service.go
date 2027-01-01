@@ -1091,28 +1091,36 @@ func (s *Service) CommitSession(ctx context.Context, id domain.SessionID, harnes
 	return s.store.BindSessionAgentAccount(ctx, id, p, account.ID, s.now())
 }
 
-// CheckpointLogin reads the selected account directly. A cached reading
-// can predate a sign-in change under the same device account ID.
-func (s *Service) CheckpointLogin(ctx context.Context, h domain.AgentHarness, id string) (string, error) {
-	account, err := s.find(ctx, id)
-	if err != nil {
-		return "", err
-	}
+// CheckpointLogin resolves the same default as BindSession and reads the
+// selected login directly. A cached reading can predate a device login change.
+func (s *Service) CheckpointLogin(ctx context.Context, h domain.AgentHarness, id string) (accountID, fingerprint string, err error) {
 	p, ok := domain.AgentAccountProviderFor(h)
-	if !ok || p != account.Provider || s.providers[p] == nil {
-		return "", ports.ErrAgentAccountProviderMismatch
+	if !ok || s.providers[p] == nil {
+		return "", "", ports.ErrAgentAccountProviderMismatch
+	}
+	var account domain.AgentAccount
+	if id == "" {
+		account, err = s.newSessionAccount(ctx, p)
+	} else {
+		account, err = s.find(ctx, id)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if account.Provider != p {
+		return "", "", ports.ErrAgentAccountProviderMismatch
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	identity, err := s.providers[p].Identity(ctx, account.Home)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	fingerprint := domain.CheckpointLoginFingerprint(identity.Email)
+	fingerprint = domain.CheckpointLoginFingerprint(identity.Email)
 	if !identity.SignedIn || fingerprint == "" {
-		return "", ports.ErrAgentAccountSignedOut
+		return "", "", ports.ErrAgentAccountSignedOut
 	}
-	return fingerprint, nil
+	return account.ID, fingerprint, nil
 }
 
 // ValidateAccount checks that accountID can run harness now.

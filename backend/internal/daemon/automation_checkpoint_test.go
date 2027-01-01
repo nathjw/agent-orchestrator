@@ -334,6 +334,9 @@ func startCheckpointFixture(t *testing.T, ctx context.Context, root, mem string,
 		apply(&driver)
 	}
 	sessions := standaloneSessions(st, root, driver)
+	if driver.checkpoint && driver.Harness() == domain.HarnessCodex {
+		sessions.manager.SetAgentAccounts(checkpointAccounts(t, st))
+	}
 	versions := artifactversions.New(st, root, slog.Default())
 	sessions.Service = session.NewWithDeps(session.Deps{Manager: sessions.manager, Store: st, DataDir: root, ArtifactTracker: versions, ArtifactDeleter: versions})
 

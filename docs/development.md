@@ -387,9 +387,11 @@ Pass `continueConversation: true` to preview and save. The first run starts
 empty. Later runs fork through the last successfully committed turn. Only
 signed-in Codex currently verifies a native fork after checkout removal.
 It uses the ordinary Chat login and unattended policy. Provider context
-limits still apply. Preview and save check the current login even when the
-device account ID is unchanged. Before forking, Codex checks the retained
-prompt and full final answer against the successful run's receipt.
+limits still apply. Preview, save and launch check the selected or default
+login even before the first run. Codex continuation requires a signed-in
+ChatGPT account. An API key alone still works for fresh runs. Before forking,
+Codex verifies every retained prompt and full final answer in order against
+the cumulative digest of the committed exchanges.
 
 Missing, compacted or incomplete history blocks reuse. If the provider
 compacts a run or reroutes its turn to a different model, the run fails at

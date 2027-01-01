@@ -31,6 +31,12 @@ func (c *scheduledConversation) CheckpointIdentity() (string, string) {
 	return domain.CheckpointLoginFingerprint("work@example.test"), c.cfg.Model
 }
 
+func checkpointAccounts(t *testing.T, st *sqlite.Store) *agentaccounts.Service {
+	t.Helper()
+	provider := &fixtureCodex{agentaccount.Codex{DeviceHome: t.TempDir()}}
+	return agentaccounts.New(st, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, slog.Default())
+}
+
 func TestAutomationConversation(t *testing.T) {
 	for _, project := range []bool{true, false} {
 		t.Run(fmt.Sprintf("project=%v", project), func(t *testing.T) {
@@ -57,10 +63,7 @@ func TestAutomationConversation(t *testing.T) {
 			// A persistent provider fixture keyed only by independent thread ID.
 			history := map[string]string{}
 			start := func() checkpointRuntime {
-				host := startCheckpointFixture(t, ctx, root, mem, st, &now, func(d *scheduledDriver) { d.checkpoint = true })
-				provider := &fixtureCodex{agentaccount.Codex{DeviceHome: t.TempDir()}}
-				host.sessions.manager.SetAgentAccounts(agentaccounts.New(st, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, slog.Default()))
-				return host
+				return startCheckpointFixture(t, ctx, root, mem, st, &now, func(d *scheduledDriver) { d.checkpoint = true })
 			}
 			host := start()
 			defer func() { host.close() }()
@@ -71,7 +74,7 @@ func TestAutomationConversation(t *testing.T) {
 			preview := fmt.Sprintf(`{"automationId":%q}`, a.ID)
 			require.Contains(t, scheduleRequest(t, host.router, "POST", "automations/preview", preview, 200, nil), "Provider context limits")
 			var first *domain.ConversationCheckpointRef
-			var firstBrief string
+			var committed string
 			firstAnswer := strings.Repeat("x", 17<<10) + "saffron"
 			for i := range 4 {
 				require.NoError(t, host.svc.Tick(ctx, now))
@@ -121,13 +124,9 @@ func TestAutomationConversation(t *testing.T) {
 				var prior string
 				if i == 0 {
 					require.Nil(t, c.Source)
-					firstBrief = launch.brief
 				} else {
 					require.NotNil(t, c.Source)
-					if i <= 2 {
-						require.Equal(t, domain.CheckpointDigest(firstBrief), c.Source.PromptDigest)
-						require.Equal(t, domain.CheckpointDigest(firstAnswer), c.Source.AnswerDigest)
-					}
+					require.Equal(t, committed, c.Source.HistoryDigest)
 					require.NotEqual(t, rec.Metadata.ProviderConversationID, c.Source.ProviderConversationID)
 					prior = history[c.Source.ProviderConversationID]
 					require.Contains(t, prior, "saffron")
@@ -157,6 +156,9 @@ func TestAutomationConversation(t *testing.T) {
 				m := detail.Run.Checkpoint
 				require.NotNil(t, m)
 				require.True(t, detail.Settings.ContinueConversation)
+				if m.Status == "saved" {
+					committed = domain.ExtendCheckpointHistory(committed, launch.brief, domain.CheckpointDigest(answer))
+				}
 				switch i {
 				case 0:
 					require.True(t, detail.Turn.Truncated)
@@ -424,7 +426,47 @@ type checkpointDevice struct {
 }
 
 func (d *checkpointDevice) Identity(context.Context, string) (domain.AgentAccountIdentityCheck, error) {
-	return domain.AgentAccountIdentityCheck{Email: d.email, SignedIn: true, LoggedIn: true}, nil
+	return domain.AgentAccountIdentityCheck{Email: d.email, SignedIn: d.email != "", LoggedIn: true}, nil
+}
+
+func TestAutomationConversationAPIKeyDefault(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	st, err := sqlitetest.Open(root)
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	host := startCheckpointFixture(t, ctx, root, t.TempDir(), st, &now, func(d *scheduledDriver) { d.checkpoint = true })
+	defer host.close()
+	// Codex reports an API key as logged in without a ChatGPT subscription.
+	provider := &checkpointDevice{fixtureCodex: &fixtureCodex{agentaccount.Codex{DeviceHome: t.TempDir()}}}
+	host.sessions.manager.SetAgentAccounts(agentaccounts.New(st, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, slog.Default()))
+	const settings = `"target":"standalone","harness":"codex","approvalMode":"default","model":"model","effort":"low","rrule":"FREQ=MINUTELY","timezone":"UTC"`
+	const create = `"displayName":"Daily","kind":"worker","prompt":"summarize",`
+	t.Run("preview", func(t *testing.T) {
+		body := scheduleRequest(t, host.router, "POST", "automations/preview", `{"continueConversation":true,`+settings+`}`, 400, nil)
+		require.Contains(t, body, "CONTINUATION_UNAVAILABLE")
+	})
+	t.Run("create", func(t *testing.T) {
+		body := scheduleRequest(t, host.router, "POST", "automations", `{"requestId":"continue","continueConversation":true,`+create+settings+`}`, 400, nil)
+		require.Contains(t, body, "CONTINUATION_UNAVAILABLE")
+	})
+	t.Run("fresh", func(t *testing.T) {
+		scheduleRequest(t, host.router, "POST", "automations/preview", `{`+settings+`}`, 200, nil)
+		var created controllers.AutomationEnvelope
+		scheduleRequest(t, host.router, "POST", "automations", `{"requestId":"fresh",`+create+settings+`}`, 201, &created)
+		a, err := host.svc.Get(ctx, domain.AutomationID(created.Automation.ID))
+		require.NoError(t, err)
+		require.NoError(t, host.svc.Tick(ctx, a.NextRunAt))
+		launch := <-host.calls
+		require.False(t, launch.cfg.VerifyCheckpoint)
+		host.answers <- "done"
+		waitTurn(t, st, launch.cfg.SessionID)
+		require.NoError(t, host.svc.Reconcile(ctx))
+		page, err := host.svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: a.ID})
+		require.NoError(t, err)
+		require.Len(t, page.Items, 1)
+		require.Equal(t, domain.AutomationRunCompleted, page.Items[0].Status)
+	})
 }
 
 func TestAutomationConversationDeviceLoginChanged(t *testing.T) {
