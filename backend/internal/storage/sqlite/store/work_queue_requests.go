@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 // HasWorkQueueHumanContinuation checks the lead's Chat history without replaying input.
@@ -32,7 +33,7 @@ func (s *Store) HasWorkQueueHumanContinuation(ctx context.Context, lead domain.S
 
 // WorkQueueItemForRequest includes startup receipts and work in child tabs.
 func (s *Store) WorkQueueItemForRequest(ctx context.Context, id string) (domain.WorkQueueItem, bool, error) {
-	r, err := findWorkQueueItemForRequest(ctx, s.qr, id)
+	r, err := findWorkQueueItemForRequest(ctx, s.preparedReads, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.WorkQueueItem{}, false, nil
 	}
@@ -120,6 +121,36 @@ func attentionOwner(ctx context.Context, q *gen.Queries, item string, target dom
 		return gen.WorkQueueItem{}, sql.ErrNoRows
 	}
 	return i, nil
+}
+
+// ListWorkSettlementSessions reads just the task family and pending
+// callback callers, preserving the project session order for settlement.
+func (s *Store) ListWorkSettlementSessions(ctx context.Context, project domain.ProjectID, lead domain.SessionID, callers []domain.SessionID) ([]workflow.SettlementSession, error) {
+	ids := "[]"
+	if len(callers) > 0 {
+		encoded, err := json.Marshal(callers)
+		if err != nil {
+			return nil, err
+		}
+		ids = string(encoded)
+	}
+	rows, err := s.preparedReads.ListWorkSettlementSessions(ctx, gen.ListWorkSettlementSessionsParams{
+		ProjectID: optionalProjectID(project), LeadID: lead, CallerIds: ids,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]workflow.SettlementSession, len(rows))
+	for i, row := range rows {
+		out[i] = workflow.SettlementSession{
+			ID: row.ID, ProjectID: projectIDValue(row.ProjectID), Kind: taskAgentKind(row.Kind, row.TaskParentID),
+			TaskParentID: domain.SessionID(row.TaskParentID.String), IsTerminated: row.IsTerminated,
+			TaskAgentLocked: row.TaskAgentLocked, TaskAgentArchived: row.TaskAgentArchived,
+			Mode: domain.NormalizeSessionMode(row.SessionMode), Activity: row.ActivityState,
+			Checkpoint: row.ConversationCheckpointUnsettled,
+		}
+	}
+	return out, nil
 }
 
 // ListWorkQueueOwnedRequests includes joins targeted at the lead by its caller.

@@ -65,6 +65,7 @@ type runtimeStore interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	GetSessionByClientRequestID(context.Context, string) (domain.SessionRecord, bool, error)
 	ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error)
+	ListWorkSettlementSessions(context.Context, domain.ProjectID, domain.SessionID, []domain.SessionID) ([]workflow.SettlementSession, error)
 	ListWorkQueueOwnedRequests(context.Context, string) ([]domain.CoordinationWork, error)
 	WorkQueueContinuation(context.Context, string) (string, bool, error)
 	ListCurrentHeadReviewRunsForSession(context.Context, domain.SessionID) ([]domain.CurrentHeadReviewRun, error)
@@ -794,7 +795,7 @@ func (r SessionRuntime) reviewMembersReady(ctx context.Context, task domain.Sess
 	if !task.IsTerminated && !task.TaskAgentArchived && task.StatusReadiness != "ready" {
 		return false, nil
 	}
-	rows, err := r.Store.ListSessions(ctx, task.ProjectID)
+	rows, err := r.Store.ListWorkSettlementSessions(ctx, task.ProjectID, task.ID, nil)
 	if err != nil {
 		return false, err
 	}
@@ -843,12 +844,20 @@ func (r SessionRuntime) ownedWork(ctx context.Context, i domain.WorkQueueItem) (
 func (r SessionRuntime) checkOwnedWork(ctx context.Context, i domain.WorkQueueItem, requests []domain.CoordinationWork) (workflow.OwnedWork, error) {
 	var work workflow.OwnedWork
 	var err error
-	// Avoid loading the project's sessions for active work. A pending
-	// callback may require that snapshot to verify supervisor retirement.
+	// Skip the member read for active work. A pending callback may
+	// belong to a retired supervisor, including a previous replacement.
 	check := workflow.RequestSettlement(i, requests, nil)
-	var rows []domain.SessionRecord
+	var rows []workflow.SettlementSession
 	if check.OK() || i.ID != "" && check.Reason == "wake_pending" {
-		rows, err = r.Store.ListSessions(ctx, i.ProjectID)
+		var callers []domain.SessionID
+		if !check.OK() {
+			for _, w := range requests {
+				if w.WakeState == "pending" {
+					callers = append(callers, w.CallerSessionID)
+				}
+			}
+		}
+		rows, err = r.Store.ListWorkSettlementSessions(ctx, i.ProjectID, i.LeadSessionID, callers)
 		if err != nil {
 			return work, err
 		}
@@ -873,7 +882,7 @@ func (r SessionRuntime) checkOwnedWork(ctx context.Context, i domain.WorkQueueIt
 		if rec.TaskAgentLocked || rec.TaskAgentArchived || rec.IsTerminated {
 			continue
 		}
-		work.Members = append(work.Members, workflow.Member{ID: rec.ID, Activity: rec.Activity.State, Checkpoint: rec.Metadata.ConversationCheckpointUnsettled})
+		work.Members = append(work.Members, workflow.Member{ID: rec.ID, Activity: rec.Activity, Checkpoint: rec.Checkpoint})
 		member := &work.Members[len(work.Members)-1]
 		if !member.Settlement().OK() {
 			return work, nil

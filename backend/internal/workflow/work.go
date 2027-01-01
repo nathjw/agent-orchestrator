@@ -7,9 +7,24 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+// SettlementSession holds the persisted facts for checking task members
+// and identifying retired supervisors in the same snapshot.
+type SettlementSession struct {
+	ID                domain.SessionID
+	ProjectID         domain.ProjectID
+	Kind              domain.SessionKind
+	TaskParentID      domain.SessionID
+	IsTerminated      bool
+	TaskAgentLocked   bool
+	TaskAgentArchived bool
+	Mode              domain.SessionMode
+	Activity          domain.ActivityState
+	Checkpoint        bool
+}
+
 // RequestSettlement preserves receipt order, including the first pending
 // request masking later uncertain deliveries until it settles.
-func RequestSettlement(item domain.WorkQueueItem, requests []domain.CoordinationWork, sessions []domain.SessionRecord) Check {
+func RequestSettlement(item domain.WorkQueueItem, requests []domain.CoordinationWork, sessions []SettlementSession) Check {
 	if len(requests) > 1000 {
 		return Check{State: Failed, Reason: "request_limit"}
 	}
@@ -33,7 +48,7 @@ func RequestSettlement(item domain.WorkQueueItem, requests []domain.Coordination
 	return Check{State: Ready, Reason: "requests_settled"}
 }
 
-func retiredSupervisorFollowup(item domain.WorkQueueItem, w domain.CoordinationWork, sessions []domain.SessionRecord) bool {
+func retiredSupervisorFollowup(item domain.WorkQueueItem, w domain.CoordinationWork, sessions []SettlementSession) bool {
 	m := w.MessageMetadata
 	if item.ID == "" || item.LeadSessionID == "" || w.TargetSessionID != item.LeadSessionID ||
 		(w.Operation != "send" && w.Operation != "steer") || !strings.HasPrefix(w.ID, "queue-followup-"+item.ID+"-") ||
@@ -41,7 +56,7 @@ func retiredSupervisorFollowup(item domain.WorkQueueItem, w domain.CoordinationW
 		m.WorkItemID != item.ID || m.RequestID != w.ID {
 		return false
 	}
-	return slices.ContainsFunc(sessions, func(s domain.SessionRecord) bool {
+	return slices.ContainsFunc(sessions, func(s SettlementSession) bool {
 		return s.ID == w.CallerSessionID && s.ProjectID == item.ProjectID && s.Kind == domain.KindOrchestrator && s.IsTerminated
 	})
 }

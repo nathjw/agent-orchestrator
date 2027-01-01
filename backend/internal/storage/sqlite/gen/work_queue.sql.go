@@ -309,18 +309,31 @@ func (q *Queries) EditPendingWorkQueueItem(ctx context.Context, arg EditPendingW
 }
 
 const findWorkQueueItemForRequest = `-- name: FindWorkQueueItemForRequest :one
-SELECT i.id, i.project_id, i.lane_id, i.position, i.settings_json, i.creation_hash, i.state, i.phase, i.outcome, i.error, i.lead_session_id, i.orchestrator_id, i.attempt, i.dispatch_id, i.dispatch_accepted, i.cancel_requested, i.resume_generation, i.revision, i.created_at, i.updated_at, i.started_at, i.completed_at, i.title, i.draft, i.attachments_json, i.category, i.raised_by_session_id, i.raised_by_name, i.runtime_failures, i.pr_cycle, i.followup_failure_revision, i.original_lane_id, i.root_hold_operation_id, i.last_task_hold_at, i.task_group_id, i.parallelisable, i.obsolete_agents, i.prompt, i.raised_by_run_id FROM work_queue_items i
-JOIN coordination_work_requests w ON w.id = ?1
+SELECT i.id, i.project_id, i.lane_id, i.position, i.settings_json, i.creation_hash, i.state, i.phase, i.outcome, i.error, i.lead_session_id, i.orchestrator_id, i.attempt, i.dispatch_id, i.dispatch_accepted, i.cancel_requested, i.resume_generation, i.revision, i.created_at, i.updated_at, i.started_at, i.completed_at, i.title, i.draft, i.attachments_json, i.category, i.raised_by_session_id, i.raised_by_name, i.runtime_failures, i.pr_cycle, i.followup_failure_revision, i.original_lane_id, i.root_hold_operation_id, i.last_task_hold_at, i.task_group_id, i.parallelisable, i.obsolete_agents, i.prompt, i.raised_by_run_id FROM coordination_work_requests w
 LEFT JOIN sessions caller ON caller.id = w.caller_session_id
 LEFT JOIN sessions target ON target.id = w.target_session_id
-WHERE i.dispatch_id = w.id OR w.id = 'queue-lead-' || i.id
- OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
- OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
- OR caller.client_request_id = 'work:queue-lead-' || i.id
- OR target.client_request_id = 'work:queue-lead-' || i.id
-ORDER BY length(i.id) DESC LIMIT 1
+CROSS JOIN work_queue_items i
+WHERE w.id = CAST(?1 AS TEXT) AND (
+    (i.dispatch_id <> '' AND i.dispatch_id = w.id)
+ OR (i.lead_session_id <> '' AND i.lead_session_id = caller.id)
+ OR (i.lead_session_id <> '' AND i.lead_session_id = target.id)
+ OR (i.lead_session_id <> '' AND i.lead_session_id = caller.task_parent_id)
+ OR (i.lead_session_id <> '' AND i.lead_session_id = target.task_parent_id)
+ OR (i.id = substr(w.id, length('queue-lead-') + 1)
+     AND w.id = 'queue-lead-' || i.id)
+ OR (i.id = substr(caller.client_request_id, length('work:queue-lead-') + 1)
+     AND caller.client_request_id = 'work:queue-lead-' || i.id)
+ OR (i.id = substr(target.client_request_id, length('work:queue-lead-') + 1)
+     AND target.client_request_id = 'work:queue-lead-' || i.id)
+)
+ORDER BY length(i.id) DESC, i.rowid LIMIT 1
 `
 
+// Resolve the endpoints once, then probe the dispatch, assigned lead and
+// item ID indexes. A launch can belong to an item before its lead is saved.
+// Separate equality probes avoid building temporary IN lists. Casting the
+// bound ID prevents a fresh plan per binding on databases with statistics.
+// Keep the longest matching ID, breaking ties in the old table scan order.
 func (q *Queries) FindWorkQueueItemForRequest(ctx context.Context, requestID string) (WorkQueueItem, error) {
 	row := q.db.QueryRowContext(ctx, findWorkQueueItemForRequest, requestID)
 	var i WorkQueueItem
