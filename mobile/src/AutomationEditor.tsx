@@ -327,7 +327,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	</BriefEditor>;
 }
 
-export function ScheduleState({ author, row, current, refresh, confirmed, agent }: {
+export function ScheduleState({ author, row, current, refresh, confirmed, agent, held }: {
+	held?: boolean;
 	author: Author; agent: ScheduledAgent; row: Automation; current: boolean; refresh: () => void; confirmed: (text: string) => void;
 }) {
 	const { client, c, ready, scope } = author;
@@ -339,7 +340,7 @@ export function ScheduleState({ author, row, current, refresh, confirmed, agent 
 	const lock = useRef(false);
 	const pause = review?.enabled ?? row.enabled;
 	const label = pause ? "Pause" : "Resume";
-	const eligible = current && ready && c && editable(row, c) && (pause || agent.valid);
+	const eligible = current && ready && c && editable(row, c) && (pause || !held && agent.valid);
 	const stale = review && (review.revision !== row.revision || review.enabled !== row.enabled || !pause &&
 		(review.resolved !== agent.current?.resolved || review.device !== agent.current?.device));
 	async function apply() {
@@ -394,7 +395,7 @@ export function ScheduleState({ author, row, current, refresh, confirmed, agent 
 			<strong>{review.displayName}</strong>
 			{!pause && !stale && <><br />{agent.recipient}</>}
 			<br />{pause ? "No new runs will start automatically. Current work can finish. Pending matches will be held." :
-				"Only future matches will run. Earlier held runs will stay held."}
+				"Only future matches will run. Release or skip held runs first."}
 			{stale && <span role="alert"><br />Automation changed. Close and check its current status.</span>}
 		</Confirmation>}
 	</>;

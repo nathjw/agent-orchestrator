@@ -898,3 +898,74 @@ func TestAutomationOpenCodeBuildPlan(t *testing.T) {
 		}
 	})
 }
+
+// No client is connected after either request. Exercise both workspace
+// adapters, the ordinary account binding and the actual persisted Chat turns.
+func TestManualAndRetryChatEvidence(t *testing.T) {
+	for _, project := range []bool{false, true} {
+		t.Run(map[bool]string{false: "standalone", true: "project"}[project], func(t *testing.T) {
+			ctx := t.Context()
+			st := sqlitetest.MustOpen(t)
+			input := scheduledTestInput(t, st, project)
+			input.Enabled, input.AccountID = new(bool), "chosen"
+			home := t.TempDir()
+			require.NoError(t, st.CreateAgentAccount(ctx, domain.AgentAccount{ID: input.AccountID, Provider: domain.AgentAccountProviderCodex,
+				Home: home, Email: "work@example.test", CreatedAt: time.Now()}))
+			provider := &fixtureCodex{agentaccount.Codex{DeviceHome: t.TempDir()}}
+			accounts := agentaccounts.New(st, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, slog.Default())
+			started := make(chan ports.ChatStartConfig, 2)
+			sessions := standaloneSessions(st, t.TempDir(), scheduledDriver{generate: func(_ context.Context, cfg ports.ChatStartConfig, _ string) (string, error) {
+				started <- cfg
+				if cfg.Effort == "low" {
+					return "", errors.New("first attempt failed")
+				}
+				return "retried", nil
+			}})
+			sessions.manager.SetAgentAccounts(accounts)
+			svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager})
+			a, err := svc.Create(ctx, input)
+			require.NoError(t, err)
+			invoke := func(action string, previous *domain.AutomationRun) automation.RunDetail {
+				t.Helper()
+				cmd := domain.AutomationControl{Action: action, AutomationID: a.ID, ExpectedRevision: a.Revision}
+				if previous != nil {
+					cmd.RunID, cmd.ExpectedAttempt = previous.ID, &previous.AttemptCount
+				}
+				result, err := svc.Control(ctx, action, cmd)
+				require.NoError(t, err)
+				require.NoError(t, svc.Tick(ctx, time.Now().UTC()))
+				var cfg ports.ChatStartConfig
+				select {
+				case cfg = <-started:
+				case <-time.After(3 * time.Second):
+					t.Fatal("no Chat turn")
+				}
+				require.Equal(t, home, cfg.Env["CODEX_HOME"])
+				waitTurn(t, st, cfg.SessionID)
+				require.NoError(t, svc.Reconcile(ctx))
+				detail, err := svc.Detail(ctx, a.ID, result.Run.ID)
+				require.NoError(t, err)
+				require.NotNil(t, detail.Turn)
+				require.Equal(t, input.AccountID, detail.Version.AccountID)
+				require.Equal(t, input.ApprovalMode, detail.Turn.EffectiveApprovalMode)
+				require.Equal(t, cfg.SessionID, detail.Turn.SessionID)
+				turn, err := st.TurnByID(ctx, detail.Turn.TurnID)
+				require.NoError(t, err)
+				require.Equal(t, cfg.SessionID, turn.HandledBySessionID)
+				return detail
+			}
+			first := invoke(domain.AutomationRunNow, nil)
+			require.Equal(t, "failed", first.Turn.Outcome)
+			effort := "high"
+			a, err = svc.Update(ctx, a.ID, automation.UpdateInput{RequestID: "edit", ExpectedRevision: &a.Revision, Effort: &effort})
+			require.NoError(t, err)
+			retry := invoke(domain.AutomationRetryRun, &first.Run)
+			require.Equal(t, "retried", retry.Turn.Answer)
+			require.NotEqual(t, first.Turn.TurnID, retry.Turn.TurnID)
+			require.Contains(t, retry.Run.RetryContext.ChangedFields, "effort")
+			original, err := svc.Detail(ctx, a.ID, first.Run.ID)
+			require.NoError(t, err)
+			require.Equal(t, first, original)
+		})
+	}
+}

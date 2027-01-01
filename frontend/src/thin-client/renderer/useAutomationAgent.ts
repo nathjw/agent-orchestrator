@@ -45,7 +45,8 @@ export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefi
 	const defaultAccountId = cliDefault ? "" : login?.id ?? "";
 	const accountId = selecting ? logins?.[harness] ?? defaultAccountId : agent.accountId ?? "";
 	const account = accountId ? rows.find(row => row.id === accountId) : login;
-	const defaultUnavailable = !!login && !login.signedIn && !cliDefault;
+	const loginKey = (row: typeof account) => JSON.stringify([row?.id, row?.email, row?.orgId, row?.orgName, row?.signedIn, row?.loggedIn]);
+	const defaultUnavailable = login ? !login.signedIn && !cliDefault : rows.length > 0;
 	const accountUnavailable = accountId ? !account?.signedIn : defaultUnavailable;
 	const visible = withoutSameLogins(rows, accountId || login?.id);
 	const defaultLabel = login ? "Default login · " + agentAccountLabel(login, visible) : "Default login";
@@ -104,7 +105,15 @@ export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefi
 	const valid = enabled && !!agent.harness && !!agent.approvalMode && !selecting && !problem && !loading;
 	return {
 		agents, choice, models, model, modelId, effort, accountLabel, accountId, options, defaultAccountId, problem, initial, loading, harness, selecting,
-		valid, ready: valid && !checking,
+		valid, ready: valid && !checking, loginKey: loginKey(account),
+		recheckLogin: async () => {
+			if (!provider) return true;
+			const fresh = await accounts.refetch({ throwOnError: true }).catch(() => undefined);
+			if (!fresh?.data) return false;
+			const current = fresh.data.filter(row => row.provider === provider);
+			const chosen = current.find(row => accountId ? row.id === accountId : row.default);
+			return (!current.length || !!chosen) && loginKey(chosen) === loginKey(account);
+		},
 		recheckDefaults: project ? async () => {
 			const fresh = await worker.refetch({ throwOnError: true }).catch(() => undefined);
 			return !!fresh?.data && fresh.data.model === modelId && (agent.effort || fresh.data.effort) === effort;

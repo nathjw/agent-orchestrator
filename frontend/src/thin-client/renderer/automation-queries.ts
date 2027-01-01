@@ -1,3 +1,4 @@
+import { findReceipt, newRun, type Decision } from "../../../../packages/product-ui/src/automation-control";
 import { validRepositories } from "../../../../packages/product-ui/src/schedule-workspace";
 import { queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useLayoutEffect } from "react";
@@ -68,9 +69,11 @@ function options(host: RemoteHost) {
 	};
 }
 
-export function useAutomations(host: RemoteHost) {
+export function useAutomations(host: RemoteHost, archived = false) {
+	const base = options(host);
 	return useQuery({
-		...options(host),
+		...base,
+		queryKey: archived ? [...base.queryKey, { archived }] : base.queryKey,
 		queryFn: async ({ signal }) => {
 			const client = clientForHost(host.hostId);
 			const items = new Map<string, Automation>();
@@ -78,7 +81,7 @@ export function useAutomations(host: RemoteHost) {
 			let cursor: string | undefined;
 			do {
 				const page: components["schemas"]["ListAutomationsResponse"] = read(host, await client.GET("/api/v1/automations", {
-					signal, params: { query: { cursor, limit: 100 } },
+					signal, params: { query: { cursor, limit: 100, ...(archived && { archived }) } },
 				}));
 				for (const item of page.automations) items.set(item.id, item);
 				cursor = page.nextCursor;
@@ -106,17 +109,20 @@ export function useAutomation(host: RemoteHost, automationId: string, enabled = 
 	});
 }
 
-export function useAutomationRuns(host: RemoteHost, automationId: string, limit?: number) {
+export function useAutomationRuns(host: RemoteHost, automationId: string | undefined, limit?: number) {
 	const base = options(host);
 	return useInfiniteQuery({
 		...base,
 		queryKey: [...base.queryKey, automationId, "runs", limit],
 		initialPageParam: undefined as string | undefined,
 		queryFn: async ({ signal, pageParam }) => {
-			const page = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/{automationId}/runs", {
+			const client = clientForHost(host.hostId);
+			const page = automationId === undefined ? read(host, await client.GET("/api/v1/automations/runs", {
+				signal, params: { query: { cursor: pageParam, limit } },
+			})) : read(host, await client.GET("/api/v1/automations/{automationId}/runs", {
 				signal, params: { path: { automationId }, query: { cursor: pageParam, limit } },
 			}));
-			if (page.runs.some(run => run.automationId !== automationId)) throw new Error("The host returned unrelated runs.");
+			if (page.runs.some(run => !run.automationId || !run.id || automationId !== undefined && run.automationId !== automationId)) throw new Error("The host returned unrelated runs.");
 			if (page.nextCursor && page.nextCursor === pageParam) throw new Error("The host repeated a run cursor.");
 			return page;
 		},
@@ -220,7 +226,7 @@ export function useAutomationWorkerDefaults(host: RemoteHost, projectId: string,
 	});
 }
 
-function currentConnection(host: RemoteHost) {
+export function currentConnection(host: RemoteHost) {
 	return connectedHost(host.hostId)?.url === host.url && connectionRevisionForHost(host.hostId) === host.revision;
 }
 
@@ -284,4 +290,38 @@ export async function saveAutomation(host: RemoteHost, write: Write, base?: Auto
 	if (!automation?.id || automation.target !== target || automation.projectId !== projectId || !(automation.revision > 0) ||
 		(write.id !== undefined && automation.id !== write.id)) throw new Error("Invalid automation receipt.");
 	return automation;
+}
+
+export async function controlAutomation(host: RemoteHost, d: Decision, check: boolean) {
+	if (!currentConnection(host)) throw new Error("Host connection changed.");
+	const client = clientForHost(host.hostId);
+	const signal = AbortSignal.timeout(30_000);
+	const { automationId, action, runId, body } = d;
+	const path = { automationId };
+	if (check) {
+		if (newRun(action)) {
+			return { run: await findReceipt(d, async cursor => {
+				const page = read(host, await client.GET("/api/v1/automations/{automationId}/runs", {
+					signal, params: { path, query: { limit: 25, cursor: cursor || undefined } },
+				}));
+				return { rows: page.runs, cursor: page.nextCursor };
+			}) };
+		}
+		if (!runId) return read(host, await client.GET("/api/v1/automations/{automationId}", { signal, params: { path } }));
+		const { run } = read(host, await client.GET("/api/v1/automations/{automationId}/runs/{runId}", {
+			signal, params: { path: { automationId, runId } },
+		}));
+		return { run };
+	}
+	const result = action === "archive" || action === "restore" || action === "run-now"
+		? await client.POST(`/api/v1/automations/{automationId}/${action}`, { body, signal, params: { path } })
+		: await client.POST(`/api/v1/automations/{automationId}/runs/{runId}/${action}`, {
+			body, signal, params: { path: { automationId, runId: runId! } },
+		});
+	const status = result.response.status;
+	if (currentConnection(host) && (status === 501 || status >= 400 && status < 500 && status !== 408)) {
+		if (status === 401 || apiErrorCode(result.error) === "DEVICE_REVOKED") reject(host);
+		throw new SaveRejected(apiErrorMessage(result.error, "Request declined. Review settings and refresh."), apiErrorCode(result.error));
+	}
+	return read(host, result);
 }

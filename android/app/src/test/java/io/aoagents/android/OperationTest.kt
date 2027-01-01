@@ -21,6 +21,8 @@ class OperationTest {
         for ((name, args, expected) in listOf(
             Triple("listAutomations", page + ("cursor" to ""), "$base?limit=25"),
             Triple("listAutomations", page + ("projectId" to "lab"), "$base?limit=25&projectId=lab&cursor=MjU"),
+            Triple("listHostAutomationRuns", page, "$base/runs?limit=25&cursor=MjU"),
+            Triple("listAutomations", page + ("archived" to true), "$base?limit=25&archived=true&cursor=MjU"),
             Triple("getAutomation", owner, "$base/automation-1"),
             Triple("getAutomationRun", owner + ("runId" to "run-1"), "$base/automation-1/runs/run-1"),
             Triple("listAutomationVersions", page + owner, "$base/automation-1/versions?limit=25&cursor=MjU"),
@@ -39,6 +41,33 @@ class OperationTest {
         assertThrows(Exception::class.java) { Operation.from(url, "getAutomationRun", owner) }
         assertThrows(Exception::class.java) { Operation.from(url, "listAutomationVersions", owner) }
         assertThrows(Exception::class.java) { Operation.from(url, "deleteAutomation", owner) }
+    }
+
+    @Test fun automationControlsOnlyAcceptReviewedIdsAndAttempts() {
+        val owner = mapOf("automationId" to "digest")
+        val request = mapOf("requestId" to "confirmed", "expectedRevision" to 2.0)
+        for ((op, suffix) in mapOf("runAutomationNow" to "run-now", "archiveAutomation" to "archive",
+            "restoreAutomation" to "restore", "retryAutomationRun" to "retry", "stopAutomationRun" to "stop",
+            "releaseAutomationRun" to "release", "skipAutomationRun" to "skip")) {
+            val selected = op.endsWith("Run")
+            val args = if (selected) owner + ("runId" to "one") else owner
+            val body = request.toMutableMap()
+            if (selected) body["expectedAttempt"] = 0.0
+            if (suffix == "skip") body["reason"] = "No longer needed"
+            fun call(fields: Map<*, *>) = Operation.from(url, op, args + ("body" to fields))
+            val result = call(body)
+            assertEquals("/api/v1/automations/digest" + (if (selected) "/runs/one" else "") + "/$suffix", result.url.encodedPath)
+            assertFalse(result.jsonRead)
+            assertEquals(body, json.fromJson(result.post!!))
+            for (field in body.keys) assertThrows(Exception::class.java) { call(body - field) }
+            for (extra in listOf("expectedRevision" to 0.0, "expectedAttempt" to -1.0, "expectedAttempt" to 0.1,
+                "enabled" to true, "accountId" to "other", "requestId" to "", "reason" to "é".repeat(257))) {
+                assertThrows(Exception::class.java) { call(body + extra) }
+            }
+            for (extra in listOf("runId" to "../bad", "automationId" to "../bad", "url" to "other")) {
+                assertThrows(Exception::class.java) { Operation.from(url, op, args + extra + ("body" to body)) }
+            }
+        }
     }
 
     @Test fun standaloneAutomationCallsAreNarrowAndConditional() {

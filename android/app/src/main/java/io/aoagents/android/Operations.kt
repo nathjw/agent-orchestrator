@@ -715,6 +715,34 @@ internal class Operation private constructor(
                     val body = args["body"] as? Map<*, *> ?: fail(Status.CANCELLED)
                     Operation(route(path), automationBody(name, body), patchSettings = patch, readOnlyPost = name == "previewAutomation")
                 }
+                "runAutomationNow", "archiveAutomation", "restoreAutomation",
+                "stopAutomationRun", "retryAutomationRun", "releaseAutomationRun", "skipAutomationRun" -> {
+                    val action = when (name) {
+                        "runAutomationNow" -> "run-now"
+                        "archiveAutomation" -> "archive"
+                        "restoreAutomation" -> "restore"
+                        "stopAutomationRun" -> "stop"
+                        "retryAutomationRun" -> "retry"
+                        "releaseAutomationRun" -> "release"
+                        else -> "skip"
+                    }
+                    val run = action in setOf("stop", "retry", "release", "skip")
+                    if (run) fields("automationId", "runId", "body") else fields("automationId", "body")
+                    val path = "automations/${args.identifier("automationId")}" +
+                        if (run) "/runs/${args.identifier("runId")}" else ""
+                    val body = args["body"] as? Map<*, *> ?: fail(Status.CANCELLED)
+                    val request = body.text("requestId")
+                    require(creationId.matches(request))
+                    val payload = mutableMapOf<String, Any>("requestId" to request, "expectedRevision" to body.positive("expectedRevision"))
+                    if (run) payload["expectedAttempt"] = body.integer("expectedAttempt", 0.0)
+                    if (action == "skip") {
+                        val reason = body.text("reason")
+                        require(reason.isNotBlank() && reason.toByteArray().size <= 512 && reason.none { it.isISOControl() })
+                        payload["reason"] = reason
+                    }
+                    require(body.keys == payload.keys)
+                    Operation(route("$path/$action"), json.toJson(payload))
+                }
                 "getAutomation" -> {
                     fields("automationId")
                     Operation(route("automations/${args.identifier("automationId")}"))
@@ -723,22 +751,32 @@ internal class Operation private constructor(
                     fields("automationId", "runId")
                     Operation(route("automations/${args.identifier("automationId")}/runs/${args.identifier("runId")}"))
                 }
-                "listAutomations", "listAutomationRuns", "listAutomationVersions" -> {
+                "listAutomations", "listAutomationRuns", "listAutomationVersions", "listHostAutomationRuns" -> {
                     val child = when (name) {
                         "listAutomationRuns" -> "runs"
                         "listAutomationVersions" -> "versions"
                         else -> null
                     }
                     if (child != null) fields("automationId", "limit", "cursor")
+                    else if (name == "listHostAutomationRuns") fields("limit", "cursor")
+                    else if ("archived" in args) fields("archived", "limit", "cursor")
                     else if ("projectId" in args) fields("projectId", "limit", "cursor")
                     else fields("limit", "cursor")
-                    val path = if (child != null) "automations/${args.identifier("automationId")}/$child" else "automations"
+                    val path = when {
+                        child != null -> "automations/${args.identifier("automationId")}/$child"
+                        name == "listHostAutomationRuns" -> "automations/runs"
+                        else -> "automations"
+                    }
                     val limit = args.positive("limit")
                     require(limit <= 50)
                     val cursor = args.text("cursor")
                     require(Regex("[A-Za-z0-9_-]{0,1024}").matches(cursor))
                     val url = route(path).newBuilder().addQueryParameter("limit", limit.toString())
                     if ("projectId" in args) url.addQueryParameter("projectId", args.identifier("projectId"))
+                    if ("archived" in args) {
+                        require(args["archived"] == true)
+                        url.addQueryParameter("archived", "true")
+                    }
                     if (cursor.isNotEmpty()) url.addQueryParameter("cursor", cursor)
                     Operation(url.build(), largeRead = true)
                 }

@@ -1982,3 +1982,140 @@ it.each(["prompt", "memories", "workspace", "chat and file"])("reviews continued
 	else if (edit === "memories") expect(writes[0]).toMatchObject({ useMemories: false, memoryScope: "" });
 	else expect(writes[0]).toMatchObject({ prompt: "Check updated files" });
 });
+
+async function invocationLibrary() {
+	const item = { ...standalone, enabled: false, revision: 3, harness: "codex", approvalMode: "default", accountId: "work", useMemories: true, memoryScope: "host" };
+	const saved = { ...item, automationId: item.id, savedAt: item.createdAt };
+	const run = { id: "original", automationId: item.id, status: "failed" as const, scheduledFor: item.createdAt,
+		attemptCount: 1, sessionId: "worker", revision: 1 };
+	const old = { ...saved, effort: "high", revision: 1, useMemories: false, memoryScope: "" };
+	const original: RunDetail = { run: { ...run, createdAt: item.createdAt, updatedAt: item.createdAt }, settings: old,
+		turn: { id: run.id, sessionId: "worker", turnId: "turn-1", outcome: "failed", truncated: false, artifacts: [],
+			startedAt: item.createdAt, finishedAt: item.updatedAt, error: "Scheduled Chat unexpectedly requested human approval or input." } };
+	const history = [original];
+	const writes: { path: string; body: Record<string, unknown> }[] = [];
+	const { user } = await setup(async (url, request) => {
+		expect(url.host).toBe("a.test");
+		if (url.pathname === "/api/v1/agents/accounts") return json({ accounts: [account] });
+		if (url.pathname.endsWith("/models")) return json({ agentId: "codex", models: [{ id: "demo", label: "Demo", efforts: ["high", "medium"] }] });
+		if (url.pathname.endsWith("/preview")) return json(preview);
+		if (url.pathname.endsWith("/worker")) return json({ session: { id: "worker", projectId: "", isTerminated: true } });
+		if (request.method === "POST") {
+			const body = await request.json();
+			writes.push({ path: url.pathname, body });
+			if (url.pathname.endsWith("/run-now")) {
+				history.unshift({ run: { ...original.run, id: "manual", status: "pending", attemptCount: 0,
+					sessionId: undefined, source: "manual", revision: 3, requestId: body.requestId }, settings: saved });
+				return json({}, 503);
+			}
+			if (url.pathname.endsWith("/stop")) {
+				history[0].run.stopRequested = true;
+				return json({}, 503);
+			}
+			if (url.pathname.endsWith("/retry")) {
+				const retry: RunDetail = { run: { ...original.run, id: "again", revision: 3, retryOf: "original", source: "retry",
+					sessionId: undefined, requestId: body.requestId, status: "pending", attemptCount: 0, retryContext: {
+						originalRevision: 1, originalScheduledFor: run.scheduledFor, originalRunId: run.id, priorStatus: "failed",
+						priorEffects: "Effects may persist.", priorArtifactCount: 0, changedFields: ["useMemories", "effort"],
+					} }, settings: saved };
+				history.unshift(retry);
+				return json(retry);
+			}
+			if (url.pathname.endsWith("/archive") || url.pathname.endsWith("/restore")) {
+				Object.assign(item, { revision: item.revision + 1, archivedAt: url.pathname.endsWith("/archive") ? item.createdAt : null });
+				return json({ automation: item });
+			}
+			return json({}, 409);
+		}
+		if (url.pathname === path) return json({ automations: url.searchParams.has("archived") === !!item.archivedAt ? [item] : [] });
+		if (url.pathname.endsWith("/runs")) return json({ runs: history.map(row => row.run) });
+		if (url.pathname.includes("/runs/")) return json(history.find(row => url.pathname.endsWith("/" + row.run.id)));
+		return json({ automation: item });
+	}, () => json({ ...capabilities, agents: [codex], runControls: true }));
+	await screen.findByText("1 automation");
+	await user.click(row(/Morning/));
+	await waitFor(() => expect(button("Run now")).toBeEnabled());
+	return { user, item, writes, history };
+}
+
+const dialogAction = (name: string) => within(screen.getByRole("dialog")).getByRole("button", { name });
+it("checks lost manual and stop replies by request and attempt without re-dispatch or a schedule edit", async () => {
+	const { user, writes } = await invocationLibrary();
+	await user.click(button("Run now"));
+	const modal = screen.getByRole("dialog");
+	expect(modal).toHaveTextContent("Stays paused");
+	expect(modal).toHaveTextContent("work@example.test");
+	expect(modal).toHaveTextContent("Full access");
+	expect(modal).toHaveTextContent("Host memories");
+	await waitFor(() => expect(dialogAction("Run now")).toBeEnabled());
+	const submit = dialogAction("Run now");
+	act(() => { submit.click(); submit.click(); });
+	await waitFor(() => expect(dialogAction("Check status")).toBeEnabled());
+	await user.click(dialogAction("Check status"));
+	await screen.findByText("Run manual");
+	expect(writes).toEqual([{ path: path + "/automation-1/run-now", body: { requestId: expect.any(String), expectedRevision: 3 } }]);
+	await user.click(await screen.findByRole("button", { name: "Stop run" }));
+	expect(screen.getByRole("dialog")).toHaveTextContent("manual · Attempt 0");
+	await user.keyboard("{Escape}");
+	expect(writes).toHaveLength(1);
+	await user.click(button("Stop run"));
+	await user.click(dialogAction("Stop run"));
+	await waitFor(() => expect(dialogAction("Check status")).toBeEnabled());
+	await user.click(dialogAction("Check status"));
+	await screen.findByText(/Stop requested. Waiting/);
+	expect(writes).toHaveLength(2);
+	expect(writes[1]).toEqual({ path: path + "/automation-1/runs/manual/stop", body: { expectedAttempt: 0, expectedRevision: 3, requestId: expect.any(String) } });
+});
+
+it("compares the original turn, keeps its history and opens it from a retry", async () => {
+	const { user, writes } = await invocationLibrary();
+	await user.click(await screen.findByRole("button", { name: /unexpectedly requested/ }));
+	await screen.findByText(/No approval is pending/);
+	await user.click(button("Retry run"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("AO memories · Off → Host");
+	expect(screen.getByRole("dialog")).toHaveTextContent("Effort · high → medium");
+	expect(screen.getByRole("dialog")).toHaveTextContent("Previous effects");
+	await waitFor(() => expect(dialogAction("Retry run")).toBeEnabled());
+	await user.click(dialogAction("Retry run"));
+	await user.click(await screen.findByRole("button", { name: "Original run · original" }));
+	await screen.findByText("turn-1");
+	expect(writes).toEqual([{ path: path + "/automation-1/runs/original/retry", body: { expectedRevision: 3, expectedAttempt: 1, requestId: expect.any(String) } }]);
+});
+
+it("invalidates a stale confirmation and browses archived, restored and host-wide runs", async () => {
+	const { user, item, writes } = await invocationLibrary();
+	await user.click(button("Run now"));
+	item.revision++;
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations", "a"] }); });
+	expect(dialogAction("Run now")).toBeDisabled();
+	await user.keyboard("{Escape}");
+	await user.click(button("Archive"));
+	await user.click(dialogAction("Archive"));
+	await screen.findByText("Archived");
+	await user.click(button("Back to automations"));
+	await user.click(button("Archived automations"));
+	await screen.findByRole("region", { name: "Automation list" });
+	await user.click(row(/Morning/));
+	await user.click(await screen.findByRole("button", { name: "Restore paused" }));
+	await user.click(dialogAction("Restore paused"));
+	await screen.findByText("No upcoming runs");
+	expect(writes.map(w => w.path)).toEqual([path + "/automation-1/archive", path + "/automation-1/restore"]);
+	await user.click(button("All runs"));
+	await user.click(button("Failed"));
+	await user.click(await screen.findByRole("button", { name: /Failed.*original/ }));
+	await screen.findByText("Run original");
+	back();
+	await waitFor(() => expect(button("Failed")).toHaveAttribute("aria-pressed", "true"));
+});
+
+it("blocks both launch actions for an interactive saved policy and keeps the edit link", async () => {
+	const { user, item, writes } = await invocationLibrary();
+	item.approvalMode = "accept-edits";
+	item.revision++;
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations", "a"] }); });
+	await waitFor(() => expect(button("Edit definition")).toBeEnabled());
+	expect(button("Run now")).toBeDisabled();
+	await user.click(await screen.findByRole("button", { name: /unexpectedly requested/ }));
+	expect(await screen.findByRole("button", { name: "Retry run" })).toBeDisabled();
+	expect(writes).toEqual([]);
+});

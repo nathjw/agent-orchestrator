@@ -244,7 +244,8 @@ interface Reads {
 	listProjects: Record<string, never>;
 	getAutomationCapabilities: { projectId?: string };
 	previewAutomation: { body: PreviewFields };
-	listAutomations: AutomationPage & { projectId?: string };
+	listAutomations: AutomationPage & ({ projectId?: string } | { archived: true });
+	listHostAutomationRuns: AutomationPage;
 	getAutomation: Path<"getAutomation">;
 	listAutomationRuns: Path<"listAutomationRuns"> & AutomationPage;
 	getAutomationRun: Path<"getAutomationRun">;
@@ -261,7 +262,13 @@ export interface Writes {
 	createDraft: Path<"createWorkQueueItem"> & { body: Draft };
 	moveWorkQueueItem: Path<"moveWorkQueueItem"> & { body: Input<"moveWorkQueueItem"> };
 }
-type Mutations = {
+type DefinitionAction = "runAutomationNow" | "archiveAutomation" | "restoreAutomation";
+type RunAction = "stopAutomationRun" | "retryAutomationRun" | "releaseAutomationRun" | "skipAutomationRun";
+type Controls = { [K in DefinitionAction | RunAction]: Path<K> & {
+	body: Pick<Schema["AutomationControlRequest"], "requestId" | "expectedRevision"> &
+		(K extends RunAction ? { expectedAttempt: number } : unknown) & (K extends "skipAutomationRun" ? { reason: string } : unknown)
+} };
+type Mutations = Controls & {
 	createAutomation: { body: NewAutomation };
 	updateAutomation: Path<"updateAutomation"> & { body: AutomationPatch };
 } & Writes & FileWrites & TaskWrites & QueueWrites & { requestDaemonUpdate: UpdateDecision };
@@ -299,7 +306,8 @@ export class HostError extends Error {
 			// Decoding can fail after a write committed. Only an explicit
 			// missing route should disable further guarded edits.
 			this.failure === "INCOMPATIBLE" &&
-			!["createAutomation", "updateAutomation", "compactSessionConversation", "listChatPermissionModes", "renameSession", "updateWorkQueueLane", "setSessionAutoReview", "setTaskReviewerSettings", "setTaskAutoMerge", "switchToImplementation",
+			!["runAutomationNow", "archiveAutomation", "restoreAutomation", "stopAutomationRun", "retryAutomationRun", "releaseAutomationRun", "skipAutomationRun",
+				"createAutomation", "updateAutomation", "compactSessionConversation", "listChatPermissionModes", "renameSession", "updateWorkQueueLane", "setSessionAutoReview", "setTaskReviewerSettings", "setTaskAutoMerge", "switchToImplementation",
 					"stopAgents", "spawnOrchestrator", "resumeMember", "resumeOrchestrator", "resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(this.operation);
 	}
 }

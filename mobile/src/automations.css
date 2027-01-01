@@ -63,3 +63,6 @@
 .schedule-checkouts, .schedule-checkouts > div { display: grid; gap: .375rem; min-width: 0; overflow-wrap: anywhere; }
 .schedule-checkouts > div { padding-block: .5rem; border-top: 1px solid var(--border); }
 .schedule-checkouts code { user-select: text; font-size: .8125rem; }
+
+.invocation-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.invocation-actions button { flex: 1 1 8rem; min-height: 48px; min-width: 48px; }

@@ -1,7 +1,8 @@
 import { conversationSummary, setupFailure, workspaceFields } from "../../packages/product-ui/src/schedule-workspace";
-import { Fragment, useLayoutEffect, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { CalendarClock, ChevronDown, CirclePause, FileText, Folder, History, MessageSquare, Plus, Search } from "lucide-react";
-import { bridgeIdentifier, definitions, historyPage, readAutomation, scheduleClock, scheduleLabel, useAutomationPages, useRunResults, versionPage, runResult, terminalRun, type Schedule } from "./automationModel";
+import { AutomationControls } from "./AutomationControls";
+import { bridgeIdentifier, definitions, hostHistory, validDefinition, historyPage, readAutomation, scheduleClock, scheduleLabel, useAutomationPages, useRunResults, versionPage, runResult, terminalRun, type Schedule } from "./automationModel";
 import { type Automation, type AutomationRun, type PairedClient } from "./client";
 import { useLive } from "./discovery";
 import type { Host } from "./hosts";
@@ -28,41 +29,55 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 	const scope = { project, form: "Automations" };
 	const [filter, choose] = useView(scope, "project", "*");
 	const [search, find] = useView(scope, "search", "");
-	const list = { ...scope, version: filter };
+	const author = useAuthoring(client);
+	const [section, switchTo] = useView(scope, "section", "Schedules");
+	const controls = author.catalog.value?.runControls && author.catalog.verified;
+	const archived = controls && section === "Archive";
+	const feed = controls && section === "All runs";
+	const list = { ...scope, version: archived ? "archive/list" : filter };
 	// General Chat (empty ID) and IDs beyond the bridge limit both need
 	// local filtering over the host's unfiltered pages.
-	const query = useAutomationPages(client, list, (api, signal, cursor) =>
-		definitions(api, signal, cursor, bridgeIdentifier(filter) ? filter : undefined));
-	const author = useAuthoring(client);
+	const query = useAutomationPages(feed ? undefined : client, list, (api, signal, cursor) =>
+		definitions(api, signal, cursor, !archived && bridgeIdentifier(filter) ? filter : undefined, archived));
 	const projects = Array.from(names, ([id, name]): [string, string] => [id, id ? name : "No repository"]);
 	const create = author.c && modes(author.c).length > 0;
 	const term = search.trim().toLowerCase();
-	const rows = query.value?.rows.filter(row => (filter === "*" || row.projectId === filter) &&
+	const rows = query.value?.rows.filter(row => (archived || filter === "*" || row.projectId === filter) &&
 		row.displayName.toLowerCase().includes(term)) ?? [];
-	const filtered = filter !== "*" || !!term;
+	const filtered = !archived && filter !== "*" || !!term;
 	const clear = () => { choose("*"); find(""); };
+	const tabs = controls && <div className="tabs" role="group" aria-label="Automation library">
+		{["Schedules", "All runs", "Archive"].map(value => <button key={value} aria-pressed={section === value}
+			onClick={() => { switchTo(value); find(""); }}>{value}</button>)}
+	</div>;
+	if (feed) return <>
+		<ScreenHeader title="All runs" notice={host.label} />
+		{tabs}
+		<HostRuns client={client} project={project} nav={nav} definitions={query.value?.rows} />
+	</>;
 	return <>
-		<ScreenHeader title="Automations" notice={host.label}
+		<ScreenHeader title={archived ? "Archive" : "Automations"} notice={host.label}
 			action={create || author.draft ? { label: author.draft ? "Continue automation draft" : "New automation",
 				icon: <Plus />, run: () => author.start(undefined, filter) } : undefined}
 			search={{ scope, label: "Find automations", exclusive: true, value: search, change: find }} />
+		{tabs}
 		{term && <button className="ghost clear" aria-label="Clear search filter" onClick={() => find("")}><Search /><span>{search}</span> ×</button>}
-		<ReadingPane key={JSON.stringify([filter, search])} scope={{ ...list, agent: search }} label="Automation list" refresh={query.refreshFromHead}>
+		<ReadingPane key={JSON.stringify([list.version, search])} scope={{ ...list, agent: search }} label="Automation list" refresh={query.refreshFromHead}>
 			<section className="schedules">
-				<Choice label="Project" value={filter} change={choose} rows={[["*", "All projects"], ...projects]} />
+				{!archived && <Choice label="Project" value={filter} change={choose} rows={[["*", "All projects"], ...projects]} />}
 				{author.c && !create && <p className="hint">This host has no supported schedule options.</p>}
 				<ReadStatus query={query} name="automations" client={client} reconnect={reconnect} />
 				{query.verified && !rows.length && <div className="schedule-empty" role="status">
 					{filtered ? <Search /> : <CalendarClock />}
-					<strong>{query.value?.cursor ? "No matches on loaded pages" : filtered ? "No matches" : "No automations yet"}</strong>
+					<strong>{query.value?.cursor ? "No matches on loaded pages" : filtered ? "No matches" : archived ? "No archived automations" : "No automations yet"}</strong>
 					{filtered ? <button onClick={clear}>Clear filters</button> : <p>Schedules created on this host will appear here.</p>}
 				</div>}
 				{[true, false].map(enabled => {
 					const group = rows.filter(row => row.enabled === enabled);
 					return !!group.length && <Fragment key={String(enabled)}>
-						<h3>{enabled ? "Active" : "Paused"}</h3>
+						<h3>{archived ? "Archived" : enabled ? "Active" : "Paused"}</h3>
 						<div className="schedule-rows">{group.map(row => {
-							const label = scheduleLabel(row.rrule);
+							const label = row.trigger?.kind === "event" ? row.trigger.source || "Event" : scheduleLabel(row.rrule);
 							const selected = nav.automation;
 							return <button className="task-row" key={row.id} data-anchor={row.id} data-created={row.createdAt}
 								aria-pressed={selected?.automationId === row.id && selected.createdAt === row.createdAt}
@@ -125,14 +140,18 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const standalone = definition?.target === "standalone";
 	const canEdit = definition && author.c && !!editable(definition, author.c);
 	if (standalone) projectLabel = "No repository";
-	const time = scheduleClock(definition?.timezone ?? "UTC");
+	const event = definition?.trigger?.kind === "event" ? definition.trigger : undefined;
+	const time = scheduleClock(definition?.timezone || "UTC");
 	const historyScope = { ...scope, form: "automation-runs" };
 	const support = author.catalog.value;
 	const detailed = !!support?.runDetail;
 	const runs = tab === "Runs";
 	const versions = tab === "Versions" && support?.versions;
 	const overview = !runs && !versions;
-	const agent = useScheduledAgent(canEdit && overview && !target.run && !author.visible && query.verified ? client : undefined,
+	const controls = support?.runControls && author.catalog.verified && definition && Number.isSafeInteger(definition.revision) &&
+		definition.revision > 0 && definition.kind === "worker" && !definition.mode &&
+		(standalone && !definition.projectId || definition.target === "worktree" && bridgeIdentifier(definition.projectId));
+	const agent = useScheduledAgent((controls || canEdit && overview && !target.run) && !author.visible && query.verified ? client : undefined,
 		author.c, definition ? selectionOf(definition) : newAgent(""), undefined, definition?.projectId);
 	const latest = definition?.latestRun;
 	const active = (row: AutomationRun) => row.status === "running" || row.status === "spawning";
@@ -150,6 +169,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const loaded = history.value?.rows ?? [];
 	const work = listWork && loaded.length ? loaded : latest ? [latest] : [];
 	const running = work.filter(active);
+	const held = work.filter(row => row.held);
 	const waiting = work.filter(queued);
 	const finished = work.find(terminalRun);
 	const highlighted = listWork ? [...running, ...(finished ? [finished] : [])] : work;
@@ -172,10 +192,24 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const older = history.value?.cursor && <button className="ghost" disabled={!history.verified || history.loading} onClick={history.more}>
 		<ChevronDown />Load older runs</button>;
 	const status = <ReadStatus query={query} name="automation" client={client} />;
-	if (target.run) return <RunInspector {...{ target, nav, host }} pin={target.run} name={definition?.displayName}
+	const controlProps = controls && definition && { client, row: definition, target, nav, agent, host: host.label,
+		edit: canEdit ? () => author.start(definition) : undefined };
+	const editor = author.visible && <AutomationEditor author={author} draft={author.visible} host={host.label} row={definition}
+		current={query.verified} refresh={query.refresh} saved={(saved, memoryKey) => {
+			if (saved.projectId !== target.projectId) nav.replace({ ...target, projectId: saved.projectId });
+			agent.recordSavedMemory(memoryKey);
+			query.refresh();
+			nav.confirmed("Automation saved");
+		}} />;
+	if (target.run) return <><RunInspector {...{ target, nav, host }} pin={target.run} name={definition?.displayName}
+		controls={controlProps ? (detail, current) => <>
+			<AutomationControls key={detail.run.id} {...controlProps} detail={detail} current={current && query.verified} />
+			{agent.issue && <p role="alert">{agent.issue}</p>}
+			{controlProps.edit && <button className="ghost" onClick={controlProps.edit}>Review automation settings</button>}
+		</> : undefined}
 		client={inspect} refresh={() => Promise.all([query.refreshIfIdle(), author.catalog.refreshIfIdle()])}
 		status={<>{status}<ReadStatus query={author.catalog} name="automation support" client={client} />
-			{author.catalog.verified && !detailed && <p>This host doesn’t offer run details.</p>}</>} />;
+			{author.catalog.verified && !detailed && <p>This host doesn’t offer run details.</p>}</>} />{editor}</>;
 	function runRow(row: AutomationRun) {
 		const info = detailed ? summary(row) : undefined;
 		const zone = info?.zone || "UTC";
@@ -189,7 +223,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 			}}>
 			<ResultIcon result={label} />
 			<span><strong>{title || label}</strong>
-				<small>{join(title && label, scheduleClock(zone)(row.scheduledFor), zone, detailed && !!row.revision && "v" + row.revision)}</small>
+				<small>{join(title && label, row.source && capitalise(row.source), scheduleClock(zone)(row.scheduledFor), zone, detailed && !!row.revision && "v" + row.revision)}</small>
 				{info?.missing && <small>Evidence unavailable</small>}
 				{detailed && label === "Completed" && info && <small>Original outcome unknown</small>}</span>
 			<small>{elapsed(row)}</small>
@@ -233,20 +267,27 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 					{older}
 				</> : <>
 					<section className="next-schedule">
-						<span>{definition.enabled ? <><CalendarClock />Next run</> : <><CirclePause />Paused</>}</span>
-						<strong>{definition.enabled ? time(definition.nextRunAt) : "No upcoming runs"}</strong>
-						<small>{join(scheduleLabel(definition.rrule), definition.timezone)}</small>
+						<span>{definition.archivedAt ? "Archived" : event && definition.enabled ? "Event source" : definition.enabled ? <><CalendarClock />Next run</> : <><CirclePause />Paused</>}</span>
+						<strong>{event ? event.source : definition.enabled ? time(definition.nextRunAt) : "No upcoming runs"}</strong>
+						<small>{event ? event.scope : join(scheduleLabel(definition.rrule), definition.timezone)}</small>
 					</section>
-					{standalone && (!definition.enabled || latest?.held) &&
+					{definition.archivedAt && <p>No triggers are active. Restore paused to review this automation.</p>}
+					{controlProps && <AutomationControls {...controlProps} current={query.verified} />}
+					{!controls && standalone && (!definition.enabled || latest?.held) &&
 						<p>Earlier held matches stay held on resume. Only future matches can start.</p>}
-					{canEdit && agent.issue && <p role="alert">{agent.issue}</p>}
+					{(canEdit || controls && !definition.archivedAt) && agent.issue && <p role="alert">{agent.issue}
+						{controlProps && controlProps.edit && <button className="ghost" onClick={controlProps.edit}>Edit definition</button>}</p>}
 					{standalone && author.c && !canEdit && <small>Read-only on this phone. The saved settings are unsupported.</small>}
 					{listWork && <>
 						<ReadStatus query={history} name="run history" client={client} />
 						{!!running.length && <div className="schedule-rows">{running.map(runRow)}</div>}
 						{!!waiting.length && <button className="task-row secondary schedule-waiting" onClick={() => { choose("Queued"); changeTab("Runs"); }}>
 							<History /><span>{waiting.length}{history.value?.cursor ? "+" : ""} waiting</span></button>}
-						{latest.held && <div className="schedule-rows">{runRow(latest)}</div>}
+						{!!held.length && <>
+							<strong>Held before pause</strong>
+							<p>Open each held run to skip or release it before resuming.</p>
+							<div className="schedule-rows">{held.map(runRow)}</div>
+						</>}
 					</>}
 					<strong>{listWork && (waiting.length || running.length || latest.held) ? "Last finished" : "Latest run"}</strong>
 					{last ? <div className="schedule-rows">{runRow(last)}</div> :
@@ -256,7 +297,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 					{recent && <Checkouts project={recent.projectId ?? project} rows={recent.repositories} pinned />}
 					{last && recent && (!!recent.files?.length || !!recent.sessionId) && <RunLinks row={{ ...last, sessionId: recent.sessionId }} project={recent.projectId ?? project} client={inspect}
 						open={nav.open} files={recent.files} openFile={evidence.open} />}
-					{listWork && (!finished || !running.length && !!waiting.length) && older}
+					{listWork && (controls || !finished || !running.length && !!waiting.length) && older}
 					{!detailed && latest?.status === "completed" && <small>Completed records only show when the linked session ended.</small>}
 					<button className="ghost" onClick={() => changeTab("Runs")}><History />View run history</button>
 				</>}
@@ -274,22 +315,64 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 						{definition.checkpointName && <Fact icon={FileText} name="Checkpoint file">{definition.checkpointName}</Fact>}
 						<Fact icon={FileText} name="Tools and artifacts">Available</Fact>
 					</> : <Fact icon={Folder} name="Project" note={capitalise(definition.kind)}>{projectLabel}</Fact>}
-					<Fact icon={CalendarClock} name="Schedule" note={definition.timezone}><span className="schedule-prompt">{scheduleLabel(definition.rrule)}</span></Fact>
+					{!event && <Fact icon={CalendarClock} name="Schedule" note={definition.timezone}><span className="schedule-prompt">{scheduleLabel(definition.rrule)}</span></Fact>}
 				</dl>
 			</section>}
 		</ReadingPane>
 		{evidence.viewer}
-		{overview && definition && canEdit && <ScheduleState agent={agent} author={author} row={definition} current={query.verified}
+		{overview && definition && canEdit && <ScheduleState agent={agent} author={author} row={definition} current={query.verified} held={!!controls && !!held.length}
 			refresh={query.refresh} confirmed={nav.confirmed} />}
 		{overview && author.draft && !canEdit && <button className="secondary" onClick={() => author.start()}>Continue editing</button>}
-		{author.visible && <AutomationEditor author={author} draft={author.visible} host={host.label} row={definition}
-			current={query.verified} refresh={query.refresh} saved={(saved, memoryKey) => {
-				if (saved.projectId !== target.projectId) nav.replace({ ...target, projectId: saved.projectId });
-				agent.recordSavedMemory(memoryKey);
-				query.refresh();
-				nav.confirmed("Automation saved");
-			}} />}
+		{editor}
 		{selected && definition && <RunSheet source={selected.source} row={matching ?? selected.row} host={host} definition={definition}
 			client={ready && matching ? client : undefined} changed={ready && !matching} open={nav.open} close={() => select(undefined)} />}
 	</>;
+}
+
+function HostRuns({ client, project, nav, definitions }: Pick<Context, "client" | "project" | "nav"> & { definitions?: Automation[] }) {
+	const scope = { project, form: "automation/feed" };
+	const [filter, choose] = useView(scope, "status", "All");
+	const query = useAutomationPages(client, scope, hostHistory);
+	const rows = query.value?.rows.filter(run => filter === "All" || runResult(run) === filter ||
+		filter === "Manual" && run.source === "manual") ?? [];
+	const pending = useRef<AbortController | null>(null);
+	const [error, report] = useState("");
+	useLayoutEffect(() => () => pending.current?.abort(), [client]);
+	async function open(automationId: string, source: HTMLButtonElement, run?: AutomationRun) {
+		if (!client || !query.verified) return;
+		pending.current?.abort();
+		const controller = new AbortController();
+		pending.current = controller;
+		const epoch = client.continuity;
+		report("");
+		try {
+			const { body: { automation } } = await client.read("getAutomation", { automationId }, controller.signal);
+			if (client.signal.aborted || controller.signal.aborted || client.continuity !== epoch || !source.isConnected) return;
+			if (automation.id !== automationId || !validDefinition(automation)) throw new Error();
+			nav.open({ kind: "automation", automationId, projectId: automation.projectId, createdAt: automation.createdAt,
+				run: run && { id: run.id, scheduledFor: run.scheduledFor, sessionId: run.sessionId, revision: run.revision } }, source);
+		} catch {
+			if (!controller.signal.aborted) report("Couldn’t verify the original definition. Refresh and try again.");
+		}
+	}
+	return <ReadingPane key={filter} label="All runs" scope={{ ...scope, agent: filter }} refresh={query.refreshFromHead}>
+		<section className="schedule-detail">
+			<div className="review-tabs" role="group" aria-label="Run status">
+				{["All", "Completed", "Failed", "Manual", "Running", "Starting", "Queued", "Held", "Cancelled", "Skipped"].map(value =>
+					<button className="ghost" key={value} aria-pressed={filter === value} onClick={() => choose(value)}>{value}</button>)}
+			</div>
+			<ReadStatus query={query} name="all runs" client={client} />
+			{error && <p role="alert">{error}</p>}
+			{query.verified && !rows.length && <p>No matches in loaded runs.</p>}
+			<div className="schedule-rows">{rows.map(run => <div key={run.id}>
+				<button className="ghost" data-anchor={"owner-" + run.id} onClick={e => open(run.automationId, e.currentTarget)}>{definitions?.find(a => a.id === run.automationId)?.displayName || run.automationId}</button>
+				<button className="task-row" data-anchor={run.id} data-created={run.scheduledFor}
+					onClick={e => open(run.automationId, e.currentTarget, run)}>
+					<ResultIcon result={runResult(run)} /><span><strong>{runResult(run)} · {run.source || "Scheduled"}</strong>
+						<small>{run.id} · {scheduleClock("UTC")(run.scheduledFor)} UTC</small></span>{elapsed(run)}
+				</button>
+			</div>)}</div>
+			{query.value?.cursor && <button className="ghost" disabled={!query.verified || query.loading} onClick={query.more}>Load older runs</button>}
+		</section>
+	</ReadingPane>;
 }

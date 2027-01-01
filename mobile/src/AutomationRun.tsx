@@ -1,3 +1,4 @@
+import { denied, unexpectedApproval } from "../../packages/product-ui/src/automation-control";
 import { setupFailure } from "../../packages/product-ui/src/schedule-workspace";
 import { Checkouts } from "./ScheduleSettings";
 import { useLayoutEffect, useState } from "react";
@@ -114,7 +115,7 @@ function Timeline({ run, settings, turn }: AutomationDetailRecord) {
 	const zone = settings?.timezone;
 	const time = scheduleClock(zone ?? "UTC", true);
 	const events = [
-		{ name: "Scheduled", at: run.scheduledFor },
+		{ name: run.source ? capitalise(run.source) : "Scheduled", at: run.scheduledFor },
 		{ name: "Claimed", at: run.claimedAt },
 		{ name: "Started", at: run.startedAt },
 		{ name: "Agent started", at: turn?.startedAt !== run.startedAt ? turn?.startedAt : undefined },
@@ -131,7 +132,8 @@ function Timeline({ run, settings, turn }: AutomationDetailRecord) {
 	</>;
 }
 
-export function RunInspector({ target, pin, client, nav, host, name, refresh, status }: {
+export function RunInspector({ target, pin, client, nav, host, name, refresh, status, controls }: {
+	controls?: (detail: AutomationDetailRecord, current: boolean) => React.ReactNode;
 	target: Schedule; pin: RunPin; client?: PairedClient; nav: Navigation; host: Host; name?: string;
 	refresh: () => unknown; status: React.ReactNode;
 }) {
@@ -150,7 +152,8 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 	const answer = turn?.answer;
 	const long = answer && (answer.length > 800 || answer.split("\n", 12).length === 12);
 	const error = turn?.error || run?.errorMessage;
-	const interaction = result === "Failed" && error?.includes("unexpectedly requested human approval or input");
+	const interaction = result === "Failed" && run && unexpectedApproval(run, turn);
+	const retry = run?.retryContext;
 	const blocked = run?.status === "failed" && !run.sessionId && !run.startedAt && run.stage === "spawn";
 	const finished = run && terminalRun(run);
 	return <>
@@ -166,8 +169,16 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				{result === "Completed" && <p>Session ended. Original outcome unknown.</p>}
 				{run.stage && run.stage !== "completed" && <p>Stage · {capitalise(run.stage)}</p>}
 				{turn && !finished && <p>Agent outcome · {capitalise(turn.outcome)}. The run has not finished.</p>}
-				{error && <div className="schedule-error">{error.split("\n")[0].slice(0, 180)}</div>}
-				{interaction && <p>No approval is pending. Earlier actions may have completed. Review the agent and policy before the next run.</p>}
+				{error && !interaction && <div className="schedule-error">{error.split("\n")[0].slice(0, 180)}</div>}
+				{interaction && <p>{denied}</p>}
+				{controls?.(detail, query.verified && !query.loading)}
+				{retry && <>
+					<strong>Retry of {run.retryOf} · {retry.priorStatus}</strong>
+					<p>{retry.priorEffects} · {retry.priorArtifactCount} registered artifacts</p>
+					<p>Changes since v{retry.originalRevision} · {retry.changedFields.join(", ") || "None"}</p>
+					<button className="ghost" onClick={e => nav.open({ ...target, run: { id: retry.originalRunId, revision: retry.originalRevision,
+						scheduledFor: retry.originalScheduledFor } }, e.currentTarget)}>Original run · {retry.originalRunId}</button>
+				</>}
 				{answer ? <>
 					<article className="markdown-body"><FileMarkdown anchor="answer"
 						text={long && !full ? answer.slice(0, 240).split("\n", 4).join("\n").trimEnd() + "…" : answer} /></article>

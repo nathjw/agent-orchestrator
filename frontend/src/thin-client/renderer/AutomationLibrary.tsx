@@ -1,4 +1,4 @@
-import { projectChoices } from "../../../../packages/product-ui/src/schedule-workspace";
+import { projectChoices, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import { useQueries } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
@@ -28,6 +28,7 @@ import {
 	MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useAutomationRuns, useAutomations, type Automation, type Capabilities, type HistoryRun, type Run,
 } from "./automation-queries";
 import { canToggle, editable, previewInput, startEditing, supported, type Editing } from "./automation-draft";
+import { AutomationControls } from "./AutomationControls";
 import { AutomationEditor } from "./AutomationEditor";
 import { useAutomationAgent } from "./useAutomationAgent";
 import { AgentSummary, modelSummary } from "./AutomationAgent";
@@ -37,11 +38,13 @@ import { Versions } from "./AutomationVersions";
 import { RemoteHomeContext } from "./RemoteHome";
 import { emptyClass, eventFilters, eventSummary, Filters, Loading, ReadError, rowClass, schedule, time, timestamp } from "./AutomationShared";
 
-const status = (item: Automation) => item.enabled ? "Active" : "Paused";
+const status = (item: Automation) => item.archivedAt ? "Archived" : item.enabled ? "Active" : "Paused";
 const result = (run: Run) => run.held ? "Held" : run.status === "completed" ? "Completed · Session ended"
 	: run.status.slice(0, 1).toUpperCase() + run.status.slice(1);
 
 type View = {
+	section?: "Archive" | "All runs";
+	feedFilter?: string;
 	search: string;
 	projectId?: string;
 	filter: "All" | "Active" | "Paused";
@@ -90,11 +93,13 @@ type LibraryProps = {
 };
 
 function Library({ host, initial: saved, save, project, reconnect, openSession }: LibraryProps) {
-	const query = useAutomations(host);
 	const [edit, setEdit] = useState(saved?.edit);
 	const editing = !!edit && !edit.toggle;
 	const [view, setView] = useState<View>(saved?.view ?? { search: "", filter: "All", tab: "Overview", runs: "All", pages: 1 });
-	const active = query.data?.find(item => item.id === view.id);
+	const query = useAutomations(host, view.section === "Archive");
+	const listed = query.data?.find(item => item.id === view.id);
+	const direct = useAutomation(host, view.id ?? "", !!view.id && !listed);
+	const active = direct.data && (!listed || direct.data.revision > listed.revision) ? direct.data : listed;
 	const projectId = edit ? edit.draft.projectId : active?.target === "worktree" ? active.projectId : undefined;
 	const capabilities = useAutomationCapabilities(host, projectId || undefined);
 	const caps = capabilities.data;
@@ -124,11 +129,15 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 		setSelectedRun(run);
 	};
 	const leave = () => {
-		if (!selectedRun) return update({ id: undefined });
+		if (!view.id) return update({ section: undefined });
+		if (!selectedRun || view.section === "All runs") {
+			setSelectedRun(undefined);
+			return update({ id: undefined });
+		}
 		setSelectedRun(undefined);
 		setWaitingForRuns(true);
 	};
-	useBackNavigation(!!view.id && !edit, leave);
+	useBackNavigation(!!(view.id || view.section) && !edit, leave);
 	const select = (id: string, fromRail: boolean) => {
 		if (id === view.id) return;
 		setSelectedRun(undefined);
@@ -179,7 +188,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 			}
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [editing, view.id, waitingForList, waitingForRuns, selectedRun]);
+	}, [editing, view.id, view.section, waitingForList, waitingForRuns, selectedRun]);
 
 	const openEditor = (item?: Automation, toggle = false) => {
 		if (!canWrite || !caps) return;
@@ -201,7 +210,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 				setSelectedRun(undefined);
 				detail.current = { top: 0 };
 				restore.current = undefined;
-				update({ id: item.id, tab: "Overview", runs: "All", pages: 1 });
+				update({ section: undefined, id: item.id, tab: "Overview", runs: "All", pages: 1 });
 			}
 		}} />;
 	if (editing) return editor;
@@ -210,10 +219,16 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 	const unsupported = connected && query.error instanceof UnsupportedRead;
 	const rows = unsupported ? [] : (query.data ?? []).filter(item => (view.projectId === undefined || item.projectId === view.projectId) && (view.filter === "All" || status(item) === view.filter) &&
 		[item.displayName, item.projectId, project(item)].some(text => text.toLocaleLowerCase().includes(term)));
-	const selected = query.data?.find(item => item.id === view.id);
+	const selected = active;
+	const controls = caps?.runControls === true && caps.runDetail;
+	const section = (section?: View["section"]) => {
+		setSelectedRun(undefined);
+		list.current = { top: 0 };
+		update({ section, id: undefined, search: "", filter: "All", projectId: undefined });
+	};
 	return <>
 		<PageTopbar lead={<>
-			{view.id && <Button ref={back} style={noDragStyle} variant="quiet" size="icon-sm" aria-label={selectedRun ? "Close run inspector" : "Back to automations"} onClick={leave}><ArrowLeft /></Button>}
+			{(view.id || view.section) && <Button ref={back} style={noDragStyle} variant="quiet" size="icon-sm" aria-label={selectedRun ? "Close run inspector" : "Back to automations"} onClick={leave}><ArrowLeft /></Button>}
 			<PageTopbarTitle icon={<Zap className="size-4" />}>Automations</PageTopbarTitle>
 			<span className="truncate text-xs text-muted-foreground">/ {host.label}</span>
 		</>} actions={<Button ref={newButton} disabled={!canWrite || !caps?.agents?.length}
@@ -223,7 +238,11 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 			<div className="flex min-h-0 w-full flex-col @2xl:flex-row">
 				<div className={cn("flex min-h-0 shrink-0 flex-col border-b bg-sidebar p-3 @2xl:w-56 @2xl:border-r @2xl:border-b-0",
 					view.id && "@max-2xl:hidden")}>
-					<label className="relative">
+					{controls && <div className="mb-2 flex flex-wrap gap-1">
+						{(["Automations", "All runs", "Archive"] as const).map(name => <Button key={name} variant="quiet" aria-label={name === "Archive" ? "Archived automations" : undefined}
+							aria-pressed={name === (view.section ?? "Automations")} onClick={() => section(name === "Automations" ? undefined : name)}>{name}</Button>)}
+					</div>}
+					{view.section !== "All runs" && <><label className="relative">
 						<Search className="absolute top-2 left-2 size-4 text-muted-foreground" />
 						<Input ref={search} type="search" className="pl-8" placeholder="Find automations" aria-label="Find automations by name or project"
 							value={view.search} onChange={e => update({ search: e.target.value })} />
@@ -235,14 +254,14 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 						}}
 						options={[{ value: "*", label: "All workspaces" }, ...(caps?.standalone ? [{ value: "", label: "No repository" }] : []), ...projectChoices(caps)]} />}
 					<nav ref={rail} aria-label="Automation schedules" className="hidden min-h-0 overflow-y-auto @2xl:block">
-						{(["Active", "Paused"] as const).map(group => {
+						{(["Active", "Paused", "Archived"] as const).map(group => {
 							const items = rows.filter(item => status(item) === group);
 							return items.length > 0 && <section key={group}>
 								<h2 className="mt-5 mb-1 px-2 text-xs text-muted-foreground">{group}</h2>
 								{items.map(item => <ScheduleRow key={item.id} item={item} active={view.id === item.id} onClick={() => select(item.id, true)} />)}
 							</section>;
 						})}
-					</nav>
+					</nav></>}
 				</div>
 				<div ref={pane} className="min-w-0 flex-1 space-y-4 overflow-y-auto p-5 @2xl:p-6 [overflow-wrap:anywhere]">
 					{!connected && <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg bg-warning/10 p-3 text-warning">
@@ -273,14 +292,20 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 						}} runsReady={pages => {
 							setWaitingForRuns(false);
 							if (pages > view.pages) update({ pages });
+						}} /> : view.section === "All runs" ? controls && <HostRuns host={host} items={query.data ?? []}
+						filter={view.feedFilter ?? "All"} change={feedFilter => update({ feedFilter })} open={(id, run) => {
+							list.current = { top: pane.current?.scrollTop ?? 0, focus: (run ? "feed-" + run.id : "definition-" + id) };
+							detail.current = { top: 0 };
+							setSelectedRun(run);
+							update({ id, tab: run ? "Runs" : "Overview", pages: 1, runs: "All" });
 						}} /> : <>
-						<h1 className="border-b pb-2 text-xl font-semibold">Automations</h1>
+						<h1 className="border-b pb-2 text-xl font-semibold">{view.section ?? "Automations"}</h1>
 						{connected && query.isPending && <Loading label="automations" />}
 						{query.data && (query.data.length === 0 ? <div className={emptyClass}>
-							<CalendarClock /><strong className="text-foreground">No automations yet</strong>
-							Schedules created on this host will appear here.
+							<CalendarClock /><strong className="text-foreground">{view.section ? "No archived automations" : "No automations yet"}</strong>
+							{!view.section && "Schedules created on this host will appear here."}
 						</div> : <>
-							<Filters choices={["All", "Active", "Paused"]} value={view.filter} change={filter => update({ filter })} />
+							{!view.section && <Filters choices={["All", "Active", "Paused"]} value={view.filter} change={filter => update({ filter })} />}
 							{rows.length ? <section aria-label="Automation list">
 								<h2 className="mb-2 font-semibold">{rows.length} automation{rows.length === 1 ? "" : "s"}</h2>
 								<div className="divide-y">{rows.map(item => <ScheduleRow key={item.id} item={item}
@@ -352,7 +377,12 @@ function Detail({
 	const runProps = { host, item, linked, inspect: caps?.runDetail ? inspect : undefined };
 	const tab = view.tab === "Versions" && !caps?.versions ? "Overview" : view.tab;
 	const canEdit = canWrite && (item.target === "worktree" ? !!caps?.worktree : !!caps?.standalone) && item === query.data && !query.error;
-	const unavailable = selection.problem;
+	const unavailable = selection.problem || (caps && workspaceIssue(caps, item.projectId, item.projectId));
+	const controls = caps?.runControls === true && caps.runDetail && (scheduled ||
+		item.archivedAt && (item.target === "standalone" || item.target === "worktree")) && {
+		host, item, caps, selection, inspect, enabled: connected && canWrite && item === query.data && !query.error && !query.isFetching,
+		edit: canEdit && editable(item) ? () => openEditor(item) : undefined,
+	};
 	return <>
 		{connected && query.error && <ReadError error={query.error} retry={() => void query.refetch()} cached />}
 		<div className="flex flex-wrap items-start gap-2">
@@ -365,13 +395,15 @@ function Detail({
 				</h1>
 				<p className="mt-1 text-xs text-muted-foreground">{project(item)} · {host.label}{!scheduled && " · Read only"}</p>
 			</div>
+			{controls && !selectedRun && <AutomationControls {...controls} />}
 			{scheduled && <>
-				<Button variant="secondary" disabled={!canEdit || (!item.enabled && !selection.ready)}
+				<Button variant="secondary" disabled={!canEdit || (!item.enabled && (!selection.ready || !!(controls && item.latestRun?.held)))}
 					onClick={() => openEditor(item, true)}>{item.enabled ? "Pause" : "Resume"}</Button>
 				{editable(item) && <Button data-edit variant="secondary" disabled={!canEdit} onClick={() => openEditor(item)}><Pencil />Edit</Button>}
 			</>}
 		</div>
-		{scheduled && canEdit && unavailable && <p className="text-warning">{unavailable} <Button variant="quiet" onClick={() => { selection.refresh(); void selection.refreshCapabilities(); }}>Refresh settings</Button></p>}
+		{item.archivedAt && <p>No triggers are active. Restore paused to review this automation.</p>}
+		{scheduled && canEdit && unavailable && <p className="text-warning">{unavailable} {controls && controls.edit && <Button variant="quiet" onClick={controls.edit}>Edit definition</Button>} <Button variant="quiet" onClick={() => { selection.refresh(); void selection.refreshCapabilities(); }}>Refresh settings</Button></p>}
 		<Tabs value={tab} onValueChange={tab => update({ tab })}>
 			<div className="mb-5 border-b">
 				<TabsList aria-label="Automation details" className="gap-4 rounded-none bg-transparent p-0">
@@ -380,8 +412,10 @@ function Detail({
 				</TabsList>
 			</div>
 			{selectedRun ? <TabsContent value={tab} className="space-y-4">
-				<Button data-run-back variant="quiet" onClick={close}><ArrowLeft />Back to {tab.toLowerCase()}</Button>
-				{caps?.runDetail ? <RunRecord host={host} item={item} linked={linked} run={selectedRun} />
+				<Button data-run-back variant="quiet" onClick={close}><ArrowLeft />Back to {view.section === "All runs" ? "all runs" : tab.toLowerCase()}</Button>
+				{caps?.runDetail ? <RunRecord host={host} item={item} linked={linked} run={selectedRun}
+					controls={controls ? (detail, current) => <AutomationControls key={detail.run.id} {...controls} detail={detail} enabled={controls.enabled && current} /> : undefined}
+					openOriginal={inspect} />
 					: <p>Run details unavailable on this host.</p>}
 			</TabsContent> : <div className="grid gap-6 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
 				<div className="min-w-0">
@@ -486,7 +520,7 @@ function OverviewRuns(props: RunProps & Pick<DetailProps, "target" | "runsReady"
 			<summary className="cursor-pointer font-semibold">{queued.length} queued</summary>
 			{queued.map(row)}
 		</details>}
-		{held.length > 0 && <details className="space-y-2 rounded-lg bg-warning/10 p-3">
+		{held.length > 0 && <details open className="space-y-2 rounded-lg bg-warning/10 p-3">
 			<summary className="cursor-pointer font-semibold">Runs held</summary>
 			<p>Release or skip these runs before resuming.</p>
 			{held.map(row)}
@@ -586,4 +620,33 @@ function RunRow({ run, ...props }: RunProps & { run: Run }) {
 			<div className={settingsDialogFooterClass}><DialogClose asChild><Button>Done</Button></DialogClose></div>
 		</DialogContent>}
 	</Dialog>;
+}
+
+function HostRuns({ host, items, filter, change, open }: {
+	host: RemoteHost; items: Automation[]; filter: string; change: (value: string) => void;
+	open: (id: string, run?: HistoryRun) => void;
+}) {
+	const query = useAutomationRuns(host, undefined, 25);
+	const rows = [...new Map(query.data?.pages.flatMap(page => page.runs).map(run => [run.id, run])).values()];
+	const visible = rows.filter(run => filter === "All" || filter === outcome(run) || filter === "Manual" && run.source === "manual");
+	return <>
+		<h1 className="text-xl font-semibold">All runs</h1>
+		<Filters choices={["All", "Completed", "Failed", "Manual", "Running", "Queued", "Launching", "Held", "Cancelled", "Skipped"]}
+			value={filter} change={change} />
+		{query.isPending && <Loading label="runs" />}
+		{query.error && <ReadError error={query.error} retry={() => void query.refetch()} />}
+		{query.data && !visible.length && <p>No matches in loaded runs.</p>}
+		<div className="divide-y">{visible.map(run => {
+			const name = items.find(item => item.id === run.automationId)?.displayName ?? run.automationId;
+			return <div key={run.id} className="flex flex-wrap items-center gap-2 py-2">
+				<Button variant="quiet" data-row={"definition-" + run.automationId} onClick={() => open(run.automationId)}>{name}</Button>
+				<Pressable className={cn(rowClass, "flex-1")} data-row={"feed-" + run.id} onClick={() => open(run.automationId, run)}>
+					<Clock className="size-4 shrink-0" />
+					<span>{outcome(run)} · {run.source || "Scheduled"} · {time(run.scheduledFor, "UTC", true)}
+						<small className="block text-muted-foreground">{run.id}</small></span>
+				</Pressable>
+			</div>;
+		})}</div>
+		{query.hasNextPage && <Button variant="quiet" disabled={query.isFetching} onClick={() => void query.fetchNextPage()}>Load older runs</Button>}
+	</>;
 }

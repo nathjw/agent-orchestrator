@@ -15,11 +15,12 @@ const validOwner = (value: string) => value === "" ||
 const date = (value: string) => instant(value) !== undefined;
 const optional = (value?: string) => value === undefined || typeof value === "string";
 
-function validRun(run: AutomationRun) {
+export function validRun(run: AutomationRun) {
 	// The daemon appends a sequence to the project ID, so a session can
 	// outgrow the bridge's path segment limit without invalidating its run.
 	return run && bridgeIdentifier(run.id) && date(run.scheduledFor) &&
 		["pending", "spawning", "running", "completed", "failed", "cancelled", "skipped"].includes(run.status) &&
+		(run.stopRequested === undefined || typeof run.stopRequested === "boolean") && optional(run.source) &&
 		optional(run.sessionId) && optional(run.errorMessage) && optional(run.stage) && (run.held === undefined || typeof run.held === "boolean") &&
 		(run.revision == null || Number.isSafeInteger(run.revision) && run.revision > 0) &&
 		(run.startedAt == null || date(run.startedAt)) && (run.finishedAt == null || date(run.finishedAt));
@@ -27,14 +28,14 @@ function validRun(run: AutomationRun) {
 
 function validSettings(row: Automation | AutomationVersion) {
 	return validOwner(row.projectId) && typeof row.enabled === "boolean" &&
-		[row.displayName, row.prompt, row.timezone, row.rrule].every(value => typeof value === "string" && value.trim()) &&
+		[row.displayName, row.prompt, ...(row.trigger?.kind === "event" ? [] : [row.timezone, row.rrule])].every(value => typeof value === "string" && value.trim()) &&
 		(row.kind === "worker" || row.kind === "orchestrator") &&
 		[row.target, row.model, row.mode, row.effort, row.harness, row.accountId, row.templateId, row.useCase, row.approvalMode, row.memoryScope].every(optional) &&
 		(row.useMemories === undefined || typeof row.useMemories === "boolean");
 }
 
 export function validDefinition(row: Automation) {
-	return row && bridgeIdentifier(row.id) && date(row.createdAt) && date(row.nextRunAt) && validSettings(row) &&
+	return row && bridgeIdentifier(row.id) && date(row.createdAt) && (row.trigger?.kind === "event" || date(row.nextRunAt)) && validSettings(row) &&
 		(row.latestRun === undefined || validRun(row.latestRun));
 }
 
@@ -59,11 +60,18 @@ export async function readAutomation(api: PairedClient, signal: AbortSignal, tar
 }
 
 const limit = 25;
-export async function definitions(api: PairedClient, signal: AbortSignal, cursor: string, projectId?: string) {
-	const { body } = await api.read("listAutomations", { limit, cursor, ...(projectId && { projectId }) }, signal);
+export async function definitions(api: PairedClient, signal: AbortSignal, cursor: string, projectId?: string, archived = false) {
+	const { body } = await api.read("listAutomations", archived ? { limit, cursor, archived: true } : { limit, cursor, ...(projectId && { projectId }) }, signal);
 	if (!Array.isArray(body.automations) || !body.automations.every(row => validDefinition(row) &&
-		(!projectId || row.projectId === projectId))) throw malformed("listAutomations");
+		!!row.archivedAt === archived && (!projectId || row.projectId === projectId))) throw malformed("listAutomations");
 	return { rows: body.automations, cursor: body.nextCursor };
+}
+
+export async function hostHistory(api: PairedClient, signal: AbortSignal, cursor: string) {
+	const { body } = await api.read("listHostAutomationRuns", { limit, cursor }, signal);
+	if (!Array.isArray(body.runs) || !body.runs.every(run => validRun(run) && bridgeIdentifier(run.automationId)))
+		throw malformed("listHostAutomationRuns");
+	return { rows: body.runs, cursor: body.nextCursor };
 }
 
 export async function historyPage(api: PairedClient, signal: AbortSignal, cursor: string, automationId: string) {
@@ -95,6 +103,10 @@ export async function readRun(api: PairedClient, signal: AbortSignal, target: Sc
 		!cleared && pin.sessionId && run.sessionId !== pin.sessionId ||
 		!Number.isSafeInteger(run.attemptCount) || run.attemptCount < 0 || run.claimedAt != null && !date(run.claimedAt) ||
 		run.repositories !== undefined && (!validRepositories(run.repositories) || settings?.target !== "worktree") ||
+		run.retryContext !== undefined && (!run.retryContext || !bridgeIdentifier(run.retryContext.originalRunId) ||
+			!date(run.retryContext.originalScheduledFor) || !Number.isSafeInteger(run.retryContext.originalRevision) ||
+			!Array.isArray(run.retryContext.changedFields) || !run.retryContext.changedFields.every(optional) ||
+			!optional(run.retryContext.priorEffects) || !optional(run.retryOf)) ||
 		!optional(brief) || settings !== undefined && (!validVersion(settings, target) || settings.revision !== run.revision) ||
 		turn !== undefined && (!turn || turn.id !== run.id || typeof turn.sessionId !== "string" || !turn.sessionId.trim() ||
 			!cleared && !run.sessionId || owner && turn.sessionId !== owner ||
