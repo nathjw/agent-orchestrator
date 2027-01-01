@@ -410,6 +410,17 @@ WHERE r.id=? AND s.automation_invocation AND s.automation_launch_completed
     AND NOT EXISTS (SELECT 1 FROM conversation_activities a WHERE a.conversation_id=c.id
         AND a.kind IN ('approval','user_input') AND a.status='pending');
 
+-- name: AutomationHasOffModelReroute :one
+-- The latest display value can return to the original model before the
+-- scheduler runs. Check every substitution on this candidate branch.
+SELECT EXISTS (
+    SELECT 1 FROM conversation_provider_events e
+    WHERE e.conversation_id = sqlc.arg(conversation_id) AND e.branch_id = sqlc.arg(branch_id) AND e.session_id = sqlc.arg(session_id)
+      AND e.method = 'model.rerouted'
+      AND COALESCE(json_extract(e.payload_json, '$.providerConversationId'), '') IN ('', CAST(sqlc.arg(thread_id) AS TEXT))
+      AND json_extract(e.payload_json, '$.reroute.ToModel') IS NOT CAST(sqlc.arg(expected_model) AS TEXT)
+);
+
 -- name: AutomationCompactionTurn :one
 -- The marker and successful settlement must belong to the same additional
 -- provider turn on the worker branch. A compact/start reply proves neither.

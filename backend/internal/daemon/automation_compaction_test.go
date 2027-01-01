@@ -93,7 +93,7 @@ func TestAutomationCompaction(t *testing.T) {
 	for _, scenario := range []string{
 		"stop", "worker failed", "late", "restart", "unknown restart", "running restart", "cancel running restart",
 		"mismatched running restart", "incomplete restart", "invalid restart", "wrong id restart", "rerouted restart",
-		"persistence", "rejected", "failed turn", "wrong thread", "timeout", "unregistered", "approval",
+		"persistence", "rejected", "failed turn", "child reroute", "selected model", "rerouted back", "wrong thread", "timeout", "unregistered", "approval",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
@@ -272,6 +272,18 @@ func TestAutomationCompaction(t *testing.T) {
 					}, 3*time.Second, time.Millisecond)
 					require.NoError(t, host.svc.Reconcile(ctx))
 					require.Equal(t, prior.CheckpointHead, get().CheckpointHead)
+					reroute := func(id, from, to string) {
+						provider.events <- ports.ChatEvent{Kind: ports.ChatEventModelRerouted, ProviderConversationID: id, ProviderTurnID: "compact", Reroute: &ports.ChatModelReroute{FromModel: from, ToModel: to}}
+					}
+					switch scenario {
+					case "rerouted back":
+						reroute(thread, launch.cfg.Model, "other")
+						reroute(thread, "other", launch.cfg.Model)
+					case "selected model":
+						reroute(thread, "other", launch.cfg.Model)
+					case "child reroute":
+						reroute("child", launch.cfg.Model, "other")
+					}
 					state := domain.TurnStateCompleted
 					if scenario == "failed turn" {
 						state = domain.TurnStateFailed
@@ -281,6 +293,12 @@ func TestAutomationCompaction(t *testing.T) {
 						turn, err := st.TurnByProviderID(ctx, c.ID, "compact")
 						return err == nil && turn.State == state
 					}, 3*time.Second, time.Millisecond)
+					if scenario == "rerouted back" {
+						projected, err := st.ConversationForSession(ctx, launch.cfg.SessionID)
+						require.NoError(t, err)
+						require.NotNil(t, projected.ModelReroute)
+						require.Equal(t, launch.cfg.Model, projected.ModelReroute.ToModel)
+					}
 					if strings.HasSuffix(scenario, "restart") {
 						restart()
 					}
@@ -347,8 +365,9 @@ func TestAutomationCompaction(t *testing.T) {
 				require.Equal(t, prior.CheckpointHead, current.CheckpointHead)
 				return
 			case "mismatched running restart", "incomplete restart", "invalid restart", "wrong id restart", "rerouted restart",
-				"rejected", "failed turn", "wrong thread", "timeout", "unregistered", "approval":
+				"rejected", "failed turn", "rerouted back", "wrong thread", "timeout", "unregistered", "approval":
 				require.Equal(t, "failed", detail.Run.Status)
+				require.Equal(t, prior.CheckpointGeneration, current.CheckpointGeneration)
 				require.Equal(t, prior.CheckpointHead, current.CheckpointHead)
 				if scenario == "unregistered" {
 					require.Equal(t, "checkpoint-output", detail.Run.Stage)

@@ -156,6 +156,41 @@ func TestConversationCheckpointCompaction(t *testing.T) {
 		ConversationBinding: domain.ConversationBinding{ProviderConversationID: "source", Identity: domain.CheckpointLoginFingerprint("work@example.test"), Model: "gpt-test"},
 		TurnCount:           1, ProviderTurnID: "codex:3:xyzwork", HistoryDigest: domain.ExtendCheckpointHistory("", "task", domain.CheckpointDigest("answer")),
 	}
+	secret := strings.NewReplacer("thread-1", "source", "turn-1", "compact", `"header":`, `"isSecret":true,"header":`).Replace(inputParams)
+	for _, tc := range []struct {
+		name, method, params string
+		want                 error
+	}{
+		{"live elicitation", "mcpServer/elicitation/request", `{"mode":"form","message":"Confirm","requestedSchema":{"type":"object"}}`, domain.ErrCheckpointMissing},
+		{"live secret question", "item/tool/requestUserInput", secret, domain.ErrCheckpointMissing},
+		{"child secret question", "item/tool/requestUserInput", strings.Replace(secret, "source", "child", 1), nil},
+		{"live rerouted back", "", "", domain.ErrCheckpointRerouted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.reply("account/read", login)
+			srv.reply("thread/read", read)
+			c, err := d.connect(t.Context(), t.TempDir(), nil, "")
+			require.NoError(t, err)
+			defer c.Close()
+			c.start("source", source.Model, "low")
+			if tc.method != "" {
+				srv.push(fmt.Sprintf(`{"id":99,"method":%q,"params":%s}`, tc.method, tc.params))
+				refused := srv.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == "99" })
+				require.NotNil(t, refused.Error)
+			} else {
+				srv.push(`{"method":"model/rerouted","params":{"threadId":"source","turnId":"compact","fromModel":"gpt-test","toModel":"other"}}`)
+				srv.push(`{"method":"model/rerouted","params":{"threadId":"source","turnId":"compact","fromModel":"other","toModel":"gpt-test"}}`)
+			}
+			id, err := c.VerifyCompaction(t.Context(), source)
+			require.ErrorIs(t, err, tc.want)
+			if tc.want != nil {
+				require.Empty(t, id)
+			} else {
+				require.Equal(t, "compact", id)
+			}
+		})
+	}
 	for _, method := range []string{"item/commandExecution/requestApproval", "item/tool/requestUserInput"} {
 		t.Run("replayed "+method, func(t *testing.T) {
 			d, srv := newTestDriver(t)
@@ -166,7 +201,7 @@ func TestConversationCheckpointCompaction(t *testing.T) {
 			require.NoError(t, err)
 			defer proc.stdin.Close()
 			proc.reconnected = true
-			c := d.compactionProbe(proc)
+			c := d.compactionProbe(proc, source)
 			srv.push(fmt.Sprintf(`{"id":99,"method":%q,"params":{"threadId":"source","turnId":"compact"}}`, method))
 			refused := srv.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == "99" })
 			require.NotNil(t, refused.Error)
@@ -238,7 +273,7 @@ func TestConversationCheckpointCompaction(t *testing.T) {
 			require.NoError(t, err)
 			defer proc.stdin.Close()
 			proc.reconnected = true
-			c := d.compactionProbe(proc)
+			c := d.compactionProbe(proc, source)
 			srv.push(`{"method":"turn/started","params":{}}`)
 			srv.push(fmt.Sprintf(`{"method":"model/rerouted","params":{"threadId":%q,"turnId":"compact","fromModel":"gpt-test","toModel":"other"}}`, tc.thread))
 			srv.push(`{"method":"turn/completed","params":{}}`)

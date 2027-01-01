@@ -558,6 +558,9 @@ func TestNormalizeModelRerouted(t *testing.T) {
 	if ev.Reroute.Reason != "highRiskCyberActivity" {
 		t.Fatalf("reason = %q", ev.Reroute.Reason)
 	}
+	if ev.ProviderConversationID != "th" {
+		t.Fatalf("reroute lost thread id: %q", ev.ProviderConversationID)
+	}
 	if ev.ProviderTurnID != "tu" {
 		t.Fatalf("turn id = %q: a reroute belongs to the turn it happened on", ev.ProviderTurnID)
 	}

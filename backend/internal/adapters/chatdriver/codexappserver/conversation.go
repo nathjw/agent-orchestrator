@@ -50,6 +50,7 @@ type conversation struct {
 	log  *slog.Logger
 
 	checkpointLogin  string
+	evidence         compactionEvidence
 	threadID         string
 	historyParentID  string
 	providerScopeID  string
@@ -139,7 +140,7 @@ func newConversation(proc *process, log *slog.Logger, providerScopeID string) *c
 		pumpDone:        make(chan struct{}),
 		providerScopeID: providerScopeID,
 	}
-	c.conn = newConnAt(proc.stdin, proc.stdout, log, c.handleServerRequest, proc.nextRequestID, false)
+	c.conn = newConnAt(proc.stdin, proc.stdout, log, c.handleServerRequest, proc.nextRequestID, c.evidence.observe)
 	return c
 }
 
@@ -147,6 +148,7 @@ func newConversation(proc *process, log *slog.Logger, providerScopeID string) *c
 // called once, after the thread is open, so no event is emitted for a
 // conversation the caller does not yet have a handle to.
 func (c *conversation) start(threadID, model, effort string) {
+	c.evidence.bind(threadID, model)
 	c.threadID = threadID
 	c.threadModel = model
 	c.threadEffort = effort

@@ -52,6 +52,18 @@ func candidateConversation(ctx context.Context, q *gen.Queries, r gen.Automation
 		return ref, src, domain.ErrCheckpointMissing
 	}
 	src.ProviderTurnID = evidence.ProviderTurnID
+	if v.CompactAfterSuccess {
+		rerouted, err := q.AutomationHasOffModelReroute(ctx, gen.AutomationHasOffModelRerouteParams{
+			ConversationID: evidence.ConversationID, BranchID: evidence.ActiveBranchID, SessionID: s.ID,
+			ThreadID: src.ProviderConversationID, ExpectedModel: src.Model,
+		})
+		if err != nil {
+			return ref, src, err
+		}
+		if rerouted {
+			return ref, src, domain.ErrCheckpointRerouted
+		}
+	}
 	if evidence.ModelRerouteJson.Valid {
 		var reroute domain.ConversationModelReroute
 		if json.Unmarshal([]byte(evidence.ModelRerouteJson.String), &reroute) != nil {

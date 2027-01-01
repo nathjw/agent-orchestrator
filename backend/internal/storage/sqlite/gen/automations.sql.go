@@ -322,6 +322,39 @@ func (q *Queries) AutomationFeed(ctx context.Context, arg AutomationFeedParams) 
 	return items, nil
 }
 
+const automationHasOffModelReroute = `-- name: AutomationHasOffModelReroute :one
+SELECT EXISTS (
+    SELECT 1 FROM conversation_provider_events e
+    WHERE e.conversation_id = ?1 AND e.branch_id = ?2 AND e.session_id = ?3
+      AND e.method = 'model.rerouted'
+      AND COALESCE(json_extract(e.payload_json, '$.providerConversationId'), '') IN ('', CAST(?4 AS TEXT))
+      AND json_extract(e.payload_json, '$.reroute.ToModel') IS NOT CAST(?5 AS TEXT)
+)
+`
+
+type AutomationHasOffModelRerouteParams struct {
+	ConversationID string
+	BranchID       string
+	SessionID      domain.SessionID
+	ThreadID       string
+	ExpectedModel  string
+}
+
+// The latest display value can return to the original model before the
+// scheduler runs. Check every substitution on this candidate branch.
+func (q *Queries) AutomationHasOffModelReroute(ctx context.Context, arg AutomationHasOffModelRerouteParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, automationHasOffModelReroute,
+		arg.ConversationID,
+		arg.BranchID,
+		arg.SessionID,
+		arg.ThreadID,
+		arg.ExpectedModel,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const automationOwnsSession = `-- name: AutomationOwnsSession :one
 SELECT EXISTS (
     SELECT 1 FROM sessions s JOIN automation_runs r ON r.id=s.automation_run_id

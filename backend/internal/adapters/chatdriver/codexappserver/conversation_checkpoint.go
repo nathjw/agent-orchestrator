@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
@@ -178,6 +179,46 @@ func verifyHistory(t codexproto.Thread, src domain.ConversationSource, anchor st
 	return nil
 }
 
+// compactionEvidence retains only the first disqualifying fact. A refused
+// request may never reach the Chat controller, and native history omits both
+// refusals and temporary model substitutions.
+type compactionEvidence struct {
+	mu              sync.Mutex
+	threadID, model string
+	invalid         error
+}
+
+func (e *compactionEvidence) bind(threadID, model string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.threadID, e.model = threadID, model
+}
+
+func (e *compactionEvidence) observe(f frame) {
+	if f.ID == nil && f.Method != codexproto.MethodModelRerouted {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.invalid != nil {
+		return
+	}
+	if f.Method == codexproto.MethodModelRerouted {
+		var p codexproto.ModelReroutedNotification
+		if json.Unmarshal(f.Params, &p) != nil || (p.ThreadID == "" || p.ThreadID == e.threadID) && p.ToModel != e.model {
+			e.invalid = domain.ErrCheckpointRerouted
+		}
+	} else if persistenthost.CodexInteractionForThread(f.Method, f.Params, e.threadID) {
+		e.invalid = domain.ErrCheckpointMissing
+	}
+}
+
+func (e *compactionEvidence) failure() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.invalid
+}
+
 // RecoverCompaction attaches only to the original app-server. Do not resume
 // the thread or recreate the controller (which could restore an interaction).
 func (d *Driver) RecoverCompaction(ctx context.Context, id domain.SessionID, dataDir, workspace string, src domain.ConversationSource) (string, error) {
@@ -190,43 +231,33 @@ func (d *Driver) RecoverCompaction(ctx context.Context, id domain.SessionID, dat
 	if err != nil {
 		return "", err
 	}
-	return d.compactionProbe(proc).recoverCompaction(ctx, src)
+	return d.compactionProbe(proc, src).recoverCompaction(ctx, src)
 }
 
-func (d *Driver) compactionProbe(proc *process) *conversation {
+func (d *Driver) compactionProbe(proc *process, src domain.ConversationSource) *conversation {
 	// A probe never parks or restores provider requests for human approval.
 	c := &conversation{proc: proc}
+	c.evidence.bind(src.ProviderConversationID, src.Model)
 	c.conn = newConnAt(proc.stdin, proc.stdout, d.log, func(context.Context, serverRequest) (any, error) {
 		return nil, errors.New("checkpoint recovery does not accept provider requests")
-	}, proc.nextRequestID, true)
+	}, proc.nextRequestID, c.evidence.observe)
 	return c
 }
 
 func (c *conversation) recoverCompaction(ctx context.Context, src domain.ConversationSource) (id string, err error) {
-	// Drain from handshake through EOF. The host replays before answering
-	// requests. A reply can beat the notification relay even so.
-	drained := make(chan error, 1)
+	// The probe has no Chat event pump. Drain the relay through EOF.
+	drained := make(chan struct{})
 	go func() {
-		var invalid error
-		for n := range c.conn.notifs() {
-			if persistenthost.CodexInteractionForThread(n.Method, n.Params, src.ProviderConversationID) {
-				invalid = domain.ErrCheckpointMissing
-			}
-			if n.Method != codexproto.MethodModelRerouted {
-				continue
-			}
-			var p codexproto.ModelReroutedNotification
-			if json.Unmarshal(n.Params, &p) != nil || (p.ThreadID == "" || p.ThreadID == src.ProviderConversationID) && p.ToModel != src.Model {
-				invalid = domain.ErrCheckpointRerouted
-			}
+		defer close(drained)
+		for range c.conn.notifs() {
 		}
-		drained <- invalid
 	}()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer func() {
 		stop()
 		_ = c.Close()
-		if invalid := <-drained; invalid != nil {
+		<-drained
+		if invalid := c.evidence.failure(); invalid != nil {
 			id, err = "", invalid
 		}
 	}()
@@ -252,7 +283,14 @@ func (c *conversation) recoverCompaction(ctx context.Context, src domain.Convers
 }
 
 // VerifyCompaction reads the exact history that the next fork would inherit.
-func (c *conversation) VerifyCompaction(ctx context.Context, src domain.ConversationSource) (string, error) {
+func (c *conversation) VerifyCompaction(ctx context.Context, src domain.ConversationSource) (id string, err error) {
+	// Include frames received during account/read and thread/read, even if
+	// the provider has already cleared all waiting flags.
+	defer func() {
+		if invalid := c.evidence.failure(); invalid != nil {
+			id, err = "", invalid
+		}
+	}()
 	if err := c.checkLogin(ctx, src.Identity); err != nil {
 		return "", err
 	}
