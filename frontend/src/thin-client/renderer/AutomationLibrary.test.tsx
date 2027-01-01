@@ -929,6 +929,21 @@ it("finds the last finished answer past queued and running work and renders only
 	await waitFor(() => expect(link).toHaveFocus());
 });
 
+it("keeps the completed answer and unchanged checkpoint clear after cancellation during compaction", async () => {
+	const { user } = await historyPage([{
+		...finished,
+		settings: { ...saved, continueConversation: true, compactAfterSuccess: true },
+		run: { ...finished.run, status: "cancelled", stage: "cancelled", stopRequested: true,
+			checkpoint: { generation: 2, name: "cursor.txt", status: "failed", compaction: { status: "failed" } } },
+	}]);
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(await screen.findByRole("button", { name: /· Cancelled/ }));
+	expect(await screen.findByText("Assigned turn · completed")).toBeVisible();
+	expect(screen.getByText("Three findings")).toBeVisible();
+	expect(screen.queryByText(/assigned turn was cancelled/)).toBeNull();
+	expect(screen.getByText(/The checkpoint was not updated/)).toBeVisible();
+});
+
 it("separates launch failures, cancelled turns and legacy session endings without guessing missing fields", async () => {
 	const { user, calls } = await historyPage([failed, cancelled, legacy, finished]);
 	await user.click(screen.getByRole("tab", { name: "Runs" }));

@@ -40,3 +40,22 @@ it("compares the original effective policy, login, target and memory source", ()
 		.toEqual(["Workspace · No repository → lab", "Login · personal → work", "Approval policy · Ask for approval → Full access",
 			"AO memories · Host → Project"]);
 });
+
+it("offers Stop after turn capture only while a running attempt is compacting", () => {
+	const run = { ...queued, status: "running", stage: "compacting", attemptCount: 1 };
+	expect(runActions(run, false, true, true)).toEqual(["stop"]);
+	expect(runActions({ ...run, stopRequested: true }, false, true, true)).toEqual([]);
+	expect(runActions({ ...run, stage: "cleanup" }, false, true, true)).toEqual([]);
+	expect(runActions({ ...run, stage: "compacted" }, false, true, true)).toEqual([]);
+	expect(runActions({ ...run, status: "spawning" }, false, true, true)).toEqual([]);
+	expect(runActions({ ...run, status: "completed" }, false, true, true)).toEqual([]);
+});
+
+it("shows a compaction-only change before retry and treats omitted compaction as off", () => {
+	const original = { ...definition, projectId: "", continueConversation: true,
+		prompt: "Read", rrule: "FREQ=DAILY", timezone: "UTC", displayName: "Digest" };
+	const compact = { ...original, compactAfterSuccess: true };
+	expect(differences(original, compact)).toEqual(["Compact after success · Off → On"]);
+	expect(differences(compact, original)).toEqual(["Compact after success · On → Off"]);
+	expect(differences(original, { ...original, compactAfterSuccess: false })).toEqual([]);
+});
