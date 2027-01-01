@@ -185,3 +185,20 @@ SELECT EXISTS (
 UPDATE sessions SET task_type='implementation', requested_output='',
  auto_review_enabled=0, auto_inject_ci=0, auto_inject_review=0, updated_at=sqlc.arg(now)
 WHERE id=sqlc.arg(task_id) OR task_parent_id=sqlc.arg(task_id);
+
+-- name: RecordTaskCompletion :exec
+INSERT INTO task_completion_events(scope,task_id,epoch,task_type,reason,automation_origin,completed_at)
+SELECT COALESCE(s.project_id,'__standalone__'), t.task_id, t.epoch, s.task_type, t.completion_reason,
+    s.automation_invocation OR s.automation_run_id IS NOT NULL OR s.automation_launch_completed
+        OR EXISTS (SELECT 1 FROM automation_session_origins o WHERE o.session_id=s.id),
+    t.completed_at
+FROM task_workflows t JOIN sessions s ON s.id=t.task_id
+WHERE t.task_id=? AND t.lifecycle='completed' AND s.kind='worker' AND s.task_parent_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM work_queue_items i WHERE i.lead_session_id=s.id AND i.cancel_requested)
+ON CONFLICT(task_id,epoch) DO NOTHING;
+
+-- name: TaskCompletionHead :one
+SELECT CAST(COALESCE(MAX(sequence),0) AS INTEGER) FROM task_completion_events WHERE scope=?;
+
+-- name: TaskCompletionEvents :many
+SELECT * FROM task_completion_events WHERE scope=? AND sequence>? ORDER BY sequence LIMIT ?;

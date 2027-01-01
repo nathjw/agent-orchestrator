@@ -1157,7 +1157,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List registered event sources, scopes, fields, required predicates and health */
+        /** List event sources, scopes, permissions, typed fields, required predicates, examples and health */
         get: operations["listAutomationSources"];
         put?: never;
         post?: never;
@@ -6993,7 +6993,7 @@ export interface components {
             /** @enum {string} */
             templateId: "custom" | "daily_pr_review_v1" | "daily_issue_triage_v1" | "weekly_release_notes_v1";
             timezone: string;
-            /** @description Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription. */
+            /** @description Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription. */
             trigger?: components["schemas"]["AutomationTrigger"];
             /** Format: date-time */
             updatedAt: string;
@@ -7096,6 +7096,8 @@ export interface components {
             kind: "timer" | "event";
             /** @enum {string} */
             match?: "all" | "any";
+            /** @description Read permission granted only to this automation for the selected source and scope. Must match the catalog. */
+            permission?: string;
             scope?: string;
             source?: string;
         };
@@ -7144,7 +7146,7 @@ export interface components {
             target?: "project" | "standalone" | "worktree";
             templateId: string;
             timezone: string;
-            /** @description Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription. */
+            /** @description Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription. */
             trigger?: components["schemas"]["AutomationTrigger"];
             useCase: string;
             /** @description Opt into AO memories. Off by default. */
@@ -8750,7 +8752,7 @@ export interface components {
             templateId?: "custom" | "daily_pr_review_v1" | "daily_issue_triage_v1" | "weekly_release_notes_v1";
             /** @description Required for timers. */
             timezone?: string;
-            /** @description Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription. */
+            /** @description Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription. */
             trigger?: components["schemas"]["AutomationTrigger"];
             /** @enum {string} */
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown";
@@ -9176,6 +9178,8 @@ export interface components {
         EventCheck: {
             /** Format: date-time */
             checkedAt: string;
+            /** @description Public completion facts at the time of the check, including the stable task link. */
+            event?: components["schemas"]["SourceEvent"];
             eventId: string;
             reason: string;
             /** Format: int64 */
@@ -9202,8 +9206,12 @@ export interface components {
             value: components["schemas"]["EventValue"];
         };
         EventSource: {
+            /** @description Synthetic samples for match preview, including ineligible events. */
+            examples?: components["schemas"]["SourceEvent"][];
+            excludeAutomationOrigin?: boolean;
             fields: components["schemas"]["EventField"][];
             id: string;
+            permission?: string;
             required?: components["schemas"]["EventPredicate"][];
             scope: string;
         };
@@ -11836,7 +11844,7 @@ export interface components {
             requestId?: string;
             rrule?: null | string;
             timezone?: null | string;
-            /** @description Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription. */
+            /** @description Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription. */
             trigger?: components["schemas"]["AutomationTrigger"];
             /** @enum {null|string} */
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown" | null;

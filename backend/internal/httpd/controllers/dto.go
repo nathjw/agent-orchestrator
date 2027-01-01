@@ -2661,7 +2661,7 @@ type PreviewAutomationResponse struct {
 type AutomationVersionResponse struct {
 	CheckpointName string `json:"checkpointName,omitempty" description:"Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection."`
 
-	Trigger      *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
+	Trigger      *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
 	ApprovalMode string                    `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
 	UseMemories  bool                      `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
 	MemoryScope  string                    `json:"memoryScope,omitempty" description:"Reviewed host or project source when AO memories are enabled."`
@@ -2715,7 +2715,7 @@ type ListAutomationRunsQuery struct {
 type CreateAutomationRequest struct {
 	CheckpointName string `json:"checkpointName,omitempty" description:"Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection."`
 
-	Trigger      *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
+	Trigger      *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
 	ApprovalMode string                    `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
 	UseMemories  bool                      `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
 	MemoryScope  string                    `json:"memoryScope,omitempty" description:"Reviewed host or project source when AO memories are enabled."`
@@ -2743,7 +2743,7 @@ type UpdateAutomationRequest struct {
 	ConfirmCheckpointGeneration *int64  `json:"confirmCheckpointGeneration,omitempty" minimum:"0" description:"Required to change checkpoint policy or change the task or recipient of retained state. Copy the current generation."`
 	CheckpointName              *string `json:"checkpointName,omitempty" description:"Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection."`
 
-	Trigger          *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
+	Trigger          *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
 	ApprovalMode     *string                   `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
 	UseMemories      *bool                     `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
 	MemoryScope      *string                   `json:"memoryScope,omitempty" description:"Reviewed host or project source when AO memories are enabled."`
@@ -2785,7 +2785,7 @@ type AutomationRunSummaryResponse struct {
 
 // AutomationResponse is the API representation of an automation definition.
 type AutomationResponse struct {
-	Trigger              *domain.AutomationTrigger     `json:"trigger,omitempty" description:"Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
+	Trigger              *domain.AutomationTrigger     `json:"trigger,omitempty" description:"Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
 	CheckpointGeneration int64                         `json:"checkpointGeneration,omitempty" description:"Current checkpoint generation. Defaults to zero."`
 	Checkpoint           *AutomationCheckpointResponse `json:"checkpoint,omitempty"`
 	CheckpointName       string                        `json:"checkpointName,omitempty" description:"Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection."`

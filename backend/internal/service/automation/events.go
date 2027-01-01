@@ -33,6 +33,8 @@ type EventReader interface {
 }
 
 type eventStore interface {
+	AutomationSourceProjects(context.Context) ([]domain.ProjectID, error)
+	SubscribedAutomationStreams(context.Context) ([]string, error)
 	AutomationSourceHealth(context.Context, string) (domain.SourceHealth, error)
 	AutomationSourcePosition(context.Context, string) (domain.SourcePosition, bool, error)
 	CommitAutomationPage(context.Context, domain.EventSource, domain.SourcePosition, domain.EventPage, string, time.Time) error
@@ -111,10 +113,23 @@ func validPredicates(spec domain.EventSource, filters []domain.EventPredicate) b
 	return true
 }
 
+func (s *Service) lookupSource(id, scope string) (registeredSource, bool) {
+	if bind := s.projectReaders[id]; bind != nil {
+		if !sourceName.MatchString(scope) || strings.Contains(scope, "://") {
+			return registeredSource{}, false
+		}
+		reader := bind(scope)
+		spec := reader.Describe()
+		return registeredSource{spec, reader}, spec.ID == id && spec.Scope == scope && spec.Permission != ""
+	}
+	src, ok := s.sources[id+"@"+scope]
+	return src, ok && src.spec.ID == id && src.spec.Scope == scope
+}
+
 func (s *Service) source(t domain.AutomationTrigger) (registeredSource, error) {
-	src, ok := s.sources[t.Source+"@"+t.Scope]
-	if !ok || src.spec.ID != t.Source || src.spec.Scope != t.Scope || t.Kind != "event" || t.Match != "all" && t.Match != "any" || t.Match == "any" && len(t.Filters) == 0 || !validPredicates(src.spec, t.Filters) {
-		return registeredSource{}, apierr.Invalid("INVALID_EVENT_TRIGGER", "Select a registered source, scope and supported typed filters", nil)
+	src, ok := s.lookupSource(t.Source, t.Scope)
+	if !ok || src.spec.Permission != t.Permission || t.Kind != "event" || t.Match != "all" && t.Match != "any" || t.Match == "any" && len(t.Filters) == 0 || !validPredicates(src.spec, t.Filters) {
+		return registeredSource{}, apierr.Invalid("INVALID_EVENT_TRIGGER", "Select a registered source, scope, permission and supported typed filters", nil)
 	}
 	return src, nil
 }
@@ -160,6 +175,9 @@ func predicate(p domain.EventPredicate, e domain.SourceEvent) bool {
 }
 
 func decide(spec domain.EventSource, t domain.AutomationTrigger, id domain.AutomationID, e domain.SourceEvent) domain.EventDecision {
+	if spec.ExcludeAutomationOrigin && (len(e.Origin) > 0 || e.Fields["automationOrigin"].Boolean != nil && *e.Fields["automationOrigin"].Boolean) {
+		return domain.EventDecision{Reason: "origin"}
+	}
 	for _, p := range spec.Required {
 		if !predicate(p, e) {
 			return domain.EventDecision{Reason: "required"}
@@ -212,9 +230,26 @@ func (s *Service) EventCatalog(ctx context.Context) ([]domain.EventCatalogEntry,
 	if !ok {
 		return nil, failure
 	}
-	out := make([]domain.EventCatalogEntry, 0, len(s.sources))
-	for k, src := range s.sources {
-		health, err := store.AutomationSourceHealth(ctx, k)
+	sources := make([]registeredSource, 0, len(s.sources))
+	for _, src := range s.sources {
+		sources = append(sources, src)
+	}
+	if len(s.projectReaders) > 0 {
+		projects, err := store.AutomationSourceProjects(ctx)
+		if err != nil {
+			return nil, failure
+		}
+		for id := range s.projectReaders {
+			for _, project := range append(projects, domain.StandaloneTaskScope) {
+				if src, ok := s.lookupSource(id, string(project)); ok {
+					sources = append(sources, src)
+				}
+			}
+		}
+	}
+	out := make([]domain.EventCatalogEntry, 0, len(sources))
+	for _, src := range sources {
+		health, err := store.AutomationSourceHealth(ctx, src.spec.Stream())
 		if err != nil {
 			return nil, failure
 		}
@@ -296,7 +331,7 @@ func pollSource(ctx context.Context, store eventStore, src registeredSource, now
 }
 
 func (s *Service) collectEvents(ctx context.Context, now time.Time) error {
-	if len(s.sources) == 0 {
+	if len(s.sources) == 0 && len(s.projectReaders) == 0 {
 		return nil
 	}
 	store, ok := s.store.(eventStore)
@@ -306,7 +341,16 @@ func (s *Service) collectEvents(ctx context.Context, now time.Time) error {
 	// Bound source time independently from ordinary timer and manual work.
 	deadline := time.Now().Add(5 * time.Second)
 	var problems []error
-	for _, src := range s.sources {
+	streams, err := store.SubscribedAutomationStreams(ctx)
+	if err != nil {
+		problems = append(problems, err)
+	}
+	for _, stream := range streams {
+		id, scope, _ := strings.Cut(stream, "@")
+		src, ok := s.lookupSource(id, scope)
+		if !ok {
+			continue
+		}
 		if time.Now().After(deadline) {
 			break
 		}
@@ -318,8 +362,8 @@ func (s *Service) collectEvents(ctx context.Context, now time.Time) error {
 	return errors.Join(problems...)
 }
 
-func (s *Service) validateTrigger(t *domain.AutomationTrigger, target string, timerFields bool) (*domain.AutomationTrigger, error) {
-	if t == nil || t.Kind == "timer" && t.Source == "" && t.Scope == "" && t.Match == "" && len(t.Filters) == 0 {
+func (s *Service) validateTrigger(ctx context.Context, t *domain.AutomationTrigger, target string, timerFields bool) (*domain.AutomationTrigger, error) {
+	if t == nil || t.Kind == "timer" && t.Permission == "" && t.Source == "" && t.Scope == "" && t.Match == "" && len(t.Filters) == 0 {
 		return nil, nil
 	}
 	if timerFields || !domain.RestrictedAutomation(target) {
@@ -327,6 +371,15 @@ func (s *Service) validateTrigger(t *domain.AutomationTrigger, target string, ti
 	}
 	if _, err := s.source(*t); err != nil {
 		return nil, err
+	}
+	if s.projectReaders[t.Source] != nil && t.Scope != domain.StandaloneTaskScope {
+		project, found, err := s.store.GetProject(ctx, t.Scope)
+		if err != nil {
+			return nil, apierr.Internal("AUTOMATION_SOURCE_FAILED", "Failed to read source project")
+		}
+		if !found || !project.ArchivedAt.IsZero() {
+			return nil, apierr.Invalid("INVALID_EVENT_TRIGGER", "Select an active source project", nil)
+		}
 	}
 	// Match the persisted JSON representation before revision comparison.
 	if len(t.Filters) == 0 {

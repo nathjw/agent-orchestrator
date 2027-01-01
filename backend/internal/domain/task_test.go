@@ -25,6 +25,9 @@ func TestTaskTransitionTable(t *testing.T) {
 	} {
 		t.Run(string(tc.state)+"/"+string(tc.command), func(t *testing.T) {
 			plan, err := PlanTaskTransition(TaskWorkflow{Lifecycle: tc.state, PreviousLifecycle: TaskCompleted}, tc.command)
+			if plan.Completes != (tc.state == TaskOpen && tc.command == TaskComplete) {
+				t.Fatalf("unexpected completion evidence: %+v", plan)
+			}
 			if err != nil || plan.Next != tc.next || plan.RequireStopped != tc.stopped || plan.NewEpoch != tc.epoch || plan.Noop != tc.noop {
 				t.Fatalf("transition=%+v error=%v", plan, err)
 			}

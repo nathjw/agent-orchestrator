@@ -305,3 +305,23 @@ func TestAutomationCheckpointUpgrade(t *testing.T) {
 	forkCount(t, db, `SELECT count(*) FROM pragma_foreign_key_check`, 0)
 	require.Error(t, goose.DownTo(db, "migrations", before))
 }
+
+func TestAutomationTaskCompletionUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20270101024231452))
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkSession(t, db, "old", "codex", 1)
+	forkSession(t, db, "derived", "codex", 2)
+	forkExec(t, db, "UPDATE sessions SET automation_launch_completed=TRUE WHERE id='old'")
+	forkExec(t, db, "UPDATE task_workflows SET lifecycle='completed',completed_at=CURRENT_TIMESTAMP WHERE task_id='old'")
+	forkExec(t, db, `INSERT INTO session_forks(fork_session_id,source_session_id,root_session_id,fork_number,created_at)
+        VALUES('derived','old','old',1,CURRENT_TIMESTAMP)`)
+	require.NoError(t, migrate(db))
+	forkCount(t, db, "SELECT count(*) FROM task_completion_events", 0)
+	forkCount(t, db, "SELECT count(*) FROM automation_session_origins", 2)
+	forkSession(t, db, "grandchild", "codex", 3)
+	forkExec(t, db, `INSERT INTO session_forks(fork_session_id,source_session_id,root_session_id,fork_number,created_at)
+        VALUES('grandchild','derived','old',2,CURRENT_TIMESTAMP)`)
+	forkCount(t, db, "SELECT count(*) FROM automation_session_origins WHERE session_id='grandchild'", 1)
+	forkCount(t, db, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+}

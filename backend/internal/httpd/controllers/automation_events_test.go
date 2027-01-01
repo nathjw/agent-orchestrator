@@ -12,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/automations"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -35,21 +36,7 @@ func TestAutomationEventsHTTP(t *testing.T) {
 	st := sqlitetest.MustOpen(t)
 	reader := &httpEventReader{}
 	svc := automation.New(automation.Deps{Store: st, Readers: []automation.EventReader{reader}, Agents: testScheduledAgents{}})
-	router := automationTestRouter(svc)
-	call := func(method, path, body string, status int, out any) {
-		t.Helper()
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(method, "/automations"+path, strings.NewReader(body))
-		if status == 403 {
-			req.Header.Set(caller.Header, "agent")
-		}
-		router.ServeHTTP(w, req)
-		require.Equal(t, status, w.Code, w.Body.String())
-		require.NotContains(t, w.Body.String(), "private")
-		if out != nil {
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), out))
-		}
-	}
+	call := automationEventHTTP(t, svc)
 	const trigger = `{"kind":"event","source":"fixture","scope":"host","match":"all","filters":[{"field":"state","operator":"equals","value":{"text":"open"}}]}`
 	const body = `{"target":"standalone","harness":"codex","approvalMode":"default","accountId":"test","model":"demo","effort":"low","displayName":"triage","prompt":"read","kind":"worker","requestId":"create","trigger":` + trigger + `}`
 	for _, extra := range []string{`"url":"https://example.test"`, `"useMemories":true`, `"approvalMode":"auto"`, `"harness":"codex"`, `"tools":[]`, `"accountId":"other"`} {
@@ -102,4 +89,72 @@ func TestAutomationEventsHTTP(t *testing.T) {
 	require.Len(t, versions.Versions, 3)
 	require.Equal(t, versions.Versions[0].Trigger, versions.Versions[2].Trigger)
 	require.Nil(t, versions.Versions[1].Trigger)
+}
+
+func automationEventHTTP(t *testing.T, svc *automation.Service) func(string, string, string, int, any) {
+	router := automationTestRouter(svc)
+	return func(method, path, body string, status int, out any) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/automations"+path, strings.NewReader(body))
+		if status == 403 {
+			req.Header.Set(caller.Header, "agent")
+		}
+		router.ServeHTTP(w, req)
+		require.Equal(t, status, w.Code, w.Body.String())
+		require.NotContains(t, w.Body.String(), "private")
+		if out != nil {
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), out))
+		}
+	}
+}
+
+func TestAutomationTaskCompletionHTTP(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	svc := automation.New(automation.Deps{Store: st, Agents: testScheduledAgents{}, ProjectReaders: map[string]func(string) automation.EventReader{
+		domain.TaskCompletionSource: func(scope string) automation.EventReader { return automations.TaskCompletions{Scope: scope, Store: st} },
+	}})
+	call := automationEventHTTP(t, svc)
+	now := time.Now().UTC()
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "inbox", Path: t.TempDir(), RegisteredAt: now}))
+	var catalog AutomationSourcesResponse
+	call("GET", "/sources", "", 200, &catalog)
+	require.Len(t, catalog.Sources, 2)
+	src := catalog.Sources[1].Source
+	require.Equal(t, "ao.task.completed@inbox", src.Stream())
+	require.Equal(t, "automation.task-completions.read", src.Permission)
+	require.Len(t, src.Examples, 3)
+	const trigger = `{"kind":"event","source":"ao.task.completed","scope":"inbox","permission":"automation.task-completions.read","match":"any","filters":[{"field":"taskType","operator":"equals","value":{"text":"implementation"}}]}`
+	const body = `{"target":"standalone","harness":"codex","approvalMode":"default","accountId":"test","model":"demo","effort":"low","displayName":"triage","prompt":"read","kind":"worker","requestId":"create","trigger":` + trigger + `}`
+	for _, bad := range []string{strings.Replace(body, src.Permission, "", 1), strings.Replace(body, src.Permission, "project.admin", 1), strings.Replace(body, "inbox", "missing", 1), strings.Replace(body, "taskType", "epoch", 1)} {
+		call("POST", "", bad, 400, nil)
+	}
+	var saved AutomationEnvelope
+	call("POST", "", body, 201, &saved)
+	require.Empty(t, saved.Automation.ProjectID)
+	require.Equal(t, src.Permission, saved.Automation.Trigger.Permission)
+	samples := append(src.Examples, domain.SourceEvent{ID: "other", Fields: map[string]domain.EventValue{
+		"projectId": {Text: new("other")}, "taskType": {Text: new("implementation")}, "outcome": {Text: new("completed")}, "automationOrigin": {Boolean: new(false)},
+	}})
+	data, err := json.Marshal(PreviewEventsRequest{Trigger: *saved.Automation.Trigger, Samples: samples})
+	require.NoError(t, err)
+	var result PreviewEventsResponse
+	call("POST", "/events/preview", string(data), 200, &result)
+	require.Equal(t, []domain.EventDecision{{Matched: true, Reason: "matched"}, {Reason: "filter"}, {Reason: "origin"}, {Reason: "required"}}, result.Decisions)
+	pos, ok, err := st.AutomationSourcePosition(ctx, src.Stream())
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "0", pos.Cursor)
+	require.NoError(t, st.CommitAutomationPage(ctx, src, pos, domain.EventPage{NextCursor: "2", Events: src.Examples[1:]}, "", now))
+	require.NoError(t, svc.Tick(ctx, now))
+	call("GET", "/sources", "", 200, &catalog)
+	require.NotNil(t, catalog.Sources[1].Health.SucceededAt)
+	var checks AutomationChecksResponse
+	call("GET", "/"+saved.Automation.ID+"/checks", "", 200, &checks)
+	require.Len(t, checks.Checks, 2)
+	require.Equal(t, "origin", checks.Checks[0].Reason)
+	require.Equal(t, "filter", checks.Checks[1].Reason)
+	require.NotNil(t, checks.Checks[1].Event)
+	require.Equal(t, "ao://sessions/inbox/example-2", *checks.Checks[1].Event.Fields["taskLink"].Text)
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -76,7 +77,7 @@ func (s *Store) CommitAutomationPage(ctx context.Context, src domain.EventSource
 			if err != nil {
 				return err
 			}
-			if err = q.SubscribeAutomationEvent(ctx, gen.SubscribeAutomationEventParams{Stream: src.Stream(), EventSeq: seq, Now: now}); err != nil {
+			if err = q.SubscribeAutomationEvent(ctx, gen.SubscribeAutomationEventParams{Stream: src.Stream(), SourceSequence: e.Sequence, EventSeq: seq, Now: now}); err != nil {
 				return err
 			}
 		}
@@ -93,7 +94,7 @@ func (s *Store) MatchAutomationEvents(ctx context.Context, now time.Time, limit,
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "match automation events", func(q *gen.Queries) error {
-		rows, err := q.PendingAutomationChecks(ctx, limit)
+		rows, err := q.PendingAutomationChecks(ctx, gen.PendingAutomationChecksParams{BatchSize: limit, QueueLimit: queueLimit})
 		if err != nil {
 			return err
 		}
@@ -119,6 +120,10 @@ func (s *Store) MatchAutomationEvents(ctx context.Context, now time.Time, limit,
 					return err
 				}
 				if n == 0 {
+					if event.Source == domain.TaskCompletionSource {
+						// An earlier match in this batch filled the queue. Retry after dispatch.
+						continue
+					}
 					reason, runID = "queue_limit", ""
 				}
 			}
@@ -142,7 +147,12 @@ func (s *Store) ListAutomationChecks(ctx context.Context, id domain.AutomationID
 	rows, err := s.qr.ListAutomationChecks(ctx, gen.ListAutomationChecksParams{AutomationID: string(id), BeforeSeq: before, PageLimit: limit})
 	out := make([]domain.EventCheck, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, domain.EventCheck{Sequence: r.Seq, Revision: r.Revision, Stream: r.Stream, EventID: r.Identity, Reason: r.Reason, RunID: domain.AutomationRunID(r.RunID), CheckedAt: r.CheckedAt})
+		var event domain.AutomationEvent
+		var evidence *domain.SourceEvent
+		if strings.HasPrefix(r.Stream, domain.TaskCompletionSource+"@") && json.Unmarshal([]byte(r.Payload), &event) == nil {
+			evidence = &event.SourceEvent
+		}
+		out = append(out, domain.EventCheck{Event: evidence, Sequence: r.Seq, Revision: r.Revision, Stream: r.Stream, EventID: r.Identity, Reason: r.Reason, RunID: domain.AutomationRunID(r.RunID), CheckedAt: r.CheckedAt})
 	}
 	return out, err
 }
@@ -170,4 +180,32 @@ func (s *Store) AutomationRunEvents(ctx context.Context, after, limit int64) ([]
 		runs = append(runs, run)
 	}
 	return runs, nil
+}
+
+// AutomationSourceProjects enumerates just the public IDs used by the catalog.
+func (s *Store) AutomationSourceProjects(ctx context.Context) ([]domain.ProjectID, error) {
+	return s.qr.AutomationSourceProjects(ctx)
+}
+
+// SubscribedAutomationStreams avoids scanning every project each tick.
+func (s *Store) SubscribedAutomationStreams(ctx context.Context) ([]string, error) {
+	return s.qr.SubscribedAutomationStreams(ctx)
+}
+
+// TaskCompletionHead returns the latest retained journal position for a scope.
+func (s *Store) TaskCompletionHead(ctx context.Context, scope string) (int64, error) {
+	return s.qr.TaskCompletionHead(ctx, scope)
+}
+
+// TaskCompletionEvents never joins mutable task state or reads agent output.
+func (s *Store) TaskCompletionEvents(ctx context.Context, scope string, after, limit int64) ([]domain.TaskCompletion, error) {
+	rows, err := s.qr.TaskCompletionEvents(ctx, gen.TaskCompletionEventsParams{Scope: scope, Sequence: after, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.TaskCompletion, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, domain.TaskCompletion{Sequence: r.Sequence, TaskID: domain.SessionID(r.TaskID), Epoch: r.Epoch, TaskType: domain.TaskType(r.TaskType), Reason: r.Reason, AutomationOrigin: r.AutomationOrigin, CompletedAt: r.CompletedAt})
+	}
+	return out, nil
 }

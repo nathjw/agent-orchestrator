@@ -36,9 +36,11 @@ type Store interface {
 
 // Deps are the automation service's injectable dependencies.
 type Deps struct {
-	Readers []EventReader
-	Agents  AgentSettings
-	Store   Store
+	// ProjectReaders bind a host adapter to the selected source project.
+	ProjectReaders map[string]func(scope string) EventReader
+	Readers        []EventReader
+	Agents         AgentSettings
+	Store          Store
 	// Spawner is the existing daemon session service; automations do not add a
 	// second launch path.
 	Spawner SessionSpawner
@@ -48,6 +50,7 @@ type Deps struct {
 
 // Service owns automation validation and scheduling behavior.
 type Service struct {
+	projectReaders  map[string]func(string) EventReader
 	sources         map[string]registeredSource
 	stopping        sync.Map
 	projectLaunches sync.Map // AutomationRunID to completion channel for synchronous project dispatch
@@ -67,7 +70,7 @@ func New(deps Deps) *Service {
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
-	return &Service{sources: registerSources(deps.Readers), agents: deps.Agents, store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
+	return &Service{projectReaders: deps.ProjectReaders, sources: registerSources(deps.Readers), agents: deps.Agents, store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
@@ -177,7 +180,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HARNESS", "Unknown automation harness", nil)
 	}
 	now := s.clock().UTC()
-	trigger, err := s.validateTrigger(input.Trigger, input.Target, input.RRule != "" || input.Cron != "" || input.Timezone != "")
+	trigger, err := s.validateTrigger(ctx, input.Trigger, input.Target, input.RRule != "" || input.Cron != "" || input.Timezone != "")
 	if err != nil {
 		return domain.Automation{}, err
 	}
@@ -401,7 +404,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		if t == nil {
 			t = rec.Trigger
 		}
-		rec.Trigger, err = s.validateTrigger(t, rec.Target, timerFields)
+		rec.Trigger, err = s.validateTrigger(ctx, t, rec.Target, timerFields)
 		if err != nil {
 			return domain.Automation{}, err
 		}

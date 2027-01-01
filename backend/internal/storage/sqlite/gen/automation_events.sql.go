@@ -123,6 +123,33 @@ func (q *Queries) AutomationRunHead(ctx context.Context) (int64, error) {
 	return column_1, err
 }
 
+const automationSourceProjects = `-- name: AutomationSourceProjects :many
+SELECT id FROM projects WHERE archived_at IS NULL ORDER BY id
+`
+
+func (q *Queries) AutomationSourceProjects(ctx context.Context) ([]domain.ProjectID, error) {
+	rows, err := q.db.QueryContext(ctx, automationSourceProjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.ProjectID{}
+	for rows.Next() {
+		var id domain.ProjectID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const checkpointAutomation = `-- name: CheckpointAutomation :exec
 UPDATE automation_subscriptions SET checkpoint=? WHERE automation_id=?
 `
@@ -210,7 +237,7 @@ func (q *Queries) InsertAutomationEvent(ctx context.Context, arg InsertAutomatio
 }
 
 const listAutomationChecks = `-- name: ListAutomationChecks :many
-SELECT c.seq, c.automation_id, c.revision, c.event_seq, c.reason, c.run_id, c.checked_at, c.baseline,e.identity,e.stream FROM automation_checks c JOIN automation_events e ON e.seq=c.event_seq
+SELECT c.seq, c.automation_id, c.revision, c.event_seq, c.reason, c.run_id, c.checked_at, c.baseline,e.identity,e.stream,e.payload FROM automation_checks c JOIN automation_events e ON e.seq=c.event_seq
 WHERE c.automation_id=?1 AND c.seq < ?2 AND c.reason<>''
 ORDER BY c.seq DESC LIMIT ?3
 `
@@ -232,6 +259,7 @@ type ListAutomationChecksRow struct {
 	Baseline     bool
 	Identity     string
 	Stream       string
+	Payload      string
 }
 
 func (q *Queries) ListAutomationChecks(ctx context.Context, arg ListAutomationChecksParams) ([]ListAutomationChecksRow, error) {
@@ -254,6 +282,7 @@ func (q *Queries) ListAutomationChecks(ctx context.Context, arg ListAutomationCh
 			&i.Baseline,
 			&i.Identity,
 			&i.Stream,
+			&i.Payload,
 		); err != nil {
 			return nil, err
 		}
@@ -274,8 +303,15 @@ SELECT c.seq, c.automation_id, c.revision, c.event_seq, c.reason, c.run_id, c.ch
 FROM automation_checks c JOIN automations a ON a.id=c.automation_id
 JOIN automation_versions v ON v.automation_id=c.automation_id AND v.revision=c.revision
 JOIN automation_events e ON e.seq=c.event_seq LEFT JOIN projects p ON p.id=a.project_id
-WHERE c.reason='' ORDER BY c.seq LIMIT ?
+WHERE c.reason='' AND NOT (e.stream GLOB 'ao.task.completed@*' AND a.enabled AND a.revision=c.revision
+    AND (SELECT COUNT(*) FROM automation_runs r WHERE r.automation_id=a.id AND r.status='pending' AND r.event_input<>'') >= CAST(?1 AS INTEGER))
+ORDER BY c.seq LIMIT ?2
 `
+
+type PendingAutomationChecksParams struct {
+	QueueLimit int64
+	BatchSize  int64
+}
 
 type PendingAutomationChecksRow struct {
 	Seq             int64
@@ -293,8 +329,9 @@ type PendingAutomationChecksRow struct {
 	Available       int64
 }
 
-func (q *Queries) PendingAutomationChecks(ctx context.Context, limit int64) ([]PendingAutomationChecksRow, error) {
-	rows, err := q.db.QueryContext(ctx, pendingAutomationChecks, limit)
+// Leave a durable task obligation outstanding while its queue is full.
+func (q *Queries) PendingAutomationChecks(ctx context.Context, arg PendingAutomationChecksParams) ([]PendingAutomationChecksRow, error) {
+	rows, err := q.db.QueryContext(ctx, pendingAutomationChecks, arg.QueueLimit, arg.BatchSize)
 	if err != nil {
 		return nil, err
 	}
@@ -367,16 +404,50 @@ const subscribeAutomationEvent = `-- name: SubscribeAutomationEvent :exec
 INSERT INTO automation_checks(automation_id,revision,event_seq,baseline,checked_at)
 SELECT a.id, a.revision, ?1, b.baseline, ?2
 FROM automation_subscriptions b JOIN automations a ON a.id=b.automation_id
-WHERE b.stream=?3 ORDER BY a.id
+WHERE b.stream=?3 AND (b.start_after=0 OR b.start_after<CAST(?4 AS INTEGER))
+ORDER BY a.id
 `
 
 type SubscribeAutomationEventParams struct {
-	EventSeq int64
-	Now      time.Time
-	Stream   string
+	EventSeq       int64
+	Now            time.Time
+	Stream         string
+	SourceSequence int64
 }
 
 func (q *Queries) SubscribeAutomationEvent(ctx context.Context, arg SubscribeAutomationEventParams) error {
-	_, err := q.db.ExecContext(ctx, subscribeAutomationEvent, arg.EventSeq, arg.Now, arg.Stream)
+	_, err := q.db.ExecContext(ctx, subscribeAutomationEvent,
+		arg.EventSeq,
+		arg.Now,
+		arg.Stream,
+		arg.SourceSequence,
+	)
 	return err
+}
+
+const subscribedAutomationStreams = `-- name: SubscribedAutomationStreams :many
+SELECT DISTINCT stream FROM automation_subscriptions
+`
+
+func (q *Queries) SubscribedAutomationStreams(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, subscribedAutomationStreams)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var stream string
+		if err := rows.Scan(&stream); err != nil {
+			return nil, err
+		}
+		items = append(items, stream)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

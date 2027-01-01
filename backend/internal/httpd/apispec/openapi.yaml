@@ -3328,8 +3328,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: List registered event sources, scopes, fields, required predicates
-        and health
+      summary: List event sources, scopes, permissions, typed fields, required predicates,
+        examples and health
       tags:
       - automations
   /api/v1/awake:
@@ -22074,8 +22074,9 @@ components:
           type: string
         trigger:
           $ref: '#/components/schemas/AutomationTrigger'
-          description: Event subscriptions exclude timer fields. Timer is the default.
-            Use kind timer and a schedule to replace an event subscription.
+          description: Event subscriptions require the catalog permission for the
+            source scope and exclude timer fields. Timer is the default. Use kind
+            timer and a schedule to replace an event subscription.
         updatedAt:
           format: date-time
           type: string
@@ -22343,6 +22344,10 @@ components:
           - all
           - any
           type: string
+        permission:
+          description: Read permission granted only to this automation for the selected
+            source and scope. Must match the catalog.
+          type: string
         scope:
           type: string
         source:
@@ -22450,8 +22455,9 @@ components:
           type: string
         trigger:
           $ref: '#/components/schemas/AutomationTrigger'
-          description: Event subscriptions exclude timer fields. Timer is the default.
-            Use kind timer and a schedule to replace an event subscription.
+          description: Event subscriptions require the catalog permission for the
+            source scope and exclude timer fields. Timer is the default. Use kind
+            timer and a schedule to replace an event subscription.
         useCase:
           type: string
         useMemories:
@@ -26685,8 +26691,9 @@ components:
           type: string
         trigger:
           $ref: '#/components/schemas/AutomationTrigger'
-          description: Event subscriptions exclude timer fields. Timer is the default.
-            Use kind timer and a schedule to replace an event subscription.
+          description: Event subscriptions require the catalog permission for the
+            source scope and exclude timer fields. Timer is the default. Use kind
+            timer and a schedule to replace an event subscription.
         useCase:
           enum:
           - pr_review
@@ -27772,6 +27779,10 @@ components:
         checkedAt:
           format: date-time
           type: string
+        event:
+          $ref: '#/components/schemas/SourceEvent'
+          description: Public completion facts at the time of the check, including
+            the stable task link.
         eventId:
           type: string
         reason:
@@ -27842,11 +27853,20 @@ components:
       type: object
     EventSource:
       properties:
+        examples:
+          description: Synthetic samples for match preview, including ineligible events.
+          items:
+            $ref: '#/components/schemas/SourceEvent'
+          type: array
+        excludeAutomationOrigin:
+          type: boolean
         fields:
           items:
             $ref: '#/components/schemas/EventField'
           type: array
         id:
+          type: string
+        permission:
           type: string
         required:
           items:
@@ -34630,8 +34650,9 @@ components:
           - string
         trigger:
           $ref: '#/components/schemas/AutomationTrigger'
-          description: Event subscriptions exclude timer fields. Timer is the default.
-            Use kind timer and a schedule to replace an event subscription.
+          description: Event subscriptions require the catalog permission for the
+            source scope and exclude timer fields. Timer is the default. Use kind
+            timer and a schedule to replace an event subscription.
         useCase:
           enum:
           - pr_review

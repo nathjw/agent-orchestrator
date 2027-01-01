@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/automations"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
@@ -584,4 +586,84 @@ func TestListPageRecoveryBeforeRecentIdleLeads(t *testing.T) {
 	require.Equal(t, lead.ID, first()[0])
 	advanceTask(t, s, op, domain.TaskOperationStopping)
 	require.NotContains(t, first(), lead.ID)
+}
+
+func TestAutomationTaskCompletionPaging(t *testing.T) {
+	ctx := t.Context()
+	st := newTestStore(t)
+	seedProject(t, st, "src")
+	seedProject(t, st, "other")
+	now := time.Now().UTC()
+	engine := taskworkflow.New(st, fixtureTaskEffects{st})
+	create := func(project string) domain.SessionID {
+		t.Helper()
+		seed := sampleRecord(project)
+		seed.Activity.State = domain.ActivityIdle
+		seed.Metadata.Prompt = "private prompt"
+		rec, err := st.CreateSession(ctx, seed)
+		require.NoError(t, err)
+		return rec.ID
+	}
+	complete := func(project string) domain.SessionID {
+		t.Helper()
+		id := create(project)
+		_, err := engine.Run(ctx, taskworkflow.Request{TaskID: id, Command: domain.TaskComplete, RequestID: string(id), ExpectedRevision: taskWorkflow(t, st, id).Revision, Reason: "accepted"})
+		require.NoError(t, err)
+		return id
+	}
+	id := create("src")
+	op, _, err := st.BeginTaskOperation(ctx, id, "cancel", domain.TaskComplete, "accepted", taskWorkflow(t, st, id).Revision, now)
+	require.NoError(t, err)
+	advanceTask(t, st, op, domain.TaskOperationCancelled)
+	head, err := st.TaskCompletionHead(ctx, "src")
+	require.NoError(t, err)
+	require.Zero(t, head)
+	complete("src") // Never deliver pre-subscription history.
+	reader := automations.TaskCompletions{Store: st, Scope: "src"}
+	spec := reader.Describe()
+	_, err = st.CreateAutomation(ctx, domain.Automation{
+		ID: "a", Target: domain.AutomationStandalone, Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+		DisplayName: "Task summary", Prompt: "Summarize", ApprovalMode: domain.PermissionModeDefault,
+		Enabled: true, CreatedAt: now, UpdatedAt: now,
+		Trigger: &domain.AutomationTrigger{Kind: "event", Source: spec.ID, Scope: spec.Scope, Permission: spec.Permission, Match: "all"},
+	})
+	require.NoError(t, err)
+	first := complete("src")
+	complete("other")
+	second := complete("src")
+	match := func(_ domain.AutomationID, _ domain.AutomationTrigger, e domain.AutomationEvent) (string, domain.AutomationRunID) {
+		return "matched", domain.AutomationRunID("run-" + e.ID)
+	}
+	for i, id := range []domain.SessionID{first, second} {
+		pos, active, err := st.AutomationSourcePosition(ctx, spec.Stream())
+		require.NoError(t, err)
+		require.True(t, active)
+		page, err := reader.Poll(ctx, pos.Cursor, 1)
+		require.NoError(t, err)
+		require.Equal(t, i == 0, page.More)
+		require.Len(t, page.Events, 1)
+		require.Equal(t, string(id)+":1", page.Events[0].ID)
+		data, err := json.Marshal(page.Events)
+		require.NoError(t, err)
+		require.NotContains(t, string(data), "private prompt")
+		for range 2 { // Replay the committed page with its old generation.
+			require.NoError(t, st.CommitAutomationPage(ctx, spec, pos, page, "", now))
+		}
+		require.NoError(t, st.MatchAutomationEvents(ctx, now, 10, 1, match))
+	}
+	// The second completion waits until the scheduler claims the first.
+	checks, err := st.ListAutomationChecks(ctx, "a", 100, 100)
+	require.NoError(t, err)
+	require.Len(t, checks, 1)
+	require.Equal(t, string(first)+":1", checks[0].EventID)
+	run, claimed, err := st.ClaimNextAutomationRun(ctx, now, now.Add(time.Minute))
+	require.NoError(t, err)
+	require.True(t, claimed)
+	require.Equal(t, checks[0].EventID, run.Event.ID)
+	require.NoError(t, st.MatchAutomationEvents(ctx, now, 10, 1, match))
+	checks, err = st.ListAutomationChecks(ctx, "a", 100, 100)
+	require.NoError(t, err)
+	require.Len(t, checks, 2)
+	require.Equal(t, string(second)+":1", checks[0].EventID)
+	require.NotEmpty(t, checks[0].RunID)
 }
