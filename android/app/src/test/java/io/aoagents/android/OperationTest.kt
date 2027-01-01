@@ -25,6 +25,8 @@ class OperationTest {
             Triple("listAutomations", page + ("archived" to true), "$base?limit=25&archived=true&cursor=MjU"),
             Triple("getAutomation", owner, "$base/automation-1"),
             Triple("getAutomationRun", owner + ("runId" to "run-1"), "$base/automation-1/runs/run-1"),
+            Triple("listAutomationSources", emptyMap<String, Any>(), "$base/sources"),
+            Triple("listAutomationChecks", page + owner, "$base/automation-1/checks?limit=25&cursor=MjU"),
             Triple("listAutomationVersions", page + owner, "$base/automation-1/versions?limit=25&cursor=MjU"),
             Triple("listAutomationRuns", page + owner, "$base/automation-1/runs?limit=25&cursor=MjU")
         )) {
@@ -67,6 +69,46 @@ class OperationTest {
             for (extra in listOf("runId" to "../bad", "automationId" to "../bad", "url" to "other")) {
                 assertThrows(Exception::class.java) { Operation.from(url, op, args + extra + ("body" to body)) }
             }
+        }
+    }
+
+    @Test fun taskCompletionPreviewAndWritesAreScopedAndTyped() {
+        val rule = mapOf("field" to "epoch", "operator" to "differs", "value" to mapOf("integer" to 2.0))
+        val trigger = mapOf("kind" to "event", "source" to "ao.task.completed", "scope" to "lab", "match" to "any",
+            "permission" to "automation.task-completions.read", "filters" to listOf(rule))
+        val fields = mapOf("projectId" to mapOf("text" to "lab"), "automationOrigin" to mapOf("boolean" to false))
+        val sample = mapOf("id" to "one:1", "occurredAt" to "2026-12-10T10:00:00Z", "fields" to fields)
+        val preview = mapOf("automationId" to "digest", "trigger" to trigger, "samples" to listOf(sample))
+        fun check(body: Map<*, *>) = Operation.from(url, "previewAutomationEvents", mapOf("body" to body))
+        val op = check(preview)
+        assertTrue(op.jsonRead)
+        assertEquals("/api/v1/automations/events/preview", op.url.encodedPath)
+        assertTrue(op.post!!.contains("\"integer\":2}"))
+        for (bad in listOf("automationId" to "../x", "requestId" to "a", "samples" to List(51) { sample },
+            "samples" to listOf(sample + ("url" to "x")), "samples" to listOf(sample + ("fields" to
+                (fields + ("projectId" to mapOf("text" to "other"))))))) {
+            assertThrows(Exception::class.java) { check(preview + bad) }
+        }
+        val create = mapOf("target" to "worktree", "projectId" to "different", "kind" to "worker", "enabled" to true,
+            "harness" to "codex", "approvalMode" to "default", "useMemories" to true, "memoryScope" to "project",
+            "prompt" to "Read", "displayName" to "Digest", "requestId" to "a", "trigger" to trigger)
+        fun save(body: Map<*, *>) = Operation.from(url, "createAutomation", mapOf("body" to body))
+        assertFalse(save(create).jsonRead)
+        val patch = create - "kind" - "enabled" + ("expectedRevision" to 1.0)
+        fun edit(body: Map<*, *>) = Operation.from(url, "updateAutomation", mapOf("automationId" to "digest", "body" to body))
+        assertTrue(edit(patch).patchSettings)
+        assertTrue(edit(patch + mapOf("trigger" to mapOf("kind" to "timer"), "timezone" to "UTC", "rrule" to "FREQ=DAILY")).patchSettings)
+        assertThrows(Exception::class.java) { edit(patch - "expectedRevision") }
+        assertThrows(Exception::class.java) { edit(patch + ("rrule" to "FREQ=DAILY")) }
+        assertThrows(Exception::class.java) { save(create + ("timezone" to "UTC")) }
+        for (bad in listOf("source" to "other", "scope" to "../other", "kind" to "unknown", "permission" to "admin",
+            "harness" to "codex", "filters" to emptyList<Any>(), "filters" to List(33) { rule },
+            "filters" to listOf(rule + ("value" to mapOf("integer" to 1.5))),
+            "filters" to listOf(rule + ("value" to mapOf("text" to "1"))),
+            "filters" to listOf(rule + ("operator" to "contains")), "filters" to listOf(rule + ("token" to "x")))) {
+            val invalid = "trigger" to (trigger + bad)
+            assertThrows(Exception::class.java) { check(preview + invalid) }
+            assertThrows(Exception::class.java) { save(create + invalid) }
         }
     }
 

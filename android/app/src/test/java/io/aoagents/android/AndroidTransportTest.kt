@@ -183,6 +183,29 @@ class AndroidTransportTest {
                 send("2920", "stopAutomationRun", digest + mapOf("runId" to manualRun["id"]!!,
                     "body" to mapOf("expectedRevision" to 5, "expectedAttempt" to 0, "requestId" to "cancel-once")))
                 assertEquals("cancelled", ((next("2920")["body"] as Map<*, *>)["run"] as Map<*, *>)["status"])
+                send("2921", "listAutomationSources")
+                val taskCatalog = (next("2921")["body"] as Map<*, *>)["sources"] as List<*>
+                val taskSource = taskCatalog.map { (it as Map<*, *>)["source"] as Map<*, *> }
+                    .single { it["id"] == "ao.task.completed" && it["scope"] == "lab" }
+                val filter = mapOf("field" to "taskType", "operator" to "equals", "value" to mapOf("text" to "implementation"))
+                val trigger = mapOf("kind" to "event", "source" to taskSource["id"], "scope" to "lab",
+                    "permission" to taskSource["permission"], "match" to "all", "filters" to listOf(filter))
+                val eventEdit = scheduleEdit - "timezone" - "rrule" +
+                    mapOf("requestId" to "listen", "expectedRevision" to 5, "trigger" to trigger)
+                send("2922", "updateAutomation", digest + ("body" to eventEdit))
+                val listening = (next("2922")["body"] as Map<*, *>)["automation"] as Map<*, *>
+                assertEquals(trigger, listening["trigger"])
+                assertEquals("", listening["projectId"])
+                assertEquals("host", listening["memoryScope"])
+                send("2923", "previewAutomationEvents", mapOf("body" to digest +
+                    mapOf("trigger" to trigger, "samples" to taskSource["examples"])))
+                val decisions = (next("2923")["body"] as Map<*, *>)["decisions"] as List<*>
+                assertEquals(listOf("matched", "filter", "origin"), decisions.map { (it as Map<*, *>)["reason"] })
+                send("2924", "listAutomationChecks", schedulePage + digest)
+                assertEquals(emptyList<Any>(), (next("2924")["body"] as Map<*, *>)["checks"])
+                send("2925", "listAutomationRuns", schedulePage + digest)
+                val afterTest = (next("2925")["body"] as Map<*, *>)["runs"] as List<*>
+                assertEquals(manualRun["id"], (afterTest.single() as Map<*, *>)["id"])
                 send("700", "getInbox", mapOf("view" to "attention", "project" to "", "page" to 1))
                 val entries = (next("700")["body"] as Map<*, *>)["entries"] as List<*>
                 assertTrue(entries.filterIsInstance<Map<*, *>>().any { it["run"] == "routes" && it["kind"] == "gate" })

@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/automations"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/review"
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
@@ -311,7 +312,13 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	projects.Manager = project.New(store)
-	schedules := automation.New(automation.Deps{Store: store, Agents: testScheduledAgents{}})
+	schedules := automation.New(automation.Deps{Store: store, Agents: testScheduledAgents{},
+		ProjectReaders: map[string]func(string) automation.EventReader{
+			domain.TaskCompletionSource: func(scope string) automation.EventReader {
+				return automations.TaskCompletions{Scope: scope, Store: store}
+			},
+		},
+	})
 	schedule, err := schedules.Create(t.Context(), automation.CreateInput{
 		ProjectID: "lab", DisplayName: "Survey", Prompt: "Review routes", Kind: domain.KindWorker,
 		RRule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=30", Timezone: "UTC",

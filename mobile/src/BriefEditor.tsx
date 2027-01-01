@@ -18,7 +18,7 @@ export interface SettingSection {
 	shortcuts?: { field: string; detail: string; icon: LucideIcon }[];
 }
 
-const sectionIcons = { Schedule: CalendarClock, Workspace: Monitor, Lane: Layers, Task: Workflow, Agent: Bot, Prerequisites: ListChecks, Reviewers: UserRoundCheck };
+const sectionIcons = { Trigger: CalendarClock, Schedule: CalendarClock, Workspace: Monitor, Lane: Layers, Task: Workflow, Agent: Bot, Prerequisites: ListChecks, Reviewers: UserRoundCheck };
 
 interface Props {
 	refresh: () => unknown;
@@ -109,7 +109,9 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 	}, [size, focused]);
 	const summaryRow = (sheet: boolean, { name, summary, detail, inline, shortcuts, fields: controls }: SettingSection) => {
 		const Icon = sectionIcons[name];
-		const open = sheet && settings === name;
+		// An optional source catalog may finish loading while Schedule is open.
+		const open = sheet && (settings === name || (name === "Trigger" || name === "Schedule") &&
+			(settings === "Trigger" || settings === "Schedule"));
 		if (open && shortcuts) return <div key={name} className="setting-fields direct-fields" ref={fields}>{controls}</div>;
 		return <div key={name}>
 			<button type="button" className="ghost setting-summary" disabled={disabled} aria-expanded={sheet ? open : undefined}
@@ -118,7 +120,7 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 				}} onClick={() => configure(open ? "" : name)}>
 				<Icon aria-hidden="true" />
 				<span>{name === "Lane" && <span className="sr-only">Lane · </span>}{summary}<small>{detail}</small>
-					{(sheet || !settingsSummary) && !(open && name === "Schedule") && issue?.section === name && <small role="alert">{issue.message}</small>}</span>
+					{(sheet || !settingsSummary) && !(open && (name === "Schedule" || name === "Trigger")) && issue?.section === name && <small role="alert">{issue.message}</small>}</span>
 				<ChevronIcon direction={open ? "down" : "right"} />
 			</button>
 			{!sheet && shortcuts?.map(({ field, icon: Shortcut, detail }) =>
@@ -197,7 +199,7 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 				{more(() => show(false))}
 			</div>
 		</Sheet>}
-		{settings !== undefined && <Sheet title={settingsTitle ?? "Settings"} subtitle={settingsTitle && subtitle} progress={connectionProgress(phase, progress)}
+		{settings !== undefined && <Sheet title={settings === "Trigger" ? "Trigger" : settingsTitle ?? "Settings"} subtitle={settingsTitle && subtitle} progress={connectionProgress(phase, progress)}
 			closeIcon={taskType || settingsTitle ? <CheckIcon /> : undefined} close={() => configure(undefined)}>
 			<div className="brief-settings">{summaries(true)}{settingsFooter}</div>
 			<Pull name="settings" read={refresh} />

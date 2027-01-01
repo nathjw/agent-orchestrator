@@ -1,0 +1,90 @@
+import { useState, type ReactNode } from "react";
+import { CircleCheck, ListFilter, Minus, Plus, X } from "lucide-react";
+import { buildTrigger, fieldLabels, reasonLabel, removeRule, scopeName, sourceFor, testSamples, type EventDraft, type Filter } from "./automationEvents";
+import { type EventEntry, type PairedClient, type TaskTrigger } from "./client";
+import { types, useLive } from "./discovery";
+import { Choice } from "./Choice";
+import { Sheet } from "./Surface";
+import { capitalise, join } from "./WorkFacts";
+import { ReadStatus } from "./AutomationRun";
+
+export function TestFilters({ client, entry, trigger, automationId }: {
+	client?: PairedClient; entry?: EventEntry; trigger?: TaskTrigger; automationId?: string;
+}) {
+	const [open, show] = useState(false);
+	const close = () => show(false);
+	const samples = entry?.source.examples;
+	const available = client && trigger && samples?.length && samples.length <= 50;
+	const query = useLive(open && available ? client : undefined, "", open ? JSON.stringify([trigger, samples, automationId]) : "",
+		(api, signal) => testSamples(api, signal, trigger!, samples!, automationId), { watch: false });
+	return <>
+		<button className="ghost" disabled={!available} onClick={() => show(true)}><ListFilter />Test filters</button>
+		{entry && !samples?.length && <small>This host has no samples for this source.</small>}
+		{open && <Sheet title="Test filters" close={close} actions={<button onClick={close}>Done</button>}>
+			<p className="hint">These are sample events. No agent will run and the poll position will stay unchanged.</p>
+			<ReadStatus query={query} name="sample decisions" client={available ? client : undefined} />
+			{query.verified && query.value && <section>
+				{query.value.map(({ matched, reason }, i) => {
+					const event = samples![i];
+					const fields = event.fields;
+					return <div className="task-row sample-result" key={i}>
+						{matched ? <CircleCheck className="schedule-success" /> : <Minus />}
+						<span><strong>{fields?.taskId?.text || event.id}</strong>
+							<small>{join(matched ? "Would run" : "Skipped", fields?.taskType?.text && capitalise(fields.taskType.text),
+								!matched && reasonLabel(reason, event, trigger))}</small></span>
+					</div>;
+				})}
+				{!query.value.some(d => d.matched) && <p>No examples matched. Adjust the filters to test again.</p>}
+			</section>}
+		</Sheet>}
+	</>;
+}
+
+export interface TriggerOptions { client?: PairedClient; sources: EventEntry[]; automationId?: string }
+
+export function TriggerSettings({ sources, client, automationId, event, update, issue, children }: TriggerOptions & {
+	event?: EventDraft; update: (next?: EventDraft) => void; issue?: string; children: ReactNode;
+}) {
+	const entry = sourceFor(sources, event?.scope);
+	const trigger = event && buildTrigger(event, entry);
+	const fields = entry?.source.fields ?? [];
+	const ruleFor = (field: typeof fields[number]): Filter =>
+		({ field: field.name, operator: field.operators[0] as Filter["operator"], input: "" });
+	const patch = (index: number, change: Partial<Filter>) => event && update({ ...event,
+		rules: event.rules.map((rule, i) => i === index ? { ...rule, ...change } : rule) });
+	return <>
+		<Choice label="Trigger" value={event ? "event" : "timer"} rows={[["timer", "Schedule"], ["event", "AO · Task completed"]]}
+			change={kind => update(kind === "timer" ? undefined : { scope: sources.length === 1 ? sources[0].source.scope : "", match: "all", rules: [] })} />
+		{!event ? children : <>
+			<Choice label="Source project" value={event.scope} change={scope => update({ ...event, scope })}
+				rows={[["", "Choose a source project", true], ...sources.map(({ source: s }): [string, string] => [s.scope, scopeName(s.scope)])]} />
+			<small>Only newly completed root tasks qualify. Cancelled tasks and automation descendants are excluded.</small>
+			<strong>Filters</strong>
+			<div className="schedule-target" role="group" aria-label="Match filters">
+				{(["all", "any"] as const).map(match => <button key={match} className="ghost" aria-pressed={event.match === match}
+					disabled={!event.rules.length && match === "any"} onClick={() => update({ ...event, match })}>Match {match}</button>)}
+			</div>
+			{event.rules.map(({ field, operator, input }, i) => {
+				const current = fields.find(f => f.name === field);
+				return <div key={i} className="event-rule">
+					<Choice label="Field" rows={fields.map(f => [f.name, fieldLabels[f.name]])} value={field}
+						change={value => patch(i, ruleFor(fields.find(f => f.name === value)!))} />
+					<Choice label="Condition" value={operator} change={value => patch(i, { operator: value as Filter["operator"] })}
+						rows={(current?.operators ?? []).map(op => [op, op === "equals" ? "Is" : "Is not"])} />
+					{field === "taskType" || current?.type === "boolean" ?
+						<Choice label="Value" value={input} change={input => patch(i, { input })}
+							rows={field === "taskType" ? [["", "Choose a task type", true], ...Object.entries(types).map(([key, label]): [string, string] => [key, label])] :
+								[["", "Choose a value", true], ["true", "True"], ["false", "False"]]} /> :
+						<label>Value<input inputMode={current?.type === "integer" ? "numeric" : "text"} maxLength={4096}
+							value={input} onChange={e => patch(i, { input: e.target.value })} /></label>}
+					<button className="ghost" onClick={() => update(removeRule(event, i))}><X />Remove filter</button>
+				</div>;
+			})}
+			{issue && <p role="alert">{issue}</p>}
+			<button className="ghost" disabled={!entry || event.rules.length >= 32}
+				onClick={() => update({ ...event, rules: [...event.rules, ruleFor(fields.find(f => f.name === "taskType") ?? fields[0])] })}>
+				<Plus />Add filter</button>
+			<TestFilters {...{ entry, client, trigger, automationId }} />
+		</>}
+	</>;
+}

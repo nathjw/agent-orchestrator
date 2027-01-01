@@ -112,7 +112,7 @@ export function ResultIcon({ result }: { result: string }) {
 }
 
 function Timeline({ run, settings, turn }: AutomationDetailRecord) {
-	const zone = settings?.timezone;
+	const zone = settings?.timezone || undefined;
 	const time = scheduleClock(zone ?? "UTC", true);
 	const events = [
 		{ name: run.source ? capitalise(run.source) : "Scheduled", at: run.scheduledFor },
@@ -200,7 +200,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 						{run.sessionId && <Fact icon={MessageSquare} name="Session ID">{run.sessionId}</Fact>}
 						{run.stage && <Fact icon={History} name="Stage">{run.stage}</Fact>}
 					</dl>
-					{settings && <p className="schedule-prompt">{settings.rrule}</p>}
+					{settings?.rrule && <p className="schedule-prompt">{settings.rrule}</p>}
 					{run.errorMessage && <p className="schedule-prompt">{run.errorMessage}</p>}
 					{turn?.error && turn.error !== run.errorMessage && <p className="schedule-prompt">{turn.error}</p>}
 				</Disclosure>

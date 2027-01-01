@@ -169,6 +169,10 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 				{action === "retry" && detail && (original && original.settings ? <AttemptReview previous={detail} original={original} current={row} />
 					: <p>{evidence.error ? "Original evidence unavailable." : "Checking original evidence…"}</p>)}
 				{launch && <>
+					{event && action === "run-now" && <>
+						<strong>Manual input</strong>
+						<p className="hint">Run once with the saved instructions. No task event is attached. The poll position and future matches stay unchanged.</p>
+					</>}
 					<strong>Run settings</strong>
 					<p className="schedule-prompt">{row.prompt}</p>
 					<dl className="review-facts"><LaunchFacts row={row} agent={agent} effective={agent.policy.effective} /></dl>
@@ -180,7 +184,9 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 					{preview.value?.workerInstructions && <details><summary>Added by AO</summary>{preview.value.workerInstructions}</details>}
 					{(agent.issue || preview.error) && <p role="alert">{agent.issue || preview.error?.body?.message || "Couldn’t verify settings."}</p>}
 				</>}
-				<p className="hint">{effects(action, row)}</p>
+				{action === "run-now" && event ?
+					<small>{row.enabled ? "Listening stays on." : "Polling stays paused."} If another run is busy, this one waits.</small> :
+					<p className="hint">{effects(action, row)}</p>}
 				{stale && <p role="alert">{changed}</p>}
 				{edit && (agent.issue || error) && <button className="ghost" onClick={() => { close(); edit(); }}>Edit definition</button>}
 			</>}
