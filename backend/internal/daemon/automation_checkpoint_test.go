@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,8 +42,7 @@ func TestAutomationCheckpoint(t *testing.T) {
 }
 
 func testCheckpoint(t *testing.T, project, memories bool) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	root, mem := t.TempDir(), t.TempDir()
 	st, err := sqlitetest.Open(root)
 	require.NoError(t, err)
@@ -101,8 +101,8 @@ func testCheckpoint(t *testing.T, project, memories bool) {
 		var l checkpointLaunch
 		select {
 		case l = <-host.calls:
-		case <-ctx.Done():
-			t.Fatal(action, ctx.Err())
+		case <-time.After(5 * time.Second):
+			t.Fatal(action, "missing invocation")
 		}
 		c := l.cfg
 		rec, err := host.sessions.GetRecord(ctx, c.SessionID)
@@ -226,11 +226,7 @@ func testCheckpoint(t *testing.T, project, memories bool) {
 			require.Equal(t, []domain.CheckpointRef{saved}, preview.Checkpoint.Inputs)
 		}
 		if action == "fresh" {
-			db, err := sql.Open("sqlite", filepath.Join(root, "ao.db"))
-			require.NoError(t, err)
-			_, err = db.ExecContext(ctx, "DELETE FROM automation_checkpoint_files WHERE run_id=?", saved.RunID)
-			require.NoError(t, err)
-			require.NoError(t, db.Close())
+			execCheckpointFault(t, ctx, root, "DELETE FROM automation_checkpoint_files WHERE run_id=?", saved.RunID)
 			var missing controllers.AutomationCheckpointPreviewResponse
 			scheduleRequest(t, host.router, "GET", base+"/checkpoint/cursor.txt", "", 200, &missing)
 			require.Equal(t, "missing", missing.Checkpoint.Status)
@@ -320,16 +316,23 @@ func registerCheckpointArtifact(t *testing.T, ctx context.Context, c ports.ChatS
 	require.Equal(t, status, resp.StatusCode, string(body))
 }
 
+// The turn can be terminal while the session still has a write in progress.
+// Match the store's busy timeout on the separate fault-injection connection.
+func execCheckpointFault(t *testing.T, ctx context.Context, root, query string, args ...any) {
+	t.Helper()
+	file := url.URL{Path: filepath.Join(root, "ao.db")}
+	db, err := sql.Open("sqlite", "file:"+file.EscapedPath()+"?mode=rw&_pragma=busy_timeout(5000)")
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.ExecContext(ctx, query, args...)
+	require.NoError(t, err)
+}
+
 func failCheckpointCommit(t *testing.T, ctx context.Context, root string, svc *automation.Service) {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(root, "ao.db"))
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `CREATE TRIGGER fail_checkpoint BEFORE UPDATE OF checkpoint_generation ON automations BEGIN SELECT RAISE(ABORT,'simulated write failure'); END;`)
-	require.NoError(t, err)
+	execCheckpointFault(t, ctx, root, `CREATE TRIGGER fail_checkpoint BEFORE UPDATE OF checkpoint_generation ON automations BEGIN SELECT RAISE(ABORT,'simulated write failure'); END;`)
 	require.ErrorContains(t, svc.Reconcile(ctx), "simulated write failure")
-	_, err = db.ExecContext(ctx, "DROP TRIGGER fail_checkpoint")
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
+	execCheckpointFault(t, ctx, root, "DROP TRIGGER fail_checkpoint")
 }
 
 // Stop between provider completion and scheduler reconciliation. The signed
@@ -451,11 +454,7 @@ func TestAutomationCheckpointReadFailure(t *testing.T) {
 	var queued controllers.AutomationControlResponse
 	scheduleRequest(t, host.router, "POST", base+"/run-now", `{"requestId":"next","expectedRevision":1}`, 200, &queued)
 	// Make only the pin lookup fail while leaving the selected row intact.
-	db, err := sql.Open("sqlite", filepath.Join(host.root, "ao.db"))
-	require.NoError(t, err)
-	defer db.Close()
-	_, err = db.ExecContext(ctx, "ALTER TABLE automation_checkpoint_files RENAME TO temporarily_unavailable")
-	require.NoError(t, err)
+	execCheckpointFault(t, ctx, host.root, "ALTER TABLE automation_checkpoint_files RENAME TO temporarily_unavailable")
 	for _, path := range []string{base + "/checkpoint/cursor.txt", base, "automations"} {
 		t.Run(path, func(t *testing.T) {
 			body := scheduleRequest(t, host.router, "GET", path, "", 500, nil)
@@ -473,8 +472,7 @@ func TestAutomationCheckpointReadFailure(t *testing.T) {
 	require.Equal(t, domain.AutomationRunPending, pending.Status)
 	require.Zero(t, pending.AttemptCount)
 	require.Nil(t, pending.Checkpoint)
-	_, err = db.ExecContext(ctx, "ALTER TABLE temporarily_unavailable RENAME TO automation_checkpoint_files")
-	require.NoError(t, err)
+	execCheckpointFault(t, ctx, host.root, "ALTER TABLE temporarily_unavailable RENAME TO automation_checkpoint_files")
 	next, claimed, err := host.store.ClaimNextAutomationRun(ctx, now, now.Add(time.Minute))
 	require.NoError(t, err)
 	require.True(t, claimed)
