@@ -1,3 +1,4 @@
+import { pauseEffects, resumeEffects } from "../../../../packages/product-ui/src/automation-control";
 import { projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import { Repositories } from "./AutomationRepositories";
@@ -218,9 +219,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		onConfirm={() => { discard?.resolve?.(false); close(); }} />;
 	if (toggle && base) return <>
 		<ConfirmDialog open title={pausing ? "Pause this automation?" : "Resume this automation?"}
-			description={pausing ? "No new runs will start automatically. The current run can finish. Pending runs will be held."
-				: event ? "Only new matching events will start runs. Release or skip held runs before resuming."
-				: "Only future runs will start. Release or skip held runs before resuming."}
+			description={pausing ? pauseEffects : resumeEffects}
 			busy={busy} confirmDisabled={!ready} confirmLabel={action} onConfirm={submit} onOpenChange={open => { if (!open) leave(); }}>
 			<strong>{base.displayName}</strong>
 			<p>{event ? eventSummary(event) : `${describe(draft)} · ${draft.timezone}`}</p>

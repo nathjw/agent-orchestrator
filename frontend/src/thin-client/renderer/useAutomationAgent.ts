@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { identityCheckFailed } from "../../../../packages/product-ui/src/automation-control";
 import { agentAccountsQueryKeyFor, agentAccountLabel, agentAccountProviderFor, fetchAgentAccounts, withoutSameLogins } from "../../renderer/hooks/useAgentAccounts";
 import { agentModelsQueryOptions, isRefreshingCatalog } from "../../renderer/hooks/useAgentModelsQuery";
 import { agentReadinessQueryKeyForHost, fetchAgentReadiness } from "../../renderer/hooks/useAgentReadinessQuery";
@@ -45,11 +46,14 @@ export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefi
 	const defaultAccountId = cliDefault ? "" : login?.id ?? "";
 	const accountId = selecting ? logins?.[harness] ?? defaultAccountId : agent.accountId ?? "";
 	const account = accountId ? rows.find(row => row.id === accountId) : login;
-	const defaultUnavailable = !!login && !login.signedIn && !cliDefault;
+	const loginKey = (row: typeof account) => JSON.stringify([row?.id, row?.email, row?.orgId, row?.orgName, row?.signedIn, row?.loggedIn]);
+	const defaultUnavailable = login ? !login.signedIn && !cliDefault : rows.length > 0;
 	const accountUnavailable = accountId ? !account?.signedIn : defaultUnavailable;
 	const visible = withoutSameLogins(rows, accountId || login?.id);
 	const defaultLabel = login ? "Default login · " + agentAccountLabel(login, visible) : "Default login";
-	const accountLabel = !accountId ? defaultLabel : account ? agentAccountLabel(account, visible) : accountId;
+	const label = !accountId ? defaultLabel : account ? agentAccountLabel(account, visible) : accountId;
+	const organization = account?.device && (account.orgName || account.orgId);
+	const accountLabel = organization && !label.split(" · ").includes(organization) ? label + " · " + organization : label;
 	const options = visible.filter(row => !cliDefault || row !== login)
 		.map(row => ({ id: row.id, label: agentAccountLabel(row, visible), disabled: !row.signedIn }));
 	if (provider && accounts.isSuccess && (!defaultAccountId || !accountId)) {
@@ -104,7 +108,17 @@ export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefi
 	const valid = enabled && !!agent.harness && !!agent.approvalMode && !selecting && !problem && !loading;
 	return {
 		agents, choice, models, model, modelId, effort, accountLabel, accountId, options, defaultAccountId, problem, initial, loading, harness, selecting,
-		valid, ready: valid && !checking,
+		valid, ready: valid && !checking, loginKey: loginKey(account),
+		recheckLogin: async () => {
+			if (!provider) return true;
+			// A device slot can change user or organization without changing its ID.
+			const fresh = await fetchAgentAccounts(true, hostId).catch(() => undefined);
+			if (!fresh) return false;
+			client.setQueryData([...agentAccountsQueryKeyFor(hostId), ...connection], fresh);
+			const current = fresh.filter(row => row.provider === provider);
+			const chosen = current.find(row => accountId ? row.id === accountId : row.default);
+			return (!current.length || !!chosen) && !identityCheckFailed(chosen) && loginKey(chosen) === loginKey(account);
+		},
 		recheckDefaults: project ? async () => {
 			const fresh = await worker.refetch({ throwOnError: true }).catch(() => undefined);
 			return !!fresh?.data && fresh.data.model === modelId && (agent.effort || fresh.data.effort) === effort;

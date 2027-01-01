@@ -28,7 +28,7 @@ export interface ScheduleDraft {
 const bounded = (value: string | undefined, limit: number) => typeof value === "string" && !!value.trim() && value.length <= limit && !/[\x00-\x1f\x7f-\x9f]/.test(value);
 export async function capabilities(api: PairedClient, signal: AbortSignal, projectId?: string) {
 	const { body: c } = await api.read("getAutomationCapabilities", projectId ? { projectId } : {}, signal);
-	return { runDetail: c.runDetail === true, versions: c.versions === true, author: authoring(c) };
+	return { runControls: c.runControls === true && c.runDetail === true, runDetail: c.runDetail === true, versions: c.versions === true, author: authoring(c) };
 }
 
 function authoring(c: AutomationCapabilities) {

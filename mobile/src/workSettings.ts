@@ -127,7 +127,7 @@ export async function workOptions(api: PairedClient, projectId: string, worker: 
 	return options;
 }
 
-export async function providerOptions(api: PairedClient, agent: string, signal: AbortSignal) {
+export async function providerOptions(api: PairedClient, agent: string, signal: AbortSignal, refreshAccounts = false) {
 	const provider = agent === "codex" ? "codex" : agent === "claude-code" ? "claude" : undefined;
 	const options: Pick<WorkOptions, "accounts" | "models" | "customModelEntry" | "agentError"> = {
 		accounts: [], models: [], customModelEntry: "none",
@@ -135,7 +135,7 @@ export async function providerOptions(api: PairedClient, agent: string, signal: 
 	try {
 		const [models, accounts] = await Promise.all([
 			api.read("getAgentModels", { agent }, signal),
-			provider ? api.read("listAgentAccounts", {}, signal) : undefined,
+			provider ? api.read("listAgentAccounts", refreshAccounts ? { refresh: true } : {}, signal) : undefined,
 		]);
 		if (models.body.agentId !== agent) throw new HostError("getAgentModels");
 		options.accounts = accounts?.body.accounts.filter(a => a.provider === provider) ?? [];

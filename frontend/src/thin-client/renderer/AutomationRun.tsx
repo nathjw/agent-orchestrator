@@ -1,3 +1,4 @@
+import { unexpectedApproval } from "../../../../packages/product-ui/src/automation-control";
 import { setupFailure } from "../../../../packages/product-ui/src/schedule-workspace";
 import { Repositories } from "./AutomationRepositories";
 import { useQuery } from "@tanstack/react-query";
@@ -84,7 +85,7 @@ export function RunButton({ run, detail, inspect, overview }: {
 		<span className="min-w-0 flex-1">
 			<span className="block truncate font-medium">{title}</span>
 			<span className="block text-xs text-muted-foreground">
-				{time(run.scheduledFor, detail?.settings?.timezone || "UTC", true)} · {label}{label === "Completed" && " · Session ended"}{run.revision && " · v" + run.revision}
+				{time(run.scheduledFor, detail?.settings?.timezone || "UTC", true)} · {label}{run.source && " · " + run.source}{label === "Completed" && " · Session ended"}{run.revision && " · v" + run.revision}
 			</span>
 		</span>
 		{duration >= 0 && !launchFailed(run) && <span className="text-xs text-muted-foreground">{formatDuration(duration)}</span>}
@@ -133,7 +134,7 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 		<h2 className="font-semibold">What happened</h2>
 		<ol className="space-y-4 text-xs text-muted-foreground [&_li]:flex [&_li]:gap-2 [&_strong]:block [&_strong]:text-sm [&_strong]:text-foreground [&_svg]:size-4 [&_svg]:shrink-0">
 			<li><CalendarClock /><div>
-				<strong>{run.source === "event" ? "Event matched" : "Scheduled"} · {when(run.scheduledFor)}</strong>
+				<strong>{run.source === "event" ? "Event matched" : run.source === "manual" ? "Manual" : run.source === "retry" ? "Retry" : "Scheduled"} · {when(run.scheduledFor)}</strong>
 				{settings ? <>{settings.trigger?.kind === "event" ? eventSummary(settings.trigger) : `${schedule(settings.rrule)} · ${settings.timezone}`} · v{settings.revision}</> : <>Original schedule unavailable{run.revision && " · v" + run.revision}</>}
 			</div></li>
 			<li><History /><div>
@@ -200,7 +201,11 @@ function RunArtifact({ host, item, run, file, sessionId, linked }: Props & { fil
 	</Dialog>;
 }
 
-export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: HistoryRun) => void }) {
+export function RunRecord({ inspect, controls, openOriginal, ...props }: Props & {
+	inspect?: (run: HistoryRun) => void;
+	controls?: (detail: RunDetail, current: boolean) => React.ReactNode;
+	openOriginal?: (run: HistoryRun) => void;
+}) {
 	const { host, linked } = props;
 	const query = useQuery(runDetailOptions(host, props.item, props.run));
 	const detail = query.data;
@@ -208,6 +213,7 @@ export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: Histo
 	const setup = setupFailure(detail?.run ?? props.run, detail?.settings?.target === "worktree" ? item.projectId : undefined);
 	const run = detail?.run ?? props.run;
 	const turn = detail?.turn;
+	const retry = detail?.run.retryContext;
 	const label = outcome(run, detail);
 	const description = label === "Succeeded" ? undefined : summary(run, detail);
 	const liveTurnError = !terminal(run) && turn?.error;
@@ -225,7 +231,15 @@ export function RunRecord({ inspect, ...props }: Props & { inspect?: (run: Histo
 			{!online && !detail && <p>Reconnect to read run details.</p>}
 			{online && query.isPending && <Loading label="run details" />}
 			{!inspect && !setup && description && <p>{description}</p>}
-			{label === "Failed" && turn?.error?.includes("human approval or input") && <p className="text-xs text-muted-foreground">No approval is pending. Earlier actions may have completed. Review the instructions and policy before running again.</p>}
+			{label === "Failed" && unexpectedApproval(run, turn) && <p className="rounded-md bg-warning/10 p-3">AO denied the request. No approval is pending. Earlier actions may have completed.</p>}
+			{detail && controls?.(detail, !query.isError && !query.isFetching)}
+			{retry && <div className="space-y-2 rounded-lg border p-3">
+				<strong>Retry of {detail.run.retryOf} · {retry.priorStatus}</strong>
+				<p>{retry.priorEffects} · {retry.priorArtifactCount} registered artifacts</p>
+				<p>Changes since v{retry.originalRevision} · {retry.changedFields.join(", ") || "None"}</p>
+				{openOriginal && <Button variant="quiet" onClick={() => openOriginal({ id: retry.originalRunId, revision: retry.originalRevision,
+					scheduledFor: retry.originalScheduledFor, status: "pending" })}>Original run · {retry.originalRunId}</Button>}
+			</div>}
 			{turn?.answer && <div className={inspect ? "max-h-52 overflow-y-auto" : undefined}>
 				<InspectionMarkdown value={turn.answer} />
 			</div>}

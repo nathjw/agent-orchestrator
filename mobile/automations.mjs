@@ -47,6 +47,51 @@ export function automationHost() {
 		let body;
 		const rows = store();
 		const current = rows.find(row => row.id === args.automationId);
+		if (window.controls) {
+			const { definition, history, previous, writes } = window.controls;
+			if (op === "listAutomations") body = { automations: !!args.archived === !!definition.archivedAt ? [definition] : [] };
+			if (op === "getAutomation") body = { automation: definition };
+			if (op === "listHostAutomationRuns" || op === "listAutomationRuns") body = { runs: window.controls.delayReceipt ? history.slice(1) : history };
+			if (op === "getAutomationRun") {
+				const run = history.find(run => run.id === args.runId);
+				const original = run.id === "denied";
+				body = { run, settings: original ? previous : { ...definition, automationId: definition.id, revision: run.revision, savedAt: definition.createdAt },
+					turn: original ? { id: run.id, turnId: "assigned", sessionId: run.sessionId, startedAt: run.scheduledFor,
+						finishedAt: run.scheduledFor, outcome: "failed", truncated: false, error: run.errorMessage, artifacts: [], effectiveApprovalMode: "default" } : undefined };
+			}
+			if (op === "previewAutomation") body = { timezone: definition.timezone, rrule: definition.rrule,
+				anchor: definition.createdAt, nextRuns: [definition.nextRunAt], workerInstructions: "Save reports as AO artifacts." };
+			if (["runAutomationNow", "retryAutomationRun", "stopAutomationRun", "skipAutomationRun", "releaseAutomationRun",
+				"archiveAutomation", "restoreAutomation"].includes(op)) {
+				writes.push({ op, args });
+				const run = history.find(r => r.id === args.runId);
+				if (op === "runAutomationNow" || op === "retryAutomationRun") {
+					const added = { id: "manual-" + writes.length, automationId: definition.id, attemptCount: 0, revision: definition.revision,
+						source: run ? "retry" : "manual", scheduledFor: "2026-12-16T22:29:00Z", status: "pending", requestId: args.body.requestId };
+					if (run) Object.assign(added, { retryOf: run.id, retryContext: { originalRunId: run.id,
+						originalRevision: run.revision, originalScheduledFor: run.scheduledFor, priorStatus: "failed",
+						priorArtifactCount: 0, priorEffects: "Earlier actions may persist.", changedFields: ["effort", "useMemories"] } });
+					history.unshift(added);
+					definition.latestRun = added;
+					if (!run) { reply({ failure: "UNCERTAIN" }); return true; }
+					body = { run: added };
+				} else if (run) {
+					if (op === "stopAutomationRun") Object.assign(run, { stopRequested: true, status: "cancelled" });
+					if (op === "skipAutomationRun") Object.assign(run, { held: false, status: "skipped" });
+					if (op === "releaseAutomationRun") {
+						Object.assign(run, { held: false, releasedFrom: run.revision, revision: definition.revision });
+						reply({ failure: "UNCERTAIN" });
+						return true;
+					}
+					body = { run };
+				} else {
+					Object.assign(definition, { enabled: false, revision: definition.revision + 1,
+						archivedAt: op === "archiveAutomation" ? definition.createdAt : undefined });
+					body = { automation: definition };
+				}
+			}
+			if (body) { reply({ status: 200, body }); return true; }
+		}
 		const workers = window.agentUnavailable ? [] : window.codexOnly ? [codex] : [deepseek, codex];
 		const agents = workers.map(({ harness }) => ({ id: harness, label: harness === "codex" ? "Codex" : "DeepSeek",
 			effectiveReadiness: "ready", installation: { state: "installed" }, authentication: { state: "configured" } }));
@@ -61,17 +106,20 @@ export function automationHost() {
 				{ id: "small", label: "Small" }] : [] },
 			listAgentAccounts: { accounts: ["Personal", "Work"].map((email, i) => ({
 				provider: "codex", id: i ? "login-1" : "device-codex", email: i ? email : window.deviceEmail ?? email,
-				signedIn: !!i, device: !i, loggedIn: true, default: !i })) },
+				signedIn: !!i, device: !i, loggedIn: true, default: !i,
+				...(args.refresh && window.controls && { problem: "context deadline exceeded", problemKind: "slow",
+					problemSource: i ? window.controls.probe : "identity" }) })) },
 			listChatPermissionModes: { launchApprovalCheck: true, agents: [{ agent: args.agents,
 				modes: ["default", "accept-edits", "auto", "bypass-permissions"] }] },
 		}[op];
 		if (provider) { reply({ status: 200, body: provider }); return true; }
 		if (op === "getAutomationCapabilities") {
-			if (window.failCapabilities) {
+			if (window.failCapabilities || window.rejectNextCheck) {
+				window.rejectNextCheck = false;
 				reply({ status: 503, body: {} });
 				return true;
 			}
-			reply({ status: 200, body: { versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
+			reply({ status: 200, body: { runControls: !!window.controls, versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
 				preview: true, kinds: ["worker"], conditionalUpdates: true,
 				timezoneFormat: "IANA", minimumIntervalSeconds: 60, maxPreviewCount: 16, rruleInterval: true,
 				rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], agents: workers.map(a => args.projectId && a === codex ?
@@ -168,6 +216,7 @@ export async function checkAutomations({ page, button, before, capture, back, un
 	await button("General Chat").tap();
 	await button("Menu").tap();
 	await page.locator(".drawer .sheet-content").evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+	if (process.argv.includes("--controls")) return checkControls({ page, button, shot, before, back });
 	await shot(before ? "before" : "drawer");
 	if (before) {
 		await button("Automations").tap();
@@ -528,9 +577,10 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await page.getByText(/Treat trigger fields/).waitFor();
 	await back();
 	await button("Resume").tap();
-	await panel.getByText(/Earlier held runs/).waitFor();
+	await panel.getByText(/Released scheduled runs can start immediately/).waitFor();
 	await panel.getByRole("button", { name: "Resume", exact: true }).tap();
 	await button("Pause").tap();
+	await panel.getByText(/Queued manual runs and retries can still start/).waitFor();
 	await shot("pause");
 	await panel.getByRole("button", { name: "Pause", exact: true }).tap();
 	await button("Resume").waitFor();
@@ -764,4 +814,120 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await page.getByRole("heading", { name: "Daily report" }).waitFor();
 	await back();
 	console.log("Schedule creation, delayed preview, recovery, conditional edits, conflict, agent availability and pause/resume passed");
+}
+
+async function checkControls({ page, button, shot, before, back }) {
+	await page.evaluate(() => {
+		window.inspection = true;
+		const at = "2026-12-15T22:30:00Z";
+		const definition = { id: "digest", displayName: "Daily digest", enabled: false, projectId: "", kind: "worker",
+			target: "standalone", templateId: "custom", approvalMode: "default", accountId: "login-1", harness: "codex", continueConversation: true,
+			model: "gpt-5.4", effort: "high", timezone: "Australia/Brisbane", useMemories: true, memoryScope: "host",
+			rrule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=30", createdAt: at, nextRunAt: "2026-12-16T22:30:00Z",
+			revision: 2, prompt: "Read the public engineering updates. Summarise what changed and save a short report." };
+		const previous = { ...definition, revision: 1, continueConversation: false, effort: "low", useMemories: false, memoryScope: "", automationId: definition.id, savedAt: at };
+		const failed = { id: "denied", automationId: definition.id, sessionId: "digest-session", scheduledFor: at,
+			status: "failed", attemptCount: 1, revision: 1, errorMessage: "Scheduled Chat unexpectedly requested human approval or input. The run was stopped." };
+		const hold = { automationId: definition.id, status: "pending", scheduledFor: at, attemptCount: 0, revision: 2, held: true };
+		const history = [{ ...hold, id: "first" }, { ...hold, id: "second", revision: 1 }, failed];
+		definition.latestRun = history[0];
+		window.controls = { definition, previous, history, writes: [] };
+	});
+	await button("Automations").tap();
+	await button(/Daily digest/).tap();
+	await button("Resume").waitFor();
+	await button(/unexpectedly requested/).waitFor();
+	await shot(before ? "before-controls" : "controls");
+	if (before) return;
+	const sheet = page.locator("dialog[open]").last();
+	const confirm = label => sheet.getByRole("button", { name: label, exact: true });
+	await button("Run now").tap();
+	await sheet.getByText(/Stays paused/).waitFor();
+	await sheet.getByText("Full access", { exact: true }).waitFor();
+	await sheet.getByText("Host memories", { exact: true }).waitFor();
+	await sheet.getByText(/Codex · Work/).waitFor();
+	await sheet.getByText(/Reuse the conversation from the last successful run/).waitFor();
+	await shot("manual");
+	await page.evaluate(() => { window.controls.probe = "identity"; });
+	await confirm("Run now").tap();
+	await sheet.getByText(/Couldn’t verify/).waitFor({ timeout: 4000 });
+	assert.equal(await page.evaluate(() => window.controls.writes.length), 0);
+	await back();
+	await page.evaluate(() => { window.controls.probe = "limits"; });
+	await button("Run now").tap();
+	await confirm("Run now").tap();
+	await confirm("Check status").waitFor();
+	await shot("unconfirmed");
+	const requestId = await page.evaluate(() => {
+		window.controls.delayReceipt = true;
+		return window.controls.writes[0].args.body.requestId;
+	});
+	await confirm("Check status").tap();
+	await confirm("Review same request").tap();
+	await page.evaluate(() => { window.rejectNextCheck = true; });
+	await confirm("Run now").tap();
+	await sheet.getByText(requestId, { exact: false }).waitFor({ timeout: 4000 });
+	await page.evaluate(() => { window.controls.delayReceipt = false; });
+	await confirm("Check status").tap();
+	await button("Stop run").tap();
+	await sheet.getByText(/manual-1 · Attempt 0/).waitFor();
+	await back();
+	await button("Stop run").tap();
+	await confirm("Stop run").tap();
+	await page.getByText(/Cancelled · v2/).waitFor();
+	await back();
+	await button("Runs").tap();
+	await button(/unexpectedly requested/).tap();
+	await page.getByText(/No approval is pending/).waitFor();
+	await shot("denied");
+	await button("Retry run").tap();
+	await sheet.getByText(/AO memories · Off → Host/).waitFor();
+	await sheet.getByText(/Effort · low → high/).waitFor();
+	await sheet.getByText(/Conversation · New → Continue/).waitFor();
+	await shot("retry-settings");
+	await confirm("Retry run").tap();
+	await button(/Original run · denied/).waitFor();
+	await back();
+	await back();
+	await button("Overview").tap();
+	for (const label of ["Skip run", "Release run"]) {
+		await button(/Held/).first().tap();
+		await button(label).tap();
+		await confirm(label).tap();
+		if (label === "Release run") {
+			await page.getByText(/Last known run details/).waitFor({ state: "attached" });
+			assert.ok(await confirm("Check status").isEnabled());
+			await confirm("Check status").tap();
+			await page.getByText(/Queued · v2/).waitFor();
+		}
+		await sheet.waitFor({ state: "hidden" });
+		await back();
+	}
+	await button("Archive").tap();
+	await shot("archive");
+	await confirm("Archive").tap();
+	await button("Restore paused").waitFor();
+	await back();
+	await button("Archive").tap();
+	await button(/Daily digest/).tap();
+	await button("Restore paused").tap();
+	await confirm("Restore paused").tap();
+	await button("Resume").waitFor();
+	await back();
+	await button("All runs").tap();
+	await button("Failed").tap();
+	await shot("feed");
+	await button(/Failed.*denied/).tap();
+	await page.getByText(/No approval is pending/).waitFor();
+	const { writes, definition } = await page.evaluate(() => window.controls);
+	assert.equal(definition.enabled, false);
+	assert.deepEqual(writes.map(w => w.op), ["runAutomationNow", "stopAutomationRun", "retryAutomationRun",
+		"skipAutomationRun", "releaseAutomationRun", "archiveAutomation", "restoreAutomation"]);
+	for (const { args } of writes) {
+		assert.equal(args.automationId, definition.id);
+		assert.ok(args.body.requestId);
+		assert.deepEqual(Object.keys(args.body).sort(), ["expectedRevision", "requestId",
+			...(args.runId ? ["expectedAttempt"] : []), ...(args.body.reason ? ["reason"] : [])].sort());
+	}
+	console.log("Paused manual run, check after lost acknowledgement, Stop, Retry, held decisions, archive, restore and filtered history passed");
 }

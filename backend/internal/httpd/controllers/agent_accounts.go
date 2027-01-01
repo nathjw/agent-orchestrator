@@ -85,8 +85,11 @@ func agentAccountResponse(view agentaccounts.AccountView) AgentAccountResponse {
 		Email: view.Account.Email, Plan: view.Account.Plan, Default: view.Default, SignedIn: view.SignedIn, LoggedIn: view.LoggedIn,
 		Problem: view.IdentityErr, ProblemKind: view.IdentityProblem, Limits: view.Limits, SameLoginAs: view.SameLoginAs, OrgID: view.OrgID, OrgName: view.OrgName,
 	}
-	if out.Problem == "" && view.SignedIn {
-		out.Problem, out.ProblemKind = view.LimitsErr, view.LimitsProblem
+	switch {
+	case view.IdentityErr != "" || view.IdentityProblem != "":
+		out.ProblemSource = "identity"
+	case view.SignedIn && (view.LimitsErr != "" || view.LimitsProblem != ""):
+		out.Problem, out.ProblemKind, out.ProblemSource = view.LimitsErr, view.LimitsProblem, "limits"
 	}
 	if !view.Account.CreatedAt.IsZero() {
 		created := view.Account.CreatedAt

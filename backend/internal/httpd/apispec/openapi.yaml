@@ -753,7 +753,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: List Claude Code and Codex accounts with their limits
+      summary: List Claude Code and Codex accounts with identity and limits check
+        results
       tags:
       - agents
   /api/v1/agents/accounts/{accountId}:
@@ -20972,6 +20973,11 @@ components:
           - cli_missing
           - other_login
           - other_org
+          type: string
+        problemSource:
+          enum:
+          - identity
+          - limits
           type: string
         provider:
           enum:

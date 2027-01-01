@@ -1,0 +1,158 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLayoutEffect, useRef, useState } from "react";
+import { create } from "zustand";
+import { actionLabels, changed, controlConflict, decision, effects, launches, matches, runActions, unknownResult, type Action, type Decision } from "../../../../packages/product-ui/src/automation-control";
+import { AttemptReview } from "../../../../packages/product-ui/src/AttemptReview";
+import { workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
+import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
+import { Button } from "../../renderer/components/ui/button";
+import type { RemoteHost } from "../../renderer/lib/remote-hosts";
+import { AgentSummary, modelSummary } from "./AutomationAgent";
+import { canToggle, policyError, previewInput, startEditing, supported } from "./automation-draft";
+import { controlAutomation, currentConnection, runDetailOptions, SaveRejected, useAutomationPreview,
+	type Automation, type Capabilities, type HistoryRun, type RunDetail } from "./automation-queries";
+import type { useAutomationAgent } from "./useAutomationAgent";
+
+const usePending = create<Record<string, Decision | undefined>>(() => ({}));
+
+type Props = {
+	host: RemoteHost; item: Automation; caps: Capabilities; enabled: boolean;
+	recheckCapabilities: () => Promise<Capabilities | undefined>;
+	selection: ReturnType<typeof useAutomationAgent>; detail?: RunDetail;
+	inspect: (run: HistoryRun) => void; edit?: () => void;
+};
+
+export function AutomationControls({ host, item, caps, enabled, selection, detail, inspect, edit, recheckCapabilities }: Props) {
+	const run = detail?.run;
+	const scope = JSON.stringify([host.hostId, host.url, item.id, item.createdAt, run?.id]);
+	const pending = usePending(state => state[scope]);
+	const cache = useQueryClient();
+	const [review, show] = useState<{ request: Decision; identity: string }>();
+	const [error, report] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [redeliver, retry] = useState(false);
+	const checking = !!pending && !redeliver;
+	const lock = useRef(false);
+	const active = useRef(false);
+	useLayoutEffect(() => {
+		active.current = true;
+		return () => { active.current = false; };
+	}, []);
+	const identity = JSON.stringify([host.revision, selection.loginKey, selection.model?.id, modelSummary(selection), selection.choice?.memoryKey]);
+	const request = review?.request;
+	const action = request?.action;
+	const launch = !!action && launches(action);
+	const event = item.trigger?.kind === "event";
+	const preview = useAutomationPreview(host, launch && !checking && !event && selection.valid && canToggle(item)
+		? previewInput(startEditing(caps, item), caps) : undefined, item);
+	const prior = run?.retryContext;
+	const originalQuery = useQuery({
+		...runDetailOptions(host, item, { id: prior?.originalRunId ?? "", scheduledFor: prior?.originalScheduledFor ?? "",
+			revision: prior?.originalRevision, status: "pending" }),
+		enabled: enabled && !!prior && action === "retry" && !checking,
+	});
+	const original = prior ? originalQuery.data : detail;
+	const archived = !!item.archivedAt;
+	const actions: Action[] = run ? runActions(run, archived, !!detail.settings && (!run.retryOf || !!prior), !!detail.turn)
+		: archived ? ["restore"] : ["run-now", "archive"];
+	const issue = selection.problem || workspaceIssue(caps, item.projectId, item.projectId);
+	const outdated = request && (request.automationId !== item.id || request.createdAt !== item.createdAt || request.runId !== run?.id ||
+		request.body.expectedRevision !== item.revision || request.body.expectedAttempt !== run?.attemptCount ||
+		!actions.includes(request.action));
+	const stale = outdated || request && (launch && review.identity !== identity);
+	const ready = enabled && !stale && !error && (!launch || !issue && selection.ready && (event || preview.data && !preview.isError && !preview.isFetching)
+		&& (action !== "retry" || original?.settings && !originalQuery.error));
+	const refresh = () => cache.invalidateQueries({ queryKey: ["automations", host.hostId, host.url, host.revision] });
+	async function submit(check: boolean) {
+		if (!request || lock.current || !currentConnection(host) || !check && !ready) return;
+		lock.current = true;
+		setBusy(true);
+		report("");
+		try {
+			if (!check && launch && (!await selection.recheckLogin() || selection.recheckDefaults && !await selection.recheckDefaults())) {
+				report("Could not verify the reviewed login or project defaults. Review settings first.");
+				return;
+			}
+			if (!check && launch && item.useMemories) {
+				const fresh = await recheckCapabilities().catch(() => undefined);
+				const agent = fresh?.agents?.find(a => a.harness === item.harness);
+				if (!fresh?.runControls || !fresh.runDetail || !supported(fresh) || workspaceIssue(fresh, item.projectId, item.projectId) ||
+					!agent?.memoryKey || agent.memoryKey !== selection.choice?.memoryKey || policyError(agent, item)) {
+					report("Could not verify the reviewed memory source and agent. Review settings before launching.");
+					return;
+				}
+			}
+			if (!active.current || !currentConnection(host)) return;
+			usePending.setState({ [scope]: request });
+			const receipt = await controlAutomation(host, request, check);
+			if (!matches(request, receipt)) {
+				report(check ? "No matching confirmation yet." : "");
+				return;
+			}
+			usePending.setState({ [scope]: undefined });
+			if (!active.current) return;
+			show(undefined);
+			if ("run" in receipt && receipt.run) inspect(receipt.run);
+		} catch (cause) {
+			if (cause instanceof SaveRejected && !check && (!pending || controlConflict(cause.code))) {
+				usePending.setState({ [scope]: undefined });
+				report(cause.message);
+			}
+		} finally {
+			retry(false);
+			lock.current = false;
+			setBusy(false);
+			void refresh();
+		}
+	}
+	function open(request: Decision) {
+		report("");
+		retry(false);
+		show({ request, identity });
+		if (launches(request.action) && !pending) {
+			selection.refresh();
+			void selection.refreshCapabilities();
+		}
+	}
+	return <>
+		{pending ? <Button variant="secondary" onClick={() => open(pending)}>Check status</Button> :
+			actions.map(a => <Button key={a} variant={a === "archive" ? "quiet" : "secondary"}
+				disabled={!enabled || launches(a) && (!selection.ready || !!issue)} onClick={() => open(decision(a, item, run))}>
+				{actionLabels[a]}</Button>)}
+		{run?.stopRequested && !["cancelled", "failed", "completed"].includes(run.status) && <>
+			<p role="status">Stop requested. Waiting for the host to verify the outcome.</p>
+			{!pending && <Button variant="quiet" onClick={() => void refresh()}>Check status</Button>}
+		</>}
+		{run && edit && run.status === "failed" && <Button variant="quiet" onClick={edit}>Review automation settings</Button>}
+		{request && action && <ConfirmDialog open title={checking && !busy ? "Checking the host" : actionLabels[action] + (run ? " " + run.id : " · " + item.displayName)}
+			description={host.label + " · " + item.displayName + " · v" + request.body.expectedRevision}
+			confirmLabel={checking && !busy ? "Check status" : actionLabels[action]} busy={busy} confirmDisabled={!checking && !ready}
+			cancelLabel={checking ? "Close" : "Cancel"} onOpenChange={value => { if (!value) show(undefined); }}
+			onConfirm={() => void submit(checking)} error={error || (!checking && stale ? changed : undefined)}>
+			<div className="space-y-3 select-text [overflow-wrap:anywhere]">
+				{request.runId && <p>{request.runId} · Attempt {request.body.expectedAttempt} · {request.scheduledFor}</p>}
+				{checking ? <>
+					<p role="status">{unknownResult}</p>
+					<p>{actionLabels[action]} · {request.body.requestId}</p>
+					{error && !busy && (outdated ? <Button variant="secondary" onClick={() => { usePending.setState({ [scope]: undefined }); show(undefined); }}>Dismiss outdated request</Button> :
+						!stale && <Button variant="secondary" onClick={() => { report(""); retry(true); }}>Review same request</Button>)}
+				</> : <>
+					{redeliver && <p>Sending the same request ID will recover the original receipt or apply the action once if it never reached the host.</p>}
+					{action === "stop" && run?.sessionId && <p>Linked session · {run.sessionId}</p>}
+					{action === "retry" && detail && (original?.settings && !originalQuery.error
+						? <AttemptReview previous={detail} original={original} current={item} />
+						: <p>{originalQuery.error ? "Original evidence unavailable." : "Checking original evidence…"}</p>)}
+					{launch && <>
+						<strong>Run settings · v{item.revision}</strong>
+						<p className="whitespace-pre-wrap">{item.prompt}</p>
+						<AgentSummary agent={item} modelLabel={modelSummary(selection)} projectId={item.projectId}
+							repositories={preview.data?.repositories} instructions={preview.data?.workerInstructions} account={selection.accountLabel} />
+						{(issue || preview.error) && <p role="alert">{issue || preview.error?.message}</p>}
+					</>}
+					<p className="rounded-md bg-muted p-3">{effects(action, item)}</p>
+					{edit && (issue || error) && <Button variant="quiet" onClick={() => { show(undefined); edit(); }}>Edit definition</Button>}
+				</>}
+			</div>
+		</ConfirmDialog>}
+	</>;
+}

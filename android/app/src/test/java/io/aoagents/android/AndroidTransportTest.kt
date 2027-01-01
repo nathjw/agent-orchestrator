@@ -116,7 +116,10 @@ class AndroidTransportTest {
                 assertEquals("host", codex["memoryScope"])
                 send("2912", "listAgentAccounts")
                 val accounts = (next("2912")["body"] as Map<*, *>)["accounts"] as List<*>
+                send("29120", "listAgentAccounts", mapOf("refresh" to true))
+                val refreshed = (next("29120")["body"] as Map<*, *>)["accounts"] as List<*>
                 val login = accounts.single() as Map<*, *>
+                assertEquals(login["id"], (refreshed.single() as Map<*, *>)["id"])
                 assertEquals(true, login["signedIn"])
                 assertEquals(true, login["default"])
                 send("2913", "getAgentModels", mapOf("agent" to "codex"))
@@ -170,6 +173,16 @@ class AndroidTransportTest {
                     mapOf("requestId" to "detach", "expectedRevision" to 4, "target" to "standalone")))
                 val detached = (next("2917")["body"] as Map<*, *>)["automation"] as Map<*, *>
                 assertEquals("", detached["projectId"])
+                val manual = digest + ("body" to mapOf("requestId" to "once", "expectedRevision" to 5))
+                send("2918", "runAutomationNow", manual)
+                val manualRun = (next("2918")["body"] as Map<*, *>)["run"] as Map<*, *>
+                assertEquals("manual", manualRun["source"])
+                send("2919", "listHostAutomationRuns", schedulePage)
+                val feed = (next("2919")["body"] as Map<*, *>)["runs"] as List<*>
+                assertEquals(manualRun["id"], (feed.first() as Map<*, *>)["id"])
+                send("2920", "stopAutomationRun", digest + mapOf("runId" to manualRun["id"]!!,
+                    "body" to mapOf("expectedRevision" to 5, "expectedAttempt" to 0, "requestId" to "cancel-once")))
+                assertEquals("cancelled", ((next("2920")["body"] as Map<*, *>)["run"] as Map<*, *>)["status"])
                 send("700", "getInbox", mapOf("view" to "attention", "project" to "", "page" to 1))
                 val entries = (next("700")["body"] as Map<*, *>)["entries"] as List<*>
                 assertTrue(entries.filterIsInstance<Map<*, *>>().any { it["run"] == "routes" && it["kind"] == "gate" })

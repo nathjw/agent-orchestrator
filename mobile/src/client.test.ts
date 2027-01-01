@@ -765,3 +765,24 @@ it("rejects stale schedule writes and drops retired previews without replaying u
 	guard.dispose();
 	replacement.close();
 });
+
+it("binds manual actions, stop and host history to the active pairing and never replays a lost acknowledgement", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	client.reconciled(0);
+	const guard = client.guard("", []);
+	const args = { automationId: "morning", body: { requestId: "once", expectedRevision: 2 } };
+	const sent = client.write("runAutomationNow", args, guard);
+	f.deliver({ ...b, status: 200, body: { run: { id: "wrong" } } });
+	f.deliver({ failure: "INCOMPATIBLE" });
+	await expect(sent).rejects.toMatchObject({ unsupported: false });
+	const feed = client.read("listHostAutomationRuns", { limit: 25, cursor: "" });
+	f.deliver({ generation: b.generation, status: 200, body: { runs: [{ id: "stale" }] } });
+	f.reply({ runs: [] });
+	expect((await feed).body.runs).toEqual([]);
+	client.loseContinuity();
+	expect(() => client.write("stopAutomationRun", { ...args, runId: "one", body: { ...args.body, expectedAttempt: 0 } }, guard)).toThrow();
+	expect(f.ops()).toEqual(["runAutomationNow", "listHostAutomationRuns"]);
+	guard.dispose();
+	client.close();
+});
