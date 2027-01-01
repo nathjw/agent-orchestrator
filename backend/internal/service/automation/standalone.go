@@ -113,6 +113,7 @@ func (s *Service) save(ctx context.Context, req domain.AutomationRequest, rec do
 }
 
 type RunDetail struct {
+	Drafts  []domain.AutomationDraftReceipt
 	Run     domain.AutomationRun
 	Version domain.AutomationVersion
 	Brief   string
@@ -122,6 +123,7 @@ type RunDetail struct {
 func (s *Service) Detail(ctx context.Context, id domain.AutomationID, runID domain.AutomationRunID) (RunDetail, error) {
 	store, ok := s.store.(interface {
 		GetAutomationRun(context.Context, domain.AutomationRunID) (domain.AutomationRun, bool, error)
+		GetSessionByAutomationRunID(context.Context, domain.AutomationRunID) (domain.SessionRecord, bool, error)
 		RunVersion(context.Context, domain.AutomationRunID) (domain.AutomationVersion, error)
 	})
 	failure := apierr.Internal("AUTOMATION_RUN_READ_FAILED", "Failed to read automation run")
@@ -136,13 +138,18 @@ func (s *Service) Detail(ctx context.Context, id domain.AutomationID, runID doma
 		return RunDetail{}, apierr.NotFound("AUTOMATION_RUN_NOT_FOUND", "Unknown automation run")
 	}
 	detail := RunDetail{Run: run}
+	if reader, ok := s.store.(interface {
+		ListAutomationDraftReceipts(context.Context, domain.AutomationRunID) ([]domain.AutomationDraftReceipt, error)
+	}); ok && run.Restricted() {
+		detail.Drafts, err = reader.ListAutomationDraftReceipts(ctx, run.ID)
+		if err != nil {
+			return RunDetail{}, failure
+		}
+	}
 	if run.Revision != nil {
 		detail.Version, err = store.RunVersion(ctx, runID)
 		if err != nil {
 			return RunDetail{}, failure
-		}
-		if run.Restricted() {
-			detail.Brief = WorkerConfig(detail.Version, run).Prompt
 		}
 	}
 	if run.TurnResult != "" {
@@ -151,6 +158,24 @@ func (s *Service) Detail(ctx context.Context, id domain.AutomationID, runID doma
 		}
 		if detail.Turn.Brief != "" {
 			detail.Brief = detail.Turn.Brief
+		}
+	}
+	if run.Restricted() && detail.Brief == "" && run.Revision != nil {
+		preview := detail.Version
+		if run.Status != domain.AutomationRunPending {
+			session, found, err := store.GetSessionByAutomationRunID(ctx, runID)
+			if err != nil {
+				return RunDetail{}, failure
+			}
+			if found && ownsRun(session, run) {
+				detail.Brief = session.Metadata.Prompt
+			}
+			// Dispatch can strip a grant. If the launch prompt isn't
+			// recorded yet, preview the pinned inputs without offering it.
+			preview.DraftGrant = nil
+		}
+		if detail.Brief == "" {
+			detail.Brief = WorkerConfig(preview, run).Prompt
 		}
 	}
 	return detail, nil

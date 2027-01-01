@@ -378,6 +378,45 @@ In a disposable project, advance main between runs and ask the agent to read
 the changed file and register a copy as an artifact. Check the conversation
 and file in run history. Pause the test schedule when finished.
 
+#### Scheduled draft proposals
+
+A signed-in agent starts with queue access off, including with Full access.
+An operator can add a `draftGrant` to a scheduled Chat preview, creation or
+revision-checked update. Choose the destination and an existing lane explicitly.
+For Project, use the workspace project. For No repository, keep the top-level
+`projectId` absent. The destination supplies no checkout, environment, secrets
+or memory source. For example, this grant pins a lead for the proposed Planning
+tasks. Substitute the host, project, lane, model and expiry before use.
+
+```json
+{
+  "draftGrant": {
+    "hostId": "host-id",
+    "projectId": "project-id",
+    "laneId": "lane-id",
+    "expiresAt": "2027-06-01T00:00:00Z",
+    "maxDrafts": 2,
+    "lead": {
+      "agent": "codex",
+      "agentConfig": { "model": "reviewed-model", "permissions": "default" }
+    }
+  }
+}
+```
+
+The active worker may use only `ao work-queue raise` with the given project
+and lane, a stable request ID, title, description and optional category.
+The operator reviews the proposal before pickup. Drafts start with publishing,
+Auto Review and Auto Merge off. Run details retain `drafts` receipts with
+host-relative item links even when the worker fails. Repeating a proposal
+during a retry returns the original receipt, including after deletion. The
+limit of 1–10 covers the occurrence and its retries. Each automation may
+create up to 50 drafts in a rolling 24 hours.
+
+PATCH with `revokeDraftGrant: true`, `expectedRevision` and a fresh `requestId`
+to revoke. A new revision invalidates the previous run's grant immediately.
+Changing workspaces clears the grant unless the operator selects one again.
+
 #### Conversation checkpoint API
 
 For No repository (`standalone`) and Project (`worktree`) schedules, check

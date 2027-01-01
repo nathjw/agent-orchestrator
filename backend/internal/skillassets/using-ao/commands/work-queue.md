@@ -1,5 +1,12 @@
 # Drafts and pending work
 
+Scheduled Chat has no queue access unless the current brief grants draft
+creation. In that case use only `ao work-queue raise --project PROJECT_ID
+--lane LANE_ID --request-id STABLE_ID --title TITLE --description TEXT`.
+Use the granted destination, reuse the same ID and content on retries, and
+return the receipt's item ID and link. Leave review and promotion to a person.
+The remaining instructions apply to ordinary project agents.
+
 Use these commands only for authorized work in your current project. A live,
 unlocked, unarchived project agent can manage earlier drafts and pending items
 before pickup. The original creator attribution is retained. The commands use the scoped CLI

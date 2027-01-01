@@ -21,6 +21,12 @@ type ScheduleRecipient = {
 	memoryScope?: string;
 };
 
+export function draftPermission(grant?: { projectId: string; laneId: string; maxDrafts: number; expiresAt: string }) {
+	if (!grant) return "No work items";
+	const { maxDrafts, projectId, laneId, expiresAt } = grant;
+	return `Drafts only · Up to ${maxDrafts} ${maxDrafts === 1 ? "draft" : "drafts"} per run including retries · Project ${projectId} · Lane ${laneId} · Expires ${new Date(expiresAt).toLocaleString()}`;
+}
+
 type Retention = { continueConversation?: boolean; checkpointName?: string };
 
 export function conversationSummary(row?: Retention, switched = false) {

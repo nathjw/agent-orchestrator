@@ -1,7 +1,7 @@
 import { filePolicy, nextFile, reportsPolicy } from "../../../../packages/product-ui/src/schedule-file";
 import { approvalCopyFor } from "../../../../packages/product-ui/src/approval";
 import { Bot, FileText, MessageSquare, Monitor, ShieldCheck } from "../../renderer/components/app-icons";
-import { conversationSummary, disposable, validRepositories, type Repository } from "../../../../packages/product-ui/src/schedule-workspace";
+import { conversationSummary, disposable, draftPermission, validRepositories, type Repository } from "../../../../packages/product-ui/src/schedule-workspace";
 import { Repositories } from "./AutomationRepositories";
 import { MemoryOptIn } from "../../renderer/components/MemoryOptIn";
 import { TurnSettingsBar } from "../../renderer/components/chat/TurnSettingsBar";
@@ -105,7 +105,7 @@ export function modelSummary(selection: ReturnType<typeof useAutomationAgent>) {
 
 export function AgentSummary({ agent, fileReset, account, projectId, repositories, instructions, reviewingMemory, modelLabel, switched }: {
 	modelLabel: string;
-	agent: Partial<Agent> & Pick<Automation, "prompt" | "trigger" | "continueConversation" | "checkpointName" | "checkpoint" | "checkpointGeneration">;
+	agent: Partial<Agent> & Pick<Automation, "prompt" | "trigger" | "continueConversation" | "checkpointName" | "checkpoint" | "checkpointGeneration" | "draftGrant">;
 	fileReset?: boolean;
 	switched?: boolean;
 	account?: string;
@@ -117,6 +117,7 @@ export function AgentSummary({ agent, fileReset, account, projectId, repositorie
 	const conversation = conversationSummary(agent, switched);
 	const event = agent.trigger?.kind === "event" ? agent.trigger : undefined;
 	const missingBranches = !!projectId && !validRepositories(repositories);
+	const workItems = <p className="[overflow-wrap:anywhere]">{draftPermission(agent.draftGrant)} · Automatic publishing, Auto Review and Auto Merge off</p>;
 	const identity = <div className="space-y-3">
 		<div className="flex gap-2"><Bot /><div>
 			<strong>{agent.harness ? agentLabel(agent.harness) : "Choose an agent"} · {account || agent.accountId || "Default login"}</strong>
@@ -140,7 +141,7 @@ export function AgentSummary({ agent, fileReset, account, projectId, repositorie
 		{identity}
 		<p className="text-success">Tools allowed by policy · Artifact output available</p>
 		<p className="rounded-md bg-interactive-active p-3">{disposable}</p>
-		<p>No work items · Automatic publishing, Auto Review and Auto Merge off</p>
+		{workItems}
 		<Dialog>
 			<DialogTrigger asChild><Button variant="ghost" disabled={!agent.prompt.trim() || missingBranches && !event}><FileText />Preview full brief</Button></DialogTrigger>
 			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
@@ -154,7 +155,8 @@ export function AgentSummary({ agent, fileReset, account, projectId, repositorie
 					{event ? <p>AO supplies the run ID, automation ID, saved revision and matching event from {event.source} as untrusted data.</p>
 						: <p>AO supplies the run ID, automation ID, saved revision, scheduled instant and time zone as untrusted data.</p>}
 					{agent.checkpointName && !instructions && <p>{filePolicy(agent.checkpointName)}</p>}
-					<p>{instructions || "Use permitted Chat tools. Register deliverables as AO artifacts. AO keeps the answer, conversation and registered artifacts. Local changes are discarded. Work items, automatic publishing, Auto Review and Auto Merge are off."}</p>
+					<p>{instructions || "Use permitted Chat tools. Register deliverables as AO artifacts. AO keeps the answer, conversation and registered artifacts. Local changes are discarded."}</p>
+					{!instructions && workItems}
 				</div>
 				<div className={settingsDialogFooterClass}><DialogClose asChild><Button>Done</Button></DialogClose></div>
 			</DialogContent>

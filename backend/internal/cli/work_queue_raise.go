@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -103,15 +104,21 @@ func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command
 		}
 		return writeJSON(cmd.OutOrStdout(), out)
 	}}
-	cmd.Flags().StringArrayVar(&workflows, "workflow", nil, "Propose one built-in or published project workflow `REF` (e.g. ao.implementation@1) for the default task type")
 	cmd.Flags().StringVar(&in.ClientRequestID, "request-id", "", "Stable create identity; reuse only for an exact retry (required)")
 	cmd.Flags().StringVar(&in.Title, "title", "", "Short title (required, up to 120 characters)")
 	cmd.Flags().StringVar(&in.Description, "description", "", "Work item description")
 	cmd.Flags().StringVar(&descriptionFile, "description-file", "", "Read the description from this UTF-8 file (up to 100 KiB)")
-	cmd.Flags().StringArrayVar(&attachments, "attach", nil, "Attach a file; repeat up to 8 times, 10 MiB combined")
 	cmd.Flags().StringVar(&in.Category, "category", "other", "feature, bug, chore or other")
-	cmd.Flags().StringVar(&in.LaneID, "lane", "", "Lane ID (defaults to the project's first lane; see work-queue list)")
-	cmd.Flags().StringArrayVar(&in.DependencyIDs, "depends-on", nil, "Require `ITEM_ID` from any lane in this project to succeed (repeatable)")
+	if os.Getenv(agentcli.EnvAutomationQueue) == "draft" {
+		cmd.Long = "Propose a Planning draft for human review in the granted destination. Reuse the same request ID and brief on retry."
+		cmd.Flags().StringVar(&in.LaneID, "lane", "", "Granted lane ID (required)")
+		_ = cmd.MarkFlagRequired("lane")
+	} else {
+		cmd.Flags().StringArrayVar(&workflows, "workflow", nil, "Propose one built-in or published project workflow `REF` (e.g. ao.implementation@1) for the default task type")
+		cmd.Flags().StringArrayVar(&attachments, "attach", nil, "Attach a file; repeat up to 8 times, 10 MiB combined")
+		cmd.Flags().StringVar(&in.LaneID, "lane", "", "Lane ID (defaults to the project's first lane; see work-queue list)")
+		cmd.Flags().StringArrayVar(&in.DependencyIDs, "depends-on", nil, "Require `ITEM_ID` from any lane in this project to succeed (repeatable)")
+	}
 	return cmd
 }
 

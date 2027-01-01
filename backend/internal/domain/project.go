@@ -1,6 +1,18 @@
 package domain
 
-import "time"
+import (
+	"regexp"
+	"strings"
+	"time"
+)
+
+var projectIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// Valid reports whether id is safe for project paths and session branch names.
+func (id ProjectID) Valid() bool {
+	// Git rejects consecutive periods even within a branch name.
+	return projectIDPattern.MatchString(string(id)) && !strings.Contains(string(id), "..")
+}
 
 const (
 	// ProjectKindSingleRepo is the existing one-repository project shape.

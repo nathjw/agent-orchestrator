@@ -127,10 +127,10 @@ func (c *AutomationsController) preview(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if (req.Target == domain.AutomationWorktree || req.ProjectID != "" || req.AutomationID != "") && !allowLaunchControl(w, r) {
+	if (req.DraftGrant != nil || req.RevokeDraftGrant || req.Target == domain.AutomationWorktree || req.ProjectID != "" || req.AutomationID != "") && !allowLaunchControl(w, r) {
 		return
 	}
-	result, err := c.Svc.Preview(r.Context(), automationsvc.PreviewInput{
+	result, err := c.Svc.Preview(r.Context(), automationsvc.PreviewInput{DraftGrant: req.DraftGrant, RevokeDraftGrant: req.RevokeDraftGrant,
 		ContinueConversation: req.ContinueConversation, CompactAfterSuccess: req.CompactAfterSuccess, CheckpointName: req.CheckpointName,
 		ProjectID: domain.ProjectID(req.ProjectID),
 		Target:    req.Target, AccountID: req.AccountID, ApprovalMode: (*domain.PermissionMode)(req.ApprovalMode),
@@ -188,7 +188,7 @@ func (c *AutomationsController) create(w http.ResponseWriter, r *http.Request) {
 	if domain.RestrictedAutomation(req.Target) && !allowLaunchControl(w, r) {
 		return
 	}
-	rec, err := c.Svc.Create(r.Context(), automationsvc.CreateInput{Trigger: req.Trigger,
+	rec, err := c.Svc.Create(r.Context(), automationsvc.CreateInput{DraftGrant: req.DraftGrant, Trigger: req.Trigger,
 		ContinueConversation: req.ContinueConversation, CompactAfterSuccess: req.CompactAfterSuccess, CheckpointName: req.CheckpointName,
 		Target: req.Target, RequestID: req.RequestID, AccountID: req.AccountID, ApprovalMode: domain.PermissionMode(req.ApprovalMode), UseMemories: req.UseMemories, MemoryScope: req.MemoryScope,
 		ProjectID: domain.ProjectID(req.ProjectID), DisplayName: req.DisplayName, Prompt: req.Prompt, TemplateID: req.TemplateID, UseCase: req.UseCase,
@@ -276,10 +276,10 @@ func (c *AutomationsController) update(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if (req.Trigger != nil || req.ContinueConversation != nil || req.CompactAfterSuccess != nil || req.CheckpointName != nil || req.ConfirmCheckpointGeneration != nil || req.Target != nil || req.ProjectID != nil || req.Enabled != nil || req.RequestID != "" || req.AccountID != nil || req.ApprovalMode != nil || req.UseMemories != nil || req.MemoryScope != nil) && !allowLaunchControl(w, r) {
+	if (req.DraftGrant != nil || req.RevokeDraftGrant || req.Trigger != nil || req.ContinueConversation != nil || req.CompactAfterSuccess != nil || req.CheckpointName != nil || req.ConfirmCheckpointGeneration != nil || req.Target != nil || req.ProjectID != nil || req.Enabled != nil || req.RequestID != "" || req.AccountID != nil || req.ApprovalMode != nil || req.UseMemories != nil || req.MemoryScope != nil) && !allowLaunchControl(w, r) {
 		return
 	}
-	input := automationsvc.UpdateInput{
+	input := automationsvc.UpdateInput{DraftGrant: req.DraftGrant, RevokeDraftGrant: req.RevokeDraftGrant,
 		Trigger: req.Trigger, Target: req.Target, ProjectID: req.ProjectID,
 		ContinueConversation: req.ContinueConversation, CompactAfterSuccess: req.CompactAfterSuccess, CheckpointName: req.CheckpointName, ConfirmCheckpointGeneration: req.ConfirmCheckpointGeneration,
 		RequestID: req.RequestID, AccountID: req.AccountID, ApprovalMode: (*domain.PermissionMode)(req.ApprovalMode), UseMemories: req.UseMemories, MemoryScope: req.MemoryScope,
@@ -349,7 +349,7 @@ func automationResponse(rec domain.Automation) AutomationResponse {
 		latest = &response
 	}
 	return AutomationResponse{Trigger: rec.Trigger,
-		ContinueConversation: rec.ContinueConversation, CompactAfterSuccess: rec.CompactAfterSuccess, CheckpointName: rec.CheckpointName, CheckpointGeneration: rec.CheckpointGeneration, Checkpoint: (*AutomationCheckpointResponse)(rec.CheckpointHead),
+		DraftGrant: rec.DraftGrant, ContinueConversation: rec.ContinueConversation, CompactAfterSuccess: rec.CompactAfterSuccess, CheckpointName: rec.CheckpointName, CheckpointGeneration: rec.CheckpointGeneration, Checkpoint: (*AutomationCheckpointResponse)(rec.CheckpointHead),
 		ArchivedAt: rec.ArchivedAt, Target: rec.Target, AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 		Revision: rec.Revision, ID: string(rec.ID), ProjectID: string(rec.ProjectID),
 		DisplayName: rec.DisplayName, Prompt: rec.Prompt, TemplateID: rec.TemplateID,
@@ -425,7 +425,7 @@ func encodeAutomationCursor(offset int64) string {
 
 func automationVersionResponse(v domain.AutomationVersion) AutomationVersionResponse {
 	return AutomationVersionResponse{Trigger: v.Trigger,
-		ContinueConversation: v.ContinueConversation, CompactAfterSuccess: v.CompactAfterSuccess, CheckpointName: v.CheckpointName,
+		DraftGrant: v.DraftGrant, ContinueConversation: v.ContinueConversation, CompactAfterSuccess: v.CompactAfterSuccess, CheckpointName: v.CheckpointName,
 		Target: v.Target, AccountID: v.AccountID, ApprovalMode: string(v.ApprovalMode), UseMemories: v.UseMemories, MemoryScope: v.MemoryScope,
 		AutomationID: string(v.AutomationID), Revision: v.Revision, ProjectID: string(v.ProjectID), DisplayName: v.DisplayName, Prompt: v.Prompt,
 		Kind: string(v.Kind), Harness: string(v.Harness), Model: v.Model, Mode: v.Mode, Effort: v.Effort,
@@ -446,7 +446,7 @@ func (c *AutomationsController) detail(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	res := AutomationRunDetailResponse{Run: automationRunResponse(detail.Run), Brief: detail.Brief}
+	res := AutomationRunDetailResponse{Drafts: detail.Drafts, Run: automationRunResponse(detail.Run), Brief: detail.Brief}
 	if detail.Version.Revision > 0 {
 		v := automationVersionResponse(detail.Version)
 		res.Settings = &v

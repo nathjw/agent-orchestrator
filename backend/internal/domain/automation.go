@@ -32,12 +32,13 @@ const (
 // Automation is the durable user-authored recurring definition. RRuleText is
 // canonical; Timezone preserves the wall-clock intent used to advance it.
 type Automation struct {
-	ContinueConversation bool                `json:"continueConversation,omitempty"`
-	CompactAfterSuccess  bool                `json:"compactAfterSuccess,omitempty"`
-	CheckpointName       string              `json:"checkpointName,omitempty"`
-	CheckpointGeneration int64               `json:"checkpointGeneration,omitempty"`
-	CheckpointHead       *CheckpointManifest `json:"checkpointHead,omitempty"`
-	FenceCheckpoint      bool                `json:"-"`
+	DraftGrant           *AutomationDraftGrant `json:"draftGrant,omitempty"`
+	ContinueConversation bool                  `json:"continueConversation,omitempty"`
+	CompactAfterSuccess  bool                  `json:"compactAfterSuccess,omitempty"`
+	CheckpointName       string                `json:"checkpointName,omitempty"`
+	CheckpointGeneration int64                 `json:"checkpointGeneration,omitempty"`
+	CheckpointHead       *CheckpointManifest   `json:"checkpointHead,omitempty"`
+	FenceCheckpoint      bool                  `json:"-"`
 
 	Trigger      *AutomationTrigger `json:"trigger,omitempty"`
 	ArchivedAt   *time.Time         `json:"archivedAt,omitempty"`
@@ -165,9 +166,10 @@ type AutomationRunPage struct {
 
 // AutomationVersion contains only user configuration, independent of scheduler progress.
 type AutomationVersion struct {
-	ContinueConversation bool   `json:"continueConversation,omitempty"`
-	CompactAfterSuccess  bool   `json:"compactAfterSuccess,omitempty"`
-	CheckpointName       string `json:"checkpointName,omitempty"`
+	DraftGrant           *AutomationDraftGrant `json:"draftGrant,omitempty"`
+	ContinueConversation bool                  `json:"continueConversation,omitempty"`
+	CompactAfterSuccess  bool                  `json:"compactAfterSuccess,omitempty"`
+	CheckpointName       string                `json:"checkpointName,omitempty"`
 
 	Trigger      *AutomationTrigger `json:"trigger,omitempty"`
 	ApprovalMode PermissionMode     `json:"approvalMode,omitempty"`

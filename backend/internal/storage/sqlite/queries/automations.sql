@@ -1,8 +1,8 @@
 -- name: InsertAutomation :exec
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, account_id, target, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, continue_conversation, compact_after_success
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, account_id, target, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, continue_conversation, compact_after_success, draft_grant
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetAutomation :one
 SELECT * FROM automations
@@ -25,7 +25,7 @@ WHERE (sqlc.arg(archived) AND archived_at IS NOT NULL OR NOT sqlc.arg(archived) 
 
 -- name: UpdateAutomation :one
 UPDATE automations
-SET compact_after_success=sqlc.arg(compact_after_success), continue_conversation=sqlc.arg(continue_conversation),
+SET draft_grant=sqlc.arg(draft_grant), compact_after_success=sqlc.arg(compact_after_success), continue_conversation=sqlc.arg(continue_conversation),
     checkpoint_conversation=CASE WHEN sqlc.arg(continue_conversation)
         AND target=sqlc.arg(target) AND project_id IS sqlc.narg(project_id) THEN checkpoint_conversation ELSE '' END,
     event_trigger=sqlc.arg(event_trigger), checkpoint_name=sqlc.arg(checkpoint_name),

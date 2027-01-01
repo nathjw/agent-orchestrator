@@ -1035,6 +1035,7 @@ async function checkControls({ page, button, shot, before, back }) {
 	await button("Overview").tap();
 	await button("Run now").tap();
 	await sheet.getByText(/Stays paused/).waitFor();
+	await sheet.getByText(/No work items/).waitFor();
 	await sheet.getByText("Full access", { exact: true }).waitFor();
 	await sheet.getByText("Host memories", { exact: true }).waitFor();
 	await sheet.getByText(/Codex · Work/).waitFor();
@@ -1131,6 +1132,7 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 		const trigger = { kind: "event", source: "ao.task.completed", scope: "lab-0", match: "all",
 			permission: "automation.task-completions.read", filters: [{ field: "taskType", operator: "equals", value: { text: "implementation" } }] };
 		const row = { id: "follow", projectId: "", target: "standalone", kind: "worker", templateId: "custom", enabled: true,
+			draftGrant: { hostId: "lab", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } },
 			displayName: "Task follow-up", prompt: "Summarise the completed task.", approvalMode: "default", accountId: "login-1",
 			harness: "codex", useMemories: true, memoryScope: "host", model: "gpt-5.4", effort: "high", revision: 2,
 			createdAt: at, rrule: "", timezone: "", nextRunAt: "", trigger };
@@ -1157,6 +1159,11 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 	await sheet.getByText("Full access", { exact: true }).waitFor();
 	await sheet.getByText(/Codex · Work/).waitFor();
 	await shot(before ? "before-event-manual" : "event-manual");
+	if (!before) {
+		const confirmation = await sheet.innerText();
+		assert.match(confirmation, /Drafts only.*2 drafts.*app\.api.*triage/);
+		assert.doesNotMatch(confirmation, /No work items/);
+	}
 	await back();
 	if (before) {
 		await back();

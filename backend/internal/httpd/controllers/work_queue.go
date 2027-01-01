@@ -434,6 +434,10 @@ func (c *WorkQueueController) raise(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, err := c.Svc.Raise(r.Context(), queueProject(r), domain.SessionID(caller.From(r.Context())), workqueuesvc.AgentDraftInput(in))
+	if caller.HasAutomationScope(r.Context()) {
+		queueReply(w, r, 201, WorkQueueRaiseResponse{Receipt: v.DraftReceipt}, err)
+		return
+	}
 	queueReply(w, r, 201, WorkQueueItemResponse{Item: v}, err)
 }
 

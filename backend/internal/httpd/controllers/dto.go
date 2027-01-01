@@ -2611,10 +2611,11 @@ type AutomationTurnResponse struct {
 }
 
 type AutomationRunDetailResponse struct {
-	Run      AutomationRunResponse      `json:"run"`
-	Settings *AutomationVersionResponse `json:"settings,omitempty" description:"Pinned settings. Absent for unversioned legacy runs."`
-	Brief    string                     `json:"brief,omitempty" description:"Exact task and trigger instructions for this scheduled session."`
-	Turn     *AutomationTurnResponse    `json:"turn,omitempty"`
+	Drafts   []domain.AutomationDraftReceipt `json:"drafts,omitempty"`
+	Run      AutomationRunResponse           `json:"run"`
+	Settings *AutomationVersionResponse      `json:"settings,omitempty" description:"Pinned settings. Absent for unversioned legacy runs."`
+	Brief    string                          `json:"brief,omitempty" description:"Exact task and trigger instructions for this scheduled session."`
+	Turn     *AutomationTurnResponse         `json:"turn,omitempty"`
 }
 
 // AutomationCronCapabilities describes the five fields accepted by the cron translator.
@@ -2630,9 +2631,11 @@ type AutomationCronCapabilities struct {
 
 // PreviewAutomationRequest accepts a new schedule or a partial edit.
 type PreviewAutomationRequest struct {
-	ContinueConversation *bool   `json:"continueConversation,omitempty" description:"Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history."`
-	CompactAfterSuccess  *bool   `json:"compactAfterSuccess,omitempty" description:"Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction."`
-	CheckpointName       *string `json:"checkpointName,omitempty" description:"Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection."`
+	DraftGrant           *domain.AutomationDraftGrant `json:"draftGrant,omitempty" description:"Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default."`
+	RevokeDraftGrant     bool                         `json:"revokeDraftGrant,omitempty" description:"Remove the draft grant. Cannot be combined with draftGrant."`
+	ContinueConversation *bool                        `json:"continueConversation,omitempty" description:"Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history."`
+	CompactAfterSuccess  *bool                        `json:"compactAfterSuccess,omitempty" description:"Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction."`
+	CheckpointName       *string                      `json:"checkpointName,omitempty" description:"Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection."`
 
 	ApprovalMode *string `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
 	UseMemories  *bool   `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
@@ -2671,9 +2674,10 @@ type PreviewAutomationResponse struct {
 
 // AutomationVersionResponse is one saved configuration without mutable scheduler state.
 type AutomationVersionResponse struct {
-	ContinueConversation bool   `json:"continueConversation,omitempty" description:"Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history."`
-	CompactAfterSuccess  bool   `json:"compactAfterSuccess,omitempty" description:"Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction."`
-	CheckpointName       string `json:"checkpointName,omitempty" description:"Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection."`
+	DraftGrant           *domain.AutomationDraftGrant `json:"draftGrant,omitempty" description:"Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default."`
+	ContinueConversation bool                         `json:"continueConversation,omitempty" description:"Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history."`
+	CompactAfterSuccess  bool                         `json:"compactAfterSuccess,omitempty" description:"Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction."`
+	CheckpointName       string                       `json:"checkpointName,omitempty" description:"Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection."`
 
 	Trigger      *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
 	ApprovalMode string                    `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
@@ -2727,9 +2731,10 @@ type ListAutomationRunsQuery struct {
 
 // CreateAutomationRequest is the body accepted when creating an automation.
 type CreateAutomationRequest struct {
-	ContinueConversation bool   `json:"continueConversation,omitempty" description:"Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history."`
-	CompactAfterSuccess  bool   `json:"compactAfterSuccess,omitempty" description:"Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction."`
-	CheckpointName       string `json:"checkpointName,omitempty" description:"Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection."`
+	DraftGrant           *domain.AutomationDraftGrant `json:"draftGrant,omitempty" description:"Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default."`
+	ContinueConversation bool                         `json:"continueConversation,omitempty" description:"Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history."`
+	CompactAfterSuccess  bool                         `json:"compactAfterSuccess,omitempty" description:"Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction."`
+	CheckpointName       string                       `json:"checkpointName,omitempty" description:"Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection."`
 
 	Trigger      *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
 	ApprovalMode string                    `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
@@ -2756,10 +2761,12 @@ type CreateAutomationRequest struct {
 
 // UpdateAutomationRequest is the partial body accepted when updating an automation.
 type UpdateAutomationRequest struct {
-	ConfirmCheckpointGeneration *int64  `json:"confirmCheckpointGeneration,omitempty" minimum:"0" description:"Required to change checkpoint policy or change the task or recipient of retained state. Copy the current generation."`
-	ContinueConversation        *bool   `json:"continueConversation,omitempty" description:"Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history."`
-	CompactAfterSuccess         *bool   `json:"compactAfterSuccess,omitempty" description:"Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction."`
-	CheckpointName              *string `json:"checkpointName,omitempty" description:"Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection."`
+	DraftGrant                  *domain.AutomationDraftGrant `json:"draftGrant,omitempty" description:"Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default."`
+	RevokeDraftGrant            bool                         `json:"revokeDraftGrant,omitempty" description:"Remove the draft grant. Cannot be combined with draftGrant."`
+	ConfirmCheckpointGeneration *int64                       `json:"confirmCheckpointGeneration,omitempty" minimum:"0" description:"Required to change checkpoint policy or change the task or recipient of retained state. Copy the current generation."`
+	ContinueConversation        *bool                        `json:"continueConversation,omitempty" description:"Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history."`
+	CompactAfterSuccess         *bool                        `json:"compactAfterSuccess,omitempty" description:"Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction."`
+	CheckpointName              *string                      `json:"checkpointName,omitempty" description:"Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection."`
 
 	Trigger          *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
 	Target           *string                   `json:"target,omitempty" enum:"standalone,worktree" description:"Changing workspace starts the next checkpoint empty. Confirm the current generation if checkpoints are enabled."`
@@ -2805,6 +2812,7 @@ type AutomationRunSummaryResponse struct {
 
 // AutomationResponse is the API representation of an automation definition.
 type AutomationResponse struct {
+	DraftGrant           *domain.AutomationDraftGrant  `json:"draftGrant,omitempty" description:"Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default."`
 	Trigger              *domain.AutomationTrigger     `json:"trigger,omitempty" description:"Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
 	CheckpointGeneration int64                         `json:"checkpointGeneration,omitempty" description:"Current checkpoint generation. Defaults to zero."`
 	Checkpoint           *AutomationCheckpointResponse `json:"checkpoint,omitempty"`
@@ -4933,6 +4941,12 @@ type WorkQueueCreateItemRequest struct {
 
 // WorkQueueAgentDraftRequest contains only the fields an agent may propose.
 type WorkQueueAgentDraftRequest workqueuesvc.AgentDraftInput
+
+// WorkQueueRaiseResponse returns only the immutable receipt to a scheduled worker.
+type WorkQueueRaiseResponse struct {
+	Item    *domain.WorkQueueItem          `json:"item,omitempty"`
+	Receipt *domain.AutomationDraftReceipt `json:"receipt,omitempty"`
+}
 
 // WorkQueueItemResponse returns one complete saved assignment.
 type WorkQueueItemResponse struct {

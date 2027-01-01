@@ -219,8 +219,9 @@ func (a WorkQueueAttachment) VerifiedDigest(hash [sha256.Size]byte) (string, boo
 
 // WorkQueueAgent preserves the submitting agent's identity even after it is removed.
 type WorkQueueAgent struct {
-	SessionID SessionID `json:"sessionId"`
-	Name      string    `json:"name"`
+	RunID     AutomationRunID `json:"runId,omitempty"`
+	SessionID SessionID       `json:"sessionId"`
+	Name      string          `json:"name"`
 }
 
 // ErrWorkQueueDependency rejects invalid dependency graphs.
@@ -241,7 +242,8 @@ type WorkQueueDependency struct {
 
 // WorkQueueItem is an assignment's durable history, not a stored session status.
 type WorkQueueItem struct {
-	WorkflowReaderKey string `json:"-"` // Write precondition only, never part of the saved settings.
+	DraftReceipt      *AutomationDraftReceipt `json:"-"` // Creation response only, independent of the mutable item.
+	WorkflowReaderKey string                  `json:"-"` // Write precondition only, never part of the saved settings.
 
 	ObsoleteAgents   bool                  `json:"-"`
 	TaskGroupID      string                `json:"taskGroupId,omitempty"`

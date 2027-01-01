@@ -1,5 +1,12 @@
 # Work queues
 
+Scheduled Chat has no queue access unless the current brief grants draft
+creation. In that case use only `ao work-queue raise --project PROJECT_ID
+--lane LANE_ID --request-id STABLE_ID --title TITLE --description TEXT`.
+Use the granted destination, reuse the same ID and content on retries, and
+return the receipt's item ID and link. Leave review and promotion to a person.
+The remaining instructions apply to ordinary project agents.
+
 ## Propose work
 
 `ao work-queue raise --request-id UNIQUE_ID --title TITLE --description TEXT`

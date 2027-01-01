@@ -3,7 +3,7 @@ import { AttemptReview } from "../../packages/product-ui/src/AttemptReview";
 import { nextFile, reportsPolicy, saveFailed } from "../../packages/product-ui/src/schedule-file";
 import { checkpointActions, actionLabels, changed, controlConflict, decision, effects, findReceipt, launches, matches, newRun, runActions, unknownResult,
 	type Action, type Decision } from "../../packages/product-ui/src/automation-control";
-import { conversationSummary, disposable, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
+import { conversationSummary, disposable, draftPermission, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
 import { historyPage, readAutomation, readRun, validRun, type Schedule } from "./automationModel";
 import { useSchedulePreview } from "./AutomationEditor";
 import { LaunchFacts } from "./AutomationVersions";
@@ -195,7 +195,8 @@ export function AutomationControls({ client, row, target, nav, agent, detail, re
 					<p>Saved file · {nextFile(row)}</p>
 					<small>{reportsPolicy}</small>
 					<p><strong>{conversation.title}</strong> · {conversation.detail}</p>
-					<p>No work items, Auto Review or Auto Merge. {disposable}</p>
+					<p>{draftPermission(row.draftGrant)}</p>
+					<p>Automatic publishing, Auto Review and Auto Merge off. {disposable}</p>
 					{preview.value?.workerInstructions && <details><summary>Added by AO</summary>{preview.value.workerInstructions}</details>}
 					{(agent.issue || preview.error) && <p role="alert">{agent.issue || preview.error?.body?.message || "Couldn’t verify settings."}</p>}
 				</>}

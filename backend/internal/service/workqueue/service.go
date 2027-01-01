@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -77,6 +78,7 @@ type Store interface {
 
 // Deps injects host role defaults and the ordinary session execution boundary.
 type Deps struct {
+	HostID        string
 	Attachments   *attachmentstore.Store
 	Store         Store
 	Defaults      func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error)
@@ -165,6 +167,9 @@ type ItemInput struct {
 }
 
 func (s *Service) checkProject(ctx context.Context, id domain.ProjectID, write bool) (domain.ProjectRecord, error) {
+	if caller.HasAutomationScope(ctx) {
+		return domain.ProjectRecord{}, apierr.Forbidden("AUTOMATION_INVOCATION_RESTRICTED", "Scheduled sessions cannot access general queue operations")
+	}
 	p, ok, err := s.d.Store.GetProject(ctx, string(id))
 	if err != nil {
 		return p, err
@@ -276,6 +281,9 @@ func summary(r domain.WorkQueueItem) domain.WorkQueueItemSummary {
 
 // Item reads one full saved prompt and its frozen settings.
 func (s *Service) Item(ctx context.Context, project domain.ProjectID, id string) (domain.WorkQueueItem, error) {
+	if caller.HasAutomationScope(ctx) {
+		return domain.WorkQueueItem{}, apierr.Forbidden("AUTOMATION_INVOCATION_RESTRICTED", "Scheduled sessions cannot access general queue operations")
+	}
 	r, ok, err := s.d.Store.GetWorkQueueItem(ctx, id)
 	if err != nil {
 		return r, err

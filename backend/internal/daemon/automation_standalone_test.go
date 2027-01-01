@@ -87,7 +87,7 @@ func TestStandaloneAutomationDaemon(t *testing.T) {
 			return answer, nil
 		}
 	}})
-	scheduler, done := startAutomations(ctx, st, sessions.Service, automationobserver.Config{Logger: slog.Default(), Tick: 10 * time.Millisecond, Clock: func() time.Time { return now }}, nil, sessions.manager)
+	scheduler, done := startAutomations(ctx, "test", st, sessions.Service, automationobserver.Config{Logger: slog.Default(), Tick: 10 * time.Millisecond, Clock: func() time.Time { return now }}, nil, sessions.manager)
 	defer func() { cancel(); <-done }()
 	var first ports.ChatStartConfig
 	var firstTurn, firstConversation string

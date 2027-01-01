@@ -107,9 +107,20 @@ func AutomationScopeMatches(ctx context.Context, session, project, epoch, run st
 	return ok && run != "" && scope.Run == run && scope.Session == session && scope.Project == project && scope.Epoch == epoch
 }
 
+// InvocationDraftProject recognizes only the canonical creation route. This
+// grants no project scope. The broker and store both check the live grant.
+func InvocationDraftProject(method, uri string) (string, bool) {
+	path, ok := strings.CutPrefix(uri, "/api/v1/projects/")
+	project, raise := strings.CutSuffix(path, "/work-queue/raise")
+	return project, method == http.MethodPost && ok && raise && project != "" && !strings.ContainsAny(project, "/%\\?#") && !strings.Contains(project, "..")
+}
+
 // InvocationRoute scopes AO integrations to the authenticated session. No
 // Chat permission level grants queue, workflow, publishing or review rights.
 func InvocationRoute(method, uri, id string) bool {
+	if _, ok := InvocationDraftProject(method, uri); ok {
+		return true
+	}
 	path, _, _ := strings.Cut(uri, "?")
 	own := "/api/v1/sessions/" + id
 	if tail, ok := strings.CutPrefix(path, own+"/preview/files/"); ok && method == http.MethodGet {
