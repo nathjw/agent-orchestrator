@@ -11,17 +11,20 @@ const profile = { ...newAgent("codex"), approvalMode: "default" };
 
 function host(handle: string) {
 	const state = { modes: ["accept-edits", "auto", "default"], key: "a".repeat(64), login: "device-codex", email: handle, orgId: "", orgName: "",
-		model: "large", work: true, ready: true, hold: false, release: () => {} };
+		workerModel: "project", workerEffort: "low", model: "large", work: true, ready: true, hold: false, release: () => {} };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const request = JSON.parse(raw);
 		const { op, args } = request;
 		const roster = { agents: [{ id: "codex", label: handle + " agent", effectiveReadiness: state.ready ? "ready" : "not_ready",
 			installation: { state: "installed" }, authentication: { state: "unknown" } }] };
 		const body = ({
+			getTaskLaunch: { defaults: { projectId: args.projectId, worker: args.worker, config: {
+				model: state.workerModel, effort: state.workerEffort, permissions: "bypass-permissions" } } },
 			getAgentReadiness: roster, ensureAgentReadiness: roster,
 			getStandaloneLaunch: { worker: args.worker, chatHarnesses: ["codex"],
 				memories: { status: "available", source: "host", key: state.key } },
-			getAgentModels: { agentId: "codex", models: [{ id: state.model, label: "Provider model", isDefault: true, efforts: ["high"] }] },
+			getAgentModels: { agentId: "codex", models: [{ id: state.model, label: "Provider model", isDefault: true, efforts: ["high"] },
+				{ id: "project", label: "Project model", efforts: ["low", "high"] }] },
 			listAgentAccounts: { accounts: [
 				{ provider: "codex", id: state.login, email: state.email, orgId: state.orgId, orgName: state.orgName, device: true, loggedIn: true, default: true, signedIn: false },
 				...(state.work ? [{ provider: "codex", id: "work", signedIn: true }] : []),
@@ -86,4 +89,49 @@ it.each(["email", "orgId", "orgName"] as const)("checks device identity when onl
 	expect(reviewed.current?.resolved).not.toContain(state.email);
 	state[field] = "Replacement";
 	expect(await reviewed.recheck(client, capabilities, client.signal)).toBe(false);
+});
+
+it("rechecks the selected project memory folder, including host fallback and loss of access", async () => {
+	const { client, state } = host("Lab");
+	const selected = { ...profile, accountId: "work", model: "large", effort: "high", useMemories: true, memoryScope: "host" };
+	const fallback = { ...capabilities, agents: [{ ...agent, memoryKey: state.key }] };
+	const project = { ...capabilities, agents: [{ ...agent, memoryScope: "project", memoryKey: "b".repeat(64) }] };
+	const hook = renderHook(({ c, p, key }) => useScheduledAgent(client, c, p, { memory: key }, "lab"),
+		{ initialProps: { c: fallback, p: selected, key: state.key } });
+	await waitFor(() => expect(hook.result.current.valid).toBe(true));
+	expect(hook.result.current.memory.note).toBe("Host memories (fallback)");
+	hook.rerender({ c: project, p: selected, key: state.key });
+	expect(hook.result.current.valid).toBe(false);
+	await waitFor(() => expect(hook.result.current.confirmMemory).toBe(true));
+	const confirmed = { c: project, p: { ...selected, memoryScope: "project" }, key: project.agents[0].memoryKey };
+	hook.rerender(confirmed);
+	await waitFor(() => expect(hook.result.current.valid).toBe(true));
+	expect(await hook.result.current.recheck(client, fallback, client.signal)).toBe(false);
+	const lost = { ...project, agents: [{ ...project.agents[0], memoryStatus: "unavailable" }] };
+	hook.rerender({ ...confirmed, c: lost });
+	await waitFor(() => expect(hook.result.current.issue).toMatch(/turn off Use memories/i));
+	expect(hook.result.current.valid).toBe(false);
+	hook.rerender({ ...confirmed, c: lost, p: { ...selected, useMemories: false, memoryScope: "" } });
+	await waitFor(() => expect(hook.result.current.valid).toBe(true));
+	expect(hook.result.current.current?.login?.id).toBe("work");
+});
+
+it("shows and rechecks project worker defaults independently of the login and policy", async () => {
+	const { client, state } = host("Lab");
+	const settings = { ...profile, accountId: "work" };
+	const hook = renderHook(p => useScheduledAgent(client, capabilities, p, {}, "lab"), { initialProps: settings });
+	await waitFor(() => expect(hook.result.current.valid).toBe(true));
+	const reviewed = hook.result.current;
+	expect(reviewed.modelLabel).toBe("Project model · Low");
+	expect(reviewed.policy.effective).toBe("default");
+	expect(reviewed.current?.login?.id).toBe("work");
+	expect(await reviewed.recheck(client, capabilities, client.signal)).toBe(true);
+	state.workerEffort = "high";
+	expect(await reviewed.recheck(client, capabilities, client.signal)).toBe(false);
+	state.workerEffort = "low";
+	state.workerModel = "large";
+	expect(await reviewed.recheck(client, capabilities, client.signal)).toBe(false);
+	hook.rerender({ ...settings, model: "large" });
+	await waitFor(() => expect(hook.result.current.valid).toBe(true));
+	expect(hook.result.current.modelLabel).toBe("Provider model · Default effort");
 });

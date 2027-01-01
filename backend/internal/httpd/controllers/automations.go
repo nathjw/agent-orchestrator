@@ -78,12 +78,19 @@ func (c *AutomationsController) capabilities(w http.ResponseWriter, r *http.Requ
 			for _, mode := range a.ApprovalModes {
 				modes = append(modes, string(mode))
 			}
-			agents = append(agents, AutomationAgentResponse{Harness: string(a.Harness), ApprovalModes: modes, Unavailable: a.Unavailable, MemoryStatus: a.MemoryStatus, MemoryScope: a.MemoryScope})
+			agents = append(agents, AutomationAgentResponse{Harness: string(a.Harness), ApprovalModes: modes, Unavailable: a.Unavailable, MemoryStatus: a.MemoryStatus, MemoryScope: a.MemoryScope, MemoryKey: a.MemoryKey})
 		}
+	}
+	var projects map[string]string
+	if svc, ok := c.Svc.(interface {
+		WorkspaceProjects(context.Context) map[string]string
+	}); ok && launchOperator(r) {
+		projects = svc.WorkspaceProjects(r.Context())
 	}
 	envelope.WriteJSON(w, http.StatusOK, AutomationCapabilitiesResponse{
 		CheckpointMaxBytes: domain.MaxCheckpointBytes,
-		RunControls:        launchOperator(r), Worktree: true, Standalone: true, Agents: agents, RunDetail: true,
+		WorkspaceUpdates:   projects != nil, WorkspaceProjects: projects,
+		RunControls: launchOperator(r), Worktree: true, Standalone: true, Agents: agents, RunDetail: true,
 		Kinds:              []string{string(domain.KindWorker), string(domain.KindOrchestrator)},
 		ConditionalUpdates: true, Versions: true, Preview: true, MaxPreviewCount: automationsvc.MaxPreviewCount,
 		MinimumIntervalSeconds: 60, TimezoneFormat: "IANA", RRuleInterval: true, FiniteRules: false,
@@ -257,10 +264,11 @@ func (c *AutomationsController) update(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if (req.Trigger != nil || req.CheckpointName != nil || req.ConfirmCheckpointGeneration != nil || req.Enabled != nil || req.RequestID != "" || req.AccountID != nil || req.ApprovalMode != nil || req.UseMemories != nil || req.MemoryScope != nil) && !allowLaunchControl(w, r) {
+	if (req.Trigger != nil || req.CheckpointName != nil || req.ConfirmCheckpointGeneration != nil || req.Target != nil || req.ProjectID != nil || req.Enabled != nil || req.RequestID != "" || req.AccountID != nil || req.ApprovalMode != nil || req.UseMemories != nil || req.MemoryScope != nil) && !allowLaunchControl(w, r) {
 		return
 	}
-	input := automationsvc.UpdateInput{Trigger: req.Trigger,
+	input := automationsvc.UpdateInput{
+		Trigger: req.Trigger, Target: req.Target, ProjectID: req.ProjectID,
 		CheckpointName: req.CheckpointName, ConfirmCheckpointGeneration: req.ConfirmCheckpointGeneration,
 		RequestID: req.RequestID, AccountID: req.AccountID, ApprovalMode: (*domain.PermissionMode)(req.ApprovalMode), UseMemories: req.UseMemories, MemoryScope: req.MemoryScope,
 		ExpectedRevision: req.ExpectedRevision, UseCase: req.UseCase, Model: req.Model,

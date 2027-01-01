@@ -53,13 +53,13 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
-async function setup(read: (url: URL, request: Request) => Response | Promise<Response>, capabilities?: () => Response | Promise<Response>) {
+async function setup(read: (url: URL, request: Request) => Response | Promise<Response>, capabilities?: (url: URL) => Response | Promise<Response>) {
 	const calls: string[] = [];
 	vi.stubGlobal("fetch", async (input: Request | string) => {
 		const request = typeof input === "string" ? new Request(input) : input;
 		calls.push(request.method + " " + request.url);
 		const url = new URL(request.url);
-		if (url.pathname === path + "/capabilities") return capabilities?.() ?? json({ code: "NOT_IMPLEMENTED" }, 404);
+		if (url.pathname === path + "/capabilities") return capabilities?.(url) ?? json({ code: "NOT_IMPLEMENTED" }, 404);
 		if (url.pathname === "/api/v1/agents/readiness") return json({ agents: ["deepseek-harness", "codex", "claude-code"].map(id => ({
 			id, label: id === "codex" ? "Codex" : id === "claude-code" ? "Claude Code" : "DeepSeek", installation: { state: "installed" }, authentication: { state: "authorized" }, effectiveReadiness: "ready",
 		})) });
@@ -463,15 +463,18 @@ async function authoring(initial?: Automation, caps = capabilities) {
 	const previews: Record<string, unknown>[] = [];
 	const server = {
 		item: initial, caps,
+		projectCaps: undefined as Capabilities | undefined,
+		workerConfig: {} as { model?: string; effort?: string; permissions?: string },
 		capabilitiesPending: undefined as Promise<void> | undefined,
 		accounts: vi.fn(() => json({ accounts: [] })),
 		models: vi.fn(async (agentId: string) => json({ agentId, models: [
 			{ id: "demo", label: "Demo", isDefault: true, efforts: ["medium", "high"], defaultEffort: "medium" },
 			{ id: "small", label: "Small" },
 		] })),
-		preview: vi.fn(async (_body: Record<string, unknown>) => json(preview)),
+		preview: vi.fn(async (body: Record<string, unknown>) => json(body.target === "worktree" ?
+			{ ...preview, repositories: [{ remote: "origin", branch: "main", name: "__root__", relativePath: "." }] } : preview)),
 		save: vi.fn(async (body: Record<string, unknown>) => {
-			server.item = { ...(server.item ?? standalone), ...body, revision: (server.item?.revision ?? 0) + 1 };
+			server.item = { ...(server.item ?? standalone), ...body, ...(body.target === "standalone" && { projectId: "" }), revision: (server.item?.revision ?? 0) + 1 };
 			versions.unshift({ ...server.item, automationId: server.item.id, savedAt: server.item.updatedAt });
 			return json({ automation: server.item });
 		}),
@@ -479,6 +482,9 @@ async function authoring(initial?: Automation, caps = capabilities) {
 	const actions = await setup(async (url, request) => {
 		expect(url.host).toBe("a.test");
 		if (url.pathname === "/api/v1/agents/accounts") return server.accounts();
+		if (url.pathname === "/api/v1/projects/demo/task-launch") return json({ defaults: {
+			projectId: "demo", worker: url.searchParams.get("worker"), config: server.workerConfig,
+		} });
 		if (url.pathname.endsWith("/models")) return server.models(url.pathname.split("/")[4]);
 		if (url.pathname.endsWith("/preview")) {
 			const body = await request.json();
@@ -500,7 +506,7 @@ async function authoring(initial?: Automation, caps = capabilities) {
 		});
 		if (url.pathname.endsWith("/runs")) return json({ runs: server.item?.latestRun ? [{ ...server.item.latestRun, automationId: server.item.id }] : [] });
 		return json({ automation: server.item });
-	}, async () => { await server.capabilitiesPending; return json(server.caps); });
+	}, async url => { await server.capabilitiesPending; return json(url.searchParams.has("projectId") ? server.projectCaps ?? server.caps : server.caps); });
 	await screen.findByText(initial ? "1 automation" : "No automations yet");
 	if (initial) await actions.user.click(row(/Morning/));
 	return { ...actions, server, writes, previews };
@@ -1331,11 +1337,13 @@ it("shows the assigned turn's failed human request and original policy after edi
 	expect(screen.getByText("host → None")).toBeVisible();
 });
 
-it("filters worktree results using assigned turns and opens only the run's project session and artifact", async () => {
-	const item: Automation = { ...edited, target: "worktree", projectId: "demo" };
+it.each([true, false])("filters assigned turns and opens the original project session and artifact after switching %s", async switched => {
+	const item: Automation = switched ? edited : { ...edited, target: "worktree", projectId: "demo" };
 	const file = { id: "registered", path: "worktree.md" };
 	const previewUrl = vi.spyOn(aoBridge.remotes, "previewUrl").mockResolvedValue("https://a.test/worktree.md");
-	const record = { ...finished, settings: { ...saved, target: "worktree", projectId: "demo", useMemories: true, memoryScope: "project" },
+	const sha = "abc12345".repeat(5);
+	const record = { ...finished, run: { ...finished.run, repositories: [{ name: "__root__", relativePath: ".", remote: "origin", branch: "release", sha }] },
+		settings: { ...saved, target: "worktree", projectId: "demo", useMemories: true, memoryScope: "project" },
 		turn: { ...finished.turn!, artifacts: [file] } };
 	const { user, onSession } = await historyPage([finished], url => {
 		if (url.pathname === path) return json({ automations: [item] });
@@ -1351,6 +1359,7 @@ it("filters worktree results using assigned turns and opens only the run's proje
 	await user.click(button("Succeeded"));
 	await user.click(await screen.findByRole("button", { name: /Three findings/ }));
 	expect(await screen.findByText("Project memories")).toBeVisible();
+	expect(screen.getByText(sha)).toBeVisible();
 	await user.click(await screen.findByRole("button", { name: "worktree.md" }));
 	expect(await screen.findByText("Project artifact")).toBeVisible();
 	expect(previewUrl).toHaveBeenCalledWith("a", "worker", "http://host/worktree.md");
@@ -1603,9 +1612,10 @@ it.each(["provision", "cancelled"])("keeps the recorded reason in diagnostics fo
 	expect(screen.getByText(error)).toBeVisible();
 });
 
-it("opens, pauses and resumes event subscriptions without timer previews or edits", async () => {
+it.each(["standalone", "worktree"] as const)("opens, pauses and resumes %s event subscriptions without timer previews or edits", async target => {
 	const item: Automation = {
-		...standalone, rrule: "", timezone: "", nextRunAt: "0001-01-01T00:00:00Z",
+		...standalone, target, projectId: target === "worktree" ? "demo" : "",
+		rrule: "", timezone: "", nextRunAt: "0001-01-01T00:00:00Z",
 		trigger: { kind: "event", source: "ao.run.created", scope: "host", match: "all",
 			filters: [{ field: "source", operator: "equals", value: { text: "manual" } }] },
 	};
@@ -1627,13 +1637,15 @@ it("opens, pauses and resumes event subscriptions without timer previews or edit
 		{ enabled: false, expectedRevision: 1, requestId: expect.any(String) },
 		{ enabled: true, expectedRevision: 2, requestId: expect.any(String) },
 	]);
-	expect(previews).toHaveLength(0);
 	expect(screen.getByText("Event source")).toBeVisible();
 	expect(screen.getByText("ao.run.created")).toBeVisible();
 	expect(screen.getByText("source equals manual")).toBeVisible();
 	expect(document.querySelector('time[datetime^="0001"]')).toBeNull();
 	await user.click(button("Preview full brief"));
-	expect(screen.getByRole("dialog")).toHaveTextContent("matching event from ao.run.created as untrusted data");
+	const brief = screen.getByRole("dialog");
+	expect(brief).toHaveTextContent("matching event from ao.run.created as untrusted data");
+	if (target === "worktree") expect(brief).toHaveTextContent("Branch details unavailable");
+	expect(previews).toHaveLength(0);
 	await user.click(button("Done"));
 	await user.click(screen.getByRole("tab", { name: "Versions" }));
 	await user.click(await screen.findByRole("button", { name: /Version 2/ }));
@@ -1641,4 +1653,296 @@ it("opens, pauses and resumes event subscriptions without timer previews or edit
 	expect(saved.getByText("Event trigger")).toBeInTheDocument();
 	expect(saved.queryByText("Time zone")).toBeNull();
 	expect(saved.queryByText("Schedule")).toBeNull();
+});
+
+it("switches the signed-in Codex schedule both ways, reviewing memory and preserving its policy", async () => {
+	const caps = { ...capabilities, agents: [{ ...codex, memoryKey: "host" }], workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const identity = { harness: "codex", accountId: account.id, model: "demo", effort: "high", approvalMode: "default", useMemories: true };
+	const { user, server, writes, previews } = await authoring({ ...standalone, ...identity, memoryScope: "host", checkpointName: "state.md", checkpointGeneration: 3 }, caps);
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	server.projectCaps = { ...caps, agents: [{ ...codex, memoryKey: "folder", memoryScope: "project" }] };
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	expect(button("Save changes")).toBeDisabled();
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await user.click(await screen.findByRole("button", { name: "Confirm project memories" }));
+	await screen.findByText("origin/main");
+	expect(previews.at(-1)).toMatchObject({ ...identity, target: "worktree", projectId: "demo", memoryScope: "project" });
+	await user.click(button("Save changes"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Checkpoint state.md (generation 3) will start empty");
+	expect(screen.getByRole("dialog")).toHaveTextContent("Queued runs using the previous checkpoint will fail before a worker starts.");
+	expect(writes).toHaveLength(0);
+	back();
+	await waitFor(() => expect(button("Save changes")).toHaveFocus());
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toMatchObject({ ...identity, confirmCheckpointGeneration: 3, expectedRevision: 1, target: "worktree", projectId: "demo", memoryScope: "project" });
+	await user.click(button("Edit"));
+	await user.click(button("No repository"));
+	await user.click(await screen.findByRole("button", { name: "Confirm host memories" }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await screen.findByText("Next run");
+	expect(writes[1]).toMatchObject({ ...identity, expectedRevision: 2, target: "standalone", memoryScope: "host" });
+	expect(writes[1]).not.toHaveProperty("projectId");
+});
+
+it("drops slow branch previews on another project selection and blocks an archived project", async () => {
+	const caps = { ...capabilities, workspaceUpdates: true, workspaceProjects: { old: "Old", demo: "Demo" } };
+	const { user, server, previews } = await authoring(standalone, caps);
+	const late = Promise.withResolvers<Response>();
+	const root = { name: "__root__", relativePath: ".", remote: "origin", branch: "release" };
+	server.preview.mockImplementation(async body => body.projectId === "old" ? late.promise :
+		json({ ...preview, repositories: [root, { name: "lib", relativePath: "lib", remote: "upstream", branch: "trunk" }] }));
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Old · old/ }));
+	await waitFor(() => expect(previews.at(-1)?.projectId).toBe("old"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await screen.findByText("upstream/trunk");
+	await act(async () => late.resolve(json({ ...preview, repositories: [{ ...root, branch: "stale" }] })));
+	expect(screen.queryByText("origin/stale")).toBeNull();
+	expect(screen.getByText("origin/release")).toBeVisible();
+	server.caps = { ...caps, workspaceProjects: {} };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations", "a"] }); });
+	expect(button("Save changes")).toBeDisabled();
+	expect(screen.getAllByText(/missing, archived/).length).toBeGreaterThan(0);
+});
+
+it("explains checkout failure using the original project after a switch to No repository", async () => {
+	const { user } = await historyPage([{
+		...failed, settings: { ...saved, target: "worktree", projectId: "demo" },
+		run: { ...failed.run, stage: "provision", errorMessage: "Cannot fetch origin/main" },
+	}]);
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(await screen.findByRole("button", { name: /Worker setup failed/ }));
+	expect(await screen.findByText(/Workspace or agent setup failed/)).toBeVisible();
+	await user.click(screen.getByText("Show diagnostics"));
+	expect(screen.getByText("Cannot fetch origin/main")).toBeVisible();
+});
+
+it("starts a new schedule in the filtered project with the ordinary agent", async () => {
+	const { user, writes } = await authoring(undefined, { ...capabilities, workspaceProjects: { demo: "Demo" }, workspaceUpdates: true });
+	await waitFor(() => expect(screen.getByLabelText("Find automations by name or project")).toHaveFocus());
+	await user.click(button("Filter by workspace"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await user.click(button("New automation"));
+	input("Name", "Morning");
+	input("Instructions", "Report changes");
+	await screen.findByText("origin/main");
+	await user.click(button("Create automation"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toMatchObject({ target: "worktree", projectId: "demo", harness: deepseek.harness, kind: "worker" });
+});
+
+it("clears an incompatible approval policy on switch and never selects bypass automatically", async () => {
+	const caps = { ...capabilities, workspaceProjects: { demo: "Demo" }, workspaceUpdates: true };
+	const { user, server, previews } = await authoring(standalone, caps);
+	server.projectCaps = { ...caps, agents: [{ ...deepseek, approvalModes: ["accept-edits", "bypass-permissions"] }] };
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await waitFor(() => expect(button(policy)).toHaveTextContent("Choose a policy"));
+	expect(button("Save changes")).toBeDisabled();
+	expect(previews.some(p => p.target === "worktree")).toBe(false);
+	await user.click(button(policy));
+	expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+	await user.click(screen.getByRole("menuitem", { name: /Bypass permissions/ }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(previews.at(-1)).toMatchObject({ target: "worktree", approvalMode: "bypass-permissions" });
+});
+
+it("rechecks the destination folder while confirming a switch even if the memory scope stays project", async () => {
+	const caps = { ...capabilities, agents: [{ ...codex, memoryKey: "host" }], workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const { user, server, writes } = await authoring({ ...standalone, harness: "codex", approvalMode: "default",
+		accountId: account.id, useMemories: true, memoryScope: "host" }, caps);
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	const project = (memoryKey: string) => ({ ...caps, agents: [{ ...codex, memoryScope: "project", memoryKey }] });
+	server.projectCaps = project("original");
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await user.click(await screen.findByRole("button", { name: "Confirm project memories" }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	server.projectCaps = project("replacement");
+	await user.click(button("Change workspace"));
+	const review = await screen.findByRole("button", { name: "Confirm project memories" });
+	expect(writes).toHaveLength(0);
+	expect(button("Save changes")).toBeDisabled();
+	await user.click(review);
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await waitFor(() => expect(writes).toHaveLength(1));
+});
+
+it("reconfirms the rotated memory key after a restart without unlocking or rewriting a pending save", async () => {
+	const caps = { ...capabilities, agents: [{ ...codex, memoryKey: "first" }] };
+	const { user, server, writes, disconnect, reconnect } = await authoring({ ...standalone, harness: "codex",
+		approvalMode: "default", accountId: account.id, useMemories: true, memoryScope: "host" }, caps);
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	await user.click(button("Edit"));
+	input("Instructions", "Keep the original request");
+	server.save.mockRejectedValueOnce(new TypeError("lost receipt"));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText(/Save unconfirmed/);
+	await disconnect();
+	server.caps = { ...caps, agents: [{ ...codex, memoryKey: "rotated" }] };
+	await reconnect();
+	const review = await screen.findByRole("button", { name: "Confirm host memories" });
+	expect(button("Check save")).toBeDisabled();
+	await waitFor(() => expect(review).toBeEnabled());
+	await user.click(review);
+	expect(screen.getByLabelText("Instructions")).toBeDisabled();
+	await waitFor(() => expect(button("Check save")).toBeEnabled());
+	await user.click(button("Check save"));
+	await screen.findByText("Next run");
+	expect(writes).toHaveLength(2);
+	expect(writes[1]).toEqual(writes[0]);
+});
+
+it("reviews the retained checkpoint after another client makes the same workspace move", async () => {
+	const caps = { ...capabilities, workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const initial = { ...standalone, checkpointName: "cursor.txt", checkpointGeneration: 3 };
+	const { user, server, writes } = await authoring(initial, caps);
+	await user.click(button("Edit"));
+	input("Instructions", "Check updated files");
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	server.save.mockImplementationOnce(async () => {
+		server.item = { ...initial, revision: 2, projectId: "demo", target: "worktree", checkpointGeneration: 4 };
+		return json({ code: "AUTOMATION_REVISION_CONFLICT", message: "Changed" }, 409);
+	});
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await screen.findByText(/Current on host · v2/);
+	await user.click(button("Apply my edits to latest"));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	const review = screen.getByRole("dialog");
+	expect(review).toHaveTextContent("Checkpoint cursor.txt (generation 4) will be kept");
+	expect(review).not.toHaveTextContent("start empty");
+	expect(writes).toHaveLength(1);
+	server.save.mockRejectedValueOnce(new TypeError("lost receipt"));
+	await user.click(button("Keep checkpoint"));
+	await screen.findByText(/Save unconfirmed/);
+	expect(writes[1]).toEqual({ prompt: "Check updated files", confirmCheckpointGeneration: 4, expectedRevision: 2, requestId: expect.any(String) });
+	await user.click(button("Check save"));
+	await screen.findByText("Next run");
+	expect(writes[2]).toEqual(writes[1]);
+});
+
+it("keeps a concurrent policy reduction when rebasing a workspace-only change", async () => {
+	const caps = { ...capabilities, agents: [{ ...deepseek, approvalModes: ["auto", "bypass-permissions"] }],
+		workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const { user, server, writes } = await authoring({ ...standalone, approvalMode: "bypass-permissions" }, caps);
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	server.save.mockImplementationOnce(async () => {
+		server.item = { ...standalone, revision: 2, approvalMode: "auto" };
+		return json({ code: "AUTOMATION_REVISION_CONFLICT", message: "Changed" }, 409);
+	});
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await screen.findByText(/Current on host · v2/);
+	await user.click(button("Apply my edits to latest"));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await screen.findByText("Next run");
+	expect(writes.at(-1)).toMatchObject({ expectedRevision: 2, projectId: "demo", approvalMode: "auto" });
+});
+
+async function moveToWorkerProject(effort: string) {
+	const caps = { ...capabilities, agents: [codex], workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const identity = { harness: "codex", accountId: account.id, model: "", effort: "", approvalMode: "default" };
+	const { user, server, writes, previews } = await authoring({ ...standalone, ...identity }, caps);
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	server.models.mockImplementation(async agentId => json({ agentId, models: [
+		{ id: "demo", label: "Demo", isDefault: true, efforts: ["medium"], defaultEffort: "medium" },
+		{ id: "worker", label: "Worker model", efforts: ["low", "high"], defaultEffort: "low" },
+	] }));
+	server.workerConfig = { model: "worker", effort, permissions: "bypass-permissions" };
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	return { user, server, writes, previews, identity };
+}
+
+it.each(["favorite", "effort"] as const)("saves the inherited worker model only for an explicit model choice (%s)", async pick => {
+	const favorite = { harness: "codex", row: "worker", model: "worker", label: "Worker favorite", effort: "high" };
+	toggleModelFavorite(favorite, "a");
+	try {
+		const { user, writes, identity } = await moveToWorkerProject("low");
+		expect(button(picker)).toHaveTextContent(/Worker model.*Low/);
+		await user.click(button(picker));
+		if (pick === "favorite") {
+			await user.click(await screen.findByText("Worker favorite"));
+			await user.keyboard("{Escape}");
+			await user.click(button(policy));
+			await user.click(await screen.findByRole("menuitem", { name: /Full access/ }));
+		} else {
+			await user.click(await screen.findByRole("menuitem", { name: /Effort.*Low/ }));
+			await user.click(await screen.findByRole("menuitemradio", { name: "High" }));
+			await user.keyboard("{Escape}");
+		}
+		await waitFor(() => expect(button("Save changes")).toBeEnabled());
+		await user.click(button("Save changes"));
+		expect(screen.getByRole("dialog")).toHaveTextContent(/Worker model.*High/);
+		await user.click(button("Change workspace"));
+		await screen.findByText("Next run");
+		expect(writes[0]).toMatchObject({ ...identity, model: pick === "favorite" ? "worker" : "", effort: "high" });
+	} finally {
+		toggleModelFavorite(favorite, "a");
+	}
+});
+
+it("reviews the inherited project worker model and effort when moving a phone schedule", async () => {
+	const { user, server, writes, previews, identity } = await moveToWorkerProject("high");
+	expect(button(picker)).toHaveTextContent(/Worker model.*High/);
+	expect(previews.at(-1)).toMatchObject({ ...identity, projectId: "demo" });
+	await user.click(button("Save changes"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/Worker model.*High/);
+	server.workerConfig.effort = "low";
+	await user.click(button("Change workspace"));
+	await waitFor(() => expect(button(picker)).toHaveTextContent(/Worker model.*Low/));
+	expect(writes).toHaveLength(0);
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/Worker model.*Low/);
+	await user.click(button("Change workspace"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toMatchObject({ ...identity, projectId: "demo" });
+});
+
+it.each([
+	[{ model: "missing" }, /This model is unavailable/],
+	[{ model: "demo", effort: "low" }, /effort is unavailable/],
+] as const)("blocks a project with unsupported inherited settings %j", async (config, problem) => {
+	const caps = { ...capabilities, workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const { user, server, previews } = await authoring({ ...standalone, model: "", effort: "" }, caps);
+	server.workerConfig = config;
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await screen.findByText(problem);
+	expect(button("Save changes")).toBeDisabled();
+	expect(previews.some(p => p.projectId === "demo")).toBe(false);
 });

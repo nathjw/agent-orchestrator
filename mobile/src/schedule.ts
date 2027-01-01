@@ -1,6 +1,7 @@
 import { HostError, type Automation, type AutomationCapabilities, type PairedClient, type PreviewFields,
 	type ScheduleFields, type ScheduleSelection } from "./client";
-import { validDefinition } from "./automationModel";
+import { projectChoices, validRepositories, type Workspace } from "../../packages/product-ui/src/schedule-workspace";
+import { bridgeIdentifier, validDefinition } from "./automationModel";
 import { instant } from "./ChatTime";
 import { known } from "./workSettings";
 
@@ -12,29 +13,32 @@ export interface Timing {
 }
 
 export interface ScheduleDraft {
+	projectId?: Workspace;
 	profile: ScheduleSelection;
 	timing: Timing;
 	enabled: boolean;
-	base?: { revision: number; rrule: string; timezone: string };
+	base?: { projectId?: string; revision: number; rrule: string; timezone: string };
 	// IDs only. Login details and memory preview keys never enter the draft.
 	resolved?: string;
 	// Bind an interrupted save to the locked draft and the exact previewed
 	// anchor. Reopening this copy never authorizes dispatch.
-	pending?: { requestId: string; rrule?: string };
+	pending?: { requestId: string; rrule?: string; confirmCheckpointGeneration?: number };
 }
 
 const bounded = (value: string | undefined, limit: number) => typeof value === "string" && !!value.trim() && value.length <= limit && !/[\x00-\x1f\x7f-\x9f]/.test(value);
-export async function capabilities(api: PairedClient, signal: AbortSignal) {
-	const { body: c } = await api.read("getAutomationCapabilities", {}, signal);
+export async function capabilities(api: PairedClient, signal: AbortSignal, projectId?: string) {
+	const { body: c } = await api.read("getAutomationCapabilities", projectId ? { projectId } : {}, signal);
 	return { runDetail: c.runDetail === true, versions: c.versions === true, author: authoring(c) };
 }
 
 function authoring(c: AutomationCapabilities) {
-	if (c.standalone !== true || c.preview !== true || !Array.isArray(c.kinds) || !c.kinds.includes("worker") ||
+	if (c.standalone !== true && !projectChoices(c).some(p => bridgeIdentifier(p.value)) || c.preview !== true || !Array.isArray(c.kinds) || !c.kinds.includes("worker") ||
 		c.timezoneFormat !== "IANA" || !Number.isInteger(c.maxPreviewCount) || c.maxPreviewCount < 1 ||
 		!Number.isInteger(c.minimumIntervalSeconds) || c.minimumIntervalSeconds < 1 ||
 		!Array.isArray(c.rruleFrequencies) || !Array.isArray(c.agents)) return;
-	return { ...c, agents: c.agents.filter(p => p && known(p.harness) && Array.isArray(p.approvalModes) && p.approvalModes.every(m => typeof m === "string")) };
+	const workspaceProjects = c.worktree === true && typeof c.workspaceProjects === "object" && c.workspaceProjects && !Array.isArray(c.workspaceProjects) ?
+		Object.fromEntries(Object.entries(c.workspaceProjects).filter(([id]) => bridgeIdentifier(id))) : undefined;
+	return { ...c, workspaceProjects, agents: c.agents.filter(p => p && known(p.harness) && Array.isArray(p.approvalModes) && p.approvalModes.every(m => typeof m === "string")) };
 }
 
 export function modes(c: AutomationCapabilities): Repeat[] {
@@ -49,7 +53,7 @@ export function modes(c: AutomationCapabilities): Repeat[] {
 
 export function available(c: AutomationCapabilities, profile: ScheduleSelection) {
 	return c.agents.some(p => p.harness === profile.harness && !p.unavailable && p.approvalModes.includes(profile.approvalMode) &&
-		(profile.useMemories ? p.memoryStatus === "available" && p.memoryScope === "host" && profile.memoryScope === "host" : profile.memoryScope === ""));
+		(profile.useMemories ? p.memoryStatus === "available" && (p.memoryScope === "host" || p.memoryScope === "project") && p.memoryScope === profile.memoryScope : profile.memoryScope === ""));
 }
 
 function supportedRule(c: AutomationCapabilities, rule: string) {
@@ -61,7 +65,8 @@ function supportedRule(c: AutomationCapabilities, rule: string) {
 }
 
 export function editable(row: Automation, c: AutomationCapabilities) {
-	return c.conditionalUpdates === true && row.target === "standalone" && row.projectId === "" &&
+	return c.conditionalUpdates === true && (c.standalone === true && row.target === "standalone" && row.projectId === "" ||
+		c.worktree === true && c.workspaceUpdates === true && row.target === "worktree" && bridgeIdentifier(row.projectId)) &&
 		row.kind === "worker" && !row.mode && !row.archivedAt && row.templateId === "custom" &&
 		Number.isSafeInteger(row.revision) && row.revision > 0 && known(row.harness ?? "") &&
 		bounded(row.approvalMode, 32) &&
@@ -98,9 +103,9 @@ export function initialDraft(c: AutomationCapabilities, row?: Automation): Sched
 	const timing = timingFor(row?.rrule ?? "", row?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
 	const choices = modes(c);
 	if (!row && !choices.includes(timing.repeat)) timing.repeat = choices[0];
-	return { timing, enabled: row?.enabled ?? true,
+	return { projectId: row?.projectId ?? (c.standalone ? "" : null), timing, enabled: row?.enabled ?? true,
 		profile: row ? selectionOf(row) : newAgent(""),
-		base: row && { revision: row.revision, rrule: row.rrule, timezone: row.timezone } };
+		base: row && { projectId: row.projectId, revision: row.revision, rrule: row.rrule, timezone: row.timezone } };
 }
 
 export function ruleText(t: Timing) {
@@ -147,7 +152,7 @@ export function writingIssue(title: string, prompt: string) {
 
 export async function previewSchedule(api: PairedClient, signal: AbortSignal, fields: PreviewFields, zone: string) {
 	const { body } = await api.read("previewAutomation", { body: fields }, signal);
-	if (body.timezone !== zone || instant(body.anchor) === undefined || typeof body.rrule !== "string" || !body.rrule.trim() ||
+	if (fields.target === "worktree" && !validRepositories(body.repositories) || body.timezone !== zone || instant(body.anchor) === undefined || typeof body.rrule !== "string" || !body.rrule.trim() ||
 		body.rrule.length > 8192 || !Array.isArray(body.nextRuns) || !body.nextRuns.length || body.nextRuns.length > fields.count ||
 		body.nextRuns.some((run, i, rows) => instant(run) === undefined || i > 0 && Date.parse(run) <= Date.parse(rows[i - 1])) ||
 		body.workerInstructions !== undefined && typeof body.workerInstructions !== "string")
@@ -155,8 +160,8 @@ export async function previewSchedule(api: PairedClient, signal: AbortSignal, fi
 	return body;
 }
 
-export function checkReceipt(row: Automation, prior?: Automation) {
-	if (!validDefinition(row) || row.target !== "standalone" || row.projectId || row.kind !== "worker" ||
+export function checkReceipt(row: Automation, prior?: Automation, projectId = prior?.projectId ?? "") {
+	if (!validDefinition(row) || row.target !== (projectId ? "worktree" : "standalone") || row.projectId !== projectId || row.kind !== "worker" ||
 		!Number.isSafeInteger(row.revision) || row.revision < 1 || prior &&
 		(row.id !== prior.id || row.createdAt !== prior.createdAt)) throw new Error("Unexpected automation receipt");
 	return row;

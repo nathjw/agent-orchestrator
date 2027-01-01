@@ -1077,7 +1077,7 @@ describe("New Chat model menu", () => {
 		expect(modelPicker.current?.models.map(model => model.id)).toEqual([teamA, teamB]);
 		expect(modelPicker.current?.modelLabel).toBe("Flash (LiteLLM · team-a)");
 		modelPicker.current?.onPickModel?.(teamB);
-		expect(h.chooseTurnSettings).toHaveBeenCalledWith(expect.objectContaining({ model: teamB }));
+		expect(h.chooseTurnSettings).toHaveBeenCalledWith(expect.objectContaining({ model: teamB, approvalMode: "auto" }), "model");
 	});
 
 	// This computer's Claude Code defaults to Fable, so its saved bar describes its

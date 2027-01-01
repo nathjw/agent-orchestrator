@@ -204,10 +204,10 @@ const (
 
 // AutomationAgent describes host-specific Chat capabilities, independent of login.
 type AutomationAgent struct {
-	Harness                   AgentHarness
-	ApprovalModes             []PermissionMode
-	Unavailable               string
-	MemoryStatus, MemoryScope string
+	Harness                              AgentHarness
+	ApprovalModes                        []PermissionMode
+	Unavailable                          string
+	MemoryStatus, MemoryScope, MemoryKey string
 }
 
 // AutomationTurn is the immutable receipt for the single assigned inference.

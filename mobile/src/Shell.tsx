@@ -34,7 +34,7 @@ export interface Navigation {
 	foldedReply?: boolean;
 	deleted?: boolean;
 	select: (detail: Detail, row: HTMLElement) => void;
-	open: (detail: Detail, source?: HTMLElement) => void;
+	open: (detail: Detail, source?: HTMLElement, runProject?: string) => void;
 	replace: (detail: Detail) => void;
 	compare: () => void;
 	back: () => boolean;
@@ -271,13 +271,15 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 			setEditing(false);
 			save([{ page: route.page, sourceAnchor: row.dataset.anchor, sourceCreated: row.dataset.created }, { page: route.page, detail: next }]);
 		},
-		open: (next, source) => {
+		open: (next, source, runProject) => {
 			if (!detail && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
 			// Only the current navigation owns a detail opener. The original
 			// queue selection stays on its separate history entry.
 			const parent = { ...route, sourceMenu: source?.matches('[aria-label="Menu"]') || undefined,
 				sourceAnchor: source?.dataset.anchor, sourceCreated: source?.dataset.created };
-			save([...before, parent, { page: route.page, detail: next, automation: parent.sourceMenu ? undefined : automation }]);
+			// A past run can belong to a different workspace than the schedule now does.
+			const origin = automation && runProject !== undefined && next.kind === "task" ? { ...automation, projectId: runProject } : automation;
+			save([...before, parent, { page: route.page, detail: next, automation: parent.sourceMenu ? undefined : origin }]);
 		},
 		replace: next => {
 			const parent = before.at(-1);

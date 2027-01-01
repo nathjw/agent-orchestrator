@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Bot, CalendarClock, ChevronDown, GitBranch, History, Layers, ShieldCheck } from "lucide-react";
+import { Folder, Bot, CalendarClock, ChevronDown, GitBranch, History, Layers, ShieldCheck } from "lucide-react";
 import { approvalCopyFor, approvalOrder } from "../../packages/product-ui/src/approval";
 import type { ScheduledAgent } from "./scheduledAgent";
 import type { Automation, AutomationVersion, ScheduleSelection } from "./client";
@@ -18,9 +18,16 @@ const settings = {
 type Field = keyof typeof settings;
 const fields = Object.keys(settings) as Field[];
 type Launch = AutomationVersion | Automation | ScheduleSelection;
-function policyLabel(row: Launch, value = row.approvalMode) {
+export function policyLabel(row: Launch, value = row.approvalMode) {
 	const mode = approvalOrder.find(m => m === value);
 	return mode ? approvalCopyFor(row.harness)[mode].label : value || "Not recorded";
+}
+
+function memoryLabel(row: Launch, project?: string) {
+	if (!row.useMemories) return "Off";
+	if (row.memoryScope === "project") return "Project memories";
+	if (row.memoryScope !== "host") return "Source unknown";
+	return ("projectId" in row ? row.projectId : project) ? "Host memories (fallback)" : "Host memories";
 }
 
 export function LaunchFacts({ row, effective, agent }: { row: Launch; effective?: string; agent?: ScheduledAgent }) {
@@ -36,8 +43,7 @@ export function LaunchFacts({ row, effective, agent }: { row: Launch; effective?
 		{(row.approvalMode || effective || !("kind" in row)) && <>
 			<Fact icon={ShieldCheck} name="Approval policy" note={effective && effective !== row.approvalMode && "Saved · " + policyLabel(row)}>
 				{policyLabel(row, effective)}</Fact>
-			<Fact icon={Layers} name="AO memories">{row.useMemories ?
-				row.memoryScope === "project" ? "Project memories" : row.memoryScope === "host" ? "Host memories" : "Source unknown" : "Off"}</Fact>
+			<Fact icon={Layers} name="AO memories">{memoryLabel(row, agent?.project)}</Fact>
 		</>}
 	</>;
 }
@@ -47,6 +53,7 @@ function display(key: Field, row: AutomationVersion) {
 	if (key === "approvalMode") return policyLabel(row);
 	if (key === "useMemories") return value ? "On" : "Off";
 	if (key === "memoryScope" && !row.useMemories) return "Off";
+	if (key === "target" && value === "worktree") return "Project";
 	if (key === "target" && value === "standalone") return "No repository";
 	if (typeof value === "boolean") return value ? "Active" : "Paused";
 	if (key === "projectId" && row.target === "standalone") return "No repository";
@@ -56,6 +63,8 @@ function display(key: Field, row: AutomationVersion) {
 export function VersionFacts({ row, effective }: { row: AutomationVersion; effective?: string }) {
 	return <dl className="review-facts">
 		<LaunchFacts row={row} effective={effective} />
+		{(row.target === "worktree" || row.target === "standalone") &&
+			<Fact icon={Folder} name="Workspace" note="New conversation">{row.projectId || "No repository"}</Fact>}
 		<Fact icon={CalendarClock} name={"Version " + row.revision} note={row.timezone}>
 			<span className="schedule-prompt">{scheduleLabel(row.rrule)}</span>
 		</Fact>

@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { PairedClient } from "./client";
-import { readRun, runResult, versionPage, type Schedule } from "./automationModel";
+import { readAutomation, readRun, runResult, versionPage, type Schedule } from "./automationModel";
 import { capabilities } from "./schedule";
 
 const at = "2026-12-16T22:30:00Z";
@@ -71,5 +71,16 @@ it("binds historical versions to the selected automation and owner", async () =>
 	for (const patch of [{ automationId: "other" }, { projectId: "other" }, { revision: 0 }]) {
 		await expect(versionPage(api({ versions: [{ ...settings, ...patch }] }), signal, "Mg", target))
 			.rejects.toMatchObject({ failure: "MALFORMED" });
+	}
+});
+
+it("reconciles workspace changes only for the same scheduled worker instance", async () => {
+	const moved = { ...settings, id: target.automationId, createdAt: at, nextRunAt: at, revision: 2, target: "worktree", projectId: "lab" };
+	expect(await readAutomation(api({ automation: moved }), signal, target)).toEqual(moved);
+	const detached = { ...moved, revision: 3, projectId: "", target: "standalone" };
+	expect(await readAutomation(api({ automation: detached }), signal, { ...target, projectId: "lab" })).toEqual(detached);
+	for (const patch of [{ createdAt: "2026-12-17T22:30:00Z" }, { id: "other" }, { kind: "orchestrator" },
+		{ target: "project" }, { target: "standalone" }, { revision: 0 }]) {
+		await expect(readAutomation(api({ automation: { ...moved, ...patch } }), signal, target)).rejects.toMatchObject({ failure: "MALFORMED" });
 	}
 });

@@ -1,3 +1,4 @@
+import type { WorkspaceFields } from "../../packages/product-ui/src/schedule-workspace";
 import type { ApprovalMode } from "../../packages/product-ui/src/approval";
 import type { components, operations } from "../../frontend/src/api/schema";
 import type { NativePort } from "./bridge";
@@ -44,12 +45,12 @@ export type AutomationCapabilities = Schema["AutomationCapabilitiesResponse"];
 export type AutomationPreview = Schema["PreviewAutomationResponse"];
 export type ScheduleSelection = Required<Pick<Automation, "accountId" | "harness" | "model" | "effort" | "approvalMode" | "useMemories" | "memoryScope">>;
 export type ScheduleFields = { timezone?: string; rrule?: string; cron?: string };
-export type PreviewFields = ScheduleSelection & ScheduleFields & { target: "standalone"; count: number; automationId?: string };
+export type PreviewFields = ScheduleSelection & ScheduleFields & WorkspaceFields & { count: number; automationId?: string };
 type Authored = ScheduleSelection & Pick<Automation, "displayName" | "prompt"> & { requestId: string };
 export type NewAutomation = Authored & Required<Pick<Automation, "timezone" | "rrule" | "enabled">> &
-	{ target: "standalone"; kind: "worker" };
+	WorkspaceFields & { kind: "worker" };
 export type AutomationPatch = { requestId: string; expectedRevision: number } &
-	({ enabled: boolean } | Authored & Pick<ScheduleFields, "timezone" | "rrule">);
+	({ enabled: boolean } | Authored & Pick<ScheduleFields, "timezone" | "rrule"> & (WorkspaceFields | { target?: never }) & { confirmCheckpointGeneration?: number });
 type AutomationPage = Required<Pick<NonNullable<operations["listAutomationRuns"]["parameters"]["query"]>, "limit" | "cursor">>;
 export type Scope = Readonly<{ handle: string; generation: string }>;
 export type Change = { type: string; seq: string; projectId: string; sessionId: string };
@@ -241,7 +242,7 @@ interface Reads {
 	listTaskAgents: Path<"listTaskAgents">;
 	listTaskGroups: Path<"listTaskGroups">;
 	listProjects: Record<string, never>;
-	getAutomationCapabilities: Record<string, never>;
+	getAutomationCapabilities: { projectId?: string };
 	previewAutomation: { body: PreviewFields };
 	listAutomations: AutomationPage & { projectId?: string };
 	getAutomation: Path<"getAutomation">;

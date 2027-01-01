@@ -554,11 +554,11 @@ func (q *Queries) GetAutomationCheckpointFile(ctx context.Context, arg GetAutoma
 const getAutomationDispatch = `-- name: GetAutomationDispatch :one
 SELECT v.automation_id, v.revision, v.project_id, v.display_name, v.prompt, v.kind, v.harness, v.model, v.mode, v.effort, v.template_id, v.use_case, v.rrule_text, v.timezone, v.enabled, v.saved_at, v.account_id, v.target, v.approval_mode, v.use_memories, v.memory_scope, v.event_trigger, v.checkpoint_name FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
-LEFT JOIN projects p ON p.id = a.project_id
 JOIN automation_versions v ON v.automation_id = a.id AND v.revision = COALESCE(r.revision, 1)
+LEFT JOIN projects p ON p.id = v.project_id
 WHERE r.id = ? AND r.status = 'spawning' AND a.archived_at IS NULL
   AND (a.enabled OR r.source<>'scheduled') AND NOT r.stop_requested AND NOT r.held
-  AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
+  AND (v.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
 `
 
 // Legacy pending claims use the configuration captured at upgrade. Their
@@ -701,8 +701,8 @@ func (q *Queries) GetAutomationRunByOccurrence(ctx context.Context, arg GetAutom
 const getNextClaimableAutomationRun = `-- name: GetNextClaimableAutomationRun :one
 SELECT r.sequence, r.id, r.automation_id, r.scheduled_for, r.session_id, r.status, r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at, r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision, r.standalone, r.held, r.turn_result, r.stage, r.worktree_project_id, r.repository_pins, r.source, r.request_id, r.retry_of, r.retry_context, r.released_from, r.stop_requested, r.hold_on_release, r.chat_turn_id, r.event_input, r.checkpoint FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
-LEFT JOIN projects p ON p.id = a.project_id
-WHERE r.status = 'pending' AND NOT r.held AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
+LEFT JOIN projects p ON p.id = CASE WHEN r.worktree_project_id<>'' THEN r.worktree_project_id ELSE a.project_id END
+WHERE r.status = 'pending' AND NOT r.held AND (r.standalone OR p.id IS NOT NULL AND p.archived_at IS NULL)
   AND a.archived_at IS NULL AND (a.enabled OR r.source<>'scheduled') AND NOT r.stop_requested
   AND NOT EXISTS (
       SELECT 1 FROM automation_runs active
@@ -1664,9 +1664,11 @@ func (q *Queries) ReleaseAutomationRun(ctx context.Context, arg ReleaseAutomatio
 
 const releaseHeldAutomation = `-- name: ReleaseHeldAutomation :one
 UPDATE automation_runs SET held=FALSE, hold_on_release=FALSE, released_from=COALESCE(released_from,revision), revision=?1,
+    standalone=(SELECT target='standalone' FROM automations WHERE id=automation_runs.automation_id),
+    worktree_project_id=(SELECT CASE WHEN target='worktree' THEN project_id ELSE '' END FROM automations WHERE id=automation_runs.automation_id),
     retry_context=?2,
     stage='released', updated_at=?3
-WHERE id=?4 AND held AND status='pending'
+WHERE automation_runs.id=?4 AND held AND status='pending'
 RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint
 `
 
@@ -1954,26 +1956,30 @@ func (q *Queries) UncertainAutomationStop(ctx context.Context, arg UncertainAuto
 const updateAutomation = `-- name: UpdateAutomation :one
 UPDATE automations
 SET event_trigger=?1, checkpoint_name=?2,
-    checkpoint_files=CASE WHEN checkpoint_name<>?2 THEN '[]' ELSE checkpoint_files END,
-    checkpoint_generation=checkpoint_generation+?3,
-    checkpoint_since=CASE WHEN ?3=1 THEN revision+1 ELSE checkpoint_since END,
-    approval_mode=?4, use_memories=?5, memory_scope=?6,
-    account_id = ?7, display_name = ?8, prompt = ?9,
-    kind = ?10, harness = ?11, model = ?12,
-    mode = ?13, effort = ?14, rrule_text = ?15,
-    timezone = ?16, enabled = ?17, updated_at = ?18, use_case = ?19, revision = revision + 1,
-    next_run_at = COALESCE(?20, next_run_at)
-WHERE automations.id = ?21 AND automations.revision = ?22 AND archived_at IS NULL
-  AND checkpoint_generation=?23
-  AND (automations.enabled OR NOT ?17 OR NOT EXISTS (
+    checkpoint_files=CASE WHEN checkpoint_name<>?2
+        OR target<>?3 OR project_id IS NOT ?4 THEN '[]' ELSE checkpoint_files END,
+    checkpoint_generation=checkpoint_generation+?5,
+    checkpoint_since=CASE WHEN ?5=1 THEN revision+1 ELSE checkpoint_since END,
+    target=?3, project_id=?4,
+    approval_mode=?6, use_memories=?7, memory_scope=?8,
+    account_id = ?9, display_name = ?10, prompt = ?11,
+    kind = ?12, harness = ?13, model = ?14,
+    mode = ?15, effort = ?16, rrule_text = ?17,
+    timezone = ?18, enabled = ?19, updated_at = ?20, use_case = ?21, revision = revision + 1,
+    next_run_at = COALESCE(?22, next_run_at)
+WHERE automations.id = ?23 AND automations.revision = ?24 AND archived_at IS NULL
+  AND checkpoint_generation=?25
+  AND (automations.enabled OR NOT ?19 OR NOT EXISTS (
       SELECT 1 FROM automation_runs r WHERE r.automation_id=automations.id AND r.held))
-  AND (next_run_at = ?24 OR ?24 IS NULL)
+  AND (next_run_at = ?26 OR ?26 IS NULL)
 RETURNING id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, project_id, account_id, target, archived_at, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, checkpoint_generation, checkpoint_since, checkpoint_files
 `
 
 type UpdateAutomationParams struct {
 	EventTrigger         string
 	CheckpointName       string
+	Target               string
+	ProjectID            *domain.ProjectID
 	FenceCheckpoint      int64
 	ApprovalMode         string
 	UseMemories          bool
@@ -2002,6 +2008,8 @@ func (q *Queries) UpdateAutomation(ctx context.Context, arg UpdateAutomationPara
 	row := q.db.QueryRowContext(ctx, updateAutomation,
 		arg.EventTrigger,
 		arg.CheckpointName,
+		arg.Target,
+		arg.ProjectID,
 		arg.FenceCheckpoint,
 		arg.ApprovalMode,
 		arg.UseMemories,

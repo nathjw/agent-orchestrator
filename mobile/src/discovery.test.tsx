@@ -68,6 +68,7 @@ function paired(label = "Home", editor = false, saved = "", generation = "g", sc
 				getAgentReadiness: ready, ensureAgentReadiness: ready,
 				getAgentModels: { agentId: agent, models: agent === "codex" ? [
 					{ id: "large", label: "Large", isDefault: true, efforts: ["high"] }, { id: "small", label: "Small" },
+					{ id: "worker", label: "Worker model", efforts: ["low", "high"] },
 				] : [] },
 				listAgentAccounts: { accounts: [
 					{ provider: "codex", id: "device-codex", device: true, loggedIn: true, default: true, email: scheduleHost.deviceEmail },
@@ -3583,17 +3584,20 @@ const authoring = {
 const reviewCaps = { ...authoring, agents: [{ ...authoring.agents[0], approvalModes: ["auto", "bypass-permissions"],
 	memoryStatus: "available", memoryScope: "host" }] };
 
-async function openOverview({ failPolicy = false, deviceEmail = "" } = {}) {
+async function openOverview({ failPolicy = false, deviceEmail = "", projectId = "", enabled = false, checkpoint = false } = {}) {
 	const api = paired("Home", false, "", "g", true);
 	api.scheduleHost.failPolicy = failPolicy;
 	api.scheduleHost.deviceEmail = deviceEmail;
 	api.client.reconciled(0);
-	const row = { ...schedule, templateId: "custom", target: "standalone", projectId: "", enabled: false, revision: 1,
+	const row = { ...schedule, templateId: "custom", target: projectId ? "worktree" : "standalone", projectId, enabled, revision: 1,
+		...(checkpoint && { checkpointName: "cursor.txt", checkpointGeneration: 3 }),
 		...(deviceEmail ? { harness: "codex", approvalMode: "default", useMemories: false, memoryScope: "" } :
 			{ harness: "deepseek-harness", approvalMode: "bypass-permissions", useMemories: true, memoryScope: "host" }) };
-	const caps = deviceEmail ? { ...authoring, agents: [
+	const profile = deviceEmail ? { ...authoring, agents: [
 		{ harness: "codex", approvalModes: ["default"], memoryStatus: "available", memoryScope: "host" },
 	] } : reviewCaps;
+	const caps = projectId ? { ...profile, worktree: true, workspaceUpdates: true, workspaceProjects: { [projectId]: "Atlas" },
+		agents: profile.agents.map(agent => ({ ...agent, memoryKey: api.scheduleHost.memory })) } : profile;
 	const app = render(api.view());
 	fireEvent.click(button(/General Chat/));
 	menu("Automations");
@@ -3685,20 +3689,29 @@ it("schedule review retries a failed policy read on overview refresh", async () 
 	expect(button("Resume")).toBeEnabled();
 });
 
-it("schedule review keeps the saved brief open during passive invalidation", async () => {
-	const api = await openOverview();
+it.each(["", "same"])("schedule review keeps the saved brief open during passive invalidation for workspace '%s'", async projectId => {
+	const api = await openOverview({ projectId });
 	vi.useFakeTimers();
+	const launch = { defaults: { worker: api.row.harness, projectId, config: {} } };
+	if (projectId) await api.respond("getTaskLaunch", launch);
+	const resume = button("Resume");
+	expect(resume).toBeEnabled();
 	fireEvent.click(button("Preview full brief"));
 	await act(() => vi.advanceTimersByTimeAsync(300));
-	await api.respond("previewAutomation", api.preview);
+	const repositories = projectId ? [{ name: "__root__", relativePath: ".", remote: "origin", branch: "main" }] : undefined;
+	await api.respond("previewAutomation", { ...api.preview, repositories });
 	const brief = screen.getByText("Your instructions");
 	api.scheduleHost.holdModels = true;
 	await act(async () => { api.client.invalidate("periodic"); await vi.advanceTimersByTimeAsync(600); });
 	expect(brief).toBeVisible();
+	if (projectId) expect(screen.getByRole("dialog", { name: "Agent brief" })).toHaveTextContent("origin/main");
+	expect(resume).toBeDisabled();
 	await api.respond("getAutomation", { automation: api.row });
-	await api.respond("getAutomationCapabilities", reviewCaps);
+	await api.respond("getAutomationCapabilities", api.caps);
+	if (projectId) await api.respond("getTaskLaunch", launch);
 	await api.respond("getAgentModels", { agentId: api.row.harness, models: [] });
 	expect(brief).toBeVisible();
+	expect(resume).toBeEnabled();
 });
 
 it("schedule review compares a conflict with only policy and memories changed", async () => {
@@ -3880,4 +3893,71 @@ it.each(["Back", "interrupted", "recreated"])("schedule review checks memory con
 		await api.respond("getAutomationCapabilities", reviewCaps);
 		expect(api.writes()[1].args).toEqual(api.writes()[0].args);
 	}
+});
+
+it("pauses an archived workspace schedule without authorizing resume for the missing project", async () => {
+	const api = await openOverview({ projectId: "same", enabled: true });
+	api.client.reconciled(0, []);
+	const writes = () => api.calls.filter(call => call.op === "updateAutomation");
+	async function confirm(label: string) {
+		fireEvent.click(button(label));
+		const dialog = screen.getByRole("dialog", { name: label + " this automation?" });
+		await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: label })); });
+	}
+	await confirm("Pause");
+	expect(writes()).toHaveLength(1);
+	expect(writes()[0].args.body).toEqual({ expectedRevision: 1, enabled: false, requestId: expect.any(String) });
+	const paused = { ...api.row, enabled: false, revision: 2 };
+	await api.respond("updateAutomation", { automation: paused });
+	await api.respond("getAutomation", { automation: paused });
+	await api.respond("getAutomationCapabilities", api.caps);
+	const launch = { defaults: { projectId: "same", worker: api.row.harness, config: {} } };
+	await api.respond("getTaskLaunch", launch);
+	await confirm("Resume");
+	await api.respond("getAutomationCapabilities", api.caps);
+	await api.respond("getTaskLaunch", launch);
+	expect(writes()).toHaveLength(1);
+	expect(screen.getByText(/Couldn’t verify the saved login/)).toBeVisible();
+});
+
+it.each([false, true])("reviews inherited effort and retries a prompt-only project save with checkpoint=%s", async checkpoint => {
+	const api = await openOverview({ deviceEmail: "First", projectId: "same", checkpoint });
+	vi.useFakeTimers();
+	const launch = (effort: string) => api.respond("getTaskLaunch", { defaults: {
+		projectId: "same", worker: "codex", config: { model: "worker", effort },
+	} });
+	const writes = () => api.calls.filter(call => call.op === "updateAutomation");
+	await launch("low");
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	await launch("low");
+	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Keep my request" } });
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", { ...api.preview, repositories: [
+		{ name: "__root__", relativePath: ".", remote: "origin", branch: "main" },
+	] });
+	expect(button("Save changes")).toBeEnabled();
+	await act(async () => { fireEvent.click(button("Save changes")); });
+	if (checkpoint) {
+		expect(screen.getByRole("dialog", { name: "Keep checkpoint?" })).toHaveTextContent("Checkpoint cursor.txt (generation 3) will be kept");
+		expect(writes()).toHaveLength(0);
+		await act(async () => { fireEvent.click(button("Keep checkpoint")); });
+	}
+	await api.respond("getAutomationCapabilities", api.caps);
+	await launch("low");
+	expect(writes()).toHaveLength(1);
+	if (checkpoint) expect(writes()[0].args.body).toMatchObject({ prompt: "Keep my request", confirmCheckpointGeneration: 3 });
+	await api.respond("updateAutomation", {}, 504);
+	await api.respond("getAutomation", { automation: checkpoint ? { ...api.row, checkpointGeneration: 4 } : api.row });
+	await api.respond("getAutomationCapabilities", api.caps);
+	await launch("high");
+	expect(button("Retry save")).toBeDisabled();
+	fireEvent.click(button(/Use these defaults.*Worker model.*High/));
+	expect(screen.getByLabelText("Instructions")).toHaveAttribute("readonly");
+	expect(button("Retry save")).toBeEnabled();
+	await act(async () => { fireEvent.click(button("Retry save")); });
+	await api.respond("getAutomationCapabilities", api.caps);
+	await launch("high");
+	expect(writes()).toHaveLength(2);
+	expect(writes()[1].args).toEqual(writes()[0].args);
 });

@@ -2211,7 +2211,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Update a recurring automation
+      summary: Update a recurring automation and its future workspace
       tags:
       - automations
   /api/v1/automations/{automationId}/archive:
@@ -21722,6 +21722,9 @@ components:
           type: array
         harness:
           type: string
+        memoryKey:
+          description: Ephemeral launch memory review key for this agent and workspace.
+          type: string
         memoryScope:
           type: string
         memoryStatus:
@@ -21789,6 +21792,16 @@ components:
         timezoneFormat:
           type: string
         versions:
+          type: boolean
+        workspaceProjects:
+          additionalProperties:
+            type: string
+          description: Active repository and workspace IDs with display names. Preview
+            validates the selected remote branches.
+          type: object
+        workspaceUpdates:
+          description: Can switch a scheduled Chat worker between standalone and worktree
+            on a new revision.
           type: boolean
         worktree:
           description: Use target worktree with a projectId and a scheduled Chat agent.
@@ -34631,6 +34644,11 @@ components:
           type:
           - "null"
           - string
+        projectId:
+          description: Required with worktree. Omit with standalone.
+          type:
+          - "null"
+          - string
         prompt:
           type:
           - "null"
@@ -34641,6 +34659,15 @@ components:
           maxLength: 128
           type: string
         rrule:
+          type:
+          - "null"
+          - string
+        target:
+          description: Changing workspace starts the next checkpoint empty. Confirm
+            the current generation if checkpoints are enabled.
+          enum:
+          - standalone
+          - worktree
           type:
           - "null"
           - string

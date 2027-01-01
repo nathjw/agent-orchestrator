@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { validRepositories } from "../../packages/product-ui/src/schedule-workspace";
 import { HostError, type Automation, type AutomationRun, type AutomationVersion, type AutomationDetailRecord, type PairedClient } from "./client";
 import { instant, localClock } from "./ChatTime";
 import { useLive } from "./discovery";
@@ -38,7 +39,8 @@ export function validDefinition(row: Automation) {
 }
 
 function validVersion(row: AutomationVersion, target: Schedule) {
-	return row && row.automationId === target.automationId && row.projectId === target.projectId &&
+	return row && row.automationId === target.automationId && (row.target === "worktree" ? !!row.projectId && row.kind === "worker" :
+		row.target === "standalone" ? row.projectId === "" && row.kind === "worker" : row.projectId === target.projectId) &&
 		Number.isSafeInteger(row.revision) && row.revision > 0 && date(row.savedAt) && validSettings(row);
 }
 
@@ -46,8 +48,13 @@ const malformed = (operation: string) => new HostError(operation, 0, undefined, 
 
 export async function readAutomation(api: PairedClient, signal: AbortSignal, target: Schedule) {
 	const { body: { automation } } = await api.read("getAutomation", { automationId: target.automationId }, signal);
-	if (!validDefinition(automation) || automation.id !== target.automationId || automation.projectId !== target.projectId ||
-		automation.createdAt !== target.createdAt) throw malformed("getAutomation");
+	if (!validDefinition(automation) || automation.id !== target.automationId || automation.createdAt !== target.createdAt)
+		throw malformed("getAutomation");
+	// A committed PATCH (including one with a lost receipt) can change the
+	// owner of this instance. Only scheduled Chat workers can move.
+	if (automation.projectId !== target.projectId && (automation.kind !== "worker" || automation.mode ||
+		!Number.isSafeInteger(automation.revision) || automation.revision < 1 ||
+		automation.target !== (automation.projectId ? "worktree" : "standalone"))) throw malformed("getAutomation");
 	return automation;
 }
 
@@ -87,6 +94,7 @@ export async function readRun(api: PairedClient, signal: AbortSignal, target: Sc
 		(run.revision ?? null) !== (pin.revision ?? null) ||
 		!cleared && pin.sessionId && run.sessionId !== pin.sessionId ||
 		!Number.isSafeInteger(run.attemptCount) || run.attemptCount < 0 || run.claimedAt != null && !date(run.claimedAt) ||
+		run.repositories !== undefined && (!validRepositories(run.repositories) || settings?.target !== "worktree") ||
 		!optional(brief) || settings !== undefined && (!validVersion(settings, target) || settings.revision !== run.revision) ||
 		turn !== undefined && (!turn || turn.id !== run.id || typeof turn.sessionId !== "string" || !turn.sessionId.trim() ||
 			!cleared && !run.sessionId || owner && turn.sessionId !== owner ||
@@ -183,7 +191,7 @@ export function scheduleClock(timeZone: string, seconds = false) {
 // History only supplies lifecycle status. Resolve historical zones and turn
 // outcomes two at a time, leaving two native slots free for navigation.
 // Retain excerpts only for the loaded occurrences on this connection.
-type Summary = { sessionId?: string; outcome?: Outcome; text?: string; zone?: string; missing?: boolean;
+type Summary = { projectId?: string; repositories?: AutomationDetailRecord["run"]["repositories"]; sessionId?: string; outcome?: Outcome; text?: string; zone?: string; missing?: boolean;
 	files?: NonNullable<AutomationDetailRecord["turn"]>["artifacts"] };
 const summaryKey = (row: AutomationRun) => JSON.stringify([row.id, row.scheduledFor, row.revision, row.sessionId,
 	row.status, row.finishedAt, row.errorMessage, row.stage, row.held, row.startedAt]);
@@ -210,7 +218,7 @@ export function useRunResults(client: PairedClient | undefined, target: Schedule
 			try {
 				const { run, turn, settings } = await readRun(api, signal, target, row);
 				const text = turn?.error || row.errorMessage || turn?.answer;
-				results.set(key, { sessionId: run.sessionId, outcome: turn?.outcome, zone: settings?.timezone,
+				results.set(key, { projectId: settings?.projectId, repositories: run.repositories, sessionId: run.sessionId, outcome: turn?.outcome, zone: settings?.timezone,
 					files: turn?.artifacts, text: text?.trim().slice(0, 240) });
 			} catch {
 				results.set(key, { missing: true });

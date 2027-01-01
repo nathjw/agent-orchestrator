@@ -39,7 +39,7 @@ func (m *Manager) AutomationAgent(ctx context.Context, id domain.ProjectID, h do
 		return a
 	}
 	memory := m.LaunchMemories(ctx, project, h)
-	a.MemoryStatus, a.MemoryScope = memory.Status, memory.Source
+	a.MemoryStatus, a.MemoryScope, a.MemoryKey = memory.Status, memory.Source, memory.Key
 	modes, err := catalog.UnattendedPermissionModes(ctx, h)
 	if err != nil {
 		return a

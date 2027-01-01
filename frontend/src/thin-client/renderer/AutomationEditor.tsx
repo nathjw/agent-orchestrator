@@ -1,3 +1,6 @@
+import { projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
+import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
+import { Repositories } from "./AutomationRepositories";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
@@ -11,10 +14,10 @@ import { useBackNavigation } from "../../renderer/lib/back-navigation";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { eventSummary } from "./AutomationShared";
 import { useAutomationAgent } from "./useAutomationAgent";
-import { AgentFields, AgentSummary } from "./AutomationAgent";
+import { AgentFields, AgentSummary, modelSummary } from "./AutomationAgent";
 import { control, field, multiline, ScheduleFields, Upcoming } from "./AutomationSchedule";
 import {
-	canToggle, changes, describe, editable, memoryLabel, policyLabel, mutation, previewInput, rebase, scheduleError, startEditing, supported,
+	canToggle, changes, describe, editable, policies, memoryLabel, policyError, policyLabel, mutation, previewInput, rebase, scheduleError, startEditing, supported,
 	type Draft, type Editing,
 } from "./automation-draft";
 import {
@@ -25,6 +28,7 @@ type Props = {
 	host: RemoteHost;
 	caps?: Capabilities;
 	checkingCapabilities: boolean;
+	recheckCapabilities: () => Promise<Capabilities | undefined>;
 	edit: Editing;
 	setEdit: (edit: Editing) => void;
 	close: (saved?: Automation) => void;
@@ -37,16 +41,18 @@ function Comparison({ label, draft }: { label: string; draft: Draft }) {
 		<h3 className="font-semibold">{label}</h3>
 		<p>{draft.displayName} · {draft.enabled ? "Active" : "Paused"}</p>
 		<p className="whitespace-pre-wrap">{describe(draft)} · {draft.timezone}</p>
+		<p>{draft.projectId || "No repository"}</p>
 		<p>{[draft.harness, draft.accountId, draft.model, draft.effort].join(" · ")}</p>
 		<p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)}</p>
 		<p className="whitespace-pre-wrap">{draft.prompt}</p>
 	</section>;
 }
 
-export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEdit, close, refresh, reconnect }: Props) {
+export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapabilities, edit, setEdit, close, refresh, reconnect }: Props) {
 	const { base, draft, pending, toggle } = edit;
 	const cache = useQueryClient();
 	const current = useAutomation(host, base?.id ?? "", !!base);
+	const [review, confirm] = useState<ReturnType<typeof scheduleReview>>();
 	const [comparing, setComparing] = useState(false);
 	const [conflict, setConflict] = useState(false);
 	const [error, setError] = useState("");
@@ -87,31 +93,58 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 			initial: draft.harness ? edit.initial : { ...edit.initial, ...initial } });
 	}, [edit, draft, initial, checkingCapabilities, pending, setEdit]);
 	const stale = conflict || !!(base && current.data && current.data.revision !== base.revision);
-	const invalid = caps && !event && scheduleError(draft, caps);
+	const projects = projectChoices(options);
+	const switched = draft.projectId !== edit.initial.projectId;
+	const workspaceError = caps && workspaceIssue(caps, draft.projectId, base?.projectId);
+	const source = selection.choice?.memoryStatus === "available" ? selection.choice.memoryScope : undefined;
+	const reviewMemory = draft.useMemories && (source === "host" || source === "project") &&
+		(source !== draft.memoryScope || edit.memoryKey !== selection.choice?.memoryKey);
+	const invalid = workspaceError || reviewMemory && "Review the new memory source or turn memories off." || caps && !event && scheduleError(draft, caps);
+	useEffect(() => {
+		if (!switched || draft.projectId === null || !caps || checkingCapabilities || !draft.approvalMode || pending || busy || !selection.choice) return;
+		if (!policies(selection.choice).some(mode => mode === draft.approvalMode))
+			setEdit({ ...edit, draft: { ...draft, approvalMode: "" } });
+	}, [switched, caps, checkingCapabilities, draft, pending, busy, selection.choice, edit, setEdit]);
 	const preview = useAutomationPreview(host,
 		available && !event && !pausing && !pending && !stale && !invalid && !loginChanged && selection.valid && caps ? previewInput(edit, caps) : undefined, base);
-	const result = preview.isEnabled && !preview.error ? preview.data : undefined;
+	const result = preview.isEnabled && !preview.error && (!draft.projectId || !preview.isFetching) ? preview.data : undefined;
 	const bytes = new TextEncoder().encode(draft.prompt.trim()).length;
 	const validName = !!draft.displayName.trim() && [...draft.displayName.trim()].length <= 120;
 	const validFields = !preview.isFetching && validName && bytes > 0 && bytes <= 4096 && !!result;
 	const validBase = !base || (!!current.data && !current.error && (toggle ? canToggle(current.data) : editable(current.data)) && summary.length > 0);
-	const ready = available && (pausing || (!loginChanged && !checkingCapabilities && selection.ready)) && (!!pending || (!stale && validBase && (pausing || !!event || validFields)));
+	const ready = available && (pausing || (!loginChanged && !checkingCapabilities && selection.ready && !reviewMemory)) && (!!pending || (!stale && validBase && (pausing || !!event || validFields)));
 	const change = (patch: Partial<Draft>) => {
 		if (sending.current || pending) return;
 		setError("");
 		// An account pick can race the capabilities read that applies defaults.
 		// Remember it immediately, including an explicit empty (CLI) selection.
 		const logins = patch.accountId === undefined ? edit.logins : { ...edit.logins, [selection.harness]: patch.accountId };
-		setEdit({ ...edit, logins, draft: { ...draft, ...patch } });
+		const memoryKey = patch.useMemories === undefined ? edit.memoryKey : patch.useMemories ? selection.choice?.memoryKey : undefined;
+		setEdit({ ...edit, logins, memoryKey, draft: { ...draft, ...patch } });
 	};
 	const submit = async () => {
 		if (!ready || sending.current) return;
-		const write = pending ?? mutation(edit, result);
+		const write = pending ?? mutation(edit, result, review?.generation);
 		sending.current = true;
 		setBusy(true);
 		setError("");
-		setEdit({ ...edit, pending: write });
 		try {
+			// A directory can change without changing the scope. A failed preflight
+			// has not dispatched a write and must not create an uncertain receipt.
+			if (!pausing && draft.useMemories) {
+				const fresh = await recheckCapabilities().catch(() => undefined);
+				const agent = fresh?.agents?.find(a => a.harness === draft.harness);
+				if (!fresh || !supported(fresh) || workspaceIssue(fresh, draft.projectId, base?.projectId) ||
+					!agent || policyError(agent, draft) || agent.memoryKey !== edit.memoryKey) {
+					setError("Could not verify the reviewed memory source and agent. Review settings before saving.");
+					return;
+				}
+			}
+			if (!pausing && selection.recheckDefaults && !await selection.recheckDefaults()) {
+				setError("Check the current project model and effort before saving.");
+				return;
+			}
+			setEdit({ ...edit, pending: write });
 			const saved = await saveAutomation(host, write, base);
 			const key = ["automations", host.hostId, host.url, host.revision];
 			// An idempotent replay returns the original receipt even if another
@@ -127,7 +160,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 				// The host checks PATCH receipts before revisions. A revision conflict
 				// rules out a committed edit, while a proxy rejection leaves it uncertain.
 				const revisionConflict = write.id !== undefined && failure.code === "AUTOMATION_REVISION_CONFLICT";
-				if (pending && !revisionConflict) return;
+				if (pending && !revisionConflict && failure.code !== "CHECKPOINT_CHANGED") return;
 				setEdit({ ...edit, pending: undefined });
 				if (revisionConflict) {
 					setConflict(true);
@@ -141,6 +174,11 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 			setBusy(false);
 		}
 	};
+	const save = () => {
+		const decision = base && !pending && scheduleReview(current.data ?? base, draft);
+		if (decision) confirm(decision);
+		else void submit();
+	};
 	const refreshSettings = () => {
 		refresh();
 		if (!pausing && available) selection.refresh();
@@ -153,7 +191,18 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 		: loginChanged ? "The default login changed. Choose an account and review the approval policy before saving."
 		: pending ? error || (!pausing && selection.problem) : stale ? "Automation changed. Your edits have been kept."
 		: current.error?.message ?? (error || (!pausing && selection.problem));
+	const confirmMemory = reviewMemory && <Button variant="secondary" disabled={checkingCapabilities || busy || !available}
+		onClick={() => {
+			if (pending || toggle) {
+				// Only renew consent for the same scope. Never rewrite a retry.
+				setError("");
+				setEdit({ ...edit, memoryKey: selection.choice?.memoryKey });
+			} else change({ useMemories: true, memoryScope: source });
+		}}>
+		Confirm {source} memories{source === "host" && draft.projectId ? " (fallback)" : ""}
+	</Button>;
 	const feedback = <>
+		{(pending || toggle) && !pausing && source === draft.memoryScope && confirmMemory}
 		{problem && <div role="alert" className="space-x-2 rounded-md bg-warning/10 p-3 text-warning">
 			{problem} {!online && reconnect && <Button variant="secondary" onClick={reconnect}>Reconnect</Button>}
 			{online && (!pending || loginChanged || !selection.ready) && (stale && !toggle && !pending ? <Button variant="secondary" onClick={() => setComparing(true)}>Compare</Button>
@@ -176,7 +225,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 			<strong>{base.displayName}</strong>
 			<p>{event ? eventSummary(event) : `${describe(draft)} · ${draft.timezone}`}</p>
 			{feedback}
-			{!pausing && <p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)} · {selection.accountLabel}</p>}
+			{!pausing && <p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)} · {selection.accountLabel} · {modelSummary(selection)}</p>}
 			{result && <Upcoming preview={result} />}
 			{!pending && preview.error && <p role="alert">{preview.error.message}</p>}
 		</ConfirmDialog>
@@ -191,7 +240,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 			<span className="hidden truncate text-xs text-muted-foreground sm:block">/ {host.label}</span>
 		</>} actions={<>
 			<Button variant="secondary" disabled={busy} onClick={leave}>Cancel</Button>
-			<Button disabled={busy || !ready} onClick={submit}>{action}</Button>
+			<Button disabled={busy || !ready} onClick={save}>{action}</Button>
 		</>} />
 		<div className="@container min-h-0 flex-1 overflow-y-auto text-sm [overflow-wrap:anywhere]">
 			<div className="mx-auto grid max-w-6xl items-start gap-6 p-5 @3xl:grid-cols-[minmax(0,8fr)_minmax(0,5fr)] @3xl:p-8 @5xl:gap-12">
@@ -208,9 +257,23 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 								onChange={e => change({ prompt: e.target.value })} />
 						</label>
 						{draft.prompt && (!bytes || bytes > 4096) && <p role="alert" className="text-destructive">Instructions must be 1 to 4096 bytes. Currently {bytes}.</p>}
-						<fieldset disabled={!available} className="min-w-0 space-y-4">
-							<AgentFields hostId={host.hostId} projectId={base?.projectId} agent={draft} selection={selection} change={change}
-								disabled={!!pending || busy || !available}
+						{options.worktree && (!base || options.workspaceUpdates) && (projects.length > 0 || draft.projectId !== "") &&
+							<fieldset className="min-w-0 space-y-2">
+								<legend className="font-medium">Workspace</legend>
+								<div className="flex gap-2">
+									{(options.standalone ? ["No repository", "Project"] : ["Project"]).map(label => <Button key={label} variant="outline"
+										aria-pressed={label === "Project" ? draft.projectId !== "" : draft.projectId === ""}
+										className="aria-pressed:border-ring aria-pressed:bg-interactive-active"
+										onClick={() => change({ projectId: label === "Project" ? draft.projectId || null : "" })}>{label}</Button>)}
+								</div>
+								{draft.projectId !== "" && <SettingsOptionMenu aria-label="Choose project" triggerClassName={control}
+									value={draft.projectId ?? ""} onChange={projectId => change({ projectId })} searchable
+									options={projects} placeholder={draft.projectId || "Choose a project"} />}
+								{workspaceError && <p role="alert" className="text-warning">{workspaceError}</p>}
+							</fieldset>}
+						<fieldset disabled={!available || draft.projectId === null} className="min-w-0 space-y-4">
+							<AgentFields hostId={host.hostId} projectId={draft.projectId || undefined} agent={draft} selection={selection} change={change}
+								disabled={!!pending || busy || !available || draft.projectId === null}
 								switchAgent={(harness, model = "", effort = "") => {
 									if (sending.current || pending) return;
 									setError("");
@@ -219,6 +282,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 									setEdit({ ...edit, logins, selecting: true, draft: { ...draft, harness, model, effort, accountId: "",
 										approvalMode: "", useMemories: false, memoryScope: "" } });
 								}} />
+							{!pending && confirmMemory}
 							<ScheduleFields draft={draft} change={change} caps={options} preview={result}
 								error={invalid || preview.error?.message} />
 						</fieldset>
@@ -237,7 +301,9 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 								: <p className="text-muted-foreground">{preview.isFetching ? "Checking schedule…" : "Preview unavailable"}</p>}
 						{preview.error && <Button variant="secondary" disabled={!preview.isEnabled} onClick={() => void preview.refetch()}>Retry preview</Button>}
 					</div>
-					<AgentSummary agent={draft} account={selection.accountLabel} projectId={base?.projectId} instructions={result?.workerInstructions} />
+					<AgentSummary modelLabel={modelSummary(selection)} agent={draft.useMemories ? { ...draft, memoryScope: source } : draft} reviewingMemory={reviewMemory}
+						account={selection.accountLabel} projectId={draft.projectId ?? "Choose a project"}
+						repositories={result?.repositories} instructions={result?.workerInstructions} />
 					{base && <div aria-live="polite" className="space-y-2 border-t pt-4">
 						<h2 className="font-semibold">Changes for future runs</h2>
 						{!summary.length && <p className="text-muted-foreground">No changes yet</p>}
@@ -248,6 +314,17 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 			</div>
 		</div>
 		{confirmation}
+		{review && base && <ConfirmDialog open title={review.title} confirmLabel={review.action}
+			description="Future runs start a new conversation. Earlier runs keep their original settings."
+			confirmDisabled={!ready} onOpenChange={open => { if (!open) confirm(undefined); }} onConfirm={() => { confirm(undefined); void submit(); }}>
+			{review.switched && <p>Current · {base.projectId || "No repository"}</p>}
+			<p>Next run · {draft.projectId || "No repository"}</p>
+			{review.warning && <p>{review.warning}</p>}
+			{draft.projectId && <Repositories project={draft.projectId} rows={result?.repositories} />}
+			<p>{selection.accountLabel} · {modelSummary(selection)}</p>
+			<p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)}</p>
+			{summary.filter(line => /^(Memories|Approval policy)/.test(line)).map(line => <p key={line}>{line}</p>)}
+		</ConfirmDialog>}
 		{base && comparing && <ConfirmDialog open title="Automation changed" confirmLabel="Apply my edits to latest" cancelLabel="Keep editing"
 			description="Compare both versions. Applying your edits replaces the fields you changed. Review the result before saving."
 			confirmDisabled={!compareReady || !available} onOpenChange={setComparing} onConfirm={() => {

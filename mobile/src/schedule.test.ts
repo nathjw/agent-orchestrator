@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { scheduleReview } from "../../packages/product-ui/src/schedule-workspace";
 import type { Automation, AutomationCapabilities } from "./client";
 import { available, changes, checkReceipt, editable, initialDraft, modes, ruleText, scheduleIssue, writingIssue } from "./schedule";
 
@@ -58,4 +59,16 @@ it("preserves invalid input, constrains intervals and encodes selected days in h
 	t.rule = "FREQ=DAILY;COUNT=3";
 	expect(scheduleIssue(c, t)).toMatch(/RRULE/);
 	expect(writingIssue("Name", "😀".repeat(1025))).toMatch(/bytes/);
+});
+
+it("requires consent only for checkpoint-sensitive edits in the same workspace", () => {
+	const saved = { ...row, checkpointName: "cursor.txt" };
+	for (const edit of [{ prompt: "New instructions" }, { harness: "deepseek-harness" }, { accountId: "other" },
+		{ model: "other" }, { approvalMode: "auto" }]) {
+		const next = { ...row, ...edit };
+		expect(scheduleReview(saved, next)).toMatchObject({ generation: 0, switched: false, action: "Keep checkpoint" });
+		expect(scheduleReview(row, next)).toBeUndefined();
+	}
+	const timingOnly = { ...row, timezone: "Australia/Brisbane", effort: "low", prompt: "  Read  " };
+	expect(scheduleReview(saved, timingOnly)).toBeUndefined();
 });

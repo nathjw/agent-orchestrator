@@ -53,15 +53,33 @@ class OperationTest {
             (if (name == "updateAutomation") owner else emptyMap()) + ("body" to body))
         assertEquals("/api/v1/automations/capabilities", operation("getAutomationCapabilities").url.encodedPath)
         assertThrows(Exception::class.java) { Operation.from(url, "getAutomationCapabilities", owner) }
+        assertEquals("projectId=lab", Operation.from(url, "getAutomationCapabilities", mapOf("projectId" to "lab")).url.encodedQuery)
+        assertThrows(Exception::class.java) { Operation.from(url, "getAutomationCapabilities", mapOf("projectId" to "../lab")) }
+        assertThrows(Exception::class.java) { call("updateAutomation", pause + ("target" to "standalone")) }
         assertTrue(call("previewAutomation", preview).jsonRead)
         assertTrue(call("previewAutomation", preview - "model" - "effort" + ("accountId" to "")).jsonRead)
         assertThrows(Exception::class.java) { call("createAutomation", create - "approvalMode") }
         assertFalse(call("createAutomation", create).jsonRead)
         assertTrue(call("updateAutomation", pause).patchSettings)
         assertTrue(call("updateAutomation", edit).patchSettings)
+        val generation = "confirmCheckpointGeneration"
+        val move = edit + ("target" to "standalone")
+        assertTrue(call("updateAutomation", move + (generation to 0.0)).patchSettings)
+        assertTrue(call("updateAutomation", edit + (generation to 1.0)).patchSettings)
+        assertThrows(Exception::class.java) { call("updateAutomation", pause + (generation to 1.0)) }
+        assertThrows(Exception::class.java) { call("updateAutomation", move + (generation to -1.0)) }
+        assertThrows(Exception::class.java) { call("updateAutomation", move + (generation to 1.5)) }
+        assertThrows(Exception::class.java) { call("createAutomation", create + (generation to 1.0)) }
         for ((op, body) in listOf("previewAutomation" to preview, "createAutomation" to create, "updateAutomation" to edit)) {
             val memories = body + mapOf("useMemories" to true, "memoryScope" to "host")
             call(op, memories)
+            val project = memories + mapOf("target" to "worktree", "projectId" to "lab")
+            call(op, project)
+            call(op, project + ("memoryScope" to "project"))
+            call(op, memories + ("target" to "standalone"))
+            assertThrows(Exception::class.java) { call(op, project - "projectId") }
+            assertThrows(Exception::class.java) { call(op, project + ("projectId" to "../lab")) }
+            assertThrows(Exception::class.java) { call(op, project + ("branch" to "private")) }
             call(op, body + mapOf("harness" to "deepseek-harness", "approvalMode" to "auto"))
             call(op, body + mapOf("harness" to "claude-code", "approvalMode" to "bypass-permissions"))
             assertThrows(Exception::class.java) { call(op, body - "useMemories" - "memoryScope") }

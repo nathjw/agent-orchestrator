@@ -107,6 +107,10 @@ class AndroidTransportTest {
                 send("2904", "getAutomationCapabilities")
                 val capabilities = next("2904")["body"] as Map<*, *>
                 assertEquals(true, capabilities["standalone"])
+                send("2914", "getAutomationCapabilities", mapOf("projectId" to "lab"))
+                val workspace = next("2914")["body"] as Map<*, *>
+                assertEquals(true, workspace["workspaceUpdates"])
+                assertTrue((workspace["workspaceProjects"] as Map<*, *>).containsKey("lab"))
                 val codex = (capabilities["agents"] as List<*>).filterIsInstance<Map<*, *>>().single { it["harness"] == "codex" }
                 assertEquals(listOf("default"), codex["approvalModes"])
                 assertEquals("host", codex["memoryScope"])
@@ -151,6 +155,21 @@ class AndroidTransportTest {
                 val initialSchedule = scheduleHistory.last() as Map<*, *>
                 assertEquals("Summarise", initialSchedule["prompt"])
                 assertEquals(false, initialSchedule["useMemories"] ?: false)
+                val workspaceFields = mapOf("target" to "worktree", "projectId" to "lab")
+                send("2915", "previewAutomation", mapOf("body" to selection + workspaceFields + digest + ("count" to 1)))
+                val repos = (next("2915")["body"] as Map<*, *>)["repositories"] as List<*>
+                assertEquals("main", (repos.single() as Map<*, *>)["branch"])
+                send("2916", "updateAutomation", digest + ("body" to scheduleEdit + workspaceFields +
+                    mapOf("requestId" to "project", "expectedRevision" to 3)))
+                val attached = (next("2916")["body"] as Map<*, *>)["automation"] as Map<*, *>
+                assertEquals("lab", attached["projectId"])
+                for (field in listOf("harness", "accountId", "model", "effort", "approvalMode", "useMemories", "memoryScope")) {
+                    assertEquals(field, edited[field], attached[field])
+                }
+                send("2917", "updateAutomation", digest + ("body" to scheduleEdit +
+                    mapOf("requestId" to "detach", "expectedRevision" to 4, "target" to "standalone")))
+                val detached = (next("2917")["body"] as Map<*, *>)["automation"] as Map<*, *>
+                assertEquals("", detached["projectId"])
                 send("700", "getInbox", mapOf("view" to "attention", "project" to "", "page" to 1))
                 val entries = (next("700")["body"] as Map<*, *>)["entries"] as List<*>
                 assertTrue(entries.filterIsInstance<Map<*, *>>().any { it["run"] == "routes" && it["kind"] == "gate" })
