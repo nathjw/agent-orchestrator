@@ -26,7 +26,7 @@ export function EventStatus({ row, entry, current, failed, client, refresh, line
 	const pollTime = (value: string) => time.format(Date.parse(value));
 	const status = row.archivedAt ? "Archived" : !client ? "Offline" : failed ? "Source unavailable" : !current || linear?.loading ? "Checking source…" :
 		health?.resyncRequired ? "Coverage gap" : !supported ? "Source unavailable" : !row.enabled ? "Polling paused" :
-		linear ? linearPollStatus(entry.health, "Listening") : entry.source.workflowId ? healthLabel(entry.health) :
+		linear ? linearPollStatus(entry.health) : entry.source.workflowId ? healthLabel(entry.health) :
 			health?.failure ? "Poll failed" : "Listening";
 	return <>
 		<section className="next-schedule">

@@ -437,7 +437,7 @@ function Detail({
 	const card = knownEvent && event && <EventCard linearSummary={linear.summary} workflow={workflowLabel(connectedHost(host.hostId), event.scope)}
 		resource={entry?.source.resource} trigger={event} enabled={item.enabled && !item.archivedAt}
 		status={item.archivedAt || !item.enabled ? "Paused" : checking ? "Checking source…" : stale || unavailableLinear ? "Source unavailable" :
-			isLinear && entry ? linearPollStatus(entry.health, "Listening") : entry?.source.workflowId ? healthLabel(entry.health) : "Listening"} />;
+			isLinear && entry ? linearPollStatus(entry.health) : entry?.source.workflowId ? healthLabel(entry.health) : "Listening"} />;
 	const eventTools = knownEvent && event && <>
 		{checking ? <Loading label="source" /> : <PollStatus item={item} entry={entry} stale={stale} />}
 		{isLinear && <>

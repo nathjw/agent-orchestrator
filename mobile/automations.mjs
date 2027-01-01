@@ -2217,7 +2217,7 @@ async function checkLinearEvents({ page, button, back, shot, before, unfold }) {
 	const [saved] = await page.evaluate(() => window.scheduleWrites);
 	assert.equal(saved.trigger.scope, root + "." + id(3));
 	assert.deepEqual(saved.trigger.filters.map(f => f.value), [{ text: id(1) }, { integer: 1 }, { text: id(4) }]);
-	await page.getByText(/first check sets a baseline/).waitFor();
+	await page.getByText(/Each new or resumed automation.*skips.*first full scan/).waitFor();
 	await page.getByText("Awaiting baseline", { exact: true }).waitFor();
 	await page.evaluate(() => {
 		window.taskSources[1].health = { more: true, gaps: 0, checkedAt: "2026-12-16T22:28:50Z", succeededAt: "2026-12-16T22:28:50Z", nextPollAt: "2026-12-16T22:29:52Z" };
@@ -2229,7 +2229,7 @@ async function checkLinearEvents({ page, button, back, shot, before, unfold }) {
 		window.taskSources[1].health.more = false;
 		window.ordered("");
 	});
-	await page.getByText("Listening", { exact: true }).waitFor();
+	await page.getByText("Last source poll succeeded", { exact: true }).waitFor();
 	await page.getByText("ENG-324 · Label added").waitFor();
 	await page.getByText("ENG-324 · Re-added").waitFor();
 	await shot("linear-checks");
@@ -2248,7 +2248,7 @@ async function checkLinearEvents({ page, button, back, shot, before, unfold }) {
 	await back();
 	await unfold();
 	await button("Checks").tap();
-	await page.getByText("Listening", { exact: true }).waitFor();
+	await page.getByText("Last source poll succeeded", { exact: true }).waitFor();
 	// A rule saved by another client can omit the team predicate.
 	await page.evaluate(() => {
 		const [row] = JSON.parse(sessionStorage.schedules);
@@ -2265,12 +2265,20 @@ async function checkLinearEvents({ page, button, back, shot, before, unfold }) {
 	await back();
 	await button("Overview").tap();
 	await button("Resume").tap();
-	await page.locator("dialog[open]").last().getByRole("button", { name: "Resume", exact: true }).tap();
+	const confirmation = page.locator("dialog[open]").last();
+	await confirmation.getByText(/skips all label additions found in its first full scan/).waitFor();
+	await shot("linear-resume");
+	await confirmation.getByRole("button", { name: "Resume", exact: true }).tap();
 	await button("Pause").waitFor();
 	const resume = await page.evaluate(() => window.scheduleWrites.at(-1));
 	assert.deepEqual(resume, { requestId: resume.requestId, expectedRevision: 2, enabled: true });
 	await button("Checks").tap();
-	await page.getByText("Listening", { exact: true }).waitFor();
+	// Resume keeps the pre-pause source timestamps. No new poll has arrived.
+	await page.getByText("Last source poll succeeded", { exact: true }).waitFor();
+	assert.equal(await page.getByText("Listening", { exact: true }).count(), 0);
+	await page.getByText(/Each new or resumed automation.*skips.*first full scan/).waitFor();
+	await page.locator(".next-schedule").scrollIntoViewIfNeeded();
+	await shot("linear-resumed");
 	await page.evaluate(() => { window.linearDenied = true; });
 	await button("Check connection").tap();
 	await page.getByText(/reconnect the workspace/).waitFor();

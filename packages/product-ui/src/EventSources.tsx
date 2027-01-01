@@ -58,7 +58,7 @@ function Source<T extends Consumer>({ entry: { source, health }, owner, items, c
 		<h3 className="font-semibold">{name}</h3>
 		<p>{!current ? "Last known status · " : ""}{source.discoverWorkflows || source.discoverLinear ? "Host connection" :
 			users.length && !activeUsers && !issue ? "Polling paused" : linear && health.resyncRequired ? "Coverage gap" : linear && issue ? "Check Linear access" :
-			linear ? linearPollStatus(health, "Healthy") : healthLabel(health, source.id)}</p>
+			linear ? linearPollStatus(health) : healthLabel(health, source.id)}</p>
 		{!source.discoverWorkflows && !source.discoverLinear && <>
 			<small className="block text-muted-foreground">Last successful check · {time(health.succeededAt)}</small>
 			<small className="block text-muted-foreground">Next poll · {current && !health.resyncRequired && activeUsers ? time(health.nextPollAt) : "—"}</small>

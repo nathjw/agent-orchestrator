@@ -1,4 +1,4 @@
-import { linearSource } from "../../packages/product-ui/src/linear-source";
+import { linearFirstScan, linearSource } from "../../packages/product-ui/src/linear-source";
 import { useLinearPicker } from "../../packages/product-ui/src/LinearPicker";
 import { useWorkflowPicker } from "../../packages/product-ui/src/WorkflowPicker";
 import { workflowSource } from "../../packages/product-ui/src/workflow-source";
@@ -526,6 +526,7 @@ export function ScheduleState({ unavailableLinear, author, row, current, refresh
 			{access.paused && <span>{pausedLane}</span>}
 			{!pause && review.draftGrant && <><br />{draftPermission({ ...review.draftGrant, markPending: false })}</>}
 			<br />{pause ? pauseEffects : resumeEffects}
+			{!pause && review.trigger?.source === linearSource && <><br />{linearFirstScan}</>}
 			{stale && <span role="alert"><br />Automation changed. Close and check its current status.</span>}
 		</Confirmation>}
 	</>;

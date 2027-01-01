@@ -4,7 +4,8 @@ export const linearSource = "linear.issue.label.added";
 export const linearPermission = "automation.linear.read";
 export const linearTitle = "Linear · Label added";
 export const linearCadence = "Read only · The host checks about once a minute.";
-export const linearBaseline = "The first check sets a baseline. Existing labels don’t trigger runs. A recorded re-add is a new addition. Filters use issue values at observation.";
+export const linearFirstScan = "Each new or resumed automation sets its own baseline. It skips all label additions found in its first full scan.";
+export const linearBaseline = linearFirstScan + " Existing labels don’t trigger runs. A recorded re-add counts as a new addition. Filters use issue values at observation.";
 export const linearCoverage = "Grouped or delayed changes between checks may be missed. No guaranteed delivery or backfill.";
 export const disconnected = "Linear unavailable. Ask the host owner to reconnect the workspace and verify read-only access.";
 export const priorities = ["No priority", "Urgent", "High", "Medium", "Low"];
@@ -72,12 +73,12 @@ export function linearRule(t: Trigger) {
 		.filter(Boolean).join(" · ");
 }
 
-// Each successful page updates succeededAt. Only the last page completes
-// the baseline, and resync leaves the previous success but clears nextPollAt.
-export function linearPollStatus(health: Health, active: "Healthy" | "Listening") {
+// Poll timestamps belong to the shared source. They survive a subscription
+// joining or resuming and cannot tell us when its own baseline is complete.
+export function linearPollStatus(health: Health) {
 	if (health.more) return "Checking more events";
 	if (!health.succeededAt || health.gaps > 0 && !health.nextPollAt) return "Awaiting baseline";
-	return active;
+	return "Last source poll succeeded";
 }
 
 export function linearGuidance(h: Health) {

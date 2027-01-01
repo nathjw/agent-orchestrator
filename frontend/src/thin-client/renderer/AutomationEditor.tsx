@@ -1,4 +1,4 @@
-import { selectedLinear, linearSource, linearGuidance } from "../../../../packages/product-ui/src/linear-source";
+import { selectedLinear, linearFirstScan, linearGuidance } from "../../../../packages/product-ui/src/linear-source";
 import { useLinearPicker } from "../../../../packages/product-ui/src/LinearPicker";
 import { connectedHost } from "../../renderer/lib/host-clients";
 import { selectedWorkflow } from "../../../../packages/product-ui/src/workflow-source";
@@ -327,6 +327,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			<strong>{base.displayName}</strong>
 			<p>{event && base.trigger ? eventSummary(base.trigger) : `${describe(draft)} · ${draft.timezone}`}</p>
 			{feedback}
+			{!pausing && isLinear && <p>{linearFirstScan}</p>}
 			{!pausing && isLinear && !trigger && (linear.continueSearch ?
 				<Button variant="quiet" onClick={linear.continueSearch}>Continue checking Linear</Button> :
 				<p role="alert">{linear.loading ? "Checking Linear access…" : linear.error || eventProblem}</p>)}
@@ -465,7 +466,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 					<div aria-live="polite" className="space-y-3 border-b pb-4">
 						<p className="text-xs text-muted-foreground sm:hidden">{host.label}</p>
 						{event && (trigger && !eventProblem ? <EventCard linearSummary={linear.summary} workflow={picker.selected?.label} resource={entry?.source.resource} trigger={trigger} enabled={draft.enabled}
-							status={draft.enabled ? "Listening after activation" : "Polling paused"} /> : <p className="text-warning">{eventProblem}</p>)}
+							status={!draft.enabled ? "Polling paused" : isLinear ? "Baseline on activation" : "Listening after activation"} /> : <p className="text-warning">{eventProblem}</p>)}
 						{!event && <>
 							<h2 className="font-semibold">{draft.enabled ? "Upcoming runs" : "Schedule preview · Paused"}</h2>
 							{result ? <><Upcoming preview={result} /><p className="text-xs text-muted-foreground">{result.timezone} · {draft.repeat}</p></>

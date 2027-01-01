@@ -3870,7 +3870,7 @@ it("requires confirmation before resyncing only the affected Linear label", asyn
 	await user.click(button("Resume from now"));
 	await screen.findByText(/Resync accepted/);
 	await screen.findByText("Awaiting baseline");
-	expect(screen.queryByText("Healthy")).toBeNull();
+	expect(screen.queryByText("Last source poll succeeded")).toBeNull();
 	expect(resyncs).toEqual([{ source: linearTrigger.source, scope: labelScope, expectedGaps: 2 }]);
 });
 
@@ -3929,4 +3929,27 @@ it("keeps the Linear first poll in progress after a successful partial page", as
 	expect(screen.queryByText("Listening")).toBeNull();
 	await user.click(button("Event sources"));
 	await screen.findByText("Checking more events");
+});
+
+it("reports only the last Linear source poll when resuming without another check", async () => {
+	// The stream keeps its previous timestamps when a subscription starts a new baseline.
+	const health = { ...workflowHealth, nextPollAt: morning.nextRunAt };
+	const { user } = await authoring({ ...subscription, enabled: false, trigger: linearTrigger }, capabilities, (url, request) => {
+		if (url.pathname.endsWith("/sources")) return json({ sources: [linearRoot, {
+			source: { ...linearRoot.source, discoverLinear: false, labelId: linearId(3), scope: labelScope }, health,
+		}] });
+		return linearDiscovery(url, request);
+	});
+	await waitFor(() => expect(button("Resume")).toBeEnabled());
+	await user.click(button("Resume"));
+	await waitFor(() => expect(dialogAction("Resume")).toBeEnabled());
+	expect(screen.getByRole("dialog")).toHaveTextContent(/skips all label additions found in its first full scan/);
+	await user.click(dialogAction("Resume"));
+	await screen.findByRole("button", { name: "Pause" });
+	await screen.findByText("Last source poll succeeded");
+	expect(screen.queryByText("Listening")).toBeNull();
+	expect(screen.getByText(/Each new or resumed automation.*skips.*first full scan/)).toBeVisible();
+	await user.click(screen.getByRole("tab", { name: "Checks" }));
+	await screen.findByText("Last source poll succeeded");
+	expect(screen.queryByText("Listening")).toBeNull();
 });
