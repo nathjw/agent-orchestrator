@@ -672,6 +672,7 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await button("Save changes").tap();
 	await panel.getByText("origin/main").waitFor();
 	await panel.getByText(/Checkpoint state.md .*will start empty/).waitFor();
+	await panel.getByText(/Queued runs .*will fail before a worker starts/).waitFor();
 	await shot("switch");
 	await back();
 	await button("Save changes").tap();
@@ -689,6 +690,21 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	for (const k of ["accountId", "harness", "model", "effort", "approvalMode", "useMemories"]) assert.equal(switched[k], created[k]);
 	assert.equal(switched.memoryScope, "project");
 	await button("Edit").tap();
+	await prompt.fill("Review changes since the last checkpoint");
+	await button(/Confirm project memories/).tap();
+	await button("Save changes").tap();
+	await panel.getByText(/Checkpoint state.md .*will be kept/).waitFor();
+	await shot("keep-checkpoint");
+	await page.evaluate(() => { window.dropScheduleReceipt = true; });
+	await button("Keep checkpoint").tap();
+	await page.getByText(/Save unconfirmed/).waitFor();
+	const pendingEdit = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.equal(pendingEdit.confirmCheckpointGeneration, 4);
+	assert.equal(pendingEdit.projectId, "lab-0");
+	await button("Retry save").tap();
+	await button("Edit").waitFor();
+	assert.deepEqual(await page.evaluate(() => window.scheduleWrites.slice(-2)), [pendingEdit, pendingEdit]);
+	await button("Edit").tap();
 	await button(/^lab-0 Private checkout/).tap();
 	await button("No repository").tap();
 	await tick.tap();
@@ -698,7 +714,7 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await button("Edit").waitFor();
 	const detached = await page.evaluate(() => window.scheduleWrites.at(-1));
 	assert.equal(detached.target, "standalone");
-	assert.equal(detached.confirmCheckpointGeneration, 4);
+	assert.equal(detached.confirmCheckpointGeneration, 5);
 	assert.ok(!("projectId" in detached));
 	assert.equal(detached.memoryScope, "host");
 	// Record an unexpected human request, then edit the next launch. The

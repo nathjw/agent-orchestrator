@@ -65,7 +65,8 @@ class OperationTest {
         val generation = "confirmCheckpointGeneration"
         val move = edit + ("target" to "standalone")
         assertTrue(call("updateAutomation", move + (generation to 0.0)).patchSettings)
-        assertThrows(Exception::class.java) { call("updateAutomation", edit + (generation to 1.0)) }
+        assertTrue(call("updateAutomation", edit + (generation to 1.0)).patchSettings)
+        assertThrows(Exception::class.java) { call("updateAutomation", pause + (generation to 1.0)) }
         assertThrows(Exception::class.java) { call("updateAutomation", move + (generation to -1.0)) }
         assertThrows(Exception::class.java) { call("updateAutomation", move + (generation to 1.5)) }
         assertThrows(Exception::class.java) { call("createAutomation", create + (generation to 1.0)) }

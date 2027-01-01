@@ -3584,12 +3584,13 @@ const authoring = {
 const reviewCaps = { ...authoring, agents: [{ ...authoring.agents[0], approvalModes: ["auto", "bypass-permissions"],
 	memoryStatus: "available", memoryScope: "host" }] };
 
-async function openOverview({ failPolicy = false, deviceEmail = "", projectId = "", enabled = false } = {}) {
+async function openOverview({ failPolicy = false, deviceEmail = "", projectId = "", enabled = false, checkpoint = false } = {}) {
 	const api = paired("Home", false, "", "g", true);
 	api.scheduleHost.failPolicy = failPolicy;
 	api.scheduleHost.deviceEmail = deviceEmail;
 	api.client.reconciled(0);
 	const row = { ...schedule, templateId: "custom", target: projectId ? "worktree" : "standalone", projectId, enabled, revision: 1,
+		...(checkpoint && { checkpointName: "cursor.txt", checkpointGeneration: 3 }),
 		...(deviceEmail ? { harness: "codex", approvalMode: "default", useMemories: false, memoryScope: "" } :
 			{ harness: "deepseek-harness", approvalMode: "bypass-permissions", useMemories: true, memoryScope: "host" }) };
 	const profile = deviceEmail ? { ...authoring, agents: [
@@ -3919,8 +3920,8 @@ it("pauses an archived workspace schedule without authorizing resume for the mis
 	expect(screen.getByText(/Couldn’t verify the saved login/)).toBeVisible();
 });
 
-it("reviews new inherited effort before retrying an unchanged project save", async () => {
-	const api = await openOverview({ deviceEmail: "First", projectId: "same" });
+it.each([false, true])("reviews inherited effort and retries a prompt-only project save with checkpoint=%s", async checkpoint => {
+	const api = await openOverview({ deviceEmail: "First", projectId: "same", checkpoint });
 	vi.useFakeTimers();
 	const launch = (effort: string) => api.respond("getTaskLaunch", { defaults: {
 		projectId: "same", worker: "codex", config: { model: "worker", effort },
@@ -3937,11 +3938,17 @@ it("reviews new inherited effort before retrying an unchanged project save", asy
 	] });
 	expect(button("Save changes")).toBeEnabled();
 	await act(async () => { fireEvent.click(button("Save changes")); });
+	if (checkpoint) {
+		expect(screen.getByRole("dialog", { name: "Keep checkpoint?" })).toHaveTextContent("Checkpoint cursor.txt (generation 3) will be kept");
+		expect(writes()).toHaveLength(0);
+		await act(async () => { fireEvent.click(button("Keep checkpoint")); });
+	}
 	await api.respond("getAutomationCapabilities", api.caps);
 	await launch("low");
 	expect(writes()).toHaveLength(1);
+	if (checkpoint) expect(writes()[0].args.body).toMatchObject({ prompt: "Keep my request", confirmCheckpointGeneration: 3 });
 	await api.respond("updateAutomation", {}, 504);
-	await api.respond("getAutomation", { automation: api.row });
+	await api.respond("getAutomation", { automation: checkpoint ? { ...api.row, checkpointGeneration: 4 } : api.row });
 	await api.respond("getAutomationCapabilities", api.caps);
 	await launch("high");
 	expect(button("Retry save")).toBeDisabled();

@@ -240,7 +240,29 @@ func testCheckpoint(t *testing.T, project, memories bool) {
 			require.Equal(t, definition.Automation.Checkpoint, page.Automations[0].Checkpoint)
 		}
 	}
+	if project && memories {
+		// A new prompt in the same workspace needs consent to keep the file.
+		edit := fmt.Sprintf(`{"requestId":"prompt","expectedRevision":%d,"prompt":"Summarize the changes"`, a.Revision)
+		scheduleRequest(t, host.router, "PATCH", base, edit+`}`, 409, nil)
+		var before, after controllers.AutomationCheckpointPreviewResponse
+		scheduleRequest(t, host.router, "GET", base+"/checkpoint/cursor.txt", "", 200, &before)
+		confirm := edit + fmt.Sprintf(`,"confirmCheckpointGeneration":%d}`, before.Checkpoint.Generation)
+		for range 2 {
+			scheduleRequest(t, host.router, "PATCH", base, confirm, 200, nil)
+		}
+		scheduleRequest(t, host.router, "GET", base+"/checkpoint/cursor.txt", "", 200, &after)
+		require.NotEmpty(t, before.Text)
+		require.Equal(t, before.Text, after.Text)
+		require.Equal(t, before.Checkpoint.Inputs, after.Checkpoint.Inputs)
+		require.Equal(t, before.Checkpoint.Generation+1, after.Checkpoint.Generation)
+	}
 	if project && !memories {
+		now = now.Add(time.Minute)
+		require.NoError(t, host.svc.Reconcile(ctx))
+		page, err := host.svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: a.ID})
+		require.NoError(t, err)
+		queued := page.Items[0]
+		require.Equal(t, domain.AutomationRunPending, queued.Status)
 		// Moving the schedule must not expose the project's last checkpoint
 		// to a fresh standalone session. Keep the earlier run's receipt.
 		move := fmt.Sprintf(`{"requestId":"move","expectedRevision":%d,"target":"standalone"`, a.Revision)
@@ -261,6 +283,15 @@ func testCheckpoint(t *testing.T, project, memories bool) {
 		scheduleRequest(t, host.router, "GET", base+"/runs/"+string(saved.RunID), "", 200, &detail)
 		require.Equal(t, "p", detail.Settings.ProjectID)
 		require.Equal(t, []domain.CheckpointRef{saved}, detail.Run.Checkpoint.Outputs)
+
+		require.NoError(t, host.svc.Tick(ctx, now))
+		blocked, err := host.svc.Detail(ctx, a.ID, queued.ID)
+		require.NoError(t, err)
+		require.Equal(t, domain.AutomationRunFailed, blocked.Run.Status)
+		require.Equal(t, "checkpoint-input", blocked.Run.Stage)
+		require.Equal(t, "superseded", blocked.Run.Checkpoint.Status)
+		require.Nil(t, blocked.Run.SessionID)
+		require.Empty(t, host.calls)
 	}
 	data, err := os.ReadFile(index)
 	require.NoError(t, err)

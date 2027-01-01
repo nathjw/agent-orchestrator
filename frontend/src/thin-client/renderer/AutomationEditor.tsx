@@ -1,4 +1,4 @@
-import { projectChoices, workspaceIssue, workspaceReview } from "../../../../packages/product-ui/src/schedule-workspace";
+import { projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import { Repositories } from "./AutomationRepositories";
 import { useQueryClient } from "@tanstack/react-query";
@@ -52,7 +52,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const { base, draft, pending, toggle } = edit;
 	const cache = useQueryClient();
 	const current = useAutomation(host, base?.id ?? "", !!base);
-	const [confirmWorkspace, confirm] = useState<ReturnType<typeof workspaceReview>>();
+	const [review, confirm] = useState<ReturnType<typeof scheduleReview>>();
 	const [comparing, setComparing] = useState(false);
 	const [conflict, setConflict] = useState(false);
 	const [error, setError] = useState("");
@@ -124,7 +124,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	};
 	const submit = async () => {
 		if (!ready || sending.current) return;
-		const write = pending ?? mutation(edit, result, confirmWorkspace?.generation);
+		const write = pending ?? mutation(edit, result, review?.generation);
 		sending.current = true;
 		setBusy(true);
 		setError("");
@@ -173,6 +173,11 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			sending.current = false;
 			setBusy(false);
 		}
+	};
+	const save = () => {
+		const decision = base && !pending && scheduleReview(current.data ?? base, draft);
+		if (decision) confirm(decision);
+		else void submit();
 	};
 	const refreshSettings = () => {
 		refresh();
@@ -235,7 +240,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			<span className="hidden truncate text-xs text-muted-foreground sm:block">/ {host.label}</span>
 		</>} actions={<>
 			<Button variant="secondary" disabled={busy} onClick={leave}>Cancel</Button>
-			<Button disabled={busy || !ready} onClick={() => base && switched && !pending ? confirm(workspaceReview(current.data ?? base)) : void submit()}>{action}</Button>
+			<Button disabled={busy || !ready} onClick={save}>{action}</Button>
 		</>} />
 		<div className="@container min-h-0 flex-1 overflow-y-auto text-sm [overflow-wrap:anywhere]">
 			<div className="mx-auto grid max-w-6xl items-start gap-6 p-5 @3xl:grid-cols-[minmax(0,8fr)_minmax(0,5fr)] @3xl:p-8 @5xl:gap-12">
@@ -309,12 +314,12 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			</div>
 		</div>
 		{confirmation}
-		{confirmWorkspace && base && <ConfirmDialog open title="Change workspace?" confirmLabel="Change workspace"
+		{review && base && <ConfirmDialog open title={review.title} confirmLabel={review.action}
 			description="Future runs start a new conversation. Earlier runs keep their original settings."
 			confirmDisabled={!ready} onOpenChange={open => { if (!open) confirm(undefined); }} onConfirm={() => { confirm(undefined); void submit(); }}>
-			<p>Current · {base.projectId || "No repository"}</p>
+			{review.switched && <p>Current · {base.projectId || "No repository"}</p>}
 			<p>Next run · {draft.projectId || "No repository"}</p>
-			{confirmWorkspace.warning && <p>{confirmWorkspace.warning}</p>}
+			{review.warning && <p>{review.warning}</p>}
 			{draft.projectId && <Repositories project={draft.projectId} rows={result?.repositories} />}
 			<p>{selection.accountLabel} · {modelSummary(selection)}</p>
 			<p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)}</p>

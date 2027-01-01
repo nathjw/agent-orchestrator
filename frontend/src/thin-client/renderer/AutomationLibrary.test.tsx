@@ -1671,6 +1671,7 @@ it("switches the signed-in Codex schedule both ways, reviewing memory and preser
 	expect(previews.at(-1)).toMatchObject({ ...identity, target: "worktree", projectId: "demo", memoryScope: "project" });
 	await user.click(button("Save changes"));
 	expect(screen.getByRole("dialog")).toHaveTextContent("Checkpoint state.md (generation 3) will start empty");
+	expect(screen.getByRole("dialog")).toHaveTextContent("Queued runs using the previous checkpoint will fail before a worker starts.");
 	expect(writes).toHaveLength(0);
 	back();
 	await waitFor(() => expect(button("Save changes")).toHaveFocus());
@@ -1807,6 +1808,39 @@ it("reconfirms the rotated memory key after a restart without unlocking or rewri
 	await screen.findByText("Next run");
 	expect(writes).toHaveLength(2);
 	expect(writes[1]).toEqual(writes[0]);
+});
+
+it("reviews the retained checkpoint after another client makes the same workspace move", async () => {
+	const caps = { ...capabilities, workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const initial = { ...standalone, checkpointName: "cursor.txt", checkpointGeneration: 3 };
+	const { user, server, writes } = await authoring(initial, caps);
+	await user.click(button("Edit"));
+	input("Instructions", "Check updated files");
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	server.save.mockImplementationOnce(async () => {
+		server.item = { ...initial, revision: 2, projectId: "demo", target: "worktree", checkpointGeneration: 4 };
+		return json({ code: "AUTOMATION_REVISION_CONFLICT", message: "Changed" }, 409);
+	});
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await screen.findByText(/Current on host · v2/);
+	await user.click(button("Apply my edits to latest"));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	const review = screen.getByRole("dialog");
+	expect(review).toHaveTextContent("Checkpoint cursor.txt (generation 4) will be kept");
+	expect(review).not.toHaveTextContent("start empty");
+	expect(writes).toHaveLength(1);
+	server.save.mockRejectedValueOnce(new TypeError("lost receipt"));
+	await user.click(button("Keep checkpoint"));
+	await screen.findByText(/Save unconfirmed/);
+	expect(writes[1]).toEqual({ prompt: "Check updated files", confirmCheckpointGeneration: 4, expectedRevision: 2, requestId: expect.any(String) });
+	await user.click(button("Check save"));
+	await screen.findByText("Next run");
+	expect(writes[2]).toEqual(writes[1]);
 });
 
 it("keeps a concurrent policy reduction when rebasing a workspace-only change", async () => {

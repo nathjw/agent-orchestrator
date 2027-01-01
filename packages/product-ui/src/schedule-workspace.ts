@@ -10,13 +10,30 @@ export function workspaceFields(project: Workspace): WorkspaceFields {
 	return project ? { target: "worktree", projectId: project } : { target: "standalone" };
 }
 
-// Snapshot this when the confirmation opens. A run can replace the checkpoint
-// without changing the schedule revision.
-export function workspaceReview(row: { checkpointName?: string; checkpointGeneration?: number }) {
+type ScheduleRecipient = {
+	projectId: Workspace;
+	prompt: string;
+	harness?: string;
+	accountId?: string;
+	model?: string;
+	approvalMode?: string;
+};
+
+// Mirror the host's checkpointChange for the fields these editors can change.
+// Snapshot the generation when opening the dialog. A run can replace the
+// checkpoint without changing the schedule revision.
+export function scheduleReview(row: ScheduleRecipient & { checkpointName?: string; checkpointGeneration?: number }, next: ScheduleRecipient) {
+	const switched = next.projectId !== row.projectId;
+	const recipientChanged = (["harness", "accountId", "model", "approvalMode"] as const)
+		.some(key => (next[key] ?? "") !== (row[key] ?? ""));
+	if (!switched && (!row.checkpointName || !recipientChanged && next.prompt.trim() === row.prompt)) return;
 	const generation = row.checkpointName ? row.checkpointGeneration ?? 0 : undefined;
+	const effect = switched ? "will start empty in the new workspace" : "will be kept for the updated schedule";
 	return {
-		generation,
-		warning: row.checkpointName && `Checkpoint ${row.checkpointName} (generation ${generation}) will start empty in the new workspace. Earlier runs keep their files.`,
+		switched, generation,
+		title: switched ? "Change workspace?" : "Keep checkpoint?",
+		action: switched ? "Change workspace" : "Keep checkpoint",
+		warning: row.checkpointName && `Checkpoint ${row.checkpointName} (generation ${generation}) ${effect}. Queued runs using the previous checkpoint will fail before a worker starts. Earlier runs keep their files.`,
 	};
 }
 

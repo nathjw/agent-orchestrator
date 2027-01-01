@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
-import { projectChoices, workspaceFields, workspaceIssue, workspaceReview } from "../../packages/product-ui/src/schedule-workspace";
+import { projectChoices, scheduleReview, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
 import { BriefEditor } from "./BriefEditor";
 import { AgentBrief, Checkouts, scheduleSections, timingLabel } from "./ScheduleSettings";
 import { Confirmation, Sheet } from "./Surface";
@@ -125,8 +125,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		lifetime.current = controller;
 		return () => controller.abort();
 	}, []);
-	const [panel, show] = useState<"discard" | "compare" | "brief" | { workspace: ReturnType<typeof workspaceReview> }>();
-	const review = typeof panel === "object" ? panel.workspace : undefined;
+	const [panel, show] = useState<"discard" | "compare" | "brief" | ReturnType<typeof scheduleReview>>();
+	const review = typeof panel === "object" ? panel : undefined;
 	const [error, report] = useState("");
 	const conflict = !!base && !!row && row.revision !== base.revision;
 	const supported = c && !workspaceError && (!project || bridgeIdentifier(project)) && current && (!target || row && editable(row, c));
@@ -174,6 +174,11 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		if (pending || !c || title !== (row?.displayName ?? "") || prompt !== (row?.prompt ?? "") ||
 			JSON.stringify(original) !== JSON.stringify({ ...draft, resolved: undefined })) show("discard");
 		else clear();
+	}
+	function saveChanges() {
+		const decision = base && row && !pending && scheduleReview(row, { ...profile, projectId, prompt });
+		if (decision) show(decision);
+		else void submit();
 	}
 	async function submit() {
 		if (!allowed || !client || lock.current || !client.writable) return;
@@ -276,16 +281,16 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			{error && !conflict && <p role="alert">{error}</p>}
 		</>}
 		actions={<><button className="secondary" disabled={saving} onClick={cancel}>Cancel</button>
-			<button disabled={!allowed} onClick={() => base && switched && !pending && row ? show({ workspace: workspaceReview(row) }) : void submit()}>{saving ? "Saving…" : pending ? "Retry save" : base ? "Save changes" : "Create automation"}</button></>}
+			<button disabled={!allowed} onClick={saveChanges}>{saving ? "Saving…" : pending ? "Retry save" : base ? "Save changes" : "Create automation"}</button></>}
 		more={done => <>
 			<button className="ghost" disabled={!preview || !prompt.trim()} onClick={() => { done(); show("brief"); }}><FileText />Preview full brief</button>
 			<button className="ghost danger" disabled={saving} onClick={() => { done(); show("discard"); }}><Trash2 />Discard edits</button>
 		</>}>
-		{review && <Sheet title="Change workspace?" close={dismiss} actions={<>
+		{review && <Sheet title={review.title} close={dismiss} actions={<>
 			<button className="secondary" onClick={dismiss}>Cancel</button>
-			<button disabled={!allowed} onClick={() => { dismiss(); void submit(); }}>Change workspace</button>
+			<button disabled={!allowed} onClick={() => { dismiss(); void submit(); }}>{review.action}</button>
 		</>}>
-			<strong>Current · {base?.projectId || "No repository"}</strong>
+			{review.switched && <strong>Current · {base?.projectId || "No repository"}</strong>}
 			<p>Next run · {project || "No repository"}</p>
 			{review.warning && <p>{review.warning}</p>}
 			<Checkouts project={project} rows={preview?.repositories} />
