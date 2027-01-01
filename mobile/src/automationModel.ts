@@ -1,3 +1,4 @@
+import { conversationSource } from "../../packages/product-ui/src/schedule-conversation";
 import { useEffect, useState } from "react";
 import { reports, saveFailed, saveFailureLabel } from "../../packages/product-ui/src/schedule-file";
 import { validRepositories } from "../../packages/product-ui/src/schedule-workspace";
@@ -34,6 +35,7 @@ function validSettings(row: Automation | AutomationVersion) {
 		[row.displayName, row.prompt, ...(row.trigger && row.trigger.kind !== "timer" ? [] : [row.timezone, row.rrule])].every(value => typeof value === "string" && value.trim()) &&
 		(row.kind === "worker" || row.kind === "orchestrator") &&
 		[row.target, row.model, row.mode, row.effort, row.harness, row.accountId, row.templateId, row.useCase, row.approvalMode, row.memoryScope, row.checkpointName].every(optional) &&
+		[row.continueConversation, row.compactAfterSuccess].every(v => v === undefined || typeof v === "boolean") &&
 		(row.useMemories === undefined || typeof row.useMemories === "boolean");
 }
 
@@ -89,6 +91,18 @@ export async function versionPage(api: PairedClient, signal: AbortSignal, cursor
 	if (!Array.isArray(body.versions) || !body.versions.every(row => validVersion(row, target)))
 		throw malformed("listAutomationVersions");
 	return { rows: body.versions.map(row => ({ ...row, id: String(row.revision) })), cursor: body.nextCursor };
+}
+
+export function useConversationSource(client?: PairedClient, row?: Automation) {
+	const ref = row?.checkpoint?.conversationInput;
+	const enabled = row && ref && row.checkpoint?.status === "ready" && bridgeIdentifier(ref.runId);
+	const result = useLive(enabled ? client : undefined, row?.projectId ?? "",
+		JSON.stringify(["conversation-source", row?.id, row?.checkpointGeneration, ref]), async (api, signal) => {
+			if (!row || !ref) return null;
+			const { body: { run } } = await api.read("getAutomationRun", { automationId: row.id, runId: ref.runId }, signal);
+			return validRun(run) && run.automationId === row.id ? conversationSource(ref, run) ?? null : null;
+		}, { watch: false });
+	return result.verified ? result.value ?? undefined : undefined;
 }
 
 export type RunPin = NonNullable<Schedule["run"]>;

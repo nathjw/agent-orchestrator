@@ -1,7 +1,10 @@
+import { openComposerModelPicker } from "../../renderer/lib/composer-shortcuts";
+import { compactHelp, conversationIssue, conversationLabel, conversationSupport, conversationProblem, memoryHistory } from "../../../../packages/product-ui/src/schedule-conversation";
 import { pauseEffects, resumeEffects } from "../../../../packages/product-ui/src/automation-control";
 import { fileIssue, filePolicy, reportsPolicy, supportsFile, unsupportedFile } from "../../../../packages/product-ui/src/schedule-file";
-import { draftPermission, projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
+import { disposable, draftPermission, projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
+import { AutomationControls } from "./AutomationControls";
 import { Repositories } from "./AutomationRepositories";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
@@ -23,7 +26,7 @@ import {
 	type Draft, type Editing,
 } from "./automation-draft";
 import {
-	SaveRejected, saveAutomation, useAutomation, useAutomationPreview, type Automation, type Capabilities,
+	ConversationError, SaveRejected, saveAutomation, useAutomation, useConversationSource, useAutomationPreview, type Automation, type Capabilities,
 } from "./automation-queries";
 
 type Props = {
@@ -46,6 +49,7 @@ function Comparison({ label, draft }: { label: string; draft: Draft }) {
 		<p>{draft.projectId || "No repository"}</p>
 		<p>{[draft.harness, draft.accountId, draft.model, draft.effort].join(" · ")}</p>
 		<p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)}</p>
+		<p>{conversationLabel(draft)}</p>
 		<p>Saved file · {draft.savedFile ?? "Off"}</p>
 		<p className="whitespace-pre-wrap">{draft.prompt}</p>
 	</section>;
@@ -102,22 +106,32 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const source = selection.choice?.memoryStatus === "available" ? selection.choice.memoryScope : undefined;
 	const reviewMemory = draft.useMemories && (source === "host" || source === "project") &&
 		(source !== draft.memoryScope || edit.memoryKey !== selection.choice?.memoryKey);
+	const chatSupport = conversationSupport(selection.choice);
+	// The daemon looks up receipts before rejecting a stale revision or
+	// checking a new turn. Still verify current capabilities and login.
+	const guardedRetry = pending?.write.id !== undefined && (pending.write.body.confirmCheckpointGeneration != null ||
+		base && current.data && current.data.revision > base.revision);
+	const conversationBase = guardedRetry ? undefined : current.data ?? base;
+	const chatProblem = caps && conversationProblem(selection.choice, draft, conversationBase);
+	const chatError = chatProblem?.message;
+	const chatSource = useConversationSource(host, current.data, !!caps?.runDetail && draft.continueConversation && !switched);
 	const fileError = supportsFile(options) ? fileIssue(draft.savedFile, options)
 		: draft.savedFile !== edit.initial.savedFile ? unsupportedFile : undefined;
-	const invalid = fileError || workspaceError || reviewMemory && "Review the new memory source or turn memories off." || caps && !event && scheduleError(draft, caps);
+	const invalid = chatError || fileError || workspaceError || reviewMemory && "Review the new memory source or turn memories off." || caps && !event && scheduleError(draft, caps);
 	useEffect(() => {
 		if (!switched || draft.projectId === null || !caps || checkingCapabilities || !draft.approvalMode || pending || busy || !selection.choice) return;
 		if (!policies(selection.choice).some(mode => mode === draft.approvalMode))
 			setEdit({ ...edit, draft: { ...draft, approvalMode: "" } });
 	}, [switched, caps, checkingCapabilities, draft, pending, busy, selection.choice, edit, setEdit]);
 	const preview = useAutomationPreview(host,
-		available && !event && !pausing && !pending && !stale && !invalid && !loginChanged && selection.valid && caps ? previewInput(edit, caps) : undefined, base);
+		available && !event && !pausing && !pending && !stale && !invalid && !loginChanged && selection.valid && caps ? previewInput(edit, caps) : undefined, current.data ?? base);
+	const contextProblem = chatProblem ?? (draft.continueConversation && preview.error instanceof ConversationError && preview.error.problem);
 	const result = preview.isEnabled && !preview.error && (!draft.projectId || !preview.isFetching) ? preview.data : undefined;
 	const bytes = new TextEncoder().encode(draft.prompt.trim()).length;
 	const validName = !!draft.displayName.trim() && [...draft.displayName.trim()].length <= 120;
 	const validFields = !preview.isFetching && validName && bytes > 0 && bytes <= 4096 && !!result;
 	const validBase = !base || (!!current.data && !current.error && (toggle ? canToggle(current.data) : editable(current.data)) && summary.length > 0);
-	const ready = available && (pausing || (!loginChanged && !checkingCapabilities && selection.ready && !reviewMemory)) && (!!pending || (!stale && validBase && (pausing || !!event || validFields)));
+	const ready = available && (pausing || (!loginChanged && !checkingCapabilities && selection.ready && !reviewMemory && !chatError)) && (!!pending || (!stale && validBase && (pausing || !!event || validFields)));
 	const change = (patch: Partial<Draft>) => {
 		if (sending.current || pending) return;
 		setError("");
@@ -129,31 +143,41 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	};
 	const submit = async () => {
 		if (!ready || sending.current) return;
-		const write = pending ?? mutation(edit, result, review?.generation);
+		const attempt = pending ?? { write: mutation(edit, result, review?.generation), loginKey: selection.loginKey };
+		const { write } = attempt;
 		sending.current = true;
 		setBusy(true);
 		setError("");
 		try {
 			// A directory can change without changing the scope. A failed preflight
 			// has not dispatched a write and must not create an uncertain receipt.
-			if (!pausing && (draft.useMemories || write.body.checkpointName != null)) {
+			if (!pausing && (draft.continueConversation || draft.useMemories || write.body.checkpointName != null)) {
 				const fresh = await recheckCapabilities().catch(() => undefined);
 				if (write.body.checkpointName != null && !supportsFile(fresh)) {
 					setError("Could not verify saved file support. Refresh the host settings.");
 					return;
 				}
 				const agent = fresh?.agents?.find(a => a.harness === draft.harness);
+				if (fresh && conversationIssue(agent, draft, conversationBase)) {
+					setError("Conversation support changed. Review run context before saving.");
+					return;
+				}
 				if (!fresh || !supported(fresh) || workspaceIssue(fresh, draft.projectId, base?.projectId) ||
 					draft.useMemories && (!agent || policyError(agent, draft) || agent.memoryKey !== edit.memoryKey)) {
 					setError("Could not verify the reviewed memory source and agent. Review settings before saving.");
 					return;
 				}
 			}
+			if (!pausing && draft.continueConversation && !await selection.recheckLogin(attempt.loginKey)) {
+				setError(pending ? "The login changed. Restore the reviewed login before checking this save." :
+					"The login changed. Check the account before continuing this conversation.");
+				return;
+			}
 			if (!pausing && selection.recheckDefaults && !await selection.recheckDefaults()) {
 				setError("Check the current project model and effort before saving.");
 				return;
 			}
-			setEdit({ ...edit, pending: write });
+			setEdit({ ...edit, pending: attempt });
 			const saved = await saveAutomation(host, write, base);
 			const key = ["automations", host.hostId, host.url, host.revision];
 			// An idempotent replay returns the original receipt even if another
@@ -166,10 +190,11 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		} catch (failure) {
 			if (failure instanceof SaveRejected) {
 				setError(failure.message);
-				// The host checks PATCH receipts before revisions. A revision conflict
-				// rules out a committed edit, while a proxy rejection leaves it uncertain.
+				// The host checks PATCH receipts before revision, conversation
+				// compatibility and generation. A proxy rejection is still uncertain.
 				const revisionConflict = write.id !== undefined && failure.code === "AUTOMATION_REVISION_CONFLICT";
-				if (pending && !revisionConflict && failure.code !== "CHECKPOINT_CHANGED") return;
+				const incompatible = write.id !== undefined && failure.status === 409 && failure.code === "CONVERSATION_INCOMPATIBLE";
+				if (pending && !revisionConflict && !incompatible && failure.code !== "CHECKPOINT_CHANGED") return;
 				setEdit({ ...edit, pending: undefined });
 				if (revisionConflict) {
 					setConflict(true);
@@ -183,6 +208,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			setBusy(false);
 		}
 	};
+	const staleReview = review?.generation !== undefined && review.generation !== (current.data?.checkpointGeneration ?? 0);
 	const save = () => {
 		const decision = base && !pending && scheduleReview(current.data ?? base, draft);
 		if (decision) confirm(decision);
@@ -235,6 +261,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			{!pausing && base.draftGrant && <p>{draftPermission(base.draftGrant)}</p>}
 			{!pausing && <p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)} · {selection.accountLabel} · {modelSummary(selection)}</p>}
 			{result && <Upcoming preview={result} />}
+			{!pausing && chatError && <p role="alert">{chatError}</p>}
 			{!pending && preview.error && <p role="alert">{preview.error.message}</p>}
 		</ConfirmDialog>
 		{confirmation}
@@ -294,6 +321,30 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 							{!pending && confirmMemory}
 							<fieldset className="min-w-0 space-y-3 border-t pt-4">
 								<legend className="font-semibold">Run context</legend>
+								<div className="flex flex-wrap gap-2" role="group" aria-label="Conversation">
+									{[false, true].map(on => <Button key={String(on)} variant="outline"
+										aria-pressed={draft.continueConversation === on} disabled={on && !!chatSupport.continuation}
+										className="aria-pressed:border-ring aria-pressed:bg-interactive-active"
+										onClick={() => change({ continueConversation: on, compactAfterSuccess: on && draft.compactAfterSuccess })}>
+										{on ? "Continue" : "New conversation"}
+									</Button>)}
+								</div>
+								<p>{draft.continueConversation ? "Resume the last successful conversation in a new workspace." :
+									chatSupport.continuation || "Start a new chat every time."}</p>
+								{contextProblem && <div role="alert" className="space-y-2 rounded-md bg-warning/10 p-3 text-warning">
+									<p>{contextProblem.message}</p>
+									{contextProblem.advice && <p>{contextProblem.advice}</p>}
+									<Button variant="secondary" onClick={openComposerModelPicker}>Choose compatible agent</Button>
+									{contextProblem.canReset && current.data?.continueConversation && caps && !switched && <AutomationControls context host={host}
+										item={current.data} caps={caps} selection={selection} recheckCapabilities={recheckCapabilities}
+										enabled={available && !stale && !current.error && !current.isFetching && !busy && !pending} />}
+								</div>}
+								{draft.continueConversation && <div className="flex items-center justify-between gap-3 border-b pb-3">
+									<div>Compact after each run<p className="text-xs text-muted-foreground">{chatSupport.compaction || compactHelp}</p></div>
+									<Switch aria-label="Compact after each run" checked={draft.compactAfterSuccess}
+										disabled={busy || !!pending || !draft.compactAfterSuccess && !!chatSupport.compaction}
+										onCheckedChange={compactAfterSuccess => change({ compactAfterSuccess })} />
+								</div>}
 								<div className="flex items-center justify-between gap-3">
 									<div>Pass a saved file<p className="text-xs text-muted-foreground">Only successful runs can update this file.</p></div>
 									<Switch aria-label="Pass a saved file" checked={draft.savedFile !== null} disabled={!supportsFile(options) || busy || !!pending}
@@ -307,10 +358,13 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 									{fileError ? <p role="alert" className="text-destructive">{fileError}</p> :
 										<p className="rounded-md bg-interactive-active p-3">{filePolicy(draft.savedFile, options.checkpointMaxBytes)}</p>}
 								</>}
-								<p className="text-xs text-muted-foreground">{reportsPolicy} Manage AO memories under Agent.</p>
+								<p className="text-xs text-muted-foreground">{reportsPolicy}</p>
+								<p className="text-xs text-muted-foreground">{memoryLabel(draft)} · Manage under Agent</p>
+								{draft.continueConversation && <p className="text-xs text-muted-foreground">{memoryHistory}</p>}
+								<p className="rounded-md bg-interactive-active p-3">{disposable}</p>
 							</fieldset>
 							<ScheduleFields draft={draft} change={change} caps={options} preview={result}
-								error={fileError ? undefined : invalid || preview.error?.message} />
+								error={fileError || contextProblem ? undefined : invalid || preview.error?.message} />
 						</fieldset>
 						<div className="flex items-center justify-between gap-2">
 							<div>Keep paused<p className="text-xs text-muted-foreground">Run only after you resume.</p></div>
@@ -329,8 +383,9 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 					</div>
 					<AgentSummary modelLabel={modelSummary(selection)} switched={switched} reviewingMemory={reviewMemory}
 						agent={{ ...draft, draftGrant: switched ? undefined : base?.draftGrant, memoryScope: draft.useMemories ? source : draft.memoryScope,
-							continueConversation: base?.continueConversation, checkpointName: !fileError && draft.savedFile || undefined,
+							checkpointName: !fileError && draft.savedFile || undefined,
 							checkpoint: current.data?.checkpoint, checkpointGeneration: current.data?.checkpointGeneration }}
+						invalidFile={!!fileError} source={chatSource.data} conversationReset={!base?.continueConversation}
 						fileReset={!base || draft.savedFile !== edit.initial.savedFile}
 						account={selection.accountLabel} projectId={draft.projectId ?? "Choose a project"}
 						repositories={result?.repositories} instructions={result?.workerInstructions} />
@@ -346,10 +401,13 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		{confirmation}
 		{review && base && <ConfirmDialog open title={review.title} confirmLabel={review.action}
 			description={review.description}
-			confirmDisabled={!ready} onOpenChange={open => { if (!open) confirm(undefined); }} onConfirm={() => { confirm(undefined); void submit(); }}>
+			confirmDisabled={!ready || staleReview} onOpenChange={open => { if (!open) confirm(undefined); }} onConfirm={() => { confirm(undefined); void submit(); }}>
+			{staleReview &&
+				<p role="alert">Run context changed. Close and review the latest checkpoint.</p>}
 			{review.switched && <p>Current · {base.projectId || "No repository"}</p>}
 			<p>Next run · {draft.projectId || "No repository"}</p>
 			{base.draftGrant && <p>{draftPermission(switched ? undefined : base.draftGrant)}</p>}
+			<p>{conversationLabel(draft)}</p>
 			{review.warning && <p>{review.warning}</p>}
 			{draft.projectId && <Repositories project={draft.projectId} rows={result?.repositories} />}
 			<p>{selection.accountLabel} · {modelSummary(selection)}</p>

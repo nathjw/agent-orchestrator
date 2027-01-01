@@ -1,3 +1,4 @@
+import { cleanRun, compactHelp, conversationPolicy, conversationSupport, type ConversationProblem, memoryHistory, nextConversation, type Conversation } from "../../packages/product-ui/src/schedule-conversation";
 import { fileIssue, filePolicy, nextFile, reportsPolicy, supportsFile, unsupportedFile } from "../../packages/product-ui/src/schedule-file";
 import { SettingSwitch } from "./SettingSwitch";
 import { TriggerSettings, type TriggerOptions } from "./TriggerSettings";
@@ -5,7 +6,7 @@ import { scopeName, triggerLabel } from "./automationEvents";
 import { conversationSummary, disposable, draftPermission, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
 import { useMemo } from "react";
 import { CalendarClock, Clock, Layers, ShieldCheck } from "lucide-react";
-import type { Automation, AutomationCapabilities, AutomationPreview, ScheduleSelection } from "./client";
+import type { Automation, AutomationRun, AutomationCapabilities, AutomationPreview, ScheduleSelection } from "./client";
 import { Choice, ProviderFields } from "./WorkFields";
 import { LaunchApproval } from "./LaunchApproval";
 import { MemorySwitch } from "./LaunchMemories";
@@ -21,7 +22,7 @@ import { ReadState } from "./Status";
 const unique = (values: string[]) => [...new Set(values)];
 const dayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-function AgentSettings({ draft, agent, change, refresh }: Settings) {
+function AgentSettings({ draft, agent, change, refresh, schedule }: Settings) {
 	const p = draft.profile;
 	const { harness, accountId, model, effort } = p;
 	const { agents, options, current, policy, memory, issue } = agent;
@@ -31,7 +32,11 @@ function AgentSettings({ draft, agent, change, refresh }: Settings) {
 	if (!installed) rows.unshift([harness, harness ? agent.name + " · Unavailable" : "Choose an agent", true]);
 	return <>
 		<Choice label="Agent" value={harness} rows={rows}
-			change={worker => change({ ...draft, profile: agent.choose(worker), resolved: undefined })} />
+			change={worker => {
+				const profile = agent.choose(worker);
+				if (worker === schedule?.harness) profile.accountId = schedule.accountId ?? "";
+				change({ ...draft, profile, resolved: undefined });
+			}} />
 		{installed && <>
 			<ProviderFields settings={{ account: accountId, model, effort }} options={options} supportedEffortOnly
 				defaultModel={options?.models.find(m => m.id === options.defaultModel)?.label || options?.defaultModel}
@@ -122,7 +127,7 @@ export function Checkouts({ project, rows, pinned }: { project: string; rows?: R
 function WorkspaceSettings({ draft, c, change, preview, workspaceError, agent, issue, schedule }: Settings) {
 	const { projectId = "" } = draft;
 	const switched = projectId !== null && projectId !== (schedule?.projectId ?? "");
-	const conversation = conversationSummary(schedule, switched);
+	const conversation = conversationSummary(conversationPolicy(draft, schedule), switched);
 	const choices = projectChoices(c);
 	return <>
 		{c.worktree && (!draft.base || c.workspaceUpdates) && (choices.length > 0 || projectId !== "") && <>
@@ -133,7 +138,7 @@ function WorkspaceSettings({ draft, c, change, preview, workspaceError, agent, i
 			{projectId !== "" && <Choice label="Project" value={projectId ?? ""} change={projectId => change({ ...draft, projectId })}
 				rows={[["", "Choose a project", true], ...choices.map(({ value, label }): [string, string] => [value, label])]} />}
 		</>}
-		{schedule?.continueConversation ? <p>{conversation.detail}</p> : draft.savedFile || draft.savedFile === undefined && schedule?.checkpointName ?
+		{conversationPolicy(draft, schedule).continueConversation ? <p>{conversation.detail}</p> : draft.savedFile || draft.savedFile === undefined && schedule?.checkpointName ?
 			<p>New conversation · The selected file and any enabled AO memories are available.</p> : projectId === "" ?
 			<p>Each run starts a new conversation in a temporary folder. No previous messages or working files are shared.</p> :
 			<p>New conversation · Private checkout for each run</p>}
@@ -146,6 +151,9 @@ function WorkspaceSettings({ draft, c, change, preview, workspaceError, agent, i
 }
 
 interface Settings {
+	contextProblem?: ConversationProblem;
+	reset?: React.ReactNode;
+	source?: AutomationRun;
 	triggers?: TriggerOptions;
 	schedule?: Automation;
 	workspaceError?: string;
@@ -159,14 +167,31 @@ interface Settings {
 	retry?: () => void;
 }
 
-function FileSettings({ draft, schedule, change, c, agent }: Settings) {
+function ContextSettings({ draft, schedule, change, c, agent, contextProblem, reset, source, choose }: Settings & { choose: () => void }) {
 	const file = draft.savedFile === undefined ? schedule?.checkpointName || null : draft.savedFile;
 	const issue = fileIssue(file, c);
 	const switched = !!schedule && draft.projectId !== schedule.projectId;
-	const conversation = conversationSummary({ continueConversation: schedule?.continueConversation, checkpointName: file || undefined }, switched);
+	const policy = conversationPolicy(draft, schedule);
+	const support = conversationSupport(c.agents.find(a => a.harness === draft.profile.harness));
+	const clean = file === null && cleanRun({ ...policy, useMemories: draft.profile.useMemories });
 	return <>
-		<strong>{conversation.title}</strong>
-		<small>{conversation.detail}</small>
+		<div className="schedule-target" role="group" aria-label="Conversation">
+			{[false, true].map(on => <button key={String(on)} className="ghost" aria-pressed={policy.continueConversation === on}
+				disabled={on && !!support.continuation} onClick={() => change({ ...draft, continueConversation: on, compactAfterSuccess: on && policy.compactAfterSuccess })}>
+				{on ? "Continue" : "New conversation"}</button>)}
+		</div>
+		{policy.continueConversation ? <>
+			<p>Resume the last successful conversation in a new workspace.</p>
+			<small>{nextConversation({ ...schedule, ...policy }, source, switched || !schedule?.continueConversation)}</small>
+			{contextProblem && <>
+				<p role="alert">{contextProblem.message} {contextProblem.advice}</p>
+				<button className="ghost" onClick={choose}>Choose compatible agent</button>
+				{contextProblem.canReset && schedule?.continueConversation && reset}
+			</>}
+			<SettingSwitch label="Compact after each run" enabled={policy.compactAfterSuccess}
+				disabled={!policy.compactAfterSuccess && !!support.compaction} help={support.compaction || compactHelp}
+				change={compactAfterSuccess => change({ ...draft, continueConversation: true, compactAfterSuccess })} />
+		</> : <small>{support.continuation || "Start a new chat every time."}</small>}
 		<SettingSwitch label="Pass a saved file" enabled={file !== null} disabled={!supportsFile(c)}
 			help={supportsFile(c) ? "Only successful runs can update this file." : unsupportedFile}
 			change={on => change({ ...draft, savedFile: on ? schedule?.checkpointName || "" : null })} />
@@ -180,6 +205,9 @@ function FileSettings({ draft, schedule, change, c, agent }: Settings) {
 		</>}
 		<small>{reportsPolicy}</small>
 		<small>Use memories · {draft.profile.useMemories ? agent.memory.note : "Off"} · Manage under Agent</small>
+		{policy.continueConversation && <small>{memoryHistory}</small>}
+		{clean && <p className="hint">{clean}</p>}
+		<small>{disposable}</small>
 	</>;
 }
 
@@ -188,7 +216,7 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 	const timing = <ScheduleSettings {...settings} />;
 	const event = activeEvent(draft);
 	const file = draft.savedFile === undefined ? schedule?.checkpointName : draft.savedFile;
-	const conversation = conversationSummary(schedule, draft.projectId !== (schedule?.projectId ?? ""));
+	const conversation = conversationSummary(conversationPolicy(draft, schedule), draft.projectId !== (schedule?.projectId ?? ""));
 	return [
 		{ name: "Agent", summary: agent.recipient, detail: agent.modelLabel, fields: <AgentSettings {...settings} />,
 			shortcuts: [
@@ -201,16 +229,19 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 		{ name: "Workspace", summary: draft.projectId === null ? "Choose project" : draft.projectId || "No repository",
 			detail: draft.projectId === null ? "Select a workspace" : join(draft.projectId ? "Private checkout" : "Temporary folder", conversation.title),
 			fields: <WorkspaceSettings {...settings} /> },
-		{ name: "Run context", summary: "Run context", detail: join(conversation.title, file || "No saved file"), fields: <FileSettings {...settings} /> },
+		{ name: "Run context", summary: "Run context", detail: join(conversation.title, file || "No saved file"), fields: open => <ContextSettings {...settings} choose={() => open("Agent")} /> },
 	];
 }
 
-export function AgentBrief({ savedFile, prompt, trigger, preview, enabled, close, profile, agent, project, schedule }: {
+export function AgentBrief({ policy, source, savedFile, prompt, trigger, preview, enabled, close, profile, agent, project, schedule }: {
 	schedule?: Automation;
-	savedFile?: string | null;
+	source?: AutomationRun; policy?: Conversation; savedFile?: string | null;
 	project: string;
 	prompt: string; enabled: boolean; trigger?: Automation["trigger"]; preview?: AutomationPreview; close: () => void; profile: ScheduleSelection; agent: ScheduledAgent;
 }) {
+	const selected = conversationPolicy(policy ?? {}, schedule);
+	const switched = !!schedule && schedule.projectId !== project;
+	const conversation = conversationSummary(selected, switched);
 	const file = savedFile === undefined ? schedule?.checkpointName : savedFile;
 	return <Sheet title="Agent brief" close={close} actions={<button onClick={close}>Done</button>}>
 		{preview ? <span className="automation-instant"><CalendarClock />{join(!enabled && "Paused · Schedule while active", scheduleClock(preview.timezone)(preview.nextRuns[0]), preview.timezone)}</span> : <strong>{triggerLabel(trigger)}</strong>}
@@ -218,6 +249,9 @@ export function AgentBrief({ savedFile, prompt, trigger, preview, enabled, close
 		<strong>{project || "No repository"}</strong>
 		<Checkouts project={project} rows={preview?.repositories} />
 		<strong>Run context</strong>
+		<p>{conversation.title} · {selected.continueConversation ? conversation.detail :
+			cleanRun({ ...selected, useMemories: profile.useMemories, checkpointName: file || undefined }) || "No earlier messages."}</p>
+		{selected.continueConversation && <p>{nextConversation({ ...schedule, ...selected }, source, switched || !schedule?.continueConversation)}</p>}
 		<p>{nextFile(schedule ?? {}, file || "", !!schedule && schedule.projectId !== project)}</p>
 		<small>{reportsPolicy}</small>
 		{!preview && <p>{draftPermission(schedule?.projectId === project ? schedule.draftGrant : undefined)}</p>}
@@ -225,8 +259,7 @@ export function AgentBrief({ savedFile, prompt, trigger, preview, enabled, close
 		<div className="schedule-prompt">{prompt.trim()}</div>
 		{preview && <><strong>Added by AO</strong>
 		<div className="schedule-prompt">{preview.workerInstructions || "This host doesn’t provide the full worker instructions."}</div></>}
-		<small>{schedule?.continueConversation ? conversationSummary(schedule, schedule.projectId !== project).detail :
-			`Each run starts a new conversation in a ${project ? "private checkout" : "temporary folder with no repository"}.`} {disposable}
+		<small>{disposable}
 			Normal tools and artifacts are available. Auto Review and Auto Merge are off. Work-item permissions are separate.</small>
 	</Sheet>;
 }

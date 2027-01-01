@@ -1,3 +1,4 @@
+import { supportsContext, type Conversation } from "../../packages/product-ui/src/schedule-conversation";
 import { eventDraft, knownTaskTrigger, taskTrigger, timer, type EventDraft } from "./automationEvents";
 import { HostError, type Automation, type AutomationCapabilities, type EventEntry, type PairedClient, type PreviewFields,
 	type ScheduleFields, type ScheduleSelection } from "./client";
@@ -14,7 +15,7 @@ export interface Timing {
 	repeat: Repeat; time: string; days: string[]; minutes: string; cron: string; rule: string; timezone: string;
 }
 
-export interface ScheduleDraft {
+export interface ScheduleDraft extends Conversation {
 	// Undefined follows the saved definition, null explicitly disables handoff.
 	savedFile?: string | null;
 	projectId?: Workspace;
@@ -28,13 +29,13 @@ export interface ScheduleDraft {
 	resolved?: string;
 	// Bind an interrupted save to the locked draft and the exact previewed
 	// anchor. Reopening this copy never authorizes dispatch.
-	pending?: { requestId: string; rrule?: string; confirmCheckpointGeneration?: number; checkpointName?: string };
+	pending?: Conversation & { policy?: Required<Conversation>; requestId: string; rrule?: string; confirmCheckpointGeneration?: number; checkpointName?: string };
 }
 
 const bounded = (value: string | undefined, limit: number) => typeof value === "string" && !!value.trim() && value.length <= limit && !/[\x00-\x1f\x7f-\x9f]/.test(value);
 export async function capabilities(api: PairedClient, signal: AbortSignal, projectId?: string) {
 	const { body: c } = await api.read("getAutomationCapabilities", projectId ? { projectId } : {}, signal);
-	return { files: supportsFile(c), runControls: c.runControls === true && c.runDetail === true, runDetail: c.runDetail === true, versions: c.versions === true, author: authoring(c) };
+	return { context: supportsContext(c), files: supportsFile(c), runControls: c.runControls === true && c.runDetail === true, runDetail: c.runDetail === true, versions: c.versions === true, author: authoring(c) };
 }
 
 function authoring(c: AutomationCapabilities) {

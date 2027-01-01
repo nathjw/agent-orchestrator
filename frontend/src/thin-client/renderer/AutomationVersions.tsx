@@ -16,6 +16,7 @@ const fields = {
 	displayName: "Name", enabled: "Status", trigger: "Event trigger", rrule: "Schedule", timezone: "Time zone",
 	target: "Workspace", projectId: "Project", kind: "Agent type", mode: "Mode",
 	harness: "Agent", accountId: "Account", model: "Model", effort: "Reasoning effort",
+	continueConversation: "Conversation", compactAfterSuccess: "Compact after each run",
 	checkpointName: "Saved file", approvalMode: "Approval policy", useMemories: "AO memories", memoryScope: "Memory source",
 	templateId: "Template", useCase: "Use case", prompt: "Instructions",
 };
@@ -38,7 +39,8 @@ function value(version: Version, field: Field) {
 	if (field === "accountId") return version.accountId || "Default login";
 	if (field === "effort") return version.effort || "Agent default";
 	if (field === "model") return version.model || "Default model";
-	if (field === "useMemories") return version.useMemories ? "On" : "Off";
+	if (field === "continueConversation") return version.continueConversation ? "Continue" : "New conversation";
+	if (field === "compactAfterSuccess" || field === "useMemories") return version[field] ? "On" : "Off";
 	if (field === "checkpointName") return version.checkpointName || "Off";
 	if (field === "memoryScope") return version.memoryScope || "None";
 	return version[field] || "Unavailable";

@@ -1,3 +1,4 @@
+import { cleanRun, nextConversation } from "../../../../packages/product-ui/src/schedule-conversation";
 import { filePolicy, nextFile, reportsPolicy } from "../../../../packages/product-ui/src/schedule-file";
 import { approvalCopyFor } from "../../../../packages/product-ui/src/approval";
 import { Bot, FileText, MessageSquare, Monitor, ShieldCheck } from "../../renderer/components/app-icons";
@@ -17,7 +18,7 @@ import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { memoryLabel, policies, policyLabel, type Agent } from "./automation-draft";
 import { control, field } from "./AutomationSchedule";
 import { SessionApprovalPicker } from "./SessionInterfacePicker";
-import type { Automation } from "./automation-queries";
+import type { Automation, Run } from "./automation-queries";
 import type { useAutomationAgent } from "./useAutomationAgent";
 
 export function AgentFields({ hostId, projectId, agent, selection, change, switchAgent, disabled }: {
@@ -103,9 +104,12 @@ export function modelSummary(selection: ReturnType<typeof useAutomationAgent>) {
 	return effort ? model + " · " + formatEffortLabel(effort) + " effort" : model;
 }
 
-export function AgentSummary({ agent, fileReset, account, projectId, repositories, instructions, reviewingMemory, modelLabel, switched }: {
+export function AgentSummary({ agent, invalidFile, conversationReset, source, fileReset, account, projectId, repositories, instructions, reviewingMemory, modelLabel, switched }: {
 	modelLabel: string;
-	agent: Partial<Agent> & Pick<Automation, "prompt" | "trigger" | "continueConversation" | "checkpointName" | "checkpoint" | "checkpointGeneration" | "draftGrant">;
+	agent: Partial<Agent> & Pick<Automation, "prompt" | "trigger" | "continueConversation" | "compactAfterSuccess" | "checkpointName" | "checkpoint" | "checkpointGeneration" | "latestRun" | "draftGrant">;
+	invalidFile?: boolean;
+	source?: Run | null;
+	conversationReset?: boolean;
 	fileReset?: boolean;
 	switched?: boolean;
 	account?: string;
@@ -115,6 +119,7 @@ export function AgentSummary({ agent, fileReset, account, projectId, repositorie
 	reviewingMemory?: boolean;
 }) {
 	const conversation = conversationSummary(agent, switched);
+	const clean = !invalidFile && cleanRun(agent);
 	const event = agent.trigger?.kind === "event" ? agent.trigger : undefined;
 	const missingBranches = !!projectId && !validRepositories(repositories);
 	const workItems = <p className="[overflow-wrap:anywhere]">{draftPermission(agent.draftGrant)} · Automatic publishing, Auto Review and Auto Merge off</p>;
@@ -132,8 +137,10 @@ export function AgentSummary({ agent, fileReset, account, projectId, repositorie
 		{event && missingBranches ? <p>Branch details unavailable for this event subscription.</p>
 			: projectId && <Repositories project={projectId} rows={repositories} />}
 		<div className="flex gap-2"><MessageSquare /><div><strong>{conversation.title}</strong>{conversation.detail}
+			{agent.continueConversation && <p>{nextConversation(agent, source ?? agent.latestRun, switched || conversationReset)}</p>}
+			{clean && <p>{clean}</p>}
 			</div></div>
-		<div className="flex gap-2"><FileText /><div><strong>Saved file · {agent.checkpointName || "Off"}</strong>
+		<div className="flex gap-2"><FileText /><div><strong>Saved file · {invalidFile ? "Check file name" : agent.checkpointName || "Off"}</strong>
 			{(agent.checkpointName || agent.checkpoint?.status === "missing") && <p>{nextFile(agent, agent.checkpointName, switched || fileReset)}</p>}
 			{reportsPolicy}</div></div>
 	</div>;
@@ -143,7 +150,7 @@ export function AgentSummary({ agent, fileReset, account, projectId, repositorie
 		<p className="rounded-md bg-interactive-active p-3">{disposable}</p>
 		{workItems}
 		<Dialog>
-			<DialogTrigger asChild><Button variant="ghost" disabled={!agent.prompt.trim() || missingBranches && !event}><FileText />Preview full brief</Button></DialogTrigger>
+			<DialogTrigger asChild><Button variant="ghost" disabled={invalidFile || !agent.prompt.trim() || missingBranches && !event}><FileText />Preview full brief</Button></DialogTrigger>
 			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
 				<DialogTitle className={settingsDialogHeaderClass}>Agent brief</DialogTitle>
 				<div className={settingsDialogBodyClass + " [overflow-wrap:anywhere]"}>

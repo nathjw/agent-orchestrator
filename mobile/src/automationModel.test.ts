@@ -18,7 +18,8 @@ function api(body: unknown) {
 
 it("accepts read capabilities without requiring authoring or an available profile", async () => {
 	expect(await capabilities(api({ runDetail: true, versions: true }), signal))
-		.toEqual({ files: false, runControls: false, runDetail: true, versions: true, author: undefined });
+		.toEqual({ context: false, files: false, runControls: false, runDetail: true, versions: true, author: undefined });
+	expect(await capabilities(api({ agents: [{ continueConversation: true }] }), signal)).toMatchObject({ context: true, files: false });
 	expect(await capabilities(api({ checkpointMaxBytes: 262144 }), signal)).toMatchObject({ files: true, runControls: false });
 	expect(await capabilities(api({ checkpointMaxBytes: "262144" }), signal)).toMatchObject({ files: false });
 	expect(await capabilities(api({ runDetail: "true" }), signal)).toMatchObject({ runDetail: false, versions: false });

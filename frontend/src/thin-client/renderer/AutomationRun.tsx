@@ -1,4 +1,4 @@
-import { FileEvidence } from "../../../../packages/product-ui/src/ScheduleContext";
+import { ConversationEvidence, FileEvidence } from "../../../../packages/product-ui/src/ScheduleContext";
 import { reports, saveFailed, saveFailureLabel } from "../../../../packages/product-ui/src/schedule-file";
 import { AutomationFile } from "./AutomationFile";
 import { unexpectedApproval } from "../../../../packages/product-ui/src/automation-control";
@@ -121,6 +121,7 @@ function FrozenBrief({ detail }: { detail: RunDetail }) {
 					<pre className="select-text text-xs whitespace-pre-wrap">{brief}</pre>
 				</details> : <p>Frozen brief unavailable.</p>}
 				{turnPolicy(detail)}
+				<ConversationEvidence run={run} settings={settings} />
 				<FileEvidence run={run} name={settings?.checkpointName} />
 				{settings && <SavedSettings version={settings} />}
 			</div>
@@ -258,6 +259,7 @@ export function RunRecord({ inspect, controls, openOriginal, ...props }: Props &
 			{!online && run.sessionId && <p>Reconnect to open linked files and sessions.</p>}
 			{setup && <p className="rounded-md bg-warning/10 p-3 text-warning">{setup}</p>}
 			{detail?.settings?.target === "worktree" && <Repositories pinned project={item.projectId} rows={detail.run.repositories} />}
+			{detail && <ConversationEvidence run={run} settings={detail.settings} />}
 			{detail && <FileEvidence run={run} name={detail.settings?.checkpointName}
 				reader={pin => <AutomationFile host={host} project={item.projectId} pin={pin} />} />}
 			{!!files.length && <h3 className="font-semibold">Reports for you · Stay in history</h3>}

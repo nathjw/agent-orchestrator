@@ -1,7 +1,8 @@
+import { conversationIssue, supportsContext } from "../../../../packages/product-ui/src/schedule-conversation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { create } from "zustand";
-import { supportsFile, saveFailed } from "../../../../packages/product-ui/src/schedule-file";
+import { saveFailed } from "../../../../packages/product-ui/src/schedule-file";
 import { checkpointActions, actionLabels, changed, controlConflict, decision, effects, launches, matches, runActions, unknownResult, type Action, type Decision } from "../../../../packages/product-ui/src/automation-control";
 import { AttemptReview } from "../../../../packages/product-ui/src/AttemptReview";
 import { workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
@@ -20,7 +21,7 @@ type Props = {
 	host: RemoteHost; item: Automation; caps: Capabilities; enabled: boolean;
 	recheckCapabilities: () => Promise<Capabilities | undefined>;
 	selection: ReturnType<typeof useAutomationAgent>; context?: boolean; checkpointRun?: RunDetail["run"]; detail?: RunDetail;
-	inspect: (run: HistoryRun) => void; edit?: () => void;
+	inspect?: (run: HistoryRun) => void; edit?: () => void;
 };
 
 export function AutomationControls({ host, item, caps, enabled, selection, detail, context, checkpointRun, inspect, edit, recheckCapabilities }: Props) {
@@ -56,11 +57,11 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 	const original = prior ? originalQuery.data : detail;
 	const regular = caps.runControls && caps.runDetail;
 	const archived = !!item.archivedAt;
-	const actions: Action[] = checkpoint ? (supportsFile(caps) ? checkpointActions(item, run) : [])
+	const actions: Action[] = checkpoint ? (supportsContext(caps) ? checkpointActions(item, run) : [])
 		: !regular ? []
 		: run ? runActions(run, archived, !!detail?.settings && (!run.retryOf || !!prior), !!detail?.turn)
 		: archived ? ["restore"] : ["run-now", "archive"];
-	const issue = selection.problem || workspaceIssue(caps, item.projectId, item.projectId);
+	const issue = selection.problem || conversationIssue(selection.choice, item, item) || workspaceIssue(caps, item.projectId, item.projectId);
 	const outdated = request && (request.automationId !== item.id || request.createdAt !== item.createdAt || request.runId !== run?.id ||
 		request.body.expectedGeneration !== undefined && request.body.expectedGeneration !== (item.checkpointGeneration ?? 0) ||
 		request.body.expectedRevision !== item.revision || request.body.expectedAttempt !== run?.attemptCount ||
@@ -79,8 +80,8 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 				report("Could not verify the reviewed login or project defaults. Review settings first.");
 				return;
 			}
-			if (!check && checkpoint && !supportsFile(await recheckCapabilities().catch(() => undefined))) {
-				report("Could not verify saved file support. Refresh the host settings.");
+			if (!check && checkpoint && !supportsContext(await recheckCapabilities().catch(() => undefined))) {
+				report("Could not verify run context support. Refresh the host settings.");
 				return;
 			}
 			if (!check && launch && item.useMemories) {
@@ -102,7 +103,7 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 			usePending.setState({ [scope]: undefined });
 			if (!active.current) return;
 			show(undefined);
-			if (caps.runDetail && "run" in receipt && receipt.run) inspect(receipt.run);
+			if (caps.runDetail && "run" in receipt && receipt.run) inspect?.(receipt.run);
 		} catch (cause) {
 			if (cause instanceof SaveRejected && !check && (!pending || controlConflict(cause.code))) {
 				usePending.setState({ [scope]: undefined });

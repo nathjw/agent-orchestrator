@@ -83,7 +83,7 @@ it("reviews conversation state independently of the file and defaults a missing 
 	const memory = { ...saved, useMemories: true, memoryScope: "host", checkpointGeneration: 8 };
 	expect(scheduleReview(memory, { ...memory, memoryScope: "project" })).toMatchObject({ generation: 8 });
 	expect(scheduleReview(saved, { ...row, useMemories: false, memoryScope: "" })).toBeUndefined();
-	expect(scheduleReview({ ...row, checkpointName: "cursor.txt" }, memory)).toBeUndefined();
+	expect(scheduleReview({ ...row, checkpointName: "cursor.txt" }, { ...memory, continueConversation: false })).toBeUndefined();
 	expect(scheduleReview({ ...memory, checkpointName: "cursor.txt" }, { ...memory, projectId: "p" })?.description)
 		.toContain("clears the retained conversation");
 });

@@ -109,7 +109,7 @@ export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefi
 	return {
 		agents, choice, models, model, modelId, effort, accountLabel, accountId, options, defaultAccountId, problem, initial, loading, harness, selecting,
 		valid, ready: valid && !checking, loginKey: loginKey(account),
-		recheckLogin: async () => {
+		recheckLogin: async (reviewed = loginKey(account)) => {
 			if (!provider) return true;
 			// A device slot can change user or organization without changing its ID.
 			const fresh = await fetchAgentAccounts(true, hostId).catch(() => undefined);
@@ -117,7 +117,7 @@ export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefi
 			client.setQueryData([...agentAccountsQueryKeyFor(hostId), ...connection], fresh);
 			const current = fresh.filter(row => row.provider === provider);
 			const chosen = current.find(row => accountId ? row.id === accountId : row.default);
-			return (!current.length || !!chosen) && !identityCheckFailed(chosen) && loginKey(chosen) === loginKey(account);
+			return (!current.length || !!chosen) && !identityCheckFailed(chosen) && loginKey(chosen) === reviewed;
 		},
 		recheckDefaults: project ? async () => {
 			const fresh = await worker.refetch({ throwOnError: true }).catch(() => undefined);

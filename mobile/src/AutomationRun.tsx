@@ -1,4 +1,4 @@
-import { FileEvidence } from "../../packages/product-ui/src/ScheduleContext";
+import { ConversationEvidence, FileEvidence } from "../../packages/product-ui/src/ScheduleContext";
 import { pinLabel, readablePin, reports, saveFailureLabel, type FilePin } from "../../packages/product-ui/src/schedule-file";
 import { useEvidence } from "./Evidence";
 import { denied, unexpectedApproval } from "../../packages/product-ui/src/automation-control";
@@ -204,6 +204,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				{turn?.truncated && <p>The host saved only part of this answer.</p>}
 				{setup && <p className="schedule-error">{setup}</p>}
 				<Checkouts project={owner} rows={run.repositories} pinned />
+				<ConversationEvidence run={run} settings={settings} />
 				<FileEvidence run={run} name={settings?.checkpointName} reader={savedFileReader(query.verified ? client : undefined, owner, evidence.open)} />
 				<RunLinks row={run} project={owner} client={query.verified ? client : undefined} open={nav.open} files={reports(turn?.artifacts, run, settings?.checkpointName)} />
 				<Timeline {...detail} />
@@ -224,6 +225,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				{brief && <Sheet title="Agent brief" subtitle={join(host.label, !!run.revision && "Version " + run.revision)}
 					close={() => show(false)} actions={<button onClick={() => show(false)}>Done</button>}>
 					{settings && <VersionFacts row={settings} effective={turn?.effectiveApprovalMode} />}
+					<ConversationEvidence run={run} settings={settings} />
 					<FileEvidence run={run} name={settings?.checkpointName} />
 					{settings && settings.prompt !== detail.brief && <><strong>Saved instructions</strong>
 						<div className="schedule-prompt">{settings.prompt}</div></>}

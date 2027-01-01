@@ -1,3 +1,4 @@
+import { conversationIssue, nextConversation } from "../../packages/product-ui/src/schedule-conversation";
 import { useLayoutEffect, useRef, useState } from "react";
 import { AttemptReview } from "../../packages/product-ui/src/AttemptReview";
 import { nextFile, reportsPolicy, saveFailed } from "../../packages/product-ui/src/schedule-file";
@@ -43,10 +44,10 @@ async function checkControl(client: PairedClient, target: Schedule, d: Decision,
 	return { run: body.run };
 }
 
-export function AutomationControls({ client, row, target, nav, agent, detail, regular, detailed, fileSupport, context, checkpointRun, host, edit, current, sourceUnavailable }: {
+export function AutomationControls({ client, row, target, nav, agent, detail, regular, detailed, contextSupport, context, checkpointRun, host, edit, current, sourceUnavailable }: {
 	sourceUnavailable: boolean;
 	client?: PairedClient; row: Automation; target: Schedule; nav: Navigation; agent: ScheduledAgent;
-	regular: boolean; detailed: boolean; fileSupport: boolean; context?: boolean; checkpointRun?: AutomationDetailRecord["run"]; detail?: AutomationDetailRecord; host: string; edit?: () => void; current: boolean;
+	regular: boolean; detailed: boolean; contextSupport: boolean; context?: boolean; checkpointRun?: AutomationDetailRecord["run"]; detail?: AutomationDetailRecord; host: string; edit?: () => void; current: boolean;
 }) {
 	const run = checkpointRun ?? detail?.run;
 	const checkpoint = context || run && saveFailed(run);
@@ -71,14 +72,14 @@ export function AutomationControls({ client, row, target, nav, agent, detail, re
 	const canCheck = connection !== "offline" && !!pending && pending.body.requestId === request?.body.requestId;
 	const event = row.trigger?.kind === "event";
 	const preview = useSchedulePreview(launch && !event && !checking && agent.canPreview ? client : undefined, row.revision, row.timezone,
-		{ ...selectionOf(row), ...workspaceFields(row.projectId), count: 1, automationId: row.id });
+		{ ...selectionOf(row), ...workspaceFields(row.projectId), count: 1, automationId: row.id }, row.checkpointGeneration);
 	const prior = run?.retryContext;
 	const evidence = useLive(prior && action === "retry" && !checking ? client : undefined, target.projectId,
 		JSON.stringify([target.automationId, prior]), (api, signal) => readRun(api, signal, target, {
 			id: prior!.originalRunId, scheduledFor: prior!.originalScheduledFor, revision: prior!.originalRevision,
 		}), { watch: false });
 	const original = prior ? evidence.verified && evidence.value : detail;
-	const available: Action[] = checkpoint ? (fileSupport ? checkpointActions(row, run) : [])
+	const available: Action[] = checkpoint ? (contextSupport ? checkpointActions(row, run) : [])
 		: !regular ? []
 		: run ? runActions(run, !!row.archivedAt, !!detail?.settings && (!run.retryOf || !!prior), !!detail?.turn)
 		: row.archivedAt ? ["restore"] : ["run-now", "archive"];
@@ -103,7 +104,7 @@ export function AutomationControls({ client, row, target, nav, agent, detail, re
 		try {
 			if (!check) {
 				const fresh = await capabilities(client, signal, row.projectId);
-				if ((checkpoint ? !fresh.files : !fresh.runControls) || launch && (!fresh.author || workspaceIssue(fresh.author, row.projectId, row.projectId) ||
+				if ((checkpoint ? !fresh.context : !fresh.runControls) || launch && (!fresh.author || conversationIssue(fresh.author.agents.find(a => a.harness === row.harness), row, row) || workspaceIssue(fresh.author, row.projectId, row.projectId) ||
 					!await agent.recheck(client, fresh.author, signal)) || !guard.current()) {
 					report("Couldn’t verify the saved login, settings or host support. Review the definition.");
 					agent.refresh();
@@ -194,7 +195,7 @@ export function AutomationControls({ client, row, target, nav, agent, detail, re
 					<Checkouts project={row.projectId} rows={preview.value?.repositories} />
 					<p>Saved file · {nextFile(row)}</p>
 					<small>{reportsPolicy}</small>
-					<p><strong>{conversation.title}</strong> · {conversation.detail}</p>
+					<p><strong>{conversation.title}</strong> · {conversation.detail} {nextConversation(row, row.latestRun)}</p>
 					<p>{draftPermission(row.draftGrant)}</p>
 					<p>Automatic publishing, Auto Review and Auto Merge off. {disposable}</p>
 					{preview.value?.workerInstructions && <details><summary>Added by AO</summary>{preview.value.workerInstructions}</details>}
