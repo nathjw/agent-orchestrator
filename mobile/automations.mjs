@@ -52,6 +52,17 @@ export function automationHost() {
 				lanes: [{ projectId: "lab-0", id: "triage", name: "Triage", paused: false, maxConcurrency: 2 }] } });
 			return true;
 		}
+		if (window.delegation && current) {
+			if (op === "listAutomationRuns") body = { runs: window.manual ? [window.manual] : [] };
+			if (op === "runAutomationNow") {
+				window.manual = { ...args.body, status: "pending", scheduledFor: run.scheduledFor, attemptCount: 0,
+					automationId: current.id, revision: current.revision, source: "manual", id: "manual-" + current.revision };
+				body = { run: window.manual };
+			}
+			if (op === "getAutomationRun") body = { run: window.manual,
+				settings: { ...current, automationId: current.id, savedAt: current.createdAt } };
+			if (body) { reply({ status: 200, body }); return true; }
+		}
 		if (window.proposals && args.projectId === "lab-0") {
 			const lead = { agent: "codex", agentConfig: { model: "gpt-5.4", permissions: "default" } };
 			const settings = { lead, mode: "chat", taskType: "planning", autoReview: false, taskAgents: [] };
@@ -60,8 +71,10 @@ export function automationHost() {
 				createdAt: run.scheduledFor, updatedAt: run.scheduledFor, prompt: "Review the queue status.",
 				raisedByAgent: { name: "Morning triage", sessionId: "river-200", runId: complete.id } };
 			if (op === "getProjectWorkQueue") {
+				window.proposalQueueReads = (window.proposalQueueReads ?? 0) + 1;
 				reply({ status: 200, body: { queue: { projectId: "lab-0", running: false, revision: 1 }, defaults: settings,
-					lanes: [{ id: window.invalidLane ? "replacement" : "survey", projectId: "lab-0", name: "Maintenance", paused: !!window.pausedLane, maxConcurrency: 2 }],
+					lanes: [{ id: window.invalidLane ? "replacement" : "survey", projectId: "lab-0", name: "Maintenance", paused: !!window.pausedLane, maxConcurrency: 2 },
+						{ id: "review", projectId: "lab-0", name: "Review", paused: false, maxConcurrency: 1 }],
 					items: window.invalidLane || window.removedProposal ? [] : [item] } });
 				return true;
 			}
@@ -72,7 +85,8 @@ export function automationHost() {
 			}
 			if (op === "getWorkQueueItem") {
 				reply(args.itemId === "deleted" || args.itemId === "proposal" && window.removedProposal ? { status: 404, body: { code: "WORK_ITEM_NOT_FOUND" } } :
-					args.itemId === "denied" ? { status: 403, body: { code: "FORBIDDEN" } } : { status: 200, body: { item } });
+					args.itemId === "denied" && !window.twoPending ? { status: 403, body: { code: "FORBIDDEN" } } :
+						{ status: 200, body: { item: { ...item, id: args.itemId } } });
 				return true;
 			}
 		}
@@ -203,7 +217,7 @@ export function automationHost() {
 				reply({ status: 503, body: {} });
 				return true;
 			}
-			reply({ status: 200, body: { draftGrantHostId: window.proposals ? "host" : window.taskSources || window.controls ? "lab" : undefined, checkpointMaxBytes: 262144, runControls: !!window.controls || !!window.taskSources, versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
+			reply({ status: 200, body: { markPending: window.proposals ? !window.denyPending : undefined, draftGrantHostId: window.proposals ? "host" : window.taskSources || window.controls ? "lab" : undefined, checkpointMaxBytes: 262144, runControls: !!window.controls || !!window.taskSources || !!window.delegation, versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
 				preview: true, kinds: ["worker"], conditionalUpdates: true,
 				timezoneFormat: "IANA", minimumIntervalSeconds: 60, maxPreviewCount: 16, rruleInterval: true,
 				rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], agents: workers.map(a => args.projectId && a === codex ?
@@ -237,6 +251,15 @@ export function automationHost() {
 			}
 			const prior = window.lostTimerReceipt?.requestId === input.requestId ? window.lostTimerReceipt :
 				rows.find(row => row.requestId === input.requestId);
+			if (window.dropScheduleRequest) {
+				window.dropScheduleRequest = false;
+				reply({ failure: "UNCERTAIN" });
+				return true;
+			}
+			if (!prior && input.draftGrant && Date.parse(input.draftGrant.expiresAt) <= Date.now()) {
+				reply({ status: 400, body: { code: "INVALID_DRAFT_GRANT", message: "Host rejected the expired grant" } });
+				return true;
+			}
 			const automation = prior ?? { ...morning, projectId: "", templateId: "custom", latestRun: undefined, useMemories: false, memoryScope: "", ...current, ...input,
 				...(input.target === "standalone" ? { projectId: "" } : {}),
 				...(input.confirmCheckpointGeneration !== undefined && { checkpointGeneration: input.confirmCheckpointGeneration + 1 }),
@@ -288,6 +311,7 @@ export function automationHost() {
 					body.settings = { ...settings, target: "standalone", projectId: "", draftGrant: grant };
 					body.run = { ...run, source: "manual", markPendingOverride: true, repositories: undefined };
 					body.drafts = ["proposal", "deleted", "denied"].map(itemId => ({ hostId: "host", projectId: "lab-0", laneId: "survey",
+						...(itemId === "deleted" && { changedDraftRefusedAt: run.finishedAt }),
 						sessionId: "river-200", runId: run.id, originalRunId: run.id, revision: 1, automationId: morning.id, itemId, itemRevision: 1, createdAt: run.scheduledFor }));
 				}
 				window.detailReads = (window.detailReads ?? 0) + 1;
@@ -1605,7 +1629,11 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 	await button(/Two crossings reviewed/).tap();
 	await page.getByText("Two crossings reviewed", { exact: true }).waitFor();
 	if (!before) {
-		await page.getByText(/since been deleted/).waitFor();
+		const deleted = page.getByText(/since been deleted/).locator("..");
+		const refusal = deleted.getByRole("note");
+		assert.match(await refusal.innerText(), /Approval refused.*Stayed a draft/);
+		assert.equal(await refusal.locator("small").innerText(), await page.evaluate(() => new Date("2026-12-15T22:32:14Z").toLocaleString()));
+		assert.doesNotMatch(await deleted.innerText(), /needs to approve|Waiting for human approval/);
 		await page.getByText(/pick them up immediately/).waitFor();
 		await button(/Agent brief/).tap();
 		const brief = page.locator("dialog[open]").last();
@@ -1614,6 +1642,7 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 		await back();
 		await page.getByText("Access denied.").waitFor();
 		await button(/Waiting for human approval/).waitFor();
+		await page.getByText("3 drafts created").evaluate(el => el.scrollIntoView({ block: "center" }));
 	}
 	await shot(before ? "before-proposals" : "proposals");
 	if (!before) {
@@ -1623,7 +1652,14 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 		await button(/Waiting for human approval/).waitFor();
 		await page.evaluate(() => { window.changedDraft = true; window.ordered("lab-0"); });
 		await button(/Now · Pending · v2/).waitFor();
+		await page.getByText(/The queue is stopped/).waitFor();
+		await page.getByText(/Approval refused/).waitFor();
 		await shot("changed-proposal");
+		await page.evaluate(() => { window.proposalQueueReads = 0; window.twoPending = true; window.ordered("lab-0"); });
+		await page.getByText(/The queue is stopped/).nth(1).waitFor();
+		assert.equal(await page.evaluate(() => window.proposalQueueReads), 1);
+		await page.evaluate(() => { window.twoPending = false; window.ordered("lab-0"); });
+		await page.getByText("Access denied.").waitFor();
 		await button(/Open work item/).tap();
 		await button("More").tap();
 		await button("Delete work item").tap();
@@ -1805,7 +1841,105 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 	const move = await page.evaluate(() => window.scheduleWrites.at(-1));
 	assert.equal(move.projectId, "lab-0");
 	assert.deepEqual(move.draftGrant, sent.draftGrant);
-	console.log("Draft access, effort, receipt deletion, revocation, legacy replay, concurrent revocation and workspace reselection passed");
+	await page.setViewportSize({ width: 390, height: 810 });
+	await page.evaluate(() => { window.delegation = true; window.ordered(""); });
+	const pending = page.getByRole("switch", { name: "Move own drafts to Pending" });
+	await button("Edit").tap();
+	await button(/^Work items Drafts only/).tap();
+	assert.equal(await pending.getAttribute("aria-checked"), "false");
+	await pending.tap();
+	await panel.getByText(/without asking you again/).waitFor();
+	assert.ok(await pending.evaluate(el => el.offsetHeight >= 48 && el.offsetWidth >= 48));
+	await shot("delegate");
+	await tick.tap();
+	const count = await page.evaluate(() => window.scheduleWrites.length);
+	await button("Save changes").tap();
+	await button("Allow and save").waitFor();
+	await shot("allow");
+	await back();
+	assert.equal(await page.evaluate(() => window.scheduleWrites.length), count);
+	await button("Save changes").tap();
+	await page.evaluate(() => { window.dropScheduleReceipt = true; });
+	await button("Allow and save").tap();
+	await button("Retry save").tap();
+	await button("Allow and save").waitFor();
+	assert.equal(await page.evaluate(() => window.scheduleWrites.length), count + 1);
+	await button("Allow and save").tap();
+	await button("Edit").waitFor();
+	const approved = await page.evaluate(() => window.scheduleWrites.slice(-2));
+	assert.deepEqual(approved[0], approved[1]);
+	assert.equal(approved[0].draftGrant.markPending, true);
+	assert.equal(approved[0].approvalMode, sent.approvalMode);
+	for (const saved of [true, false]) {
+		await button("Run now").tap();
+		assert.equal(await pending.getAttribute("aria-checked"), String(saved));
+		await pending.tap();
+		await panel.getByRole("button", { name: "Run now", exact: true, disabled: false }).waitFor();
+		await pending.evaluate(el => el.scrollIntoView({ block: "center" }));
+		await shot(saved ? "once-off" : "once-on");
+		await panel.getByRole("button", { name: "Run now", exact: true }).tap();
+		await page.getByText(/Run override ·/).first().waitFor();
+		const result = await page.evaluate(() => ({ manual: window.manual, row: JSON.parse(sessionStorage.schedules).at(-1) }));
+		assert.equal(result.manual.markPendingOverride, !saved);
+		assert.equal("approvalMode" in result.manual, false);
+		assert.equal(!!result.row.draftGrant.markPending, saved);
+		await back();
+		if (saved) {
+			await button("Edit").tap();
+			await button(/^Work items Drafts and Pending/).tap();
+			await pending.tap();
+			await tick.tap();
+			await button("Save changes").tap();
+			await button("Edit").waitFor();
+		}
+	}
+	await button("Edit").tap();
+	await button(/^Work items Drafts only/).tap();
+	await page.getByLabel("Destination lane", { exact: true }).selectOption("review");
+	await pending.tap();
+	await tick.tap();
+	await button("Save changes").tap();
+	await page.evaluate(() => { window.denyPending = true; });
+	await button("Allow and save").tap();
+	await button(/^Work items Drafts only.*lab-0.*review/).waitFor();
+	await shot("support-withdrawn");
+	await button("Save changes").tap();
+	await button("Edit").waitFor();
+	const downgraded = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.equal(downgraded.draftGrant.laneId, "review");
+	assert.equal("markPending" in downgraded.draftGrant, false);
+	await page.evaluate(() => { window.denyPending = false; window.ordered("lab-0"); });
+	await button("Edit").tap();
+	await button(/^Work items Drafts only/).tap();
+	await pending.tap();
+	await tick.tap();
+	for (const committed of [false, true]) {
+		await button("Save changes").tap();
+		await page.evaluate(committed => {
+			window.dropScheduleRequest = !committed;
+			window.dropScheduleReceipt = committed;
+		}, committed);
+		await button("Allow and save").tap();
+		await button("Retry save").waitFor();
+		const request = await page.evaluate(() => window.scheduleWrites.at(-1));
+		assert.equal(request.draftGrant.markPending, true);
+		await page.clock.setFixedTime(new Date(Date.parse(request.draftGrant.expiresAt) + 60000));
+		await button("Retry save").tap();
+		await button("Allow and save").tap();
+		if (committed) await button("Edit").waitFor();
+		else {
+			await page.getByText("Host rejected the expired grant").waitFor();
+			assert.equal(await button("Save changes").isDisabled(), true);
+			await button(/^Work items Drafts and Pending/).tap();
+			const expiry = page.getByLabel("Expires (local time)");
+			await page.clock.setFixedTime(new Date("2026-12-16T22:29:00Z"));
+			await expiry.fill("2027-02-01T12:00");
+			await pending.tap();
+			await tick.tap();
+		}
+		assert.deepEqual(await page.evaluate(() => window.scheduleWrites.slice(-2)), [request, request]);
+	}
+	console.log("Draft receipts, shared queue read, Back, lost and expired saves, revocation, one-run overrides and workspace reselection passed");
 }
 
 async function checkWorkflowEvents({ page, button, back, shot, before, unfold }) {

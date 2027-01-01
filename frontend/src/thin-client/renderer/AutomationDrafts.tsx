@@ -1,4 +1,4 @@
-import { draftMode, draftsOnly, pendingWarning, destinationIssue, grantIssue, laneOptions, localExpiry, newGrant, noAccess, pausedLane, planningSettings, selectLane, unchanged, type DraftGrant } from "../../../../packages/product-ui/src/schedule-drafts";
+import { pendingSupported, pendingLabel, pendingHelp, pickupWarning, pendingUnavailable, runEffect, draftMode, draftsOnly, destinationIssue, grantIssue, laneOptions, localExpiry, newGrant, noAccess, pausedLane, planningSettings, selectLane, unchanged, type DraftGrant } from "../../../../packages/product-ui/src/schedule-drafts";
 import { projectChoices, type Workspace } from "../../../../packages/product-ui/src/schedule-workspace";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import { Button } from "../../renderer/components/ui/button";
@@ -11,23 +11,37 @@ import { control, field } from "./AutomationSchedule";
 export function useDraftAccess(host: RemoteHost, caps: Capabilities | undefined, owner: Workspace, grant?: DraftGrant) {
 	const destination = grant && destinationIssue(caps, owner, grant);
 	const lanes = useDraftLanes(host, !destination && grant ? grant.projectId : undefined);
-	const options = laneOptions(lanes.data ?? [], grant?.projectId ?? "");
-	const issue = grant && (destination || (lanes.error ? lanes.error.message : grantIssue(caps, owner, grant, lanes.data)));
+	const options = laneOptions(lanes.data?.lanes ?? [], grant?.projectId ?? "");
+	const issue = grant && (destination || (lanes.error ? lanes.error.message : grantIssue(caps, owner, grant, lanes.data?.lanes)));
 	const paused = options.find(l => l.value === grant?.laneId)?.paused;
-	async function recheck(fresh?: Capabilities) {
+	async function recheck(fresh?: Capabilities, replay?: DraftGrant) {
 		if (!grant) return;
 		const current = await lanes.refetch();
-		return current.error?.message || grantIssue(fresh, owner, grant, current.data);
+		return current.error?.message || grantIssue(fresh, owner, grant, current.data?.lanes, replay);
 	}
 	return { issue, paused, options, recheck, checking: lanes.isFetching, refresh: lanes.refetch };
 }
 
-export function DraftSettings({ caps, owner, grant, access, change, agent, model, effort, disabled }: {
+export function PendingSwitch({ on, disabled, change, saved }: {
+	on: boolean; disabled: boolean; change: (on: boolean) => void; saved?: DraftGrant;
+}) {
+	return <>
+		<div className="flex items-center justify-between gap-3">
+			<div>{pendingLabel}<p className="text-xs text-muted-foreground">{saved ? "Saved setting · " + draftMode(saved) : pendingHelp}</p></div>
+			<Switch aria-label={pendingLabel} checked={on} disabled={disabled} onCheckedChange={change} />
+		</div>
+		{on && <p className="rounded-md bg-warning/10 p-3 text-warning">{pickupWarning}</p>}
+		{saved && <p className="text-xs text-muted-foreground">{runEffect}</p>}
+	</>;
+}
+
+export function DraftSettings({ caps, owner, grant, access, change, agent, recipient, policy, model, effort, disabled }: {
 	caps: Capabilities; owner: Workspace; grant?: DraftGrant; access: ReturnType<typeof useDraftAccess>;
-	change: (grant?: DraftGrant) => void; agent: string; model?: string; effort?: string; disabled: boolean;
+	change: (grant?: DraftGrant) => void; agent: string; recipient: string; policy: string; model?: string; effort?: string; disabled: boolean;
 }) {
 	const hostId = caps.draftGrantHostId;
 	if (!hostId && !grant) return null;
+	const supported = pendingSupported(caps, grant);
 	const projects = projectChoices(caps);
 	const update = (patch: Partial<DraftGrant>) => grant && change({ ...draftsOnly(grant), ...patch });
 	return <fieldset className="min-w-0 space-y-3 border-t pt-4">
@@ -63,9 +77,15 @@ export function DraftSettings({ caps, owner, grant, access, change, agent, model
 						onChange={e => update({ expiresAt: e.target.value ? new Date(e.target.value).toISOString() : "" })} />
 				</label>
 			</div>
+			{(caps.markPending !== undefined || grant.markPending) && <>
+				<p>AO agent · {recipient}<br />Tool approval policy · {policy}</p>
+				<PendingSwitch on={supported && !!grant.markPending} disabled={disabled || !supported || !grant.markPending && !!access.issue}
+					change={markPending => update({ markPending })} />
+				{!supported && <p className="text-warning">{pendingUnavailable}</p>}
+			</>}
 			{grant.laneId && <div><strong>{planningSettings(grant.lead)}</strong>
 				<p className="text-xs text-muted-foreground">Publishing, Auto Review and Auto Merge off</p></div>}
-			<p className="rounded-md bg-interactive-active p-3">{grant.markPending ? pendingWarning : "Drafts await human approval."} {unchanged}</p>
+			<p className="rounded-md bg-interactive-active p-3">{!grant.markPending && "Drafts await human approval."} {unchanged}</p>
 		</>}
 	</fieldset>;
 }

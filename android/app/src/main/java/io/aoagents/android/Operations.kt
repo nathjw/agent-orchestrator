@@ -212,7 +212,8 @@ private fun eventPreview(body: Map<*, *>): String {
 
 private fun draftGrant(body: Map<*, *>): Map<*, *> {
     val grant = body["draftGrant"] as Map<*, *>
-    require(grant.keys == setOf("hostId", "projectId", "laneId", "maxDrafts", "expiresAt", "lead"))
+    val fields = setOf("hostId", "projectId", "laneId", "maxDrafts", "expiresAt", "lead")
+    require(grant.keys == fields || grant.keys == fields + "markPending" && grant["markPending"] is Boolean)
     grant.identifier("hostId")
     val project = grant.identifier("projectId")
     require(body["target"] == "standalone" || body["target"] == "worktree" && body["projectId"] == project)
@@ -919,6 +920,8 @@ internal class Operation private constructor(
                     val request = body.text("requestId")
                     require(creationId.matches(request))
                     val payload = mutableMapOf<String, Any>("requestId" to request, "expectedRevision" to body.positive("expectedRevision"))
+                    if (action == "run-now" && "markPendingOverride" in body)
+                        payload["markPendingOverride"] = body["markPendingOverride"] as Boolean
                     if (action == "reset-checkpoint" || action == "retry-finalization")
                         payload["expectedGeneration"] = body.integer("expectedGeneration", 0.0)
                     if (run) payload["expectedAttempt"] = body.integer("expectedAttempt", 0.0)

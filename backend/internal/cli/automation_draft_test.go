@@ -152,13 +152,6 @@ func TestAutomationSignedDraftCommands(t *testing.T) {
 			require.EqualValues(t, 1, receipt.ItemRevision)
 			_, err = mark(item.ID, "2")
 			require.Error(t, err)
-			_, err = mark(item.ID, "1")
-			require.ErrorContains(t, err, "WORK_QUEUE_CHANGED")
-			q, _, err := st.GetWorkQueue(ctx, "p")
-			require.NoError(t, err)
-			require.False(t, q.Running)
-			_, err = st.SetWorkQueueRunning(ctx, "p", q.Revision, true, q.CompletionRule, now)
-			require.NoError(t, err)
 			require.NoError(t, st.SetWorkQueueLanePaused(ctx, "p", "p-lane", true))
 			_, err = mark(item.ID, "1")
 			require.ErrorContains(t, err, "WORK_QUEUE_CHANGED")
@@ -178,6 +171,7 @@ func TestAutomationSignedDraftCommands(t *testing.T) {
 				router.ServeHTTP(w, req)
 				require.Equal(t, 403, w.Code, w.Body.String())
 			}
+			// Approval can move the item to Pending without starting the queue.
 			approved, err := mark(item.ID, "1")
 			require.NoError(t, err)
 			require.NotContains(t, approved, "settings")
@@ -190,8 +184,15 @@ func TestAutomationSignedDraftCommands(t *testing.T) {
 			replayed, err := mark(item.ID, "1")
 			require.NoError(t, err)
 			require.JSONEq(t, approved, replayed)
-			current, _, err := st.GetWorkQueueItem(ctx, item.ID)
+			q, found, err := st.GetWorkQueue(ctx, "p")
 			require.NoError(t, err)
+			require.True(t, found)
+			require.False(t, q.Running)
+			current, found, err := st.GetWorkQueueItem(ctx, item.ID)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Equal(t, "pending", current.State)
+			require.Equal(t, "pending", current.Phase)
 			item.Draft = false
 			item.Revision++
 			item.UpdatedAt = *result.Receipt.MarkedPendingAt

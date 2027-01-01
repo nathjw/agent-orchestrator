@@ -23,7 +23,7 @@ import (
 )
 
 func TestAutomationDraftWorker(t *testing.T) {
-	for _, scenario := range []string{"standalone", "worktree", "no grant", "expired", "stale", "privileged without pending", "automatic with pending", "manual opt-in", "manual opt-out"} {
+	for _, scenario := range []string{"standalone", "worktree", "no grant", "expired", "stale", "privileged without pending", "automatic with pending", "changed draft", "manual opt-in", "manual opt-out"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
@@ -45,7 +45,7 @@ func TestAutomationDraftWorker(t *testing.T) {
 			switch scenario {
 			case "privileged without pending":
 				input.Harness, input.ApprovalMode = domain.HarnessDeepSeek, domain.PermissionModeBypassPermissions
-			case "automatic with pending":
+			case "automatic with pending", "changed draft":
 				input.Harness, input.ApprovalMode = domain.HarnessDeepSeek, domain.PermissionModeAuto
 				input.DraftGrant.MarkPending = true
 			case "manual opt-out", "stale", "expired":
@@ -110,7 +110,7 @@ func TestAutomationDraftWorker(t *testing.T) {
 			require.Equal(t, rec.Metadata.Prompt, running.Brief)
 			offered := scenario != "no grant" && scenario != "expired"
 			require.Equal(t, offered, strings.Contains(rec.Metadata.Prompt, "ao work-queue raise --project app.api --lane approved"))
-			pending := scenario == "automatic with pending" || scenario == "manual opt-in" || scenario == "stale"
+			pending := scenario == "changed draft" || scenario == "automatic with pending" || scenario == "manual opt-in" || scenario == "stale"
 			require.Equal(t, offered && !pending, c.Env[agentcli.EnvAutomationQueue] == "draft")
 			require.Equal(t, pending, c.Env[agentcli.EnvAutomationQueue] == "pending")
 			require.Equal(t, pending, strings.Contains(rec.Metadata.Prompt, "ao work-queue mark-pending"))
@@ -158,18 +158,22 @@ func TestAutomationDraftWorker(t *testing.T) {
 				call("PUT", path, `{"revision":1,"transition":"mark-pending","title":"other"}`, 403)
 				call("PUT", base+"/items/"+id, `{"revision":1,"draft":false}`, 403)
 				call("GET", path, "", 403)
-				q, _, err := st.GetWorkQueue(ctx, "app.api")
-				require.NoError(t, err)
-				_, err = st.SetWorkQueueRunning(ctx, "app.api", q.Revision, true, q.CompletionRule, now)
-				require.NoError(t, err)
-				if pending {
+				if scenario == "changed draft" {
+					edit := items[0]
+					edit.Prompt = "Human revision"
+					require.NoError(t, st.EditWorkQueueItem(ctx, edit))
+					call("PUT", path, mark, 409)
+				} else if pending {
 					call("PUT", path, mark, 200)
 				} else {
 					call("PUT", path, mark, 403)
 				}
+				q, _, err := st.GetWorkQueue(ctx, "app.api")
+				require.NoError(t, err)
+				require.False(t, q.Running)
 				saved, _, err := st.GetWorkQueueItem(ctx, id)
 				require.NoError(t, err)
-				require.Equal(t, !pending, saved.Draft)
+				require.Equal(t, !pending || scenario == "changed draft", saved.Draft)
 				require.Equal(t, input.DraftGrant.Settings(), saved.Settings)
 			} else {
 				call("POST", base+"/raise", body, 403)
@@ -182,6 +186,10 @@ func TestAutomationDraftWorker(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, domain.AutomationRunCompleted, detail.Run.Status)
 			require.Equal(t, offered && scenario != "stale", len(detail.Drafts) == 1)
+			if len(detail.Drafts) == 1 {
+				require.Equal(t, scenario == "changed draft", detail.Drafts[0].ChangedDraftRefusedAt != nil)
+				require.Equal(t, pending && scenario != "changed draft", detail.Drafts[0].MarkedPendingAt != nil)
+			}
 		})
 	}
 }

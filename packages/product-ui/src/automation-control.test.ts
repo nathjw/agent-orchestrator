@@ -22,6 +22,15 @@ it("does not confuse an overlapping run or stale attempt with an acknowledged de
 	expect(runActions(queued, false, true, true)).toEqual([]);
 });
 
+it.each([false, true])("checks the actual one-run Pending override (%s) before acknowledging a lost reply", markPendingOverride => {
+	const request = decision("run-now", definition);
+	const d = { ...request, body: { ...request.body, markPendingOverride } };
+	const run = { ...queued, source: "manual", requestId: d.body.requestId };
+	expect(matches(d, { run })).toBe(false);
+	expect(matches(d, { run: { ...run, markPendingOverride: !markPendingOverride } })).toBe(false);
+	expect(matches(d, { run: { ...run, markPendingOverride } })).toBe(true);
+});
+
 it("requires a held decision, historical settings for retry, and restore paused", () => {
 	const held = { ...queued, held: true };
 	expect(runActions(held, false, true, false)).toEqual(["skip", "release"]);

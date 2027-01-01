@@ -2076,7 +2076,7 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 	checkpointPreview?: () => Promise<Response>;
 } = {}) {
 	const item = { ...standalone, enabled: false, revision: 3, harness: "codex", approvalMode: "default", accountId, useMemories: true, memoryScope: "host", ...overrides };
-	const support = { ...capabilities, ...draftSupport, agents: [{ ...codex, memoryKey: "a".repeat(64) }], runControls: true };
+	const support = { ...capabilities, ...draftSupport, markPending: true, agents: [{ ...codex, memoryKey: "a".repeat(64) }], runControls: true };
 	const login = { ...account, id: accountId || "device-codex", device: true, loggedIn: true, orgId: "lab" };
 	const fresh = { ...login };
 	const saved = { ...item, automationId: item.id, savedAt: item.createdAt };
@@ -2134,7 +2134,7 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 			}
 			if (url.pathname.endsWith("/run-now")) {
 				if (writes.length > 1) return json({}, 403);
-				history.unshift({ run: { ...original.run, id: "manual", status: "pending", attemptCount: 0,
+				history.unshift({ run: { ...original.run, id: "manual", status: "pending", attemptCount: 0, markPendingOverride: body.markPendingOverride,
 					sessionId: undefined, source: "manual", revision: 3, requestId: body.requestId }, settings: saved });
 				return json({}, 503);
 			}
@@ -3168,6 +3168,107 @@ const grantCaps = { ...capabilities, draftGrantHostId: "host", workspaceUpdates:
 const grant = { hostId: "host", projectId: "demo", laneId: "maintenance", maxDrafts: 3, expiresAt: "2099-01-01T00:00:00Z",
 	lead: { agent: deepseek.harness, agentConfig: { model: "demo", permissions: "default", effort: "medium" } } };
 
+const pendingToggle = () => screen.getByRole("switch", { name: "Move own drafts to Pending" });
+
+it("reviews a saved Pending grant, cancels with Back, then revokes without changing tool approval", async () => {
+	const { user, server, previews, writes } = await authoring({ ...standalone, draftGrant: grant }, { ...grantCaps, markPending: true });
+	await user.click(button("Edit"));
+	await waitFor(() => expect(pendingToggle()).toBeEnabled());
+	expect(pendingToggle()).not.toBeChecked();
+	await user.click(pendingToggle());
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(previews.at(-1)).toMatchObject({ draftGrant: { ...grant, markPending: true }, approvalMode: standalone.approvalMode });
+	await user.click(button("Save changes"));
+	const dialog = screen.getByRole("dialog");
+	expect(dialog).toHaveTextContent(/Tool approval policy.*Planning.*Auto Merge off.*without asking you again/);
+	back();
+	expect(writes).toHaveLength(0);
+	await waitFor(() => expect(button("Save changes")).toHaveFocus());
+	await user.click(button("Save changes"));
+	await user.click(button("Allow and save"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toEqual({ requestId: expect.any(String), expectedRevision: 1, draftGrant: { ...grant, markPending: true } });
+	await user.click(button("Edit"));
+	await user.click(pendingToggle());
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[1]).toMatchObject({ draftGrant: grant });
+	expect(writes[1].draftGrant).not.toHaveProperty("markPending");
+	expect(server.item?.approvalMode).toBe(standalone.approvalMode);
+});
+
+it("requires reapproval when the same grant covers new instructions", async () => {
+	const { user, writes } = await authoring({ ...standalone, draftGrant: pendingGrant }, { ...grantCaps, markPending: true });
+	await user.click(button("Edit"));
+	input("Instructions", "Review revised instructions");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	expect(button("Allow and save")).toBeEnabled();
+	await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+	expect(writes).toHaveLength(0);
+	await user.click(button("Save changes"));
+	await user.click(button("Allow and save"));
+	await waitFor(() => expect(writes).toHaveLength(1));
+	expect(writes[0]).toMatchObject({ prompt: "Review revised instructions", draftGrant: pendingGrant });
+	expect(writes[0]).not.toHaveProperty("approvalMode");
+});
+
+it.each([false, true])("shows and saves the edited destination if the host loses Pending support (existing grant %s)", async existing => {
+	const { user, server, previews, writes } = await authoring({ ...standalone, draftGrant: existing ? pendingGrant : undefined }, { ...grantCaps, markPending: true });
+	server.lanes.push({ id: "other", name: "Other", projectId: "demo", paused: false });
+	await user.click(button("Edit"));
+	if (!existing) {
+		await user.click(screen.getByRole("switch", { name: "Create work items" }));
+		await user.click(button("Destination project"));
+		await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	}
+	await waitFor(() => expect(button("Destination lane")).toBeEnabled());
+	await user.click(button("Destination lane"));
+	await user.click(await screen.findByRole("menuitem", { name: "Other" }));
+	expect(pendingToggle()).not.toBeChecked();
+	await user.click(pendingToggle());
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Other (other)");
+	server.caps = { ...grantCaps, markPending: false };
+	await user.click(button("Allow and save"));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(writes).toHaveLength(0);
+	expect(pendingToggle()).toBeDisabled();
+	expect(pendingToggle()).not.toBeChecked();
+	expect(button("Destination lane")).toHaveTextContent("Other");
+	const summary = screen.getByRole("complementary");
+	expect(summary).toHaveTextContent(/Drafts only.*Project demo · Lane other/);
+	expect(summary).not.toHaveTextContent("pick them up immediately");
+	const expected = previews.at(-1)?.draftGrant;
+	expect(expected).toMatchObject({ projectId: "demo", laneId: "other" });
+	expect(expected).not.toHaveProperty("markPending");
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[0].draftGrant).toEqual(expected);
+});
+
+it.each([true, false])("overrides Pending for one run with saved markPending=%s", async markPending => {
+	const { user, writes, item } = await invocationLibrary("work", { enabled: true, draftGrant: { ...pendingGrant, markPending } });
+	await user.click(button("Run now"));
+	await waitFor(() => expect(pendingToggle()).toBeEnabled());
+	expect(pendingToggle().getAttribute("aria-checked")).toBe(String(markPending));
+	await user.click(pendingToggle());
+	const dialog = screen.getByRole("dialog");
+	expect(dialog.textContent?.includes("without asking you again")).toBe(!markPending);
+	const run = within(dialog).getByRole("button", { name: "Run now" });
+	await waitFor(() => expect(run).toBeEnabled());
+	await user.click(run);
+	await waitFor(() => expect(writes).toHaveLength(1));
+	expect(writes[0].body).toEqual({ requestId: expect.any(String), expectedRevision: 3, markPendingOverride: !markPending });
+	expect(item.draftGrant?.markPending).toBe(markPending);
+	await waitFor(() => expect(dialogAction("Check status")).toBeEnabled());
+	await user.click(dialogAction("Check status"));
+	await screen.findByText("Run manual");
+	expect(writes).toHaveLength(1);
+});
+
 it("opts in separately, checks the reviewed lane and revokes draft creation without changing the scheduled worker", async () => {
 	const { user, previews, writes, server } = await authoring({ ...standalone, effort: "" }, grantCaps);
 	await user.click(button("Edit"));
@@ -3270,29 +3371,42 @@ it("compares draft grants by value across a rename and a real permission change"
 });
 
 it("keeps original draft receipts on a failed run and distinguishes changed, deleted and denied items", async () => {
-	const drafts = ["changed", "deleted", "denied"].map(itemId => ({
+	const drafts = ["changed", "deleted", "denied", "refused"].map(itemId => ({
+		markedPendingAt: itemId === "changed" ? completed.scheduledFor : undefined,
+		changedDraftRefusedAt: itemId === "deleted" || itemId === "refused" ? completed.scheduledFor : undefined,
 		automationId: standalone.id, revision: 1, originalRunId: finished.run.id, runId: finished.run.id, sessionId: "worker",
 		hostId: "host", projectId: "demo", laneId: "maintenance", itemId, itemRevision: 1, createdAt: completed.scheduledFor, requestId: itemId, link: "/ignored",
 	}));
 	const settings = { lead: grant.lead, taskAgents: [], mode: "chat", taskType: "planning", autoReview: false };
-	const { user, calls } = await historyPage([{ ...finished, drafts, settings: { ...saved, draftGrant: grant },
+	const { user, calls } = await historyPage([{ ...finished, drafts, settings: { ...saved, draftGrant: { ...grant, markPending: true } },
 		run: { ...finished.run, status: "failed" }, turn: { ...finished.turn!, outcome: "failed", error: "Failed after proposals" } }], url => {
 		if (url.pathname.endsWith("/work-queue")) return json({ queue: { projectId: "demo", running: false, revision: 1 },
 			lanes: [{ id: "moved", name: "Maintenance", maxConcurrency: 2, projectId: "demo", paused: false }], items: [], defaults: settings });
 		if (url.pathname.endsWith("/changed")) return json({ item: { projectId: "demo", id: "changed", revision: 3, title: "Updated",
-			settings, prompt: "Review the proposed fix", state: "pending", laneId: "moved", createdAt: completed.scheduledFor, raisedByAgent: { sessionId: "worker", runId: finished.run.id } } });
+			settings, prompt: "Review the proposed fix", phase: "pending", state: "pending", laneId: "moved", createdAt: completed.scheduledFor, raisedByAgent: { sessionId: "worker", runId: finished.run.id } } });
+		if (url.pathname.endsWith("/refused")) return json({ item: { projectId: "demo", id: "refused", title: "Edited draft",
+			revision: 2, draft: true, state: "pending", laneId: "maintenance", createdAt: completed.scheduledFor,
+			raisedByAgent: { sessionId: "worker", runId: finished.run.id } } });
 		if (url.pathname.endsWith("/deleted")) return json({ code: "WORK_ITEM_NOT_FOUND" }, 404);
 		if (url.pathname.endsWith("/denied")) return json({ code: "FORBIDDEN", message: "Access denied" }, 403);
 		return undefined;
 	}, grantCaps);
 	await user.click(await screen.findByRole("button", { name: /Failed after proposals/ }));
-	await screen.findByText("3 drafts created");
+	await screen.findByText("4 drafts created");
+	const deleted = (await screen.findByText(/since been deleted/)).parentElement!;
+	const refusal = within(deleted).getByRole("note");
+	expect(refusal).toHaveTextContent(/Approval refused/);
+	expect(refusal).toHaveTextContent(new Date(completed.scheduledFor).toLocaleString());
+	expect(deleted).not.toHaveTextContent(/needs to approve|Waiting for human approval/);
+	expect(await screen.findByRole("button", { name: /Edited draft.*Waiting for human approval/ })).toBeVisible();
+	await screen.findByText(/The queue is stopped/);
+	await screen.findByText(/Approved by run/);
 	expect(await screen.findByText(/Now · Pending · v3 · Lane moved/)).toBeVisible();
 	expect(await screen.findByText(/since been deleted/)).toBeVisible();
 	expect(await screen.findByText(/Access denied/)).toBeVisible();
-	expect(screen.getAllByText("Open work item")).toHaveLength(1);
+	expect(screen.getAllByText("Open work item")).toHaveLength(2);
 	expect(calls.some(call => call.includes("/ignored"))).toBe(false);
-	const link = screen.getByRole("button", { name: /Open work item/ });
+	const link = screen.getByRole("button", { name: /Updated.*Open work item/ });
 	await user.click(link);
 	await screen.findByRole("dialog", { name: "Work item" });
 	back();
@@ -3380,6 +3494,40 @@ it("keeps the latest workspace grant in a title-only PATCH after a concurrent mo
 	await screen.findByText("Next run");
 	expect(writes[1]).toEqual({ displayName: "Renamed", requestId: expect.any(String), expectedRevision: 2 });
 	expect(server.item.draftGrant).toEqual(grant);
+});
+
+it.each([true, false])("reconciles an expired Pending grant after a lost reply (committed %s)", async committed => {
+	const { user, server, writes } = await authoring({ ...standalone, draftGrant: grant }, { ...grantCaps, markPending: true });
+	const save = server.save.getMockImplementation()!;
+	server.save.mockImplementationOnce(async body => {
+		if (committed) await save(body);
+		throw new TypeError("lost reply");
+	}).mockImplementationOnce(async () => committed ? json({ automation: server.item }) :
+		json({ code: "INVALID_DRAFT_GRANT", message: "Host rejected the expired grant" }, 400));
+	await user.click(button("Edit"));
+	const now = Date.now;
+	const expiry = "Expires (local time)";
+	input(expiry, localExpiry(new Date(now() + 5 * 60_000).toISOString()));
+	await waitFor(() => expect(pendingToggle()).toBeEnabled());
+	await user.click(pendingToggle());
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await user.click(button("Allow and save"));
+	await screen.findByText(/Save unconfirmed/);
+	vi.spyOn(Date, "now").mockImplementation(() => now() + 10 * 60_000);
+	await waitFor(() => expect(button("Check save")).toBeEnabled());
+	await user.click(button("Check save"));
+	expect(writes).toHaveLength(1);
+	expect(writes[0]).toMatchObject({ draftGrant: { markPending: true } });
+	await user.click(button("Allow and save"));
+	await waitFor(() => expect(writes).toEqual([writes[0], writes[0]]));
+	if (committed) await screen.findByText("Next run");
+	else {
+		await screen.findByText(/Host rejected the expired grant/);
+		expect(screen.getByLabelText(expiry)).toBeEnabled();
+		expect(button("Save changes")).toBeDisabled();
+	}
+	expect(screen.queryByText(/Save unconfirmed/)).toBeNull();
 });
 
 it("unlocks an expired draft grant only after a definitive Check save rejection", async () => {

@@ -2549,6 +2549,7 @@ type AutomationCheckpointPreviewResponse struct {
 
 // AutomationCapabilitiesResponse describes the daemon's scheduling and edit contract.
 type AutomationCapabilitiesResponse struct {
+	MarkPending            bool                       `json:"markPending,omitempty" description:"Operator can delegate moving unchanged drafts to Pending on a saved grant or one manual run."`
 	DraftGrantHostID       string                     `json:"draftGrantHostId,omitempty" description:"Host identity for operator-reviewed Planning draft grants. Absent when draft creation is unsupported."`
 	CheckpointMaxBytes     int64                      `json:"checkpointMaxBytes,omitempty" description:"Maximum size of a single UTF-8 checkpoint. Absent when unsupported."`
 	WorkspaceUpdates       bool                       `json:"workspaceUpdates,omitempty" description:"Can switch a scheduled Chat worker between standalone and worktree on a new revision."`

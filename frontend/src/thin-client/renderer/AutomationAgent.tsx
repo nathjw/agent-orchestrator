@@ -132,7 +132,7 @@ export function AgentSummary({ manual, agent, invalidTrigger, invalidFile, conve
 			{modelLabel}
 		</div></div>
 		<div className="flex gap-2"><ShieldCheck /><div>
-			<strong>{policyLabel(agent.harness, agent.approvalMode)}</strong>{memoryLabel(agent)}{projectId && agent.memoryScope === "host" && agent.useMemories && " (fallback)"}
+			<strong>{agent.draftGrant && "Tool approval policy · "}{policyLabel(agent.harness, agent.approvalMode)}</strong>{memoryLabel(agent)}{projectId && agent.memoryScope === "host" && agent.useMemories && " (fallback)"}
 			{reviewingMemory && " · Needs review"}
 		</div></div>
 		<div className="flex gap-2"><Monitor /><div><strong>{projectId || "No repository"}</strong>

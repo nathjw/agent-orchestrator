@@ -65,8 +65,9 @@ func AutomationDraftFingerprint(project ProjectID, lane, title, prompt, category
 const AutomationDraftCreationRevision = 1
 
 type AutomationDraftReceipt struct {
-	ItemRevision    int64      `json:"itemRevision" description:"Immutable item revision at creation."`
-	MarkedPendingAt *time.Time `json:"markedPendingAt,omitempty" description:"When the original scheduled worker made this draft eligible, independent of later item changes."`
+	ChangedDraftRefusedAt *time.Time `json:"changedDraftRefusedAt,omitempty" description:"First refusal of this worker’s request to mark a changed draft Pending."`
+	ItemRevision          int64      `json:"itemRevision" description:"Immutable item revision at creation."`
+	MarkedPendingAt       *time.Time `json:"markedPendingAt,omitempty" description:"When the original scheduled worker made this draft eligible, independent of later item changes."`
 
 	HostID        string          `json:"hostId"`
 	AutomationID  AutomationID    `json:"automationId"`

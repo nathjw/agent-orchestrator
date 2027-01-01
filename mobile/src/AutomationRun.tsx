@@ -1,8 +1,8 @@
 import { frozenAttempt } from "../../packages/product-ui/src/workflow-source";
 import { ConversationEvidence, FileEvidence } from "../../packages/product-ui/src/ScheduleContext";
 import { DraftReceipts } from "../../packages/product-ui/src/DraftReceipts";
-import { currentDraft, deletedDraft, type Receipt } from "../../packages/product-ui/src/schedule-drafts";
-import { itemTitle, readItem } from "./queue";
+import { staleGrant, queueWait, changedDraft, currentDraft, deletedDraft, type Receipt } from "../../packages/product-ui/src/schedule-drafts";
+import { itemTitle, readItem, readQueue } from "./queue";
 import { useRefreshRead } from "./Pull";
 import { itemRoute } from "./QueueRow";
 import { pinLabel, readablePin, reports, saveFailureLabel, type FilePin } from "../../packages/product-ui/src/schedule-file";
@@ -153,7 +153,8 @@ export function savedFileReader(client: PairedClient | undefined, project: strin
 	};
 }
 
-export function RunInspector({ target, pin, client, nav, host, name, refresh, status, controls, draftHostId }: {
+export function RunInspector({ target, pin, client, nav, host, name, refresh, status, controls, draftHostId, current }: {
+	current?: Automation;
 	draftHostId?: string;
 	controls?: (detail: AutomationDetailRecord, current: boolean) => React.ReactNode;
 	target: Schedule; pin: RunPin; client?: PairedClient; nav: Navigation; host: Host; name?: string;
@@ -168,6 +169,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 	const query = useLive(client, target.projectId, JSON.stringify(target), (api, signal, previous?: AutomationDetailRecord) =>
 		readRun(api, signal, target, { ...pin, sessionId: pin.sessionId ?? previous?.run.sessionId ?? previous?.turn?.sessionId }));
 	const detail = query.value;
+	const grantNotice = staleGrant(detail, current);
 	const { run, settings, turn } = detail ?? {};
 	const owner = settings?.projectId ?? target.projectId;
 	const attempt = run && frozenAttempt(run, detail?.brief);
@@ -195,7 +197,9 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				{turn && !finished && <p>Agent outcome · {capitalise(turn.outcome)}. The run has not finished.</p>}
 				{error && !interaction && <div className="schedule-error">{error.split("\n")[0].slice(0, 180)}</div>}
 				{interaction && <p>{denied}</p>}
-				<DraftReceipts detail={detail} hostId={draftHostId}>{receipt => <Proposal receipt={receipt} nav={nav} client={query.verified ? client : undefined} />}</DraftReceipts>
+				{grantNotice && <p className="request-notice">{grantNotice}</p>}
+				<Proposals key={JSON.stringify([run.id, settings?.draftGrant?.projectId])} detail={detail}
+					hostId={draftHostId} nav={nav} client={query.verified ? client : undefined} />
 				{controls?.(detail, query.verified && !query.loading)}
 				{retry && <>
 					<strong>Retry of {run.retryOf} · {retry.priorStatus}</strong>
@@ -248,24 +252,53 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 	</>;
 }
 
-function Proposal({ receipt, client, nav }: { receipt: Receipt; client?: PairedClient; nav: Navigation }) {
+// Attributed receipts share the pinned destination. Subscribe once, and
+// only while a verified item needs the queue's current running state.
+function Proposals({ detail, hostId, client, nav }: {
+	detail: AutomationDetailRecord; hostId?: string; client?: PairedClient; nav: Navigation;
+}) {
+	const project = detail.settings?.draftGrant?.projectId ?? "";
+	const [waiting, setWaiting] = useState(0);
+	const queue = useLive(waiting ? client : undefined, project, "proposal-queue",
+		async (api, signal) => (await readQueue(api, project, signal)).queue.running);
+	useRefreshRead(queue.refreshIfIdle);
+	return <DraftReceipts detail={detail} hostId={hostId}>{receipt =>
+		<Proposal {...{ receipt, nav, client, setWaiting }} running={queue.verified && !queue.loading ? queue.value : undefined} />
+	}</DraftReceipts>;
+}
+
+function Proposal({ receipt, client, nav, running, setWaiting }: {
+	receipt: Receipt; client?: PairedClient; nav: Navigation; running?: boolean; setWaiting: React.Dispatch<React.SetStateAction<number>>;
+}) {
 	const { projectId, itemId } = receipt;
 	const query = useLive(client, projectId, JSON.stringify(["proposal", receipt.runId, itemId]),
 		(api, signal) => readItem(api, projectId, itemId, signal));
 	useRefreshRead(query.refreshIfIdle);
 	const item = query.value;
+	const status = item && currentDraft(receipt, item);
+	const waiting = !!(query.verified && status && item && queueWait(item));
+	useLayoutEffect(() => {
+		if (!waiting) return;
+		setWaiting(count => count + 1);
+		return () => setWaiting(count => count - 1);
+	}, [waiting, setWaiting]);
 	if (!client) return <p>Refresh the run to check the current work item.</p>;
 	if (query.error) return <><p role="alert">{query.error.status === 403 ? "Access denied." : "Couldn’t check this work item."}</p>
 		<button className="ghost" onClick={query.refresh}>Retry item</button></>;
 	if (!query.verified || item === undefined) return <p role="status">Checking work item…</p>;
 	if (item === null) return <p className="hint">{deletedDraft}</p>;
-	const status = currentDraft(receipt, item);
+	const changed = changedDraft(receipt, item);
+	const wait = queueWait(item, running);
 	if (!status) return <p role="alert">Couldn’t verify this item’s origin.</p>;
-	return <button className="task-row secondary" data-anchor={"proposal-" + itemId} data-created={item.createdAt}
-		aria-disabled={query.loading} onClick={e => {
-			if (!client.signal.aborted && !query.loading && query.continuity === client.continuity)
-				nav.open(itemRoute(item), e.currentTarget, projectId);
-		}}>
-		<ListChecks /><span>{itemTitle(item)}<small>{status}</small>Open work item</span><ChevronRight />
-	</button>;
+	return <>
+		{!query.loading && wait && <p className="hint">{wait}</p>}
+		{!query.loading && changed && <small>{changed}</small>}
+		<button className="task-row secondary" data-anchor={"proposal-" + itemId} data-created={item.createdAt}
+			aria-disabled={query.loading} onClick={e => {
+				if (!client.signal.aborted && !query.loading && query.continuity === client.continuity)
+					nav.open(itemRoute(item), e.currentTarget, projectId);
+			}}>
+			<ListChecks /><span>{itemTitle(item)}<small>{status}</small>Open work item</span><ChevronRight />
+		</button>
+	</>;
 }

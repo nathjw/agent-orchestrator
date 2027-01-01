@@ -386,7 +386,15 @@ from **Off** to **Drafts only**. This control requires the operator capability
 and effort for a Planning task with the agent’s default approval policy. Review
 these settings and the editable limits (initially one draft per run and a
 30-day expiry). Changing the workspace clears the selection. A paused lane can
-receive drafts. Work waits for human approval and an active lane.
+receive drafts. Work normally waits for human approval and an active lane.
+
+Hosts advertising `markPending` also offer **Move own drafts to Pending**.
+This is off by default and independent of the agent’s tool approval policy.
+Review the agent, account, destination, Planning settings and expiry, then
+choose **Allow and save**. Changes require fresh approval. Turn the switch
+off and save to revoke just that permission. **Run now** can override it
+in either direction for one run. A lost save reply still requires explicit
+confirmation before retrying with the original request ID.
 
 Open the originating run to compare each receipt with the current queue item.
 Back returns to the run. A deleted item retains its receipt. To exercise this
@@ -437,10 +445,13 @@ originating from automation cannot use this permission.
 
 Use the creation receipt's `itemId`, `projectId` and `itemRevision` with
 `ao work-queue mark-pending ITEM_ID --project PROJECT_ID --revision ITEM_REVISION`.
-The queue must already be running and the lane unpaused. Pickup may be immediate.
+The lane must be unpaused. A stopped queue stays stopped, with approved
+work waiting in Pending. A running queue may pick it up immediately.
 Only the creating session's active turn can promote a draft. Repeating that
 request returns the approval receipt. Run details retain `markedPendingAt`
 even if the worker fails or someone subsequently edits or removes the item.
+A refusal after an edit records `changedDraftRefusedAt` on the run receipt.
+Later changes alone do not imply that the worker attempted approval.
 
 PATCH with `revokeDraftGrant: true`, `expectedRevision` and a fresh `requestId`
 to revoke. A new revision invalidates the previous run's grant immediately.
