@@ -31,7 +31,7 @@ func (s *Service) validateDraftGrant(ctx context.Context, a domain.Automation) e
 	store, ok := s.store.(interface {
 		ListWorkQueueLanes(context.Context, domain.ProjectID) ([]domain.WorkQueueLane, error)
 	})
-	if !ok || !g.Allows(s.hostID, a.Target, a.ProjectID, s.clock()) || !domain.ValidCoordinationRequestID(string(g.ProjectID)) || !domain.ValidCoordinationRequestID(g.LaneID) || g.Settings().Validate() != nil || g.Lead.AgentConfig.UseMemories != nil {
+	if !ok || !g.Allows(s.hostID, a.Target, a.ProjectID, s.clock()) || !g.ProjectID.Valid() || !domain.ValidCoordinationRequestID(g.LaneID) || g.Settings().Validate() != nil || g.Lead.AgentConfig.UseMemories != nil {
 		return invalid
 	}
 	project, found, err := s.store.GetProject(ctx, string(g.ProjectID))

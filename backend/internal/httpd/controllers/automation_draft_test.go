@@ -18,9 +18,9 @@ func TestAutomationDraftGrantHTTP(t *testing.T) {
 	ctx := t.Context()
 	st := sqlitetest.MustOpen(t)
 	now := time.Date(2026, 4, 12, 12, 0, 0, 0, time.UTC)
-	for _, p := range []string{"p", "other"} {
+	for p, lane := range map[string]string{"app.api": "app-lane", "other": "other-lane"} {
 		require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: p, Path: t.TempDir(), RegisteredAt: now}))
-		require.NoError(t, st.EnsureWorkQueue(ctx, domain.ProjectID(p), p+"-lane", now))
+		require.NoError(t, st.EnsureWorkQueue(ctx, domain.ProjectID(p), lane, now))
 	}
 	available := true
 	svc := automation.New(automation.Deps{HostID: "host", Store: st, Clock: func() time.Time { return now }, Agents: testScheduledAgents{available: &available}})
@@ -37,15 +37,15 @@ func TestAutomationDraftGrantHTTP(t *testing.T) {
 		return w.Body.String()
 	}
 	const fields = `"target":"standalone","harness":"codex","approvalMode":"default","accountId":"test","model":"demo","effort":"low","useMemories":true,"memoryScope":"host","rrule":"FREQ=MINUTELY","timezone":"UTC"`
-	const grant = `"draftGrant":{"hostId":"host","projectId":"p","laneId":"p-lane","expiresAt":"2026-05-01T00:00:00Z","maxDrafts":2,"lead":{"agent":"codex","agentConfig":{"model":"reviewed","permissions":"default"}}}`
+	const grant = `"draftGrant":{"hostId":"host","projectId":"app.api","laneId":"app-lane","expiresAt":"2026-05-01T00:00:00Z","maxDrafts":2,"lead":{"agent":"codex","agentConfig":{"model":"reviewed","permissions":"default"}}}`
 	const body = `{` + fields + `,"displayName":"Daily","kind":"worker","prompt":"proposal","requestId":"create",` + grant + `}`
 	const preview = `{` + fields + `,` + grant + `}`
 	call("POST", "/preview", preview, 403)
 	call("POST", "", body, 403)
 	for _, bad := range []string{
 		strings.Replace(body, `"hostId":"host"`, `"hostId":"wrong"`, 1),
-		strings.Replace(body, `"projectId":"p",`, "", 1),
-		strings.Replace(body, `"laneId":"p-lane"`, `"laneId":"other-lane"`, 1),
+		strings.Replace(body, `"projectId":"app.api",`, "", 1),
+		strings.Replace(body, `"laneId":"app-lane"`, `"laneId":"other-lane"`, 1),
 		strings.Replace(body, "2026-05", "2026-01", 1),
 		strings.Replace(body, `"maxDrafts":2`, `"maxDrafts":11`, 1),
 		strings.Replace(body, `"maxDrafts":2`, `"autoMerge":true`, 1),
@@ -54,7 +54,7 @@ func TestAutomationDraftGrantHTTP(t *testing.T) {
 		call("POST", "", bad, 400)
 	}
 	instructions := call("POST", "/preview", preview, 200)
-	require.Contains(t, instructions, "ao work-queue raise --project p --lane p-lane")
+	require.Contains(t, instructions, "ao work-queue raise --project app.api --lane app-lane")
 	require.NotContains(t, instructions, "reviewed")
 	var saved AutomationEnvelope
 	require.NoError(t, json.Unmarshal([]byte(call("POST", "", body, 201)), &saved))
