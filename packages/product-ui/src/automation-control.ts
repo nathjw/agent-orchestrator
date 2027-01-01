@@ -1,3 +1,4 @@
+import { draftMode, grantSummary, type DraftGrant } from "./schedule-drafts";
 import { saveFailed } from "./schedule-file";
 import { approvalCopyFor, approvalOrder } from "./approval";
 
@@ -118,6 +119,7 @@ export async function findReceipt<T extends Run>(d: Decision, page: (cursor: str
 }
 
 type Settings = {
+	draftGrant?: DraftGrant;
 	projectId: string; target?: string; harness?: string; accountId?: string; model?: string; effort?: string;
 	approvalMode?: string; useMemories?: boolean; memoryScope?: string; prompt: string; checkpointName?: string;
 	continueConversation?: boolean; compactAfterSuccess?: boolean;
@@ -130,6 +132,7 @@ function facts(row: Settings, effective = row.approvalMode) {
 		Workspace: row.projectId || "No repository", Agent: row.harness, Login: row.accountId || "Default login",
 		Model: row.model || "Default", Effort: row.effort || "Default",
 		"Approval policy": mode ? approvalCopyFor(row.harness)[mode].label : effective || "Unknown",
+		"Work items": row.draftGrant ? draftMode(row.draftGrant) + " · " + grantSummary(row.draftGrant) : "Off",
 		"AO memories": row.useMemories ? row.memoryScope === "project" ? "Project" : row.memoryScope === "host" ? "Host" : "Unknown" : "Off",
 		Conversation: row.continueConversation ? "Continue" : "New", "Compact after success": row.compactAfterSuccess ? "On" : "Off",
 		Instructions: row.prompt, Checkpoint: row.checkpointName || "Off", Name: row.displayName,

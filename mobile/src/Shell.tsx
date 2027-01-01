@@ -224,6 +224,17 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 					save(now.filter(entry => entry.detail !== detail));
 				return;
 			}
+			// A linked proposal belongs to the run’s destination, which can
+			// differ from the drawer project (including General Chat).
+			const parent = now.at(-2);
+			if (route.automation && parent?.detail?.kind === "automation" && parent.detail.run) {
+				setEditing(false);
+				trigger.current = null;
+				const destination = { ...parent, sourceAnchor: undefined, sourceCreated: undefined };
+				save([...now.slice(0, -2), destination]);
+				confirm("Work item deleted", destination);
+				return;
+			}
 			// Retain task and Inbox origins. Drop the deleted instance and any
 			// previous queue list underneath it, including the stale row anchor.
 			const remaining = restoreRoutes(now).slice(0, -1).filter(({ detail: prior }) => prior?.kind !== "item" ||
@@ -278,7 +289,7 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 			const parent = { ...route, sourceMenu: source?.matches('[aria-label="Menu"]') || undefined,
 				sourceAnchor: source?.dataset.anchor, sourceCreated: source?.dataset.created };
 			// A past run can belong to a different workspace than the schedule now does.
-			const origin = automation && runProject !== undefined && next.kind === "task" ? { ...automation, projectId: runProject } : automation;
+			const origin = automation && runProject !== undefined && (next.kind === "task" || next.kind === "item") ? { ...automation, projectId: runProject } : automation;
 			save([...before, parent, { page: route.page, detail: next, automation: parent.sourceMenu ? undefined : origin }]);
 		},
 		replace: next => {

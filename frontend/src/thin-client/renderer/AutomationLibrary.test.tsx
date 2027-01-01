@@ -1,3 +1,4 @@
+import { localExpiry } from "../../../../packages/product-ui/src/schedule-drafts";
 import { ScheduleContext } from "../../../../packages/product-ui/src/ScheduleContext";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
@@ -465,6 +466,7 @@ async function authoring(initial?: Automation, caps = capabilities, events?: (ur
 	const previews: Record<string, unknown>[] = [];
 	const server = {
 		item: initial, caps,
+		lanes: [{ id: "maintenance", name: "Maintenance", projectId: "demo", paused: true }],
 		projectCaps: undefined as Capabilities | undefined,
 		workerConfig: {} as { model?: string; effort?: string; permissions?: string },
 		capabilitiesPending: undefined as Promise<void> | undefined,
@@ -476,7 +478,7 @@ async function authoring(initial?: Automation, caps = capabilities, events?: (ur
 		preview: vi.fn(async (body: Record<string, unknown>) => json(body.target === "worktree" ?
 			{ ...preview, repositories: [{ remote: "origin", branch: "main", name: "__root__", relativePath: "." }] } : preview)),
 		save: vi.fn(async (body: Record<string, unknown>) => {
-			server.item = { ...(server.item ?? standalone), ...body, ...((body.trigger as Trigger)?.kind === "event" && { rrule: "", timezone: "", nextRunAt: "0001-01-01T00:00:00Z" }), ...(body.target === "standalone" && { projectId: "" }), revision: (server.item?.revision ?? 0) + 1 };
+			server.item = { ...(server.item ?? standalone), ...body, ...(body.revokeDraftGrant === true && { draftGrant: undefined }), ...((body.trigger as Trigger)?.kind === "event" && { rrule: "", timezone: "", nextRunAt: "0001-01-01T00:00:00Z" }), ...(body.target === "standalone" && { projectId: "" }), revision: (server.item?.revision ?? 0) + 1 };
 			versions.unshift({ ...server.item, automationId: server.item.id, savedAt: server.item.updatedAt });
 			return json({ automation: server.item });
 		}),
@@ -486,6 +488,7 @@ async function authoring(initial?: Automation, caps = capabilities, events?: (ur
 		const response = events?.(url, request);
 		if (response) return response;
 		if (url.pathname === "/api/v1/agents/accounts") return server.accounts();
+		if (url.pathname === "/api/v1/projects/demo/work-queue") return json({ queue: { projectId: "demo" }, lanes: server.lanes });
 		if (url.pathname === "/api/v1/projects/demo/task-launch") return json({ defaults: {
 			projectId: "demo", worker: url.searchParams.get("worker"), config: server.workerConfig,
 		} });
@@ -1968,11 +1971,13 @@ it.each([
 	expect(previews.some(p => p.projectId === "demo")).toBe(false);
 });
 
-const pendingGrant = { markPending: true, hostId: "a", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } };
+const pendingGrant = { markPending: true, hostId: "host", projectId: "demo", laneId: "maintenance", maxDrafts: 2,
+	expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex", agentConfig: { model: "demo", permissions: "default" } } };
+const draftSupport = { draftGrantHostId: "host", workspaceProjects: { demo: "Demo" } };
 const grantPreview = { ...preview, workerInstructions: "Use ao work-queue mark-pending", draftOnlyInstructions: "Leave drafts for human review." };
 
 it("keeps the pickup warning and full brief when Cron resolves to the saved daily timer", async () => {
-	const { user, server, previews, writes } = await authoring({ ...standalone, draftGrant: pendingGrant });
+	const { user, server, previews, writes } = await authoring({ ...standalone, draftGrant: pendingGrant }, { ...capabilities, ...draftSupport });
 	server.preview.mockImplementation(async body => json(body.cron === "0 10 * * *" ?
 		{ ...preview, rrule: standalone.rrule.replace("BYHOUR=9", "BYHOUR=10"), workerInstructions: grantPreview.draftOnlyInstructions } :
 		grantPreview));
@@ -1997,7 +2002,7 @@ it("keeps the pickup warning and full brief when Cron resolves to the saved dail
 
 it.each(["Instructions", "Time zone"])("shows the effective Pending permission when editing %s", async field => {
 	const { user, server, writes } = await authoring({ ...standalone, harness: "codex", approvalMode: "default",
-		continueConversation: true, draftGrant: pendingGrant }, continuationCaps);
+		continueConversation: true, draftGrant: pendingGrant }, { ...continuationCaps, ...draftSupport });
 	server.preview.mockImplementation(async body => json(body.timezone ? { ...preview, timezone: body.timezone,
 		workerInstructions: grantPreview.draftOnlyInstructions } : grantPreview));
 	await user.click(await screen.findByText("Edit"));
@@ -2063,20 +2068,26 @@ it.each(["prompt", "memories", "workspace", "chat and file"])("reviews continued
 	else expect(writes[0]).toMatchObject({ prompt: "Check updated files" });
 });
 
-async function invocationLibrary(accountId = "work", { file = false, checkpointPreview, automationOrigin, ...overrides }: Partial<Automation> & {
+async function invocationLibrary(accountId = "work", { file = false, checkpointPreview, automationOrigin, markPendingOverride, manual = markPendingOverride !== undefined, ...overrides }: Partial<Automation> & {
 	file?: boolean;
 	automationOrigin?: boolean;
+	manual?: boolean;
+	markPendingOverride?: boolean;
 	checkpointPreview?: () => Promise<Response>;
 } = {}) {
 	const item = { ...standalone, enabled: false, revision: 3, harness: "codex", approvalMode: "default", accountId, useMemories: true, memoryScope: "host", ...overrides };
-	const support = { ...capabilities, agents: [{ ...codex, memoryKey: "a".repeat(64) }], runControls: true };
+	const support = { ...capabilities, ...draftSupport, agents: [{ ...codex, memoryKey: "a".repeat(64) }], runControls: true };
 	const login = { ...account, id: accountId || "device-codex", device: true, loggedIn: true, orgId: "lab" };
 	const fresh = { ...login };
 	const saved = { ...item, automationId: item.id, savedAt: item.createdAt };
+	const old = manual ? { ...saved } :
+		{ ...saved, effort: "high", revision: 1, useMemories: false, memoryScope: "" };
 	const run = { id: "original", automationId: item.id, status: "failed" as const, scheduledFor: item.createdAt,
-		attemptCount: 1, sessionId: "worker", revision: 1 };
-	const old = { ...saved, effort: "high", revision: 1, useMemories: false, memoryScope: "" };
-	const original: RunDetail = { run: { ...run, ...(automationOrigin && { source: "event", automationOrigin }), createdAt: item.createdAt, updatedAt: item.createdAt }, settings: old,
+		attemptCount: 1, sessionId: "worker", revision: old.revision };
+	const original: RunDetail = { settings: old,
+		run: { ...run, createdAt: item.createdAt, updatedAt: item.createdAt,
+			...(manual && { markPendingOverride, source: "manual" }),
+			...(automationOrigin && { source: "event", automationOrigin }) },
 		turn: { id: run.id, sessionId: "worker", turnId: "turn-1", outcome: "failed", truncated: false, artifacts: [],
 			startedAt: item.createdAt, finishedAt: item.updatedAt, error: "Scheduled Chat unexpectedly requested human approval or input." } };
 	const history = [original];
@@ -2101,6 +2112,8 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 		}
 		if (url.pathname.endsWith("/models")) return json({ agentId: "codex", models: [{ id: "demo", label: "Demo", efforts: ["high", "medium"] }] });
 		if (url.pathname.endsWith("/preview")) return json(preview);
+		if (url.pathname === "/api/v1/projects/demo/work-queue") return json({ queue: { projectId: "demo" },
+			lanes: [{ id: "maintenance", projectId: "demo", name: "Maintenance", paused: false }] });
 		if (file && url.pathname === path + "/" + item.id + "/checkpoint/state.json") return checkpointPreview?.() ?? json({}, 404);
 		if (url.pathname.endsWith("/worker")) return json({ session: { id: "worker", projectId: "", isTerminated: true } });
 		if (request.method === "POST") {
@@ -2132,7 +2145,7 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 			if (url.pathname.endsWith("/retry")) {
 				const retry: RunDetail = { run: { ...original.run, id: "again", revision: 3, retryOf: "original", source: "retry",
 					sessionId: undefined, requestId: body.requestId, status: "pending", attemptCount: 0, retryContext: {
-						originalRevision: 1, originalScheduledFor: run.scheduledFor, originalRunId: run.id, priorStatus: "failed",
+						originalRevision: run.revision, originalScheduledFor: run.scheduledFor, originalRunId: run.id, priorStatus: "failed",
 						priorEffects: "Effects may persist.", priorArtifactCount: 0, changedFields: ["useMemories", "effort"],
 					} }, settings: saved };
 				history.unshift(retry);
@@ -2170,7 +2183,7 @@ it.each([false, true])("discloses markPending=%s for a manual event launch and f
 	expect(modal).toHaveTextContent("Full access");
 	expect(modal).toHaveTextContent("Host memories");
 	expect(modal).toHaveTextContent(permission);
-	expect(modal).toHaveTextContent(/2 drafts.*app\.api.*triage/);
+	expect(modal).toHaveTextContent(/2 drafts.*demo.*maintenance/);
 	expect(modal.textContent?.includes("pick them up immediately")).toBe(markPending);
 	expect(modal).not.toHaveTextContent("No work items");
 	await user.click(within(modal).getByRole("button", { name: "Preview full brief" }));
@@ -2237,6 +2250,32 @@ it("limits an automation-originated retry while allowing Run now on the same eve
 	await user.click(button("Retry run"));
 	expect(screen.getByRole("dialog")).toHaveTextContent("Drafts only");
 	expect(screen.getByRole("dialog")).not.toHaveTextContent("pick them up immediately");
+	expect(screen.getByRole("dialog")).not.toHaveTextContent("Work items ·");
+});
+
+it("shows no draft access for a paused manual run and no permission change on its same-revision retry", async () => {
+	const { user } = await invocationLibrary("work", { enabled: false, draftGrant: grant, manual: true });
+	await user.click(await screen.findByRole("button", { name: /unexpectedly requested/ }));
+	await screen.findByText(/No approval is pending/);
+	await user.click(button("Exact settings · v3"));
+	expect.soft(screen.getByRole("dialog")).toHaveTextContent("No work items");
+	expect.soft(screen.getByRole("dialog")).not.toHaveTextContent("Drafts only");
+	back();
+	await user.click(button("Retry run"));
+	const retry = screen.getByRole("dialog");
+	expect(retry).toHaveTextContent("Original trigger · v3");
+	expect(retry).toHaveTextContent("No work items");
+	expect(retry).not.toHaveTextContent("Work items ·");
+});
+
+it("shows Pending restored on retry when the original manual run opted out on the same revision", async () => {
+	const { user } = await invocationLibrary("work", { enabled: true, draftGrant: pendingGrant, markPendingOverride: false });
+	await user.click(await screen.findByRole("button", { name: /unexpectedly requested/ }));
+	await screen.findByText(/No approval is pending/);
+	await user.click(button("Retry run"));
+	const modal = screen.getByRole("dialog");
+	expect(modal).toHaveTextContent(/Work items · Drafts only.*→ Drafts and Pending/);
+	expect(modal).toHaveTextContent("pick them up immediately");
 });
 
 it("compares the original turn, keeps its history and opens it from a retry", async () => {
@@ -2608,7 +2647,7 @@ it.each([false, true])("changes conversation policy independently of a saved fil
 it.each([false, true])("retries a compaction-only edit after a newer model saves a turn (previously on=%s)", async on => {
 	const initial = { ...standalone, harness: "codex", approvalMode: "default", accountId: account.id,
 		continueConversation: true, compactAfterSuccess: on, draftGrant: pendingGrant };
-	const { user, server, writes } = await authoring(initial, continuationCaps);
+	const { user, server, writes } = await authoring(initial, { ...continuationCaps, ...draftSupport });
 	server.accounts.mockImplementation(() => json({ accounts: [account] }));
 	await user.click(button("Edit"));
 	expect(screen.getByRole("complementary")).toHaveTextContent("pick them up immediately");
@@ -2785,7 +2824,7 @@ async function choose(user: ReturnType<typeof userEvent.setup>, name: string, op
 }
 
 it("previews draft-only access when the event changes and restores pending access on revert", async () => {
-	const { user } = await authoring({ ...subscription, draftGrant: pendingGrant }, capabilities, url => {
+	const { user } = await authoring({ ...subscription, draftGrant: pendingGrant }, grantCaps, url => {
 		if (url.pathname.endsWith("/sources")) return sourceList();
 		if (url.pathname.endsWith("/events/preview")) return json({ decisions });
 		return undefined;
@@ -3123,4 +3162,259 @@ it.each([undefined, "invalid JSON", JSON.stringify({ trigger: { runId: "other", 
 	await user.click(await screen.findByRole("button", { name: /Three findings/ }));
 	expect(await screen.findByText("Retry input unavailable")).toBeVisible();
 	expect(screen.getByText(/Saved definition · v1 · ao.task.completed · demo/)).toBeVisible();
+});
+
+const grantCaps = { ...capabilities, draftGrantHostId: "host", workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+const grant = { hostId: "host", projectId: "demo", laneId: "maintenance", maxDrafts: 3, expiresAt: "2099-01-01T00:00:00Z",
+	lead: { agent: deepseek.harness, agentConfig: { model: "demo", permissions: "default", effort: "medium" } } };
+
+it("opts in separately, checks the reviewed lane and revokes draft creation without changing the scheduled worker", async () => {
+	const { user, previews, writes, server } = await authoring({ ...standalone, effort: "" }, grantCaps);
+	await user.click(button("Edit"));
+	const toggle = () => screen.getByRole("switch", { name: "Create work items" });
+	expect(toggle()).not.toBeChecked();
+	await user.click(toggle());
+	expect(button("Save changes")).toBeDisabled();
+	await user.click(button("Destination project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	await waitFor(() => expect(button("Destination lane")).toBeEnabled());
+	await user.click(button("Destination lane"));
+	await user.click(await screen.findByRole("menuitem", { name: /Maintenance · Paused/ }));
+	await screen.findByText(/This lane is paused/);
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	const expected = { ...grant, maxDrafts: 1, expiresAt: expect.any(String) };
+	expect(previews.at(-1)).toMatchObject({ draftGrant: expected, target: "standalone", approvalMode: "auto", harness: deepseek.harness });
+	expect(previews.at(-1)).not.toHaveProperty("projectId");
+	await user.click(button("Preview full brief"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/Drafts only.*Planning.*human approval/);
+	back();
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toEqual({ requestId: expect.any(String), expectedRevision: 1, draftGrant: expected });
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	expect(toggle()).not.toBeChecked();
+	await user.click(button("No repository"));
+	expect(toggle()).not.toBeChecked();
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await waitFor(() => expect(previews.at(-1)).toMatchObject({ revokeDraftGrant: true }));
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(server.item?.draftGrant).toBeUndefined();
+	expect(writes[1]).toEqual({ requestId: expect.any(String), expectedRevision: 2, revokeDraftGrant: true });
+});
+
+it("limits an edited Pending grant to drafts in the preview, brief and saved request", async () => {
+	const { user, previews, writes } = await authoring({ ...standalone, draftGrant: pendingGrant }, grantCaps);
+	await user.click(button("Edit"));
+	input("Drafts per run including retries", "3");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	const { markPending: _, ...drafts } = pendingGrant;
+	const expected = { ...drafts, maxDrafts: 3 };
+	expect(previews.at(-1)?.draftGrant).toEqual(expected);
+	await user.click(button("Preview full brief"));
+	const brief = screen.getByRole("dialog");
+	expect(brief).toHaveTextContent(/Drafts only.*3 drafts.*human approval/);
+	expect(brief).not.toHaveTextContent("pick them up immediately");
+	back();
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[0].draftGrant).toEqual(expected);
+});
+
+it("fixes the project owner and blocks invalid lanes or archived draft destinations", async () => {
+	const { user, server } = await authoring({ ...standalone, target: "worktree", projectId: "demo",
+		draftGrant: { ...grant, laneId: "gone" } }, grantCaps);
+	await user.click(button("Edit"));
+	expect(screen.queryByRole("button", { name: "Destination project" })).toBeNull();
+	await screen.findByText(/This lane is no longer available/);
+	input("Name", "Rename");
+	expect(button("Save changes")).toBeDisabled();
+	server.caps = { ...grantCaps, workspaceProjects: {} };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations"] }); });
+	await screen.findByText(/Destination project is archived/);
+	expect(button("Save changes")).toBeDisabled();
+});
+
+it.each([true, false])("separates manual run permissions from the saved draft-only version (enabled=%s)", async enabled => {
+	const version = { ...saved, enabled, draftGrant: grant };
+	const { user } = await historyPage([{ ...finished, settings: version,
+		run: { ...finished.run, source: "manual", markPendingOverride: enabled ? true : undefined } }],
+		url => url.pathname.endsWith("/versions") ? json({ versions: [version] }) : undefined);
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(await screen.findByRole("button", { name: /Three findings/ }));
+	await user.click(await screen.findByText("Exact settings · v1"));
+	const brief = screen.getByRole("dialog");
+	expect(brief).toHaveTextContent(enabled ? "pick them up immediately" : "No work items");
+	expect(brief).not.toHaveTextContent("Drafts await human approval");
+	back();
+	back();
+	await user.click(screen.getByRole("tab", { name: "Versions" }));
+	await user.click(await screen.findByRole("button", { name: /Version 1/ }));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Drafts await human approval");
+	expect(screen.getByRole("dialog")).not.toHaveTextContent("pick them up immediately");
+});
+
+it("compares draft grants by value across a rename and a real permission change", async () => {
+	const initial = { ...saved, draftGrant: grant };
+	const renamed = { ...initial, revision: 2, displayName: "Renamed", draftGrant: structuredClone(grant) };
+	const updated = { ...renamed, revision: 3, draftGrant: { ...grant, markPending: true } };
+	const { user } = await historyPage([finished], url => url.pathname.endsWith("/versions") ?
+		json({ versions: [updated, renamed, initial] }) : undefined);
+	await user.click(screen.getByRole("tab", { name: "Versions" }));
+	const titleOnly = await screen.findByRole("button", { name: /Version 2/ });
+	expect(titleOnly).toHaveTextContent("Name");
+	expect(titleOnly).not.toHaveTextContent("Draft creation");
+	await user.click(screen.getByRole("button", { name: /Version 3.*Draft creation/ }));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/Drafts only.*→ May mark its own unchanged drafts pending/);
+});
+
+it("keeps original draft receipts on a failed run and distinguishes changed, deleted and denied items", async () => {
+	const drafts = ["changed", "deleted", "denied"].map(itemId => ({
+		automationId: standalone.id, revision: 1, originalRunId: finished.run.id, runId: finished.run.id, sessionId: "worker",
+		hostId: "host", projectId: "demo", laneId: "maintenance", itemId, itemRevision: 1, createdAt: completed.scheduledFor, requestId: itemId, link: "/ignored",
+	}));
+	const settings = { lead: grant.lead, taskAgents: [], mode: "chat", taskType: "planning", autoReview: false };
+	const { user, calls } = await historyPage([{ ...finished, drafts, settings: { ...saved, draftGrant: grant },
+		run: { ...finished.run, status: "failed" }, turn: { ...finished.turn!, outcome: "failed", error: "Failed after proposals" } }], url => {
+		if (url.pathname.endsWith("/work-queue")) return json({ queue: { projectId: "demo", running: false, revision: 1 },
+			lanes: [{ id: "moved", name: "Maintenance", maxConcurrency: 2, projectId: "demo", paused: false }], items: [], defaults: settings });
+		if (url.pathname.endsWith("/changed")) return json({ item: { projectId: "demo", id: "changed", revision: 3, title: "Updated",
+			settings, prompt: "Review the proposed fix", state: "pending", laneId: "moved", createdAt: completed.scheduledFor, raisedByAgent: { sessionId: "worker", runId: finished.run.id } } });
+		if (url.pathname.endsWith("/deleted")) return json({ code: "WORK_ITEM_NOT_FOUND" }, 404);
+		if (url.pathname.endsWith("/denied")) return json({ code: "FORBIDDEN", message: "Access denied" }, 403);
+		return undefined;
+	}, grantCaps);
+	await user.click(await screen.findByRole("button", { name: /Failed after proposals/ }));
+	await screen.findByText("3 drafts created");
+	expect(await screen.findByText(/Now · Pending · v3 · Lane moved/)).toBeVisible();
+	expect(await screen.findByText(/since been deleted/)).toBeVisible();
+	expect(await screen.findByText(/Access denied/)).toBeVisible();
+	expect(screen.getAllByText("Open work item")).toHaveLength(1);
+	expect(calls.some(call => call.includes("/ignored"))).toBe(false);
+	const link = screen.getByRole("button", { name: /Open work item/ });
+	await user.click(link);
+	await screen.findByRole("dialog", { name: "Work item" });
+	back();
+	await waitFor(() => expect(link).toHaveFocus());
+	await user.click(link);
+	await screen.findByRole("dialog", { name: "Work item" });
+	await act(async () => { await router.navigate({ to: "/host/$hostId/automations", params: { hostId: "b" } }); });
+	await screen.findByText("1 automation");
+	expect(screen.queryByText("Open work item")).toBeNull();
+	expect(screen.queryByRole("dialog", { name: "Work item" })).toBeNull();
+	expect(calls.some(call => call.includes("b.test/api/v1/projects/demo/work-queue"))).toBe(false);
+});
+
+it("rechecks the saved lane before dispatch and preserves the edits on denial", async () => {
+	const { user, server, writes } = await authoring({ ...standalone, draftGrant: grant }, grantCaps);
+	await user.click(button("Edit"));
+	const limit = await screen.findByLabelText("Drafts per run including retries");
+	fireEvent.change(limit, { target: { value: "2" } });
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	const prior = server.lanes;
+	server.lanes = [];
+	await user.click(button("Save changes"));
+	await screen.findByText(/This lane is no longer available/);
+	expect(writes).toEqual([]);
+	server.lanes = prior;
+	await user.click(button("Refresh lanes"));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	server.save.mockResolvedValueOnce(json({ code: "FORBIDDEN", message: "Draft permission denied" }, 403));
+	await user.click(button("Save changes"));
+	await screen.findByText(/Draft permission denied/);
+	expect(writes).toHaveLength(1);
+	expect(limit).toHaveValue(2);
+	expect(server.item?.draftGrant?.maxDrafts).toBe(3);
+});
+
+it("can revoke alone when the saved login is gone, without bypassing checks on other edits", async () => {
+	const { user, writes } = await authoring({ ...standalone, accountId: "lost", draftGrant: grant },
+		{ ...grantCaps, agents: [{ ...deepseek, unavailable: "Login missing" }] });
+	await user.click(button("Edit"));
+	await user.click(screen.getByRole("switch", { name: "Create work items" }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	input("Name", "Another edit");
+	expect(button("Save changes")).toBeDisabled();
+	input("Name", standalone.displayName);
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes).toEqual([{ requestId: expect.any(String), expectedRevision: 1, revokeDraftGrant: true }]);
+});
+
+it("sends an identical grant in preview and PATCH after reselecting the lane in the new workspace", async () => {
+	const saved = { ...grant, maxDrafts: 1, expiresAt: "2099-01-01T00:00:00.000Z" };
+	const { user, previews, writes } = await authoring({ ...standalone, draftGrant: saved }, grantCaps);
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	const toggle = screen.getByRole("switch", { name: "Create work items" });
+	expect(toggle).not.toBeChecked();
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(toggle);
+	await waitFor(() => expect(button("Destination lane")).toBeEnabled());
+	await user.click(button("Destination lane"));
+	await user.click(await screen.findByRole("menuitem", { name: /Maintenance · Paused/ }));
+	input("Expires (local time)", localExpiry(saved.expiresAt));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	const expected = { target: "worktree", projectId: "demo", draftGrant: saved };
+	expect(previews.at(-1)).toMatchObject(expected);
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toMatchObject(expected);
+});
+
+it("keeps the latest workspace grant in a title-only PATCH after a concurrent move", async () => {
+	const { user, server, writes } = await authoring(standalone, grantCaps);
+	await user.click(button("Edit"));
+	input("Name", "Renamed");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	server.item = { ...standalone, projectId: "demo", target: "worktree", revision: 2, draftGrant: grant };
+	server.save.mockResolvedValueOnce(json({ code: "AUTOMATION_REVISION_CONFLICT", message: "Changed" }, 409));
+	await user.click(button("Save changes"));
+	await user.click(await screen.findByRole("button", { name: "Apply my edits to latest" }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[1]).toEqual({ displayName: "Renamed", requestId: expect.any(String), expectedRevision: 2 });
+	expect(server.item.draftGrant).toEqual(grant);
+});
+
+it("unlocks an expired draft grant only after a definitive Check save rejection", async () => {
+	const { user, server, writes } = await authoring({ ...standalone, draftGrant: grant }, grantCaps);
+	server.save.mockRejectedValueOnce(new TypeError("connection lost"))
+		.mockResolvedValueOnce(json({ code: "INVALID_DRAFT_GRANT", message: "Rate limited" }, 429))
+		.mockResolvedValueOnce(json({ code: "INVALID_DRAFT_GRANT", message: "Host rejected the expired grant" }, 400));
+	await user.click(button("Edit"));
+	const expiry = "Expires (local time)";
+	const prompt = "Keep this edit while renewing access";
+	const now = Date.now;
+	const short = localExpiry(new Date(now() + 5 * 60_000).toISOString());
+	input("Instructions", prompt);
+	input(expiry, short);
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText(/Save unconfirmed/);
+	vi.spyOn(Date, "now").mockImplementation(() => now() + 10 * 60_000);
+	await user.click(button("Check save"));
+	await screen.findByText(/Rate limited/);
+	expect(screen.getByLabelText(expiry)).toBeDisabled();
+	expect(screen.getByText(/Save unconfirmed/)).toBeVisible();
+	await user.click(button("Check save"));
+	await screen.findByText(/Host rejected the expired grant/);
+	expect(writes).toEqual([writes[0], writes[0], writes[0]]);
+	expect(screen.queryByText(/Save unconfirmed/)).toBeNull();
+	expect(screen.getByLabelText("Instructions")).toHaveValue(prompt);
+	expect(screen.getByLabelText(expiry)).toBeEnabled();
+	expect(button("Save changes")).toBeDisabled();
+	const renewed = localExpiry(new Date(now() + 60 * 60_000).toISOString());
+	input(expiry, renewed);
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[3]).toEqual({ requestId: expect.any(String), expectedRevision: 1, prompt,
+		draftGrant: { ...grant, expiresAt: new Date(renewed).toISOString() } });
+	expect(writes[3].requestId).not.toBe(writes[0].requestId);
 });

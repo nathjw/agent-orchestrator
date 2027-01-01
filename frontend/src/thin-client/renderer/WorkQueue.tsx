@@ -25,7 +25,7 @@ import { Button } from "../../renderer/components/ui/button";
 import { CommandBar, CommandDialog, commandInputClassName } from "../../renderer/components/ui/command";
 import { Input } from "../../renderer/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../renderer/components/ui/dropdown-menu";
-import { ArrowDown, ArrowUp, ChevronRight, CircleCheck, Clock, Columns2, GitMerge, LoaderCircle, MoreVertical, Pause, Play, Plus, RefreshCw, Search, ShieldCheck, Trash2, X } from "../../renderer/components/app-icons";
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronRight, CircleCheck, Clock, Columns2, GitMerge, LoaderCircle, MoreVertical, Pause, Play, Plus, RefreshCw, Search, ShieldCheck, Trash2, X } from "../../renderer/components/app-icons";
 
 import { useFileAttachments, purgeFileAttachments, type FileAttachment } from "../../renderer/hooks/useFileAttachments";
 import { AttachmentFileText, AttachmentThumbnail } from "../../renderer/components/chat/StagedAttachmentItems";
@@ -64,7 +64,7 @@ function QueueSessionLink({ hostId, projectId, sessionId, children, className, t
   <Link to="/host/$hostId/project/$projectId/session/$sessionId" params={{hostId,projectId,sessionId}} search={{}} title={title} className={className}>{children}</Link>;
 }
 
-export function WorkQueue({hostId, projectId, initialItemId, onOpenSession, embedded = false}: {embedded?: boolean; hostId: string; projectId: string; initialItemId?: string; onOpenSession?: OpenSession}) {
+export function WorkQueue({hostId, projectId, initialItemId, initialCreatedAt, returnToSource, onOpenSession, embedded = false}: {initialCreatedAt?: string; returnToSource?: () => void; embedded?: boolean; hostId: string; projectId: string; initialItemId?: string; onOpenSession?: OpenSession}) {
  const connection = useHostConnection(hostId);
  const client = () => clientForSessionHost(hostId);
  const cache = useQueryClient();
@@ -104,10 +104,11 @@ export function WorkQueue({hostId, projectId, initialItemId, onOpenSession, embe
   void clientForSessionHost(hostId).GET("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{projectId,itemId:initialItemId}}}).then(({data,error})=>{
    if(!active)return;
    if(error)setError(error.message ?? "Unable to open proposal");
+   else if(data && initialCreatedAt !== undefined && (data.item.id!==initialItemId || data.item.projectId!==projectId || data.item.createdAt!==initialCreatedAt))setError("The linked work item changed. Return to the run and refresh.");
    else if(data)setEditor({item:data.item,laneId:data.item.laneId});
   }).catch(error=>{if(active)setError(String(error));});
   return ()=>{active=false;requestedItem.current=undefined;};
- },[initialItemId,hostId,projectId,connection.baseUrl]);
+ },[initialItemId,initialCreatedAt,hostId,projectId,connection.baseUrl]);
  const data = query.data;
  const run = async (action: () => Promise<unknown>, after?: () => void, draftRequestId?: string) => {
   setBusy(true);setError("");
@@ -144,6 +145,10 @@ export function WorkQueue({hostId, projectId, initialItemId, onOpenSession, embe
  });
  const move = (item: Summary,laneId: string,beforeId?: string) => run(()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/move",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision,laneId,beforeId}}));
  const queueTitle = <PageTopbarTitle as="h1" icon={<Columns2 className="size-4 shrink-0"/>}>Work queue</PageTopbarTitle>;
+ if (returnToSource && (!data || !editor)) return <>
+  <PageTopbar lead={<Button autoFocus variant="quiet" onClick={returnToSource}><ArrowLeft />Back to run</Button>}/>
+  {error || query.error ? <p className="p-6 text-sm text-destructive" role="alert">{error || query.error?.message}</p> : <p className="p-6 text-sm" role="status">Opening work item…</p>}
+ </>;
  if (!data) return <>
   <PageTopbar lead={queueTitle}/>
   <div className="p-6 text-sm text-muted-foreground">{query.error?<div role="alert" className="space-y-3"><p>{query.error.message}</p><Button variant="quiet" onClick={()=>void query.refetch()}>Try again</Button></div>:"Loading work queue…"}</div>
@@ -171,7 +176,7 @@ export function WorkQueue({hostId, projectId, initialItemId, onOpenSession, embe
   }
   return client().POST("/api/v1/projects/{projectId}/work-queue/lanes",{params:{path},body:{name:editor.name,maxConcurrency}});
  },()=>setLaneEditor(null));
- const closeEditor = () => {if(busy)return;if(!editor?.item && draft)clearDraft(draftKey,draft.requestId);setEditor(null);setError("");};
+ const closeEditor = () => {if(busy)return;if(editor?.item?.id===initialItemId && returnToSource)return returnToSource();if(!editor?.item && draft)clearDraft(draftKey,draft.requestId);setEditor(null);setError("");};
  const active = data.items.filter(item=>item.state==="in_progress");
  const completed = data.items.filter(item=>item.state==="completed").sort((a,b)=>(b.completedAt??b.updatedAt).localeCompare(a.completedAt??a.updatedAt)||a.id.localeCompare(b.id));
  const completedMatches = completed.filter(item=>[item.title,item.promptPreview,item.leadSessionId,item.raisedByAgent?.name].some(text=>text?.toLowerCase().includes(completedSearch.trim().toLowerCase())));
@@ -228,7 +233,7 @@ export function WorkQueue({hostId, projectId, initialItemId, onOpenSession, embe
     : await client().POST("/api/v1/projects/{projectId}/work-queue/items",{params:{path},headers,body:{...body,clientRequestId}});
    if(result.error?.code==="WORKFLOW_READERS_CHANGED")void cache.invalidateQueries({queryKey:["workflow-preview",hostId,projectId]});
    return result;
-  },()=>{purgeFileAttachments(attachmentKey(hostId,projectId,clientRequestId));if(!editor.item)clearDraft(draftKey,clientRequestId);setEditor(null);},editor.item?undefined:clientRequestId)}/>}
+  },()=>{purgeFileAttachments(attachmentKey(hostId,projectId,clientRequestId));if(!editor.item)clearDraft(draftKey,clientRequestId);setEditor(null);if(editor.item?.id===initialItemId)returnToSource?.();},editor.item?undefined:clientRequestId)}/>}
  </section></QueueNavigation.Provider>;
 }
 

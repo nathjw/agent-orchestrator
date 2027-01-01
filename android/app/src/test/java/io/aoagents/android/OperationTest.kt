@@ -140,6 +140,34 @@ class OperationTest {
         assertFalse(call("createAutomation", create).jsonRead)
         assertTrue(call("updateAutomation", pause).patchSettings)
         assertTrue(call("updateAutomation", edit).patchSettings)
+        val config = mapOf("model" to "demo", "permissions" to "default", "effort" to "low")
+        val lead = mapOf("agent" to "codex", "agentConfig" to config)
+        val grant = mapOf("hostId" to "h_test", "projectId" to "lab", "laneId" to "lane-1",
+            "maxDrafts" to 2.0, "expiresAt" to "2030-01-01T00:00:00Z", "lead" to lead)
+        val revoke = "revokeDraftGrant" to true
+        val revokeOnly = pause - "enabled" + revoke
+        assertTrue(call("updateAutomation", revokeOnly).patchSettings)
+        for (invalid in listOf(revokeOnly - "requestId", revokeOnly - "expectedRevision",
+            revokeOnly + ("revokeDraftGrant" to false), revokeOnly + ("prompt" to "changed"),
+            revokeOnly + ("target" to "standalone"), revokeOnly + ("confirmCheckpointGeneration" to 1.0))) {
+            assertThrows(Exception::class.java) { call("updateAutomation", invalid) }
+        }
+        call("updateAutomation", edit + revoke)
+        call("previewAutomation", preview + owner + revoke)
+        assertThrows(Exception::class.java) { call("createAutomation", create + revoke) }
+        assertThrows(Exception::class.java) { call("updateAutomation", pause + revoke) }
+        for ((op, body) in listOf("previewAutomation" to preview, "createAutomation" to create, "updateAutomation" to (edit + ("target" to "standalone")))) {
+            val allowed = body + ("draftGrant" to grant)
+            call(op, allowed)
+            call(op, allowed + mapOf("target" to "worktree", "projectId" to "lab"))
+            assertThrows(Exception::class.java) { call(op, allowed + revoke) }
+            assertThrows(Exception::class.java) { call(op, allowed + mapOf("target" to "worktree", "projectId" to "other")) }
+            for (bad in listOf("laneId" to "../bad", "maxDrafts" to 11.0, "maxDrafts" to 1.5,
+                "projectId" to "", "expiresAt" to "later", "promote" to true,
+                "lead" to (lead + ("agentConfig" to (config + ("useMemories" to true)))))) {
+                assertThrows(Exception::class.java) { call(op, body + ("draftGrant" to (grant + bad))) }
+            }
+        }
         val generation = "confirmCheckpointGeneration"
         val move = edit + ("target" to "standalone")
         assertTrue(call("updateAutomation", move + (generation to 0.0)).patchSettings)

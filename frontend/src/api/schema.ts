@@ -6938,6 +6938,8 @@ export interface components {
             checkpointMaxBytes?: number;
             conditionalUpdates: boolean;
             cron: components["schemas"]["AutomationCronCapabilities"];
+            /** @description Host identity for operator-reviewed Planning draft grants. Absent when draft creation is unsupported. */
+            draftGrantHostId?: string;
             finiteRules: boolean;
             kinds: string[];
             maxPreviewCount: number;

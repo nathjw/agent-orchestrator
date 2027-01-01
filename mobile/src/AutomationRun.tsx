@@ -1,11 +1,16 @@
 import { ConversationEvidence, FileEvidence } from "../../packages/product-ui/src/ScheduleContext";
+import { DraftReceipts } from "../../packages/product-ui/src/DraftReceipts";
+import { currentDraft, deletedDraft, type Receipt } from "../../packages/product-ui/src/schedule-drafts";
+import { itemTitle, readItem } from "./queue";
+import { useRefreshRead } from "./Pull";
+import { itemRoute } from "./QueueRow";
 import { pinLabel, readablePin, reports, saveFailureLabel, type FilePin } from "../../packages/product-ui/src/schedule-file";
 import { useEvidence } from "./Evidence";
 import { denied, unexpectedApproval } from "../../packages/product-ui/src/automation-control";
 import { setupFailure } from "../../packages/product-ui/src/schedule-workspace";
 import { Checkouts } from "./ScheduleSettings";
 import { useLayoutEffect, useState } from "react";
-import { ChevronRight, CircleAlert, CircleCheck, CircleStop, Clock, FileText, History, Info, MessageSquare } from "lucide-react";
+import { ChevronRight, CircleAlert, CircleCheck, CircleStop, Clock, FileText, History, Info, ListChecks, MessageSquare } from "lucide-react";
 import { bridgeIdentifier, readRun, runResult, scheduleClock, terminalRun, type RunPin, type Schedule } from "./automationModel";
 import { HostError, type Automation, type AutomationDetailRecord, type AutomationRun, type PairedClient } from "./client";
 import { instance, taskRoute, useLive, valid, type Query } from "./discovery";
@@ -147,7 +152,8 @@ export function savedFileReader(client: PairedClient | undefined, project: strin
 	};
 }
 
-export function RunInspector({ target, pin, client, nav, host, name, refresh, status, controls }: {
+export function RunInspector({ target, pin, client, nav, host, name, refresh, status, controls, draftHostId }: {
+	draftHostId?: string;
 	controls?: (detail: AutomationDetailRecord, current: boolean) => React.ReactNode;
 	target: Schedule; pin: RunPin; client?: PairedClient; nav: Navigation; host: Host; name?: string;
 	refresh: () => unknown; status: React.ReactNode;
@@ -187,6 +193,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				{turn && !finished && <p>Agent outcome · {capitalise(turn.outcome)}. The run has not finished.</p>}
 				{error && !interaction && <div className="schedule-error">{error.split("\n")[0].slice(0, 180)}</div>}
 				{interaction && <p>{denied}</p>}
+				<DraftReceipts detail={detail} hostId={draftHostId}>{receipt => <Proposal receipt={receipt} nav={nav} client={query.verified ? client : undefined} />}</DraftReceipts>
 				{controls?.(detail, query.verified && !query.loading)}
 				{retry && <>
 					<strong>Retry of {run.retryOf} · {retry.priorStatus}</strong>
@@ -208,7 +215,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				<FileEvidence run={run} name={settings?.checkpointName} reader={savedFileReader(query.verified ? client : undefined, owner, evidence.open)} />
 				<RunLinks row={run} project={owner} client={query.verified ? client : undefined} open={nav.open} files={reports(turn?.artifacts, run, settings?.checkpointName)} />
 				<Timeline {...detail} />
-				{settings ? <VersionFacts row={settings} effective={turn?.effectiveApprovalMode} /> : <p>Historical settings unavailable. The original model and instructions are unknown.</p>}
+				{settings ? <VersionFacts row={settings} run={run} effective={turn?.effectiveApprovalMode} /> : <p>Historical settings unavailable. The original model and instructions are unknown.</p>}
 				{(detail.brief || settings) && <button className="ghost" data-anchor="brief" onClick={() => show(true)}>
 					<FileText />{detail.brief ? "Agent brief" : "Saved instructions"}{!!run.revision && " · v" + run.revision}</button>}
 				<Disclosure technical open={diagnostics} toggle={() => expand(!diagnostics)}>
@@ -224,7 +231,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				</Disclosure>
 				{brief && <Sheet title="Agent brief" subtitle={join(host.label, !!run.revision && "Version " + run.revision)}
 					close={() => show(false)} actions={<button onClick={() => show(false)}>Done</button>}>
-					{settings && <VersionFacts row={settings} effective={turn?.effectiveApprovalMode} />}
+					{settings && <VersionFacts row={settings} run={run} effective={turn?.effectiveApprovalMode} />}
 					<ConversationEvidence run={run} settings={settings} />
 					<FileEvidence run={run} name={settings?.checkpointName} />
 					{settings && settings.prompt !== detail.brief && <><strong>Saved instructions</strong>
@@ -236,4 +243,26 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 		</ReadingPane>
 		{evidence.viewer}
 	</>;
+}
+
+function Proposal({ receipt, client, nav }: { receipt: Receipt; client?: PairedClient; nav: Navigation }) {
+	const { projectId, itemId } = receipt;
+	const query = useLive(client, projectId, JSON.stringify(["proposal", receipt.runId, itemId]),
+		(api, signal) => readItem(api, projectId, itemId, signal));
+	useRefreshRead(query.refreshIfIdle);
+	const item = query.value;
+	if (!client) return <p>Refresh the run to check the current work item.</p>;
+	if (query.error) return <><p role="alert">{query.error.status === 403 ? "Access denied." : "Couldn’t check this work item."}</p>
+		<button className="ghost" onClick={query.refresh}>Retry item</button></>;
+	if (!query.verified || item === undefined) return <p role="status">Checking work item…</p>;
+	if (item === null) return <p className="hint">{deletedDraft}</p>;
+	const status = currentDraft(receipt, item);
+	if (!status) return <p role="alert">Couldn’t verify this item’s origin.</p>;
+	return <button className="task-row secondary" data-anchor={"proposal-" + itemId} data-created={item.createdAt}
+		aria-disabled={query.loading} onClick={e => {
+			if (!client.signal.aborted && !query.loading && query.continuity === client.continuity)
+				nav.open(itemRoute(item), e.currentTarget, projectId);
+		}}>
+		<ListChecks /><span>{itemTitle(item)}<small>{status}</small>Open work item</span><ChevronRight />
+	</button>;
 }

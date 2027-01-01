@@ -41,9 +41,10 @@ type ScheduleSettings = ScheduleRecipient & Retention & { displayName: string; e
 // saved, excluding inactive controls and whitespace discarded by the host.
 export function editedDraftAccess<T extends DraftGrant>(
 	saved: ScheduleSettings & Timer & { draftGrant?: T; trigger?: { kind: string } } | undefined,
-	next: ScheduleSettings & { savedFile: string | null }, scheduleEdited: boolean, preview?: Brief & Timer,
+	next: ScheduleSettings & { draftGrant?: T; savedFile: string | null }, scheduleEdited: boolean, preview?: Brief & Timer,
 ) {
-	if (!saved || saved.projectId !== next.projectId) return draftAccess<T>(undefined, preview, false);
+	if (!saved || saved.projectId !== next.projectId || !next.draftGrant?.markPending)
+		return draftAccess(next.draftGrant, preview, true);
 	// Cron and presets can resolve to the same anchored rule. Both editors
 	// save the verified timer. Event edits have no timer preview.
 	const scheduleChanged = preview && saved.trigger?.kind !== "event"
@@ -62,13 +63,6 @@ export function launchDraftAccess<T extends DraftGrant>(row: { enabled: boolean;
 	run?: { automationOrigin?: boolean }, preview?: Brief) {
 	if (!row.enabled && row.draftGrant) return { draftGrant: undefined, instructions: undefined };
 	return draftAccess(row.draftGrant, preview, action === "release" || action === "retry" && !!run?.automationOrigin);
-}
-
-export function draftPermission(grant?: DraftGrant) {
-	if (!grant) return "No work items";
-	const { maxDrafts, projectId, laneId, expiresAt } = grant;
-	const permission = grant.markPending ? "May mark its own unchanged drafts pending. A running queue can pick them up immediately." : "Drafts only";
-	return `${permission} · Up to ${maxDrafts} ${maxDrafts === 1 ? "draft" : "drafts"} per run including retries · Project ${projectId} · Lane ${laneId} · Expires ${new Date(expiresAt).toLocaleString()}`;
 }
 
 type Retention = { continueConversation?: boolean; compactAfterSuccess?: boolean; checkpointName?: string };

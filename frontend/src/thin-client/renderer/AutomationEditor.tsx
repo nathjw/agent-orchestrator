@@ -1,10 +1,12 @@
 import { EventCard, EventTest, TriggerFields, useFilterTest } from "./AutomationEvents";
 import { sameTrigger, supportedSource, triggerFor } from "./automation-events";
+import { DraftSettings, useDraftAccess } from "./AutomationDrafts";
+import { draftPermission } from "../../../../packages/product-ui/src/schedule-drafts";
 import { openComposerModelPicker } from "../../renderer/lib/composer-shortcuts";
 import { compactHelp, conversationIssue, conversationLabel, conversationSupport, conversationProblem, memoryHistory } from "../../../../packages/product-ui/src/schedule-conversation";
 import { pauseEffects, resumeEffects } from "../../../../packages/product-ui/src/automation-control";
 import { fileIssue, filePolicy, reportsPolicy, supportsFile, unsupportedFile } from "../../../../packages/product-ui/src/schedule-file";
-import { disposable, draftPermission, editedDraftAccess, projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
+import { disposable, editedDraftAccess, projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import { AutomationControls } from "./AutomationControls";
 import { Repositories } from "./AutomationRepositories";
@@ -24,7 +26,7 @@ import { useAutomationAgent } from "./useAutomationAgent";
 import { AgentFields, AgentSummary, modelSummary } from "./AutomationAgent";
 import { control, field, multiline, ScheduleFields, Upcoming } from "./AutomationSchedule";
 import {
-	canToggle, changes, describe, editable, policies, memoryLabel, policyError, policyLabel, mutation, previewInput, rebase, ruleChanged, scheduleError, startEditing, supported,
+	canToggle, changes, describe, editable, policies, memoryLabel, policyError, policyLabel, mutation, onlyRevoking, previewInput, rebase, ruleChanged, scheduleError, startEditing, supported,
 	type Draft, type Editing,
 } from "./automation-draft";
 import {
@@ -52,6 +54,7 @@ function Comparison({ label, draft }: { label: string; draft: Draft }) {
 		<p>{[draft.harness, draft.accountId, draft.model, draft.effort].join(" · ")}</p>
 		<p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)}</p>
 		<p>{conversationLabel(draft)}</p>
+		<p>{draftPermission(draft.draftGrant)}</p>
 		<p>Saved file · {draft.savedFile ?? "Off"}</p>
 		<p className="whitespace-pre-wrap">{draft.prompt}</p>
 	</section>;
@@ -132,7 +135,8 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const chatSource = useConversationSource(host, current.data, !!caps?.runDetail && draft.continueConversation && !switched);
 	const fileError = supportsFile(options) ? fileIssue(draft.savedFile, options)
 		: draft.savedFile !== edit.initial.savedFile ? unsupportedFile : undefined;
-	const invalid = eventProblem || chatError || fileError || workspaceError || reviewMemory && "Review the new memory source or turn memories off." || caps && !event && scheduleError(draft, caps);
+	const access = useDraftAccess(host, caps, draft.projectId, pausing ? undefined : draft.draftGrant);
+	const invalid = access.issue || eventProblem || chatError || fileError || workspaceError || reviewMemory && "Review the new memory source or turn memories off." || caps && !event && scheduleError(draft, caps);
 	useEffect(() => {
 		if (!switched || draft.projectId === null || !caps || checkingCapabilities || !draft.approvalMode || pending || busy || !selection.choice) return;
 		if (!policies(selection.choice).some(mode => mode === draft.approvalMode))
@@ -150,7 +154,11 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const validTrigger = event ? test.ready && !catalog.isFetching : !!result && !preview.isFetching;
 	const validFields = validName && bytes > 0 && bytes <= 4096 && !invalid && validTrigger;
 	const validBase = !base || (!!current.data && !current.error && (toggle ? canToggle(current.data) : editable(current.data)) && summary.length > 0);
-	const ready = available && (pausing || (!loginChanged && !checkingCapabilities && selection.ready && !reviewMemory && !chatError)) && (!!pending || (!stale && validBase && (pausing || toggle && event || validFields)));
+	// Revocation alone does not launch a worker. Keep the narrow write
+	// available even if the saved login can no longer produce a preview.
+	const revokeOnly = onlyRevoking(edit);
+	const ready = available && (revokeOnly ? !!caps?.draftGrantHostId && (!!pending || !stale && validBase) :
+		(pausing || (!loginChanged && !checkingCapabilities && selection.ready && !reviewMemory && !chatError)) && (!!pending || (!stale && validBase && (pausing || !access.issue && !access.checking && (toggle && event || validFields)))));
 	const change = (patch: Partial<Draft>) => {
 		if (sending.current || pending) return;
 		setError("");
@@ -158,7 +166,8 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		// Remember it immediately, including an explicit empty (CLI) selection.
 		const logins = patch.accountId === undefined ? edit.logins : { ...edit.logins, [selection.harness]: patch.accountId };
 		const memoryKey = patch.useMemories === undefined ? edit.memoryKey : patch.useMemories ? selection.choice?.memoryKey : undefined;
-		setEdit({ ...edit, logins, memoryKey, draft: { ...draft, ...patch } });
+		const switched = patch.projectId !== undefined && patch.projectId !== draft.projectId;
+		setEdit({ ...edit, logins, memoryKey, draft: { ...draft, ...patch, ...(switched && { draftGrant: undefined }) } });
 	};
 	const submit = async () => {
 		if (!ready || sending.current) return;
@@ -170,8 +179,24 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		try {
 			// A directory can change without changing the scope. A failed preflight
 			// has not dispatched a write and must not create an uncertain receipt.
-			if (!pausing && (draft.continueConversation || draft.useMemories || write.body.checkpointName != null)) {
+			if (revokeOnly && !pending && !(await recheckCapabilities().catch(() => undefined))?.draftGrantHostId) {
+				setError("Could not verify draft creation support. Refresh settings.");
+				return;
+			}
+			if (!revokeOnly && !pausing && (draft.continueConversation || draft.useMemories || write.body.checkpointName != null || draft.draftGrant || base?.draftGrant)) {
 				const fresh = await recheckCapabilities().catch(() => undefined);
+				if (!pending && (draft.draftGrant || base?.draftGrant)) {
+					if (!fresh?.draftGrantHostId) {
+						setError("Could not verify draft creation support. Refresh settings.");
+						return;
+					}
+					// The refreshed query owns the lane warning and clears it when resolved.
+					if (await access.recheck(fresh)) return;
+				}
+				if (!pending && draft.draftGrant && (policyError(fresh?.agents?.find(a => a.harness === draft.harness), draft) || !await selection.recheckLogin())) {
+					setError("The login or approval policy changed. Review the agent settings before saving.");
+					return;
+				}
 				if (write.body.checkpointName != null && !supportsFile(fresh)) {
 					setError("Could not verify saved file support. Refresh the host settings.");
 					return;
@@ -187,12 +212,12 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 					return;
 				}
 			}
-			if (!pausing && (draft.continueConversation || event && !toggle) && !await selection.recheckLogin(attempt.loginKey)) {
+			if (!revokeOnly && !pausing && (draft.continueConversation || event && !toggle) && !await selection.recheckLogin(attempt.loginKey)) {
 				setError(pending ? "The login changed. Restore the reviewed login before checking this save." :
 					draft.continueConversation ? "The login changed. Check the account before continuing this conversation." : "The login changed. Check the account before saving.");
 				return;
 			}
-			if (!pausing && selection.recheckDefaults && !await selection.recheckDefaults()) {
+			if (!revokeOnly && !pausing && selection.recheckDefaults && !await selection.recheckDefaults()) {
 				setError("Check the current project model and effort before saving.");
 				return;
 			}
@@ -209,11 +234,12 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		} catch (failure) {
 			if (failure instanceof SaveRejected) {
 				setError(failure.message);
-				// The host checks PATCH receipts before revision, conversation
+				// The host checks PATCH receipts before revision, grant, conversation
 				// compatibility and generation. A proxy rejection is still uncertain.
 				const revisionConflict = write.id !== undefined && failure.code === "AUTOMATION_REVISION_CONFLICT";
 				const incompatible = write.id !== undefined && failure.status === 409 && failure.code === "CONVERSATION_INCOMPATIBLE";
-				if (pending && !revisionConflict && !incompatible && failure.code !== "CHECKPOINT_CHANGED") return;
+				const invalidGrant = failure.status === 400 && failure.code === "INVALID_DRAFT_GRANT";
+				if (pending && !revisionConflict && !incompatible && !invalidGrant && failure.code !== "CHECKPOINT_CHANGED") return;
 				setEdit({ ...edit, pending: undefined });
 				if (revisionConflict) {
 					setConflict(true);
@@ -229,7 +255,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	};
 	const staleReview = review?.generation !== undefined && review.generation !== (current.data?.checkpointGeneration ?? 0);
 	const save = () => {
-		const decision = base && !pending && scheduleReview(current.data ?? base, draft);
+		const decision = base && !revokeOnly && !pending && scheduleReview(current.data ?? base, draft);
 		if (decision) confirm(decision);
 		else void submit();
 	};
@@ -277,6 +303,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			<strong>{base.displayName}</strong>
 			<p>{event && base.trigger ? eventSummary(base.trigger) : `${describe(draft)} · ${draft.timezone}`}</p>
 			{feedback}
+			{!pausing && access.issue && <p role="alert">{access.issue}</p>}
 			{!pausing && base.draftGrant && <p>{draftPermission(draftGrant)}</p>}
 			{!pausing && <p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)} · {selection.accountLabel} · {modelSummary(selection)}</p>}
 			{result && <Upcoming preview={result} />}
@@ -382,6 +409,10 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 								{draft.continueConversation && <p className="text-xs text-muted-foreground">{memoryHistory}</p>}
 								<p className="rounded-md bg-interactive-active p-3">{disposable}</p>
 							</fieldset>
+							<DraftSettings caps={options} owner={draft.projectId} grant={draftGrant} access={access}
+								disabled={!!pending || busy || !available || draft.projectId === null} agent={draft.harness}
+								model={selection.model?.id || selection.modelId} effort={selection.effort || selection.model?.defaultEffort}
+								change={draftGrant => change({ draftGrant })} />
 						</fieldset>
 						<fieldset className="min-w-0 space-y-4 border-t pt-4">
 							{(!!entries.length || event || !!draft.subscription) && <TriggerFields draft={draft} change={change} caps={options}
@@ -394,7 +425,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 							{event ? trigger && entry && canTest &&
 								<EventTest test={test} trigger={trigger} source={entry.source} />
 								: <ScheduleFields draft={draft} change={change} caps={options} preview={result}
-									error={fileError || contextProblem ? undefined : invalid || preview.error?.message} />}
+									error={fileError || access.issue || contextProblem ? undefined : invalid || preview.error?.message} />}
 						</fieldset>
 						<div className="flex items-center justify-between gap-2">
 							<div>Keep paused<p className="text-xs text-muted-foreground">Run only after you resume.</p></div>
@@ -440,7 +471,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 				<p role="alert">Run context changed. Close and review the latest checkpoint.</p>}
 			{review.switched && <p>Current · {base.projectId || "No repository"}</p>}
 			<p>Next run · {draft.projectId || "No repository"}</p>
-			{base.draftGrant && <p>{draftPermission(draftGrant)}</p>}
+			<p>{draftPermission(draftGrant)}</p>
 			<p>{conversationLabel(draft)}</p>
 			{review.warning && <p>{review.warning}</p>}
 			{draft.projectId && !event && <Repositories project={draft.projectId} rows={result?.repositories} />}

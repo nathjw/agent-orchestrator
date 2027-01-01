@@ -37,6 +37,13 @@ func TestAutomationDraftGrantHTTP(t *testing.T) {
 		require.Equal(t, status, w.Code, w.Body.String())
 		return w.Body.String()
 	}
+	require.Contains(t, call("GET", "/capabilities", "", 200), `"draftGrantHostId":"host"`)
+	req := httptest.NewRequest("GET", "/automations/capabilities", nil)
+	req.Header.Set(caller.Header, "agent")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, 200, w.Code)
+	require.NotContains(t, w.Body.String(), "draftGrantHostId")
 	const fields = `"target":"standalone","harness":"codex","approvalMode":"default","accountId":"test","model":"demo","effort":"low","useMemories":true,"memoryScope":"host","rrule":"FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0","timezone":"UTC"`
 	const grant = `"draftGrant":{"hostId":"host","projectId":"app.api","laneId":"app-lane","expiresAt":"2026-05-01T00:00:00Z","maxDrafts":2,"lead":{"agent":"codex","agentConfig":{"model":"reviewed","permissions":"default"}}}`
 	const body = `{` + fields + `,"displayName":"Daily","kind":"worker","prompt":"proposal","requestId":"create",` + grant + `}`

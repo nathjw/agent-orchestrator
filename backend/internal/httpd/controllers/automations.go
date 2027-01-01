@@ -99,7 +99,12 @@ func (c *AutomationsController) capabilities(w http.ResponseWriter, r *http.Requ
 	}); ok && launchOperator(r) {
 		projects = svc.WorkspaceProjects(r.Context())
 	}
+	var draftHost string
+	if svc, ok := c.Svc.(interface{ DraftGrantHostID() string }); ok && launchOperator(r) {
+		draftHost = svc.DraftGrantHostID()
+	}
 	envelope.WriteJSON(w, http.StatusOK, AutomationCapabilitiesResponse{
+		DraftGrantHostID:   draftHost,
 		CheckpointMaxBytes: domain.MaxCheckpointBytes,
 		WorkspaceUpdates:   projects != nil, WorkspaceProjects: projects,
 		RunControls: launchOperator(r), Worktree: true, Standalone: true, Agents: agents, RunDetail: true,

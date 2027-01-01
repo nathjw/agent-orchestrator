@@ -21982,6 +21982,10 @@ components:
           type: boolean
         cron:
           $ref: '#/components/schemas/AutomationCronCapabilities'
+        draftGrantHostId:
+          description: Host identity for operator-reviewed Planning draft grants.
+            Absent when draft creation is unsupported.
+          type: string
         finiteRules:
           type: boolean
         kinds:

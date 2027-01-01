@@ -1,5 +1,6 @@
 import { subscription, taskTrigger, timerTrigger, type Subscription, type Trigger } from "./automation-events";
 import { conversationChanges, conversationPolicy, type Conversation } from "../../../../packages/product-ui/src/schedule-conversation";
+import { draftPermission, grantFields, sameGrant } from "../../../../packages/product-ui/src/schedule-drafts";
 import { projectChoices, workspaceFields, type Workspace } from "../../../../packages/product-ui/src/schedule-workspace";
 import { approvalCopyFor, approvalOrder, unattendedPolicy } from "../../../../packages/product-ui/src/approval";
 import { agentLabel } from "../../renderer/lib/agent-options";
@@ -17,6 +18,7 @@ export type Draft = Agent & Required<Conversation> & {
 	event: boolean;
 	subscription?: Subscription;
 	savedFile: string | null;
+	draftGrant?: Automation["draftGrant"];
 	displayName: string;
 	prompt: string;
 	enabled: boolean;
@@ -117,7 +119,7 @@ export function startEditing(caps: Capabilities, base?: Automation, toggle = fal
 	const draft: Draft = {
 		event: !timer, subscription: !timer && base?.trigger ? subscription(base.trigger) : undefined,
 		...conversationPolicy({}, base),
-		savedFile: base?.checkpointName || null,
+		draftGrant: base?.draftGrant, savedFile: base?.checkpointName || null,
 		projectId: base?.projectId ?? (projectId || (caps.standalone ? "" : null)), displayName: "", prompt: "", enabled: true, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
 		repeat: offers(caps, "Weekdays") ? "Weekdays" : repeats.find(value => offers(caps, value)) ?? "RRULE",
 		at: "08:30", selected: weekdays, minutes: "60", cron: "30 8 * * 1-5", rrule: "",
@@ -191,7 +193,8 @@ function agentFields({ harness, accountId, model, effort, approvalMode, useMemor
 export function previewInput(edit: Editing, caps: Capabilities): PreviewInput {
 	const { draft, base } = edit;
 	return {
-		...conversationChanges(draft, base), ...workspaceFields(draft.projectId), automationId: base?.id, ...agentFields(draft),
+		...conversationChanges(draft, base),
+		...grantFields(draft.draftGrant, base?.draftGrant, draft.projectId !== base?.projectId), ...workspaceFields(draft.projectId), automationId: base?.id, ...agentFields(draft),
 		...(caps.checkpointMaxBytes && (draft.savedFile || base?.checkpointName) ? { checkpointName: draft.savedFile ?? "" } : {}),
 		count: draft.repeat !== "Interval" && caps.maxPreviewCount >= 7 ? 7 : 3,
 		...(!base || ruleChanged(edit) ? ruleInput(draft, base?.rrule) : {}),
@@ -211,6 +214,7 @@ export function changes(edit: Editing) {
 	}
 	if (draft.continueConversation !== initial.continueConversation) lines.push("Conversation · " + (draft.continueConversation ? "New → Continue" : "Continue → New"));
 	if (draft.compactAfterSuccess !== initial.compactAfterSuccess) lines.push("Compact after each run · " + (draft.compactAfterSuccess ? "On" : "Off"));
+	if (!sameGrant(draft.draftGrant, initial.draftGrant)) lines.push("Work items · " + draftPermission(draft.draftGrant));
 	if (draft.savedFile !== initial.savedFile) lines.push("Saved file · " + (initial.savedFile || "Off") + " → " + (draft.savedFile ?? "Off"));
 	if (draft.harness !== initial.harness) lines.push(`Agent · ${agentLabel(initial.harness)} → ${agentLabel(draft.harness)}`);
 	for (const [key, label] of [["accountId", "Account"], ["model", "Model"], ["effort", "Effort"]] as const) {
@@ -247,6 +251,11 @@ export function rebase(edit: Editing, current: Automation, caps: Capabilities) {
 	if (draft.continueConversation !== initial.continueConversation || draft.compactAfterSuccess !== initial.compactAfterSuccess)
 		Object.assign(next.draft, conversationPolicy(draft));
 	if (draft.projectId !== initial.projectId) next.draft.projectId = draft.projectId;
+	// A concurrent move brings its own grant. Only replay local permission
+	// edits in their original workspace, and require reselection on a new move.
+	if (next.draft.projectId !== current.projectId) next.draft.draftGrant = undefined;
+	else if (current.projectId === initial.projectId && !sameGrant(draft.draftGrant, initial.draftGrant))
+		next.draft.draftGrant = draft.draftGrant;
 	if (selectionChanged(edit)) next.draft = { ...next.draft, ...agentFields(draft) };
 	else if (draft.useMemories !== initial.useMemories || draft.memoryScope !== initial.memoryScope && next.draft.useMemories) {
 		next.draft.useMemories = draft.useMemories;
@@ -271,21 +280,27 @@ export function rebase(edit: Editing, current: Automation, caps: Capabilities) {
 	return next;
 }
 
+export function onlyRevoking({ base, draft, initial, toggle }: Editing) {
+	return !!base?.draftGrant && !draft.draftGrant && !toggle &&
+		JSON.stringify({ ...initial, draftGrant: undefined }) === JSON.stringify(draft);
+}
+
 export function mutation(edit: Editing, preview?: Preview, confirmCheckpointGeneration?: number, trigger?: Trigger): Write {
 	const { draft, base, initial } = edit;
 	const requestId = crypto.randomUUID();
 	const { displayName, prompt, enabled, timezone } = draft;
 	if (base && edit.toggle) return { id: base.id, body: { requestId, expectedRevision: base.revision, enabled } };
+	if (base && onlyRevoking(edit)) return { id: base.id, body: { requestId, expectedRevision: base.revision, revokeDraftGrant: true } };
 	if (draft.event ? !trigger : !preview) throw new Error("Missing trigger preview");
 	if (!base) {
 		return { body: {
-			requestId, ...conversationChanges(draft), ...workspaceFields(draft.projectId), kind: "worker", displayName, prompt, enabled, ...agentFields(draft),
+			requestId, ...grantFields(draft.draftGrant), ...conversationChanges(draft), ...workspaceFields(draft.projectId), kind: "worker", displayName, prompt, enabled, ...agentFields(draft),
 			...(draft.event ? { trigger } : { rrule: preview?.rrule, timezone: preview?.timezone }),
 			...(draft.savedFile && { checkpointName: draft.savedFile }),
 		} };
 	}
 	return { id: base.id, body: {
-		requestId, expectedRevision: base.revision,
+		requestId, expectedRevision: base.revision, ...grantFields(draft.draftGrant, base.draftGrant, draft.projectId !== base.projectId),
 		...conversationChanges(draft, base),
 		...(draft.savedFile !== initial.savedFile && { checkpointName: draft.savedFile ?? "" }),
 		...(enabled !== initial.enabled && { enabled }),

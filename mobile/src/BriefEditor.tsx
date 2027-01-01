@@ -18,7 +18,7 @@ export interface SettingSection {
 	shortcuts?: { field: string; detail: string; icon: LucideIcon }[];
 }
 
-const sectionIcons = { "Run context": Layers, Trigger: CalendarClock, Schedule: CalendarClock, Workspace: Monitor, Lane: Layers, Task: Workflow, Agent: Bot, Prerequisites: ListChecks, Reviewers: UserRoundCheck };
+const sectionIcons = { "Work items": ListChecks, "Run context": Layers, Trigger: CalendarClock, Schedule: CalendarClock, Workspace: Monitor, Lane: Layers, Task: Workflow, Agent: Bot, Prerequisites: ListChecks, Reviewers: UserRoundCheck };
 
 interface Props {
 	refresh: () => unknown;
@@ -121,7 +121,7 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 				}} onClick={() => configure(open ? "" : name)}>
 				<Icon aria-hidden="true" />
 				<span>{name === "Lane" && <span className="sr-only">Lane · </span>}{summary}<small>{detail}</small>
-					{(sheet || !settingsSummary) && !(open && (name === "Schedule" || name === "Trigger" || name === "Run context")) && issue?.section === name && <small role="alert">{issue.message}</small>}</span>
+					{(sheet || !settingsSummary) && !(open && (name === "Schedule" || name === "Trigger" || name === "Run context" || name === "Work items")) && issue?.section === name && <small role="alert">{issue.message}</small>}</span>
 				<ChevronIcon direction={open ? "down" : "right"} />
 			</button>
 			{!sheet && shortcuts?.map(({ field, icon: Shortcut, detail }) =>

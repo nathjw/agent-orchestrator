@@ -1,15 +1,17 @@
+import { grantForRun, type DraftRun } from "./schedule-drafts";
 import { differences, priorEffects } from "./automation-control";
 
 type Settings = Parameters<typeof differences>[0] & { revision: number };
 type Evidence = {
-	run: Parameters<typeof priorEffects>[0];
+	run: Parameters<typeof priorEffects>[0] & DraftRun;
 	turn?: Parameters<typeof priorEffects>[1] & { effectiveApprovalMode?: string; turnId?: string };
 	settings?: Settings;
 };
 
 export function AttemptReview({ previous, original, current }: { previous: Evidence; original: Evidence; current: Settings }) {
 	if (!original.settings) return <p role="alert">Original settings unavailable.</p>;
-	const changes = differences(original.settings, current, original.turn?.effectiveApprovalMode);
+	const draftGrant = grantForRun(original.settings, original.run);
+	const changes = differences({ ...original.settings, draftGrant }, current, original.turn?.effectiveApprovalMode);
 	return <>
 		<strong>Original trigger · v{original.settings.revision}</strong>
 		<p>{original.run.id} · {original.run.scheduledFor}</p>

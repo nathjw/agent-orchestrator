@@ -1,4 +1,7 @@
 import { ConversationEvidence, FileEvidence } from "../../../../packages/product-ui/src/ScheduleContext";
+import { runDraftPermission } from "../../../../packages/product-ui/src/schedule-drafts";
+import { DraftReceipts } from "../../../../packages/product-ui/src/DraftReceipts";
+import { Proposal } from "./AutomationReceipts";
 import { reports, saveFailed, saveFailureLabel } from "../../../../packages/product-ui/src/schedule-file";
 import { AutomationFile } from "./AutomationFile";
 import { unexpectedApproval } from "../../../../packages/product-ui/src/automation-control";
@@ -154,7 +157,7 @@ function FrozenBrief({ detail, input }: { detail: RunDetail; input?: string }) {
 				<FileEvidence run={run} name={settings?.checkpointName} />
 				{settings && <>
 					<strong className="border-t pt-4">Saved definition · v{settings.revision}</strong>
-					<SavedSettings version={settings} />
+					<SavedSettings version={settings} run={run} />
 				</>}
 			</div>
 			<div className={settingsDialogFooterClass}><DialogClose asChild><Button>Done</Button></DialogClose></div>
@@ -201,6 +204,7 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 					<p>Account · {settings.accountId || "Default login"}</p>
 					{settings.approvalMode && <p>Saved policy · {policyLabel(settings.harness, settings.approvalMode)}</p>}
 					{scheduled && <p>{memoryLabel(settings)}</p>}
+					{settings.draftGrant && detail && <p>{runDraftPermission(settings, detail.run)}</p>}
 				</> : "Unavailable"}
 			</div></li>
 			{turn && !failedLaunch && <li><MessageSquare /><div>
@@ -251,7 +255,8 @@ function RunArtifact({ host, item, run, file, sessionId, linked }: Props & { fil
 	</Dialog>;
 }
 
-export function RunRecord({ inspect, controls, openOriginal, ...props }: Props & {
+export function RunRecord({ inspect, controls, openOriginal, draftHostId, ...props }: Props & {
+	draftHostId?: string;
 	inspect?: (run: HistoryRun) => void;
 	controls?: (detail: RunDetail, current: boolean) => React.ReactNode;
 	openOriginal?: (run: HistoryRun) => void;
@@ -282,6 +287,8 @@ export function RunRecord({ inspect, controls, openOriginal, ...props }: Props &
 			{online && query.isPending && <Loading label="run details" />}
 			{!inspect && !setup && description && <p>{description}</p>}
 			{label === "Failed" && unexpectedApproval(run, turn) && <p className="rounded-md bg-warning/10 p-3">AO denied the request. No approval is pending. Earlier actions may have completed.</p>}
+			{detail && !inspect && <DraftReceipts detail={detail} hostId={draftHostId}>{receipt =>
+				<Proposal host={host} receipt={receipt} current={!query.isError && !query.isFetching} />}</DraftReceipts>}
 			{detail && controls?.(detail, !query.isError && !query.isFetching)}
 			{retry && <div className="space-y-2 rounded-lg border p-3">
 				<strong>Retry of {detail.run.retryOf} · {retry.priorStatus}</strong>

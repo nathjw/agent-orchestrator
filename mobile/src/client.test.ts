@@ -755,7 +755,9 @@ it("rejects stale schedule writes and drops retired previews without replaying u
 	const replacement = new PairedClient(next.port, { ...a, generation: b.generation }, vi.fn());
 	client.reconciled(0);
 	replacement.reconciled(0);
-	const profile = { target: "standalone" as const, approvalMode: "default", useMemories: false, memoryScope: "", accountId: "a", harness: "codex", model: "demo", effort: "high",
+	const draftGrant = { hostId: "host", projectId: "demo", laneId: "lane", maxDrafts: 1, expiresAt: "2030-01-01T00:00:00Z",
+		lead: { agent: "codex", agentConfig: { model: "demo", permissions: "default" } } };
+	const profile = { draftGrant, target: "standalone" as const, approvalMode: "default", useMemories: false, memoryScope: "", accountId: "a", harness: "codex", model: "demo", effort: "high",
 		timezone: "UTC", rrule: "FREQ=DAILY" };
 	const preview = client.read("previewAutomation", { body: { ...profile, count: 3 } });
 	f.deliver({ generation: b.generation, status: 200, body: { timezone: "Other" } });
@@ -764,7 +766,7 @@ it("rejects stale schedule writes and drops retired previews without replaying u
 	const guard = client.guard("", []);
 	const create = client.write("createAutomation", { body: { ...profile, kind: "worker", enabled: false,
 		displayName: "Digest", prompt: "Read", requestId: "once" } }, guard);
-	expect(f.sent.at(-1)).toMatchObject({ ...a, op: "createAutomation", args: { body: { requestId: "once" } } });
+	expect(f.sent.at(-1)).toMatchObject({ ...a, op: "createAutomation", args: { body: { requestId: "once", draftGrant } } });
 	client.close();
 	await expect(create).rejects.toMatchObject({ name: "AbortError" });
 	expect(() => replacement.write("updateAutomation", { automationId: "a",
@@ -832,12 +834,12 @@ it("isolates task source, sample and checks reads across reconnect without dispa
 	next.close();
 });
 
-it("guards both the task source and the workspace up to event dispatch", () => {
+it("guards the task source, workspace and draft destination up to dispatch", () => {
 	const f = fixture();
 	const client = new PairedClient(f.port, a, vi.fn());
 	client.reconciled(0);
-	for (const projectId of ["source", "workspace"]) {
-		const guard = triggerGuard(client, "workspace", "source");
+	for (const projectId of ["source", "workspace", "destination"]) {
+		const guard = triggerGuard(client, "workspace", "source", "destination");
 		client.invalidate({ type: "session_updated", projectId, sessionId: "task", seq: "1" });
 		expect(guard.current()).toBe(true);
 		client.invalidate({ type: "project_updated", projectId, sessionId: "", seq: "2" });

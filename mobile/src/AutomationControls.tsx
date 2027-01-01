@@ -1,15 +1,18 @@
 import { conversationIssue, nextConversation } from "../../packages/product-ui/src/schedule-conversation";
+import { triggerGuard } from "./automationEvents";
+import { recheckGrant, useDraftAccess } from "./AutomationDrafts";
+import { draftPermission, pausedLane } from "../../packages/product-ui/src/schedule-drafts";
 import { useLayoutEffect, useRef, useState } from "react";
 import { AttemptReview } from "../../packages/product-ui/src/AttemptReview";
 import { nextFile, reportsPolicy, saveFailed } from "../../packages/product-ui/src/schedule-file";
 import { checkpointActions, actionLabels, changed, controlConflict, decision, effects, findReceipt, launches, matches, newRun, runActions, unknownResult,
 	type Action, type Decision } from "../../packages/product-ui/src/automation-control";
-import { conversationSummary, disposable, draftPermission, launchDraftAccess, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
+import { conversationSummary, disposable, launchDraftAccess, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
 import { historyPage, readAutomation, readRun, validRun, type Schedule } from "./automationModel";
 import { useSchedulePreview } from "./AutomationEditor";
 import { LaunchFacts } from "./AutomationVersions";
 import { Checkouts } from "./ScheduleSettings";
-import { HostError, type Automation, type AutomationDetailRecord, type PairedClient, type WriteGuard } from "./client";
+import { HostError, type Automation, type AutomationCapabilities, type AutomationDetailRecord, type PairedClient, type WriteGuard } from "./client";
 import { useLive, useWriteState } from "./discovery";
 import { capabilities, selectionOf } from "./schedule";
 import type { ScheduledAgent } from "./scheduledAgent";
@@ -44,8 +47,8 @@ async function checkControl(client: PairedClient, target: Schedule, d: Decision,
 	return { run: body.run };
 }
 
-export function AutomationControls({ client, row, target, nav, agent, detail, regular, detailed, contextSupport, context, checkpointRun, host, edit, current, sourceUnavailable }: {
-	sourceUnavailable: boolean;
+export function AutomationControls({ caps, client, row, target, nav, agent, detail, regular, detailed, contextSupport, context, checkpointRun, host, edit, current, sourceUnavailable }: {
+	caps?: AutomationCapabilities; sourceUnavailable: boolean;
 	client?: PairedClient; row: Automation; target: Schedule; nav: Navigation; agent: ScheduledAgent;
 	regular: boolean; detailed: boolean; contextSupport: boolean; context?: boolean; checkpointRun?: AutomationDetailRecord["run"]; detail?: AutomationDetailRecord; host: string; edit?: () => void; current: boolean;
 }) {
@@ -91,7 +94,8 @@ export function AutomationControls({ client, row, target, nav, agent, detail, re
 		request.body.expectedRevision !== row.revision || request.body.expectedAttempt !== run?.attemptCount ||
 		!actions.includes(request.action));
 	const stale = outdated || request && (review.identity !== identity(request.action));
-	const ready = enabled && !stale && !error && (!launch || agent.valid && (event || preview.verified) && (action !== "retry" || original && original.settings));
+	const access = useDraftAccess(client, caps, row.projectId, launch && !checking ? draftGrant : undefined);
+	const ready = !access.issue && !access.checking && enabled && !stale && !error && (!launch || agent.valid && (event || preview.verified) && (action !== "retry" || original && original.settings));
 	async function submit(check: boolean) {
 		if (!request || !client || lock.current || !(check ? canCheck : ready)) return;
 		if (request.automationId !== row.id || request.createdAt !== row.createdAt || request.runId !== run?.id) return;
@@ -100,13 +104,13 @@ export function AutomationControls({ client, row, target, nav, agent, detail, re
 		lock.current = control;
 		setBusy(true);
 		report("");
-		const guard = client.guard(launch ? row.projectId : "", []);
+		const guard = launch ? triggerGuard(client, row.projectId, undefined, draftGrant?.projectId) : client.guard("", []);
 		let sent = false;
 		try {
 			if (!check) {
 				const fresh = await capabilities(client, signal, row.projectId);
 				if ((checkpoint ? !fresh.context : !fresh.runControls) || launch && (!fresh.author || conversationIssue(fresh.author.agents.find(a => a.harness === row.harness), row, row) || workspaceIssue(fresh.author, row.projectId, row.projectId) ||
-					!await agent.recheck(client, fresh.author, signal)) || !guard.current()) {
+					draftGrant && await recheckGrant(client, signal, fresh.author, row.projectId, draftGrant) || !await agent.recheck(client, fresh.author, signal)) || !guard.current()) {
 					report("Couldn’t verify the saved login, settings or host support. Review the definition.");
 					agent.refresh();
 					return;
@@ -182,7 +186,7 @@ export function AutomationControls({ client, row, target, nav, agent, detail, re
 			</> : <>
 				{redeliver && <p>Sending the same request ID will recover the original receipt or apply the action once if it never reached the host.</p>}
 				{action === "stop" && run?.sessionId && <p>Linked session · {run.sessionId}</p>}
-				{action === "retry" && detail && (original && original.settings ? <AttemptReview previous={detail} original={original} current={row} />
+				{action === "retry" && detail && (original && original.settings ? <AttemptReview previous={detail} original={original} current={{ ...row, draftGrant }} />
 					: <p>{evidence.error ? "Original evidence unavailable." : "Checking original evidence…"}</p>)}
 				{launch && <>
 					{event && action === "run-now" && <>
@@ -198,6 +202,8 @@ export function AutomationControls({ client, row, target, nav, agent, detail, re
 					<small>{reportsPolicy}</small>
 					<p><strong>{conversation.title}</strong> · {conversation.detail} {nextConversation(row, row.latestRun)}</p>
 					<p>{draftPermission(draftGrant)}</p>
+					{access.issue && <p role="alert">{access.issue}</p>}
+					{access.paused && <p className="hint">{pausedLane}</p>}
 					<p>Automatic publishing, Auto Review and Auto Merge off. {disposable}</p>
 					{instructions && <details><summary>Added by AO</summary>{instructions}</details>}
 					{(agent.issue || preview.error) && <p role="alert">{agent.issue || preview.error?.body?.message || "Couldn’t verify settings."}</p>}
