@@ -1,4 +1,6 @@
 import { conversationIssue, supportsContext } from "../../../../packages/product-ui/src/schedule-conversation";
+import { useDraftAccess } from "./AutomationDrafts";
+import { pausedLane } from "../../../../packages/product-ui/src/schedule-drafts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { create } from "zustand";
@@ -62,13 +64,14 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 		: !regular ? []
 		: run ? runActions(run, archived, !!detail?.settings && (!run.retryOf || !!prior), !!detail?.turn)
 		: archived ? ["restore"] : ["run-now", "archive"];
-	const issue = selection.problem || conversationIssue(selection.choice, item, item) || workspaceIssue(caps, item.projectId, item.projectId);
+	const access = useDraftAccess(host, caps, item.projectId, launch && !checking ? item.draftGrant : undefined);
+	const issue = access.issue || selection.problem || conversationIssue(selection.choice, item, item) || workspaceIssue(caps, item.projectId, item.projectId);
 	const outdated = request && (request.automationId !== item.id || request.createdAt !== item.createdAt || request.runId !== run?.id ||
 		request.body.expectedGeneration !== undefined && request.body.expectedGeneration !== (item.checkpointGeneration ?? 0) ||
 		request.body.expectedRevision !== item.revision || request.body.expectedAttempt !== run?.attemptCount ||
 		!actions.includes(request.action));
 	const stale = outdated || request && (launch || checkpoint) && review.identity !== identity;
-	const ready = enabled && !stale && !error && (!launch || !issue && selection.ready && (event || preview.data && !preview.isError && !preview.isFetching)
+	const ready = enabled && !stale && !error && (!launch || !issue && !access.checking && selection.ready && (event || preview.data && !preview.isError && !preview.isFetching)
 		&& (action !== "retry" || original?.settings && !originalQuery.error));
 	const refresh = () => cache.invalidateQueries({ queryKey: ["automations", host.hostId, host.url, host.revision] });
 	async function submit(check: boolean) {
@@ -85,11 +88,13 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 				report("Could not verify run context support. Refresh the host settings.");
 				return;
 			}
-			if (!check && launch && item.useMemories) {
+			if (!check && launch && (item.useMemories || item.draftGrant)) {
 				const fresh = await recheckCapabilities().catch(() => undefined);
+				const problem = await access.recheck(fresh);
+				if (problem) { report(problem); return; }
 				const agent = fresh?.agents?.find(a => a.harness === item.harness);
 				if (!fresh?.runControls || !fresh.runDetail || !supported(fresh) || workspaceIssue(fresh, item.projectId, item.projectId) ||
-					!agent?.memoryKey || agent.memoryKey !== selection.choice?.memoryKey || policyError(agent, item)) {
+					item.useMemories && (!agent?.memoryKey || agent.memoryKey !== selection.choice?.memoryKey) || policyError(agent, item)) {
 					report("Could not verify the reviewed memory source and agent. Review settings before launching.");
 					return;
 				}
@@ -158,6 +163,7 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 					{launch && <>
 						<strong>Run settings · v{item.revision}</strong>
 						<p className="whitespace-pre-wrap">{item.prompt}</p>
+						{access.paused && <p className="text-warning">{pausedLane}</p>}
 						{event && action === "run-now" && <p className="rounded-md bg-interactive-active p-3">Manual input · No event is supplied. This run skips the filters and leaves the poll position and future matches unchanged.</p>}
 						<AgentSummary manual={event && action === "run-now"} agent={{ ...item, draftGrant }} modelLabel={modelSummary(selection)} projectId={item.projectId}
 							repositories={preview.data?.repositories} instructions={instructions} account={selection.accountLabel} />

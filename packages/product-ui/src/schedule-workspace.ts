@@ -64,13 +64,6 @@ export function launchDraftAccess<T extends DraftGrant>(row: { enabled: boolean;
 	return draftAccess(row.draftGrant, preview, action === "release" || action === "retry" && !!run?.automationOrigin);
 }
 
-export function draftPermission(grant?: DraftGrant) {
-	if (!grant) return "No work items";
-	const { maxDrafts, projectId, laneId, expiresAt } = grant;
-	const permission = grant.markPending ? "May mark its own unchanged drafts pending. A running queue can pick them up immediately." : "Drafts only";
-	return `${permission} · Up to ${maxDrafts} ${maxDrafts === 1 ? "draft" : "drafts"} per run including retries · Project ${projectId} · Lane ${laneId} · Expires ${new Date(expiresAt).toLocaleString()}`;
-}
-
 type Retention = { continueConversation?: boolean; compactAfterSuccess?: boolean; checkpointName?: string };
 
 export function conversationSummary(row?: Retention, switched = false) {

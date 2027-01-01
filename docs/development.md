@@ -380,6 +380,19 @@ and file in run history. Pause the test schedule when finished.
 
 #### Scheduled draft proposals
 
+In schedule settings, open **Work items** and switch **Create work items**
+from **Off** to **Drafts only**. This control requires the operator capability
+`draftGrantHostId`. Selecting a lane snapshots the current agent, resolved model
+and effort for a Planning task with the agent’s default approval policy. Review
+these settings and the editable limits (initially one draft per run and a
+30-day expiry). Changing the workspace clears the selection. A paused lane can
+receive drafts. Work waits for human approval and an active lane.
+
+Open the originating run to compare each receipt with the current queue item.
+Back returns to the run. A deleted item retains its receipt. To exercise this
+flow after building the phone client, run
+`node mobile/discovery.mjs --automations --proposals`.
+
 A signed-in agent starts with queue access off, including with Full access.
 An operator can add a `draftGrant` to a scheduled Chat preview, creation or
 revision-checked update. Choose the destination and an existing lane explicitly.

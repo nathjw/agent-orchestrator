@@ -1,0 +1,37 @@
+import { expect, it } from "vitest";
+import { attributed, currentDraft, draftPermission, grantFields, grantIssue, newGrant, selectLane } from "./schedule-drafts";
+
+const caps = { standalone: true, worktree: true, draftGrantHostId: "host", workspaceProjects: { api: "API" } };
+const lanes = [{ id: "triage", projectId: "api", paused: true, name: "Triage" }];
+const grant = { ...newGrant("host", "api"), ...selectLane("triage", "codex", "model", "low") };
+
+it("keeps approval out of the opt-in, requires an explicit destination and revokes separately", () => {
+	expect(grantFields()).toEqual({});
+	expect(draftPermission()).toMatch(/off/);
+	expect(newGrant("host", "")).toMatchObject({ projectId: "", laneId: "" });
+	expect(grantFields(grant, { ...grant })).toEqual({});
+	expect(grantFields(undefined, grant)).toEqual({ revokeDraftGrant: true });
+	expect(grantIssue(caps, "", grant, lanes)).toBeUndefined();
+	expect(grantIssue(caps, "other", grant, lanes)).toMatch(/workspace/);
+	expect(grantIssue(caps, "api", { ...grant, hostId: "other" }, lanes)).toMatch(/host changed/);
+	expect(grantIssue(caps, "api", { ...grant, expiresAt: "2000-01-01" }, lanes)).toMatch(/expired/);
+	expect(draftPermission(grant, false)).toMatch(/off while paused/);
+	expect(grantIssue(caps, "api", { ...grant, lead: { agent: "codex" } }, lanes)).toMatch(/Planning lead/);
+});
+
+it("binds a retry receipt to the original occurrence, pinned settings and actual worker before reading the item", () => {
+	const run = { automationId: "digest", id: "retry", revision: 3, sessionId: "worker", retryContext: { originalRunId: "original" } };
+	const source = { run, settings: { draftGrant: grant } };
+	const receipt = { automationId: "digest", revision: 3, runId: "retry", originalRunId: "original", sessionId: "worker",
+		hostId: "host", projectId: "api", laneId: "triage", itemId: "proposal", createdAt: "2026-01-01T00:00:00Z" };
+	expect(attributed(receipt, source, "host")).toBe(true);
+	expect(attributed(receipt, source, "other")).toBe(false);
+	for (const patch of [{ revision: 4 }, { sessionId: "other" }, { runId: "original" }, { originalRunId: "retry" },
+		{ projectId: "other" }, { laneId: "other" }, { itemId: "../other" }]) {
+		expect(attributed({ ...receipt, ...patch }, source)).toBe(false);
+	}
+	const item = { id: "proposal", projectId: "api", revision: 2, state: "pending", phase: "pending", laneId: "next",
+		createdAt: receipt.createdAt, raisedByAgent: { runId: run.id, sessionId: run.sessionId } };
+	expect(currentDraft(receipt, item)).toBe("Now · Pending · v2 · Lane next");
+	expect(currentDraft(receipt, { ...item, raisedByAgent: undefined })).toBeUndefined();
+});

@@ -1,8 +1,9 @@
 import { cleanRun, nextConversation } from "../../../../packages/product-ui/src/schedule-conversation";
+import { draftPermission } from "../../../../packages/product-ui/src/schedule-drafts";
 import { filePolicy, nextFile, reportsPolicy } from "../../../../packages/product-ui/src/schedule-file";
 import { approvalCopyFor } from "../../../../packages/product-ui/src/approval";
 import { Bot, FileText, MessageSquare, Monitor, ShieldCheck } from "../../renderer/components/app-icons";
-import { conversationSummary, disposable, draftPermission, validRepositories, type Repository } from "../../../../packages/product-ui/src/schedule-workspace";
+import { conversationSummary, disposable, validRepositories, type Repository } from "../../../../packages/product-ui/src/schedule-workspace";
 import { Repositories } from "./AutomationRepositories";
 import { MemoryOptIn } from "../../renderer/components/MemoryOptIn";
 import { TurnSettingsBar } from "../../renderer/components/chat/TurnSettingsBar";
@@ -108,7 +109,7 @@ export function AgentSummary({ manual, agent, invalidTrigger, invalidFile, conve
 	manual?: boolean;
 	invalidTrigger?: boolean;
 	modelLabel: string;
-	agent: Partial<Agent> & Pick<Automation, "prompt" | "trigger" | "continueConversation" | "compactAfterSuccess" | "checkpointName" | "checkpoint" | "checkpointGeneration" | "latestRun" | "draftGrant">;
+	agent: Partial<Agent> & Pick<Automation, "enabled" | "prompt" | "trigger" | "continueConversation" | "compactAfterSuccess" | "checkpointName" | "checkpoint" | "checkpointGeneration" | "latestRun" | "draftGrant">;
 	invalidFile?: boolean;
 	source?: Run | null;
 	conversationReset?: boolean;
@@ -124,7 +125,7 @@ export function AgentSummary({ manual, agent, invalidTrigger, invalidFile, conve
 	const clean = !invalidFile && cleanRun(agent);
 	const event = agent.trigger?.kind === "event" ? agent.trigger : undefined;
 	const missingBranches = !!projectId && !validRepositories(repositories);
-	const workItems = <p className="[overflow-wrap:anywhere]">{draftPermission(agent.draftGrant)} · Automatic publishing, Auto Review and Auto Merge off</p>;
+	const workItems = <p className="[overflow-wrap:anywhere]">{draftPermission(agent.draftGrant, agent.enabled)} · Automatic publishing, Auto Review and Auto Merge off</p>;
 	const identity = <div className="space-y-3">
 		<div className="flex gap-2"><Bot /><div>
 			<strong>{agent.harness ? agentLabel(agent.harness) : "Choose an agent"} · {account || agent.accountId || "Default login"}</strong>
@@ -165,7 +166,7 @@ export function AgentSummary({ manual, agent, invalidTrigger, invalidFile, conve
 						: <p>AO supplies the run ID, automation ID, saved revision, scheduled instant and time zone as untrusted data.</p>}
 					{agent.checkpointName && !instructions && <p>{filePolicy(agent.checkpointName)}</p>}
 					<p>{instructions || "Use permitted Chat tools. Register deliverables as AO artifacts. AO keeps the answer, conversation and registered artifacts. Local changes are discarded."}</p>
-					{!instructions && workItems}
+					{workItems}
 				</div>
 				<div className={settingsDialogFooterClass}><DialogClose asChild><Button>Done</Button></DialogClose></div>
 			</DialogContent>

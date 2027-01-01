@@ -27,13 +27,14 @@ export function sourceFor(entries: EventEntry[] | undefined, scope?: string) {
 	return entries?.find(e => e.source.scope === scope);
 }
 
-// Both project catalogs must still be current when the bridge dequeues the write.
-export function triggerGuard(client: PairedClient, project: string, scope?: string) {
+// All selected project catalogs must still be current when the bridge dequeues the write.
+export function triggerGuard(client: PairedClient, project: string, scope?: string, destination?: string) {
 	const workspace = client.guard(project, []);
-	if (!scope || scope === project || scope === "__standalone__") return workspace;
-	const source = client.guard(scope, []);
-	return { ...workspace, current: () => workspace.current() && source.current(),
-		dispose: () => { workspace.dispose(); source.dispose(); } };
+	const guards = [workspace];
+	for (const id of new Set([scope, destination])) {
+		if (id && id !== project && id !== "__standalone__") guards.push(client.guard(id, []));
+	}
+	return { ...workspace, current: () => guards.every(g => g.current()), dispose: () => guards.forEach(g => g.dispose()) };
 }
 
 export async function taskSources(api: PairedClient, signal: AbortSignal) {

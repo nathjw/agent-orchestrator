@@ -185,6 +185,27 @@ private fun eventPreview(body: Map<*, *>): String {
     return json.toJson(body + ("trigger" to trigger) + ("samples" to checked)).also { require(it.toByteArray().size <= 65536) }
 }
 
+private fun draftGrant(body: Map<*, *>): Map<*, *> {
+    val grant = body["draftGrant"] as Map<*, *>
+    require(grant.keys == setOf("hostId", "projectId", "laneId", "maxDrafts", "expiresAt", "lead"))
+    grant.identifier("hostId")
+    val project = grant.identifier("projectId")
+    require(body["target"] == "standalone" || body["target"] == "worktree" && body["projectId"] == project)
+    require(Regex("[a-zA-Z0-9_-]{1,96}").matches(grant.text("laneId")))
+    val limit = grant.positive("maxDrafts")
+    require(limit <= 10)
+    val expiry = grant.text("expiresAt")
+    require(expiry.length <= 40)
+    java.time.Instant.parse(expiry)
+    val lead = grant["lead"] as Map<*, *>
+    require(lead.keys == setOf("agent", "agentConfig") && lead["agent"] in chatAgents)
+    val config = lead["agentConfig"] as Map<*, *>
+    require("useMemories" !in config && ("model" in config || "mode" in config))
+    checkConfig(config)
+    require(config.values.all { it is String && it.isNotBlank() && it == it.trim() && it.none { c -> c.isISOControl() } })
+    return grant + ("maxDrafts" to limit)
+}
+
 private fun automationBody(name: String, body: Map<*, *>): String {
     val preview = name == "previewAutomation"
     val patch = name == "updateAutomation"
@@ -243,6 +264,13 @@ private fun automationBody(name: String, body: Map<*, *>): String {
             // A partial edit may inherit continuation from the saved definition.
             require(body["continueConversation"] == true ||
                 "continueConversation" !in body && (patch || preview && "automationId" in body))
+        }
+        if ("draftGrant" in body) {
+            fields.add("draftGrant")
+            payload = payload + ("draftGrant" to draftGrant(body))
+        } else if ("revokeDraftGrant" in body) {
+            require((patch || preview && "automationId" in body) && body["revokeDraftGrant"] == true)
+            fields.add("revokeDraftGrant")
         }
         if ("checkpointName" in body) {
             fields.add("checkpointName")

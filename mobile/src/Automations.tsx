@@ -1,9 +1,10 @@
 import { cleanRun, conversationIssue, nextConversation } from "../../packages/product-ui/src/schedule-conversation";
+import { draftPermission } from "../../packages/product-ui/src/schedule-drafts";
 import { checksPage, completion, knownTaskTrigger, sourceFor, taskTrigger, timer, triggerLabel } from "./automationEvents";
 import { CheckRows, EventStatus } from "./AutomationChecks";
 import { conversationSummary, disposable, setupFailure, workspaceFields } from "../../packages/product-ui/src/schedule-workspace";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
-import { CalendarClock, ChevronDown, ChevronRight, CirclePause, FileText, Folder, History, MessageSquare, Plus, Search } from "lucide-react";
+import { CalendarClock, ChevronDown, ChevronRight, CirclePause, FileText, Folder, History, Layers, MessageSquare, Plus, Search } from "lucide-react";
 import { AutomationControls } from "./AutomationControls";
 import { bridgeIdentifier, useConversationSource, definitions, hostHistory, validDefinition, historyPage, readAutomation, scheduleClock, scheduleLabel, useAutomationPages, useRunResults, versionPage, runResult, terminalRun, type Schedule } from "./automationModel";
 import { type Automation, type AutomationRun, type PairedClient } from "./client";
@@ -118,7 +119,7 @@ function SavedBrief({ row, agent, client, source }: { source?: AutomationRun; ro
 		{(row.projectId || row.continueConversation) && preview.error && <p role="alert">{preview.error.body?.message || "Could not verify repository branches."}</p>}
 		<button className="ghost" disabled={!client || !agent.valid} onClick={() => show(true)}><FileText />Preview full brief</button>
 		{open && (!agent.issue && preview.verified && preview.value ?
-			<AgentBrief source={source} schedule={row} project={row.projectId} profile={selectionOf(row)} agent={agent} enabled={row.enabled} prompt={row.prompt} preview={preview.value} close={close} /> :
+			<AgentBrief draftGrant={row.draftGrant} source={source} schedule={row} project={row.projectId} profile={selectionOf(row)} agent={agent} enabled={row.enabled} prompt={row.prompt} preview={preview.value} close={close} /> :
 			<Sheet title="Agent brief" close={close}>
 				{agent.issue ? <p role="alert">{agent.issue}</p> : <ReadStatus query={preview} name="brief" client={client} />}
 			</Sheet>)}
@@ -236,7 +237,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const older = history.value?.cursor && <button className="ghost" disabled={!history.verified || history.loading} onClick={history.more}>
 		<ChevronDown />Load older runs</button>;
 	const status = <ReadStatus query={query} name="automation" client={client} />;
-	const controlProps = controllable && definition && { regular: support.runControls, detailed, contextSupport: support.context, client, row: definition, target, nav, agent, host: host.label,
+	const controlProps = controllable && definition && { caps: author.c, regular: support.runControls, detailed, contextSupport: support.context, client, row: definition, target, nav, agent, host: host.label,
 		sourceUnavailable: !!event && !taskTrigger(event, author.entries),
 		edit: canEdit ? () => author.start(definition) : undefined };
 	const editor = author.visible && <AutomationEditor author={author} draft={author.visible} host={host.label} row={definition}
@@ -247,7 +248,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 			query.refresh();
 			nav.confirmed("Automation saved");
 		}} />;
-	if (target.run) return <><RunInspector {...{ target, nav, host }} pin={target.run} name={definition?.displayName}
+	if (target.run) return <><RunInspector {...{ target, nav, host }} draftHostId={author.c?.draftGrantHostId} pin={target.run} name={definition?.displayName}
 		controls={controlProps ? (detail, current) => (controlProps.regular || saveFailed(detail.run)) && <>
 			<AutomationControls key={detail.run.id} {...controlProps} detail={detail} current={current && query.verified} />
 			{agent.issue && <p role="alert">{agent.issue}</p>}
@@ -384,6 +385,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 				{(standalone || definition.target === "worktree") && <small>{disposable}</small>}
 				<dl className="review-facts">
 					<LaunchFacts row={definition} agent={canEdit ? agent : undefined} />
+					{definition.draftGrant && <Fact icon={Layers} name="Work items">{draftPermission(definition.draftGrant, definition.enabled)}</Fact>}
 					{standalone || definition.target === "worktree" ? <>
 						<Fact icon={Folder} name={standalone ? "No repository" : "Project"}>{standalone ? "New temporary folder" : projectLabel}</Fact>
 						<Fact icon={MessageSquare} name={conversation.title} note="Auto Review and Auto Merge off">

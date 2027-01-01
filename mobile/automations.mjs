@@ -47,6 +47,30 @@ export function automationHost() {
 		let body;
 		const rows = store();
 		const current = rows.find(row => row.id === args.automationId);
+		if (window.taskSources && args.projectId === "lab-0" && op === "getProjectWorkQueue") {
+			reply({ status: 200, body: { queue: { projectId: "lab-0", revision: 1, running: false }, items: [],
+				lanes: [{ projectId: "lab-0", id: "triage", name: "Triage", paused: false, maxConcurrency: 2 }] } });
+			return true;
+		}
+		if (window.proposals && args.projectId === "lab-0") {
+			const lead = { agent: "codex", agentConfig: { model: "gpt-5.4", permissions: "default" } };
+			const settings = { lead, mode: "chat", taskType: "planning", autoReview: false, taskAgents: [] };
+			const item = { id: "proposal", projectId: "lab-0", laneId: "survey", revision: window.changedDraft ? 2 : 1,
+				phase: "pending", state: "pending", draft: !window.changedDraft, settings, title: "Fix stalled queue",
+				createdAt: run.scheduledFor, updatedAt: run.scheduledFor, prompt: "Review the queue status.",
+				raisedByAgent: { name: "Morning triage", sessionId: "river-200", runId: complete.id } };
+			if (op === "getProjectWorkQueue") {
+				reply({ status: 200, body: { queue: { projectId: "lab-0", running: false, revision: 1 }, defaults: settings,
+					lanes: [{ id: window.invalidLane ? "replacement" : "survey", projectId: "lab-0", name: "Maintenance", paused: !!window.pausedLane, maxConcurrency: 2 }],
+					items: window.invalidLane ? [] : [item] } });
+				return true;
+			}
+			if (op === "getWorkQueueItem") {
+				reply(args.itemId === "deleted" ? { status: 404, body: { code: "WORK_ITEM_NOT_FOUND" } } :
+					args.itemId === "denied" ? { status: 403, body: { code: "FORBIDDEN" } } : { status: 200, body: { item } });
+				return true;
+			}
+		}
 		if (op === "listAutomationSources") {
 			reply(window.sourceFailure ? { status: 503, body: {} } : { status: 200, body: { sources: window.taskSources ?? [] } });
 			return true;
@@ -174,7 +198,7 @@ export function automationHost() {
 				reply({ status: 503, body: {} });
 				return true;
 			}
-			reply({ status: 200, body: { checkpointMaxBytes: 262144, runControls: !!window.controls || !!window.taskSources, versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
+			reply({ status: 200, body: { draftGrantHostId: window.proposals ? "host" : window.taskSources ? "lab" : undefined, checkpointMaxBytes: 262144, runControls: !!window.controls || !!window.taskSources, versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
 				preview: true, kinds: ["worker"], conditionalUpdates: true,
 				timezoneFormat: "IANA", minimumIntervalSeconds: 60, maxPreviewCount: 16, rruleInterval: true,
 				rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], agents: workers.map(a => args.projectId && a === codex ?
@@ -187,7 +211,7 @@ export function automationHost() {
 			const original = rows.find(row => row.id === input.automationId);
 			if (input.rrule?.includes("INVALID")) reply({ status: 400, body: { message: "Invalid schedule" } });
 			else reply({ status: 200, body: { repositories: input.projectId ? repositories : undefined, anchor: morning.createdAt, timezone: input.timezone ?? original?.timezone,
-				rrule: input.rrule ? "DTSTART:20261001T000000Z\nRRULE:" + input.rrule : original?.rrule ?? morning.rrule,
+				rrule: input.rrule?.startsWith("DTSTART") ? input.rrule : input.rrule ? "DTSTART:20261001T000000Z\nRRULE:" + input.rrule : original?.rrule ?? morning.rrule,
 				nextRuns: [morning.nextRunAt, "2026-12-17T22:30:00Z", "2026-12-20T22:30:00Z"].slice(0, input.count),
 				...(original?.id === "daily" ? {
 					anchor: original.nextRunAt, nextRuns: [original.nextRunAt],
@@ -251,6 +275,14 @@ export function automationHost() {
 					turn: run === complete ? { ...turn, sessionId: "river-200" } :
 						run === active && run.finishedAt ? { ...turn, answer: "New report ready", artifacts: [] } : run === cancelled ? { ...turn, outcome: "cancelled", answer: undefined,
 						error: run.errorMessage, artifacts: [], truncated: false } : undefined };
+				if (window.proposals && run === complete) {
+					const grant = { hostId: "host", projectId: "lab-0", laneId: "survey", expiresAt: "2030-01-01T00:00:00Z",
+						maxDrafts: 3, lead: { agent: "codex", agentConfig: { model: "gpt-5.4", permissions: "default" } } };
+					body.settings = { ...settings, target: "standalone", projectId: "", draftGrant: grant };
+					body.run = { ...run, repositories: undefined };
+					body.drafts = ["proposal", "deleted", "denied"].map(itemId => ({ hostId: "host", projectId: "lab-0", laneId: "survey",
+						sessionId: "river-200", runId: run.id, originalRunId: run.id, revision: 1, automationId: morning.id, itemId, createdAt: run.scheduledFor }));
+				}
 				window.detailReads = (window.detailReads ?? 0) + 1;
 			}
 			if (body) { reply({ status: 200, body }); return true; }
@@ -283,6 +315,7 @@ export async function checkAutomations({ page, button, before, capture, back, un
 	await button("General Chat").tap();
 	await button("Menu").tap();
 	await page.locator(".drawer .sheet-content").evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+	if (process.argv.includes("--proposals")) return checkProposals({ page, button, back, shot, unfold, before });
 	if (process.argv.includes("--events")) {
 		await button("Automations").tap();
 		return checkEvents({ page, button, back, shot, before, metrics, unfold });
@@ -1231,7 +1264,7 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 		const trigger = { kind: "event", source: "ao.task.completed", scope: "lab-0", match: "all",
 			permission: "automation.task-completions.read", filters: [{ field: "taskType", operator: "equals", value: { text: "implementation" } }] };
 		const row = { id: "follow", projectId: "", target: "standalone", kind: "worker", templateId: "custom", enabled: true,
-			draftGrant: { markPending: true, hostId: "lab", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } },
+			draftGrant: { markPending: true, hostId: "lab", projectId: "lab-0", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex", agentConfig: { model: "gpt-5.4", permissions: "default" } } },
 			displayName: "Task follow-up", prompt: "Summarise the completed task.", approvalMode: "default", accountId: "login-1",
 			harness: "codex", useMemories: true, memoryScope: "host", model: "gpt-5.4", effort: "high", revision: 2,
 			createdAt: at, rrule: "", timezone: "", nextRunAt: "", trigger };
@@ -1294,7 +1327,7 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 	await shot(before ? "before-event-manual" : "event-manual");
 	if (!before) {
 		const confirmation = await sheet.innerText();
-		assert.match(confirmation, /May mark its own unchanged drafts pending.*pick them up immediately.*2 drafts.*app\.api.*triage/);
+		assert.match(confirmation, /May mark its own unchanged drafts pending.*pick them up immediately.*2 drafts.*lab-0.*triage/);
 		assert.doesNotMatch(confirmation, /Drafts only/);
 		assert.doesNotMatch(confirmation, /No work items/);
 	}
@@ -1543,4 +1576,83 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 	assert.equal(writes[2].args.body.expectedGeneration, 4);
 	assert.equal(writes[3].args.body.enabled, false);
 	console.log("Event filters, trigger round trips, retry, unavailable source controls, stale samples, IME, scoped edits, checks pagination, task and inspector Back passed");
+}
+
+async function checkProposals({ page, button, back, shot, unfold, before }) {
+	await page.evaluate(() => { window.proposals = window.inspection = window.codexOnly = true; });
+	await button("Automations").tap();
+	await button(/Morning issue triage/).tap();
+	await button("Runs").tap();
+	while (await button("Load older runs").isVisible()) await button("Load older runs").tap();
+	await button(/Two crossings reviewed/).tap();
+	await page.getByText("Two crossings reviewed", { exact: true }).waitFor();
+	if (!before) {
+		await page.getByText(/since been deleted/).waitFor();
+		await page.getByText("Access denied.").waitFor();
+		await button(/Waiting for human approval/).waitFor();
+	}
+	await shot(before ? "before-proposals" : "proposals");
+	if (!before) {
+		await button(/Open work item/).tap();
+		await page.getByText("Review the queue status.").waitFor();
+		await back();
+		await button(/Waiting for human approval/).waitFor();
+		await page.evaluate(() => { window.changedDraft = true; window.ordered("lab-0"); });
+		await button(/Now · Pending · v2/).waitFor();
+		await shot("changed-proposal");
+	}
+	await back();
+	await back();
+	await button("New automation").tap();
+	await page.getByRole("textbox", { name: "Title", exact: true }).fill("Daily digest");
+	await page.getByRole("textbox", { name: "Instructions", exact: true }).fill("Propose fixes for stalled work.");
+	await button(/^Approval policy Choose a policy/).tap();
+	await button(/^Approval policy · Future runs/).tap();
+	await page.getByRole("radio", { name: /Full access/ }).check();
+	await button("Use full access").tap();
+	await page.getByRole("switch", { name: "Use memories" }).tap();
+	const tick = button("Close Automation settings");
+	await tick.tap();
+	await button("Create automation").waitFor();
+	await shot(before ? "before-access" : "access");
+	if (before) return;
+	await button(/^Work items Off/).tap();
+	const toggle = page.getByRole("switch", { name: "Create work items" });
+	assert.equal(await toggle.getAttribute("aria-checked"), "false");
+	await shot("off");
+	await toggle.tap();
+	const project = page.getByLabel("Destination project", { exact: true });
+	assert.equal(await project.inputValue(), "");
+	await page.evaluate(() => { window.pausedLane = true; });
+	await project.selectOption("lab-0");
+	await page.getByLabel("Destination lane", { exact: true }).selectOption("survey");
+	await page.getByText(/This lane is paused/).waitFor();
+	const panel = page.locator("dialog[open]").last();
+	assert.ok(await panel.locator("button:visible, select:visible, input:visible").evaluateAll(nodes =>
+		nodes.every(el => el.offsetHeight >= 48 && el.offsetWidth >= 48)));
+	await shot("grant");
+	await panel.getByText(/Drafts await human approval/).scrollIntoViewIfNeeded();
+	await shot("planning");
+	await page.evaluate(() => { window.invalidLane = true; window.ordered("lab-0"); });
+	await panel.getByText(/This lane is no longer available/).waitFor();
+	await page.evaluate(() => { window.invalidLane = false; window.ordered("lab-0"); });
+	await panel.getByText(/This lane is paused/).waitFor();
+	await tick.tap();
+	await button("Preview full brief").tap();
+	await panel.getByText(/Drafts only .*lab-0/).waitFor();
+	await page.getByText("Host memories", { exact: true }).last().waitFor();
+	await back();
+	await unfold();
+	await page.locator(".writing-area.split").waitFor();
+	await button("Create automation").tap();
+	await button("Edit").waitFor();
+	const sent = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.equal(sent.target, "standalone");
+	assert.ok(!("projectId" in sent));
+	assert.equal(sent.draftGrant.projectId, "lab-0");
+	assert.equal(sent.draftGrant.laneId, "survey");
+	assert.equal(sent.draftGrant.lead.agentConfig.model, "gpt-5.4");
+	assert.equal(sent.memoryScope, "host");
+	assert.equal(sent.approvalMode, "default");
+	console.log("Draft creation, paused lane, original receipts, denied and deleted items, queue Back and split save passed");
 }

@@ -1,4 +1,5 @@
 import { conversationLabel } from "../../packages/product-ui/src/schedule-conversation";
+import { draftPermission } from "../../packages/product-ui/src/schedule-drafts";
 import { timer, triggerLabel } from "./automationEvents";
 import { useState } from "react";
 import { Folder, Bot, CalendarClock, ChevronDown, GitBranch, History, Layers, ShieldCheck } from "lucide-react";
@@ -14,7 +15,7 @@ const settings = {
 	displayName: "Title", trigger: "Trigger", enabled: "Schedule state", timezone: "Time zone", rrule: "Schedule rule",
 	target: "Target", projectId: "Project", kind: "Agent type", harness: "Harness", accountId: "Account",
 	continueConversation: "Conversation", compactAfterSuccess: "Compact after each run",
-	checkpointName: "Saved file", approvalMode: "Approval policy", useMemories: "Use memories", memoryScope: "Memory source",
+	draftGrant: "Draft creation", checkpointName: "Saved file", approvalMode: "Approval policy", useMemories: "Use memories", memoryScope: "Memory source",
 	model: "Model", effort: "Reasoning effort", mode: "Mode", templateId: "Template", useCase: "Use case", prompt: "Instructions",
 };
 
@@ -52,6 +53,7 @@ export function LaunchFacts({ row, effective, agent }: { row: Launch; effective?
 }
 
 function display(key: Field, row: AutomationVersion) {
+	if (key === "draftGrant") return draftPermission(row.draftGrant);
 	if (key === "trigger") return triggerLabel(row.trigger);
 	const value = row[key];
 	if (key === "approvalMode") return policyLabel(row);
@@ -69,6 +71,7 @@ function display(key: Field, row: AutomationVersion) {
 export function VersionFacts({ row, effective }: { row: AutomationVersion; effective?: string }) {
 	return <dl className="review-facts">
 		<LaunchFacts row={row} effective={effective} />
+		{(row.target === "standalone" || row.target === "worktree") && <Fact icon={Layers} name="Work items">{draftPermission(row.draftGrant)}</Fact>}
 		{(row.target === "worktree" || row.target === "standalone") &&
 			<Fact icon={Folder} name="Workspace" note={conversationLabel(row)}>{row.projectId || "No repository"}</Fact>}
 		{row.checkpointName && <Fact icon={Layers} name="Saved file">{row.checkpointName}</Fact>}

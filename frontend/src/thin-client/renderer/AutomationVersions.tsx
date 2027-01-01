@@ -1,3 +1,4 @@
+import { draftPermission } from "../../../../packages/product-ui/src/schedule-drafts";
 import { ChevronDown, ChevronRight, GitBranch } from "../../renderer/components/app-icons";
 import { Button } from "../../renderer/components/ui/button";
 import {
@@ -17,13 +18,14 @@ const fields = {
 	target: "Workspace", projectId: "Project", kind: "Agent type", mode: "Mode",
 	harness: "Agent", accountId: "Account", model: "Model", effort: "Reasoning effort",
 	continueConversation: "Conversation", compactAfterSuccess: "Compact after each run",
-	checkpointName: "Saved file", approvalMode: "Approval policy", useMemories: "AO memories", memoryScope: "Memory source",
+	draftGrant: "Draft creation", checkpointName: "Saved file", approvalMode: "Approval policy", useMemories: "AO memories", memoryScope: "Memory source",
 	templateId: "Template", useCase: "Use case", prompt: "Instructions",
 };
 type Field = keyof typeof fields;
 const keys = Object.keys(fields) as Field[];
 
 function value(version: Version, field: Field) {
+	if (field === "draftGrant") return draftPermission(version.draftGrant);
 	if (field === "trigger") {
 		const trigger = version.trigger;
 		if (!trigger || trigger.kind === "timer") return "Timer";

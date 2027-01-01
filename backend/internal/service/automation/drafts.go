@@ -10,6 +10,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
+// DraftGrantHostID binds grants to the daemon, independent of client pairing IDs.
+func (s *Service) DraftGrantHostID() string {
+	return s.hostID
+}
+
 func applyDraftGrant(a *domain.Automation, grant *domain.AutomationDraftGrant, revoke bool) error {
 	if revoke && grant != nil {
 		return apierr.Invalid("INVALID_DRAFT_GRANT", "Choose either a draft grant or revocation", nil)

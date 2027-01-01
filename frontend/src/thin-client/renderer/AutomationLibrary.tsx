@@ -2,6 +2,7 @@ import { Checks } from "./AutomationChecks";
 import { EventCard, SavedEventTest, PollStatus } from "./AutomationEvents";
 import { supportedSource, taskTrigger, timerTrigger } from "./automation-events";
 import { conversationIssue, supportsContext } from "../../../../packages/product-ui/src/schedule-conversation";
+import { ProposalNavigation } from "./AutomationReceipts";
 import { ScheduleContext } from "../../../../packages/product-ui/src/ScheduleContext";
 import { pinLabel, saveFailed, supportsFile } from "../../../../packages/product-ui/src/schedule-file";
 import { AutomationFile } from "./AutomationFile";
@@ -84,10 +85,10 @@ export function AutomationLibrary({ hostId, views }: { hostId: string; views: Au
 	const projects = new Map(home.workspaces.filter(w => w.hostId === hostId).map(w => [w.id, w.name]));
 	const key = JSON.stringify(["chat", hostId, host.url, entry.__TSR_key]);
 	const saved = views.get(entry.__TSR_index);
-	return <Library key={key} host={host} initial={saved?.key === key ? saved.snapshot : undefined}
+	return <ProposalNavigation host={host} key={key}><Library host={host} initial={saved?.key === key ? saved.snapshot : undefined}
 		save={snapshot => views.set(entry.__TSR_index, { key, snapshot })}
 		project={item => item.target === "standalone" ? "No repository" : projects.get(item.projectId) ?? item.projectId} reconnect={retryRemoteHosts}
-		openSession={home.onSession} />;
+		openSession={home.onSession} /></ProposalNavigation>;
 }
 
 type LibraryProps = {
@@ -445,7 +446,7 @@ function Detail({
 			</div>
 			{selectedRun ? <TabsContent value={tab} className="space-y-4">
 				<Button data-run-back variant="quiet" onClick={close}><ArrowLeft />Back to {view.section === "All runs" && tab !== "Checks" ? "all runs" : tab.toLowerCase()}</Button>
-				{caps?.runDetail ? <RunRecord host={host} item={item} linked={linked} run={selectedRun}
+				{caps?.runDetail ? <RunRecord host={host} draftHostId={caps.draftGrantHostId} item={item} linked={linked} run={selectedRun}
 					controls={controls ? (detail, current) => <AutomationControls key={detail.run.id} {...controls} detail={detail} enabled={controls.enabled && current} /> : undefined}
 					openOriginal={inspect} />
 					: <p>Run details unavailable on this host.</p>}

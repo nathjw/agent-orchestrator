@@ -1,9 +1,11 @@
 import { cleanRun, compactHelp, conversationPolicy, conversationSupport, type ConversationProblem, memoryHistory, nextConversation, type Conversation } from "../../packages/product-ui/src/schedule-conversation";
+import { DraftSettings, type useDraftAccess } from "./AutomationDrafts";
+import { draftPermission } from "../../packages/product-ui/src/schedule-drafts";
 import { fileIssue, filePolicy, nextFile, reportsPolicy, supportsFile, unsupportedFile } from "../../packages/product-ui/src/schedule-file";
 import { SettingSwitch } from "./SettingSwitch";
 import { TriggerSettings, type TriggerOptions } from "./TriggerSettings";
 import { scopeName, triggerLabel } from "./automationEvents";
-import { conversationSummary, disposable, draftPermission, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
+import { conversationSummary, disposable, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
 import { useMemo } from "react";
 import { CalendarClock, Clock, Layers, ShieldCheck } from "lucide-react";
 import type { Automation, AutomationRun, AutomationCapabilities, AutomationPreview, ScheduleSelection } from "./client";
@@ -154,6 +156,7 @@ interface Settings {
 	contextProblem?: ConversationProblem;
 	reset?: React.ReactNode;
 	source?: AutomationRun;
+	access: ReturnType<typeof useDraftAccess>;
 	triggers?: TriggerOptions;
 	schedule?: Automation;
 	workspaceError?: string;
@@ -212,7 +215,7 @@ function ContextSettings({ draft, schedule, change, c, agent, contextProblem, re
 }
 
 export function scheduleSections(settings: Settings): SettingSection[] {
-	const { draft, agent, schedule, triggers } = settings;
+	const { draft, agent, schedule, triggers, c, access } = settings;
 	const timing = <ScheduleSettings {...settings} />;
 	const event = activeEvent(draft);
 	const file = draft.savedFile === undefined ? schedule?.checkpointName : draft.savedFile;
@@ -229,12 +232,17 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 		{ name: "Workspace", summary: draft.projectId === null ? "Choose project" : draft.projectId || "No repository",
 			detail: draft.projectId === null ? "Select a workspace" : join(draft.projectId ? "Private checkout" : "Temporary folder", conversation.title),
 			fields: <WorkspaceSettings {...settings} /> },
+		...(c.draftGrantHostId || draft.draftGrant ? [{ name: "Work items" as const, summary: "Work items",
+			detail: draft.draftGrant ? join("Drafts only", draft.draftGrant.projectId, draft.draftGrant.laneId) : "Off",
+			fields: <DraftSettings c={c} owner={draft.projectId === undefined ? "" : draft.projectId} agent={agent} access={access}
+				refresh={settings.refresh} grant={draft.draftGrant} change={draftGrant => settings.change({ ...draft, draftGrant })} /> }] : []),
 		{ name: "Run context", summary: "Run context", detail: join(conversation.title, file || "No saved file"), fields: open => <ContextSettings {...settings} choose={() => open("Agent")} /> },
 	];
 }
 
-export function AgentBrief({ policy, source, savedFile, prompt, trigger, preview, enabled, close, profile, agent, project, schedule }: {
+export function AgentBrief({ draftGrant, policy, source, savedFile, prompt, trigger, preview, enabled, close, profile, agent, project, schedule }: {
 	schedule?: Automation;
+	draftGrant?: Automation["draftGrant"];
 	source?: AutomationRun; policy?: Conversation; savedFile?: string | null;
 	project: string;
 	prompt: string; enabled: boolean; trigger?: Automation["trigger"]; preview?: AutomationPreview; close: () => void; profile: ScheduleSelection; agent: ScheduledAgent;
@@ -254,7 +262,7 @@ export function AgentBrief({ policy, source, savedFile, prompt, trigger, preview
 		{selected.continueConversation && <p>{nextConversation({ ...schedule, ...selected }, source, switched || !schedule?.continueConversation)}</p>}
 		<p>{nextFile(schedule ?? {}, file || "", !!schedule && schedule.projectId !== project)}</p>
 		<small>{reportsPolicy}</small>
-		{!preview && <p>{draftPermission(schedule?.projectId === project ? schedule.draftGrant : undefined)}</p>}
+		<p>{draftPermission(draftGrant, enabled)}</p>
 		<strong>Your instructions</strong>
 		<div className="schedule-prompt">{prompt.trim()}</div>
 		{preview && <><strong>Added by AO</strong>

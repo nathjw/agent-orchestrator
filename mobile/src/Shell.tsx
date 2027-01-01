@@ -278,7 +278,7 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 			const parent = { ...route, sourceMenu: source?.matches('[aria-label="Menu"]') || undefined,
 				sourceAnchor: source?.dataset.anchor, sourceCreated: source?.dataset.created };
 			// A past run can belong to a different workspace than the schedule now does.
-			const origin = automation && runProject !== undefined && next.kind === "task" ? { ...automation, projectId: runProject } : automation;
+			const origin = automation && runProject !== undefined && (next.kind === "task" || next.kind === "item") ? { ...automation, projectId: runProject } : automation;
 			save([...before, parent, { page: route.page, detail: next, automation: parent.sourceMenu ? undefined : origin }]);
 		},
 		replace: next => {

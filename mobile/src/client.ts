@@ -45,8 +45,9 @@ export type AutomationCapabilities = Schema["AutomationCapabilitiesResponse"];
 export type AutomationPreview = Schema["PreviewAutomationResponse"];
 export type ScheduleSelection = Required<Pick<Automation, "accountId" | "harness" | "model" | "effort" | "approvalMode" | "useMemories" | "memoryScope">>;
 export type ScheduleFields = { timezone?: string; rrule?: string; cron?: string };
+export type GrantChange = Pick<Schema["UpdateAutomationRequest"], "draftGrant" | "revokeDraftGrant">;
 export type ConversationFields = Pick<Automation, "continueConversation" | "compactAfterSuccess">;
-export type PreviewFields = ConversationFields & ScheduleSelection & ScheduleFields & WorkspaceFields & { count: number; automationId?: string; checkpointName?: string };
+export type PreviewFields = GrantChange & ConversationFields & ScheduleSelection & ScheduleFields & WorkspaceFields & { count: number; automationId?: string; checkpointName?: string };
 type Authored = ConversationFields & ScheduleSelection & Pick<Automation, "displayName" | "prompt" | "checkpointName"> & { requestId: string };
 export type EventEntry = Schema["EventCatalogEntry"];
 export type EventCheck = Schema["EventCheck"];
@@ -57,11 +58,11 @@ export type TaskTrigger = {
 	scope: string; match: "all" | "any"; filters?: EventRule[];
 };
 type EventFields = { trigger: TaskTrigger; timezone?: never; rrule?: never };
-export type NewAutomation = Authored & { enabled: boolean } &
+export type NewAutomation = Pick<GrantChange, "draftGrant"> & Authored & { enabled: boolean } &
 	(EventFields | { trigger?: never; timezone: string; rrule: string }) &
 	WorkspaceFields & { kind: "worker" };
 export type AutomationPatch = { requestId: string; expectedRevision: number } &
-	({ enabled: boolean } | Authored & (EventFields | { trigger?: { kind: "timer" }; timezone?: string; rrule?: string }) & (WorkspaceFields | { target?: never }) & { confirmCheckpointGeneration?: number });
+	({ enabled: boolean } | GrantChange & Authored & (EventFields | { trigger?: { kind: "timer" }; timezone?: string; rrule?: string }) & (WorkspaceFields | { target?: never }) & { confirmCheckpointGeneration?: number });
 type AutomationPage = Required<Pick<NonNullable<operations["listAutomationRuns"]["parameters"]["query"]>, "limit" | "cursor">>;
 export type Scope = Readonly<{ handle: string; generation: string }>;
 export type Change = { type: string; seq: string; projectId: string; sessionId: string };

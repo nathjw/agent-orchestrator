@@ -1,7 +1,7 @@
 import { supportsContext, type Conversation } from "../../packages/product-ui/src/schedule-conversation";
 import { eventDraft, knownTaskTrigger, taskTrigger, timer, type EventDraft } from "./automationEvents";
 import { HostError, type Automation, type AutomationCapabilities, type EventEntry, type PairedClient, type PreviewFields,
-	type ScheduleFields, type ScheduleSelection } from "./client";
+	type GrantChange, type ScheduleFields, type ScheduleSelection } from "./client";
 import { supportsFile } from "../../packages/product-ui/src/schedule-file";
 import { projectChoices, validRepositories, type Workspace } from "../../packages/product-ui/src/schedule-workspace";
 import { bridgeIdentifier, validDefinition } from "./automationModel";
@@ -16,6 +16,7 @@ export interface Timing {
 }
 
 export interface ScheduleDraft extends Conversation {
+	draftGrant?: Automation["draftGrant"];
 	// Undefined follows the saved definition, null explicitly disables handoff.
 	savedFile?: string | null;
 	projectId?: Workspace;
@@ -29,7 +30,7 @@ export interface ScheduleDraft extends Conversation {
 	resolved?: string;
 	// Bind an interrupted save to the locked draft and the exact previewed
 	// anchor. Reopening this copy never authorizes dispatch.
-	pending?: Conversation & { policy?: Required<Conversation>; requestId: string; rrule?: string; confirmCheckpointGeneration?: number; checkpointName?: string };
+	pending?: Conversation & { grantChange?: GrantChange; policy?: Required<Conversation>; requestId: string; rrule?: string; confirmCheckpointGeneration?: number; checkpointName?: string };
 }
 
 const bounded = (value: string | undefined, limit: number) => typeof value === "string" && !!value.trim() && value.length <= limit && !/[\x00-\x1f\x7f-\x9f]/.test(value);
@@ -118,7 +119,7 @@ export function initialDraft(c: AutomationCapabilities, row?: Automation, source
 	const timing = timingFor(row?.rrule ?? "", row?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone);
 	const choices = modes(c);
 	if ((!row || event) && !choices.includes(timing.repeat)) timing.repeat = choices[0];
-	return { projectId: row?.projectId ?? (c.standalone ? "" : null), timing, enabled: row?.enabled ?? true,
+	return { draftGrant: row?.draftGrant, projectId: row?.projectId ?? (c.standalone ? "" : null), timing, enabled: row?.enabled ?? true,
 		triggerKind: event ? "event" : "timer", event, profile: row ? selectionOf(row) : newAgent(""),
 		base: row && { event: !!event, projectId: row.projectId, revision: row.revision, rrule: row.rrule, timezone: row.timezone } };
 }

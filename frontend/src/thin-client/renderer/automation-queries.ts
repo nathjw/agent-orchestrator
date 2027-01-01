@@ -1,5 +1,6 @@
 import { sameTrigger, taskCompletion } from "./automation-events";
 import { conversationError, conversationSource, type ConversationProblem } from "../../../../packages/product-ui/src/schedule-conversation";
+import { sameGrant } from "../../../../packages/product-ui/src/schedule-drafts";
 import { checkpointText, type FilePin } from "../../../../packages/product-ui/src/schedule-file";
 import { findReceipt, newRun, type Decision } from "../../../../packages/product-ui/src/automation-control";
 import { validRepositories } from "../../../../packages/product-ui/src/schedule-workspace";
@@ -329,7 +330,8 @@ export async function saveAutomation(host: RemoteHost, write: Write, base?: Auto
 	const { automation } = read(host, result);
 	const target = write.body.target ?? base?.target;
 	const projectId = target === "standalone" ? "" : write.body.projectId ?? base?.projectId;
-	if (!automation?.id || !sameTrigger(automation.trigger, write.body.trigger ?? base?.trigger) || !!automation.continueConversation !== (write.body.continueConversation ?? !!base?.continueConversation) ||
+	const grant = "revokeDraftGrant" in write.body && write.body.revokeDraftGrant ? undefined : write.body.draftGrant ?? base?.draftGrant;
+	if (!automation?.id || !sameGrant(automation.draftGrant, grant) || !sameTrigger(automation.trigger, write.body.trigger ?? base?.trigger) || !!automation.continueConversation !== (write.body.continueConversation ?? !!base?.continueConversation) ||
 		!!automation.compactAfterSuccess !== (write.body.compactAfterSuccess ?? !!base?.compactAfterSuccess) ||
 		write.body.checkpointName != null && (automation.checkpointName || "") !== write.body.checkpointName || automation.target !== target || automation.projectId !== projectId || !(automation.revision > 0) ||
 		(write.id !== undefined && automation.id !== write.id)) throw new Error("Invalid automation receipt.");
@@ -431,4 +433,36 @@ export async function checkedRun(host: RemoteHost, automationId: string, runId: 
 	if (run?.id !== runId || run.automationId !== automationId || run.source !== "event" || (run.releasedFrom ?? run.revision) !== revision)
 		throw new Error("The host returned a different event run.");
 	return run;
+}
+
+export function useDraftLanes(host: RemoteHost, projectId?: string) {
+	const base = options(host);
+	return useQuery({
+		...base, enabled: base.enabled && !!projectId,
+		queryKey: [...base.queryKey, { draftLanes: projectId }],
+		queryFn: async ({ signal }) => {
+			if (!projectId || !currentConnection(host)) throw new Error("Host connection changed.");
+			const queue = read(host, await clientForHost(host.hostId).GET("/api/v1/projects/{projectId}/work-queue", {
+				signal, params: { path: { projectId } },
+			}));
+			if (queue.queue?.projectId !== projectId || !Array.isArray(queue.lanes)) throw new Error("Could not verify destination lanes.");
+			return queue.lanes;
+		},
+	});
+}
+
+export function useDraftItem(host: RemoteHost, projectId: string, itemId: string, enabled: boolean) {
+	const base = options(host);
+	return useQuery({
+		...base, enabled: base.enabled && enabled,
+		queryKey: [...base.queryKey, { projectId, itemId }],
+		queryFn: async ({ signal }) => {
+			if (!currentConnection(host)) throw new Error("Host connection changed.");
+			const result = await clientForHost(host.hostId).GET("/api/v1/projects/{projectId}/work-queue/items/{itemId}", {
+				signal, params: { path: { projectId, itemId } },
+			});
+			if (currentConnection(host) && result.response.status === 404 && apiErrorCode(result.error) === "WORK_ITEM_NOT_FOUND") return null;
+			return read(host, result).item;
+		},
+	});
 }
