@@ -286,7 +286,7 @@ export function automationHost() {
 					const grant = { hostId: "host", projectId: "lab-0", laneId: "survey", expiresAt: "2030-01-01T00:00:00Z",
 						maxDrafts: 3, lead: { agent: "codex", agentConfig: { model: "gpt-5.4", permissions: "default" } } };
 					body.settings = { ...settings, target: "standalone", projectId: "", draftGrant: grant };
-					body.run = { ...run, repositories: undefined };
+					body.run = { ...run, source: "manual", markPendingOverride: true, repositories: undefined };
 					body.drafts = ["proposal", "deleted", "denied"].map(itemId => ({ hostId: "host", projectId: "lab-0", laneId: "survey",
 						sessionId: "river-200", runId: run.id, originalRunId: run.id, revision: 1, automationId: morning.id, itemId, itemRevision: 1, createdAt: run.scheduledFor }));
 				}
@@ -1596,6 +1596,12 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 	await page.getByText("Two crossings reviewed", { exact: true }).waitFor();
 	if (!before) {
 		await page.getByText(/since been deleted/).waitFor();
+		await page.getByText(/pick them up immediately/).waitFor();
+		await button(/Agent brief/).tap();
+		const brief = page.locator("dialog[open]").last();
+		assert.match(await brief.innerText(), /pick them up immediately/);
+		assert.doesNotMatch(await brief.innerText(), /Drafts await human approval/);
+		await back();
 		await page.getByText("Access denied.").waitFor();
 		await button(/Waiting for human approval/).waitFor();
 	}

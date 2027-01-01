@@ -1,5 +1,5 @@
 import { conversationLabel } from "../../packages/product-ui/src/schedule-conversation";
-import { draftPermission } from "../../packages/product-ui/src/schedule-drafts";
+import { draftPermission, runDraftPermission, sameGrant, type DraftRun } from "../../packages/product-ui/src/schedule-drafts";
 import { timer, triggerLabel } from "./automationEvents";
 import { useState } from "react";
 import { Folder, Bot, CalendarClock, ChevronDown, GitBranch, History, Layers, ShieldCheck } from "lucide-react";
@@ -68,10 +68,10 @@ function display(key: Field, row: AutomationVersion) {
 	return value || "Not recorded";
 }
 
-export function VersionFacts({ row, effective }: { row: AutomationVersion; effective?: string }) {
+export function VersionFacts({ row, run, effective }: { row: AutomationVersion; run: DraftRun; effective?: string }) {
 	return <dl className="review-facts">
 		<LaunchFacts row={row} effective={effective} />
-		{(row.target === "standalone" || row.target === "worktree") && <Fact icon={Layers} name="Work items">{draftPermission(row.draftGrant)}</Fact>}
+		{(row.target === "standalone" || row.target === "worktree") && <Fact icon={Layers} name="Work items">{runDraftPermission(row.draftGrant, run)}</Fact>}
 		{(row.target === "worktree" || row.target === "standalone") &&
 			<Fact icon={Folder} name="Workspace" note={conversationLabel(row)}>{row.projectId || "No repository"}</Fact>}
 		{row.checkpointName && <Fact icon={Layers} name="Saved file">{row.checkpointName}</Fact>}
@@ -81,6 +81,10 @@ export function VersionFacts({ row, effective }: { row: AutomationVersion; effec
 	</dl>;
 }
 
+function changedField(key: Field, from: AutomationVersion, to: AutomationVersion) {
+	return key === "draftGrant" ? !sameGrant(from.draftGrant, to.draftGrant) : JSON.stringify(from[key]) !== JSON.stringify(to[key]);
+}
+
 function Compare({ versions, first, close, host }: {
 	versions: AutomationVersion[]; first: AutomationVersion; close: () => void; host: string;
 }) {
@@ -88,7 +92,7 @@ function Compare({ versions, first, close, host }: {
 	const [other, choose] = useState(String((previous ?? versions.find(row => row !== first))?.revision ?? ""));
 	const second = versions.find(row => String(row.revision) === other);
 	const [from, to] = second && second.revision < first.revision ? [second, first] : [first, second];
-	const changed = fields.filter(key => !to || JSON.stringify(from[key]) !== JSON.stringify(to[key]));
+	const changed = fields.filter(key => !to || changedField(key, from, to));
 	return <Sheet title={"Version " + from.revision + (to ? " → " + to.revision : "")} subtitle={host} close={close}
 		actions={<button onClick={close}>Done</button>}>
 		{versions.length > 1 && <Choice label={"Compare version " + first.revision + " with"} value={other} change={choose}
@@ -117,7 +121,7 @@ export function VersionList({ rows, current, more, disabled, host }: {
 		<div className="schedule-rows">{rows.map((row, i) => {
 			const previous = rows[i + 1];
 			const summary = previous && previous.revision === row.revision - 1 ?
-				fields.filter(key => JSON.stringify(previous[key]) !== JSON.stringify(row[key])).map(key => settings[key]).join(", ") : undefined;
+				fields.filter(key => changedField(key, previous, row)).map(key => settings[key]).join(", ") : undefined;
 			return <button className="task-row" data-anchor={"version-" + row.revision} data-created={row.savedAt}
 				key={row.revision} onClick={() => compare({ first: row, versions: rows })}>
 				{row.revision === current.revision ? <GitBranch /> : <History />}

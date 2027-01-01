@@ -2068,9 +2068,10 @@ it.each(["prompt", "memories", "workspace", "chat and file"])("reviews continued
 	else expect(writes[0]).toMatchObject({ prompt: "Check updated files" });
 });
 
-async function invocationLibrary(accountId = "work", { file = false, checkpointPreview, automationOrigin, ...overrides }: Partial<Automation> & {
+async function invocationLibrary(accountId = "work", { file = false, checkpointPreview, automationOrigin, markPendingOverride, ...overrides }: Partial<Automation> & {
 	file?: boolean;
 	automationOrigin?: boolean;
+	markPendingOverride?: boolean;
 	checkpointPreview?: () => Promise<Response>;
 } = {}) {
 	const item = { ...standalone, enabled: false, revision: 3, harness: "codex", approvalMode: "default", accountId, useMemories: true, memoryScope: "host", ...overrides };
@@ -2078,10 +2079,14 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 	const login = { ...account, id: accountId || "device-codex", device: true, loggedIn: true, orgId: "lab" };
 	const fresh = { ...login };
 	const saved = { ...item, automationId: item.id, savedAt: item.createdAt };
+	const old = markPendingOverride !== undefined ? { ...saved } :
+		{ ...saved, effort: "high", revision: 1, useMemories: false, memoryScope: "" };
 	const run = { id: "original", automationId: item.id, status: "failed" as const, scheduledFor: item.createdAt,
-		attemptCount: 1, sessionId: "worker", revision: 1 };
-	const old = { ...saved, effort: "high", revision: 1, useMemories: false, memoryScope: "" };
-	const original: RunDetail = { run: { ...run, ...(automationOrigin && { source: "event", automationOrigin }), createdAt: item.createdAt, updatedAt: item.createdAt }, settings: old,
+		attemptCount: 1, sessionId: "worker", revision: old.revision };
+	const original: RunDetail = { settings: old,
+		run: { ...run, createdAt: item.createdAt, updatedAt: item.createdAt,
+			...(markPendingOverride !== undefined && { markPendingOverride, source: "manual" }),
+			...(automationOrigin && { source: "event", automationOrigin }) },
 		turn: { id: run.id, sessionId: "worker", turnId: "turn-1", outcome: "failed", truncated: false, artifacts: [],
 			startedAt: item.createdAt, finishedAt: item.updatedAt, error: "Scheduled Chat unexpectedly requested human approval or input." } };
 	const history = [original];
@@ -2139,7 +2144,7 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 			if (url.pathname.endsWith("/retry")) {
 				const retry: RunDetail = { run: { ...original.run, id: "again", revision: 3, retryOf: "original", source: "retry",
 					sessionId: undefined, requestId: body.requestId, status: "pending", attemptCount: 0, retryContext: {
-						originalRevision: 1, originalScheduledFor: run.scheduledFor, originalRunId: run.id, priorStatus: "failed",
+						originalRevision: run.revision, originalScheduledFor: run.scheduledFor, originalRunId: run.id, priorStatus: "failed",
 						priorEffects: "Effects may persist.", priorArtifactCount: 0, changedFields: ["useMemories", "effort"],
 					} }, settings: saved };
 				history.unshift(retry);
@@ -2244,6 +2249,17 @@ it("limits an automation-originated retry while allowing Run now on the same eve
 	await user.click(button("Retry run"));
 	expect(screen.getByRole("dialog")).toHaveTextContent("Drafts only");
 	expect(screen.getByRole("dialog")).not.toHaveTextContent("pick them up immediately");
+	expect(screen.getByRole("dialog")).not.toHaveTextContent("Work items ·");
+});
+
+it("shows Pending restored on retry when the original manual run opted out on the same revision", async () => {
+	const { user } = await invocationLibrary("work", { enabled: true, draftGrant: pendingGrant, markPendingOverride: false });
+	await user.click(await screen.findByRole("button", { name: /unexpectedly requested/ }));
+	await screen.findByText(/No approval is pending/);
+	await user.click(button("Retry run"));
+	const modal = screen.getByRole("dialog");
+	expect(modal).toHaveTextContent(/Work items · Drafts only.*→ Drafts and Pending/);
+	expect(modal).toHaveTextContent("pick them up immediately");
 });
 
 it("compares the original turn, keeps its history and opens it from a retry", async () => {
@@ -3202,6 +3218,39 @@ it("fixes the project owner and blocks invalid lanes or archived draft destinati
 	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations"] }); });
 	await screen.findByText(/Destination project is archived/);
 	expect(button("Save changes")).toBeDisabled();
+});
+
+it("shows the manual run override in its exact settings while keeping the saved version draft-only", async () => {
+	const version = { ...saved, draftGrant: grant };
+	const { user } = await historyPage([{ ...finished, settings: version,
+		run: { ...finished.run, source: "manual", markPendingOverride: true } }],
+		url => url.pathname.endsWith("/versions") ? json({ versions: [version] }) : undefined);
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(await screen.findByRole("button", { name: /Three findings/ }));
+	await user.click(await screen.findByText("Exact settings · v1"));
+	const brief = screen.getByRole("dialog");
+	expect(brief).toHaveTextContent("pick them up immediately");
+	expect(brief).not.toHaveTextContent("Drafts await human approval");
+	back();
+	back();
+	await user.click(screen.getByRole("tab", { name: "Versions" }));
+	await user.click(await screen.findByRole("button", { name: /Version 1/ }));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Drafts await human approval");
+	expect(screen.getByRole("dialog")).not.toHaveTextContent("pick them up immediately");
+});
+
+it("compares draft grants by value across a rename and a real permission change", async () => {
+	const initial = { ...saved, draftGrant: grant };
+	const renamed = { ...initial, revision: 2, displayName: "Renamed", draftGrant: structuredClone(grant) };
+	const updated = { ...renamed, revision: 3, draftGrant: { ...grant, markPending: true } };
+	const { user } = await historyPage([finished], url => url.pathname.endsWith("/versions") ?
+		json({ versions: [updated, renamed, initial] }) : undefined);
+	await user.click(screen.getByRole("tab", { name: "Versions" }));
+	const titleOnly = await screen.findByRole("button", { name: /Version 2/ });
+	expect(titleOnly).toHaveTextContent("Name");
+	expect(titleOnly).not.toHaveTextContent("Draft creation");
+	await user.click(screen.getByRole("button", { name: /Version 3.*Draft creation/ }));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/Drafts only.*→ May mark its own unchanged drafts pending/);
 });
 
 it("keeps original draft receipts on a failed run and distinguishes changed, deleted and denied items", async () => {

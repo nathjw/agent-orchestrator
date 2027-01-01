@@ -1,4 +1,4 @@
-import { draftPermission } from "../../../../packages/product-ui/src/schedule-drafts";
+import { draftPermission, runDraftPermission, sameGrant, type DraftRun } from "../../../../packages/product-ui/src/schedule-drafts";
 import { ChevronDown, ChevronRight, GitBranch } from "../../renderer/components/app-icons";
 import { Button } from "../../renderer/components/ui/button";
 import {
@@ -24,8 +24,8 @@ const fields = {
 type Field = keyof typeof fields;
 const keys = Object.keys(fields) as Field[];
 
-function value(version: Version, field: Field) {
-	if (field === "draftGrant") return draftPermission(version.draftGrant);
+function value(version: Version, field: Field, run?: DraftRun) {
+	if (field === "draftGrant") return run ? runDraftPermission(version.draftGrant, run) : draftPermission(version.draftGrant);
 	if (field === "trigger") {
 		const trigger = version.trigger;
 		if (!trigger || trigger.kind === "timer") return "Timer";
@@ -49,7 +49,7 @@ function value(version: Version, field: Field) {
 	return version[field] || "Unavailable";
 }
 
-export function SavedSettings({ version }: { version: Version }) {
+export function SavedSettings({ version, run }: { version: Version; run?: DraftRun }) {
 	const visible = keys.filter(key => {
 		if (key === "prompt" || (key === "projectId" && version.target === "standalone") || (key === "mode" && !version.mode)) return false;
 		return version.trigger && version.trigger.kind !== "timer" ? key !== "rrule" && key !== "timezone" : key !== "trigger";
@@ -57,13 +57,18 @@ export function SavedSettings({ version }: { version: Version }) {
 	return <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
 		{visible.map(field => <div key={field} className="contents">
 			<dt className="text-muted-foreground">{fields[field]}</dt>
-			<dd className="min-w-0 select-text whitespace-pre-wrap">{value(version, field)}</dd>
+			<dd className="min-w-0 select-text whitespace-pre-wrap">{value(version, field, run)}</dd>
 		</div>)}
 	</dl>;
 }
 
 function VersionRow({ version, previous, current }: { version: Version; previous?: Version; current: boolean }) {
-	const changes = keys.filter(key => previous && (key === "trigger" ? JSON.stringify(previous.trigger) !== JSON.stringify(version.trigger) : previous[key] !== version[key]));
+	const changes = keys.filter(key => {
+		if (!previous) return false;
+		if (key === "draftGrant") return !sameGrant(previous.draftGrant, version.draftGrant);
+		if (key === "trigger") return JSON.stringify(previous.trigger) !== JSON.stringify(version.trigger);
+		return previous[key] !== version[key];
+	});
 	const summary = previous ? changes.map(key => fields[key]).join(", ") || "No settings changed"
 		: version.revision === 1 ? "Initial settings" : "Saved settings";
 	const saved = time(version.savedAt, version.timezone, true);

@@ -51,6 +51,26 @@ export function draftsOnly({ markPending: _, ...grant }: DraftGrant): DraftGrant
 	return grant;
 }
 
+export type DraftRun = {
+	markPendingOverride?: boolean | null;
+	releasedFrom?: number | null;
+	automationOrigin?: boolean;
+};
+
+// Mirror AutomationDraftGrant.ForRun without modifying the pinned version.
+export function grantForRun(grant: DraftGrant | undefined, run: DraftRun) {
+	if (!grant) return;
+	if (run.releasedFrom != null || run.automationOrigin) return draftsOnly(grant);
+	return run.markPendingOverride == null ? grant : { ...grant, markPending: run.markPendingOverride };
+}
+
+export function runDraftPermission(grant: DraftGrant | undefined, run: DraftRun) {
+	const effective = grantForRun(grant, run);
+	const reason = run.releasedFrom != null ? "Released run" : run.automationOrigin ? "Automation event" :
+		run.markPendingOverride != null ? "Run override" : undefined;
+	return (effective && reason ? reason + " · " : "") + draftPermission(effective);
+}
+
 export function matchesGrantReceipt(actual?: DraftGrant, expected?: DraftGrant) {
 	// The host clears Pending on a changed schedule. Never accept an upgrade.
 	return sameGrant(actual, expected?.markPending && !actual?.markPending ? draftsOnly(expected) : expected);

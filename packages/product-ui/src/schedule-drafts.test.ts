@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { attributed, currentDraft, draftPermission, grantFields, grantIssue, matchesGrantReceipt, newGrant, selectLane } from "./schedule-drafts";
+import { attributed, currentDraft, draftPermission, grantFields, grantForRun, grantIssue, matchesGrantReceipt, newGrant, selectLane } from "./schedule-drafts";
 
 const caps = { standalone: true, worktree: true, draftGrantHostId: "host", workspaceProjects: { api: "API" } };
 const lanes = [{ id: "triage", projectId: "api", paused: true, name: "Triage" }];
@@ -31,6 +31,18 @@ it("never renews Pending access through a draft edit or workspace move", () => {
 	expect(grantFields(grant, saved)).toEqual({ draftGrant: grant });
 	expect(matchesGrantReceipt(grant, saved)).toBe(true);
 	expect(matchesGrantReceipt(saved, grant)).toBe(false);
+});
+
+it("applies per-run overrides before release and automation event restrictions without changing the version", () => {
+	const saved = { ...grant, markPending: true };
+	expect(grantForRun(undefined, { markPendingOverride: true })).toBeUndefined();
+	expect(grantForRun(saved, { markPendingOverride: null })).toEqual(saved);
+	expect(grantForRun(grant, { markPendingOverride: true })).toEqual(saved);
+	expect(grantForRun(saved, { markPendingOverride: false })?.markPending).toBe(false);
+	for (const restriction of [{ releasedFrom: 2 }, { automationOrigin: true }]) {
+		expect(grantForRun(saved, { ...restriction, markPendingOverride: true })).toEqual(grant);
+	}
+	expect(saved.markPending).toBe(true);
 });
 
 it("binds a retry receipt to the original occurrence, pinned settings and actual worker before reading the item", () => {

@@ -1,4 +1,5 @@
 import { ConversationEvidence, FileEvidence } from "../../../../packages/product-ui/src/ScheduleContext";
+import { runDraftPermission } from "../../../../packages/product-ui/src/schedule-drafts";
 import { DraftReceipts } from "../../../../packages/product-ui/src/DraftReceipts";
 import { Proposal } from "./AutomationReceipts";
 import { reports, saveFailed, saveFailureLabel } from "../../../../packages/product-ui/src/schedule-file";
@@ -156,7 +157,7 @@ function FrozenBrief({ detail, input }: { detail: RunDetail; input?: string }) {
 				<FileEvidence run={run} name={settings?.checkpointName} />
 				{settings && <>
 					<strong className="border-t pt-4">Saved definition · v{settings.revision}</strong>
-					<SavedSettings version={settings} />
+					<SavedSettings version={settings} run={run} />
 				</>}
 			</div>
 			<div className={settingsDialogFooterClass}><DialogClose asChild><Button>Done</Button></DialogClose></div>
@@ -203,6 +204,7 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 					<p>Account · {settings.accountId || "Default login"}</p>
 					{settings.approvalMode && <p>Saved policy · {policyLabel(settings.harness, settings.approvalMode)}</p>}
 					{scheduled && <p>{memoryLabel(settings)}</p>}
+					{settings.draftGrant && detail && <p>{runDraftPermission(settings.draftGrant, detail.run)}</p>}
 				</> : "Unavailable"}
 			</div></li>
 			{turn && !failedLaunch && <li><MessageSquare /><div>
