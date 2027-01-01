@@ -673,12 +673,23 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	before := c.contextTokens
 	c.mu.Unlock()
 
+	// A scheduled candidate may have been running through a login change.
+	if c.checkpointLogin != "" {
+		if err := c.checkLogin(ctx, c.checkpointLogin); err != nil {
+			return ports.ChatCompactionResult{}, fmt.Errorf("%w: %w", ports.ErrAgentAccountSignedOut, err)
+		}
+	}
+
 	// thread/compact/start takes the thread id and nothing else. Notably NOT a turn
 	// id: compaction is a property of the thread, and passing turn-shaped params
 	// here is rejected.
 	if err := c.conn.request(ctx, "thread/compact/start", map[string]any{
 		"threadId": c.threadID,
 	}, nil); err != nil {
+		var rejected *rpcError
+		if c.checkpointLogin != "" && errors.As(err, &rejected) {
+			return ports.ChatCompactionResult{}, fmt.Errorf("thread/compact/start: %w: %w", ports.ErrChatCapabilityUnavailable, err)
+		}
 		return ports.ChatCompactionResult{}, fmt.Errorf("thread/compact/start: %w", err)
 	}
 

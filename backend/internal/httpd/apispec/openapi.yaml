@@ -21879,6 +21879,11 @@ components:
           items:
             type: string
           type: array
+        compactAfterSuccess:
+          description: Supports verified compaction after a continued Chat run.
+          type: boolean
+        compactionUnavailable:
+          type: string
         continuationUnavailable:
           type: string
         continueConversation:
@@ -21990,6 +21995,31 @@ components:
       - finiteRules
       - cron
       type: object
+    AutomationCheckpointCompaction:
+      properties:
+        operationId:
+          type: string
+        providerTurnId:
+          type: string
+        recovered:
+          description: Verified directly on the surviving provider after losing the
+            controller.
+          type: boolean
+        startedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        status:
+          enum:
+          - requested
+          - compacting
+          - compacted
+          - failed
+          type: string
+      required:
+      - status
+      type: object
     AutomationCheckpointPreviewResponse:
       properties:
         checkpoint:
@@ -22030,6 +22060,8 @@ components:
       type: object
     AutomationCheckpointResponse:
       properties:
+        compaction:
+          $ref: '#/components/schemas/AutomationCheckpointCompaction'
         conversationInput:
           $ref: '#/components/schemas/AutomationConversationCheckpointRef'
         conversationOutput:
@@ -22222,6 +22254,10 @@ components:
           description: Optional text filename retained between Chat runs. Empty disables
             file retention. Changing the name clears the file selection.
           type: string
+        compactAfterSuccess:
+          description: Compact the candidate conversation after successful work. Requires
+            continuation. False keeps the selected history and skips future compaction.
+          type: boolean
         continueConversation:
           description: Fork the last successful Chat turn in a new workspace. Provider
             context limits apply. Turning off memories stops fresh injection and cannot
@@ -22626,6 +22662,10 @@ components:
           description: Optional text filename retained between Chat runs. Empty disables
             file retention. Changing the name clears the file selection.
           type: string
+        compactAfterSuccess:
+          description: Compact the candidate conversation after successful work. Requires
+            continuation. False keeps the selected history and skips future compaction.
+          type: boolean
         continueConversation:
           description: Fork the last successful Chat turn in a new workspace. Provider
             context limits apply. Turning off memories stops fresh injection and cannot
@@ -26857,6 +26897,10 @@ components:
           description: Optional text filename retained between Chat runs. Empty disables
             file retention. Changing the name clears the file selection.
           type: string
+        compactAfterSuccess:
+          description: Compact the candidate conversation after successful work. Requires
+            continuation. False keeps the selected history and skips future compaction.
+          type: boolean
         continueConversation:
           description: Fork the last successful Chat turn in a new workspace. Provider
             context limits apply. Turning off memories stops fresh injection and cannot
@@ -30094,6 +30138,12 @@ components:
           type:
           - "null"
           - string
+        compactAfterSuccess:
+          description: Compact the candidate conversation after successful work. Requires
+            continuation. False keeps the selected history and skips future compaction.
+          type:
+          - "null"
+          - boolean
         continueConversation:
           description: Fork the last successful Chat turn in a new workspace. Provider
             context limits apply. Turning off memories stops fresh injection and cannot
@@ -34868,6 +34918,12 @@ components:
           type:
           - "null"
           - string
+        compactAfterSuccess:
+          description: Compact the candidate conversation after successful work. Requires
+            continuation. False keeps the selected history and skips future compaction.
+          type:
+          - "null"
+          - boolean
         confirmCheckpointGeneration:
           description: Required to change checkpoint policy or change the task or
             recipient of retained state. Copy the current generation.

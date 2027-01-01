@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
-	"strconv"
+
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -78,7 +78,7 @@ func (s *Service) SessionForkSource(ctx context.Context, rec domain.SessionRecor
 		if !ok {
 			return sessionfork.Source{AnyTurn: anyTurn}, nil
 		}
-		plan.nativeAnchor = codexNativeTurnID(latest.ProviderTurnID)
+		plan.nativeAnchor = domain.CodexNativeTurnID(latest.ProviderTurnID)
 		if mode == forkIntoWorkspace {
 			plan.cutTurnID, plan.conversationID, plan.reader = latest.ID, conversation.ID, s.reader
 		}
@@ -102,7 +102,7 @@ func (s *Service) SessionForkSource(ctx context.Context, rec domain.SessionRecor
 		if plan.upToMessage = lastAssistantAPIMessageID(rows, turn.ID); plan.upToMessage == "" {
 			return sessionfork.Source{Refusal: sessionfork.CodeNativeMissing}, nil
 		}
-	} else if plan.nativeAnchor = codexNativeTurnID(turn.ProviderTurnID); plan.nativeAnchor == "" {
+	} else if plan.nativeAnchor = domain.CodexNativeTurnID(turn.ProviderTurnID); plan.nativeAnchor == "" {
 		return sessionfork.Source{Refusal: sessionfork.CodeNativeMissing}, nil
 	}
 	source := sessionfork.Source{LatestTurnID: turn.ID, ContextMode: domain.ForkContextNativeTurn, AnyTurn: anyTurn, PrepareChat: plan.prepare}
@@ -232,24 +232,6 @@ func forkCapable(mode sessionForkMode, caps ports.ChatCapabilities, known bool) 
 		return true
 	}
 	return caps.Has(ports.ChatCapabilityFork) || caps.Has(ports.ChatCapabilityForkCurrent)
-}
-
-// codexNativeTurnID strips the "codex:<len>:<scope>" prefix AO adds to Codex
-// turn ids, giving the id Codex knows.
-func codexNativeTurnID(id string) string {
-	rest, ok := strings.CutPrefix(id, "codex:")
-	if !ok {
-		return id
-	}
-	lengthText, rest, ok := strings.Cut(rest, ":")
-	if !ok {
-		return id
-	}
-	length, err := strconv.Atoi(lengthText)
-	if err != nil || length < 0 || length >= len(rest) {
-		return id
-	}
-	return rest[length:]
 }
 
 type sessionForkPlan struct {

@@ -24,7 +24,7 @@ func checkpointAccount(ctx context.Context, q *gen.Queries, id domain.SessionID,
 
 // Resolve only the exact assigned turn, never the most recent thread for a
 // workspace or account. Check the durable owner again on every consumption.
-func settledConversation(ctx context.Context, q *gen.Queries, r gen.AutomationRun) (domain.ConversationCheckpointRef, domain.ConversationSource, error) {
+func candidateConversation(ctx context.Context, q *gen.Queries, r gen.AutomationRun, evidence gen.AutomationCheckpointTurnRow) (domain.ConversationCheckpointRef, domain.ConversationSource, error) {
 	var ref domain.ConversationCheckpointRef
 	var src domain.ConversationSource
 	if r.SessionID == nil || json.Unmarshal([]byte(r.ConversationBinding), &src.ConversationBinding) != nil || src.Identity == "" || src.Model == "" || src.ProviderConversationID == "" {
@@ -46,20 +46,10 @@ func settledConversation(ctx context.Context, q *gen.Queries, r gen.AutomationRu
 	if err != nil {
 		return ref, src, err
 	}
-	if !v.ContinueConversation || string(s.Harness) != v.Harness || s.Metadata.ProviderConversationID != src.ProviderConversationID ||
+	if m := automationRunFromGen(r).Checkpoint; m == nil || v.CompactAfterSuccess != (m.Compaction != nil) || !v.ContinueConversation || string(s.Harness) != v.Harness || s.Metadata.ProviderConversationID != src.ProviderConversationID ||
 		account != src.AccountID || v.AccountID != "" && v.AccountID != account || s.Metadata.Model != "" && s.Metadata.Model != src.Model ||
 		string(s.Metadata.Permissions) != v.ApprovalMode {
 		return ref, src, domain.ErrCheckpointMissing
-	}
-	evidence, err := q.AutomationCheckpointTurn(ctx, r.ID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ref, src, domain.ErrCheckpointMissing
-	}
-	if err != nil {
-		return ref, src, err
-	}
-	if evidence.CompactedAt.Valid {
-		return ref, src, domain.ErrCheckpointCompacted
 	}
 	src.ProviderTurnID = evidence.ProviderTurnID
 	if evidence.ModelRerouteJson.Valid {
@@ -67,13 +57,13 @@ func settledConversation(ctx context.Context, q *gen.Queries, r gen.AutomationRu
 		if json.Unmarshal([]byte(evidence.ModelRerouteJson.String), &reroute) != nil {
 			return ref, src, domain.ErrCheckpointMissing
 		}
-		if (reroute.ProviderTurnID == "" || reroute.ProviderTurnID == src.ProviderTurnID) && reroute.ToModel != src.Model {
+		if (v.CompactAfterSuccess || reroute.ProviderTurnID == "" || reroute.ProviderTurnID == src.ProviderTurnID) && reroute.ToModel != src.Model {
 			return ref, src, domain.ErrCheckpointRerouted
 		}
 	}
 	var turn domain.AutomationTurn
 	if json.Unmarshal([]byte(r.TurnResult), &turn) != nil || turn.ID != r.ID || turn.SessionID != s.ID || turn.TurnID != r.ChatTurnID ||
-		turn.Outcome != "completed" || turn.Brief == "" || turn.Answer == "" {
+		string(turn.EffectiveApprovalMode) != v.ApprovalMode || turn.Outcome != "completed" || turn.Brief == "" || turn.Answer == "" {
 		return ref, src, domain.ErrCheckpointMissing
 	}
 	answerDigest := turn.AnswerSHA256
@@ -92,6 +82,47 @@ func settledConversation(ctx context.Context, q *gen.Queries, r gen.AutomationRu
 	}
 	src.HistoryDigest = domain.ExtendCheckpointHistory(src.InputHistoryDigest, turn.Brief, answerDigest)
 	ref = domain.ConversationCheckpointRef{ProviderTurnID: src.ProviderTurnID, TurnCount: src.TurnCount, RunID: r.ID, SessionID: s.ID, TurnID: r.ChatTurnID, Driver: s.Harness, AccountID: account, Model: src.Model}
+	return ref, src, nil
+}
+
+func settledConversation(ctx context.Context, q *gen.Queries, r gen.AutomationRun) (domain.ConversationCheckpointRef, domain.ConversationSource, error) {
+	var ref domain.ConversationCheckpointRef
+	var src domain.ConversationSource
+	evidence, err := q.AutomationCheckpointTurn(ctx, r.ID)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !evidence.IsTerminated {
+		return ref, src, domain.ErrCheckpointMissing
+	}
+	if err != nil {
+		return ref, src, err
+	}
+	ref, src, err = candidateConversation(ctx, q, r, evidence)
+	if err != nil {
+		return ref, src, err
+	}
+	m := automationRunFromGen(r).Checkpoint
+	if m == nil {
+		return ref, src, domain.ErrCheckpointMissing
+	}
+	op := m.Compaction
+	if op == nil {
+		if evidence.CompactedAt.Valid {
+			return ref, src, domain.ErrCheckpointCompacted
+		}
+		if evidence.ExtraTurns != 0 {
+			return ref, src, domain.ErrCheckpointMissing
+		}
+		return ref, src, nil
+	}
+	if op.Status != "compacted" || op.OperationID != compactionID(r, evidence) || op.ProviderTurnID == "" {
+		return ref, src, domain.ErrCheckpointMissing
+	}
+	if err := verifyCompaction(ctx, q, r, evidence, op); err != nil {
+		return ref, src, err
+	}
+	src.HistoryDigest = domain.ExtendCheckpointCompaction(src.HistoryDigest, op.ProviderTurnID)
+	src.ProviderTurnID = op.ProviderTurnID
+	src.TurnCount++
+	ref.ProviderTurnID, ref.TurnCount = src.ProviderTurnID, src.TurnCount
 	return ref, src, nil
 }
 

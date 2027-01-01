@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -43,6 +45,7 @@ func ExtendCheckpointHistory(previous, prompt, answerDigest string) string {
 // A claim selects conversation and file inputs independently. Outputs are
 // candidates until the run and its generation commit together.
 type CheckpointManifest struct {
+	Compaction         *CheckpointCompaction      `json:"compaction,omitempty"`
 	ConversationInput  *ConversationCheckpointRef `json:"conversationInput,omitempty"`
 	ConversationOutput *ConversationCheckpointRef `json:"conversationOutput,omitempty"`
 	Name               string                     `json:"name"`
@@ -98,4 +101,45 @@ type ConversationSource struct {
 	TurnCount     int
 	ConversationBinding
 	ProviderTurnID string
+}
+
+// CheckpointCompaction is the receipt for one operation on a candidate.
+// A start acknowledgement alone leaves the operation compacting.
+type CheckpointCompaction struct {
+	OperationID    string     `json:"operationId,omitempty"`
+	Recovered      bool       `json:"recovered,omitempty" description:"Verified directly on the surviving provider after losing the controller."`
+	Status         string     `json:"status" enum:"requested,compacting,compacted,failed"`
+	StartedAt      *time.Time `json:"startedAt,omitempty"`
+	ProviderTurnID string     `json:"providerTurnId,omitempty"`
+}
+
+// CompactionTarget is internal. The native handle and login never enter API receipts.
+type CompactionTarget struct {
+	OperationID, ConversationID, BranchID string
+	CompletedTurnID                       string // set only for a projected marker and successful completion
+	Source                                ConversationSource
+}
+
+// ExtendCheckpointCompaction authenticates the position of a native
+// compaction boundary in the sequence of retained exchanges.
+func ExtendCheckpointCompaction(previous, nativeTurnID string) string {
+	return CheckpointDigest(previous + ":compaction:" + nativeTurnID)
+}
+
+// CodexNativeTurnID strips the "codex:<len>:<scope>" prefix AO adds to Codex
+// turn ids, giving the id Codex knows.
+func CodexNativeTurnID(id string) string {
+	rest, ok := strings.CutPrefix(id, "codex:")
+	if !ok {
+		return id
+	}
+	lengthText, rest, ok := strings.Cut(rest, ":")
+	if !ok {
+		return id
+	}
+	length, err := strconv.Atoi(lengthText)
+	if err != nil || length < 0 || length >= len(rest) {
+		return id
+	}
+	return rest[length:]
 }

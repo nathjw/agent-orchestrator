@@ -73,6 +73,8 @@ func scheduledManager(store sessionmanager.Store, st *sqlite.Store, root string,
 }
 
 type scheduledDriver struct {
+	compact         func(*scheduledConversation) error
+	recovery        func(domain.SessionID, domain.ConversationSource) (string, error)
 	checkpoint      bool
 	broker          *agentcli.Broker
 	workspace       ports.Workspace
@@ -107,7 +109,7 @@ func (d scheduledDriver) SupportsPermissionMode(m ports.PermissionMode) bool {
 	return !d.interactiveOnly || m == domain.PermissionModeAuto
 }
 func (d scheduledDriver) Probe(context.Context) (ports.ChatCapabilities, error) {
-	return ports.ChatCapabilities{ports.ChatCapabilityConversationCheckpoint: d.checkpoint, ports.ChatCapabilityFork: d.checkpoint, ports.ChatCapabilityUnattendedAuto: d.unattendedAuto, ports.ChatCapabilityStreaming: true, ports.ChatCapabilityApprovals: true, ports.ChatCapabilityInterrupt: true, ports.ChatCapabilityResume: true}, nil
+	return ports.ChatCapabilities{ports.ChatCapabilityCompaction: d.compact != nil, ports.ChatCapabilityConversationCheckpoint: d.checkpoint, ports.ChatCapabilityFork: d.checkpoint, ports.ChatCapabilityUnattendedAuto: d.unattendedAuto, ports.ChatCapabilityStreaming: true, ports.ChatCapabilityApprovals: true, ports.ChatCapabilityInterrupt: true, ports.ChatCapabilityResume: true}, nil
 }
 func (d scheduledDriver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
 	if d.onStart != nil {

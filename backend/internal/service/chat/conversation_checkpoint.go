@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -42,7 +43,7 @@ func savedCheckpointLogin(ctx context.Context, st conversationCheckpointStore, h
 
 // Keep first-controller admission and the new session's settings. Never use
 // Resume, a current-context fallback, a workspace copy or an AO handoff note.
-func (s *Service) startCheckpoint(ctx context.Context, driver ports.ChatDriver, rec domain.SessionRecord, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+func (s *Service) startCheckpoint(ctx context.Context, driver ports.ChatDriver, rec domain.SessionRecord, cfg ports.ChatStartConfig, compact bool) (ports.ChatConversation, error) {
 	st, ok := s.store.(conversationCheckpointStore)
 	if !ok {
 		return nil, ports.ErrChatCapabilityUnavailable
@@ -64,7 +65,7 @@ func (s *Service) startCheckpoint(ctx context.Context, driver ports.ChatDriver, 
 	} else {
 		anchor := src.ProviderTurnID
 		if rec.Harness == domain.HarnessCodex {
-			anchor = codexNativeTurnID(anchor)
+			anchor = domain.CodexNativeTurnID(anchor)
 		}
 		conv, err = driver.(ports.ChatIsolatedForker).ForkIntoHost(ctx, src.ProviderConversationID, anchor, cfg)
 	}
@@ -79,7 +80,10 @@ func (s *Service) startCheckpoint(ctx context.Context, driver ports.ChatDriver, 
 	if ok {
 		b.Identity, b.Model = identity.CheckpointIdentity()
 	}
-	if !checkpointCapable(driver, conv.Capabilities()) || conversationReconnectedLive(conv) || b.ProviderConversationID == "" || b.Identity == "" || b.Model == "" ||
+	_, canCompact := conv.(ports.ChatCompactor)
+	if compact && (!canCompact || !conv.Capabilities().Has(ports.ChatCapabilityCompaction)) {
+		err = ErrCompactionUnsupported
+	} else if !checkpointCapable(driver, conv.Capabilities()) || conversationReconnectedLive(conv) || b.ProviderConversationID == "" || b.Identity == "" || b.Model == "" ||
 		cfg.ExpectedCheckpointLogin != "" && b.Identity != cfg.ExpectedCheckpointLogin ||
 		cfg.Model != "" && cfg.Model != b.Model || src != nil && (b.ProviderConversationID == src.ProviderConversationID || b.Identity != src.Identity || b.Model != src.Model) {
 		err = domain.ErrCheckpointMissing
@@ -91,4 +95,53 @@ func (s *Service) startCheckpoint(ctx context.Context, driver ports.ChatDriver, 
 		return nil, err
 	}
 	return conv, nil
+}
+
+// AutomationCompaction never wakes or resumes a worker. Only the original
+// controller can dispatch. On a later pass we may read the surviving host,
+// but may never send another compact/start for an uncertain operation.
+func (s *Service) AutomationCompaction(ctx context.Context, rec domain.SessionRecord, target domain.CompactionTarget, start bool) (string, error) {
+	if !rec.AutomationInvocation || rec.AutomationRunID == nil || rec.IsTerminated || rec.Metadata.ProviderConversationID != target.Source.ProviderConversationID {
+		return "", domain.ErrSessionChanged
+	}
+	c, err := s.Controller(rec.ID)
+	if !start {
+		if err == nil && c.State() != ports.ChatControllerStopped {
+			if !c.scheduledOwnerMatches(rec) || c.conv.ProviderConversationID() != target.Source.ProviderConversationID {
+				return "", domain.ErrSessionChanged
+			}
+			if verifier, ok := c.conv.(ports.ChatCompactionVerifier); ok && target.CompletedTurnID != "" {
+				return verifier.VerifyCompaction(ctx, target.Source)
+			}
+			return target.CompletedTurnID, nil
+		}
+		if target.CompletedTurnID != "" {
+			return target.CompletedTurnID, nil
+		}
+		driver, err := s.drivers.Driver(rec.Harness)
+		if err != nil {
+			return "", err
+		}
+		probe, ok := driver.(ports.ChatCompactionRecovery)
+		if !ok {
+			return "", ports.ErrChatRecoveryInconclusive
+		}
+		return probe.RecoverCompaction(ctx, rec.ID, s.dataDir, rec.Metadata.WorkspacePath, target.Source)
+	}
+	if err != nil || !c.scheduledOwnerMatches(rec) || c.conv.ProviderConversationID() != target.Source.ProviderConversationID ||
+		c.Settings().ApprovalMode != rec.Metadata.Permissions || !launchApprovalMatches(ctx, rec.Harness, c.conv, rec.Metadata.Permissions, true) {
+		return "", domain.ErrSessionChanged
+	}
+	identity, ok := c.conv.(ports.ChatCheckpointIdentity)
+	if !ok {
+		return "", domain.ErrSessionChanged
+	}
+	if login, model := identity.CheckpointIdentity(); login != target.Source.Identity || model != target.Source.Model {
+		return "", domain.ErrSessionChanged
+	}
+	_, err = c.compact(ctx, &CompactionTarget{ConversationID: target.ConversationID, ActiveBranchID: target.BranchID})
+	if errors.Is(err, ErrCompactionUnsupported) || errors.Is(err, ErrCompactionWhileBusy) || errors.Is(err, ErrCompactionTargetChanged) || errors.Is(err, ErrApprovalUnconfirmed) {
+		return "", ports.ErrChatCapabilityUnavailable
+	}
+	return "", err
 }

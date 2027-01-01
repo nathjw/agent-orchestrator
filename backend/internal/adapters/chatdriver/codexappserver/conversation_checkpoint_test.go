@@ -140,3 +140,74 @@ func TestConversationCheckpointProtocol(t *testing.T) {
 }
 
 func quotedPath(path string) string { b, _ := json.Marshal(path); return string(b) }
+
+func TestConversationCheckpointCompaction(t *testing.T) {
+	const login = `{"account":{"type":"chatgpt","email":"work@example.test","planType":"plus"}}`
+	const work = `{"id":"work","items":[{"type":"userMessage","id":"1","content":[{"type":"text","text":"task"}]},{"type":"agentMessage","id":"2","text":"answer"}],"status":"completed","itemsView":"full"}`
+	const compact = `{"id":"compact","items":[{"type":"contextCompaction","id":"item"}],"status":"completed","itemsView":"full"}`
+	const history = work + "," + compact
+	const read = `{"thread":{"id":"source","status":{"type":"idle"},"turns":[` + history + `]}}`
+	const opened = `{"modelProvider":"openai","model":"gpt-test","cwd":%s,"approvalPolicy":"never","approvalsReviewer":"user","sandbox":{"type":"dangerFullAccess"},"thread":{"id":"child","status":{"type":"idle"},"forkedFromId":"source","turns":[` + history + `]}}`
+	source := domain.ConversationSource{
+		ConversationBinding: domain.ConversationBinding{ProviderConversationID: "source", Identity: domain.CheckpointLoginFingerprint("work@example.test"), Model: "gpt-test"},
+		TurnCount:           1, ProviderTurnID: "codex:3:xyzwork", HistoryDigest: domain.ExtendCheckpointHistory("", "task", domain.CheckpointDigest("answer")),
+	}
+	for _, tc := range []struct{ name, response string }{
+		{"exact", read},
+		{"missing marker", strings.Replace(read, ","+compact, "", 1)},
+		{"different worker", strings.Replace(read, `"work"`, `"other"`, 1)},
+		{"wrong answer", strings.Replace(read, "answer", "other", 1)},
+		{"in flight", strings.Replace(read, compact, strings.Replace(compact, "completed", "inProgress", 1), 1)},
+		{"approval", strings.Replace(read, `"idle"`, `"active","activeFlags":["waitingOnApproval"]`, 1)},
+		{"wrong login", read},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			if tc.name == "wrong login" {
+				srv.reply("account/read", strings.Replace(login, "work@", "other@", 1))
+			} else {
+				srv.reply("account/read", login)
+			}
+			srv.reply("thread/read", tc.response)
+			c, err := d.connect(t.Context(), t.TempDir(), nil, "")
+			require.NoError(t, err)
+			defer c.Close()
+			id, err := c.VerifyCompaction(t.Context(), source)
+			require.False(t, srv.sentMethod("turn/start") || srv.sentMethod("thread/resume") || srv.sentMethod("thread/compact/start"))
+			if tc.name != "exact" {
+				require.Error(t, err)
+				require.Empty(t, id)
+				if tc.name == "wrong login" {
+					require.False(t, srv.sentMethod("thread/read"))
+				}
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "compact", id)
+		})
+	}
+	for _, altered := range []bool{false, true} {
+		d, srv := newTestDriver(t)
+		cfg := ports.ChatStartConfig{WorkspacePath: t.TempDir(), VerifyCheckpoint: true, CheckLaunchApproval: true, Model: "gpt-test", Permissions: domain.PermissionModeDefault}
+		saved := source
+		saved.TurnCount++
+		saved.ProviderTurnID = "compact"
+		saved.HistoryDigest = domain.ExtendCheckpointCompaction(saved.HistoryDigest, "compact")
+		cfg.Source = &saved
+		srv.reply("account/read", login)
+		response := read
+		if altered {
+			response = strings.Replace(read, "answer", "other", 1)
+		}
+		srv.reply("thread/read", response)
+		srv.reply("thread/fork", fmt.Sprintf(opened, quotedPath(cfg.WorkspacePath)))
+		child, err := d.ForkIntoHost(t.Context(), "source", "compact", cfg)
+		if altered {
+			require.ErrorIs(t, err, domain.ErrCheckpointMissing)
+			require.False(t, srv.sentMethod("thread/fork"))
+		} else {
+			require.NoError(t, err)
+			require.NoError(t, child.Close())
+		}
+	}
+}

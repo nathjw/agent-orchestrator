@@ -108,8 +108,8 @@ func TestCodexNativeTurnIDStripsScope(t *testing.T) {
 		"codex:x:broken":      "codex:x:broken",
 		"codex:99:short":      "codex:99:short",
 	} {
-		if got := codexNativeTurnID(in); got != want {
-			t.Errorf("codexNativeTurnID(%q) = %q, want %q", in, got, want)
+		if got := domain.CodexNativeTurnID(in); got != want {
+			t.Errorf("domain.CodexNativeTurnID(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

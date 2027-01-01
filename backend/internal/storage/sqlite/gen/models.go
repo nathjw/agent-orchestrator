@@ -134,6 +134,7 @@ type Automation struct {
 	CheckpointFiles        string
 	ContinueConversation   bool
 	CheckpointConversation string
+	CompactAfterSuccess    bool
 }
 
 type AutomationCheck struct {
@@ -179,6 +180,7 @@ type AutomationConfig struct {
 	EventTrigger         string
 	CheckpointName       string
 	ContinueConversation bool
+	CompactAfterSuccess  bool
 }
 
 type AutomationEvent struct {
@@ -301,6 +303,7 @@ type AutomationVersion struct {
 	EventTrigger         string
 	CheckpointName       string
 	ContinueConversation bool
+	CompactAfterSuccess  bool
 }
 
 type AwakeState struct {

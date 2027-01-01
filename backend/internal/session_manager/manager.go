@@ -1202,8 +1202,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		if !ok {
 			return domain.SessionRecord{}, 0, 0, ErrAutomationUnavailable
 		}
-		modes, continuation, err := catalog.UnattendedCapabilities(ctx, cfg.Harness)
-		if err != nil || cfg.ContinueConversation && !continuation || !slices.Contains(modes, cfg.ExpectedApprovalMode) {
+		modes, capabilities, err := catalog.UnattendedCapabilities(ctx, cfg.Harness)
+		if err != nil || cfg.ContinueConversation && !capabilities.ContinueConversation || cfg.CompactAfterSuccess && !capabilities.CompactAfterSuccess || !slices.Contains(modes, cfg.ExpectedApprovalMode) {
 			return domain.SessionRecord{}, 0, 0, ports.ErrChatPermissionModeUnsupported
 		}
 		if *cfg.UseMemoriesOverride {

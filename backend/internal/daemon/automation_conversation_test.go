@@ -22,7 +22,7 @@ import (
 )
 
 func (d scheduledDriver) ForkIntoHost(ctx context.Context, id, turn string, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
-	if !d.checkpoint || !cfg.VerifyCheckpoint || cfg.Source == nil || cfg.Source.ProviderConversationID != id || turn != "opening" {
+	if !d.checkpoint || !cfg.VerifyCheckpoint || cfg.Source == nil || cfg.Source.ProviderConversationID != id || turn != cfg.Source.ProviderTurnID || turn != "opening" && turn != "compact" {
 		return nil, ports.ErrChatCapabilityUnavailable
 	}
 	return d.Start(ctx, cfg)

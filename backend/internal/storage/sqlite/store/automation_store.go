@@ -112,7 +112,7 @@ func updateAutomation(ctx context.Context, q *gen.Queries, rec domain.Automation
 	}
 	row, err := q.UpdateAutomation(ctx, gen.UpdateAutomationParams{
 		EventTrigger:         encodeTrigger(rec.Trigger),
-		ContinueConversation: rec.ContinueConversation, CheckpointName: rec.CheckpointName, CheckpointGeneration: rec.CheckpointGeneration, FenceCheckpoint: boolInt(rec.FenceCheckpoint),
+		ContinueConversation: rec.ContinueConversation, CompactAfterSuccess: rec.CompactAfterSuccess, CheckpointName: rec.CheckpointName, CheckpointGeneration: rec.CheckpointGeneration, FenceCheckpoint: boolInt(rec.FenceCheckpoint),
 		Target: rec.Target, ProjectID: optionalProjectID(rec.ProjectID),
 		AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 		DisplayName: rec.DisplayName, Prompt: rec.Prompt, UseCase: rec.UseCase,
@@ -142,7 +142,7 @@ func updateAutomation(ctx context.Context, q *gen.Queries, rec domain.Automation
 func automationVersionFromGen(row gen.AutomationVersion) domain.AutomationVersion {
 	return domain.AutomationVersion{
 		Trigger:              decodeTrigger(row.EventTrigger),
-		ContinueConversation: row.ContinueConversation, CheckpointName: row.CheckpointName,
+		ContinueConversation: row.ContinueConversation, CompactAfterSuccess: row.CompactAfterSuccess, CheckpointName: row.CheckpointName,
 		ApprovalMode: domain.PermissionMode(row.ApprovalMode), UseMemories: row.UseMemories, MemoryScope: row.MemoryScope, Target: row.Target, AccountID: row.AccountID,
 
 		AutomationID: domain.AutomationID(row.AutomationID), Revision: row.Revision, ProjectID: domain.ProjectID(row.ProjectID),
@@ -294,7 +294,7 @@ func (s *Store) ClaimNextAutomationRun(ctx context.Context, now, leaseExpiresAt 
 func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 	return gen.InsertAutomationParams{
 		EventTrigger:         encodeTrigger(rec.Trigger),
-		ContinueConversation: rec.ContinueConversation, CheckpointName: rec.CheckpointName,
+		ContinueConversation: rec.ContinueConversation, CompactAfterSuccess: rec.CompactAfterSuccess, CheckpointName: rec.CheckpointName,
 		Target: rec.Target, AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 
 		TemplateID:  rec.TemplateID,
@@ -321,7 +321,7 @@ func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 func automationFromGen(row gen.Automation) domain.Automation {
 	return domain.Automation{
 		Trigger:              decodeTrigger(row.EventTrigger),
-		ContinueConversation: row.ContinueConversation, CheckpointName: row.CheckpointName, CheckpointGeneration: row.CheckpointGeneration, CheckpointHead: checkpointHead(row),
+		ContinueConversation: row.ContinueConversation, CompactAfterSuccess: row.CompactAfterSuccess, CheckpointName: row.CheckpointName, CheckpointGeneration: row.CheckpointGeneration, CheckpointHead: checkpointHead(row),
 		ArchivedAt: nullTimeToTimePtr(row.ArchivedAt), ApprovalMode: domain.PermissionMode(row.ApprovalMode), UseMemories: row.UseMemories, MemoryScope: row.MemoryScope, Target: row.Target, AccountID: row.AccountID,
 
 		Revision:    row.Revision,

@@ -1424,3 +1424,15 @@ type ChatDriverRegistry interface {
 type ChatCheckpointIdentity interface {
 	CheckpointIdentity() (fingerprint, model string)
 }
+
+// ChatCompactionVerifier checks that the newly compacted native history
+// can be inherited by the next verified fork.
+type ChatCompactionVerifier interface {
+	VerifyCompaction(context.Context, domain.ConversationSource) (string, error)
+}
+
+// ChatCompactionRecovery is a read-only probe of the original provider host.
+// An empty turn ID never establishes completion.
+type ChatCompactionRecovery interface {
+	RecoverCompaction(context.Context, domain.SessionID, string, string, domain.ConversationSource) (string, error)
+}

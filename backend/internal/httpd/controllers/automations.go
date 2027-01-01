@@ -87,7 +87,7 @@ func (c *AutomationsController) capabilities(w http.ResponseWriter, r *http.Requ
 			agents = append(agents, AutomationAgentResponse{
 				Harness: string(a.Harness), ApprovalModes: modes, Unavailable: a.Unavailable,
 				MemoryStatus: a.MemoryStatus, MemoryScope: a.MemoryScope, MemoryKey: a.MemoryKey,
-				ContinueConversation: a.ContinueConversation, ContinuationUnavailable: a.ContinuationUnavailable,
+				ContinueConversation: a.ContinueConversation, CompactAfterSuccess: a.CompactAfterSuccess, ContinuationUnavailable: a.ContinuationUnavailable, CompactionUnavailable: a.CompactionUnavailable,
 			})
 		}
 	}
@@ -129,7 +129,7 @@ func (c *AutomationsController) preview(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	result, err := c.Svc.Preview(r.Context(), automationsvc.PreviewInput{
-		ContinueConversation: req.ContinueConversation, CheckpointName: req.CheckpointName,
+		ContinueConversation: req.ContinueConversation, CompactAfterSuccess: req.CompactAfterSuccess, CheckpointName: req.CheckpointName,
 		ProjectID: domain.ProjectID(req.ProjectID),
 		Target:    req.Target, AccountID: req.AccountID, ApprovalMode: (*domain.PermissionMode)(req.ApprovalMode),
 		UseMemories: req.UseMemories, MemoryScope: req.MemoryScope, Harness: (*domain.AgentHarness)(req.Harness),
@@ -187,7 +187,7 @@ func (c *AutomationsController) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, err := c.Svc.Create(r.Context(), automationsvc.CreateInput{Trigger: req.Trigger,
-		ContinueConversation: req.ContinueConversation, CheckpointName: req.CheckpointName,
+		ContinueConversation: req.ContinueConversation, CompactAfterSuccess: req.CompactAfterSuccess, CheckpointName: req.CheckpointName,
 		Target: req.Target, RequestID: req.RequestID, AccountID: req.AccountID, ApprovalMode: domain.PermissionMode(req.ApprovalMode), UseMemories: req.UseMemories, MemoryScope: req.MemoryScope,
 		ProjectID: domain.ProjectID(req.ProjectID), DisplayName: req.DisplayName, Prompt: req.Prompt, TemplateID: req.TemplateID, UseCase: req.UseCase,
 		Kind: domain.SessionKind(req.Kind), Harness: domain.AgentHarness(req.Harness), RRule: req.RRule,
@@ -274,12 +274,12 @@ func (c *AutomationsController) update(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if (req.Trigger != nil || req.ContinueConversation != nil || req.CheckpointName != nil || req.ConfirmCheckpointGeneration != nil || req.Target != nil || req.ProjectID != nil || req.Enabled != nil || req.RequestID != "" || req.AccountID != nil || req.ApprovalMode != nil || req.UseMemories != nil || req.MemoryScope != nil) && !allowLaunchControl(w, r) {
+	if (req.Trigger != nil || req.ContinueConversation != nil || req.CompactAfterSuccess != nil || req.CheckpointName != nil || req.ConfirmCheckpointGeneration != nil || req.Target != nil || req.ProjectID != nil || req.Enabled != nil || req.RequestID != "" || req.AccountID != nil || req.ApprovalMode != nil || req.UseMemories != nil || req.MemoryScope != nil) && !allowLaunchControl(w, r) {
 		return
 	}
 	input := automationsvc.UpdateInput{
 		Trigger: req.Trigger, Target: req.Target, ProjectID: req.ProjectID,
-		ContinueConversation: req.ContinueConversation, CheckpointName: req.CheckpointName, ConfirmCheckpointGeneration: req.ConfirmCheckpointGeneration,
+		ContinueConversation: req.ContinueConversation, CompactAfterSuccess: req.CompactAfterSuccess, CheckpointName: req.CheckpointName, ConfirmCheckpointGeneration: req.ConfirmCheckpointGeneration,
 		RequestID: req.RequestID, AccountID: req.AccountID, ApprovalMode: (*domain.PermissionMode)(req.ApprovalMode), UseMemories: req.UseMemories, MemoryScope: req.MemoryScope,
 		ExpectedRevision: req.ExpectedRevision, UseCase: req.UseCase, Model: req.Model,
 		Mode: req.Mode, Effort: req.Effort, DisplayName: req.DisplayName,
@@ -347,7 +347,7 @@ func automationResponse(rec domain.Automation) AutomationResponse {
 		latest = &response
 	}
 	return AutomationResponse{Trigger: rec.Trigger,
-		ContinueConversation: rec.ContinueConversation, CheckpointName: rec.CheckpointName, CheckpointGeneration: rec.CheckpointGeneration, Checkpoint: (*AutomationCheckpointResponse)(rec.CheckpointHead),
+		ContinueConversation: rec.ContinueConversation, CompactAfterSuccess: rec.CompactAfterSuccess, CheckpointName: rec.CheckpointName, CheckpointGeneration: rec.CheckpointGeneration, Checkpoint: (*AutomationCheckpointResponse)(rec.CheckpointHead),
 		ArchivedAt: rec.ArchivedAt, Target: rec.Target, AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 		Revision: rec.Revision, ID: string(rec.ID), ProjectID: string(rec.ProjectID),
 		DisplayName: rec.DisplayName, Prompt: rec.Prompt, TemplateID: rec.TemplateID,
@@ -423,7 +423,7 @@ func encodeAutomationCursor(offset int64) string {
 
 func automationVersionResponse(v domain.AutomationVersion) AutomationVersionResponse {
 	return AutomationVersionResponse{Trigger: v.Trigger,
-		ContinueConversation: v.ContinueConversation, CheckpointName: v.CheckpointName,
+		ContinueConversation: v.ContinueConversation, CompactAfterSuccess: v.CompactAfterSuccess, CheckpointName: v.CheckpointName,
 		Target: v.Target, AccountID: v.AccountID, ApprovalMode: string(v.ApprovalMode), UseMemories: v.UseMemories, MemoryScope: v.MemoryScope,
 		AutomationID: string(v.AutomationID), Revision: v.Revision, ProjectID: string(v.ProjectID), DisplayName: v.DisplayName, Prompt: v.Prompt,
 		Kind: string(v.Kind), Harness: string(v.Harness), Model: v.Model, Mode: v.Mode, Effort: v.Effort,

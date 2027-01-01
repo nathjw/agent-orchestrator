@@ -59,7 +59,7 @@ func bindCheckpoint(ctx context.Context, q *gen.Queries, r *gen.AutomationRun) e
 		return err
 	}
 	m := checkpointHead(a)
-	if m == nil || m.Name != v.CheckpointName || v.ContinueConversation != a.ContinueConversation || v.Revision < a.CheckpointSince {
+	if m == nil || m.Name != v.CheckpointName || v.ContinueConversation != a.ContinueConversation || v.CompactAfterSuccess && !a.CompactAfterSuccess || v.Revision < a.CheckpointSince {
 		m = &domain.CheckpointManifest{Name: v.CheckpointName, Generation: a.CheckpointGeneration, Status: "superseded"}
 	}
 	if m.Status == "ready" && m.ConversationInput != nil {
@@ -75,6 +75,9 @@ func bindCheckpoint(ctx context.Context, q *gen.Queries, r *gen.AutomationRun) e
 		} else if err != nil {
 			return err
 		}
+	}
+	if v.CompactAfterSuccess {
+		m.Compaction = &domain.CheckpointCompaction{Status: "requested"}
 	}
 	data, err := json.Marshal(m)
 	if err != nil {

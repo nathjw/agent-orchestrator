@@ -41,16 +41,8 @@ func (c *conversation) openThread(ctx context.Context, method string, params map
 	if !ports.UnattendedPermission(domain.HarnessCodex, cfg.Permissions) || !cfg.CheckLaunchApproval || cfg.ReadOnly || cfg.Ephemeral {
 		return ports.ErrChatPermissionModeUnsupported
 	}
-	var login codexproto.GetAccountResponse
-	if err := c.conn.request(ctx, "account/read", map[string]bool{"refreshToken": false}, &login); err != nil {
+	if err := c.checkLogin(ctx, cfg.ExpectedCheckpointLogin); err != nil {
 		return err
-	}
-	if login.Account == nil || login.Account.Type != codexproto.AccountTypeChatgpt || strings.TrimSpace(deref(login.Account.Email)) == "" {
-		return errors.New("conversation continuation requires a verifiable signed-in Codex login")
-	}
-	c.checkpointLogin = domain.CheckpointLoginFingerprint(*login.Account.Email)
-	if cfg.ExpectedCheckpointLogin != "" && c.checkpointLogin != cfg.ExpectedCheckpointLogin {
-		return ports.ErrAgentAccountSignedOut
 	}
 	var source codexproto.ThreadReadResponse
 	if src := cfg.Source; src != nil {
@@ -60,25 +52,9 @@ func (c *conversation) openThread(ctx context.Context, method string, params map
 		if err := c.conn.request(ctx, "thread/read", map[string]any{"threadId": src.ProviderConversationID, "includeTurns": true}, &source); err != nil {
 			return err
 		}
-		t := source.Thread
-		if t.ID != src.ProviderConversationID || t.Ephemeral || len(t.Status.ActiveFlags) > 0 ||
-			(t.Status.Type != "notLoaded" && t.Status.Type != "idle") ||
-			len(t.Turns) == 0 || len(t.Turns) != src.TurnCount || t.Turns[len(t.Turns)-1].ID != params["lastTurnId"] {
-			return ports.ErrChatHistoryUnsettled
-		}
-		var history string
-		for _, turn := range t.Turns {
-			if turn.ItemsView != nil && *turn.ItemsView != codexproto.TurnItemsViewFull || turn.Status != "completed" || turn.ID == "" || len(turn.Items) == 0 {
-				return ports.ErrChatHistoryUnsettled
-			}
-			next, err := checkpointExchange(history, t.ID, turn)
-			if err != nil {
-				return err
-			}
-			history = next
-		}
-		if history != src.HistoryDigest {
-			return domain.ErrCheckpointMissing
+		anchor, _ := params["lastTurnId"].(string)
+		if err := verifyHistory(source.Thread, *src, anchor); err != nil {
+			return err
 		}
 	} else if method != "thread/start" {
 		return domain.ErrCheckpointMissing
@@ -110,6 +86,11 @@ func (c *conversation) openThread(ctx context.Context, method string, params map
 // A faithful fork of an incomplete source is still incomplete. Check the
 // entire sequence against AO's committed receipts before making any copy.
 func checkpointExchange(previous, threadID string, turn codexproto.Turn) (string, error) {
+	// A manual compact is its own turn. Only a marker whose exact
+	// position and native ID are committed in the digest can be inherited.
+	if previous != "" && len(turn.Items) == 1 && turn.Items[0].Type == codexproto.ThreadItemTypeContextCompaction {
+		return domain.ExtendCheckpointCompaction(previous, turn.ID), nil
+	}
 	var prompt, answer, final string
 	phased := false
 	citations := newCitationFormatter()
@@ -153,4 +134,87 @@ func checkpointExchange(previous, threadID string, turn codexproto.Turn) (string
 	}
 	answer = citations.markdown(answer, threadID, turn.ID)
 	return domain.ExtendCheckpointHistory(previous, prompt, domain.CheckpointDigest(answer)), nil
+}
+
+func (c *conversation) checkLogin(ctx context.Context, expected string) error {
+	var login codexproto.GetAccountResponse
+	if err := c.conn.request(ctx, "account/read", map[string]bool{"refreshToken": false}, &login); err != nil {
+		return err
+	}
+	if login.Account == nil || login.Account.Type != codexproto.AccountTypeChatgpt || strings.TrimSpace(deref(login.Account.Email)) == "" {
+		return errors.New("conversation continuation requires a verifiable signed-in Codex login")
+	}
+	fingerprint := domain.CheckpointLoginFingerprint(*login.Account.Email)
+	if expected != "" && fingerprint != expected {
+		return ports.ErrAgentAccountSignedOut
+	}
+	if c.checkpointLogin == "" {
+		c.checkpointLogin = fingerprint
+	}
+	return nil
+}
+
+func verifyHistory(t codexproto.Thread, src domain.ConversationSource, anchor string) error {
+	if t.ID != src.ProviderConversationID || t.Ephemeral || len(t.Status.ActiveFlags) > 0 ||
+		(t.Status.Type != "notLoaded" && t.Status.Type != "idle") ||
+		len(t.Turns) == 0 || len(t.Turns) != src.TurnCount || t.Turns[len(t.Turns)-1].ID != anchor {
+		return ports.ErrChatHistoryUnsettled
+	}
+	var history string
+	for _, turn := range t.Turns {
+		if turn.ItemsView != nil && *turn.ItemsView != codexproto.TurnItemsViewFull || turn.Status != "completed" || turn.Error != nil || turn.ID == "" || len(turn.Items) == 0 {
+			return ports.ErrChatHistoryUnsettled
+		}
+		next, err := checkpointExchange(history, t.ID, turn)
+		if err != nil {
+			return err
+		}
+		history = next
+	}
+	if history != src.HistoryDigest {
+		return domain.ErrCheckpointMissing
+	}
+	return nil
+}
+
+// RecoverCompaction attaches only to the original app-server. Do not resume
+// the thread or recreate the controller (which could restore an interaction).
+func (d *Driver) RecoverCompaction(ctx context.Context, id domain.SessionID, dataDir, workspace string, src domain.ConversationSource) (string, error) {
+	conv, live, err := d.connectSession(ctx, id, dataDir, workspace, nil, nil, "", true)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conv.Close() }()
+	if !live {
+		return "", ports.ErrChatRecoveryInconclusive
+	}
+	return conv.VerifyCompaction(ctx, src)
+}
+
+// VerifyCompaction reads the exact history that the next fork would inherit.
+func (c *conversation) VerifyCompaction(ctx context.Context, src domain.ConversationSource) (string, error) {
+	if err := c.checkLogin(ctx, src.Identity); err != nil {
+		return "", err
+	}
+	var response codexproto.ThreadReadResponse
+	if err := c.conn.request(ctx, "thread/read", map[string]any{"threadId": src.ProviderConversationID, "includeTurns": true}, &response); err != nil {
+		return "", err
+	}
+	thread := response.Thread
+	if len(thread.Status.ActiveFlags) > 0 {
+		return "", domain.ErrCheckpointMissing
+	}
+	if src.TurnCount < 1 || len(thread.Turns) != src.TurnCount+1 {
+		return "", ports.ErrChatHistoryUnsettled
+	}
+	last := thread.Turns[src.TurnCount]
+	if last.ID == "" || last.ID == domain.CodexNativeTurnID(src.ProviderTurnID) || thread.Turns[src.TurnCount-1].ID != domain.CodexNativeTurnID(src.ProviderTurnID) {
+		return "", domain.ErrCheckpointMissing
+	}
+	src.HistoryDigest = domain.ExtendCheckpointCompaction(src.HistoryDigest, last.ID)
+	src.TurnCount++
+	if err := verifyHistory(thread, src, last.ID); err != nil {
+		return "", err
+	}
+	return last.ID, nil
 }

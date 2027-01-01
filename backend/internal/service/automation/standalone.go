@@ -36,6 +36,9 @@ func (s *Service) Agents(ctx context.Context, project domain.ProjectID) []domain
 }
 
 func (s *Service) validateAgent(ctx context.Context, rec domain.Automation) error {
+	if rec.CompactAfterSuccess && !rec.ContinueConversation {
+		return apierr.Invalid("COMPACTION_REQUIRES_CONTINUATION", "Turn on conversation continuation before requesting compaction", nil)
+	}
 	if rec.CheckpointName != "" && !sessionartifacts.ValidCheckpointName(rec.CheckpointName) {
 		return apierr.Invalid("INVALID_CHECKPOINT_NAME", "Choose a single portable text filename ending in .txt, .md, .json, .jsonl, .csv, .yaml or .yml", nil)
 	}
