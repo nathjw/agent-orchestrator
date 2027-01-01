@@ -19,6 +19,7 @@ type workflowFixture struct {
 	dir    string
 	store  *sqlite.Store
 	svc    *automation.Service
+	reader *Reader
 	source domain.EventSource
 	now    time.Time
 	pages  []string
@@ -41,12 +42,13 @@ func (f *workflowFixture) start(r *Reader) {
 		if req.URL.Path == "/user" {
 			return response(200, `{"id":42}`), nil
 		}
-		require.Equal(f.t, "/repos/org/repo/actions/workflows/77/runs", req.URL.Path)
+		require.Equal(f.t, "/repos/org/repo/actions/workflows/"+f.source.WorkflowID+"/runs", req.URL.Path)
 		require.NotEmpty(f.t, f.pages)
 		page := f.pages[0]
 		f.pages = f.pages[1:]
 		return response(200, page), nil
 	})
+	f.reader = r
 	f.source = r.SelectWorkflow("77").Describe()
 	f.svc = automation.New(automation.Deps{Store: journal{f.store}, Agents: journal{f.store}, Clock: r.clock, Readers: []automation.EventReader{r}})
 }
@@ -154,6 +156,50 @@ func TestWorkflowAfterCutoffSurvivesRerun(t *testing.T) {
 		for _, check := range checks {
 			require.Equal(t, "baseline", check.Reason)
 		}
+	}
+}
+
+func TestWorkflowDeferredLastSubscriberLeaves(t *testing.T) {
+	for _, reason := range []string{"paused", "edited"} {
+		t.Run(reason, func(t *testing.T) {
+			f := newWorkflowFixture(t)
+			a := f.subscribe("only", "conclusion", "equals", "failure")
+			f.now = f.now.Add(-2 * time.Minute)
+			f.tick(emptyRuns)
+			f.tick(`{"workflow_runs":[` + failedRun + `]}`)
+			checks, _, err := f.svc.Checks(t.Context(), a.ID, 0, 10)
+			require.NoError(t, err)
+			require.Empty(t, checks)
+
+			original := f.source.Stream()
+			edit := automation.UpdateInput{RequestID: "leave", ExpectedRevision: &a.Revision}
+			if reason == "paused" {
+				edit.Enabled = new(false)
+			} else {
+				trigger := *a.Trigger
+				trigger.Scope = f.reader.SelectWorkflow("78").Describe().Scope
+				edit.Trigger = &trigger
+			}
+			_, err = f.svc.Update(t.Context(), a.ID, edit)
+			require.NoError(t, err)
+			f.restart()
+			if reason == "paused" {
+				f.tick()
+			} else {
+				// Only the new workflow may be polled.
+				f.source = f.reader.SelectWorkflow("78").Describe()
+				f.tick(emptyRuns)
+			}
+			checks, _, err = f.svc.Checks(t.Context(), a.ID, 0, 10)
+			require.NoError(t, err)
+			require.Len(t, checks, 1)
+			require.Equal(t, original, checks[0].Stream)
+			require.Equal(t, "121/1", checks[0].EventID)
+			require.Equal(t, a.Revision, checks[0].Revision)
+			require.Equal(t, reason, checks[0].Reason)
+			require.Empty(t, checks[0].RunID)
+			require.Empty(t, f.runs(a))
+		})
 	}
 }
 

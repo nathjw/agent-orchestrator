@@ -398,10 +398,12 @@ func (q *Queries) ListAutomationChecks(ctx context.Context, arg ListAutomationCh
 
 const pendingAutomationChecks = `-- name: PendingAutomationChecks :many
 SELECT c.seq, c.automation_id, c.revision, c.event_seq, c.reason, c.run_id, c.checked_at, c.baseline, e.payload, e.branch_digest, a.enabled, a.revision AS current_revision, v.event_trigger,
+    CAST(b.automation_id IS NOT NULL AS INTEGER) AS subscribed,
     CAST((a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL) AS INTEGER) AS available
 FROM automation_checks c JOIN automations a ON a.id=c.automation_id
 JOIN automation_versions v ON v.automation_id=c.automation_id AND v.revision=c.revision
 JOIN automation_events e ON e.seq=c.event_seq LEFT JOIN projects p ON p.id=a.project_id
+LEFT JOIN automation_subscriptions b ON b.automation_id=c.automation_id AND b.stream=e.stream
 WHERE c.reason='' AND e.release_at='' AND NOT (e.stream GLOB 'ao.task.completed@*' AND a.enabled AND a.revision=c.revision
     AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
     AND (SELECT COUNT(*) FROM automation_runs r WHERE r.automation_id=a.id AND r.status='pending' AND r.event_input<>'') >= CAST(?1 AS INTEGER))
@@ -427,6 +429,7 @@ type PendingAutomationChecksRow struct {
 	Enabled         bool
 	CurrentRevision int64
 	EventTrigger    string
+	Subscribed      int64
 	Available       int64
 }
 
@@ -454,6 +457,7 @@ func (q *Queries) PendingAutomationChecks(ctx context.Context, arg PendingAutoma
 			&i.Enabled,
 			&i.CurrentRevision,
 			&i.EventTrigger,
+			&i.Subscribed,
 			&i.Available,
 		); err != nil {
 			return nil, err
@@ -573,6 +577,20 @@ func (q *Queries) ResyncAutomationSource(ctx context.Context, arg ResyncAutomati
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const retireUnsubscribedAutomationEvents = `-- name: RetireUnsubscribedAutomationEvents :exec
+UPDATE automation_events SET release_at=''
+WHERE release_at<>'' AND NOT EXISTS (
+    SELECT 1 FROM automation_subscriptions b WHERE b.stream=automation_events.stream
+)
+`
+
+// No future poll will advance these cutoffs. Include events whose checks
+// disappeared with a deleted automation.
+func (q *Queries) RetireUnsubscribedAutomationEvents(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, retireUnsubscribedAutomationEvents)
+	return err
 }
 
 const startAutomationBaseline = `-- name: StartAutomationBaseline :exec

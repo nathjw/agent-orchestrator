@@ -153,6 +153,11 @@ func (s *Store) MatchAutomationEvents(ctx context.Context, now time.Time, limit,
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "match automation events", func(q *gen.Queries) error {
+		// The last subscriber may have paused or moved while a completion
+		// was deferred. Settle its pinned check locally, even after restart.
+		if err := q.RetireUnsubscribedAutomationEvents(ctx); err != nil {
+			return err
+		}
 		rows, err := q.PendingAutomationChecks(ctx, gen.PendingAutomationChecksParams{BatchSize: limit, QueueLimit: queueLimit})
 		if err != nil {
 			return err
@@ -164,11 +169,11 @@ func (s *Store) MatchAutomationEvents(ctx context.Context, now time.Time, limit,
 			t := decodeTrigger(row.EventTrigger)
 			var event domain.AutomationEvent
 			switch {
-			case row.Baseline:
+			case row.Baseline && row.Subscribed != 0:
 				reason = "baseline"
 			case !row.Enabled || row.Available == 0:
 				reason = "paused"
-			case row.CurrentRevision != row.Revision:
+			case row.Subscribed == 0 || row.CurrentRevision != row.Revision:
 				reason = "edited"
 			case t != nil && json.Unmarshal([]byte(row.Payload), &event) == nil:
 				event.BranchDigest = row.BranchDigest

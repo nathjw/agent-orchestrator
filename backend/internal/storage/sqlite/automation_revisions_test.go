@@ -2,9 +2,11 @@ package sqlite
 
 import (
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
 )
@@ -440,18 +442,32 @@ func TestAutomationObservedWorkflowRollback(t *testing.T) {
 				VALUES('subscriber','standalone','Inbox','report','worker','codex','default','','',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,
 				'{"kind":"event","source":"github.workflow.completed","scope":"host","match":"all"}')`)
 			forkExec(t, db, `INSERT INTO automation_events(stream,identity,payload) VALUES('github.workflow.completed@host','121/1','{}')`)
+			forkExec(t, db, `INSERT INTO automation_checks(automation_id,revision,event_seq,checked_at,baseline)
+				SELECT 'subscriber',1,seq,CURRENT_TIMESTAMP,? FROM automation_events`, state == "deferred")
 			if state == "deferred" {
 				forkExec(t, db, "UPDATE automation_events SET release_at='2026-02-01T12:01:00.000000000Z'")
 			} else {
 				forkExec(t, db, "UPDATE automation_events SET branch_digest='digest'")
-				forkExec(t, db, `INSERT INTO automation_checks(automation_id,revision,event_seq,checked_at)
-					SELECT 'subscriber',1,seq,CURRENT_TIMESTAMP FROM automation_events`)
 			}
 			require.ErrorContains(t, goose.Down(db, "migrations"), "CHECK constraint failed")
 			forkCount(t, db, "SELECT count(*) FROM automation_events WHERE release_at<>'' OR branch_digest<>''", 1)
 
-			forkExec(t, db, "UPDATE automation_events SET release_at=''")
-			forkExec(t, db, "UPDATE automation_checks SET reason='filter'")
+			if state == "deferred" {
+				// An attempt can also outlive all its checks after a deletion.
+				forkExec(t, db, `INSERT INTO automation_events(stream,identity,payload,release_at)
+					SELECT stream,'122/1',payload,release_at FROM automation_events`)
+				forkExec(t, db, "UPDATE automations SET enabled=FALSE, revision=2")
+				st := store.NewStore(db, db)
+				match := func(domain.AutomationID, domain.AutomationTrigger, domain.AutomationEvent) (string, domain.AutomationRunID) {
+					t.Fatal("attempt for retired stream reached the matcher")
+					return "", ""
+				}
+				require.NoError(t, st.MatchAutomationEvents(t.Context(), time.Now(), 10, 10, match))
+				forkCount(t, db, "SELECT count(*) FROM automation_events WHERE release_at<>''", 0)
+				forkCount(t, db, "SELECT count(*) FROM automation_checks WHERE reason='paused' AND revision=1 AND run_id=''", 1)
+			} else {
+				forkExec(t, db, "UPDATE automation_checks SET reason='filter'")
+			}
 			require.NoError(t, goose.Down(db, "migrations"))
 			forkCount(t, db, "SELECT count(*) FROM pragma_table_info('automation_events') WHERE name IN ('release_at','branch_digest')", 0)
 			require.NoError(t, goose.UpTo(db, "migrations", version))
