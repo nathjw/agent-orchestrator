@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { identityCheckFailed } from "../../../../packages/product-ui/src/automation-control";
 import { agentAccountsQueryKeyFor, agentAccountLabel, agentAccountProviderFor, fetchAgentAccounts, withoutSameLogins } from "../../renderer/hooks/useAgentAccounts";
 import { agentModelsQueryOptions, isRefreshingCatalog } from "../../renderer/hooks/useAgentModelsQuery";
 import { agentReadinessQueryKeyForHost, fetchAgentReadiness } from "../../renderer/hooks/useAgentReadinessQuery";
@@ -116,7 +117,7 @@ export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefi
 			client.setQueryData([...agentAccountsQueryKeyFor(hostId), ...connection], fresh);
 			const current = fresh.filter(row => row.provider === provider);
 			const chosen = current.find(row => accountId ? row.id === accountId : row.default);
-			return (!current.length || !!chosen) && loginKey(chosen) === loginKey(account);
+			return (!current.length || !!chosen) && !identityCheckFailed(chosen) && loginKey(chosen) === loginKey(account);
 		},
 		recheckDefaults: project ? async () => {
 			const fresh = await worker.refetch({ throwOnError: true }).catch(() => undefined);

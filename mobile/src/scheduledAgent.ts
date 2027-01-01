@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState } from "react";
+import { identityCheckFailed } from "../../packages/product-ui/src/automation-control";
 import { HostError, type AutomationCapabilities, type PairedClient, type ScheduleSelection } from "./client";
 import { useLive } from "./discovery";
 import { readLaunchModes, scheduledPolicy, useLaunchModes } from "./launchPolicy";
@@ -126,7 +127,7 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 		if (!valid || !current || !available(fresh, p)) return false;
 		const next = await scheduledOptions(api, harness, signal, project, fresh.agents.find(a => a.harness === harness), true);
 		const checked = selection(p, next);
-		if (checked.issue || checked.resolved !== current.resolved || checked.device !== current.device ||
+		if (checked.issue || identityCheckFailed(checked.login) || checked.resolved !== current.resolved || checked.device !== current.device ||
 			useMemories && next.memory.key !== memory.key ||
 			!await checkReadiness(api, next, checked.settings, signal)) return false;
 		const offer = await readLaunchModes(api, harness, signal);

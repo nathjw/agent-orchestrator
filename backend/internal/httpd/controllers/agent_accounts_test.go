@@ -63,6 +63,8 @@ func TestAgentAccountsListCarriesTheProblemKind(t *testing.T) {
 	}
 	ctrl := &controllers.AgentAccountsController{Svc: listOnlyAgentAccounts{views: []agentaccounts.AccountView{
 		{Account: account("slow"), SignedIn: true, LimitsErr: "context deadline exceeded", LimitsProblem: domain.AgentAccountProblemSlow},
+		{Account: domain.AgentAccount{ID: "device-claude", Email: "old@example.com", Provider: domain.AgentAccountProviderClaude},
+			Default: true, SignedIn: true, LoggedIn: true, IdentityErr: "context deadline exceeded", IdentityProblem: domain.AgentAccountProblemSlow},
 		{Account: account("other"), SignedIn: true, IdentityErr: "the folder is now signed in as c@example.com, not b@example.com", IdentityProblem: domain.AgentAccountProblemOtherLogin, LimitsErr: "x", LimitsProblem: domain.AgentAccountProblemUnavailable},
 		{Account: account("out"), LimitsErr: "signed out"},
 	}}}
@@ -73,16 +75,20 @@ func TestAgentAccountsListCarriesTheProblemKind(t *testing.T) {
 	var out struct {
 		Accounts []map[string]any `json:"accounts"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Accounts) != 3 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK || len(out.Accounts) != 4 {
 		t.Fatalf("status %d body %s: %v", rec.Code, rec.Body, err)
 	}
-	for i, want := range []struct{ problem, kind any }{
-		{"context deadline exceeded", "slow"},
-		{"the folder is now signed in as c@example.com, not b@example.com", "other_login"},
-		{nil, nil},
+	if cached := out.Accounts[1]; cached["signedIn"] != true || cached["loggedIn"] != true || cached["email"] != "old@example.com" {
+		t.Fatalf("missing previous login: %v", cached)
+	}
+	for i, want := range []struct{ problem, kind, source any }{
+		{"context deadline exceeded", "slow", "limits"},
+		{"context deadline exceeded", "slow", "identity"},
+		{"the folder is now signed in as c@example.com, not b@example.com", "other_login", "identity"},
+		{nil, nil, nil},
 	} {
-		if got := out.Accounts[i]; got["problem"] != want.problem || got["problemKind"] != want.kind {
-			t.Errorf("%s: problem %v kind %v, want %v %v", got["id"], got["problem"], got["problemKind"], want.problem, want.kind)
+		if got := out.Accounts[i]; got["problem"] != want.problem || got["problemKind"] != want.kind || got["problemSource"] != want.source {
+			t.Errorf("%s: problem %v kind %v source %v, want %+v", got["id"], got["problem"], got["problemKind"], got["problemSource"], want)
 		}
 	}
 }

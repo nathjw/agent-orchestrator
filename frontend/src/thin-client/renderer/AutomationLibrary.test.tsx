@@ -1985,10 +1985,10 @@ it.each(["prompt", "memories", "workspace", "chat and file"])("reviews continued
 	else expect(writes[0]).toMatchObject({ prompt: "Check updated files" });
 });
 
-async function invocationLibrary() {
-	const item = { ...standalone, enabled: false, revision: 3, harness: "codex", approvalMode: "default", accountId: "work", useMemories: true, memoryScope: "host" };
+async function invocationLibrary(accountId = "work") {
+	const item = { ...standalone, enabled: false, revision: 3, harness: "codex", approvalMode: "default", accountId, useMemories: true, memoryScope: "host" };
 	const support = { ...capabilities, agents: [{ ...codex, memoryKey: "a".repeat(64) }], runControls: true };
-	const login = { ...account, device: true, orgId: "lab" };
+	const login = { ...account, id: accountId || "device-codex", device: true, loggedIn: true, orgId: "lab" };
 	const fresh = { ...login };
 	const saved = { ...item, automationId: item.id, savedAt: item.createdAt };
 	const run = { id: "original", automationId: item.id, status: "failed" as const, scheduledFor: item.createdAt,
@@ -2173,4 +2173,23 @@ it("retains the original request after a proxy rejects redelivery", async () => 
 	await user.click(dialogAction("Check status"));
 	await screen.findByText("Run manual");
 	expect(writes).toHaveLength(2);
+});
+
+it("blocks a cached default identity on failed refresh and accepts a limits-only timeout", async () => {
+	const { user, fresh, writes } = await invocationLibrary("");
+	for (const problemSource of ["identity", undefined, "limits"]) {
+		await waitFor(() => expect(button("Run now")).toBeEnabled());
+		await user.click(button("Run now"));
+		await waitFor(() => expect(dialogAction("Run now")).toBeEnabled());
+		Object.assign(fresh, { problem: "context deadline exceeded", problemKind: "slow", problemSource });
+		await user.click(dialogAction("Run now"));
+		if (problemSource === "limits") break;
+		await screen.findByText(/Could not verify the reviewed login/);
+		expect(writes).toEqual([]);
+		await user.keyboard("{Escape}");
+	}
+	await waitFor(() => expect(dialogAction("Check status")).toBeEnabled());
+	await user.click(dialogAction("Check status"));
+	await screen.findByText("Run manual");
+	expect(writes).toHaveLength(1);
 });

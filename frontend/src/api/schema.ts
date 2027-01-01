@@ -251,7 +251,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Claude Code and Codex accounts with their limits */
+        /** List Claude Code and Codex accounts with identity and limits check results */
         get: operations["listAgentAccounts"];
         put?: never;
         post?: never;
@@ -6533,6 +6533,8 @@ export interface components {
             problem?: string;
             /** @enum {string} */
             problemKind?: "slow" | "rate_limited" | "unavailable" | "cli_missing" | "other_login" | "other_org";
+            /** @enum {string} */
+            problemSource?: "identity" | "limits";
             /** @enum {string} */
             provider: "claude" | "codex";
             sameLoginAs?: string;

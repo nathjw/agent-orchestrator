@@ -106,7 +106,9 @@ export function automationHost() {
 				{ id: "small", label: "Small" }] : [] },
 			listAgentAccounts: { accounts: ["Personal", "Work"].map((email, i) => ({
 				provider: "codex", id: i ? "login-1" : "device-codex", email: i ? email : window.deviceEmail ?? email,
-				signedIn: !!i, device: !i, loggedIn: true, default: !i })) },
+				signedIn: !!i, device: !i, loggedIn: true, default: !i,
+				...(args.refresh && window.controls && { problem: "context deadline exceeded", problemKind: "slow",
+					problemSource: i ? window.controls.probe : "identity" }) })) },
 			listChatPermissionModes: { launchApprovalCheck: true, agents: [{ agent: args.agents,
 				modes: ["default", "accept-edits", "auto", "bypass-permissions"] }] },
 		}[op];
@@ -846,6 +848,13 @@ async function checkControls({ page, button, shot, before, back }) {
 	await sheet.getByText(/Codex · Work/).waitFor();
 	await sheet.getByText(/Reuse the conversation from the last successful run/).waitFor();
 	await shot("manual");
+	await page.evaluate(() => { window.controls.probe = "identity"; });
+	await confirm("Run now").tap();
+	await sheet.getByText(/Couldn’t verify/).waitFor({ timeout: 4000 });
+	assert.equal(await page.evaluate(() => window.controls.writes.length), 0);
+	await back();
+	await page.evaluate(() => { window.controls.probe = "limits"; });
+	await button("Run now").tap();
 	await confirm("Run now").tap();
 	await confirm("Check status").waitFor();
 	await shot("unconfirmed");

@@ -10,7 +10,8 @@ const capabilities = { agents: [agent] } as AutomationCapabilities;
 const profile = { ...newAgent("codex"), approvalMode: "default" };
 
 function host(handle: string) {
-	const state = { modes: ["accept-edits", "auto", "default"], key: "a".repeat(64), login: "device-codex", email: handle, orgId: "", orgName: "",
+	const state = { probe: {} as { problem?: string; problemKind?: string; problemSource?: string },
+		modes: ["accept-edits", "auto", "default"], key: "a".repeat(64), login: "device-codex", email: handle, orgId: "", orgName: "",
 		workerModel: "project", workerEffort: "low", model: "large", work: true, ready: true, hold: false, release: () => {} };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const request = JSON.parse(raw);
@@ -26,7 +27,7 @@ function host(handle: string) {
 			getAgentModels: { agentId: "codex", models: [{ id: state.model, label: "Provider model", isDefault: true, efforts: ["high"] },
 				{ id: "project", label: "Project model", efforts: ["low", "high"] }] },
 			listAgentAccounts: { accounts: [
-				{ provider: "codex", id: state.login, email: state.email, orgId: state.orgId, orgName: state.orgName, device: true, loggedIn: true, default: true, signedIn: false },
+				{ provider: "codex", id: state.login, email: state.email, orgId: state.orgId, orgName: state.orgName, device: true, loggedIn: true, default: true, signedIn: false, ...(args.refresh && state.probe) },
 				...(state.work ? [{ provider: "codex", id: "work", signedIn: true }] : []),
 			] },
 			listChatPermissionModes: { launchApprovalCheck: true, agents: [{ agent: "codex", modes: state.modes }] },
@@ -136,4 +137,15 @@ it("shows and rechecks project worker defaults independently of the login and po
 	hook.rerender({ ...settings, model: "large" });
 	await waitFor(() => expect(hook.result.current.valid).toBe(true));
 	expect(hook.result.current.modelLabel).toBe("Provider model · Default effort");
+});
+
+it("requires a verified default device identity even when a failed refresh retains the previous login", async () => {
+	const { client, state } = host("Lab");
+	const hook = launch(client, profile);
+	await waitFor(() => expect(hook.result.current.valid).toBe(true));
+	const reviewed = hook.result.current;
+	for (const problemSource of ["identity", undefined, "limits"]) {
+		state.probe = { problem: "context deadline exceeded", problemKind: "slow", problemSource };
+		expect(await reviewed.recheck(client, capabilities, client.signal)).toBe(problemSource === "limits");
+	}
 });

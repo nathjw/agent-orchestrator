@@ -4706,10 +4706,13 @@ type AgentAccountResponse struct {
 	// detail; ProblemKind says what failed, for the app's own wording.
 	Problem     string                         `json:"problem,omitempty"`
 	ProblemKind domain.AgentAccountProblemKind `json:"problemKind,omitempty" enum:"slow,rate_limited,unavailable,cli_missing,other_login,other_org"`
-	Limits      *domain.AgentAccountLimits     `json:"limits,omitempty"`
-	SameLoginAs string                         `json:"sameLoginAs,omitempty"`
-	OrgID       string                         `json:"orgId,omitempty"`
-	OrgName     string                         `json:"orgName,omitempty"`
+	// ProblemSource distinguishes a failed identity check (which can retain
+	// the previous login) from an error reading limits after a successful check.
+	ProblemSource string                     `json:"problemSource,omitempty" enum:"identity,limits"`
+	Limits        *domain.AgentAccountLimits `json:"limits,omitempty"`
+	SameLoginAs   string                     `json:"sameLoginAs,omitempty"`
+	OrgID         string                     `json:"orgId,omitempty"`
+	OrgName       string                     `json:"orgName,omitempty"`
 }
 
 // AgentAccountsResponse is the body of GET /agents/accounts.

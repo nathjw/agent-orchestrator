@@ -1,5 +1,12 @@
 import { approvalCopyFor, approvalOrder } from "./approval";
 
+// A failed identity probe can return the previous signed-in login. Older
+// hosts combine both failures, so only a known limits error is safe to ignore.
+export function identityCheckFailed(account?: { problem?: string; problemKind?: string; problemSource?: string }) {
+	if (account?.problemSource !== undefined) return account.problemSource !== "limits";
+	return !!(account?.problem || account?.problemKind);
+}
+
 export const actionLabels = {
 	"run-now": "Run now", retry: "Retry run", stop: "Stop run", release: "Release run",
 	skip: "Skip run", archive: "Archive", restore: "Restore paused",

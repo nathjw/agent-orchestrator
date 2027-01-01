@@ -93,7 +93,7 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 				const fresh = await capabilities(client, signal, row.projectId);
 				if (!fresh.runControls || launch && (!fresh.author || workspaceIssue(fresh.author, row.projectId, row.projectId) ||
 					!await agent.recheck(client, fresh.author, signal)) || !guard.current()) {
-					report("Couldn’t verify the saved settings or host support. Review the definition.");
+					report("Couldn’t verify the saved login, settings or host support. Review the definition.");
 					agent.refresh();
 					return;
 				}
