@@ -237,7 +237,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	const dismiss = () => show(undefined);
 	const needsChoice = !profile.approvalMode && agent.policy.modes.length && agent.issue === agent.policy.issue;
 	const canReviewMemory = agent.confirmMemory && (!pending || profile.memoryScope === agent.memoryScope);
-	const confirming = canReviewMemory || agent.confirmDevice;
+	const defaults = pending && agent.changed && agent.current;
+	const confirming = canReviewMemory || agent.confirmDevice || defaults;
 	const issue = workspaceError ? { section: "Workspace" as const, message: workspaceError } : agent.issue && !confirming && !needsChoice ? { section: "Agent" as const, message: agent.issue } :
 		problem ? { section: "Schedule" as const, message: problem } : writing ? { message: writing } : undefined;
 	return <BriefEditor title={base ? "Edit automation" : "New automation"} subtitle={join(host, "Automation")}
@@ -258,6 +259,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		issue={!disabled && !conflict ? issue : undefined}
 		notices={saving ? <p role="status">Saving changes… Checking the host for confirmation.</p> : <>
 			{base && !pending && <small>Changes apply to future runs. Earlier runs keep their original settings.</small>}
+			{defaults && <button className="secondary" onClick={() => store({ ...draft, resolved: defaults.resolved })}>
+				Use these defaults · {agent.recipient} · {agent.modelLabel}</button>}
 			{agent.confirmDevice && <button className="secondary" onClick={() =>
 				store({ ...draft }, { ...reviewed, device: agent.current?.device })}>Confirm login · {agent.recipient}</button>}
 			{canReviewMemory && <button className="secondary" onClick={() =>
@@ -334,7 +337,8 @@ export function ScheduleState({ author, row, current, refresh, confirmed, agent 
 		if (!eligible || !client || !review || stale || lock.current) return;
 		lock.current = true;
 		busy(true);
-		const guard = client.guard(row.projectId, []);
+		// A revision-checked pause must work even after the owner is archived.
+		const guard = client.guard(pause ? "" : review.projectId, []);
 		const control = new AbortController();
 		active.current = control;
 		const { signal } = control;
