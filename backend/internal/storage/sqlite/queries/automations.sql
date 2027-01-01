@@ -269,10 +269,10 @@ SELECT EXISTS (SELECT 1 FROM ancestors WHERE status='completed');
 
 -- name: QueueAutomationRequest :one
 INSERT INTO automation_runs (id, automation_id, scheduled_for, status, created_at, updated_at,
-    revision, standalone, worktree_project_id, source, request_id, retry_of, retry_context, event_input)
+    revision, standalone, worktree_project_id, source, request_id, retry_of, retry_context, event_input, mark_pending_override)
 SELECT sqlc.arg(run_id), a.id, sqlc.arg(now), 'pending', sqlc.arg(now), sqlc.arg(now),
     a.revision, a.target='standalone', CASE WHEN a.target='worktree' THEN a.project_id ELSE '' END,
-    sqlc.arg(source), sqlc.arg(request_id), sqlc.narg(retry_of), sqlc.arg(retry_context), sqlc.arg(event_input)
+    sqlc.arg(source), sqlc.arg(request_id), sqlc.narg(retry_of), sqlc.arg(retry_context), sqlc.arg(event_input), sqlc.narg(mark_pending_override)
 FROM automations a
 WHERE a.id=sqlc.arg(automation_id) AND a.revision=sqlc.arg(revision) AND a.archived_at IS NULL
     AND (a.target='standalone' OR EXISTS (SELECT 1 FROM projects p WHERE p.id=a.project_id AND p.archived_at IS NULL))

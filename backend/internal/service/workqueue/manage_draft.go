@@ -26,6 +26,10 @@ type AgentDraftEdit struct {
 	Attachments   *[]AttachmentInput `json:"attachments,omitempty" maxItems:"8"`
 }
 
+func (in AgentDraftEdit) hasEdits() bool {
+	return in.WorkflowRef != nil || in.Title != nil || in.Description != nil || in.Category != nil || in.LaneID != nil || in.DependencyIDs != nil || in.Attachments != nil
+}
+
 // AgentDraftEditResult reports the committed item and applied field names.
 type AgentDraftEditResult struct {
 	Item          domain.WorkQueueItem `json:"item"`
@@ -77,6 +81,9 @@ func notDraft() error {
 func (s *Service) EditDraft(ctx context.Context, project domain.ProjectID, id string, actor domain.SessionID, in AgentDraftEdit) (out AgentDraftEditResult, err error) {
 	unlock := s.lockAttachmentOwner(id)
 	defer unlock()
+	if caller.HasAutomationScope(ctx) {
+		return s.markAutomationPending(ctx, project, id, actor, in)
+	}
 	item, err := s.ReadDraft(ctx, project, id, actor)
 	if err != nil {
 		return out, err
@@ -88,7 +95,7 @@ func (s *Service) EditDraft(ctx context.Context, project domain.ProjectID, id st
 		return out, changed(domain.ErrWorkQueueConflict)
 	}
 	if in.Transition != nil {
-		if in.WorkflowRef != nil || in.Title != nil || in.Description != nil || in.Category != nil || in.LaneID != nil || in.DependencyIDs != nil || in.Attachments != nil {
+		if in.hasEdits() {
 			return out, invalid(fmt.Errorf("submit a draft transition separately from edits"))
 		}
 		return s.transitionDraft(ctx, item, actor, *in.Transition)
@@ -162,6 +169,46 @@ func (s *Service) EditDraft(ctx context.Context, project domain.ProjectID, id st
 	return out, nil
 }
 
+var pendingDenied = apierr.Forbidden("AUTOMATION_PENDING_DENIED", "A current grant and an unchanged draft from this run are required")
+
+type pendingStore interface {
+	AutomationPendingReceipt(context.Context, string, domain.ProjectID, string) (domain.AutomationDraftReceipt, error)
+	TransitionAutomationDraft(context.Context, *domain.WorkQueueItem, domain.SessionID, string) error
+}
+
+// Authenticate the immutable creation receipt before loading anything
+// mutable. A replay can acknowledge success even after pickup or deletion.
+func (s *Service) markAutomationPending(ctx context.Context, project domain.ProjectID, id string, actor domain.SessionID, in AgentDraftEdit) (AgentDraftEditResult, error) {
+	var out AgentDraftEditResult
+	store, ok := s.d.Store.(pendingStore)
+	if !ok || s.d.HostID == "" || actor == "" || string(actor) != caller.AgentSession(ctx) || in.hasEdits() ||
+		in.Transition == nil || *in.Transition != "mark-pending" || in.Revision != domain.AutomationDraftCreationRevision {
+		return out, pendingDenied
+	}
+	receipt, err := store.AutomationPendingReceipt(ctx, s.d.HostID, project, id)
+	if errors.Is(err, domain.ErrAutomationDraftDenied) {
+		return out, pendingDenied
+	}
+	if err != nil {
+		return out, err
+	}
+	if receipt.MarkedPendingAt != nil {
+		return pendingResult(&receipt), nil
+	}
+	item, found, err := s.d.Store.GetWorkQueueItem(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	if !found || item.ProjectID != project || item.Revision != in.Revision || !item.Draft {
+		return out, changed(domain.ErrWorkQueueConflict)
+	}
+	return s.transitionDraft(ctx, item, actor, *in.Transition)
+}
+
+func pendingResult(receipt *domain.AutomationDraftReceipt) AgentDraftEditResult {
+	return AgentDraftEditResult{Item: domain.WorkQueueItem{DraftReceipt: receipt}, ChangedFields: []string{"draft"}}
+}
+
 func (s *Service) transitionDraft(ctx context.Context, item domain.WorkQueueItem, actor domain.SessionID, transition string) (AgentDraftEditResult, error) {
 	var out AgentDraftEditResult
 	if transition != "mark-pending" && transition != "return-to-draft" {
@@ -181,6 +228,16 @@ func (s *Service) transitionDraft(ctx context.Context, item domain.WorkQueueItem
 		}
 	}
 	item.UpdatedAt = s.d.Now().UTC()
+	if caller.HasAutomationScope(ctx) {
+		if err := s.d.Store.(pendingStore).TransitionAutomationDraft(ctx, &item, actor, s.d.HostID); err != nil {
+			if errors.Is(err, domain.ErrAutomationDraftDenied) {
+				return out, pendingDenied
+			}
+			return out, changed(err)
+		}
+		s.WakeProject(item.ProjectID)
+		return pendingResult(item.DraftReceipt), nil
+	}
 	if err := s.d.Store.TransitionWorkQueueDraft(ctx, &item, actor); err != nil {
 		return out, changed(err)
 	}

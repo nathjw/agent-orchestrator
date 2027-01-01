@@ -362,8 +362,8 @@ func automationResponse(rec domain.Automation) AutomationResponse {
 }
 func automationRunSummaryResponse(run domain.AutomationRun) AutomationRunSummaryResponse {
 	response := AutomationRunSummaryResponse{
-		Checkpoint: (*AutomationCheckpointResponse)(run.Checkpoint),
-		Source:     run.Source, StopRequested: run.StopRequested, AttemptCount: run.AttemptCount,
+		Checkpoint:          (*AutomationCheckpointResponse)(run.Checkpoint),
+		MarkPendingOverride: run.MarkPendingOverride, Source: run.Source, StopRequested: run.StopRequested, AttemptCount: run.AttemptCount,
 		Held: run.Held, Stage: run.Stage, Revision: run.Revision, ID: string(run.ID), Status: string(run.Status),
 		ScheduledFor: run.ScheduledFor, ErrorMessage: run.ErrorMessage, StartedAt: run.StartedAt,
 		FinishedAt: run.FinishedAt,
@@ -375,8 +375,8 @@ func automationRunSummaryResponse(run domain.AutomationRun) AutomationRunSummary
 }
 func automationRunResponse(run domain.AutomationRun) AutomationRunResponse {
 	response := AutomationRunResponse{
-		Checkpoint: (*AutomationCheckpointResponse)(run.Checkpoint),
-		Source:     run.Source, RequestID: run.RequestID, RetryOf: string(run.RetryOf), ReleasedFrom: run.ReleasedFrom, StopRequested: run.StopRequested,
+		Checkpoint:          (*AutomationCheckpointResponse)(run.Checkpoint),
+		MarkPendingOverride: run.MarkPendingOverride, Source: run.Source, RequestID: run.RequestID, RetryOf: string(run.RetryOf), ReleasedFrom: run.ReleasedFrom, StopRequested: run.StopRequested,
 		Repositories: automationRepositories(run.Repositories),
 		Held:         run.Held, Stage: run.Stage, Revision: run.Revision, ID: string(run.ID), AutomationID: string(run.AutomationID),
 		ScheduledFor: run.ScheduledFor, Status: string(run.Status), AttemptCount: run.AttemptCount,
@@ -483,7 +483,7 @@ func (c *AutomationsController) control(action string) http.HandlerFunc {
 			return
 		}
 		res, err := c.Svc.Control(r.Context(), req.RequestID, domain.AutomationControl{
-			Action: action, AutomationID: domain.AutomationID(chi.URLParam(r, "automationId")), RunID: domain.AutomationRunID(chi.URLParam(r, "runId")),
+			MarkPendingOverride: req.MarkPendingOverride, Action: action, AutomationID: domain.AutomationID(chi.URLParam(r, "automationId")), RunID: domain.AutomationRunID(chi.URLParam(r, "runId")),
 			ExpectedRevision: req.ExpectedRevision, ExpectedGeneration: req.ExpectedGeneration, ExpectedAttempt: req.ExpectedAttempt, Reason: req.Reason,
 		})
 		if err != nil {

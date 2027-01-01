@@ -127,9 +127,14 @@ func (b *Broker) Env(ctx context.Context, p Principal) (map[string]string, error
 	if p.AutomationRunID != "" {
 		env[EnvAutomationQueue] = "off"
 		if st, ok := b.store.(interface {
-			AutomationDraftOffered(context.Context, string, domain.AutomationRunID) bool
-		}); ok && st.AutomationDraftOffered(ctx, b.HostID, domain.AutomationRunID(p.AutomationRunID)) {
-			env[EnvAutomationQueue] = "draft"
+			AutomationDraftOffered(context.Context, string, domain.AutomationRunID) *domain.AutomationDraftGrant
+		}); ok {
+			if grant := st.AutomationDraftOffered(ctx, b.HostID, domain.AutomationRunID(p.AutomationRunID)); grant != nil {
+				env[EnvAutomationQueue] = "draft"
+				if grant.MarkPending {
+					env[EnvAutomationQueue] = "pending"
+				}
+			}
 		}
 	}
 	return env, nil

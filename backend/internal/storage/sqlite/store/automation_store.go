@@ -485,6 +485,9 @@ func automationRunFromGen(row gen.AutomationRun) domain.AutomationRun {
 		CreatedAt:      row.CreatedAt,
 		UpdatedAt:      row.UpdatedAt,
 	}
+	if row.MarkPendingOverride.Valid {
+		run.MarkPendingOverride = &row.MarkPendingOverride.Bool
+	}
 	if row.EventInput != "" {
 		if row.Source == "scheduled" {
 			run.Source = "event"

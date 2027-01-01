@@ -65,6 +65,15 @@ func TestAutomationDraftGrantHTTP(t *testing.T) {
 	require.Equal(t, "test", a.AccountID)
 	require.Equal(t, "default", a.ApprovalMode)
 	require.Equal(t, "demo", a.Model)
+	const once = `{"requestId":"manual","expectedRevision":1,"markPendingOverride":true}`
+	path := "/" + a.ID + "/run-now"
+	call("POST", path, once, 403)
+	accepted := call("POST", path, once, 200)
+	require.Contains(t, accepted, `"markPendingOverride":true`)
+	require.JSONEq(t, accepted, call("POST", path, once, 200))
+	call("POST", path, strings.Replace(once, "true", "false", 1), 409)
+	call("POST", "/"+a.ID+"/archive", strings.Replace(once, "manual", "bad", 1), 400)
+	require.NotContains(t, call("GET", "/"+a.ID, "", 200), `"markPending":true`)
 	const revoke = `{"expectedRevision":1,"requestId":"remove","revokeDraftGrant":true}`
 	call("PATCH", "/"+a.ID, revoke, 403)
 	available = false
@@ -73,4 +82,19 @@ func TestAutomationDraftGrantHTTP(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, versions.Items[0].DraftGrant)
 	require.Equal(t, a.DraftGrant, versions.Items[1].DraftGrant)
+	call("POST", path, `{"requestId":"after","expectedRevision":2,"markPendingOverride":true}`, 400)
+
+	available = true
+	approved := strings.Replace(strings.Replace(body, `"maxDrafts":2`, `"maxDrafts":2,"markPending":true`, 1), `"create"`, `"approved"`, 1)
+	require.NoError(t, json.Unmarshal([]byte(call("POST", "", approved, 201)), &saved))
+	require.True(t, saved.Automation.DraftGrant.MarkPending)
+	path = "/" + saved.Automation.ID
+	optOut := call("POST", path+"/run-now", `{"requestId":"out","expectedRevision":1,"markPendingOverride":false}`, 200)
+	require.Contains(t, optOut, `"markPendingOverride":false`)
+	require.Contains(t, call("GET", path, "", 200), `"markPending":true`)
+	edited := call("PATCH", path, `{"expectedRevision":1,"requestId":"replace","prompt":"different task"}`, 200)
+	require.NotContains(t, edited, `"markPending":true`)
+	require.Contains(t, edited, `"draftGrant"`)
+	now = now.Add(30 * 24 * time.Hour)
+	call("POST", path+"/run-now", `{"requestId":"expired","expectedRevision":2,"markPendingOverride":true}`, 400)
 }

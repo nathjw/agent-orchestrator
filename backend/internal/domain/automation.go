@@ -117,6 +117,8 @@ type AutomationPage struct {
 
 // AutomationRun is the durable execution record for one occurrence.
 type AutomationRun struct {
+	MarkPendingOverride *bool `json:"markPendingOverride,omitempty"`
+
 	Event             *AutomationEvent       `json:"event,omitempty"`
 	Checkpoint        *CheckpointManifest    `json:"checkpoint,omitempty"`
 	ChatTurnID        string                 `json:"-"`
@@ -295,7 +297,8 @@ const (
 )
 
 type AutomationControl struct {
-	ExpectedGeneration *int64 `json:",omitempty"`
+	MarkPendingOverride *bool  `json:",omitempty"`
+	ExpectedGeneration  *int64 `json:",omitempty"`
 
 	Action           string
 	AutomationID     AutomationID

@@ -109,8 +109,8 @@ func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command
 	cmd.Flags().StringVar(&in.Description, "description", "", "Work item description")
 	cmd.Flags().StringVar(&descriptionFile, "description-file", "", "Read the description from this UTF-8 file (up to 100 KiB)")
 	cmd.Flags().StringVar(&in.Category, "category", "other", "feature, bug, chore or other")
-	if os.Getenv(agentcli.EnvAutomationQueue) == "draft" {
-		cmd.Long = "Propose a Planning draft for human review in the granted destination. Reuse the same request ID and brief on retry."
+	if mode := os.Getenv(agentcli.EnvAutomationQueue); mode == "draft" || mode == "pending" {
+		cmd.Long = "Propose a Planning draft in the granted destination. Reuse the same request ID and brief on retry."
 		cmd.Flags().StringVar(&in.LaneID, "lane", "", "Granted lane ID (required)")
 		_ = cmd.MarkFlagRequired("lane")
 	} else {

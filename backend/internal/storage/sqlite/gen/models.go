@@ -258,6 +258,7 @@ type AutomationRun struct {
 	EventInput          string
 	Checkpoint          string
 	ConversationBinding string
+	MarkPendingOverride sql.NullBool
 }
 
 type AutomationRunCreation struct {

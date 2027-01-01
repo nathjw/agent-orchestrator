@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -166,7 +167,7 @@ func (b *Broker) Serve(ctx context.Context, handler http.Handler) error {
 	}
 }
 
-func (b *Broker) call(ctx context.Context, handler http.Handler, env envelope) reply {
+func (b *Broker) call(ctx context.Context, handler http.Handler, env envelope) (result reply) {
 	if ctx.Err() != nil {
 		return errorReply(http.StatusRequestTimeout, "AGENT_CLI_CANCELLED", "CLI request was cancelled before dispatch")
 	}
@@ -181,6 +182,12 @@ func (b *Broker) call(ctx context.Context, handler http.Handler, env envelope) r
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.UnixMilli(env.Request.Expires))
 	defer cancel()
+	if project, item, ok := caller.InvocationPendingDraft(env.Request.Method, env.Request.Path); ok && owner.AutomationRunID != "" {
+		defer func() {
+			slog.InfoContext(ctx, "scheduled draft transition", "session", owner.SessionID, "run", owner.AutomationRunID,
+				"project", project, "item", item, "allowed", result.Status == http.StatusOK, "status", result.Status)
+		}()
+	}
 	if err := b.authorize(ctx, owner.Principal, env.Request); err != nil {
 		return errorReply(http.StatusForbidden, "AGENT_CLI_SCOPE", err.Error())
 	}
@@ -226,7 +233,7 @@ func (b *Broker) call(ctx context.Context, handler http.Handler, env envelope) r
 	}
 	recorder := &boundedRecorder{headers: make(http.Header), status: http.StatusOK}
 	handler.ServeHTTP(recorder, request)
-	result := reply{Status: recorder.status, Headers: recorder.headers, Body: recorder.body.Bytes()}
+	result = reply{Status: recorder.status, Headers: recorder.headers, Body: recorder.body.Bytes()}
 	if result.Status == http.StatusOK && (request.URL.Path == "/api/v1/projects" || request.URL.Path == "/api/v1/sessions") {
 		result.Body = filterListing(result.Body, owner.Principal, request.URL.Path == "/api/v1/projects")
 	}

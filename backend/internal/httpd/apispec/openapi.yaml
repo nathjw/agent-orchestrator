@@ -7528,7 +7528,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Edit a draft or switch between draft and pending at the supplied revision
+      summary: Edit or transition at a supplied revision. A scheduled worker with
+        permission can only mark its own unchanged draft pending and receives a receipt
       tags:
       - projects
   /api/v1/projects/{projectId}/work-queue/items:
@@ -22181,6 +22182,11 @@ components:
           format: int64
           minimum: 1
           type: integer
+        markPendingOverride:
+          description: Run-now or retry only. Override the pinned draft grant for
+            this run. True permits marking own unchanged drafts pending, false opts
+            out, omission inherits.
+          type: boolean
         reason:
           description: Required only for skip. Maximum 512 bytes.
           type: string
@@ -22268,6 +22274,10 @@ components:
         lead:
           $ref: '#/components/schemas/RoleOverride'
           description: Reviewed lead for proposed Planning tasks only.
+        markPending:
+          description: Allow this run to mark only its own untouched Planning drafts
+            pending within the same limits. Off by default.
+          type: boolean
         maxDrafts:
           description: Shared by the occurrence and all its retries.
           format: int64
@@ -22295,11 +22305,22 @@ components:
           type: string
         itemId:
           type: string
+        itemRevision:
+          description: Immutable item revision at creation.
+          format: int64
+          type: integer
         laneId:
           type: string
         link:
           description: Item resource relative to the issuing host.
           type: string
+        markedPendingAt:
+          description: When the original scheduled worker made this draft eligible,
+            independent of later item changes.
+          format: date-time
+          type:
+          - "null"
+          - string
         originalRunId:
           type: string
         projectId:
@@ -22314,6 +22335,7 @@ components:
         sessionId:
           type: string
       required:
+      - itemRevision
       - hostId
       - automationId
       - revision
@@ -22391,8 +22413,9 @@ components:
           type: string
         draftGrant:
           $ref: '#/components/schemas/AutomationDraftGrant'
-          description: Optional permission to create Planning drafts only. Standalone
-            destinations grant queue access only. Off by default.
+          description: Optional permission to propose Planning drafts and, if separately
+            enabled, mark them pending. Standalone destinations grant queue access
+            only. Off by default.
         effort:
           type: string
         enabled:
@@ -22574,6 +22597,12 @@ components:
           type:
           - "null"
           - string
+        markPendingOverride:
+          description: Operator decision for this run only. Omission inherits the
+            pinned draft grant.
+          type:
+          - "null"
+          - boolean
         releasedFrom:
           description: Previous revision of this held occurrence before release.
           type:
@@ -22658,6 +22687,10 @@ components:
           type: boolean
         id:
           type: string
+        markPendingOverride:
+          type:
+          - "null"
+          - boolean
         revision:
           description: Pinned configuration revision. Absent for legacy runs.
           type:
@@ -22804,8 +22837,9 @@ components:
           type: string
         draftGrant:
           $ref: '#/components/schemas/AutomationDraftGrant'
-          description: Optional permission to create Planning drafts only. Standalone
-            destinations grant queue access only. Off by default.
+          description: Optional permission to propose Planning drafts and, if separately
+            enabled, mark them pending. Standalone destinations grant queue access
+            only. Off by default.
         effort:
           type: string
         enabled:
@@ -27045,8 +27079,9 @@ components:
           type: string
         draftGrant:
           $ref: '#/components/schemas/AutomationDraftGrant'
-          description: Optional permission to create Planning drafts only. Standalone
-            destinations grant queue access only. Off by default.
+          description: Optional permission to propose Planning drafts and, if separately
+            enabled, mark them pending. Standalone destinations grant queue access
+            only. Off by default.
         effort:
           type: string
         enabled:
@@ -30361,8 +30396,9 @@ components:
           - string
         draftGrant:
           $ref: '#/components/schemas/AutomationDraftGrant'
-          description: Optional permission to create Planning drafts only. Standalone
-            destinations grant queue access only. Off by default.
+          description: Optional permission to propose Planning drafts and, if separately
+            enabled, mark them pending. Standalone destinations grant queue access
+            only. Off by default.
         effort:
           type:
           - "null"
@@ -35152,8 +35188,9 @@ components:
           - string
         draftGrant:
           $ref: '#/components/schemas/AutomationDraftGrant'
-          description: Optional permission to create Planning drafts only. Standalone
-            destinations grant queue access only. Off by default.
+          description: Optional permission to propose Planning drafts and, if separately
+            enabled, mark them pending. Standalone destinations grant queue access
+            only. Off by default.
         effort:
           type:
           - "null"
@@ -35910,8 +35947,10 @@ components:
           type: array
         item:
           $ref: '#/components/schemas/WorkQueueItem'
+        receipt:
+          $ref: '#/components/schemas/AutomationDraftReceipt'
+          description: Scheduled workers receive only the immutable approval receipt.
       required:
-      - item
       - changedFields
       type: object
     WorkQueueInspectionResponse:

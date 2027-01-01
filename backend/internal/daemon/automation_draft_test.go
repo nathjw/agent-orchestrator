@@ -23,7 +23,7 @@ import (
 )
 
 func TestAutomationDraftWorker(t *testing.T) {
-	for _, scenario := range []string{"standalone", "worktree", "no grant", "expired", "stale"} {
+	for _, scenario := range []string{"standalone", "worktree", "no grant", "expired", "stale", "privileged without pending", "automatic with pending", "manual opt-in", "manual opt-out"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
@@ -42,6 +42,15 @@ func TestAutomationDraftWorker(t *testing.T) {
 			if scenario != "no grant" {
 				input.DraftGrant = &domain.AutomationDraftGrant{HostID: "host", ProjectID: "app.api", LaneID: "approved", MaxDrafts: 2, ExpiresAt: now.Add(time.Hour), Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "reviewed", Permissions: domain.PermissionModeDefault}}}
 			}
+			switch scenario {
+			case "privileged without pending":
+				input.Harness, input.ApprovalMode = domain.HarnessDeepSeek, domain.PermissionModeBypassPermissions
+			case "automatic with pending":
+				input.Harness, input.ApprovalMode = domain.HarnessDeepSeek, domain.PermissionModeAuto
+				input.DraftGrant.MarkPending = true
+			case "manual opt-out", "stale", "expired":
+				input.DraftGrant.MarkPending = true
+			}
 			if scenario == "expired" {
 				now = now.Add(-time.Hour)
 				input.DraftGrant.ExpiresAt = now.Add(30 * time.Second)
@@ -51,7 +60,7 @@ func TestAutomationDraftWorker(t *testing.T) {
 			broker.HostID = "host"
 			launch := make(chan ports.ChatStartConfig, 1)
 			release := make(chan struct{})
-			sessions := standaloneSessions(st, root, scheduledDriver{broker: broker, generate: func(ctx context.Context, c ports.ChatStartConfig, _ string) (string, error) {
+			sessions := standaloneSessions(st, root, scheduledDriver{broker: broker, harness: input.Harness, unattendedAuto: true, generate: func(ctx context.Context, c ports.ChatStartConfig, _ string) (string, error) {
 				launch <- c
 				select {
 				case <-ctx.Done():
@@ -70,7 +79,14 @@ func TestAutomationDraftWorker(t *testing.T) {
 			svc := automation.New(automation.Deps{HostID: "host", Store: st, Spawner: sessions, Agents: sessions.manager, Clock: func() time.Time { return now }})
 			a, err := svc.Create(ctx, input)
 			require.NoError(t, err)
-			now = a.NextRunAt
+			if strings.HasPrefix(scenario, "manual") {
+				optIn := scenario == "manual opt-in"
+				result, err := svc.Control(ctx, "operator", domain.AutomationControl{Action: domain.AutomationRunNow, AutomationID: a.ID, ExpectedRevision: a.Revision, MarkPendingOverride: &optIn})
+				require.NoError(t, err)
+				require.Equal(t, &optIn, result.Run.MarkPendingOverride)
+			} else {
+				now = a.NextRunAt
+			}
 			require.NoError(t, svc.Tick(ctx, now))
 			var c ports.ChatStartConfig
 			select {
@@ -82,7 +98,7 @@ func TestAutomationDraftWorker(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, input.ProjectID, rec.ProjectID)
 			require.False(t, rec.UseMemories)
-			require.Equal(t, ports.PermissionModeDefault, c.Permissions)
+			require.Equal(t, input.ApprovalMode, c.Permissions)
 			if input.ProjectID == "" {
 				require.Empty(t, c.Env["PROJECT_SECRET"])
 				require.NotContains(t, c.SystemPrompt, "project guidance")
@@ -94,7 +110,10 @@ func TestAutomationDraftWorker(t *testing.T) {
 			require.Equal(t, rec.Metadata.Prompt, running.Brief)
 			offered := scenario != "no grant" && scenario != "expired"
 			require.Equal(t, offered, strings.Contains(rec.Metadata.Prompt, "ao work-queue raise --project app.api --lane approved"))
-			require.Equal(t, offered, c.Env[agentcli.EnvAutomationQueue] == "draft")
+			pending := scenario == "automatic with pending" || scenario == "manual opt-in" || scenario == "stale"
+			require.Equal(t, offered && !pending, c.Env[agentcli.EnvAutomationQueue] == "draft")
+			require.Equal(t, pending, c.Env[agentcli.EnvAutomationQueue] == "pending")
+			require.Equal(t, pending, strings.Contains(rec.Metadata.Prompt, "ao work-queue mark-pending"))
 			if scenario == "stale" {
 				prompt := "another task"
 				_, err = svc.Update(ctx, a.ID, automation.UpdateInput{RequestID: "change", ExpectedRevision: &a.Revision, Prompt: &prompt})
@@ -129,6 +148,29 @@ func TestAutomationDraftWorker(t *testing.T) {
 			call("POST", base+"/raise", strings.Replace(body, "}", `,"dependencyIds":["other"]}`, 1), 403)
 			if offered && scenario != "stale" {
 				call("POST", base+"/raise", body, 201)
+				items, err := st.ListWorkQueueItems(ctx, "app.api")
+				require.NoError(t, err)
+				require.Len(t, items, 1)
+				id := items[0].ID
+				path := base + "/drafts/" + id
+				const mark = `{"revision":1,"transition":"mark-pending"}`
+				call("PUT", path, `{"revision":1,"transition":"return-to-draft"}`, 403)
+				call("PUT", path, `{"revision":1,"transition":"mark-pending","title":"other"}`, 403)
+				call("PUT", base+"/items/"+id, `{"revision":1,"draft":false}`, 403)
+				call("GET", path, "", 403)
+				q, _, err := st.GetWorkQueue(ctx, "app.api")
+				require.NoError(t, err)
+				_, err = st.SetWorkQueueRunning(ctx, "app.api", q.Revision, true, q.CompletionRule, now)
+				require.NoError(t, err)
+				if pending {
+					call("PUT", path, mark, 200)
+				} else {
+					call("PUT", path, mark, 403)
+				}
+				saved, _, err := st.GetWorkQueueItem(ctx, id)
+				require.NoError(t, err)
+				require.Equal(t, !pending, saved.Draft)
+				require.Equal(t, input.DraftGrant.Settings(), saved.Settings)
 			} else {
 				call("POST", base+"/raise", body, 403)
 			}

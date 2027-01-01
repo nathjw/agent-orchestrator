@@ -1,7 +1,10 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"time"
 )
@@ -12,6 +15,8 @@ var ErrAutomationDraftLimit = errors.New("automation draft limit reached")
 // AutomationDraftGrant is reviewed with the schedule. The destination is
 // never used to resolve the scheduled worker's identity or workspace.
 type AutomationDraftGrant struct {
+	MarkPending bool `json:"markPending,omitempty" description:"Allow this run to mark only its own untouched Planning drafts pending within the same limits. Off by default."`
+
 	HostID    string       `json:"hostId"`
 	ProjectID ProjectID    `json:"projectId"`
 	LaneID    string       `json:"laneId"`
@@ -31,7 +36,38 @@ func (g AutomationDraftGrant) Settings() WorkQueueSettings {
 	return WorkQueueSettings{TaskType: TaskPlanning, Mode: SessionModeChat, Lead: g.Lead, TaskAgents: []AgentPreset{}}
 }
 
+// ForRun applies only this occurrence's operator decision. Releasing held
+// work against a different configuration never confers Pending authority.
+func (g *AutomationDraftGrant) ForRun(run AutomationRun) *AutomationDraftGrant {
+	if g == nil {
+		return nil
+	}
+	grant := *g
+	if run.MarkPendingOverride != nil {
+		grant.MarkPending = *run.MarkPendingOverride
+	}
+	if run.ReleasedFrom != nil || run.Event != nil && run.Event.AutomationOrigin() {
+		grant.MarkPending = false
+	}
+	return &grant
+}
+
+func (e SourceEvent) AutomationOrigin() bool {
+	flag := e.Fields["automationOrigin"].Boolean
+	return len(e.Origin) != 0 || flag != nil && *flag
+}
+
+func AutomationDraftFingerprint(project ProjectID, lane, title, prompt, category string) string {
+	payload, _ := json.Marshal([]string{string(project), lane, title, prompt, category})
+	return fmt.Sprintf("%x", sha256.Sum256(payload))
+}
+
+const AutomationDraftCreationRevision = 1
+
 type AutomationDraftReceipt struct {
+	ItemRevision    int64      `json:"itemRevision" description:"Immutable item revision at creation."`
+	MarkedPendingAt *time.Time `json:"markedPendingAt,omitempty" description:"When the original scheduled worker made this draft eligible, independent of later item changes."`
+
 	HostID        string          `json:"hostId"`
 	AutomationID  AutomationID    `json:"automationId"`
 	Revision      int64           `json:"revision"`

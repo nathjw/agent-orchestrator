@@ -104,6 +104,9 @@ func applyRunControl(ctx context.Context, q *gen.Queries, req domain.AutomationR
 		return retryCheckpoint(ctx, q, run, cmd, now)
 	case domain.AutomationRunNow, domain.AutomationRetryRun:
 		args := gen.QueueAutomationRequestParams{AutomationID: cmd.AutomationID, Revision: cmd.ExpectedRevision, RunID: next.ID, Now: now, RequestID: nullableString(req.ID), Source: "manual"}
+		if cmd.MarkPendingOverride != nil {
+			args.MarkPendingOverride = sql.NullBool{Bool: *cmd.MarkPendingOverride, Valid: true}
+		}
 		if cmd.Action == domain.AutomationRetryRun {
 			if next.RetryContext == nil || (run.Status != domain.AutomationRunFailed && run.Status != domain.AutomationRunCancelled) {
 				return run, domain.ErrAutomationChanged

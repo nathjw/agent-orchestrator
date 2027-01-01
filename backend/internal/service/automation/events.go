@@ -225,7 +225,7 @@ func predicate(p domain.EventPredicate, e domain.SourceEvent) bool {
 }
 
 func decide(spec domain.EventSource, t domain.AutomationTrigger, id domain.AutomationID, e domain.SourceEvent) domain.EventDecision {
-	if spec.ExcludeAutomationOrigin && (len(e.Origin) > 0 || e.Fields["automationOrigin"].Boolean != nil && *e.Fields["automationOrigin"].Boolean) {
+	if spec.ExcludeAutomationOrigin && e.AutomationOrigin() {
 		return domain.EventDecision{Reason: "origin"}
 	}
 	for _, p := range spec.Required {

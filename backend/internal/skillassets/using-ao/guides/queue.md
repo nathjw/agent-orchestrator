@@ -1,10 +1,15 @@
 # Work queues
 
 Scheduled Chat has no queue access unless the current brief grants draft
-creation. In that case use only `ao work-queue raise --project PROJECT_ID
+creation. In that case use `ao work-queue raise --project PROJECT_ID
 --lane LANE_ID --request-id STABLE_ID --title TITLE --description TEXT`.
 Use the granted destination, reuse the same ID and content on retries, and
-return the receipt's item ID and link. Leave review and promotion to a person.
+return the receipt's item ID and link. Leave drafts for human review unless
+the current brief explicitly allows marking them pending. With that grant, use
+`ao work-queue mark-pending ITEM_ID --project PROJECT_ID --revision ITEM_REVISION`
+only for your own unchanged drafts from this run. Use the creation receipt's
+`itemRevision` and never retry with a newer revision. Pickup may be immediate.
+No other queue operations are permitted.
 The remaining instructions apply to ordinary project agents.
 
 ## Propose work

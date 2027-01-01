@@ -485,6 +485,13 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 				return domain.Automation{}, err
 			}
 		}
+		if input.DraftGrant == nil && rec.DraftGrant != nil && rec.DraftGrant.MarkPending && rec != original {
+			// A saved approval covers only the configuration the operator
+			// reviewed. Require explicit renewal when editing that configuration.
+			grant := *rec.DraftGrant
+			grant.MarkPending = false
+			rec.DraftGrant = &grant
+		}
 	}
 	if req.ID != "" {
 		unchanged := rec == original

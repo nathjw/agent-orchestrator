@@ -39,7 +39,7 @@ func TestAutomationSignedDraftCommands(t *testing.T) {
 			}
 			_, err := st.CreateWorkQueueLane(ctx, domain.WorkQueueLane{ID: "second", Name: "second", ProjectID: "p", CreatedAt: now})
 			require.NoError(t, err)
-			grant := &domain.AutomationDraftGrant{HostID: "host", ProjectID: "p", LaneID: "p-lane", ExpiresAt: now.Add(time.Hour), MaxDrafts: 2, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "reviewed", Permissions: domain.PermissionModeDefault}}}
+			grant := &domain.AutomationDraftGrant{MarkPending: true, HostID: "host", ProjectID: "p", LaneID: "p-lane", ExpiresAt: now.Add(time.Hour), MaxDrafts: 3, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "reviewed", Permissions: domain.PermissionModeDefault}}}
 			var owner domain.ProjectID
 			if target == domain.AutomationWorktree {
 				owner = "p"
@@ -88,7 +88,7 @@ func TestAutomationSignedDraftCommands(t *testing.T) {
 				for k, v := range env {
 					t.Setenv(k, v)
 				}
-				require.Equal(t, "draft", env[agentcli.EnvAutomationQueue])
+				require.Equal(t, "pending", env[agentcli.EnvAutomationQueue])
 				return run, rec
 			}
 			run, rec := launch()
@@ -140,8 +140,67 @@ func TestAutomationSignedDraftCommands(t *testing.T) {
 			help, _, err := executeCLI(t, Deps{}, "work-queue", "--help")
 			require.NoError(t, err)
 			require.Contains(t, help, "raise")
-			require.NotContains(t, help, "mark-pending")
+			require.Contains(t, help, "mark-pending")
+			require.NotContains(t, help, "return-to-draft")
+			require.NotContains(t, help, "delete")
 			require.NotContains(t, help, "list")
+			require.NotContains(t, help, "edit")
+			mark := func(id, revision string) (string, error) {
+				out, _, err := executeCLI(t, Deps{}, "work-queue", "mark-pending", id, "--project", "p", "--revision", revision)
+				return out, err
+			}
+			require.EqualValues(t, 1, receipt.ItemRevision)
+			_, err = mark(item.ID, "2")
+			require.Error(t, err)
+			_, err = mark(item.ID, "1")
+			require.ErrorContains(t, err, "WORK_QUEUE_CHANGED")
+			q, _, err := st.GetWorkQueue(ctx, "p")
+			require.NoError(t, err)
+			require.False(t, q.Running)
+			_, err = st.SetWorkQueueRunning(ctx, "p", q.Revision, true, q.CompletionRule, now)
+			require.NoError(t, err)
+			require.NoError(t, st.SetWorkQueueLanePaused(ctx, "p", "p-lane", true))
+			_, err = mark(item.ID, "1")
+			require.ErrorContains(t, err, "WORK_QUEUE_CHANGED")
+			lanes, err := st.ListWorkQueueLanes(ctx, "p")
+			require.NoError(t, err)
+			require.True(t, lanes[0].Paused)
+			require.NoError(t, st.SetWorkQueueLanePaused(ctx, "p", "p-lane", false))
+			// Bypass the broker to exercise the daemon's own route and body guards.
+			for _, tc := range []struct{ path, body string }{
+				{"items/", `{"revision":1,"draft":false}`},
+				{"drafts/", `{"revision":1,"title":"edit","transition":"mark-pending"}`},
+				{"drafts/", `{"revision":1,"transition":"return-to-draft"}`},
+			} {
+				req := httptest.NewRequestWithContext(signed, http.MethodPut, "/api/v1/projects/p/work-queue/"+tc.path+item.ID, strings.NewReader(tc.body))
+				req.Header.Set(caller.Header, string(rec.ID))
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, req)
+				require.Equal(t, 403, w.Code, w.Body.String())
+			}
+			approved, err := mark(item.ID, "1")
+			require.NoError(t, err)
+			require.NotContains(t, approved, "settings")
+			require.NotContains(t, approved, "reviewed")
+			var result controllers.WorkQueueDraftEditResponse
+			require.NoError(t, json.Unmarshal([]byte(approved), &result))
+			require.Nil(t, result.Item)
+			require.NotNil(t, result.Receipt)
+			require.NotNil(t, result.Receipt.MarkedPendingAt)
+			replayed, err := mark(item.ID, "1")
+			require.NoError(t, err)
+			require.JSONEq(t, approved, replayed)
+			current, _, err := st.GetWorkQueueItem(ctx, item.ID)
+			require.NoError(t, err)
+			item.Draft = false
+			item.Revision++
+			item.UpdatedAt = *result.Receipt.MarkedPendingAt
+			require.Equal(t, item, current)
+			left, err := raise("untouched", "Earlier", "p", "p-lane")
+			require.NoError(t, err)
+			var earlier controllers.WorkQueueRaiseResponse
+			require.NoError(t, json.Unmarshal([]byte(left), &earlier))
+			require.NotNil(t, earlier.Receipt)
 			// Neither the discovery hint nor a caller header authenticates a request.
 			t.Setenv(agentcli.EnvAutomationQueue, "")
 			_, _, err = executeCLI(t, Deps{}, "work-queue", "list", "--project", "p")
@@ -169,12 +228,16 @@ func TestAutomationSignedDraftCommands(t *testing.T) {
 			require.ErrorContains(t, err, "AGENT_CLI_SCOPE")
 			detail, err := svc.Detail(ctx, a.ID, run.ID)
 			require.NoError(t, err)
-			require.Equal(t, []domain.AutomationDraftReceipt{*receipt}, detail.Drafts)
+			require.ElementsMatch(t, []domain.AutomationDraftReceipt{*result.Receipt, *earlier.Receipt}, detail.Drafts)
 			// A deleted item must not be recreated by the next worker.
 			require.NoError(t, st.DeleteWorkQueueItem(ctx, "p", item.ID, item.Revision))
 			_, _, err = st.ApplyAutomationControl(ctx, domain.AutomationRequest{ID: "retry", Fingerprint: "f"}, domain.AutomationControl{Action: domain.AutomationRetryRun, RunID: run.ID, ExpectedAttempt: &run.AttemptCount, AutomationID: a.ID, ExpectedRevision: a.Revision}, domain.AutomationRun{ID: "retry", RetryContext: &domain.AutomationRetry{OriginalRunID: run.ID}}, now)
 			require.NoError(t, err)
 			launch()
+			_, err = mark(earlier.Receipt.ItemID, "1")
+			require.ErrorContains(t, err, "AGENT_CLI_SCOPE")
+			_, err = mark(item.ID, "1")
+			require.ErrorContains(t, err, "AGENT_CLI_SCOPE")
 			replay, err := raise("key", "Proposal", "p", "p-lane")
 			require.NoError(t, err)
 			require.JSONEq(t, out, replay)
@@ -189,10 +252,13 @@ func TestAutomationSignedDraftCommands(t *testing.T) {
 			require.ErrorContains(t, err, "AUTOMATION_DRAFT_LIMIT")
 			rows, err := st.ListWorkQueueItems(ctx, "p")
 			require.NoError(t, err)
-			require.Len(t, rows, 1)
-			require.Equal(t, "second", rows[0].Title)
+			require.Len(t, rows, 2)
+			require.True(t, rows[0].Draft)
+			require.Equal(t, "second", rows[1].Title)
 			_, err = svc.Update(ctx, a.ID, automation.UpdateInput{RevokeDraftGrant: true, ExpectedRevision: &a.Revision, RequestID: "revoke"})
 			require.NoError(t, err)
+			_, err = mark(rows[1].ID, "1")
+			require.ErrorContains(t, err, "AGENT_CLI_SCOPE")
 			_, err = raise("key", "Proposal", "p", "p-lane")
 			require.ErrorContains(t, err, "AGENT_CLI_SCOPE")
 		})

@@ -2,7 +2,7 @@
 -- A provider may already be executing its assigned turn while the scheduler
 -- is still acknowledging launch. Require the durable turn owner in both states.
 SELECT r.id, r.automation_id, v.revision, v.draft_grant, r.retry_context, r.retry_of,
-       s.created_at, v.project_id, v.target
+       s.created_at, v.project_id, v.target, r.mark_pending_override, r.released_from, r.event_input
 FROM sessions s
 JOIN automation_runs r ON r.id=s.automation_run_id
 JOIN automations a ON a.id=r.automation_id AND a.revision=r.revision
@@ -46,4 +46,35 @@ INSERT INTO automation_draft_receipts(host_id, automation_id, revision, original
 VALUES(?,?,?,?,?,?,?,?,?,?,?,?);
 
 -- name: ListAutomationDraftReceipts :many
-SELECT * FROM automation_draft_receipts WHERE run_id=? ORDER BY created_at,item_id;
+-- Only this creator can use the narrow edit at the creation revision.
+SELECT sqlc.embed(d), m.created_at AS marked_pending_at
+FROM automation_draft_receipts d LEFT JOIN work_queue_draft_mutations m
+ ON m.item_id=d.item_id AND m.project_id=d.project_id AND m.actor_session_id=d.session_id
+ AND m.revision=1 AND m.action='edit'
+WHERE d.run_id=? ORDER BY d.created_at,d.item_id;
+
+-- name: GetAutomationDraftReceipt :one
+SELECT sqlc.embed(d), m.created_at AS marked_pending_at
+FROM automation_draft_receipts d LEFT JOIN work_queue_draft_mutations m
+ ON m.item_id=d.item_id AND m.project_id=d.project_id AND m.actor_session_id=d.session_id
+ AND m.revision=1 AND m.action='edit'
+WHERE d.item_id=? AND d.session_id=? AND d.project_id=?;
+
+-- name: PromoteAutomationDraft :execrows
+-- Never rewrite the brief, approved settings, graph or queue intent.
+UPDATE work_queue_items SET draft=FALSE, revision=revision+1, updated_at=?
+WHERE work_queue_items.id=? AND work_queue_items.project_id=? AND work_queue_items.lane_id=? AND revision=1 AND draft
+ AND state='pending' AND phase='pending' AND started_at IS NULL AND completed_at IS NULL
+ AND lead_session_id='' AND orchestrator_id='' AND attempt='' AND dispatch_id=''
+ AND NOT dispatch_accepted AND NOT cancel_requested AND error='' AND outcome=''
+ AND NOT obsolete_agents AND runtime_failures=0 AND root_hold_operation_id='' AND last_task_hold_at IS NULL
+ AND resume_generation=0 AND pr_cycle=0 AND followup_failure_revision=0
+ AND EXISTS (SELECT 1 FROM automation_draft_receipts d
+             WHERE d.item_id=work_queue_items.id AND d.fingerprint=work_queue_items.creation_hash)
+ AND NOT EXISTS (SELECT 1 FROM task_cost_holds h WHERE h.task_id=work_queue_items.raised_by_session_id)
+ AND task_group_id IS NULL AND NOT parallelisable AND attachments_json='[]'
+ AND EXISTS (SELECT 1 FROM project_work_queues q WHERE q.project_id=work_queue_items.project_id AND q.running)
+ AND EXISTS (SELECT 1 FROM work_queue_lanes l WHERE l.id=work_queue_items.lane_id AND l.project_id=work_queue_items.project_id AND NOT l.paused AND NOT l.completed)
+ AND NOT EXISTS (SELECT 1 FROM work_queue_pauses p WHERE p.item_id=work_queue_items.id)
+ AND NOT EXISTS (SELECT 1 FROM work_queue_dependencies d WHERE d.item_id=work_queue_items.id)
+ AND EXISTS (SELECT 1 FROM automation_queue_origins o WHERE o.item_id=work_queue_items.id);

@@ -4486,7 +4486,7 @@ func workQueueOperations() []operation {
 	}
 	return []operation{
 		draftOp("GET", "readWorkQueueDraft", "Read an unstarted draft or pending item through scoped agent transport", item, nil, controllers.WorkQueueItemResponse{}),
-		draftOp("PUT", "editWorkQueueDraft", "Edit a draft or switch between draft and pending at the supplied revision", item, controllers.WorkQueueDraftEditRequest{}, controllers.WorkQueueDraftEditResponse{}),
+		draftOp("PUT", "editWorkQueueDraft", "Edit or transition at a supplied revision. A scheduled worker with permission can only mark its own unchanged draft pending and receives a receipt", item, controllers.WorkQueueDraftEditRequest{}, controllers.WorkQueueDraftEditResponse{}),
 		draftOp("DELETE", "deleteWorkQueueDraft", "Delete a planning draft at the supplied revision; retries return not found", append(append([]any{}, item...), controllers.WorkQueueDeleteQuery{}), nil, controllers.WorkQueueDraftDeleteResponse{}),
 		raise,
 		makeOp("GET", base, "getProjectWorkQueue", "Read a project's work queue and frozen defaults", project, nil, controllers.WorkQueueResponse{}, 200),

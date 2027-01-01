@@ -15,7 +15,7 @@ import (
 
 const activeAutomationDraft = `-- name: ActiveAutomationDraft :one
 SELECT r.id, r.automation_id, v.revision, v.draft_grant, r.retry_context, r.retry_of,
-       s.created_at, v.project_id, v.target
+       s.created_at, v.project_id, v.target, r.mark_pending_override, r.released_from, r.event_input
 FROM sessions s
 JOIN automation_runs r ON r.id=s.automation_run_id
 JOIN automations a ON a.id=r.automation_id AND a.revision=r.revision
@@ -46,15 +46,18 @@ type ActiveAutomationDraftParams struct {
 }
 
 type ActiveAutomationDraftRow struct {
-	ID           domain.AutomationRunID
-	AutomationID domain.AutomationID
-	Revision     int64
-	DraftGrant   string
-	RetryContext string
-	RetryOf      sql.NullString
-	CreatedAt    time.Time
-	ProjectID    string
-	Target       string
+	ID                  domain.AutomationRunID
+	AutomationID        domain.AutomationID
+	Revision            int64
+	DraftGrant          string
+	RetryContext        string
+	RetryOf             sql.NullString
+	CreatedAt           time.Time
+	ProjectID           string
+	Target              string
+	MarkPendingOverride sql.NullBool
+	ReleasedFrom        sql.NullInt64
+	EventInput          string
 }
 
 // A provider may already be executing its assigned turn while the scheduler
@@ -77,6 +80,9 @@ func (q *Queries) ActiveAutomationDraft(ctx context.Context, arg ActiveAutomatio
 		&i.CreatedAt,
 		&i.ProjectID,
 		&i.Target,
+		&i.MarkPendingOverride,
+		&i.ReleasedFrom,
+		&i.EventInput,
 	)
 	return i, err
 }
@@ -171,6 +177,46 @@ func (q *Queries) FindAutomationDraft(ctx context.Context, arg FindAutomationDra
 	return items, nil
 }
 
+const getAutomationDraftReceipt = `-- name: GetAutomationDraftReceipt :one
+SELECT d.host_id, d.automation_id, d.revision, d.original_run_id, d.run_id, d.session_id, d.project_id, d.lane_id, d.request_id, d.fingerprint, d.item_id, d.created_at, m.created_at AS marked_pending_at
+FROM automation_draft_receipts d LEFT JOIN work_queue_draft_mutations m
+ ON m.item_id=d.item_id AND m.project_id=d.project_id AND m.actor_session_id=d.session_id
+ AND m.revision=1 AND m.action='edit'
+WHERE d.item_id=? AND d.session_id=? AND d.project_id=?
+`
+
+type GetAutomationDraftReceiptParams struct {
+	ItemID    string
+	SessionID string
+	ProjectID string
+}
+
+type GetAutomationDraftReceiptRow struct {
+	AutomationDraftReceipt AutomationDraftReceipt
+	MarkedPendingAt        sql.NullTime
+}
+
+func (q *Queries) GetAutomationDraftReceipt(ctx context.Context, arg GetAutomationDraftReceiptParams) (GetAutomationDraftReceiptRow, error) {
+	row := q.db.QueryRowContext(ctx, getAutomationDraftReceipt, arg.ItemID, arg.SessionID, arg.ProjectID)
+	var i GetAutomationDraftReceiptRow
+	err := row.Scan(
+		&i.AutomationDraftReceipt.HostID,
+		&i.AutomationDraftReceipt.AutomationID,
+		&i.AutomationDraftReceipt.Revision,
+		&i.AutomationDraftReceipt.OriginalRunID,
+		&i.AutomationDraftReceipt.RunID,
+		&i.AutomationDraftReceipt.SessionID,
+		&i.AutomationDraftReceipt.ProjectID,
+		&i.AutomationDraftReceipt.LaneID,
+		&i.AutomationDraftReceipt.RequestID,
+		&i.AutomationDraftReceipt.Fingerprint,
+		&i.AutomationDraftReceipt.ItemID,
+		&i.AutomationDraftReceipt.CreatedAt,
+		&i.MarkedPendingAt,
+	)
+	return i, err
+}
+
 const insertAutomationDraftReceipt = `-- name: InsertAutomationDraftReceipt :exec
 INSERT INTO automation_draft_receipts(host_id, automation_id, revision, original_run_id, run_id,
     session_id, project_id, lane_id, request_id, fingerprint, item_id, created_at)
@@ -211,31 +257,42 @@ func (q *Queries) InsertAutomationDraftReceipt(ctx context.Context, arg InsertAu
 }
 
 const listAutomationDraftReceipts = `-- name: ListAutomationDraftReceipts :many
-SELECT host_id, automation_id, revision, original_run_id, run_id, session_id, project_id, lane_id, request_id, fingerprint, item_id, created_at FROM automation_draft_receipts WHERE run_id=? ORDER BY created_at,item_id
+SELECT d.host_id, d.automation_id, d.revision, d.original_run_id, d.run_id, d.session_id, d.project_id, d.lane_id, d.request_id, d.fingerprint, d.item_id, d.created_at, m.created_at AS marked_pending_at
+FROM automation_draft_receipts d LEFT JOIN work_queue_draft_mutations m
+ ON m.item_id=d.item_id AND m.project_id=d.project_id AND m.actor_session_id=d.session_id
+ AND m.revision=1 AND m.action='edit'
+WHERE d.run_id=? ORDER BY d.created_at,d.item_id
 `
 
-func (q *Queries) ListAutomationDraftReceipts(ctx context.Context, runID string) ([]AutomationDraftReceipt, error) {
+type ListAutomationDraftReceiptsRow struct {
+	AutomationDraftReceipt AutomationDraftReceipt
+	MarkedPendingAt        sql.NullTime
+}
+
+// Only this creator can use the narrow edit at the creation revision.
+func (q *Queries) ListAutomationDraftReceipts(ctx context.Context, runID string) ([]ListAutomationDraftReceiptsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listAutomationDraftReceipts, runID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AutomationDraftReceipt{}
+	items := []ListAutomationDraftReceiptsRow{}
 	for rows.Next() {
-		var i AutomationDraftReceipt
+		var i ListAutomationDraftReceiptsRow
 		if err := rows.Scan(
-			&i.HostID,
-			&i.AutomationID,
-			&i.Revision,
-			&i.OriginalRunID,
-			&i.RunID,
-			&i.SessionID,
-			&i.ProjectID,
-			&i.LaneID,
-			&i.RequestID,
-			&i.Fingerprint,
-			&i.ItemID,
-			&i.CreatedAt,
+			&i.AutomationDraftReceipt.HostID,
+			&i.AutomationDraftReceipt.AutomationID,
+			&i.AutomationDraftReceipt.Revision,
+			&i.AutomationDraftReceipt.OriginalRunID,
+			&i.AutomationDraftReceipt.RunID,
+			&i.AutomationDraftReceipt.SessionID,
+			&i.AutomationDraftReceipt.ProjectID,
+			&i.AutomationDraftReceipt.LaneID,
+			&i.AutomationDraftReceipt.RequestID,
+			&i.AutomationDraftReceipt.Fingerprint,
+			&i.AutomationDraftReceipt.ItemID,
+			&i.AutomationDraftReceipt.CreatedAt,
+			&i.MarkedPendingAt,
 		); err != nil {
 			return nil, err
 		}
@@ -248,4 +305,44 @@ func (q *Queries) ListAutomationDraftReceipts(ctx context.Context, runID string)
 		return nil, err
 	}
 	return items, nil
+}
+
+const promoteAutomationDraft = `-- name: PromoteAutomationDraft :execrows
+UPDATE work_queue_items SET draft=FALSE, revision=revision+1, updated_at=?
+WHERE work_queue_items.id=? AND work_queue_items.project_id=? AND work_queue_items.lane_id=? AND revision=1 AND draft
+ AND state='pending' AND phase='pending' AND started_at IS NULL AND completed_at IS NULL
+ AND lead_session_id='' AND orchestrator_id='' AND attempt='' AND dispatch_id=''
+ AND NOT dispatch_accepted AND NOT cancel_requested AND error='' AND outcome=''
+ AND NOT obsolete_agents AND runtime_failures=0 AND root_hold_operation_id='' AND last_task_hold_at IS NULL
+ AND resume_generation=0 AND pr_cycle=0 AND followup_failure_revision=0
+ AND EXISTS (SELECT 1 FROM automation_draft_receipts d
+             WHERE d.item_id=work_queue_items.id AND d.fingerprint=work_queue_items.creation_hash)
+ AND NOT EXISTS (SELECT 1 FROM task_cost_holds h WHERE h.task_id=work_queue_items.raised_by_session_id)
+ AND task_group_id IS NULL AND NOT parallelisable AND attachments_json='[]'
+ AND EXISTS (SELECT 1 FROM project_work_queues q WHERE q.project_id=work_queue_items.project_id AND q.running)
+ AND EXISTS (SELECT 1 FROM work_queue_lanes l WHERE l.id=work_queue_items.lane_id AND l.project_id=work_queue_items.project_id AND NOT l.paused AND NOT l.completed)
+ AND NOT EXISTS (SELECT 1 FROM work_queue_pauses p WHERE p.item_id=work_queue_items.id)
+ AND NOT EXISTS (SELECT 1 FROM work_queue_dependencies d WHERE d.item_id=work_queue_items.id)
+ AND EXISTS (SELECT 1 FROM automation_queue_origins o WHERE o.item_id=work_queue_items.id)
+`
+
+type PromoteAutomationDraftParams struct {
+	UpdatedAt time.Time
+	ID        string
+	ProjectID string
+	LaneID    string
+}
+
+// Never rewrite the brief, approved settings, graph or queue intent.
+func (q *Queries) PromoteAutomationDraft(ctx context.Context, arg PromoteAutomationDraftParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, promoteAutomationDraft,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.ProjectID,
+		arg.LaneID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
