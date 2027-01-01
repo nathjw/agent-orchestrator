@@ -163,14 +163,18 @@ func ciDeliveryReceipt(id domain.SessionID, occurrence string) string {
 // complete observation of the same, already delivered failure can turn
 // that wait into a retry decision. Keep this separate from lead delivery
 // signatures so changes to unrelated checks cannot send the failure again.
-func ciRetrySubject(prev map[string]workflow.Subject, head, failure workflow.Subject, ci ports.SCMCIObservation, delivered bool) workflow.Subject {
-	// Only the provider can establish or settle the wait. Replaying the
-	// name-keyed display rows can hide a still-running sibling.
-	if ci.Recorded {
-		return workflow.Subject{}
-	}
+func ciRetrySubject(prev map[string]workflow.Subject, head, failure workflow.Subject, ci ports.SCMCIObservation, recordedPending, delivered bool) workflow.Subject {
 	url := strings.TrimPrefix(head.Scope, "pr/")
 	scope := "ci-retry/" + url
+	// A claim can deliver the failure before the first poll. Its complete
+	// listing can establish a wait, even if a same-named check hid a running
+	// sibling. Replaying display rows can never settle it.
+	if ci.Recorded {
+		if !recordedPending || failure.Version == 0 || failure.Identity == "clear" {
+			return workflow.Subject{}
+		}
+		return workflow.Revision(prev, scope, "waiting/"+workflow.Identity(head, failure.Identity))
+	}
 	old := prev[scope]
 	identity := "clear"
 	if failure.Version == 0 {

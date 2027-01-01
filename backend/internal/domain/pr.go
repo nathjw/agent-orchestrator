@@ -197,18 +197,30 @@ type PullRequestCheck struct {
 // PartialCIChecks marks an incomplete listing until a full read arrives.
 const PartialCIChecks = "partial"
 
+const pendingCIPrefix = "pending/"
+
+// HasPendingCIChecks reads the provider listing's state before same-named
+// jobs were collapsed into check rows. Older or partial reads cannot prove it.
+func (pr PullRequest) HasPendingCIChecks() bool {
+	return strings.HasPrefix(pr.CICheckEvidence, pendingCIPrefix)
+}
+
 // CICheckDigest binds a complete listing to the head and every job attempt.
 // Preserve duplicate names and ignore fetch time and provider ordering.
 func CICheckDigest(head string, checks []PullRequestCheck) string {
 	type job [7]string
 	jobs := make([]job, 0, len(checks))
+	prefix := ""
 	for _, c := range checks {
+		if (c.CommitHash == "" || c.CommitHash == head) && (c.Status == PRCheckQueued || c.Status == PRCheckInProgress) {
+			prefix = pendingCIPrefix
+		}
 		jobs = append(jobs, job{c.CommitHash, c.Name, c.Details, c.URL, string(c.Status), c.Conclusion, c.LogTail})
 	}
 	slices.SortFunc(jobs, func(a, b job) int { return slices.Compare(a[:], b[:]) })
 	data, _ := json.Marshal([]any{head, jobs})
 	hash := sha256.Sum256(data)
-	return hex.EncodeToString(hash[:])
+	return prefix + hex.EncodeToString(hash[:])
 }
 
 // PullRequestComment is one normalized review comment for a pull request.

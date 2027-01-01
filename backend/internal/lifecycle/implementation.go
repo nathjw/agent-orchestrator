@@ -103,7 +103,8 @@ func (m *Manager) SCMFacts(ctx context.Context, id domain.SessionID, o ports.SCM
 	// A check rerun and a review edit are independent even on one SHA.
 	// Only complete reads can replace a revision. While a source is partial,
 	// keep its previous obligation but make it unavailable for dispatch.
-	ciKnown := ci == nil && !o.CI.Partial && (o.CI.HeadSHA == "" || o.CI.HeadSHA == head.Identity) &&
+	ciComplete := !o.CI.Partial && (o.CI.HeadSHA == "" || o.CI.HeadSHA == head.Identity)
+	ciKnown := ci == nil && ciComplete &&
 		(pr.CI == domain.CIPassing || pr.CI == domain.CIPending || pr.CI == domain.CIFailing && gate.CheckCI && len(pr.Checks) > 0)
 	if ciKnown && gate.CheckCI && facts.InjectCI {
 		ci = m.bindLegacyCIJobs(ctx, pr, state)
@@ -135,8 +136,19 @@ func (m *Manager) SCMFacts(ctx context.Context, id domain.SessionID, o ports.SCM
 		subjects = append(subjects, revisions[event])
 	}
 	failure := revisions["ao.ciFailure"]
+	// A prompt defers input, but the observer still acknowledges this
+	// listing. Match the failure again without planning a send or relying
+	// on another poll after the lead returns to idle.
+	if !gate.CheckCI && pr.CI == domain.CIFailing && ciComplete && !o.CI.Recorded &&
+		state.CIReceipt != "" && prev[head.Scope] == head {
+		key := "ci:" + pr.URL
+		_, sig := ciFailureUpdates(failedPRChecks(pr.Checks), key, state.Seen)
+		if prior := prev["ao.ciFailure/"+pr.URL]; sig != "" && prior.Identity == flow.Identity(key, sig) {
+			failure = prior
+		}
+	}
 	delivered := state.CIReceipt == ciDeliveryReceipt(id, failure.Identity)
-	if retry := ciRetrySubject(prev, head, failure, o.CI, delivered); retry.Version > 0 {
+	if retry := ciRetrySubject(prev, head, failure, o.CI, tracked.HasPendingCIChecks(), delivered); retry.Version > 0 {
 		subjects = append(subjects, retry)
 	}
 	for _, n := range nudges {

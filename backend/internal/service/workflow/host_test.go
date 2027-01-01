@@ -599,6 +599,88 @@ func TestLiveImplementationQueueCISupervision(t *testing.T) {
 	observe(3, 2)
 }
 
+func TestLiveQueueCISettlesDuringInputPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state domain.ActivityState
+		rerun bool
+	}{
+		{"blocked", domain.ActivityBlocked, false},
+		{"waiting_input", domain.ActivityWaitingInput, false},
+		{"replaced failure", domain.ActivityBlocked, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newLiveQueueCI(t)
+			h := q.h
+			activity := func(next domain.ActivityState) {
+				t.Helper()
+				_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(r *domain.SessionRecord) (bool, error) {
+					r.Activity.State = next
+					return true, nil
+				})
+				must(t, err)
+				q.sessions.current.Activity.State = next
+			}
+			q.capture(false)
+			q.advance(1, 0)
+			activity(tc.state)
+			if tc.rerun {
+				q.checks[0].Details = "job-2"
+			}
+			q.checks[1].Status = domain.PRCheckPassed
+			q.capture(false)
+			q.advance(1, 0)
+			decision, _ := lifecycle.CIRetryDecision(h.view().State.Subjects, q.sessions.current.PRs[0])
+			if got, want := decision != "", !tc.rerun; got != want {
+				t.Fatalf("retry ready during prompt = %v, want %v", got, want)
+			}
+			// The observer has acknowledged the listing. No new SCM event
+			// accompanies the transition back to idle.
+			activity(domain.ActivityIdle)
+			if tc.rerun {
+				q.advance(2, 0)
+			} else {
+				q.advance(1, 1)
+			}
+		})
+	}
+}
+
+func TestLiveQueueCIClaimBeforeFirstPoll(t *testing.T) {
+	for _, scenario := range []string{"running", "queued", "shadowed", "settled"} {
+		t.Run(scenario, func(t *testing.T) {
+			q := newLiveQueueCI(t)
+			h := q.h
+			switch scenario {
+			case "queued":
+				q.checks[1].Status = domain.PRCheckQueued
+			case "shadowed":
+				q.checks[1].Details = "test-1"
+				q.checks = append(q.checks, domain.PullRequestCheck{Name: "test", Status: domain.PRCheckPassed, CommitHash: "A", Details: "test-2"})
+			case "settled":
+				// A check omitted from the claim can linger in the display
+				// rows. It cannot establish that the claim had a pending job.
+				stale := []domain.PullRequestCheck{{Name: "obsolete", CommitHash: "A", Status: domain.PRCheckQueued}}
+				must(t, h.Store.WriteSCMObservation(h.ctx, q.pr, stale, nil, nil, nil, ports.ReviewWritePreserve))
+				q.checks[1].Status = domain.PRCheckPassed
+			}
+			q.sessions.current.PRs = []domain.PRFacts{{URL: q.pr.URL, Number: q.pr.Number, HeadSHA: q.pr.HeadSHA, CI: q.pr.CI}}
+			q.pr.ReviewObservedAt = h.now
+			_, err := h.Store.ClaimPR(h.ctx, q.pr, q.checks, nil, nil, nil, ports.ReviewWriteReplace, false)
+			must(t, err)
+			// The host can deliver from the claim before any live capture.
+			q.advance(1, 0)
+			q.checks[1].Status = domain.PRCheckPassed
+			q.capture(false)
+			if scenario == "settled" {
+				q.advance(1, 0)
+			} else {
+				q.advance(1, 1)
+			}
+		})
+	}
+}
+
 func TestLiveQueueCIReplayRequiresCompleteSettlement(t *testing.T) {
 	for _, scenario := range []string{"duplicate job names", "partial"} {
 		t.Run(scenario, func(t *testing.T) {
