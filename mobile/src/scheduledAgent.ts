@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import type { AutomationCapabilities, PairedClient, ScheduleSelection } from "./client";
+import { HostError, type AutomationCapabilities, type PairedClient, type ScheduleSelection } from "./client";
 import { useLive } from "./discovery";
 import { readLaunchModes, scheduledPolicy, useLaunchModes } from "./launchPolicy";
 import { chatAgents, chatOptions, chatSelection, checkReadiness, type ChatSettings } from "./standalone";
@@ -9,14 +9,16 @@ import { known, providerOptions } from "./workSettings";
 import { agentName, join } from "./WorkFacts";
 import { effortLabel } from "./ModelEffort";
 
-type Options = Awaited<ReturnType<typeof chatOptions>>;
+type Options = Awaited<ReturnType<typeof chatOptions>> & { defaultModel?: string; defaultEffort?: string };
 type Agent = AutomationCapabilities["agents"][number];
 
 function selection(p: ScheduleSelection, options: Options) {
 	const settings: ChatSettings = { worker: known(p.harness) ? p.harness : "", account: p.accountId,
-		model: p.model, effort: p.effort, useMemories: p.useMemories };
+		// WorkerConfig overrides inherited effort even when only model is explicit.
+		model: p.model || options.defaultModel || "", effort: p.effort || (!p.model && options.defaultEffort) || "",
+		useMemories: p.useMemories };
 	const { login, selected, issue } = chatSelection(settings, options);
-	const resolved = JSON.stringify([login?.id, selected?.id, p.effort || selected?.defaultEffort]);
+	const resolved = JSON.stringify([login?.id, selected?.id, settings.effort || selected?.defaultEffort]);
 	// A device ID identifies the CLI slot even after the user or organization changes.
 	const device = login?.device ? JSON.stringify([login.email, login.orgId, login.orgName]) : undefined;
 	const problem = options.agentError ? "Couldn’t check models or accounts. Check sign-in on the host and refresh." :
@@ -30,7 +32,13 @@ async function scheduledOptions(api: PairedClient, harness: string, signal: Abor
 	const memory = memoryChoice(harness, { status: agent?.memoryStatus === "available" ? "available" : "unavailable",
 		source: agent?.memoryScope === "project" ? "project" : agent?.memoryScope === "host" ? "host" : undefined,
 		key: agent?.memoryKey });
-	return { ...await providerOptions(api, harness, signal), worker: harness,
+	const [provider, { body: { defaults } }] = await Promise.all([
+		providerOptions(api, harness, signal), api.read("getTaskLaunch", { projectId: project, worker: harness }, signal),
+	]);
+	if (defaults?.projectId !== project || defaults.worker !== harness || !defaults.config ||
+		![defaults.config.model, defaults.config.effort].every(v => v === undefined || typeof v === "string"))
+		throw new HostError("getTaskLaunch", 409);
+	return { ...provider, worker: harness, defaultModel: defaults.config.model, defaultEffort: defaults.config.effort,
 		memory: agent?.memoryScope === "host" && memory.key ? { ...memory, note: "Host memories (fallback)" } : memory };
 }
 
@@ -92,8 +100,8 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 	const account = join(login?.email, login?.orgName || login?.orgId) || login?.id || accountId;
 	const name = installed?.label || (harness ? agentName(harness) : "Choose agent");
 	const recipient = harness ? join(name, accountId ? account : join("Default", account)) : name;
-	const modelLabel = join(current?.selected?.label || model || "Default model",
-		effortLabel(p.effort || current?.selected?.defaultEffort || "") || (current?.selected?.efforts?.length ? "Default effort" : ""));
+	const modelLabel = join(current?.selected?.label || current?.settings.model || model || "Default model",
+		effortLabel(p.effort || current?.settings.effort || current?.selected?.defaultEffort || "") || (current?.selected?.efforts?.length ? "Default effort" : ""));
 	function choose(worker: string) {
 		const next = newAgent(worker);
 		if (worker === "deepseek-harness" && c?.agents.some(a => a.harness === worker && a.approvalModes.includes("auto")))

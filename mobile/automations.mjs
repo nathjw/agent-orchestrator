@@ -51,6 +51,8 @@ export function automationHost() {
 		const agents = workers.map(({ harness }) => ({ id: harness, label: harness === "codex" ? "Codex" : "DeepSeek",
 			effectiveReadiness: "ready", installation: { state: "installed" }, authentication: { state: "configured" } }));
 		const provider = {
+			getTaskLaunch: { defaults: { projectId: args.projectId, worker: args.worker, config: args.worker === "codex" ?
+				{ model: "small", permissions: "bypass-permissions" } : {} } },
 			getAgentReadiness: { agents }, ensureAgentReadiness: { agents },
 			getStandaloneLaunch: { chatHarnesses: agents.map(a => a.id), worker: args.worker,
 				memories: args.worker === "codex" ? { status: "available", source: "host", key: window.memoryKey ?? "a".repeat(64) } : { status: "unconfigured" } },
@@ -91,7 +93,8 @@ export function automationHost() {
 			const input = args.body;
 			window.scheduleWrites.push(input);
 			if (window.scheduleConflict) {
-				save(rows.map(row => row.id === current.id ? { ...row, revision: row.revision + 1, prompt: "Updated elsewhere" } : row));
+				save(rows.map(row => row.id === current.id ? { ...row, revision: row.revision + 1,
+					target: "worktree", projectId: "lab-1", prompt: "Updated elsewhere" } : row));
 				reply({ status: 409, body: { code: "AUTOMATION_REVISION_CONFLICT" } });
 				return true;
 			}
@@ -100,7 +103,10 @@ export function automationHost() {
 				...(input.target === "standalone" ? { projectId: "" } : {}),
 				id: current?.id ?? "new-" + rows.length, revision: (current?.revision ?? 0) + 1 };
 			if (!prior) save([...rows.filter(row => row.id !== automation.id), automation]);
-			reply({ status: 200, body: { automation } });
+			if (window.dropScheduleReceipt) {
+				window.dropScheduleReceipt = false;
+				reply({ failure: "UNCERTAIN" });
+			} else reply({ status: 200, body: { automation } });
 			return true;
 		}
 		if (window.digest && current?.id === window.digest.id) {
@@ -548,6 +554,8 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await button("Save changes").tap();
 	await button(/Compare versions/).tap();
 	await panel.getByText(/Updated elsewhere/).waitFor();
+	await panel.getByText(/lab-1/).waitFor();
+	await panel.getByText(/No repository/).waitFor();
 	await panel.getByText(/My changes/).waitFor();
 	await shot("conflict");
 	await back();
@@ -658,9 +666,14 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await shot("switch");
 	await back();
 	await button("Save changes").tap();
+	await page.evaluate(() => { window.dropScheduleReceipt = true; });
 	await button("Change workspace").tap();
+	await page.getByText(/Save unconfirmed/).waitFor();
+	const pendingSwitch = await page.evaluate(() => window.scheduleWrites.at(-1));
+	await button("Retry save").tap({ timeout: 5000 });
 	await button("Edit").waitFor();
-	const switched = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.deepEqual(await page.evaluate(() => window.scheduleWrites.slice(-2)), [pendingSwitch, pendingSwitch]);
+	const switched = pendingSwitch;
 	assert.equal(switched.target, "worktree");
 	assert.equal(switched.projectId, "lab-0");
 	for (const k of ["accountId", "harness", "model", "effort", "approvalMode", "useMemories"]) assert.equal(switched[k], created[k]);

@@ -30,6 +30,8 @@ function AgentSettings({ draft, agent, change, refresh }: Settings) {
 			change={worker => change({ ...draft, profile: agent.choose(worker), resolved: undefined })} />
 		{installed && <>
 			<ProviderFields settings={{ account: accountId, model, effort }} options={options} supportedEffortOnly
+				defaultModel={options?.models.find(m => m.id === options.defaultModel)?.label || options?.defaultModel}
+				defaultEffort={!model ? options?.defaultEffort : undefined}
 				showAccount={harness === "codex" || harness === "claude-code" || !!accountId} model={current?.selected}
 				patch={patch => {
 					const profile = { ...p, accountId: patch.account ?? accountId, model: patch.model ?? model, effort: patch.effort ?? effort };

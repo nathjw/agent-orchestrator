@@ -1,5 +1,5 @@
 import { setupFailure, workspaceFields } from "../../packages/product-ui/src/schedule-workspace";
-import { Fragment, useState } from "react";
+import { Fragment, useLayoutEffect, useState } from "react";
 import { CalendarClock, ChevronDown, CirclePause, FileText, Folder, History, MessageSquare, Plus, Search } from "lucide-react";
 import { bridgeIdentifier, definitions, historyPage, readAutomation, scheduleClock, scheduleLabel, useAutomationPages, useRunResults, versionPage, runResult, terminalRun, type Schedule } from "./automationModel";
 import { type Automation, type AutomationRun, type PairedClient } from "./client";
@@ -114,6 +114,12 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const [selected, select] = useState<{ row: AutomationRun; source: HTMLButtonElement }>();
 	const query = useLive(client, project, JSON.stringify(target), (api, signal) => readAutomation(api, signal, target));
 	const definition = query.value;
+	// The editor and its retry ID are scoped to the instance, independent
+	// of the workspace. Replace the route without adding a Back entry.
+	useLayoutEffect(() => {
+		if (query.verified && definition && definition.projectId !== target.projectId)
+			nav.replace({ ...target, projectId: definition.projectId });
+	}, [query.verified, definition, target, nav]);
 	const author = useAuthoring(client, target);
 	const standalone = definition?.target === "standalone";
 	const canEdit = definition && author.c && !!editable(definition, author.c);

@@ -48,8 +48,13 @@ const malformed = (operation: string) => new HostError(operation, 0, undefined, 
 
 export async function readAutomation(api: PairedClient, signal: AbortSignal, target: Schedule) {
 	const { body: { automation } } = await api.read("getAutomation", { automationId: target.automationId }, signal);
-	if (!validDefinition(automation) || automation.id !== target.automationId || automation.projectId !== target.projectId ||
-		automation.createdAt !== target.createdAt) throw malformed("getAutomation");
+	if (!validDefinition(automation) || automation.id !== target.automationId || automation.createdAt !== target.createdAt)
+		throw malformed("getAutomation");
+	// A committed PATCH (including one with a lost receipt) can change the
+	// owner of this instance. Only scheduled Chat workers can move.
+	if (automation.projectId !== target.projectId && (automation.kind !== "worker" || automation.mode ||
+		!Number.isSafeInteger(automation.revision) || automation.revision < 1 ||
+		automation.target !== (automation.projectId ? "worktree" : "standalone"))) throw malformed("getAutomation");
 	return automation;
 }
 
