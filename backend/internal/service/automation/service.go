@@ -485,13 +485,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 				return domain.Automation{}, err
 			}
 		}
-		if input.DraftGrant == nil && rec.DraftGrant != nil && rec.DraftGrant.MarkPending && rec != original {
-			// A saved approval covers only the configuration the operator
-			// reviewed. Require explicit renewal when editing that configuration.
-			grant := *rec.DraftGrant
-			grant.MarkPending = false
-			rec.DraftGrant = &grant
-		}
+		clearUnrenewedPending(&rec, original, input.DraftGrant)
 	}
 	if req.ID != "" {
 		unchanged := rec == original
@@ -617,7 +611,6 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 		if err := s.validateDraftGrant(ctx, rec); err != nil {
 			return PreviewResult{}, err
 		}
-		result.WorkerInstructions += draftInstructions(rec.DraftGrant)
 		rec.Kind = domain.KindWorker
 		if input.Harness != nil && *input.Harness != rec.Harness {
 			rec.Harness = *input.Harness
@@ -640,10 +633,10 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 			rec.AccountID = *input.AccountID
 		}
 		if input.Model != nil {
-			rec.Model = *input.Model
+			rec.Model = strings.TrimSpace(*input.Model)
 		}
 		if input.Effort != nil {
-			rec.Effort = *input.Effort
+			rec.Effort = strings.TrimSpace(*input.Effort)
 		}
 		if checkpointWorkspaceChanged(original, rec) {
 			if rec.CheckpointHead != nil {
@@ -671,6 +664,11 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 	schedule, err := scheduleForEdit(rec, input.RRule, input.Cron, input.Timezone, s.clock().UTC())
 	if err != nil {
 		return PreviewResult{}, err
+	}
+	if domain.RestrictedAutomation(rec.Target) {
+		rec.RRuleText, rec.Timezone = schedule.RRuleText, schedule.Timezone
+		clearUnrenewedPending(&rec, original, input.DraftGrant)
+		result.WorkerInstructions += draftInstructions(rec.DraftGrant)
 	}
 	if rec.Target == domain.AutomationWorktree {
 		result.Repositories, err = s.previewWorktree(ctx, rec.ProjectID)

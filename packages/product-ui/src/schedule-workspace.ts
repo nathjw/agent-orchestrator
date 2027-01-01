@@ -21,10 +21,11 @@ type ScheduleRecipient = {
 	memoryScope?: string;
 };
 
-export function draftPermission(grant?: { projectId: string; laneId: string; maxDrafts: number; expiresAt: string }) {
+export function draftPermission(grant?: { markPending?: boolean; projectId: string; laneId: string; maxDrafts: number; expiresAt: string }) {
 	if (!grant) return "No work items";
 	const { maxDrafts, projectId, laneId, expiresAt } = grant;
-	return `Drafts only · Up to ${maxDrafts} ${maxDrafts === 1 ? "draft" : "drafts"} per run including retries · Project ${projectId} · Lane ${laneId} · Expires ${new Date(expiresAt).toLocaleString()}`;
+	const permission = grant.markPending ? "May mark its own unchanged drafts pending. A running queue can pick them up immediately." : "Drafts only";
+	return `${permission} · Up to ${maxDrafts} ${maxDrafts === 1 ? "draft" : "drafts"} per run including retries · Project ${projectId} · Lane ${laneId} · Expires ${new Date(expiresAt).toLocaleString()}`;
 }
 
 type Retention = { continueConversation?: boolean; compactAfterSuccess?: boolean; checkpointName?: string };

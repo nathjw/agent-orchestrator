@@ -22,6 +22,17 @@ func applyDraftGrant(a *domain.Automation, grant *domain.AutomationDraftGrant, r
 	return nil
 }
 
+// A saved approval covers only the reviewed configuration. Compare after
+// resolving the schedule in both preview and save, before updating timestamps.
+func clearUnrenewedPending(rec *domain.Automation, original domain.Automation, supplied *domain.AutomationDraftGrant) {
+	if supplied != nil || rec.DraftGrant == nil || !rec.DraftGrant.MarkPending || *rec == original {
+		return
+	}
+	grant := *rec.DraftGrant
+	grant.MarkPending = false
+	rec.DraftGrant = &grant
+}
+
 func (s *Service) validateDraftGrant(ctx context.Context, a domain.Automation) error {
 	g := a.DraftGrant
 	if g == nil {

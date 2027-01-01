@@ -111,6 +111,13 @@ func (c *AutomationsController) capabilities(w http.ResponseWriter, r *http.Requ
 	})
 }
 
+// An omitted override inherits the saved grant. Explicit null must never
+// select that behavior through encoding/json's nil pointer handling.
+func (in *AutomationControlRequest) UnmarshalJSON(data []byte) error {
+	type plain AutomationControlRequest
+	return decodeStrictObject(data, (*plain)(in), "expectedgeneration", "expectedattempt")
+}
+
 func validAutomationBody(w http.ResponseWriter, r *http.Request, out any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()

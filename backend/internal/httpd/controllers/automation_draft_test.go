@@ -85,16 +85,43 @@ func TestAutomationDraftGrantHTTP(t *testing.T) {
 	call("POST", path, `{"requestId":"after","expectedRevision":2,"markPendingOverride":true}`, 400)
 
 	available = true
-	approved := strings.Replace(strings.Replace(body, `"maxDrafts":2`, `"maxDrafts":2,"markPending":true`, 1), `"create"`, `"approved"`, 1)
+	renewed := strings.Replace(grant, `"maxDrafts":2`, `"maxDrafts":2,"markPending":true`, 1)
+	approved := strings.Replace(strings.Replace(body, grant, renewed, 1), `"create"`, `"approved"`, 1)
 	require.NoError(t, json.Unmarshal([]byte(call("POST", "", approved, 201)), &saved))
 	require.True(t, saved.Automation.DraftGrant.MarkPending)
 	path = "/" + saved.Automation.ID
+
+	base := `{"automationId":"` + saved.Automation.ID + `"`
+	const command = "ao work-queue mark-pending"
+	require.Contains(t, call("POST", "/preview", base+`}`, 200), command)
+	changed := base + `,"timezone":"Australia/Brisbane"`
+	require.Contains(t, call("POST", "/preview", changed+","+renewed+"}", 200), command)
+	changedPreview := call("POST", "/preview", changed+"}", 200)
+	require.Contains(t, changedPreview, "ao work-queue raise")
+	require.NotContains(t, changedPreview, command)
+
+	call("POST", path+"/run-now", `{"requestId":"invalid","expectedRevision":1,"markPendingOverride":null}`, 400)
+	runs, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: domain.AutomationID(saved.Automation.ID)})
+	require.NoError(t, err)
+	require.Zero(t, runs.Total)
+
+	inherited := call("POST", path+"/run-now", `{"requestId":"inherit","expectedRevision":1}`, 200)
+	var receipt AutomationControlResponse
+	require.NoError(t, json.Unmarshal([]byte(inherited), &receipt))
+	require.NotNil(t, receipt.Run)
+	require.Nil(t, receipt.Run.MarkPendingOverride)
+	rejected := call("POST", path+"/runs/"+receipt.Run.ID+"/retry", `{"requestId":"invalid-retry","expectedRevision":1,"expectedAttempt":0,"markPendingOverride":null}`, 400)
+	require.Contains(t, rejected, "INVALID_JSON")
 	optOut := call("POST", path+"/run-now", `{"requestId":"out","expectedRevision":1,"markPendingOverride":false}`, 200)
 	require.Contains(t, optOut, `"markPendingOverride":false`)
 	require.Contains(t, call("GET", path, "", 200), `"markPending":true`)
-	edited := call("PATCH", path, `{"expectedRevision":1,"requestId":"replace","prompt":"different task"}`, 200)
+	edited := call("PATCH", path, `{"expectedRevision":1,"requestId":"replace","timezone":"Australia/Brisbane"}`, 200)
 	require.NotContains(t, edited, `"markPending":true`)
 	require.Contains(t, edited, `"draftGrant"`)
+	reapproved := call("PATCH", path, `{"expectedRevision":2,"requestId":"renew","timezone":"UTC",`+renewed+`}`, 200)
+	require.Contains(t, reapproved, `"markPending":true`)
+	edited = call("PATCH", path, `{"expectedRevision":3,"requestId":"edit","prompt":"different task"}`, 200)
+	require.NotContains(t, edited, `"markPending":true`)
 	now = now.Add(30 * 24 * time.Hour)
-	call("POST", path+"/run-now", `{"requestId":"expired","expectedRevision":2,"markPendingOverride":true}`, 400)
+	call("POST", path+"/run-now", `{"requestId":"expired","expectedRevision":4,"markPendingOverride":true}`, 400)
 }

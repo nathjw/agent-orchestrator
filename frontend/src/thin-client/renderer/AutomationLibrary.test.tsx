@@ -2094,19 +2094,22 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 
 const dialogAction = (name: string) => within(screen.getByRole("dialog")).getByRole("button", { name });
 
-it("discloses draft-only access for a manual event launch without a timer preview", async () => {
+it.each([false, true])("discloses markPending=%s for a manual event launch and full brief", async markPending => {
+	const permission = markPending ? "May mark its own unchanged drafts pending" : "Drafts only";
 	const { user } = await invocationLibrary("work", {
 		file: true, enabled: true, rrule: "", timezone: "",
 		trigger: { kind: "event", source: "ao.task.completed", scope: "lab-0", match: "all", permission: "automation.task-completions.read", filters: [] },
-		draftGrant: { hostId: "a", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } },
+		draftGrant: { markPending, hostId: "a", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } },
 	});
 	await user.click(button("Run now"));
 	const modal = screen.getByRole("dialog");
-	expect(modal).toHaveTextContent(/Drafts only.*2 drafts.*app\.api.*triage/);
+	expect(modal).toHaveTextContent(permission);
+	expect(modal).toHaveTextContent(/2 drafts.*app\.api.*triage/);
+	expect(modal.textContent?.includes("pick them up immediately")).toBe(markPending);
 	expect(modal).not.toHaveTextContent("No work items");
 	await user.click(within(modal).getByRole("button", { name: "Preview full brief" }));
 	const brief = screen.getAllByRole("dialog").at(-1)!;
-	expect(brief).toHaveTextContent("Drafts only");
+	expect(brief).toHaveTextContent(permission);
 	expect(brief).toHaveTextContent("read the last successful version of state.json");
 	expect(brief).not.toHaveTextContent("Work items, automatic publishing");
 });
@@ -2138,6 +2141,19 @@ it("checks lost manual and stop replies by request and attempt without re-dispat
 	await screen.findByText(/Stop requested. Waiting/);
 	expect(writes).toHaveLength(2);
 	expect(writes[1]).toEqual({ path: path + "/automation-1/runs/manual/stop", body: { expectedAttempt: 0, expectedRevision: 3, requestId: expect.any(String) } });
+});
+
+it.each([false, true])("discloses the current markPending=%s grant when confirming a retry", async markPending => {
+	const { user } = await invocationLibrary("work", {
+		enabled: true,
+		draftGrant: { markPending, hostId: "a", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } },
+	});
+	await user.click(await screen.findByRole("button", { name: /unexpectedly requested/ }));
+	await screen.findByText(/No approval is pending/);
+	await user.click(button("Retry run"));
+	const modal = screen.getByRole("dialog");
+	expect(modal).toHaveTextContent(markPending ? "May mark its own unchanged drafts pending" : "Drafts only");
+	expect(modal.textContent?.includes("pick them up immediately")).toBe(markPending);
 });
 
 it("compares the original turn, keeps its history and opens it from a retry", async () => {

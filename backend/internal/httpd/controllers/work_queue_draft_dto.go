@@ -20,19 +20,19 @@ func decodeDraftBody(body io.Reader, in any) error {
 
 func (in *WorkQueueAgentDraftRequest) UnmarshalJSON(data []byte) error {
 	type plain WorkQueueAgentDraftRequest
-	return decodeAgentDraft(data, (*plain)(in), "attachments", "category")
+	return decodeStrictObject(data, (*plain)(in), "attachments", "category")
 }
 
 func (in *WorkQueueDraftEditRequest) UnmarshalJSON(data []byte) error {
 	type plain WorkQueueDraftEditRequest
-	return decodeAgentDraft(data, (*plain)(in))
+	return decodeStrictObject(data, (*plain)(in))
 }
 
-// Raise historically treats nullable fields as omitted. Edits reject all nulls.
-func decodeAgentDraft(data []byte, in any, nullable ...string) error {
+// Reject duplicate fields and explicit nulls except for named nullable fields.
+func decodeStrictObject(data []byte, in any, nullable ...string) error {
 	fields := json.NewDecoder(bytes.NewReader(data))
 	if tok, err := fields.Token(); err != nil || tok != json.Delim('{') {
-		return fmt.Errorf("expected a draft object")
+		return fmt.Errorf("expected an object")
 	}
 	seen := map[string]bool{}
 	for fields.More() {

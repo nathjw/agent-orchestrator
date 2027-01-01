@@ -1211,11 +1211,12 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 		const trigger = { kind: "event", source: "ao.task.completed", scope: "lab-0", match: "all",
 			permission: "automation.task-completions.read", filters: [{ field: "taskType", operator: "equals", value: { text: "implementation" } }] };
 		const row = { id: "follow", projectId: "", target: "standalone", kind: "worker", templateId: "custom", enabled: true,
-			draftGrant: { hostId: "lab", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } },
+			draftGrant: { markPending: true, hostId: "lab", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } },
 			displayName: "Task follow-up", prompt: "Summarise the completed task.", approvalMode: "default", accountId: "login-1",
 			harness: "codex", useMemories: true, memoryScope: "host", model: "gpt-5.4", effort: "high", revision: 2,
 			createdAt: at, rrule: "", timezone: "", nextRunAt: "", trigger };
-		sessionStorage.schedules = JSON.stringify([row]);
+		const draftOnly = { ...row, id: "draft-only", displayName: "Propose drafts", draftGrant: { ...row.draftGrant, markPending: false } };
+		sessionStorage.schedules = JSON.stringify([row, draftOnly]);
 		window.scheduleWrites = [];
 		window.taskSources = ["lab-0", "lab-1"].map(scope => ({
 			health: { checkedAt: at, nextPollAt: "2026-12-16T22:29:05Z", gaps: 0, more: false },
@@ -1229,18 +1230,32 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 		}));
 		window.ordered("");
 	});
+	const sheet = page.locator("dialog[open]").last();
+	if (!before) {
+		await button(/Propose drafts/).tap();
+		await button("Run now").tap();
+		await sheet.getByText(/Drafts only.*2 drafts.*app\.api.*triage/).waitFor();
+		assert.doesNotMatch(await sheet.innerText(), /pick them up immediately/);
+		await back();
+		await back();
+		await page.evaluate(() => {
+			sessionStorage.schedules = JSON.stringify(JSON.parse(sessionStorage.schedules).filter(row => row.id === "follow"));
+			window.ordered("");
+		});
+	}
 	await button(/Task follow-up/).tap();
 	if (!before) await page.getByText("Listening", { exact: true }).waitFor();
 	await shot(before ? "before-event" : "listening");
 	await button("Run now").tap();
-	const sheet = page.locator("dialog[open]").last();
 	await sheet.getByText("Host memories", { exact: true }).waitFor();
 	await sheet.getByText("Full access", { exact: true }).waitFor();
 	await sheet.getByText(/Codex · Work/).waitFor();
+	if (!before) await sheet.getByText(/2 drafts/).scrollIntoViewIfNeeded();
 	await shot(before ? "before-event-manual" : "event-manual");
 	if (!before) {
 		const confirmation = await sheet.innerText();
-		assert.match(confirmation, /Drafts only.*2 drafts.*app\.api.*triage/);
+		assert.match(confirmation, /May mark its own unchanged drafts pending.*pick them up immediately.*2 drafts.*app\.api.*triage/);
+		assert.doesNotMatch(confirmation, /Drafts only/);
 		assert.doesNotMatch(confirmation, /No work items/);
 	}
 	await back();
