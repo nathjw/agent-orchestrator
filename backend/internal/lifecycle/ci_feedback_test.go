@@ -99,8 +99,13 @@ func TestCIRetryNeedsCompleteMatchingEvidence(t *testing.T) {
 		}
 		return facts
 	}
-	facts := observe(domain.PRCheckQueued, false)
+	observe(domain.PRCheckQueued, false)
 	observe(domain.PRCheckPassed, false) // Queueing a nudge is not delivery.
+	if subjects["ci-retry/"+pr.URL].Identity != "clear" {
+		t.Fatal("settlement retained an undelivered wait")
+	}
+	facts := observe(domain.PRCheckInProgress, false)
+	st.prs[rec.ID][0].CICheckEvidence = domain.CICheckDigest(pr.HeadSHA, o.CI.CheckRows(o.ObservedAt))
 	if len(facts) != 1 {
 		t.Fatal(facts)
 	}
@@ -210,7 +215,7 @@ func TestLegacyCIReplayBindsFirstJobWithoutAcknowledgingNewEvidence(t *testing.T
 			if err != nil || len(state.Seen) != 1 || state.Attempts["ci:url"] != 2 {
 				t.Fatalf("legacy binding survived delivery: %+v %v", state, err)
 			}
-			if state.CIReceipt != ciDeliveryReceipt(rec.ID, facts[0].Occurrence) {
+			if state.CIReceipt != ciDeliveryReceipt(rec.ID, facts[0].Occurrence, false) {
 				t.Fatal("CI delivery was not bound to the recipient and rerun")
 			}
 			if len(msg.msgs) != 1 || !m.ReactionAccepted(t.Context(), rec.ID, facts[0]) || len(observe()) != 0 {

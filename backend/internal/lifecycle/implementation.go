@@ -147,8 +147,8 @@ func (m *Manager) SCMFacts(ctx context.Context, id domain.SessionID, o ports.SCM
 			failure = prior
 		}
 	}
-	delivered := state.CIReceipt == ciDeliveryReceipt(id, failure.Identity)
-	if retry := ciRetrySubject(prev, head, failure, o.CI, tracked.HasPendingCIChecks(), delivered); retry.Version > 0 {
+	deliveredWhilePending := state.CIReceipt == ciDeliveryReceipt(id, failure.Identity, true)
+	if retry := ciRetrySubject(prev, head, failure, o.CI, tracked.HasPendingCIChecks(), deliveredWhilePending); retry.Version > 0 {
 		subjects = append(subjects, retry)
 	}
 	for _, n := range nudges {
@@ -240,7 +240,10 @@ func (m *Manager) SendReaction(ctx context.Context, id domain.SessionID, o ports
 		if m.guard == nil || n.Message == "" {
 			return errors.Join(ErrReactionDeferred, domain.ErrTaskChanged)
 		}
-		outcome, err := m.sendOnceWithReceipt(ctx, id, pr.URL, n.Key, n.Signature, n.Message, n.MaxAttempts, n.Urgent, n.FeedbackItems, flow.Identity(id, selected.Check.HeadSHA, selected.Key()))
+		// Use the full provider listing at dispatch. The effect may have
+		// been queued while siblings were running and delivered later.
+		receipt := flow.Identity(id, selected.Check.HeadSHA, selected.Key())
+		outcome, err := m.sendOnceWithReceipt(ctx, id, pr.URL, n, receipt, tracked.HasPendingCIChecks())
 		if outcome == sendOnceSuppressed || outcome == sendOnceReconciled {
 			return errors.Join(ErrReactionDeferred, err)
 		}

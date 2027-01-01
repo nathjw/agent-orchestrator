@@ -153,17 +153,17 @@ func ciDiagnostic(status, tail string) string {
 }
 
 // PR-level diagnostic deduplication survives a takeover. Keep a separate
-// receipt for the recipient of the last CI input, independent of later
-// deliveries of review or conflict guidance.
-func ciDeliveryReceipt(id domain.SessionID, occurrence string) string {
-	return workflow.Identity(id, occurrence)
+// receipt for the recipient and whether checks were still pending at
+// delivery. A later poll cannot supply that evidence retroactively.
+func ciDeliveryReceipt(id domain.SessionID, occurrence string, pending bool) string {
+	return workflow.Identity(id, occurrence, pending)
 }
 
 // A failing job can reach the lead before its siblings finish. Only a
 // complete observation of the same, already delivered failure can turn
 // that wait into a retry decision. Keep this separate from lead delivery
 // signatures so changes to unrelated checks cannot send the failure again.
-func ciRetrySubject(prev map[string]workflow.Subject, head, failure workflow.Subject, ci ports.SCMCIObservation, recordedPending, delivered bool) workflow.Subject {
+func ciRetrySubject(prev map[string]workflow.Subject, head, failure workflow.Subject, ci ports.SCMCIObservation, recordedPending, deliveredWhilePending bool) workflow.Subject {
 	url := strings.TrimPrefix(head.Scope, "pr/")
 	scope := "ci-retry/" + url
 	// A claim can deliver the failure before the first poll. Its complete
@@ -199,8 +199,12 @@ func ciRetrySubject(prev map[string]workflow.Subject, head, failure workflow.Sub
 			}
 		}
 		if old.Identity == waiting || strings.HasPrefix(old.Identity, ready) {
-			identity = waiting
-			if settled && delivered {
+			// Settlement retires an undelivered wait. Input dispatched
+			// afterwards belongs to the lead alone.
+			switch {
+			case !settled:
+				identity = waiting
+			case deliveredWhilePending:
 				identity = ready + domain.CICheckDigest(head.Identity, ci.CheckRows(time.Time{}))
 			}
 		}

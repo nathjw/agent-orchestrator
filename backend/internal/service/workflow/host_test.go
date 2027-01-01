@@ -599,6 +599,36 @@ func TestLiveImplementationQueueCISupervision(t *testing.T) {
 	observe(3, 2)
 }
 
+func TestLiveQueueCISettlesBeforeLeadDelivery(t *testing.T) {
+	for _, scenario := range []string{"before dispatch", "before checkpoint"} {
+		t.Run(scenario, func(t *testing.T) {
+			q := newLiveQueueCI(t)
+			q.capture(false)
+			q.checks[1].Status = domain.PRCheckPassed
+			if scenario == "before dispatch" {
+				q.capture(false)
+			} else {
+				// The host can also dispatch between the observer's write
+				// of the settled checks and its workflow capture.
+				h := q.h
+				must(t, h.Store.WriteSCMObservation(h.ctx, q.pr, q.checks, nil, nil, nil, ports.ReviewWritePreserve))
+			}
+			q.advance(1, 0)
+			q.pr.Title = "Updated title"
+			q.capture(false)
+			q.advance(1, 0)
+			// A later sibling rerun cannot turn a late delivery into an
+			// early one for the same failure.
+			q.checks[1].Status = domain.PRCheckQueued
+			q.capture(false)
+			q.advance(1, 0)
+			q.checks[1].Status = domain.PRCheckPassed
+			q.capture(false)
+			q.advance(1, 0)
+		})
+	}
+}
+
 func TestLiveQueueCISettlesDuringInputPrompt(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
