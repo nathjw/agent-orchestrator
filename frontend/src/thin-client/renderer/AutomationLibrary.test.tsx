@@ -1658,7 +1658,7 @@ it.each(["standalone", "worktree"] as const)("opens, pauses and resumes %s event
 it("switches the signed-in Codex schedule both ways, reviewing memory and preserving its policy", async () => {
 	const caps = { ...capabilities, agents: [{ ...codex, memoryKey: "host" }], workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
 	const identity = { harness: "codex", accountId: account.id, model: "demo", effort: "high", approvalMode: "default", useMemories: true };
-	const { user, server, writes, previews } = await authoring({ ...standalone, ...identity, memoryScope: "host" }, caps);
+	const { user, server, writes, previews } = await authoring({ ...standalone, ...identity, memoryScope: "host", checkpointName: "state.md", checkpointGeneration: 3 }, caps);
 	server.accounts.mockImplementation(() => json({ accounts: [account] }));
 	server.projectCaps = { ...caps, agents: [{ ...codex, memoryKey: "folder", memoryScope: "project" }] };
 	await user.click(button("Edit"));
@@ -1670,13 +1670,14 @@ it("switches the signed-in Codex schedule both ways, reviewing memory and preser
 	await screen.findByText("origin/main");
 	expect(previews.at(-1)).toMatchObject({ ...identity, target: "worktree", projectId: "demo", memoryScope: "project" });
 	await user.click(button("Save changes"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Checkpoint state.md (generation 3) will start empty");
 	expect(writes).toHaveLength(0);
 	back();
 	await waitFor(() => expect(button("Save changes")).toHaveFocus());
 	await user.click(button("Save changes"));
 	await user.click(button("Change workspace"));
 	await screen.findByText("Next run");
-	expect(writes[0]).toMatchObject({ ...identity, expectedRevision: 1, target: "worktree", projectId: "demo", memoryScope: "project" });
+	expect(writes[0]).toMatchObject({ ...identity, confirmCheckpointGeneration: 3, expectedRevision: 1, target: "worktree", projectId: "demo", memoryScope: "project" });
 	await user.click(button("Edit"));
 	await user.click(button("No repository"));
 	await user.click(await screen.findByRole("button", { name: "Confirm host memories" }));

@@ -11854,7 +11854,7 @@ export interface components {
             requestId?: string;
             rrule?: null | string;
             /**
-             * @description Change the workspace for future runs only.
+             * @description Changing workspace starts the next checkpoint empty. Confirm the current generation if checkpoints are enabled.
              * @enum {null|string}
              */
             target?: "standalone" | "worktree" | null;

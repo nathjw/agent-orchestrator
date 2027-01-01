@@ -10,6 +10,16 @@ export function workspaceFields(project: Workspace): WorkspaceFields {
 	return project ? { target: "worktree", projectId: project } : { target: "standalone" };
 }
 
+// Snapshot this when the confirmation opens. A run can replace the checkpoint
+// without changing the schedule revision.
+export function workspaceReview(row: { checkpointName?: string; checkpointGeneration?: number }) {
+	const generation = row.checkpointName ? row.checkpointGeneration ?? 0 : undefined;
+	return {
+		generation,
+		warning: row.checkpointName && `Checkpoint ${row.checkpointName} (generation ${generation}) will start empty in the new workspace. Earlier runs keep their files.`,
+	};
+}
+
 export function projectChoices(c?: Support) {
 	if (c?.worktree !== true || !c.workspaceProjects || Array.isArray(c.workspaceProjects) || typeof c.workspaceProjects !== "object") return [];
 	return Object.entries(c.workspaceProjects)

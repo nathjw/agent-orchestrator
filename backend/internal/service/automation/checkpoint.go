@@ -23,11 +23,12 @@ func checkpointInstructions(name string) string {
 // retained data. Schedule-only edits leave the generation alone.
 func checkpointChange(old, next domain.Automation) bool {
 	return old.CheckpointName != next.CheckpointName || old.CheckpointName != "" &&
-		(old.Prompt != next.Prompt || old.Harness != next.Harness || old.AccountID != next.AccountID || old.Model != next.Model || old.ApprovalMode != next.ApprovalMode)
+		(old.Target != next.Target || old.ProjectID != next.ProjectID ||
+			old.Prompt != next.Prompt || old.Harness != next.Harness || old.AccountID != next.AccountID || old.Model != next.Model || old.ApprovalMode != next.ApprovalMode)
 }
 
 func checkpointConflict() error {
-	return apierr.Conflict("CHECKPOINT_CHANGED", "Review the named checkpoint and confirm its current generation. Renaming or disabling starts empty.", nil)
+	return apierr.Conflict("CHECKPOINT_CHANGED", "Review the named checkpoint and confirm its current generation. Changing workspace, renaming or disabling starts empty.", nil)
 }
 
 type checkpointReader interface {

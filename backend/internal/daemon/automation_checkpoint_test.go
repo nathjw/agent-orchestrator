@@ -240,6 +240,28 @@ func testCheckpoint(t *testing.T, project, memories bool) {
 			require.Equal(t, definition.Automation.Checkpoint, page.Automations[0].Checkpoint)
 		}
 	}
+	if project && !memories {
+		// Moving the schedule must not expose the project's last checkpoint
+		// to a fresh standalone session. Keep the earlier run's receipt.
+		move := fmt.Sprintf(`{"requestId":"move","expectedRevision":%d,"target":"standalone"`, a.Revision)
+		scheduleRequest(t, host.router, "PATCH", base, move+`}`, 409, nil)
+		scheduleRequest(t, host.router, "PATCH", base, move+`,"confirmCheckpointGeneration":0}`, 409, nil)
+		var before controllers.AutomationCheckpointPreviewResponse
+		scheduleRequest(t, host.router, "GET", base+"/checkpoint/cursor.txt", "", 200, &before)
+		require.NotEmpty(t, before.Text)
+		confirm := move + fmt.Sprintf(`,"confirmCheckpointGeneration":%d}`, before.Checkpoint.Generation)
+		var moved controllers.AutomationEnvelope
+		scheduleRequest(t, host.router, "PATCH", base, confirm, 200, &moved)
+		require.Equal(t, before.Checkpoint.Generation+1, moved.Automation.CheckpointGeneration)
+		var after controllers.AutomationCheckpointPreviewResponse
+		scheduleRequest(t, host.router, "GET", base+"/checkpoint/cursor.txt", "", 200, &after)
+		require.Equal(t, "empty", after.Checkpoint.Status)
+		require.Empty(t, after.Text)
+		var detail controllers.AutomationRunDetailResponse
+		scheduleRequest(t, host.router, "GET", base+"/runs/"+string(saved.RunID), "", 200, &detail)
+		require.Equal(t, "p", detail.Settings.ProjectID)
+		require.Equal(t, []domain.CheckpointRef{saved}, detail.Run.Checkpoint.Outputs)
+	}
 	data, err := os.ReadFile(index)
 	require.NoError(t, err)
 	require.Equal(t, marker, string(data))

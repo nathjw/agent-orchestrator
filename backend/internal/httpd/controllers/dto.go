@@ -2747,7 +2747,7 @@ type UpdateAutomationRequest struct {
 	CheckpointName              *string `json:"checkpointName,omitempty" description:"Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection."`
 
 	Trigger          *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
-	Target           *string                   `json:"target,omitempty" enum:"standalone,worktree" description:"Change the workspace for future runs only."`
+	Target           *string                   `json:"target,omitempty" enum:"standalone,worktree" description:"Changing workspace starts the next checkpoint empty. Confirm the current generation if checkpoints are enabled."`
 	ProjectID        *string                   `json:"projectId,omitempty" description:"Required with worktree. Omit with standalone."`
 	ApprovalMode     *string                   `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
 	UseMemories      *bool                     `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`

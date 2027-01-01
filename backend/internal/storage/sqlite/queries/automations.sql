@@ -26,7 +26,8 @@ WHERE (sqlc.arg(archived) AND archived_at IS NOT NULL OR NOT sqlc.arg(archived) 
 -- name: UpdateAutomation :one
 UPDATE automations
 SET event_trigger=sqlc.arg(event_trigger), checkpoint_name=sqlc.arg(checkpoint_name),
-    checkpoint_files=CASE WHEN checkpoint_name<>sqlc.arg(checkpoint_name) THEN '[]' ELSE checkpoint_files END,
+    checkpoint_files=CASE WHEN checkpoint_name<>sqlc.arg(checkpoint_name)
+        OR target<>sqlc.arg(target) OR project_id IS NOT sqlc.narg(project_id) THEN '[]' ELSE checkpoint_files END,
     checkpoint_generation=checkpoint_generation+sqlc.arg(fence_checkpoint),
     checkpoint_since=CASE WHEN sqlc.arg(fence_checkpoint)=1 THEN revision+1 ELSE checkpoint_since END,
     target=sqlc.arg(target), project_id=sqlc.narg(project_id),

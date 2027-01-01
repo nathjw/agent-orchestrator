@@ -156,6 +156,10 @@ private fun automationBody(name: String, body: Map<*, *>): String {
         if (patch) {
             fields.add("expectedRevision")
             payload = body + ("expectedRevision" to body.positive("expectedRevision"))
+            if ("target" in body && "confirmCheckpointGeneration" in body) {
+                fields.add("confirmCheckpointGeneration")
+                payload = payload + ("confirmCheckpointGeneration" to body.integer("confirmCheckpointGeneration", 0.0))
+            }
         } else {
             fields.add("kind")
             require(body["kind"] == "worker")

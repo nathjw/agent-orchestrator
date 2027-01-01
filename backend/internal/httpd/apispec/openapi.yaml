@@ -34663,7 +34663,8 @@ components:
           - "null"
           - string
         target:
-          description: Change the workspace for future runs only.
+          description: Changing workspace starts the next checkpoint empty. Confirm
+            the current generation if checkpoints are enabled.
           enum:
           - standalone
           - worktree

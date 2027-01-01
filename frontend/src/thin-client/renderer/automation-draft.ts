@@ -234,7 +234,7 @@ export function rebase(edit: Editing, current: Automation, caps: Capabilities) {
 	return next;
 }
 
-export function mutation(edit: Editing, preview?: Preview): Write {
+export function mutation(edit: Editing, preview?: Preview, confirmCheckpointGeneration?: number): Write {
 	const { draft, base, initial } = edit;
 	const requestId = crypto.randomUUID();
 	const { displayName, prompt, enabled, timezone } = draft;
@@ -252,6 +252,7 @@ export function mutation(edit: Editing, preview?: Preview): Write {
 		...(displayName !== initial.displayName && { displayName }),
 		...(prompt !== initial.prompt && { prompt }),
 		...(initial.projectId !== draft.projectId && workspaceFields(draft.projectId)),
+		...(confirmCheckpointGeneration !== undefined && { confirmCheckpointGeneration }),
 		...((agentChanged(edit) || initial.projectId !== draft.projectId) && agentFields(draft)),
 		...(timezone !== initial.timezone && { timezone: timezone.trim() }),
 		...(ruleChanged(edit) && { rrule: preview?.rrule }),

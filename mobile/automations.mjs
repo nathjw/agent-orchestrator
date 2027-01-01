@@ -101,6 +101,7 @@ export function automationHost() {
 			const prior = rows.find(row => row.requestId === input.requestId);
 			const automation = prior ?? { ...morning, projectId: "", templateId: "custom", latestRun: undefined, useMemories: false, memoryScope: "", ...current, ...input,
 				...(input.target === "standalone" ? { projectId: "" } : {}),
+				...(input.confirmCheckpointGeneration !== undefined && { checkpointGeneration: input.confirmCheckpointGeneration + 1 }),
 				id: current?.id ?? "new-" + rows.length, revision: (current?.revision ?? 0) + 1 };
 			if (!prior) save([...rows.filter(row => row.id !== automation.id), automation]);
 			if (window.dropScheduleReceipt) {
@@ -647,6 +648,13 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	assert.equal(created.memoryScope, "host");
 	assert.ok(!("expectedMemoryKey" in created));
 	await shot("codex-overview");
+	// Another client enables a checkpoint before the workspace edit.
+	await page.evaluate(() => {
+		const rows = JSON.parse(sessionStorage.schedules);
+		Object.assign(rows.at(-1), { checkpointName: "state.md", checkpointGeneration: 3 });
+		sessionStorage.schedules = JSON.stringify(rows);
+		window.ordered("");
+	});
 	await button("Edit").tap();
 	await button(/^No repository Temporary folder/).tap();
 	await button("Project").tap();
@@ -663,6 +671,7 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await tick.tap();
 	await button("Save changes").tap();
 	await panel.getByText("origin/main").waitFor();
+	await panel.getByText(/Checkpoint state.md .*will start empty/).waitFor();
 	await shot("switch");
 	await back();
 	await button("Save changes").tap();
@@ -675,6 +684,7 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	assert.deepEqual(await page.evaluate(() => window.scheduleWrites.slice(-2)), [pendingSwitch, pendingSwitch]);
 	const switched = pendingSwitch;
 	assert.equal(switched.target, "worktree");
+	assert.equal(switched.confirmCheckpointGeneration, 3);
 	assert.equal(switched.projectId, "lab-0");
 	for (const k of ["accountId", "harness", "model", "effort", "approvalMode", "useMemories"]) assert.equal(switched[k], created[k]);
 	assert.equal(switched.memoryScope, "project");
@@ -688,6 +698,7 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await button("Edit").waitFor();
 	const detached = await page.evaluate(() => window.scheduleWrites.at(-1));
 	assert.equal(detached.target, "standalone");
+	assert.equal(detached.confirmCheckpointGeneration, 4);
 	assert.ok(!("projectId" in detached));
 	assert.equal(detached.memoryScope, "host");
 	// Record an unexpected human request, then edit the next launch. The

@@ -50,7 +50,7 @@ type Authored = ScheduleSelection & Pick<Automation, "displayName" | "prompt"> &
 export type NewAutomation = Authored & Required<Pick<Automation, "timezone" | "rrule" | "enabled">> &
 	WorkspaceFields & { kind: "worker" };
 export type AutomationPatch = { requestId: string; expectedRevision: number } &
-	({ enabled: boolean } | Authored & Pick<ScheduleFields, "timezone" | "rrule"> & (WorkspaceFields | { target?: never }));
+	({ enabled: boolean } | Authored & Pick<ScheduleFields, "timezone" | "rrule"> & ((WorkspaceFields & { confirmCheckpointGeneration?: number }) | { target?: never }));
 type AutomationPage = Required<Pick<NonNullable<operations["listAutomationRuns"]["parameters"]["query"]>, "limit" | "cursor">>;
 export type Scope = Readonly<{ handle: string; generation: string }>;
 export type Change = { type: string; seq: string; projectId: string; sessionId: string };

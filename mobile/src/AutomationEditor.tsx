@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
-import { projectChoices, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
+import { projectChoices, workspaceFields, workspaceIssue, workspaceReview } from "../../packages/product-ui/src/schedule-workspace";
 import { BriefEditor } from "./BriefEditor";
 import { AgentBrief, Checkouts, scheduleSections, timingLabel } from "./ScheduleSettings";
 import { Confirmation, Sheet } from "./Surface";
@@ -94,7 +94,7 @@ function receiptChecked(cause: unknown) {
 	if (!(cause instanceof HostError)) return false;
 	const code = cause.body?.code;
 	return cause.status === 400 && (/^(INVALID_AUTOMATION_(AGENT|ACCOUNT|APPROVAL|SETTINGS|MEMORIES|SCHEDULE)|AUTOMATION_(AGENT_UNAVAILABLE|MEMORIES_CHANGED))$/.test(code ?? "")) ||
-		cause.status === 409 && (code === "AUTOMATION_REVISION_CONFLICT" || code === "AUTOMATION_SCHEDULE_ADVANCED");
+		cause.status === 409 && (code === "AUTOMATION_REVISION_CONFLICT" || code === "AUTOMATION_SCHEDULE_ADVANCED" || code === "CHECKPOINT_CHANGED");
 }
 
 // Back retains the same draft in Workspace. Recreated drafts have a new
@@ -125,7 +125,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		lifetime.current = controller;
 		return () => controller.abort();
 	}, []);
-	const [panel, show] = useState<"discard" | "compare" | "brief" | "workspace">();
+	const [panel, show] = useState<"discard" | "compare" | "brief" | { workspace: ReturnType<typeof workspaceReview> }>();
+	const review = typeof panel === "object" ? panel.workspace : undefined;
 	const [error, report] = useState("");
 	const conflict = !!base && !!row && row.revision !== base.revision;
 	const supported = c && !workspaceError && (!project || bridgeIdentifier(project)) && current && (!target || row && editable(row, c));
@@ -182,7 +183,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		const signal = lifetime.current!.signal;
 		const guard = client.guard(project, []);
 		const changed = changes(draft);
-		const attempt = pending ?? { requestId: crypto.randomUUID(), rrule: changed.rrule || changed.cron ? preview!.rrule : undefined };
+		const attempt = pending ?? { requestId: crypto.randomUUID(), rrule: changed.rrule || changed.cron ? preview!.rrule : undefined,
+			confirmCheckpointGeneration: review?.generation };
 		const body = { ...profile, displayName: title.trim(), prompt: prompt.trim(), requestId: attempt.requestId };
 		let sent = false;
 		const dispatched = () => { sent = true; };
@@ -204,7 +206,8 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			if (scheduleIssue(fresh, timing) || row && !editable(row, fresh) || !guard.current()) throw new Error();
 			const result = base && target ?
 				await client.write("updateAutomation", { automationId: target.automationId, body: {
-					...body, ...(switched || project ? workspaceFields(projectId) : {}), expectedRevision: base.revision, timezone: changed.timezone, rrule: attempt.rrule,
+					...body, ...(attempt.confirmCheckpointGeneration !== undefined && { confirmCheckpointGeneration: attempt.confirmCheckpointGeneration }),
+					...(switched || project ? workspaceFields(projectId) : {}), expectedRevision: base.revision, timezone: changed.timezone, rrule: attempt.rrule,
 				} }, guard, signal, dispatched) :
 				await client.write("createAutomation", { body: { ...body, ...workspaceFields(projectId), kind: "worker",
 					enabled: draft.enabled, timezone: timing.timezone, rrule: attempt.rrule! } }, guard, signal, dispatched);
@@ -273,17 +276,18 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			{error && !conflict && <p role="alert">{error}</p>}
 		</>}
 		actions={<><button className="secondary" disabled={saving} onClick={cancel}>Cancel</button>
-			<button disabled={!allowed} onClick={() => base && switched && !pending ? show("workspace") : void submit()}>{saving ? "Saving…" : pending ? "Retry save" : base ? "Save changes" : "Create automation"}</button></>}
+			<button disabled={!allowed} onClick={() => base && switched && !pending && row ? show({ workspace: workspaceReview(row) }) : void submit()}>{saving ? "Saving…" : pending ? "Retry save" : base ? "Save changes" : "Create automation"}</button></>}
 		more={done => <>
 			<button className="ghost" disabled={!preview || !prompt.trim()} onClick={() => { done(); show("brief"); }}><FileText />Preview full brief</button>
 			<button className="ghost danger" disabled={saving} onClick={() => { done(); show("discard"); }}><Trash2 />Discard edits</button>
 		</>}>
-		{panel === "workspace" && <Sheet title="Change workspace?" close={dismiss} actions={<>
+		{review && <Sheet title="Change workspace?" close={dismiss} actions={<>
 			<button className="secondary" onClick={dismiss}>Cancel</button>
 			<button disabled={!allowed} onClick={() => { dismiss(); void submit(); }}>Change workspace</button>
 		</>}>
 			<strong>Current · {base?.projectId || "No repository"}</strong>
 			<p>Next run · {project || "No repository"}</p>
+			{review.warning && <p>{review.warning}</p>}
 			<Checkouts project={project} rows={preview?.repositories} />
 			<p>{agent.recipient} · {agent.modelLabel}</p>
 			<p>Approval policy · {row && row.approvalMode !== profile.approvalMode && policyLabel(row) + " → "}{agent.policy.summary}</p>

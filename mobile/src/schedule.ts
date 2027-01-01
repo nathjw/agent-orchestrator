@@ -22,7 +22,7 @@ export interface ScheduleDraft {
 	resolved?: string;
 	// Bind an interrupted save to the locked draft and the exact previewed
 	// anchor. Reopening this copy never authorizes dispatch.
-	pending?: { requestId: string; rrule?: string };
+	pending?: { requestId: string; rrule?: string; confirmCheckpointGeneration?: number };
 }
 
 const bounded = (value: string | undefined, limit: number) => typeof value === "string" && !!value.trim() && value.length <= limit && !/[\x00-\x1f\x7f-\x9f]/.test(value);

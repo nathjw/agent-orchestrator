@@ -1956,10 +1956,11 @@ func (q *Queries) UncertainAutomationStop(ctx context.Context, arg UncertainAuto
 const updateAutomation = `-- name: UpdateAutomation :one
 UPDATE automations
 SET event_trigger=?1, checkpoint_name=?2,
-    checkpoint_files=CASE WHEN checkpoint_name<>?2 THEN '[]' ELSE checkpoint_files END,
-    checkpoint_generation=checkpoint_generation+?3,
-    checkpoint_since=CASE WHEN ?3=1 THEN revision+1 ELSE checkpoint_since END,
-    target=?4, project_id=?5,
+    checkpoint_files=CASE WHEN checkpoint_name<>?2
+        OR target<>?3 OR project_id IS NOT ?4 THEN '[]' ELSE checkpoint_files END,
+    checkpoint_generation=checkpoint_generation+?5,
+    checkpoint_since=CASE WHEN ?5=1 THEN revision+1 ELSE checkpoint_since END,
+    target=?3, project_id=?4,
     approval_mode=?6, use_memories=?7, memory_scope=?8,
     account_id = ?9, display_name = ?10, prompt = ?11,
     kind = ?12, harness = ?13, model = ?14,
@@ -1977,9 +1978,9 @@ RETURNING id, display_name, prompt, kind, harness, rrule_text, timezone, enabled
 type UpdateAutomationParams struct {
 	EventTrigger         string
 	CheckpointName       string
-	FenceCheckpoint      int64
 	Target               string
 	ProjectID            *domain.ProjectID
+	FenceCheckpoint      int64
 	ApprovalMode         string
 	UseMemories          bool
 	MemoryScope          string
@@ -2007,9 +2008,9 @@ func (q *Queries) UpdateAutomation(ctx context.Context, arg UpdateAutomationPara
 	row := q.db.QueryRowContext(ctx, updateAutomation,
 		arg.EventTrigger,
 		arg.CheckpointName,
-		arg.FenceCheckpoint,
 		arg.Target,
 		arg.ProjectID,
+		arg.FenceCheckpoint,
 		arg.ApprovalMode,
 		arg.UseMemories,
 		arg.MemoryScope,
