@@ -82,7 +82,8 @@ export function AutomationControls({ client, row, target, nav, agent, detail, re
 		: !regular ? []
 		: run ? runActions(run, !!row.archivedAt, !!detail?.settings && (!run.retryOf || !!prior), !!detail?.turn)
 		: row.archivedAt ? ["restore"] : ["run-now", "archive"];
-	const actions = sourceUnavailable ? available.filter(a => a === "stop" || a === "archive") : available;
+	// Checkpoint recovery uses captured state and never launches work from the trigger.
+	const actions = sourceUnavailable && !checkpoint ? available.filter(a => a === "stop" || a === "archive") : available;
 	const outdated = request && (request.automationId !== row.id || request.createdAt !== row.createdAt || request.runId !== run?.id ||
 		request.body.expectedGeneration !== undefined && request.body.expectedGeneration !== (row.checkpointGeneration ?? 0) ||
 		request.body.expectedRevision !== row.revision || request.body.expectedAttempt !== run?.attemptCount ||

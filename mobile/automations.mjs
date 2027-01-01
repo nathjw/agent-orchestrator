@@ -1342,6 +1342,41 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 	await back();
 	await page.getByText("Source unavailable", { exact: true }).waitFor();
 	assert.equal(await button(/^(Edit|Run now)$/).count(), 0);
+	// A captured attempt can still be finalized without reading the source.
+	await page.evaluate(() => {
+		window.sourceFailure = false; // The host now responds with an empty source list.
+		const { definition, history } = window.controls;
+		const pin = { name: "state.md", runId: "previous", sessionId: "previous-session",
+			artifactId: "cursor", size: 14, version: 2, sha256: "2".repeat(64) };
+		const checkpoint = { name: pin.name, generation: 3, status: "ready", inputs: [pin] };
+		const run = { id: "captured", automationId: definition.id, scheduledFor: definition.createdAt,
+			revision: 4, attemptCount: 2, source: "event", status: "failed", stage: "checkpoint-finalize",
+			errorMessage: "Could not save checkpoint", checkpoint: { ...checkpoint, status: "failed" } };
+		Object.assign(definition, { checkpointName: checkpoint.name, checkpointGeneration: 3, checkpoint, latestRun: run });
+		history.unshift(run);
+		window.ordered("");
+	});
+	await button("Run context").tap();
+	await page.getByText(/Run captured could not save state.md/).waitFor();
+	assert.equal(await button("Retry save only").count(), 1);
+	assert.equal(await button("Clear run context").count(), 1);
+	await button("Overview").tap();
+	await button(/Could not save checkpoint/).tap();
+	await button("Retry save only").waitFor();
+	assert.equal(await button("Retry run").count(), 0);
+	await button("Retry save only").tap();
+	await sheet.getByRole("button", { name: "Retry save only", exact: true }).tap();
+	await page.getByText(/File unchanged/).waitFor();
+	await back();
+	await button("Run context").tap();
+	await page.getByText("Latest successful run · captured").waitFor();
+	await button("Clear run context").tap();
+	await sheet.getByRole("button", { name: "Clear run context", exact: true }).tap();
+	await page.getByText(/No checkpoint yet/).waitFor();
+	await page.evaluate(() => { window.sourceFailure = true; });
+	await button("Overview").tap();
+	await page.getByText("Source unavailable", { exact: true }).waitFor();
+	assert.equal(await button("Run now").count(), 0);
 	await button("Pause").tap();
 	await sheet.getByRole("button", { name: "Pause", exact: true }).tap();
 	await page.waitForFunction(() => !window.controls.definition.enabled);
@@ -1351,9 +1386,14 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 	await sheet.getByRole("button", { name: "Archive", exact: true }).tap();
 	await page.getByText(/No triggers are active/).waitFor();
 	const writes = await page.evaluate(() => window.controls.writes);
-	assert.deepEqual(writes.map(w => w.op), ["stopAutomationRun", "updateAutomation", "archiveAutomation"]);
-	assert.deepEqual(writes.map(w => w.args.body.expectedRevision), [4, 4, 5]);
+	assert.deepEqual(writes.map(w => w.op), ["stopAutomationRun", "retryAutomationFinalization", "resetAutomationCheckpoint",
+		"updateAutomation", "archiveAutomation"]);
+	assert.deepEqual(writes.map(w => w.args.body.expectedRevision), [4, 4, 4, 4, 5]);
 	assert.equal(writes[0].args.body.expectedAttempt, 2);
-	assert.equal(writes[1].args.body.enabled, false);
+	assert.equal(writes[1].args.runId, "captured");
+	assert.equal(writes[1].args.body.expectedAttempt, 2);
+	assert.equal(writes[1].args.body.expectedGeneration, 3);
+	assert.equal(writes[2].args.body.expectedGeneration, 4);
+	assert.equal(writes[3].args.body.enabled, false);
 	console.log("Event filters, trigger round trips, retry, unavailable source controls, stale samples, IME, scoped edits, checks pagination, task and inspector Back passed");
 }
