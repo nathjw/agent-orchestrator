@@ -6736,6 +6736,7 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 		InitialTaskGroup:     cfg.TaskGroup,
 		MaxCostUSD:           cfg.MaxCostUSD,
 		ProjectID:            cfg.ProjectID,
+		SpawnParentID:        cfg.ParentSessionID,
 		TaskParentID:         cfg.TaskParentID,
 		IssueID:              cfg.IssueID,
 		AutomationInvocation: cfg.AutomationInvocation, AutomationRunID: cfg.AutomationRunID,
@@ -6758,6 +6759,11 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 		AutoReviewEnabled: cfg.TaskParentID == "" && cfg.TaskType.Eligibility().ImplementationReview && projectConfig.AutoReview,
 		AutoInjectReview:  cfg.TaskParentID == "" && cfg.TaskType.Eligibility().AutoFixReviewComments,
 		AutoInjectCI:      cfg.TaskParentID == "" && cfg.TaskType.Eligibility().AutoFixCI,
+	}
+	// ForkTurn records session_forks after Spawn returns. Inherit the source's
+	// automation origin in the creation transaction even if that write is lost.
+	if cfg.Fork != nil && cfg.Fork.SourceSessionID != "" {
+		rec.SpawnParentID = cfg.Fork.SourceSessionID
 	}
 	if cfg.Review != nil {
 		rec.InitialReviewBrief = cfg.Review.Brief

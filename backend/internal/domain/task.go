@@ -90,6 +90,18 @@ type TaskWorkflow struct {
 	Operation                *TaskOperation   `json:"operation,omitempty"`
 }
 
+// TaskCompletion is the minimum evidence needed to observe one accepted
+// delivery after the task is reopened, archived or deleted.
+type TaskCompletion struct {
+	Sequence         int64
+	TaskID           SessionID
+	Epoch            int64
+	TaskType         TaskType
+	Reason           string
+	AutomationOrigin bool
+	CompletedAt      time.Time
+}
+
 // TaskOperation persists request identity and transition progress.
 type TaskOperation struct {
 	ID          string             `json:"id"`
@@ -109,6 +121,7 @@ type TaskOperation struct {
 // TaskTransition is a pure plan. Quiescence is a required proof before commit,
 // never an instruction to assume that idle agents have already stopped.
 type TaskTransition struct {
+	Completes      bool // Fresh acceptance only. Restoring history does not complete work.
 	Next           TaskLifecycle
 	RequireStopped bool
 	NewEpoch       bool
@@ -140,7 +153,7 @@ func PlanTaskTransition(task TaskWorkflow, command TaskCommand) (TaskTransition,
 			return TaskTransition{Next: TaskCompleted, Noop: true}, nil
 		}
 		if task.Lifecycle == TaskOpen {
-			return TaskTransition{Next: TaskCompleted, RequireStopped: true}, nil
+			return TaskTransition{Next: TaskCompleted, RequireStopped: true, Completes: true}, nil
 		}
 	case TaskArchive:
 		if task.Lifecycle == TaskArchived {

@@ -473,6 +473,23 @@ func (q *Queries) ProjectTaskLifecycleToSession(ctx context.Context, arg Project
 	return err
 }
 
+const recordTaskCompletion = `-- name: RecordTaskCompletion :exec
+INSERT INTO task_completion_events(scope,task_id,epoch,task_type,reason,automation_origin,completed_at)
+SELECT COALESCE(s.project_id,'__standalone__'), t.task_id, t.epoch, s.task_type, t.completion_reason,
+    s.automation_invocation OR s.automation_run_id IS NOT NULL OR s.automation_launch_completed
+        OR EXISTS (SELECT 1 FROM automation_session_origins o WHERE o.session_id=s.id),
+    t.completed_at
+FROM task_workflows t JOIN sessions s ON s.id=t.task_id
+WHERE t.task_id=? AND t.lifecycle='completed' AND s.kind='worker' AND s.task_parent_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM work_queue_items i WHERE i.lead_session_id=s.id AND i.cancel_requested)
+ON CONFLICT(task_id,epoch) DO NOTHING
+`
+
+func (q *Queries) RecordTaskCompletion(ctx context.Context, taskID string) error {
+	_, err := q.db.ExecContext(ctx, recordTaskCompletion, taskID)
+	return err
+}
+
 const recordWorkQueueTaskHold = `-- name: RecordWorkQueueTaskHold :exec
 UPDATE work_queue_items SET revision=revision+1,updated_at=?1,last_task_hold_at=?1,
  root_hold_operation_id=CASE WHEN root_hold_operation_id='' AND EXISTS(
@@ -589,6 +606,59 @@ type SwitchPlanningTaskToImplementationParams struct {
 func (q *Queries) SwitchPlanningTaskToImplementation(ctx context.Context, arg SwitchPlanningTaskToImplementationParams) error {
 	_, err := q.db.ExecContext(ctx, switchPlanningTaskToImplementation, arg.Now, arg.TaskID)
 	return err
+}
+
+const taskCompletionEvents = `-- name: TaskCompletionEvents :many
+SELECT sequence, scope, task_id, epoch, task_type, reason, automation_origin, completed_at FROM task_completion_events WHERE scope=? AND sequence>? ORDER BY sequence LIMIT ?
+`
+
+type TaskCompletionEventsParams struct {
+	Scope    string
+	Sequence int64
+	Limit    int64
+}
+
+func (q *Queries) TaskCompletionEvents(ctx context.Context, arg TaskCompletionEventsParams) ([]TaskCompletionEvent, error) {
+	rows, err := q.db.QueryContext(ctx, taskCompletionEvents, arg.Scope, arg.Sequence, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskCompletionEvent{}
+	for rows.Next() {
+		var i TaskCompletionEvent
+		if err := rows.Scan(
+			&i.Sequence,
+			&i.Scope,
+			&i.TaskID,
+			&i.Epoch,
+			&i.TaskType,
+			&i.Reason,
+			&i.AutomationOrigin,
+			&i.CompletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const taskCompletionHead = `-- name: TaskCompletionHead :one
+SELECT CAST(COALESCE(MAX(sequence),0) AS INTEGER) FROM task_completion_events WHERE scope=?
+`
+
+func (q *Queries) TaskCompletionHead(ctx context.Context, scope string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, taskCompletionHead, scope)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const taskGenerationStopConfirmed = `-- name: TaskGenerationStopConfirmed :one

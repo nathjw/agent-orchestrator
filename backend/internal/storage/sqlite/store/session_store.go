@@ -282,7 +282,7 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 	if err := selectWorkflow(ctx, q, rec, false); err != nil {
 		return domain.SessionRecord{}, false, err
 	}
-	if err := markLaunchApproval(ctx, q, rec.ID, rec); err != nil {
+	if err := recordLaunchFacts(ctx, q, rec.ID, rec); err != nil {
 		return domain.SessionRecord{}, false, err
 	}
 	if err := initialTaskGroup(ctx, q, rec.ID, rec); err != nil {
@@ -322,9 +322,14 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 	return rowToRecord(row), true, nil
 }
 
-// Record the guard in the same transaction as the session, before Setup
-// or any queued opening can outlive the original spawn request.
-func markLaunchApproval(ctx context.Context, q *gen.Queries, id domain.SessionID, rec domain.SessionRecord) error {
+// Persist creation-only facts in the same transaction as the session, before
+// setup or a queued opening can outlive the original spawn request.
+func recordLaunchFacts(ctx context.Context, q *gen.Queries, id domain.SessionID, rec domain.SessionRecord) error {
+	if rec.SpawnParentID != "" {
+		if err := q.InheritAutomationOrigin(ctx, gen.InheritAutomationOriginParams{Child: string(id), Parent: string(rec.SpawnParentID)}); err != nil {
+			return err
+		}
+	}
 	if !rec.CheckLaunchApproval {
 		return nil
 	}
@@ -560,7 +565,7 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 			if err := selectWorkflow(ctx, q, rec, false); err != nil {
 				return false, err
 			}
-			if err := markLaunchApproval(ctx, q, id, rec); err != nil {
+			if err := recordLaunchFacts(ctx, q, id, rec); err != nil {
 				return false, err
 			}
 			if err := initialTaskGroup(ctx, q, id, rec); err != nil {

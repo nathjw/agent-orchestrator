@@ -396,7 +396,7 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 				return domain.ErrTaskUnsettled
 			}
 		}
-		if op.Command == string(domain.TaskComplete) && !transition.Noop {
+		if transition.Completes {
 			if err := validateTaskCompletion(ctx, q, domain.SessionID(op.TaskID), op.Reason); err != nil {
 				return err
 			}
@@ -421,7 +421,7 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 			}
 			completedAt, reason := row.CompletedAt, row.CompletionReason
 			deliveryAfter := row.DeliveryAfter
-			if transition.Next == domain.TaskCompleted && row.Lifecycle == string(domain.TaskOpen) {
+			if transition.Completes {
 				completedAt = sql.NullTime{Time: now, Valid: true}
 				reason = op.Reason
 			}
@@ -437,6 +437,11 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 			_, err = q.UpdateTaskWorkflow(ctx, gen.UpdateTaskWorkflowParams{TaskID: op.TaskID, ExpectedRevision: row.Revision, Lifecycle: string(transition.Next), PreviousLifecycle: previous, Epoch: epoch, CompletionReason: reason, CompletedAt: completedAt, DeliveryAfter: deliveryAfter, UpdatedAt: now})
 			if err != nil {
 				return err
+			}
+			if transition.Completes {
+				if err := q.RecordTaskCompletion(ctx, op.TaskID); err != nil {
+					return err
+				}
 			}
 			if err := q.ProjectTaskLifecycleToSession(ctx, gen.ProjectTaskLifecycleToSessionParams{TaskID: domain.SessionID(op.TaskID), Archived: transition.Next == domain.TaskArchived, UpdatedAt: now, AdvanceGeneration: boolInt64(transition.NewEpoch)}); err != nil {
 				return err

@@ -2,14 +2,21 @@ package domain
 
 import "time"
 
+// TaskCompletionSource identifies the local per-project task journal.
+const TaskCompletionSource = "ao.task.completed"
+
+// StandaloneTaskScope is the desktop navigation scope for projectless tasks.
+const StandaloneTaskScope = "__standalone__"
+
 // AutomationTrigger selects either the definition's existing timer fields or
 // an event subscription. Omitted triggers on legacy requests mean timer.
 type AutomationTrigger struct {
-	Kind    string           `json:"kind" enum:"timer,event"`
-	Source  string           `json:"source,omitempty"`
-	Scope   string           `json:"scope,omitempty"`
-	Match   string           `json:"match,omitempty" enum:"all,any"`
-	Filters []EventPredicate `json:"filters,omitempty"`
+	Permission string           `json:"permission,omitempty" description:"Read permission granted only to this automation for the selected source and scope. Must match the catalog."`
+	Kind       string           `json:"kind" enum:"timer,event"`
+	Source     string           `json:"source,omitempty"`
+	Scope      string           `json:"scope,omitempty"`
+	Match      string           `json:"match,omitempty" enum:"all,any"`
+	Filters    []EventPredicate `json:"filters,omitempty"`
 }
 
 // EventValue has exactly one populated member. No string coercion or
@@ -36,10 +43,13 @@ type EventField struct {
 
 // EventSource describes one host-registered stream. Required predicates always apply.
 type EventSource struct {
-	ID       string           `json:"id"`
-	Scope    string           `json:"scope"`
-	Fields   []EventField     `json:"fields"`
-	Required []EventPredicate `json:"required,omitempty"`
+	Permission              string           `json:"permission,omitempty"`
+	ExcludeAutomationOrigin bool             `json:"excludeAutomationOrigin,omitempty"`
+	Examples                []SourceEvent    `json:"examples,omitempty" description:"Synthetic samples for match preview, including ineligible events."`
+	ID                      string           `json:"id"`
+	Scope                   string           `json:"scope"`
+	Fields                  []EventField     `json:"fields"`
+	Required                []EventPredicate `json:"required,omitempty"`
 }
 
 // Stream identifies the cursor and deduplication namespace. Neither part may contain @.
@@ -48,6 +58,7 @@ func (s EventSource) Stream() string { return s.ID + "@" + s.Scope }
 // SourceEvent contains only safe, public data. Identity is stable across
 // overlapping pages even for late arrivals or corrected event timestamps.
 type SourceEvent struct {
+	Sequence   int64                 `json:"-"` // Local journal fence. Never accepted from clients or included in briefs.
 	ID         string                `json:"id"`
 	OccurredAt time.Time             `json:"occurredAt"`
 	Fields     map[string]EventValue `json:"fields"`
@@ -92,6 +103,7 @@ type SourcePosition struct {
 
 // EventCheck records a committed match or the reason an event was skipped.
 type EventCheck struct {
+	Event     *SourceEvent    `json:"event,omitempty" description:"Public completion facts at the time of the check, including the stable task link."`
 	Sequence  int64           `json:"sequence"`
 	Revision  int64           `json:"revision"`
 	Stream    string          `json:"stream"`

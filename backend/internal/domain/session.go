@@ -442,6 +442,9 @@ type SessionRecord struct {
 	// cannot change them.
 	TaskLifecycle   TaskLifecycle `json:"-"`
 	TaskOperationID string        `json:"-"`
+	// SpawnParentID identifies the creator only while inserting or promoting a
+	// session. It conveys automation ancestry without sharing task ownership.
+	SpawnParentID SessionID `json:"-"`
 	// TaskParentID marks a non-owning session sharing its parent task checkout.
 	TaskParentID      SessionID `json:"taskParentId,omitempty"`
 	TaskAgentLocked   bool      `json:"taskAgentLocked,omitempty"`

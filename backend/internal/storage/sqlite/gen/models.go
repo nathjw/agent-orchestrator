@@ -185,6 +185,10 @@ type AutomationEvent struct {
 	Payload  string
 }
 
+type AutomationQueueOrigin struct {
+	ItemID string
+}
+
 type AutomationRequest struct {
 	RequestID   string
 	Fingerprint string
@@ -234,6 +238,15 @@ type AutomationRunCreation struct {
 	CreatedAt    time.Time
 }
 
+type AutomationSessionOrigin struct {
+	SessionID string
+}
+
+type AutomationSessionParent struct {
+	Child  string
+	Parent sql.NullString
+}
+
 type AutomationSource struct {
 	Stream      string
 	Generation  int64
@@ -250,6 +263,7 @@ type AutomationSubscription struct {
 	Stream       string
 	Baseline     bool
 	Checkpoint   int64
+	StartAfter   int64
 }
 
 type AutomationVersion struct {
@@ -1314,6 +1328,17 @@ type TaskAutoMerge struct {
 	Revision int64
 	State    string
 	Reason   string
+}
+
+type TaskCompletionEvent struct {
+	Sequence         int64
+	Scope            string
+	TaskID           string
+	Epoch            int64
+	TaskType         string
+	Reason           string
+	AutomationOrigin bool
+	CompletedAt      time.Time
 }
 
 type TaskCostHold struct {
