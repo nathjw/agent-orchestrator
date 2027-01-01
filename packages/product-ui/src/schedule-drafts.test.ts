@@ -35,12 +35,14 @@ it("never renews Pending access through a draft edit or workspace move", () => {
 
 it("applies per-run overrides before release and automation event restrictions without changing the version", () => {
 	const saved = { ...grant, markPending: true };
-	expect(grantForRun(undefined, { markPendingOverride: true })).toBeUndefined();
-	expect(grantForRun(saved, { markPendingOverride: null })).toEqual(saved);
-	expect(grantForRun(grant, { markPendingOverride: true })).toEqual(saved);
-	expect(grantForRun(saved, { markPendingOverride: false })?.markPending).toBe(false);
+	const version = { enabled: true, draftGrant: saved };
+	expect(grantForRun({ enabled: true }, { markPendingOverride: true })).toBeUndefined();
+	expect(grantForRun({ ...version, enabled: false }, { markPendingOverride: true })).toBeUndefined();
+	expect(grantForRun(version, { markPendingOverride: null })).toEqual(saved);
+	expect(grantForRun({ enabled: true, draftGrant: grant }, { markPendingOverride: true })).toEqual(saved);
+	expect(grantForRun(version, { markPendingOverride: false })?.markPending).toBe(false);
 	for (const restriction of [{ releasedFrom: 2 }, { automationOrigin: true }]) {
-		expect(grantForRun(saved, { ...restriction, markPendingOverride: true })).toEqual(grant);
+		expect(grantForRun(version, { ...restriction, markPendingOverride: true })).toEqual(grant);
 	}
 	expect(saved.markPending).toBe(true);
 });

@@ -10,7 +10,7 @@ type Evidence = {
 
 export function AttemptReview({ previous, original, current }: { previous: Evidence; original: Evidence; current: Settings }) {
 	if (!original.settings) return <p role="alert">Original settings unavailable.</p>;
-	const draftGrant = grantForRun(original.settings.draftGrant, original.run);
+	const draftGrant = grantForRun(original.settings, original.run);
 	const changes = differences({ ...original.settings, draftGrant }, current, original.turn?.effectiveApprovalMode);
 	return <>
 		<strong>Original trigger · v{original.settings.revision}</strong>

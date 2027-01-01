@@ -71,7 +71,7 @@ function display(key: Field, row: AutomationVersion) {
 export function VersionFacts({ row, run, effective }: { row: AutomationVersion; run: DraftRun; effective?: string }) {
 	return <dl className="review-facts">
 		<LaunchFacts row={row} effective={effective} />
-		{(row.target === "standalone" || row.target === "worktree") && <Fact icon={Layers} name="Work items">{runDraftPermission(row.draftGrant, run)}</Fact>}
+		{(row.target === "standalone" || row.target === "worktree") && <Fact icon={Layers} name="Work items">{runDraftPermission(row, run)}</Fact>}
 		{(row.target === "worktree" || row.target === "standalone") &&
 			<Fact icon={Folder} name="Workspace" note={conversationLabel(row)}>{row.projectId || "No repository"}</Fact>}
 		{row.checkpointName && <Fact icon={Layers} name="Saved file">{row.checkpointName}</Fact>}

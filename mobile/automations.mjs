@@ -1142,6 +1142,8 @@ async function checkControls({ page, button, shot, before, back }) {
 	const fileWrites = await page.evaluate(() => {
 		const { definition, history, writes } = window.controls;
 		history.splice(0, 2);
+		definition.draftGrant = { hostId: "lab", projectId: "lab-0", laneId: "triage", maxDrafts: 2,
+			expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex", agentConfig: { model: "gpt-5.4", permissions: "default" } } };
 		definition.latestRun = history[0];
 		window.ordered("");
 		return writes.splice(0);
@@ -1191,12 +1193,19 @@ async function checkControls({ page, button, shot, before, back }) {
 	await button("Stop run").tap();
 	await confirm("Stop run").tap();
 	await page.getByText(/Cancelled · v2/).waitFor();
+	await button(/Saved instructions · v2/).tap();
+	await sheet.getByText(/No work items/).waitFor();
+	await back();
+	await button("Retry run").tap();
+	await sheet.getByText(/Original trigger · v2/).waitFor();
+	assert.match(await sheet.innerText(), /No work items/);
+	assert.doesNotMatch(await sheet.innerText(), /Work items ·|Drafts only/);
+	await back();
 	await back();
 	await page.evaluate(() => {
 		const { definition, history } = window.controls;
 		definition.enabled = true;
-		definition.draftGrant = { markPending: true, hostId: "lab", projectId: "lab-0", laneId: "triage", maxDrafts: 2,
-			expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex", agentConfig: { model: "gpt-5.4", permissions: "default" } } };
+		definition.draftGrant.markPending = true;
 		Object.assign(history.find(run => run.id === "denied"), { source: "event", automationOrigin: true });
 		window.ordered("");
 	});

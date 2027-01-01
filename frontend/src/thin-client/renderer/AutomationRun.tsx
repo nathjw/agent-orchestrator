@@ -204,7 +204,7 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 					<p>Account · {settings.accountId || "Default login"}</p>
 					{settings.approvalMode && <p>Saved policy · {policyLabel(settings.harness, settings.approvalMode)}</p>}
 					{scheduled && <p>{memoryLabel(settings)}</p>}
-					{settings.draftGrant && detail && <p>{runDraftPermission(settings.draftGrant, detail.run)}</p>}
+					{settings.draftGrant && detail && <p>{runDraftPermission(settings, detail.run)}</p>}
 				</> : "Unavailable"}
 			</div></li>
 			{turn && !failedLaunch && <li><MessageSquare /><div>

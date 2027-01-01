@@ -2068,9 +2068,10 @@ it.each(["prompt", "memories", "workspace", "chat and file"])("reviews continued
 	else expect(writes[0]).toMatchObject({ prompt: "Check updated files" });
 });
 
-async function invocationLibrary(accountId = "work", { file = false, checkpointPreview, automationOrigin, markPendingOverride, ...overrides }: Partial<Automation> & {
+async function invocationLibrary(accountId = "work", { file = false, checkpointPreview, automationOrigin, markPendingOverride, manual = markPendingOverride !== undefined, ...overrides }: Partial<Automation> & {
 	file?: boolean;
 	automationOrigin?: boolean;
+	manual?: boolean;
 	markPendingOverride?: boolean;
 	checkpointPreview?: () => Promise<Response>;
 } = {}) {
@@ -2079,13 +2080,13 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 	const login = { ...account, id: accountId || "device-codex", device: true, loggedIn: true, orgId: "lab" };
 	const fresh = { ...login };
 	const saved = { ...item, automationId: item.id, savedAt: item.createdAt };
-	const old = markPendingOverride !== undefined ? { ...saved } :
+	const old = manual ? { ...saved } :
 		{ ...saved, effort: "high", revision: 1, useMemories: false, memoryScope: "" };
 	const run = { id: "original", automationId: item.id, status: "failed" as const, scheduledFor: item.createdAt,
 		attemptCount: 1, sessionId: "worker", revision: old.revision };
 	const original: RunDetail = { settings: old,
 		run: { ...run, createdAt: item.createdAt, updatedAt: item.createdAt,
-			...(markPendingOverride !== undefined && { markPendingOverride, source: "manual" }),
+			...(manual && { markPendingOverride, source: "manual" }),
 			...(automationOrigin && { source: "event", automationOrigin }) },
 		turn: { id: run.id, sessionId: "worker", turnId: "turn-1", outcome: "failed", truncated: false, artifacts: [],
 			startedAt: item.createdAt, finishedAt: item.updatedAt, error: "Scheduled Chat unexpectedly requested human approval or input." } };
@@ -2250,6 +2251,21 @@ it("limits an automation-originated retry while allowing Run now on the same eve
 	expect(screen.getByRole("dialog")).toHaveTextContent("Drafts only");
 	expect(screen.getByRole("dialog")).not.toHaveTextContent("pick them up immediately");
 	expect(screen.getByRole("dialog")).not.toHaveTextContent("Work items ·");
+});
+
+it("shows no draft access for a paused manual run and no permission change on its same-revision retry", async () => {
+	const { user } = await invocationLibrary("work", { enabled: false, draftGrant: grant, manual: true });
+	await user.click(await screen.findByRole("button", { name: /unexpectedly requested/ }));
+	await screen.findByText(/No approval is pending/);
+	await user.click(button("Exact settings · v3"));
+	expect.soft(screen.getByRole("dialog")).toHaveTextContent("No work items");
+	expect.soft(screen.getByRole("dialog")).not.toHaveTextContent("Drafts only");
+	back();
+	await user.click(button("Retry run"));
+	const retry = screen.getByRole("dialog");
+	expect(retry).toHaveTextContent("Original trigger · v3");
+	expect(retry).toHaveTextContent("No work items");
+	expect(retry).not.toHaveTextContent("Work items ·");
 });
 
 it("shows Pending restored on retry when the original manual run opted out on the same revision", async () => {
@@ -3220,16 +3236,16 @@ it("fixes the project owner and blocks invalid lanes or archived draft destinati
 	expect(button("Save changes")).toBeDisabled();
 });
 
-it("shows the manual run override in its exact settings while keeping the saved version draft-only", async () => {
-	const version = { ...saved, draftGrant: grant };
+it.each([true, false])("separates manual run permissions from the saved draft-only version (enabled=%s)", async enabled => {
+	const version = { ...saved, enabled, draftGrant: grant };
 	const { user } = await historyPage([{ ...finished, settings: version,
-		run: { ...finished.run, source: "manual", markPendingOverride: true } }],
+		run: { ...finished.run, source: "manual", markPendingOverride: enabled ? true : undefined } }],
 		url => url.pathname.endsWith("/versions") ? json({ versions: [version] }) : undefined);
 	await user.click(screen.getByRole("tab", { name: "Runs" }));
 	await user.click(await screen.findByRole("button", { name: /Three findings/ }));
 	await user.click(await screen.findByText("Exact settings · v1"));
 	const brief = screen.getByRole("dialog");
-	expect(brief).toHaveTextContent("pick them up immediately");
+	expect(brief).toHaveTextContent(enabled ? "pick them up immediately" : "No work items");
 	expect(brief).not.toHaveTextContent("Drafts await human approval");
 	back();
 	back();

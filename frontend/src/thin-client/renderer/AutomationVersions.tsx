@@ -25,7 +25,7 @@ type Field = keyof typeof fields;
 const keys = Object.keys(fields) as Field[];
 
 function value(version: Version, field: Field, run?: DraftRun) {
-	if (field === "draftGrant") return run ? runDraftPermission(version.draftGrant, run) : draftPermission(version.draftGrant);
+	if (field === "draftGrant") return run ? runDraftPermission(version, run) : draftPermission(version.draftGrant);
 	if (field === "trigger") {
 		const trigger = version.trigger;
 		if (!trigger || trigger.kind === "timer") return "Timer";

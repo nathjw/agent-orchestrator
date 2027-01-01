@@ -57,15 +57,18 @@ export type DraftRun = {
 	automationOrigin?: boolean;
 };
 
-// Mirror AutomationDraftGrant.ForRun without modifying the pinned version.
-export function grantForRun(grant: DraftGrant | undefined, run: DraftRun) {
-	if (!grant) return;
+type PinnedSettings = { enabled: boolean; draftGrant?: DraftGrant };
+
+// Dispatch withholds the saved grant on paused revisions, even for manual
+// runs and retries. Apply ForRun restrictions only to an offered grant.
+export function grantForRun({ enabled, draftGrant: grant }: PinnedSettings, run: DraftRun) {
+	if (!enabled || !grant) return;
 	if (run.releasedFrom != null || run.automationOrigin) return draftsOnly(grant);
 	return run.markPendingOverride == null ? grant : { ...grant, markPending: run.markPendingOverride };
 }
 
-export function runDraftPermission(grant: DraftGrant | undefined, run: DraftRun) {
-	const effective = grantForRun(grant, run);
+export function runDraftPermission(settings: PinnedSettings, run: DraftRun) {
+	const effective = grantForRun(settings, run);
 	const reason = run.releasedFrom != null ? "Released run" : run.automationOrigin ? "Automation event" :
 		run.markPendingOverride != null ? "Run override" : undefined;
 	return (effective && reason ? reason + " · " : "") + draftPermission(effective);
