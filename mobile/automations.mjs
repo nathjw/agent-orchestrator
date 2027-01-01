@@ -323,6 +323,7 @@ export async function checkAutomations({ page, button, before, capture, back, un
 	await button("Menu").tap();
 	await page.locator(".drawer .sheet-content").evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
 	if (process.argv.includes("--proposals")) return checkProposals({ page, button, back, shot, unfold, before });
+	if (process.argv.includes("--github-events")) return checkWorkflowEvents({ page, button, back, shot, before, unfold });
 	if (process.argv.includes("--events")) {
 		await button("Automations").tap();
 		return checkEvents({ page, button, back, shot, before, metrics, unfold });
@@ -1805,4 +1806,106 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 	assert.equal(move.projectId, "lab-0");
 	assert.deepEqual(move.draftGrant, sent.draftGrant);
 	console.log("Draft access, effort, receipt deletion, revocation, legacy replay, concurrent revocation and workspace reselection passed");
+}
+
+async function checkWorkflowEvents({ page, button, back, shot, before, unfold }) {
+	await page.evaluate(() => {
+		const at = "2026-12-16T22:28:50Z";
+		const scope = "a".repeat(64);
+		const id = "9007199254740993";
+		const source = "github.workflow.completed";
+		const health = { succeededAt: at, checkedAt: at, gaps: 0, more: false };
+		const examples = ["failure", "success"].map((conclusion, i) => ({
+			id: "982/" + (i + 1), occurredAt: at, fields: { workflowId: { text: "1" }, runId: { text: "982" }, attempt: { integer: i + 1 },
+				branch: { text: "main" }, event: { text: "push" }, conclusion: { text: conclusion }, headSha: { text: "01234567".repeat(5) },
+				runLink: { text: "https://github.com/tools/app/actions/runs/982/attempts/" + (i + 1) } },
+		}));
+		const root = { id: source, scope, resource: "tools/app", discoverWorkflows: true, permission: "automation.github-actions.read", examples,
+			fields: ["conclusion", "branch", "event", "workflowId", "runLink"].map(name => ({ name, type: "text", operators: ["equals", "differs"] })) };
+		window.inspection = true;
+		window.taskSources = [{ source: root, health }];
+		const previous = window.automationReply;
+		window.automationReply = (op, args, reply) => {
+			const ok = body => { reply({ status: 200, body }); return true; };
+			const child = window.taskSources[1];
+			if (op === "discoverAutomationWorkflows") return ok(args.body.kind === "repositories" ?
+				{ health, repositories: [{ id: "42", name: root.resource, scope }] } :
+				{ health, repositoryId: "42", repository: root.resource, workflows: [{ id, scope: scope + "." + id, name: "Build", path: "build.yml" }] });
+			if (op === "previewAutomationEvents") {
+				window.previewed = args.body;
+				return ok({ decisions: [{ matched: true, reason: "matched" }, { matched: false, reason: "filter" }] });
+			}
+			if (op === "createAutomation") window.taskSources.push({ source: { ...root, workflowId: id, discoverWorkflows: false,
+				scope: scope + "." + id, examples: window.previewed.samples }, health: { ...health, nextPollAt: "2026-12-16T22:30:00Z" } });
+			if (op === "listAutomationChecks") return ok({ checks: examples.map((event, i) => ({
+				sequence: 2 - i, revision: 1, event: { ...event, fields: { ...event.fields, workflowId: { text: id } } },
+				eventId: event.id, stream: source + "@" + child.source.scope, checkedAt: at, reason: i ? "filter" : "matched",
+			})) });
+			if (op === "testAutomationSource") return ok(health);
+			if (op === "resyncAutomationSource") {
+				window.resynced = args.body;
+				child.health = { ...health, gaps: 2 };
+				return ok(child.health);
+			}
+			return previous(op, args, reply);
+		};
+	});
+	await button("Automations").tap();
+	await button("New automation").tap();
+	await page.getByRole("textbox", { name: "Title", exact: true }).fill("Build failure triage");
+	await page.getByRole("textbox", { name: "Instructions", exact: true }).fill("Investigate the failure.");
+	await button(/^Weekdays/).tap();
+	if (before) return shot("github-before");
+	const select = (name, value) => page.getByRole("combobox", { name, exact: true }).selectOption(value);
+	await select("Trigger", "github");
+	await select("Repository", "a".repeat(64));
+	await select("Workflow", "a".repeat(64) + ".9007199254740993");
+	await button("Add filter").tap();
+	await select("Value", "failure");
+	await shot("github-trigger");
+	await button("Test filters").tap();
+	await page.getByText(/Would run · failure/).waitFor();
+	await page.getByText(/Skipped · success/).waitFor();
+	await shot("github-preview");
+	assert.equal(await page.evaluate(() => window.previewed.samples[0].fields.workflowId.text), "9007199254740993");
+	await back();
+	await button("Close Trigger").tap();
+	await button("Create automation").tap();
+	await button("Checks").tap();
+	await page.getByText("Run 982 · Attempt 2").waitFor();
+	await shot("github-checks");
+	assert.equal(await page.locator(".event-check a").count(), 0);
+	await back();
+	await button("Event sources").tap();
+	await page.getByText(/Used by 1 automation/).waitFor();
+	await shot("github-sources");
+	await button("Check access").tap();
+	await page.getByText(/Access verified/).waitFor();
+	await button("Menu").tap();
+	await button("Settings").tap();
+	await page.getByText("Light", { exact: true }).tap();
+	await back();
+	await page.evaluate(() => { window.taskSources[1].health.failure = "rate_limited"; window.ordered(""); });
+	await page.getByText(/rate limit to reset/).waitFor();
+	assert.equal(await page.getByText(/Access verified/).count(), 0);
+	await shot("github-throttled");
+	await page.evaluate(() => {
+		Object.assign(window.taskSources[1].health, { gaps: 2, failure: "history_expired", resyncRequired: true });
+		window.ordered("");
+	});
+	await button("Review resync").tap();
+	await shot("github-resync");
+	await back();
+	assert.equal(await page.evaluate(() => window.resynced), undefined);
+	await button("Review resync").tap();
+	await button("Resume from now").tap();
+	await page.getByText(/Resync accepted/).waitFor();
+	assert.deepEqual(await page.evaluate(() => window.resynced), {
+		expectedGaps: 2, source: "github.workflow.completed", scope: "a".repeat(64) + ".9007199254740993",
+	});
+	await unfold();
+	await button(/Build failure triage/).tap();
+	await button("Checks").tap();
+	await page.getByText("Run 982 · Attempt 1").waitFor();
+	console.log("GitHub workflow, host samples, checks, rate limit, gap confirmation and split navigation passed");
 }

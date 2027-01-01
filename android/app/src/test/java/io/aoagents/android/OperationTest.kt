@@ -79,6 +79,42 @@ class OperationTest {
         }
     }
 
+    @Test fun workflowOperationsUseOnlyBoundedHostScopesAndConfirmedGaps() {
+        val root = "a".repeat(64)
+        val scope = "$root.9007199254740993"
+        val source = mapOf("source" to "github.workflow.completed", "scope" to scope)
+        val discovery = mapOf("kind" to "workflows", "scope" to root, "page" to 200.0)
+        fun call(name: String, body: Map<*, *>) = Operation.from(url, name, mapOf("body" to body))
+        val resync = source + ("expectedGaps" to 2.0)
+        val calls = listOf(Triple("discoverAutomationWorkflows", discovery, "workflows"),
+            Triple("testAutomationSource", source, "test"), Triple("resyncAutomationSource", resync, "resync"))
+        for ((name, body, suffix) in calls) {
+            val result = call(name, body)
+            assertEquals("/api/v1/automations/sources/$suffix", result.url.encodedPath)
+            assertEquals(suffix != "resync", result.jsonRead)
+            assertEquals(body, json.fromJson(result.post!!))
+            for (bad in listOf("url" to "https://github.com", "token" to "abc", "scope" to "../x", "source" to "other",
+                "page" to 201.0, "page" to 0.5, "expectedGaps" to -1.0))
+                assertThrows(Exception::class.java) { call(name, body + bad) }
+        }
+        assertThrows(Exception::class.java) { call("resyncAutomationSource", source) }
+        assertThrows(Exception::class.java) { call("resyncAutomationSource", resync + ("scope" to root)) }
+        val rule = mapOf("field" to "conclusion", "operator" to "equals", "value" to mapOf("text" to "failure"))
+        val trigger = source + mapOf("kind" to "event", "match" to "all", "permission" to "automation.github-actions.read", "filters" to listOf(rule))
+        val fields = mapOf("workflowId" to mapOf("text" to "9007199254740993"), "attempt" to mapOf("integer" to 2.0))
+        val sample = mapOf("id" to "1/2", "occurredAt" to "2026-12-10T10:00:00Z", "fields" to fields)
+        val preview = mapOf("trigger" to trigger, "samples" to listOf(sample))
+        assertTrue(call("previewAutomationEvents", preview).jsonRead)
+        val create = mapOf("kind" to "worker", "target" to "standalone", "trigger" to trigger, "enabled" to true,
+            "prompt" to "Triage", "displayName" to "Build", "requestId" to "a", "harness" to "codex", "approvalMode" to "default",
+            "useMemories" to false, "memoryScope" to "")
+        assertFalse(call("createAutomation", create).jsonRead)
+        for (bad in listOf("scope" to root, "permission" to "automation.task-completions.read", "scope" to "$root.0",
+            "filters" to listOf(rule + ("field" to "runLink")), "filters" to listOf(rule + ("field" to "taskId"))))
+            assertThrows(Exception::class.java) { call("createAutomation", create + ("trigger" to trigger + bad)) }
+        assertThrows(Exception::class.java) { call("previewAutomationEvents", preview + ("trigger" to trigger + ("scope" to "$root.1"))) }
+    }
+
     @Test fun taskCompletionPreviewAndWritesAreScopedAndTyped() {
         val rule = mapOf("field" to "epoch", "operator" to "differs", "value" to mapOf("integer" to 2.0))
         val trigger = mapOf("kind" to "event", "source" to "ao.task.completed", "scope" to "lab", "match" to "any",

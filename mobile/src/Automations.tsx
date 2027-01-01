@@ -1,6 +1,8 @@
+import { EventSources } from "../../packages/product-ui/src/EventSources";
+import { workflowSource } from "../../packages/product-ui/src/workflow-source";
 import { cleanRun, conversationIssue, nextConversation } from "../../packages/product-ui/src/schedule-conversation";
 import { draftPermission } from "../../packages/product-ui/src/schedule-drafts";
-import { checksPage, completion, knownTaskTrigger, sourceFor, taskTrigger, timer, triggerLabel } from "./automationEvents";
+import { checksPage, completion, knownEventTrigger, sourceFor, supportedTrigger, timer, triggerLabel } from "./automationEvents";
 import { CheckRows, EventStatus } from "./AutomationChecks";
 import { conversationSummary, disposable, setupFailure, workspaceFields } from "../../packages/product-ui/src/schedule-workspace";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
@@ -35,16 +37,17 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 	const scope = { project, form: "Automations" };
 	const [filter, choose] = useView(scope, "project", "*");
 	const [search, find] = useView(scope, "search", "");
-	const author = useAuthoring(client);
+	const author = useAuthoring(client, undefined, true);
 	const [section, switchTo] = useView(scope, "section", "Schedules");
 	const controls = author.catalog.value?.runControls && author.catalog.verified;
 	const archived = controls && section === "Archive";
 	const feed = controls && section === "All runs";
-	const list = { ...scope, version: archived ? "archive/list" : filter };
+	const sources = section === "Event sources";
+	const list = { ...scope, version: sources ? "sources/list" : archived ? "archive/list" : filter };
 	// General Chat (empty ID) and IDs beyond the bridge limit both need
 	// local filtering over the host's unfiltered pages.
 	const query = useAutomationPages(feed ? undefined : client, list, (api, signal, cursor) =>
-		definitions(api, signal, cursor, !archived && bridgeIdentifier(filter) ? filter : undefined, archived));
+		definitions(api, signal, cursor, !archived && !sources && bridgeIdentifier(filter) ? filter : undefined, archived));
 	const projects = Array.from(names, ([id, name]): [string, string] => [id, id ? name : "No repository"]);
 	const create = author.c && modes(author.c).length > 0;
 	const term = search.trim().toLowerCase();
@@ -52,10 +55,47 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 		row.displayName.toLowerCase().includes(term)) ?? [];
 	const filtered = !archived && filter !== "*" || !!term;
 	const clear = () => { choose("*"); find(""); };
-	const tabs = controls && <div className="tabs" role="group" aria-label="Automation library">
-		{["Schedules", "All runs", "Archive"].map(value => <button key={value} aria-pressed={section === value}
+	const sections = ["Schedules"];
+	if (controls) sections.push("All runs", "Archive");
+	if (author.sources.value || sources) sections.push("Event sources");
+	const tabs = sections.length > 1 && <div className="tabs" role="group" aria-label="Automation library">
+		{sections.map(value => <button key={value} aria-pressed={section === value}
 			onClick={() => { switchTo(value); find(""); }}>{value}</button>)}
 	</div>;
+	if (sources) {
+		const refresh = () => { author.sources.refresh(); query.refreshFromHead(); };
+		return <>
+			<ScreenHeader title="Event sources" notice={host.label} />
+			{tabs}
+			<ReadingPane scope={list} label="Event sources" refresh={refresh}>
+				<section className="schedules event-sources">
+					<button className="ghost" disabled={!client} onClick={refresh}>Refresh connections</button>
+					<ReadStatus query={author.sources} client={client} name="event sources" reconnect={reconnect} />
+					<ReadStatus query={query} client={client} name="automations" />
+					{query.value?.cursor && <button className="ghost" disabled={!query.verified || query.loading} onClick={query.more}>Load more consumers</button>}
+					{author.sources.value && <EventSources owner={client} key={JSON.stringify([client?.scope, client?.continuity])}
+						entries={author.sources.value} items={query.value?.rows ?? []} refresh={refresh}
+						current={author.sources.verified && query.verified && !query.value?.cursor && author.ready}
+						check={async (scope, expectedGaps) => {
+							if (!client) throw new Error();
+							const body = { source: workflowSource, scope } as const;
+							if (expectedGaps === undefined) return (await client.read("testAutomationSource", { body })).body;
+							const guard = client.guard("", []);
+							try {
+								return (await client.write("resyncAutomationSource", { body: { ...body, expectedGaps } }, guard)).body;
+							} finally { guard.dispose(); }
+						}}
+						consumer={item => <button className="task-row" key={item.id} data-anchor={item.id} data-created={item.createdAt}
+							onClick={e => nav.select({ kind: "automation", automationId: item.id, projectId: item.projectId, createdAt: item.createdAt }, e.currentTarget)}>
+							<span>{item.displayName}<small>{item.enabled ? "Active" : "Paused"}</small></span><ChevronRight /></button>}
+						button={(label, click, disabled) => <button className="ghost" disabled={disabled} onClick={click}>{label}</button>}
+						confirm={(description, cancel, proceed, disabled) => <Sheet title="Resume from now?" subtitle={host.label} close={cancel}
+							actions={<><button className="secondary" onClick={cancel}>Cancel</button><button disabled={disabled} onClick={proceed}>Resume from now</button></>}>
+							<p>{description}</p></Sheet>} />}
+				</section>
+			</ReadingPane>
+		</>;
+	}
 	if (feed) return <>
 		<ScreenHeader title="All runs" notice={host.label} />
 		{tabs}
@@ -83,7 +123,7 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 					return !!group.length && <Fragment key={String(enabled)}>
 						<h3>{archived ? "Archived" : enabled ? "Active" : "Paused"}</h3>
 						<div className="schedule-rows">{group.map(row => {
-							const label = timer(row.trigger) ? scheduleLabel(row.rrule) : triggerLabel(row.trigger);
+							const label = timer(row.trigger) ? scheduleLabel(row.rrule) : triggerLabel(row.trigger, client);
 							const selected = nav.automation;
 							return <button className="task-row" key={row.id} data-anchor={row.id} data-created={row.createdAt}
 								aria-pressed={selected?.automationId === row.id && selected.createdAt === row.createdAt}
@@ -171,7 +211,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	}, [query.verified, definition, target, nav]);
 	const event = definition && !timer(definition.trigger) ? definition.trigger : undefined;
 	const author = useAuthoring(client, target, !!event);
-	const source = event?.kind === "event" && event.source === completion ? sourceFor(author.sources.value, event.scope) : undefined;
+	const source = event?.kind === "event" && (event.source === completion || event.source === workflowSource) ? sourceFor(author.sources.value, event.scope, event.source === workflowSource) : undefined;
 	const standalone = definition?.target === "standalone";
 	const canEdit = definition && author.c && !!editable(definition, author.c, author.entries);
 	if (standalone) projectLabel = "No repository";
@@ -183,7 +223,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const versions = tab === "Versions" && support?.versions;
 	const showContext = definition?.kind === "worker" && !definition.mode && (standalone || definition.target === "worktree") && (support?.context || !!definition?.checkpointName || !!definition.continueConversation);
 	const context = tab === "Run context" && showContext;
-	const showChecks = event?.source === completion && event.kind === "event";
+	const showChecks = (event?.source === completion || event?.source === workflowSource) && event.kind === "event";
 	const checks = showChecks && tab === "Checks";
 	const checkScope = { ...scope, form: "automation-checks" };
 	const decisions = useAutomationPages(!target.run && checks && query.verified ? client : undefined,
@@ -192,7 +232,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const chatSource = useConversationSource(detailed && (overview || context) && !author.visible && !target.run && query.verified ? client : undefined, definition);
 	const contextProblem = author.c && definition && conversationIssue(author.c.agents.find(a => a.harness === definition.harness), definition, definition);
 	const controllable = (support?.runControls || support?.context) && author.catalog.verified && definition &&
-		(timer(definition.trigger) || knownTaskTrigger(event)) &&
+		(timer(definition.trigger) || knownEventTrigger(event)) &&
 		Number.isSafeInteger(definition.revision) && definition.revision > 0 && definition.kind === "worker" && !definition.mode &&
 		(standalone && !definition.projectId || definition.target === "worktree" && bridgeIdentifier(definition.projectId));
 	const controls = controllable && support.runControls;
@@ -238,7 +278,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 		<ChevronDown />Load older runs</button>;
 	const status = <ReadStatus query={query} name="automation" client={client} />;
 	const controlProps = controllable && definition && { caps: author.c, regular: support.runControls, detailed, contextSupport: support.context, client, row: definition, target, nav, agent, host: host.label,
-		sourceUnavailable: !!event && !taskTrigger(event, author.entries),
+		sourceUnavailable: !!event && !supportedTrigger(event, author.entries),
 		edit: canEdit ? () => author.start(definition) : undefined };
 	const editor = author.visible && <AutomationEditor author={author} draft={author.visible} host={host.label} row={definition}
 		reset={controlProps && <AutomationControls {...controlProps} context current={query.verified} />}

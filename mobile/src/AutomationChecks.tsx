@@ -1,6 +1,7 @@
+import { healthLabel, attemptReference, attemptTitle, guidance, workflowFacts, workflowSource } from "../../packages/product-ui/src/workflow-source";
 import { useLayoutEffect, useRef, useState } from "react";
 import { CircleCheck, CirclePause, Minus, Radio } from "lucide-react";
-import { completion, reasonLabel, scopeName, taskTrigger, triggerLabel } from "./automationEvents";
+import { completion, reasonLabel, scopeName, supportedTrigger, triggerLabel } from "./automationEvents";
 import { bridgeIdentifier, scheduleClock, validRun, type Schedule } from "./automationModel";
 import { type Automation, type EventCheck, type EventEntry, type PairedClient } from "./client";
 import { taskRoute, valid } from "./discovery";
@@ -15,23 +16,24 @@ export function EventStatus({ row, entry, current, failed, client, refresh }: {
 }) {
 	const t = row.trigger;
 	const health = entry?.health;
-	const supported = current && entry && taskTrigger(t, [entry]);
+	const supported = current && entry && supportedTrigger(t, [entry]);
 	const time = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium", hour12: window.aoWindow?.hour24 === undefined ? undefined : !window.aoWindow.hour24 });
 	const pollTime = (value: string) => time.format(Date.parse(value));
 	const status = row.archivedAt ? "Archived" : !client ? "Offline" : failed ? "Source unavailable" : !current ? "Checking source…" :
-		!supported ? "Source unavailable" : !row.enabled ? "Polling paused" : health?.resyncRequired ? "Resync required" :
+		health?.resyncRequired ? "Coverage gap" : !supported ? "Source unavailable" : !row.enabled ? "Polling paused" : entry.source.workflowId ? healthLabel(entry.health) :
 			health?.failure ? "Poll failed" : "Listening";
 	return <>
 		<section className="next-schedule">
 			<span>{row.enabled ? <Radio /> : <CirclePause />}{status}</span>
-			<strong>{t?.kind === "event" && t.source === completion ? "When a task completes" : "Event trigger"}</strong>
-			<small>{triggerLabel(t)}</small>
+			<strong>{t?.source === workflowSource ? "When a workflow finishes" : t?.kind === "event" && t.source === completion ? "When a task completes" : "Event trigger"}</strong>
+			<small>{join(entry?.source.resource, triggerLabel(t, client))}</small>
 			{supported && <small>Read-only source · Polled by the host</small>}
 			{health && <>
 				<small>Last poll · {health.checkedAt ? pollTime(health.checkedAt) : "Pending"}</small>
 				<small>Next poll · {!row.enabled ? "Paused" : !supported ? "Unknown" : health.nextPollAt ? pollTime(health.nextPollAt) : "Host hasn’t supplied a time"}</small>
-				{health.failure && <p role="alert">{health.failure}</p>}
-				{(!supported || health.failure) && health.succeededAt && <small>Last successful poll · {pollTime(health.succeededAt)}</small>}
+				{t?.source === workflowSource && health.gaps > 0 && <small>Recorded coverage gaps · {health.gaps}</small>}
+				{t?.source === workflowSource ? guidance(health) && <p role="alert">{guidance(health)}</p> : health.failure && <p role="alert">{health.failure}</p>}
+				{(t?.source === workflowSource || !supported || health.failure) && health.succeededAt && <small>Last successful poll · {pollTime(health.succeededAt)}</small>}
 			</>}
 		</section>
 		{!supported && (current || failed || !client) && <><p className="hint">Saved rules are read-only until this host verifies the source.</p>
@@ -64,8 +66,8 @@ export function CheckRows({ rows, client, target, nav, detailed }: {
 				if (current()) nav.open(taskRoute(session), source, session.projectId || "");
 			} else if (row.runId) {
 				const { body: { run } } = await client.read("getAutomationRun", { automationId: target.automationId, runId: row.runId }, control.signal);
-				if (!validRun(run) || run.id !== row.runId || run.automationId !== target.automationId ||
-					run.revision !== row.revision && run.releasedFrom !== row.revision) throw new Error();
+				if (!validRun(run) || run.source !== "event" || run.id !== row.runId || run.automationId !== target.automationId ||
+					(run.releasedFrom ?? run.revision) !== row.revision) throw new Error();
 				const { id, scheduledFor, sessionId, revision } = run;
 				if (current()) nav.open({ ...target, run: { id, scheduledFor, sessionId, revision } }, source);
 			}
@@ -76,14 +78,22 @@ export function CheckRows({ rows, client, target, nav, detailed }: {
 	return <div className="schedule-rows">{rows.map(row => {
 		const fields = row.event?.fields;
 		const task = fields?.taskId?.text;
+		const github = row.stream.startsWith(workflowSource + "@");
+		const reference = github && attemptReference(row.event);
 		const epoch = fields?.epoch?.integer;
 		const project = fields?.projectId?.text;
 		const matched = row.reason === "matched";
 		return <div key={row.sequence} className="event-check" data-anchor={row.sequence} data-created={row.checkedAt}>
 			<span className="automation-instant">{matched ? <CircleCheck className="schedule-success" /> : <Minus />}
-				<strong>{task || row.eventId}</strong></span>
-			<small>{join(project ? scopeName(project) : row.stream, Number.isSafeInteger(epoch) && "Epoch " + epoch, "Filter v" + row.revision, time(row.checkedAt))}</small>
+				<strong>{github && attemptTitle(row.event) || task || row.eventId}</strong></span>
+			<small>{join(github ? "GitHub" : project ? scopeName(project) : row.stream, Number.isSafeInteger(epoch) && "Epoch " + epoch, "Filter v" + row.revision, time(row.checkedAt))}</small>
 			<span>{join(!matched && "Skipped", reasonLabel(row.reason, row.event), fields?.taskType?.text && capitalise(fields.taskType.text))}</span>
+			{github && <>
+				<small>{workflowFacts(row.event)}</small>
+				{fields?.headSha?.text && <small>Commit {fields.headSha.text}</small>}
+				{row.event && <small>Completed around {time(row.event.occurredAt)}</small>}
+				{reference && <span className="attempt-reference">{reference}</span>}
+			</>}
 			{task && project && bridgeIdentifier(task) && bridgeIdentifier(project) && row.stream === completion + "@" + project &&
 				<button className="ghost" disabled={!client} onClick={e => open(row, e.currentTarget, task)}>View source task</button>}
 			{row.runId && (detailed ? <button className="ghost" disabled={!client}

@@ -1,3 +1,4 @@
+import { attemptTitle } from "../../../../packages/product-ui/src/workflow-source";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useState } from "react";
 import { ChevronRight, CircleCheck, Minus, Zap } from "../../renderer/components/app-icons";
@@ -64,7 +65,7 @@ function CheckRow({ host, item, check, inspect, openTask, trigger, projectIssue 
 		<summary className="flex cursor-pointer items-center gap-2 rounded-md hover:bg-interactive-hover">
 			<Icon className={matched ? "size-4 shrink-0 text-success" : "size-4 shrink-0 text-muted-foreground"} />
 			<span className="min-w-0 flex-1">
-				<strong>{event?.fields?.taskId?.text || check.eventId}</strong>
+				<strong>{attemptTitle(event) || event?.fields?.taskId?.text || check.eventId}</strong>
 				<span className="block text-xs text-muted-foreground">{matched ? "Matched" : "Skipped · " + reasonText(reason, event)} · v{revision}</span>
 			</span>
 			<time className="text-xs text-muted-foreground" dateTime={check.checkedAt}>{time(check.checkedAt, zone)}</time>

@@ -1,7 +1,9 @@
+import { useWorkflowPicker } from "../../packages/product-ui/src/WorkflowPicker";
+import { workflowSource } from "../../packages/product-ui/src/workflow-source";
 import { conversationChanges, conversationError, conversationIssue, conversationLabel, conversationPolicy, conversationProblem } from "../../packages/product-ui/src/schedule-conversation";
 import { recheckGrant, useDraftAccess } from "./AutomationDrafts";
 import { draftPermission, grantFields, matchesGrantReceipt, pausedLane } from "../../packages/product-ui/src/schedule-drafts";
-import { buildTrigger, eventDraft, triggerGuard, sourceFor, taskSources, taskTrigger, timer, triggerLabel } from "./automationEvents";
+import { buildTrigger, eventDraft, triggerGuard, sourceFor, eventSources, supportedTrigger, timer, triggerLabel } from "./automationEvents";
 import { pauseEffects, resumeEffects } from "../../packages/product-ui/src/automation-control";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
@@ -32,7 +34,7 @@ export function useAuthoring(client?: PairedClient, target?: Schedule, eventDeta
 	const [open, show] = useView(scope, "writing", false);
 	const [title, rename] = useView(scope, "title", "");
 	const [prompt, write] = useDraft(scope);
-	const sources = useLive(open || eventDetail ? client : undefined, "", "task-sources", taskSources, { hostWide: true });
+	const sources = useLive(open || eventDetail && (target || catalog.verified) ? client : undefined, "", open ? "edit-sources" : "event-sources", eventSources, { hostWide: true });
 	const entries = sources.verified ? sources.value : undefined;
 	const c = catalog.verified ? catalog.value?.author : undefined;
 	const ready = useWriteState(client) === "ready";
@@ -182,12 +184,14 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 	const file = draft.savedFile === undefined ? row?.checkpointName || null : draft.savedFile;
 	const fileChange = draft.savedFile !== undefined && (file || "") !== (row?.checkpointName || "");
 	const fileError = c && draft.savedFile !== undefined && (fileChange && !supportsFile(c) ? unsupportedFile : fileIssue(file, c));
-	const entry = sourceFor(entries, event?.scope);
+	const picker = useWorkflowPicker(client ? JSON.stringify([client.scope, client.continuity]) : "", entries ?? [], event?.github, event?.scope,
+		async (body, signal) => (await client!.read("discoverAutomationWorkflows", { body }, signal)).body, client);
+	const entry = !event?.github || picker.selected ? sourceFor(entries, event?.scope, !!event?.github) : undefined;
 	const trigger = event && buildTrigger(event, entry);
-	const triggers = entries?.length || event ? { client, sources: entries ?? [], automationId: target?.automationId } : undefined;
+	const triggers = entries?.length || event ? { picker, client, sources: entries ?? [], automationId: target?.automationId } : undefined;
 	const access = useDraftAccess(client, c, projectId, draft.draftGrant);
 	const grantChange = grantFields(draft.draftGrant, row?.draftGrant, switched);
-	const invalid = (!pending && access.issue) || chatProblem?.message || fileError || (event ? !event.scope ? "Choose a source project." : !entry ? "Source unavailable. Refresh host support." :
+	const invalid = (!pending && access.issue) || chatProblem?.message || fileError || (event ? event.github && !picker.selected ? "Choose a verified workflow." : !event.scope ? "Choose a source project." : !entry ? "Source unavailable. Refresh host support." :
 		!trigger ? "Choose a valid value for each filter or remove it." : undefined : c && scheduleIssue(c, timing));
 	const changed = changes(draft);
 	const fields: PreviewFields | undefined = !event && supported && agent.valid && !invalid && !conflict && !pending ?
@@ -195,7 +199,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 			...(target && { automationId: target.automationId }) } : undefined;
 	const query = useSchedulePreview(client, base?.revision, timing.timezone, fields, row?.checkpointGeneration);
 	const preview = fields && query.verified ? query.value : undefined;
-	const scheduleChanged = event ? !trigger || !taskTrigger(row?.trigger, entries) ||
+	const scheduleChanged = event ? !trigger || !supportedTrigger(row?.trigger, entries) ||
 		JSON.stringify(eventDraft(trigger)) !== JSON.stringify(eventDraft(row.trigger)) :
 		!!base?.event || !!changed.rrule || !!changed.cron || !!changed.timezone;
 	const { draftGrant, instructions } = editedDraftAccess(row, {
@@ -231,7 +235,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 		busy(true);
 		report("");
 		const signal = lifetime.current!.signal;
-		const guard = triggerGuard(client, project, trigger?.scope, draft.draftGrant?.projectId);
+		const guard = triggerGuard(client, project, trigger?.source === workflowSource ? undefined : trigger?.scope, draft.draftGrant?.projectId);
 		const attempt = pending ?? { policy, revokeOnly, grantChange, requestId: crypto.randomUUID(), rrule: changed.rrule || changed.cron ? preview!.rrule : undefined,
 			...chatChanges, confirmCheckpointGeneration: review?.generation, ...(fileChange && { checkpointName: file ?? "" }) };
 		const body = { ...profile, ...attempt.grantChange,
@@ -277,8 +281,8 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 			}
 			if (!pending && !trigger && Date.parse(preview!.nextRuns[0]) <= Date.now()) throw new Error();
 			// A lost timer receipt can outlive a later edit to an event trigger.
-			const verified = trigger || base?.event || row?.trigger?.kind === "event" ? await taskSources(client, signal) : undefined;
-			if ((trigger ? !taskTrigger(trigger, verified) : scheduleIssue(fresh, timing)) ||
+			const verified = trigger || base?.event || row?.trigger?.kind === "event" ? await eventSources(client, signal) : undefined;
+			if ((trigger ? !supportedTrigger(trigger, verified) : scheduleIssue(fresh, timing)) ||
 				row && !editable(row, fresh, verified) || !guard.current()) throw new Error();
 			const result = base && target ?
 				await client.write("updateAutomation", { automationId: target.automationId, body: {
@@ -294,7 +298,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 				!!receipt.continueConversation !== policy.continueConversation || !!receipt.compactAfterSuccess !== policy.compactAfterSuccess ||
 				attempt.checkpointName !== undefined && (receipt.checkpointName || "") !== attempt.checkpointName ||
 				receipt.displayName !== body.displayName || receipt.prompt !== body.prompt || (trigger ?
-				!taskTrigger(receipt.trigger, verified) || JSON.stringify(eventDraft(receipt.trigger)) !== JSON.stringify(eventDraft(trigger)) :
+				!supportedTrigger(receipt.trigger, verified) || JSON.stringify(eventDraft(receipt.trigger)) !== JSON.stringify(eventDraft(trigger)) :
 				!timer(receipt.trigger) || receipt.timezone !== timing.timezone) ||
 				receipt.enabled !== draft.enabled || Object.entries(selectionOf(receipt)).some(([k, v]) => profile[k as keyof typeof profile] !== v) ||
 				receipt.revision !== (base?.revision ?? 0) + 1 && receipt.revision !== base?.revision) throw new Error();
@@ -335,7 +339,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 		progress={saving ? "Saving…" : !agent.valid && !agent.issue ? "Checking available agents…" : fields && !preview && !problem ? "Checking schedule…" : undefined}
 		heading={<WorkTitle scope={scope} mode="queue" placeholder="Name your automation" title={title} rename={rename} />}
 		brief={<DraftField scope={scope} label="Instructions" placeholder="What should the agent do each time?" showLabel readOnly={disabled} />} attachments={null}
-		settingsSummary={join(projectId === null ? "Choose project" : project || "No repository", agent.name, effortLabel(profile.effort), event ? "Task completed" : timingLabel(timing))}
+		settingsSummary={join(projectId === null ? "Choose project" : project || "No repository", agent.name, effortLabel(profile.effort), event?.github ? "Workflow completed" : event ? "Task completed" : timingLabel(timing))}
 		summaryFooter={<button className="ghost" disabled={!canPreview || !prompt.trim() || disabled} onClick={() => show("brief")}><FileText />Preview full brief</button>}
 		settingsFooter={!base && <div className="setting-group automation-pause">
 			<SettingSwitch label="Keep paused" enabled={!draft.enabled} disabled={disabled}
@@ -444,7 +448,7 @@ export function ScheduleState({ author, row, current, refresh, confirmed, agent,
 		lock.current = true;
 		busy(true);
 		// A revision-checked pause must work even after the owner is archived.
-		const guard = pause ? client.guard("", []) : triggerGuard(client, review.projectId, review.trigger?.scope, review.draftGrant?.projectId);
+		const guard = pause ? client.guard("", []) : triggerGuard(client, review.projectId, review.trigger?.source === workflowSource ? undefined : review.trigger?.scope, review.draftGrant?.projectId);
 		const control = new AbortController();
 		active.current = control;
 		const { signal } = control;
@@ -452,7 +456,7 @@ export function ScheduleState({ author, row, current, refresh, confirmed, agent,
 		try {
 			if (!pause) {
 				const { author: fresh } = await capabilities(client, signal, review.projectId);
-				const sources = timer(review.trigger) ? undefined : await taskSources(client, signal);
+				const sources = timer(review.trigger) ? undefined : await eventSources(client, signal);
 				if (!fresh || conversationIssue(fresh.agents.find(a => a.harness === review.harness), review, review) || !editable(review, fresh, sources) || review.draftGrant && await recheckGrant(client, signal, fresh, review.projectId, review.draftGrant) || !await agent.recheck(client, fresh, signal) || !guard.current()) {
 					report("Couldn’t verify the saved login, model, approval policy or memories. Edit settings before resuming.");
 					author.catalog.refresh();

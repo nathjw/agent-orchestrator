@@ -1,4 +1,5 @@
-import { subscription, taskTrigger, timerTrigger, type Subscription, type Trigger } from "./automation-events";
+import { workflowTitle } from "../../../../packages/product-ui/src/workflow-source";
+import { subscription, eventTrigger, timerTrigger, type Subscription, type Trigger } from "./automation-events";
 import { conversationChanges, conversationPolicy, type Conversation } from "../../../../packages/product-ui/src/schedule-conversation";
 import { draftPermission, grantFields, sameGrant } from "../../../../packages/product-ui/src/schedule-drafts";
 import { projectChoices, workspaceFields, type Workspace } from "../../../../packages/product-ui/src/schedule-workspace";
@@ -50,7 +51,7 @@ export function supported(caps?: Capabilities) {
 }
 
 export function editable(item: Automation) {
-	return canToggle(item) && (timerTrigger(item.trigger) || taskTrigger(item.trigger));
+	return canToggle(item) && (timerTrigger(item.trigger) || eventTrigger(item.trigger));
 }
 
 export function canToggle(item: Automation) {
@@ -231,7 +232,7 @@ export function changes(edit: Editing) {
 export function describe(draft: Draft) {
 	if (draft.event) {
 		const sub = draft.subscription;
-		return ["AO · Task completed", sub?.scope || "Choose source", sub?.rules.length && "Match " + sub.match,
+		return [sub?.github ? workflowTitle : "AO · Task completed", sub?.github ? sub.scope.split(".")[1] : sub?.scope || "Choose source", sub?.rules.length && "Match " + sub.match,
 			...sub?.rules.map(r => [r.field, r.operator, r.input].join(" ")) ?? []].filter(Boolean).join(" · ");
 	}
 	if (draft.repeat === "Interval") return `Every ${draft.minutes} minutes`;

@@ -1,3 +1,4 @@
+import { frozenAttempt } from "../../packages/product-ui/src/workflow-source";
 import { ConversationEvidence, FileEvidence } from "../../packages/product-ui/src/ScheduleContext";
 import { DraftReceipts } from "../../packages/product-ui/src/DraftReceipts";
 import { currentDraft, deletedDraft, type Receipt } from "../../packages/product-ui/src/schedule-drafts";
@@ -169,6 +170,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 	const detail = query.value;
 	const { run, settings, turn } = detail ?? {};
 	const owner = settings?.projectId ?? target.projectId;
+	const attempt = run && frozenAttempt(run, detail?.brief);
 	const setup = run && setupFailure(run, settings?.target === "worktree" ? owner : undefined);
 	const result = run && runResult(run, turn?.outcome);
 	const answer = turn?.answer;
@@ -214,6 +216,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				<ConversationEvidence run={run} settings={settings} />
 				<FileEvidence run={run} name={settings?.checkpointName} reader={savedFileReader(query.verified ? client : undefined, owner, evidence.open)} />
 				<RunLinks row={run} project={owner} client={query.verified ? client : undefined} open={nav.open} files={reports(turn?.artifacts, run, settings?.checkpointName)} />
+				{attempt && <div className="schedule-prompt attempt-reference">{attempt}</div>}
 				<Timeline {...detail} />
 				{settings ? <VersionFacts row={settings} run={run} effective={turn?.effectiveApprovalMode} /> : <p>Historical settings unavailable. The original model and instructions are unknown.</p>}
 				{(detail.brief || settings) && <button className="ghost" data-anchor="brief" onClick={() => show(true)}>

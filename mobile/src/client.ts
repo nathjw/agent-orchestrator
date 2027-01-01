@@ -53,11 +53,12 @@ export type EventEntry = Schema["EventCatalogEntry"];
 export type EventCheck = Schema["EventCheck"];
 export type EventSample = Schema["SourceEvent"];
 export type EventRule = Schema["EventPredicate"];
-export type TaskTrigger = {
-	kind: "event"; source: "ao.task.completed"; permission: "automation.task-completions.read";
+export type EventTrigger = {
+	kind: "event";
 	scope: string; match: "all" | "any"; filters?: EventRule[];
-};
-type EventFields = { trigger: TaskTrigger; timezone?: never; rrule?: never };
+} & ({ source: "ao.task.completed"; permission: "automation.task-completions.read" } |
+	{ source: "github.workflow.completed"; permission: "automation.github-actions.read" });
+type EventFields = { trigger: EventTrigger; timezone?: never; rrule?: never };
 export type NewAutomation = Pick<GrantChange, "draftGrant"> & Authored & { enabled: boolean } &
 	(EventFields | { trigger?: never; timezone: string; rrule: string }) &
 	WorkspaceFields & { kind: "worker" };
@@ -257,7 +258,9 @@ interface Reads {
 	getAutomationCapabilities: { projectId?: string };
 	previewAutomation: { body: PreviewFields };
 	listAutomationSources: Record<string, never>;
-	previewAutomationEvents: { body: { trigger: TaskTrigger; samples: EventSample[]; automationId?: string } };
+	discoverAutomationWorkflows: { body: Schema["DiscoverWorkflowsRequest"] };
+	testAutomationSource: { body: { source: "github.workflow.completed"; scope: string } };
+	previewAutomationEvents: { body: { trigger: EventTrigger; samples: EventSample[]; automationId?: string } };
 	listAutomationChecks: Path<"listAutomationChecks"> & AutomationPage;
 	listAutomations: AutomationPage & ({ projectId?: string } | { archived: true });
 	listHostAutomationRuns: AutomationPage;
@@ -286,6 +289,7 @@ type Controls = { [K in DefinitionAction | RunAction]: Path<K> & {
 		(K extends RunAction ? { expectedAttempt: number } : unknown) & (K extends "skipAutomationRun" ? { reason: string } : unknown)
 } };
 type Mutations = Controls & {
+	resyncAutomationSource: { body: { source: "github.workflow.completed"; scope: string; expectedGaps: number } };
 	createAutomation: { body: NewAutomation };
 	updateAutomation: Path<"updateAutomation"> & { body: AutomationPatch };
 } & Writes & FileWrites & TaskWrites & QueueWrites & { requestDaemonUpdate: UpdateDecision };
@@ -323,7 +327,7 @@ export class HostError extends Error {
 			// Decoding can fail after a write committed. Only an explicit
 			// missing route should disable further guarded edits.
 			this.failure === "INCOMPATIBLE" &&
-			!["resetAutomationCheckpoint", "retryAutomationFinalization", "runAutomationNow", "archiveAutomation", "restoreAutomation", "stopAutomationRun", "retryAutomationRun", "releaseAutomationRun", "skipAutomationRun",
+			!["resyncAutomationSource", "resetAutomationCheckpoint", "retryAutomationFinalization", "runAutomationNow", "archiveAutomation", "restoreAutomation", "stopAutomationRun", "retryAutomationRun", "releaseAutomationRun", "skipAutomationRun",
 				"createAutomation", "updateAutomation", "compactSessionConversation", "listChatPermissionModes", "renameSession", "updateWorkQueueLane", "setSessionAutoReview", "setTaskReviewerSettings", "setTaskAutoMerge", "switchToImplementation",
 					"stopAgents", "spawnOrchestrator", "resumeMember", "resumeOrchestrator", "resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(this.operation);
 	}

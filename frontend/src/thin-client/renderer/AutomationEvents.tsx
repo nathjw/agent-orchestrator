@@ -1,3 +1,5 @@
+import { guidance, workflowTitle, workflowPermission, workflowSource, conclusions, attemptTitle, attemptReference } from "../../../../packages/product-ui/src/workflow-source";
+import { WorkflowPicker, type Picker } from "../../../../packages/product-ui/src/WorkflowPicker";
 import { useId, useRef, useState } from "react";
 import { CircleCheck, Filter, Minus, Plus, Zap } from "../../renderer/components/app-icons";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
@@ -12,15 +14,15 @@ import { control, field } from "./AutomationSchedule";
 import { Filters, time } from "./AutomationShared";
 import type { Draft } from "./automation-draft";
 import {
-	conditions, fieldLabel, fields, operators, predicate, reasonText, scopeLabel,
+	taskCompletion, conditions, fieldLabel, fields, operators, predicate, reasonText, scopeLabel,
 	type Entry, type Sample, type Source, type Subscription, type Trigger,
 } from "./automation-events";
 import { useEventPreview, type Automation, type Capabilities } from "./automation-queries";
 
 const empty: Subscription = { scope: "", permission: "", rules: [], match: "all" };
 
-export function TriggerFields({ draft, change, entries, caps, source }: {
-	draft: Draft; change: (patch: Partial<Draft>) => void; entries: Entry[]; caps: Capabilities; source?: Source;
+export function TriggerFields({ draft, change, entries, caps, source, picker }: {
+	draft: Draft; change: (patch: Partial<Draft>) => void; entries: Entry[]; picker: Picker; caps: Capabilities; source?: Source;
 }) {
 	const sub = draft.subscription ?? empty;
 	const update = (patch: Partial<Subscription>) => change({ subscription: { ...sub, ...patch } });
@@ -28,24 +30,38 @@ export function TriggerFields({ draft, change, entries, caps, source }: {
 	const first = choices.find(f => f.name === "taskType") ?? choices[0];
 	const types = useId();
 	const add = useRef<HTMLButtonElement>(null);
-	const { rules } = sub;
+	const { rules, github } = sub;
+	const tasks = entries.filter(e => e.source.id === taskCompletion);
 	return <>
 		<div className={field}>Trigger
-			<SettingsOptionMenu aria-label="Trigger" triggerClassName={control} value={draft.event ? "event" : "timer"}
-				options={[{ value: "timer", label: "Schedule" }, { value: "event", label: "AO · Task completed", disabled: !entries.length }]}
-				onChange={kind => change({ event: kind === "event" })} />
+			<SettingsOptionMenu aria-label="Trigger" triggerClassName={control} value={draft.event ? github ? "github" : "event" : "timer"}
+				options={[{ value: "timer", label: "Schedule" }, { value: "event", label: "AO · Task completed", disabled: !tasks.length },
+					...(picker.connections.length || github ? [{ value: "github", label: workflowTitle }] : [])]}
+				onChange={kind => {
+					if (kind === "timer") change({ event: false });
+					else if (kind === "github") change({ event: true, subscription: github ? sub : { ...empty, permission: workflowPermission,
+						github: { connection: picker.connections.length === 1 ? picker.connections[0].value : "", repository: "" } } });
+					else change({ event: true, subscription: github ? empty : sub });
+				}} />
 		</div>
 		{draft.event && <>
+			{github ? <WorkflowPicker picker={picker} selection={github} scope={sub.scope}
+				update={(github, scope) => update({ github, scope })}
+				choice={(label, value, options, onChange) => <div className={field}>{label}
+					<SettingsOptionMenu aria-label={label} triggerClassName={control} searchable value={value}
+						placeholder={"Choose " + label.toLowerCase()} options={options} onChange={onChange} />
+				</div>}
+				action={(label, click) => <Button variant="quiet" onClick={click}>{label}</Button>} /> : <>
 			<div className={field}>Source project
 				<SettingsOptionMenu aria-label="Source project" triggerClassName={control} value={sub.scope} searchable
 					placeholder={sub.scope || "Choose a source project"}
-					options={entries.map(({ source: { scope } }) => {
+					options={tasks.map(({ source: { scope } }) => {
 						const name = caps.workspaceProjects?.[scope];
 						return { value: scope, label: name && name !== scope ? name + " · " + scope : scopeLabel(scope) || scope };
 					})}
-					onChange={scope => update({ scope, permission: entries.find(e => e.source.scope === scope)!.source.permission })} />
+					onChange={scope => update({ scope, permission: tasks.find(e => e.source.scope === scope)!.source.permission })} />
 			</div>
-			<p className="text-xs text-muted-foreground">Only new, successfully completed root tasks qualify. Cancelled tasks and automation descendants are ignored.</p>
+			<p className="text-xs text-muted-foreground">Only new, successfully completed root tasks qualify. Cancelled tasks and automation descendants are ignored.</p></>}
 			{source && <>
 				<datalist id={types}>{[...new Set(source.examples?.map(event => event.fields?.taskType?.text).filter(Boolean))]
 					.map(value => value && <option key={value} value={value} />)}</datalist>
@@ -74,9 +90,9 @@ export function TriggerFields({ draft, change, entries, caps, source }: {
 									placeholder={rule.operator} onChange={operator => patch({ operator })}
 									options={spec ? operators(spec).map(value => ({ value, label: conditions[value] })) : []} />
 							</div>
-							{spec?.type === "boolean" ? <div className={field}>Value
+							{spec?.type === "boolean" || rule.field === "conclusion" ? <div className={field}>Value
 								<SettingsOptionMenu aria-label="Value" value={rule.input} triggerClassName={control} placeholder="Choose a value"
-									options={["true", "false"].map(value => ({ value, label: value }))} onChange={input => patch({ input })} />
+									options={(rule.field === "conclusion" ? [...new Set([...conclusions, rule.input].filter(Boolean))] : ["true", "false"]).map(value => ({ value, label: value }))} onChange={input => patch({ input })} />
 							</div> : <label className={field}>Value
 								<Input className={control} value={rule.input} aria-invalid={invalid} list={rule.field === "taskType" ? types : undefined} spellCheck={false}
 									placeholder={spec?.type === "integer" ? "Whole number" : rule.field === "taskType" ? "implementation" : "Enter a value"}
@@ -101,11 +117,14 @@ export function TriggerFields({ draft, change, entries, caps, source }: {
 
 // The local task reader uses the daemon observer's default tick. Unlike managed
 // providers it may have no explicit nextPollAt. Never extrapolate a run time.
-export function EventCard({ trigger, enabled, status }: { trigger: Trigger; enabled: boolean; status: string }) {
+export function EventCard({ trigger, enabled, status, workflow, resource }: { workflow?: string; resource?: string; trigger: Trigger; enabled: boolean; status: string }) {
 	return <div className="space-y-2 rounded-xl border bg-muted/50 p-4">
 		<span className="flex items-center gap-2"><Zap className="size-4" />{status}</span>
-		<h3 className="text-xl font-semibold">When a task completes</h3>
-		<p className="text-xs text-muted-foreground">Source · {scopeLabel(trigger.scope)}{enabled && " · Every 15 seconds by default"}</p>
+		<h3 className="text-xl font-semibold">{trigger.source === workflowSource ? "When a workflow finishes" : "When a task completes"}</h3>
+		{trigger.source === workflowSource ? <p className="text-xs text-muted-foreground">
+			GitHub · {resource && resource + " · "}{workflow || "Workflow " + trigger.scope?.split(".")[1]}{enabled && " · About every minute"}
+		</p> :
+		<p className="text-xs text-muted-foreground">Source · {scopeLabel(trigger.scope)}{enabled && " · Every 15 seconds by default"}</p>}
 		{!!trigger.filters?.length && <div className="space-y-1 text-xs">
 			<p className="font-medium">{trigger.match === "any" ? "Match any" : "Match all"}</p>
 			{trigger.filters.map(({ field, operator, value }, i) =>
@@ -126,8 +145,9 @@ export function PollStatus({ entry, item, stale }: { entry?: Entry; item: Automa
 			<p>Last check · {health.checkedAt ? time(health.checkedAt, zone, true) : "Pending"}</p>
 			{!paused && !stale && <p>Next check · {health.nextPollAt ? time(health.nextPollAt, zone, true) : "Time unavailable"}</p>}
 			{(stale || health.failure) && health.succeededAt && <p>Last verified · {time(health.succeededAt, zone, true)}</p>}
-			{health.failure && <p className="text-warning">Check failed · {health.failure}</p>}
-			{health.resyncRequired && <p className="text-warning">Source needs to be resynced.</p>}
+			{entry.source.workflowId ? guidance(health) && <p className="text-warning">{guidance(health)}</p>
+				: health.failure && <p className="text-warning">Check failed · {health.failure}</p>}
+			{health.resyncRequired && <p className="text-warning">Review resync in Event sources.</p>}
 			{health.more && <p>More events pending.</p>}
 			{health.gaps > 0 && <p className="text-warning">Coverage gaps · {health.gaps}</p>}
 		</>}
@@ -135,8 +155,10 @@ export function PollStatus({ entry, item, stale }: { entry?: Entry; item: Automa
 }
 
 export function Evidence({ sample, names = [], compact }: { sample: Sample; names?: string[]; compact?: boolean }) {
+	const reference = attemptReference(sample);
 	const keys = new Set([...names, ...Object.keys(sample.fields ?? {}).filter(name =>
-		!compact || ["taskType", "outcome", "automationOrigin", "completionReason"].includes(name))]);
+		(!compact || ["conclusion", "branch", "event", "taskType", "outcome", "automationOrigin", "completionReason"].includes(name)))]);
+	keys.delete("runLink");
 	return <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs select-text">
 		{Array.from(keys, name => {
 			const v = sample.fields?.[name];
@@ -146,6 +168,7 @@ export function Evidence({ sample, names = [], compact }: { sample: Sample; name
 				<dd className="whitespace-pre-wrap">{value == null ? "Missing" : value === "" ? "Empty" : String(value)}</dd>
 			</div>;
 		})}
+		{!compact && reference && <><dt>GitHub attempt</dt><dd>{reference}</dd></>}
 	</dl>;
 }
 
@@ -181,7 +204,7 @@ export function EventTest({ test, source, trigger }: { test: ReturnType<typeof u
 						return <div key={i} className="flex gap-2 py-3">
 							<Icon className={matched ? "size-4 shrink-0 text-success" : "size-4 shrink-0 text-muted-foreground"} />
 							<div className="min-w-0 flex-1 space-y-1">
-								<strong>{sample.fields?.taskId?.text || sample.id}</strong>
+								<strong>{attemptTitle(sample) || sample.fields?.taskId?.text || sample.id}</strong>
 								<p>{matched ? "Would run" : "Skipped"} · {reasonText(reason, sample)}</p>
 								<Evidence compact sample={sample} names={[...source.required ?? [], ...trigger.filters ?? []].map(p => p.field)} />
 							</div>

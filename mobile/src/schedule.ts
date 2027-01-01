@@ -1,5 +1,5 @@
 import { conversationChanges, conversationPolicy, supportsContext, type Conversation } from "../../packages/product-ui/src/schedule-conversation";
-import { eventDraft, knownTaskTrigger, taskTrigger, timer, type EventDraft } from "./automationEvents";
+import { eventDraft, knownEventTrigger, supportedTrigger, timer, type EventDraft } from "./automationEvents";
 import { HostError, type Automation, type AutomationCapabilities, type EventEntry, type PairedClient, type PreviewFields,
 	type GrantChange, type ScheduleFields, type ScheduleSelection } from "./client";
 import { sameGrant } from "../../packages/product-ui/src/schedule-drafts";
@@ -83,11 +83,11 @@ function conditionalWorker(row: Automation, c: AutomationCapabilities) {
 }
 
 export function canPauseTaskTrigger(row: Automation, c: AutomationCapabilities) {
-	return row.enabled && conditionalWorker(row, c) && knownTaskTrigger(row.trigger);
+	return row.enabled && conditionalWorker(row, c) && knownEventTrigger(row.trigger);
 }
 
 export function editable(row: Automation, c: AutomationCapabilities, sources?: EventEntry[]) {
-	return conditionalWorker(row, c) && (timer(row.trigger) ? bounded(row.timezone, 128) && supportedRule(c, row.rrule) : taskTrigger(row.trigger, sources));
+	return conditionalWorker(row, c) && (timer(row.trigger) ? bounded(row.timezone, 128) && supportedRule(c, row.rrule) : supportedTrigger(row.trigger, sources));
 }
 
 export function selectionOf({ harness, model, accountId, effort, approvalMode, useMemories, memoryScope }: Automation | ScheduleSelection): ScheduleSelection {
@@ -117,7 +117,7 @@ export function newAgent(harness: string): ScheduleSelection {
 }
 
 export function initialDraft(c: AutomationCapabilities, row?: Automation, sources?: EventEntry[]): ScheduleDraft {
-	const event = taskTrigger(row?.trigger, sources) ? eventDraft(row.trigger) : undefined;
+	const event = supportedTrigger(row?.trigger, sources) ? eventDraft(row.trigger) : undefined;
 	const timing = timingFor(row?.rrule ?? "", row?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone);
 	const choices = modes(c);
 	if ((!row || event) && !choices.includes(timing.repeat)) timing.repeat = choices[0];
@@ -154,7 +154,7 @@ export function onlyRevoking(draft: ScheduleDraft, row: Automation, title: strin
 		!Object.keys(conversationChanges(conversationPolicy(draft, row), row)).length &&
 		(draft.savedFile === undefined || (draft.savedFile || "") === (row.checkpointName || "")) &&
 		JSON.stringify(selectionOf(draft.profile)) === JSON.stringify(selectionOf(row)) &&
-		(knownTaskTrigger(row.trigger) ? JSON.stringify(activeEvent(draft)) === JSON.stringify(eventDraft(row.trigger)) :
+		(knownEventTrigger(row.trigger) ? JSON.stringify(activeEvent(draft)) === JSON.stringify(eventDraft(row.trigger)) :
 			timer(row.trigger) && !activeEvent(draft) && !Object.keys(changes(draft)).length);
 }
 
