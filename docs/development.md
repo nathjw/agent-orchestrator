@@ -1438,7 +1438,9 @@ export GOFLAGS='-gcflags=modernc.org/...=-race=false'
 
 Pass only the affected packages from that list when the change does not require
 all five. The runner compiles race-enabled binaries and executes every listed
-top-level test across four processes; it does not reuse cached test results.
+top-level test with up to four processes running at once. SQLite migration tests
+run in eight groups to keep each group within its ten-minute deadline. The runner
+does not reuse cached test results.
 Run other affected packages normally, for example:
 
 ```sh
