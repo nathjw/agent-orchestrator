@@ -2506,6 +2506,36 @@ it.each([false, true])("changes conversation policy independently of a saved fil
 	expect(server.item).toMatchObject(identity);
 });
 
+it.each([false, true])("retries a compaction-only edit after a newer model saves a turn (previously on=%s)", async on => {
+	const initial = { ...standalone, harness: "codex", approvalMode: "default", accountId: account.id,
+		continueConversation: true, compactAfterSuccess: on };
+	const { user, server, writes } = await authoring(initial, continuationCaps);
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	await user.click(button("Edit"));
+	await user.click(screen.getByRole("switch", { name: "Compact after each run" }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	server.save.mockRejectedValueOnce(new TypeError("PATCH lost"));
+	await user.click(button("Save changes"));
+	if (on) {
+		expect(screen.getByRole("dialog", { name: "Turn off compaction?" })).toHaveTextContent(/queued runs.*fail before a worker starts/i);
+		expect(writes).toHaveLength(0);
+		await user.click(button("Turn off compaction"));
+	}
+	await screen.findByText(/Save unconfirmed/);
+	expect(writes[0]).toEqual({ expectedRevision: 1, requestId: expect.any(String), compactAfterSuccess: !on });
+	server.item = { ...initial, revision: 2, model: "small", effort: "", checkpointGeneration: 1,
+		checkpoint: { generation: 1, name: "", status: "ready", conversationInput: { runId: "first", sessionId: "session",
+			turnId: "turn", providerTurnId: "native", turnCount: 1, driver: "codex", model: "small", accountId: account.id } } };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations", "a"] }); });
+	await screen.findByText(/Run first · 1 turn/);
+	await waitFor(() => expect(button("Check save")).toBeEnabled());
+	server.save.mockResolvedValueOnce(json({ code: "AUTOMATION_REVISION_CONFLICT", message: "Changed" }, 409));
+	await user.click(button("Check save"));
+	await screen.findByRole("dialog", { name: "Automation changed" });
+	expect(writes).toEqual([writes[0], writes[0]]);
+	expect(button("Apply my edits to latest")).toBeEnabled();
+});
+
 it("recovers a pending model edit when the first conversation turn arrives before Check save", async () => {
 	const initial = { ...standalone, harness: "codex", accountId: account.id, approvalMode: "default", continueConversation: true };
 	const { user, server, writes } = await authoring(initial, continuationCaps);

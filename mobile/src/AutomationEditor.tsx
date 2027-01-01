@@ -170,9 +170,10 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	const source = useConversationSource(policy.continueConversation && !switched && c?.runDetail && current ? client : undefined, row);
 	const chatChanges = conversationChanges(policy, row);
 	const selection = { ...profile, ...policy, projectId, savedFile: draft.savedFile };
-	// The host looks up the original receipt before checking a newer turn.
-	// Keep capability and login checks for the same generation-guarded PATCH.
-	const conversationBase = base && pending?.confirmCheckpointGeneration != null ? undefined : row;
+	// The daemon looks up receipts before rejecting a stale revision or
+	// checking a new turn. Still verify current capabilities and login.
+	const guardedRetry = pending && base && (pending.confirmCheckpointGeneration != null || row && row.revision > base.revision);
+	const conversationBase = guardedRetry ? undefined : row;
 	const chatProblem = c && conversationProblem(c.agents.find(a => a.harness === profile.harness), selection, conversationBase);
 	const file = draft.savedFile === undefined ? row?.checkpointName || null : draft.savedFile;
 	const fileChange = draft.savedFile !== undefined && (file || "") !== (row?.checkpointName || "");

@@ -43,7 +43,8 @@ export function conversationSummary(row?: Retention, switched = false) {
 // Mirror the host's checkpointChange for the fields these editors can change.
 // Snapshot the generation when opening the dialog. A run can replace the
 // checkpoint without changing the schedule revision.
-export function scheduleReview(row: ScheduleRecipient & Retention & { checkpointGeneration?: number }, next: ScheduleRecipient & { continueConversation?: boolean; savedFile?: string | null }) {
+export function scheduleReview(row: ScheduleRecipient & Retention & { checkpointGeneration?: number },
+	next: ScheduleRecipient & { continueConversation?: boolean; compactAfterSuccess?: boolean; savedFile?: string | null }) {
 	const switched = next.projectId !== row.projectId;
 	const recipientChanged = (["harness", "accountId", "model", "approvalMode"] as const)
 		.some(key => (next[key] ?? "") !== (row[key] ?? ""));
@@ -53,7 +54,16 @@ export function scheduleReview(row: ScheduleRecipient & Retention & { checkpoint
 	const retained = row.continueConversation || !!row.checkpointName;
 	const memoryChanged = row.continueConversation && (!!next.useMemories !== !!row.useMemories ||
 		(next.memoryScope ?? "") !== (row.memoryScope ?? ""));
-	if (!switched && !modeChanged && !fileChanged && (!retained || !recipientChanged && !memoryChanged && next.prompt.trim() === row.prompt)) return;
+	if (!switched && !modeChanged && !fileChanged && (!retained || !recipientChanged && !memoryChanged && next.prompt.trim() === row.prompt)) {
+		// Compaction alone keeps the generation, but the host checks a queued
+		// run's original compaction request against the policy at claim time.
+		if (!continuing || !row.compactAfterSuccess || next.compactAfterSuccess !== false) return;
+		return {
+			switched, generation: undefined, title: "Turn off compaction?", action: "Turn off compaction",
+			description: "Future runs will continue the saved conversation without compacting it. Earlier summaries cannot be undone.",
+			warning: "While compaction is off, queued runs that requested it will fail before a worker starts.",
+		};
+	}
 	const generation = retained || modeChanged || fileChanged ? row.checkpointGeneration ?? 0 : undefined;
 	const effect = switched ? "will start empty in the new workspace" : fileChanged ? "will be cleared" : "will be kept for the updated schedule";
 	const description = !continuing ? row.continueConversation ? "Turning off continuation clears the saved conversation. Future runs start a new conversation." : "Future runs start a new conversation."

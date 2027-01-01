@@ -107,9 +107,10 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const reviewMemory = draft.useMemories && (source === "host" || source === "project") &&
 		(source !== draft.memoryScope || edit.memoryKey !== selection.choice?.memoryKey);
 	const chatSupport = conversationSupport(selection.choice);
-	// A guarded PATCH must reach the host's receipt lookup even if a run
-	// saved a new turn. Still check the agent's current capabilities and login.
-	const guardedRetry = pending?.write.id !== undefined && pending.write.body.confirmCheckpointGeneration != null;
+	// The daemon looks up receipts before rejecting a stale revision or
+	// checking a new turn. Still verify current capabilities and login.
+	const guardedRetry = pending?.write.id !== undefined && (pending.write.body.confirmCheckpointGeneration != null ||
+		base && current.data && current.data.revision > base.revision);
 	const conversationBase = guardedRetry ? undefined : current.data ?? base;
 	const chatProblem = caps && conversationProblem(selection.choice, draft, conversationBase);
 	const chatError = chatProblem?.message;
