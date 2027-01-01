@@ -1,9 +1,40 @@
 package domain
 
-import "time"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"time"
+)
 
 // TaskCompletionSource identifies the local per-project task journal.
 const TaskCompletionSource = "ao.task.completed"
+
+// WorkflowRunSource identifies GitHub Actions workflow completions.
+const WorkflowRunSource = "github.workflow.completed"
+
+// WorkflowDiscovery lists accessible host repositories or one repository’s
+// workflows. IDs are strings so clients can preserve them exactly.
+type WorkflowDiscovery struct {
+	Repositories []WorkflowRepository `json:"repositories,omitempty"`
+	Repository   string               `json:"repository,omitempty"`
+	RepositoryID string               `json:"repositoryId,omitempty"`
+	Workflows    []WorkflowChoice     `json:"workflows,omitempty"`
+	NextPage     int                  `json:"nextPage,omitempty"`
+	Health       SourceHealth         `json:"health"`
+}
+
+type WorkflowRepository struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Scope string `json:"scope" description:"Host repository scope for workflow discovery."`
+}
+
+type WorkflowChoice struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	Scope string `json:"scope" description:"Stable workflow scope to use for subscriptions and probes."`
+}
 
 // StandaloneTaskScope is the desktop navigation scope for projectless tasks.
 const StandaloneTaskScope = "__standalone__"
@@ -43,6 +74,8 @@ type EventField struct {
 
 // EventSource describes one host-registered stream. Required predicates always apply.
 type EventSource struct {
+	DiscoverWorkflows       bool             `json:"discoverWorkflows,omitempty" description:"Repository scope for workflow discovery. Select a workflow before subscribing."`
+	WorkflowID              string           `json:"workflowId,omitempty"`
 	Resource                string           `json:"resource,omitempty" description:"Host-installed read-only resource."`
 	Permission              string           `json:"permission,omitempty"`
 	ExcludeAutomationOrigin bool             `json:"excludeAutomationOrigin,omitempty"`
@@ -56,14 +89,22 @@ type EventSource struct {
 // Stream identifies the cursor and deduplication namespace. Neither part may contain @.
 func (s EventSource) Stream() string { return s.ID + "@" + s.Scope }
 
-// SourceEvent contains only safe, public data. Identity is stable across
+// WorkflowBranchDigest supports equality when the public branch is scrubbed.
+// The comparison value stays in the journal and never enters a run or brief.
+func WorkflowBranchDigest(branch string) string {
+	sum := sha256.Sum256([]byte(branch))
+	return hex.EncodeToString(sum[:])
+}
+
+// SourceEvent serializes only safe public data. Identity is stable across
 // overlapping pages even for late arrivals or corrected event timestamps.
 type SourceEvent struct {
-	Sequence   int64                 `json:"-"` // Local journal fence. Never accepted from clients or included in briefs.
-	ID         string                `json:"id"`
-	OccurredAt time.Time             `json:"occurredAt"`
-	Fields     map[string]EventValue `json:"fields"`
-	Origin     []AutomationID        `json:"origin,omitempty"`
+	BranchDigest string                `json:"-"`
+	Sequence     int64                 `json:"-"` // Local journal fence. Never accepted from clients or included in briefs.
+	ID           string                `json:"id"`
+	OccurredAt   time.Time             `json:"occurredAt"`
+	Fields       map[string]EventValue `json:"fields"`
+	Origin       []AutomationID        `json:"origin,omitempty"`
 }
 
 // AutomationEvent binds public input to its verified source and scope.
@@ -79,6 +120,9 @@ type EventPage struct {
 	// FrozenCutoff means the sweep covers only through its first page's
 	// cutoff. A live journal instead reaches the current head on its last page.
 	FrozenCutoff bool
+	// DeliverThrough holds observed completions newer than this cutoff in
+	// the journal until the first sweep that covers them. Zero disables it.
+	DeliverThrough time.Time
 	// Scheduling and retention are private to managed outbound readers.
 	NextPollAt     *time.Time
 	RetainSince    time.Time
@@ -117,7 +161,7 @@ type SourcePosition struct {
 
 // EventCheck records a committed match or the reason an event was skipped.
 type EventCheck struct {
-	Event     *SourceEvent    `json:"event,omitempty" description:"Public completion facts at the time of the check, including the stable task link."`
+	Event     *SourceEvent    `json:"event,omitempty" description:"Public completion facts at the time of the check, including the task or workflow run link."`
 	Sequence  int64           `json:"sequence"`
 	Revision  int64           `json:"revision"`
 	Stream    string          `json:"stream"`

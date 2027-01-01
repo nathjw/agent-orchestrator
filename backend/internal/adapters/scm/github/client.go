@@ -150,9 +150,7 @@ func (c *Client) doRESTWithETag(ctx context.Context, path string, q url.Values, 
 	if err != nil {
 		return RESTResponse{}, fmt.Errorf("github scm: build GET %s request: %w", path, err)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", c.userAgent)
+	setRESTHeaders(req, c.userAgent)
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
@@ -218,9 +216,7 @@ func (c *Client) doREST(ctx context.Context, method, path string, q url.Values, 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", c.userAgent)
+	setRESTHeaders(req, c.userAgent)
 	if prevETag != "" {
 		req.Header.Set("If-None-Match", prevETag)
 	}
@@ -410,6 +406,23 @@ func (c *Client) storeCacheEntry(cacheKey, etag string, body []byte) {
 	}
 }
 
+// AuthorizeREST sets the SCM request headers for readers that own their
+// transport, response limits and credential snapshot.
+func AuthorizeREST(req *http.Request, token string) {
+	setRESTHeaders(req, defaultUserAgent)
+	setBearer(req, token)
+}
+
+func setRESTHeaders(req *http.Request, userAgent string) {
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", userAgent)
+}
+
+func setBearer(req *http.Request, token string) {
+	req.Header.Set("Authorization", "Bearer "+token)
+}
+
 func (c *Client) authorize(ctx context.Context, req *http.Request) error {
 	if c.tokens == nil {
 		return nil
@@ -418,7 +431,7 @@ func (c *Client) authorize(ctx context.Context, req *http.Request) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrAuthFailed, err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	setBearer(req, token)
 	return nil
 }
 

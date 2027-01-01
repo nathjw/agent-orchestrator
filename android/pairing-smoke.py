@@ -38,17 +38,21 @@ def has_text(node, value):
     return value.lower() in (node["text"] + node["content-desc"]).lower()
 
 
-def find(description, predicate, *, index=0, visible=(), attempts=6, interval=0, **expected):
+def find(description, predicate, *, index=0, visible=(), attempts=6, interval=0, recover_window=None, **expected):
     for attempt in range(attempts):
         if attempt and interval:
             time.sleep(interval)
         xml = adb("exec-out", "uiautomator", "dump", "/dev/tty")
-        if "</hierarchy>" not in xml:
+        nodes = []
+        if "</hierarchy>" in xml:
+            tree = ElementTree.fromstring(xml.split("</hierarchy>")[0] + "</hierarchy>")
+            nodes = [node.attrib for node in tree.iter("node") if node.get("package") == package]
+        if not nodes:
+            if recover_window and attempt >= 2:
+                recover_window()
+                recover_window = None
             continue
-        tree = ElementTree.fromstring(xml.split("</hierarchy>")[0] + "</hierarchy>")
-        # Each dump starts UI Automator and waits for idle. Check the current
-        # screen and the next target together, always fresh after an action.
-        nodes = [node.attrib for node in tree.iter("node") if node.get("package") == package]
+        # Check the current screen and the next target together, always fresh after an action.
         if not all(any(has_text(node, label) for node in nodes) for label in visible):
             continue
         matches = [node for node in nodes if predicate(node)]
@@ -1170,6 +1174,28 @@ def launch_candidate(name):
         raise RuntimeError("Candidate activity did not start")
 
 
+def check_cold_pairing():
+    pid = adb("shell", "pidof", "-s", package).strip()
+
+    def check_process():
+        if not pid or adb("shell", "pidof", "-s", package).strip() != pid:
+            raise RuntimeError("Candidate process changed during cold launch")
+
+    def recover_window():
+        # A successful am start -W does not guarantee the candidate still
+        # owns the active window. Bring its singleTask activity back once,
+        # without force-stopping it or accepting a replacement process.
+        check_process()
+        print("Candidate window absent during cold launch, restoring foreground")
+        key("KEYCODE_WAKEUP")
+        adb("shell", "wm", "dismiss-keyguard")
+        adb("shell", "am", "start", "-W", "-n", component)
+
+    find("Pair a host", lambda n: has_text(n, "Pair a host"), visible=("No host paired.",),
+         attempts=12, interval=1, recover_window=recover_window)
+    check_process()
+
+
 def open_settings(version):
     destination("Settings")
     text("Agent Orchestrator")
@@ -1259,10 +1285,7 @@ if upgrade:
     if package in adb("shell", "pm", "list", "packages", package):
         raise RuntimeError("Cold install requires an empty AVD")
     launch_candidate("old")
-    # am start -W can finish before the first WebView accessibility tree.
-    # As in smoke.sh, leave a second between UI Automator sessions on cold
-    # start. Both markers must be present in one dump from this candidate.
-    text("Pair a host", visible=("No host paired.",), attempts=12, interval=1)
+    check_cold_pairing()
     print("Cold release install rendered offline React pairing")
 if adaptive:
     adb("install", "-r", os.environ.get("AO_MEDIA_BASE_APK", "app/build/outputs/apk/fixture/app-fixture.apk") if media_only else "app/build/outputs/apk/fixture/app-fixture.apk")

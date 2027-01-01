@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,30 +13,30 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/httpkit"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-type githubIssues struct{}
+type githubAPI struct{}
+type githubIssues struct{ githubAPI }
 type gitlabIssues struct{}
 
-func (githubIssues) host() string        { return "api.github.com" }
-func (githubIssues) accountPath() string { return "/user" }
-func (githubIssues) authorize(req *http.Request, token string) {
-	req.Header.Set("Authorization", "Bearer "+token)
+func (githubAPI) host() string        { return "api.github.com" }
+func (githubAPI) accountPath() string { return "/user" }
+func (githubAPI) authorize(req *http.Request, token string) {
+	github.AuthorizeREST(req, token)
 }
-func (githubIssues) secondaryLimit(data []byte) bool {
+func (githubAPI) secondaryLimit(data []byte) bool {
 	message := strings.ToLower(httpkit.Message(data))
 	return strings.Contains(message, "rate limit") || strings.Contains(message, "abuse detection") || strings.Contains(message, "secondary rate")
 }
-func (githubIssues) describe() domain.EventSource     { return issueSpec("github.issue.updated") }
-func (githubIssues) resource(s string) (string, bool) { return repository(s, 2) }
-func (githubIssues) pagePath(repo string, since time.Time, page, limit int) string {
+func (githubIssues) describe(string) domain.EventSource { return issueSpec("github.issue.updated") }
+func (githubAPI) resource(s string) (string, bool)      { return repository(s, 2) }
+func (githubIssues) readPage(ctx context.Context, r *Reader, c cursor, page, limit int, token string) (decodedPage, error) {
+	repo, since := r.spec.Resource, c.High.Add(-overlap)
 	q := url.Values{"state": {"all"}, "sort": {"updated"}, "direction": {"desc"}, "since": {since.Format(time.RFC3339)}, "page": {strconv.Itoa(page)}, "per_page": {strconv.Itoa(limit)}}
-	return "/repos/" + repo + "/issues?" + q.Encode()
-}
-func (githubIssues) decode(data []byte, limit int) (decodedPage, error) {
-	return issues(data, limit, false)
+	return r.readIssues(ctx, "/repos/"+repo+"/issues?"+q.Encode(), token, limit, false)
 }
 
 func (gitlabIssues) host() string        { return "gitlab.com" }
@@ -43,15 +44,23 @@ func (gitlabIssues) accountPath() string { return "/api/v4/user" }
 func (gitlabIssues) authorize(req *http.Request, token string) {
 	req.Header.Set("PRIVATE-TOKEN", token)
 }
-func (gitlabIssues) secondaryLimit([]byte) bool       { return false }
-func (gitlabIssues) describe() domain.EventSource     { return issueSpec("gitlab.issue.updated") }
-func (gitlabIssues) resource(s string) (string, bool) { return repository(s, 16) }
-func (gitlabIssues) pagePath(repo string, since time.Time, page, limit int) string {
+func (gitlabIssues) secondaryLimit([]byte) bool         { return false }
+func (gitlabIssues) describe(string) domain.EventSource { return issueSpec("gitlab.issue.updated") }
+func (gitlabIssues) resource(s string) (string, bool)   { return repository(s, 16) }
+func (gitlabIssues) readPage(ctx context.Context, r *Reader, c cursor, page, limit int, token string) (decodedPage, error) {
+	repo, since := r.spec.Resource, c.High.Add(-overlap)
 	q := url.Values{"scope": {"all"}, "state": {"all"}, "order_by": {"updated_at"}, "sort": {"desc"}, "updated_after": {since.Format(time.RFC3339)}, "page": {strconv.Itoa(page)}, "per_page": {strconv.Itoa(limit)}}
-	return "/api/v4/projects/" + url.PathEscape(repo) + "/issues?" + q.Encode()
+	return r.readIssues(ctx, "/api/v4/projects/"+url.PathEscape(repo)+"/issues?"+q.Encode(), token, limit, true)
 }
-func (gitlabIssues) decode(data []byte, limit int) (decodedPage, error) {
-	return issues(data, limit, true)
+
+func (r *Reader) readIssues(ctx context.Context, path, token string, limit int, gitlab bool) (decodedPage, error) {
+	body, err := r.get(ctx, path, token)
+	if err != nil {
+		return decodedPage{}, err
+	}
+	page, err := issues(body.data, limit, gitlab)
+	page.more = page.more || body.more
+	return page, err
 }
 
 var pathSegment = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,99}$`)

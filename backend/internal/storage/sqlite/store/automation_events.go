@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,6 +57,9 @@ func (s *Store) AutomationSourcePosition(ctx context.Context, stream string) (do
 	}, err == nil, err
 }
 
+// Fixed-width UTC keeps SQLite text ordering exact within a second.
+const releaseTimeFormat = "2006-01-02T15:04:05.000000000Z"
+
 // CommitAutomationPage fences concurrent polls, then journals each first
 // observation and its intended recipients with the new provider cursor.
 func (s *Store) CommitAutomationPage(ctx context.Context, src domain.EventSource, pos domain.SourcePosition, page domain.EventPage, failure string, now time.Time) error {
@@ -75,19 +79,49 @@ func (s *Store) CommitAutomationPage(ctx context.Context, src domain.EventSource
 		if err != nil || n == 0 || failure != "" {
 			return err
 		}
+		subscribe := func(eventSeq, sourceSeq int64) error {
+			return q.SubscribeAutomationEvent(ctx, gen.SubscribeAutomationEventParams{
+				Stream: src.Stream(), SourceSequence: sourceSeq, EventSeq: eventSeq, Now: now,
+			})
+		}
+		// Release before inserting new attempts and finishing this baseline.
+		// Subscribers joining mid-sweep still get their own baseline, just
+		// as if this page had rediscovered the original completion.
+		if !page.DeliverThrough.IsZero() {
+			ready, err := q.ReleaseAutomationEvents(ctx, gen.ReleaseAutomationEventsParams{
+				Stream: src.Stream(), Through: page.DeliverThrough.UTC().Format(releaseTimeFormat),
+			})
+			if err != nil {
+				return err
+			}
+			slices.Sort(ready)
+			for _, seq := range ready {
+				if err := subscribe(seq, 0); err != nil {
+					return err
+				}
+			}
+		}
 		for _, e := range page.Events {
 			data, err := json.Marshal(domain.AutomationEvent{Source: src.ID, Scope: src.Scope, SourceEvent: e})
 			if err != nil {
 				return err
 			}
-			seq, err := q.InsertAutomationEvent(ctx, gen.InsertAutomationEventParams{Stream: src.Stream(), Identity: e.ID, Payload: string(data)})
+			insert := gen.InsertAutomationEventParams{
+				Stream: src.Stream(), Identity: e.ID, Payload: string(data), BranchDigest: e.BranchDigest,
+			}
+			if !page.DeliverThrough.IsZero() && e.OccurredAt.After(page.DeliverThrough) {
+				insert.ReleaseAt = e.OccurredAt.UTC().Format(releaseTimeFormat)
+			}
+			seq, err := q.InsertAutomationEvent(ctx, insert)
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			if err = q.SubscribeAutomationEvent(ctx, gen.SubscribeAutomationEventParams{Stream: src.Stream(), SourceSequence: e.Sequence, EventSeq: seq, Now: now}); err != nil {
+			// Pin the revision even for deferred checks. Release updates
+			// baseline coverage and adds subscribers who joined later.
+			if err = subscribe(seq, e.Sequence); err != nil {
 				return err
 			}
 		}
@@ -95,6 +129,9 @@ func (s *Store) CommitAutomationPage(ctx context.Context, src domain.EventSource
 			if err := trimReaderHistory(ctx, q, src.Stream(), page.RetainSince); err != nil {
 				return err
 			}
+		}
+		if page.ResyncRequired {
+			return nil
 		}
 		// A frozen sweep only covers subscriptions present at page one.
 		// A journal that drains to its live head also covers mid-page joins.
@@ -116,6 +153,11 @@ func (s *Store) MatchAutomationEvents(ctx context.Context, now time.Time, limit,
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "match automation events", func(q *gen.Queries) error {
+		// The last subscriber may have paused or moved while a completion
+		// was deferred. Settle its pinned check locally, even after restart.
+		if err := q.RetireUnsubscribedAutomationEvents(ctx); err != nil {
+			return err
+		}
 		rows, err := q.PendingAutomationChecks(ctx, gen.PendingAutomationChecksParams{BatchSize: limit, QueueLimit: queueLimit})
 		if err != nil {
 			return err
@@ -127,13 +169,14 @@ func (s *Store) MatchAutomationEvents(ctx context.Context, now time.Time, limit,
 			t := decodeTrigger(row.EventTrigger)
 			var event domain.AutomationEvent
 			switch {
-			case row.Baseline:
+			case row.Baseline && row.Subscribed != 0:
 				reason = "baseline"
 			case !row.Enabled || row.Available == 0:
 				reason = "paused"
-			case row.CurrentRevision != row.Revision:
+			case row.Subscribed == 0 || row.CurrentRevision != row.Revision:
 				reason = "edited"
 			case t != nil && json.Unmarshal([]byte(row.Payload), &event) == nil:
+				event.BranchDigest = row.BranchDigest
 				reason, runID = match(id, *t, event)
 			}
 			if runID != "" {
@@ -171,7 +214,7 @@ func (s *Store) ListAutomationChecks(ctx context.Context, id domain.AutomationID
 	for _, r := range rows {
 		var event domain.AutomationEvent
 		var evidence *domain.SourceEvent
-		if strings.HasPrefix(r.Stream, domain.TaskCompletionSource+"@") && json.Unmarshal([]byte(r.Payload), &event) == nil {
+		if (strings.HasPrefix(r.Stream, domain.TaskCompletionSource+"@") || strings.HasPrefix(r.Stream, domain.WorkflowRunSource+"@")) && json.Unmarshal([]byte(r.Payload), &event) == nil {
 			evidence = &event.SourceEvent
 		}
 		out = append(out, domain.EventCheck{Event: evidence, Sequence: r.Seq, Revision: r.Revision, Stream: r.Stream, EventID: r.Identity, Reason: r.Reason, RunID: domain.AutomationRunID(r.RunID), CheckedAt: r.CheckedAt})
@@ -210,8 +253,8 @@ func (s *Store) AutomationSourceProjects(ctx context.Context) ([]domain.ProjectI
 }
 
 // SubscribedAutomationStreams avoids scanning every project each tick.
-func (s *Store) SubscribedAutomationStreams(ctx context.Context) ([]string, error) {
-	return s.qr.SubscribedAutomationStreams(ctx)
+func (s *Store) SubscribedAutomationStreams(ctx context.Context, includeGaps bool) ([]string, error) {
+	return s.qr.SubscribedAutomationStreams(ctx, boolInt(includeGaps))
 }
 
 // TaskCompletionHead returns the latest retained journal position for a scope.

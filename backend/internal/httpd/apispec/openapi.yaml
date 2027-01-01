@@ -3437,6 +3437,55 @@ paths:
       summary: Test one installed resource without ingesting events
       tags:
       - automations
+  /api/v1/automations/sources/workflows:
+    post:
+      operationId: discoverAutomationWorkflows
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiscoverWorkflowsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowDiscovery'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Discover accessible host repositories and GitHub Actions workflows
+      tags:
+      - automations
   /api/v1/awake:
     get:
       operationId: getAwake
@@ -27410,6 +27459,24 @@ components:
       - sessionId
       - workspacePath
       type: object
+    DiscoverWorkflowsRequest:
+      properties:
+        kind:
+          enum:
+          - repositories
+          - workflows
+          type: string
+        page:
+          maximum: 200
+          minimum: 1
+          type: integer
+        scope:
+          type: string
+      required:
+      - kind
+      - scope
+      - page
+      type: object
     DomainActivity:
       properties:
         lastActivityAt:
@@ -27958,7 +28025,7 @@ components:
         event:
           $ref: '#/components/schemas/SourceEvent'
           description: Public completion facts at the time of the check, including
-            the stable task link.
+            the task or workflow run link.
         eventId:
           type: string
         reason:
@@ -28029,6 +28096,10 @@ components:
       type: object
     EventSource:
       properties:
+        discoverWorkflows:
+          description: Repository scope for workflow discovery. Select a workflow
+            before subscribing.
+          type: boolean
         examples:
           description: Synthetic samples for match preview, including ineligible events.
           items:
@@ -28052,6 +28123,8 @@ components:
           description: Host-installed read-only resource.
           type: string
         scope:
+          type: string
+        workflowId:
           type: string
       required:
       - id
@@ -36339,6 +36412,23 @@ components:
             type: string
           type: array
       type: object
+    WorkflowChoice:
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        path:
+          type: string
+        scope:
+          description: Stable workflow scope to use for subscriptions and probes.
+          type: string
+      required:
+      - id
+      - name
+      - path
+      - scope
+      type: object
     WorkflowChoiceEffect:
       properties:
         choice:
@@ -36471,6 +36561,27 @@ components:
       required:
       - name
       - description
+      type: object
+    WorkflowDiscovery:
+      properties:
+        health:
+          $ref: '#/components/schemas/SourceHealth'
+        nextPage:
+          type: integer
+        repositories:
+          items:
+            $ref: '#/components/schemas/WorkflowRepository'
+          type: array
+        repository:
+          type: string
+        repositoryId:
+          type: string
+        workflows:
+          items:
+            $ref: '#/components/schemas/WorkflowChoice'
+          type: array
+      required:
+      - health
       type: object
     WorkflowDocumentVersion:
       properties:
@@ -37150,6 +37261,20 @@ components:
       - status
       - created
       - comparison
+      type: object
+    WorkflowRepository:
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        scope:
+          description: Host repository scope for workflow discovery.
+          type: string
+      required:
+      - id
+      - name
+      - scope
       type: object
     WorkflowReviewReport:
       properties:

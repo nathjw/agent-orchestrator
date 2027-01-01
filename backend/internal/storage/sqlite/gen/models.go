@@ -182,10 +182,12 @@ type AutomationConfig struct {
 }
 
 type AutomationEvent struct {
-	Seq      int64
-	Stream   string
-	Identity string
-	Payload  string
+	Seq          int64
+	Stream       string
+	Identity     string
+	Payload      string
+	ReleaseAt    string
+	BranchDigest string
 }
 
 type AutomationQueueOrigin struct {

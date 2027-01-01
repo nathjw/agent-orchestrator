@@ -28,9 +28,10 @@ Forward only the authenticated port. Never expose the primary API.
 
 ## Outbound automation readers
 
-The daemon can watch issue updates on github.com and gitlab.com with both
-clients closed. This is opt-in and independent of tracker intake. In the
-daemon data directory, create `provider-readers.json` with the resources
+The daemon can watch GitHub Actions completions and issue updates on
+github.com, and issue updates on gitlab.com, with both clients closed.
+This is opt-in and independent of tracker intake. In the daemon data
+directory, create `provider-readers.json` with the resources
 operators may discover. For example, to watch one repository and one project,
 use the corresponding numeric provider account IDs and local credential names.
 
@@ -47,7 +48,7 @@ read-only token per file, named `github-42-triage.token` and
 and 0600 on the files. Restrict access to the daemon user. As with other
 host files, a process with full access as that same user can read them.
 Use a dedicated token for each access scope. It must be able to read the
-account identity and the configured issues. Never put it in the automation,
+account identity and the configured resource. Never put it in the automation,
 agent environment or a repository.
 
 Restart the daemon to change the allowlist. Rotate a token for the same
@@ -56,7 +57,7 @@ credential name and reselect the source when changing scope. A different
 host, account, credential name or resource has an independent stream.
 
 - Discover resources and health with `GET /api/v1/automations/sources`.
-  Copy the source ID and opaque scope into the event trigger. Use the
+  For issues, copy the source ID and opaque scope into the event trigger. Use the
   ordinary scheduled Chat login. Issue events contain a number and an
   open flag, along with the event identity and update time.
 - Send `source` and `scope` to `POST /api/v1/automations/sources/test` to
@@ -67,7 +68,7 @@ host, account, credential name or resource has an independent stream.
   complete scan after each subscription establishes its baseline. The
   daemon rechecks the previous page before accepting a continuation. If
   rows moved, it retries from the original lower bound up to three times.
-  Subsequent scans overlap by ten minutes for late updates. The provider
+  Subsequent issue scans overlap by ten minutes for late updates. The provider
   exposes current issue state, so intermediate edits between scans and
   updates delayed beyond the overlap can be missed.
 - If `resyncRequired` is true, review the gap before sending `source`, `scope`
@@ -77,6 +78,92 @@ host, account, credential name or resource has an independent stream.
   Repeated page shifts, a cursor older than seven days, a scan exceeding
   200 pages or a full 10,000-event journal that still needs its oldest
   identities can require this action.
+
+### GitHub Actions completions
+
+For a read-only connection, add an entry like this to the array in
+`provider-readers.json` and restart the daemon.
+
+```json
+{"provider":"github-actions","account":42,"credential":"ci","resource":"example/repo"}
+```
+
+Use the numeric ID of the GitHub user who owns the token. Store a dedicated
+fine-grained personal access token in `provider-credentials/github-actions-42-ci.token`
+with mode 0600 in the private directory. Select only the intended repositories and grant
+**Actions read** and **Metadata read** only. The daemon checks `GET /user` against
+the configured ID. It never falls back to a CLI login or an agent credential.
+Add one entry per allowed repository. Only github.com is supported. For a
+repository transfer or rename, update the host entry and select the new scope.
+
+Both clients can use the operator API under `/api/v1/automations`.
+
+1. In `GET /sources`, find `github.workflow.completed` entries with
+   `discoverWorkflows`. Use one repository scope from the connection in
+   `POST /sources/workflows` with `{"kind":"repositories","scope":"…","page":1}`.
+   This lists repositories returned by GitHub for that account and credential
+   that the host also allows. Follow `nextPage` even on an empty filtered page.
+2. Send `{"kind":"workflows","scope":"…","page":1}` to the same endpoint using
+   the chosen repository scope. This also works directly from the catalog.
+   Check `health.failure` before using the results. The daemon verifies the
+   repository and returns workflow IDs, names, paths and scopes. Discovery
+   uses up to 100 rows per page and supports pages 1 through 200.
+3. Copy the **workflow** scope into the scheduled Chat definition. The
+   numeric workflow ID survives a display name or file path change when
+   GitHub retains that ID. A replacement workflow with a new ID needs a new
+   selection. For example, to match failures on pushes to main, use this
+   `trigger` with the usual unattended Chat settings and no timer fields.
+
+```json
+{
+  "kind":"event",
+  "source":"github.workflow.completed",
+  "scope":"<workflow scope>",
+  "permission":"automation.github-actions.read",
+  "match":"all",
+  "filters":[
+    {"field":"conclusion","operator":"equals","value":{"text":"failure"}},
+    {"field":"branch","operator":"equals","value":{"text":"main"}},
+    {"field":"event","operator":"equals","value":{"text":"push"}}
+  ]
+}
+```
+
+Use `POST /sources/test` with the workflow scope to probe access. For
+`POST /events/preview`, use the catalog examples as samples. Before saving,
+replace the repository examples’ `fields.workflowId.text` with the selected
+ID. Subscribed scopes have their own examples and durable health in
+`GET /sources`, including gaps while GitHub is unavailable.
+
+Only completed attempts produce events. Each run ID and attempt pair is
+distinct within the workflow. IDs are decimal strings, and the attempt is
+an integer. Branch means GitHub’s `head_branch` when present, including for
+pull requests. The event is the initiating event. Checks and runs include
+a link to the attempt, head SHA and UTC creation, optional start and update
+times. The update time supplies `occurredAt` as a completion estimate.
+Names, paths and branches are bounded and scrubbed. Branch filters still
+compare the original name exactly. When the display value changes, the
+daemon keeps a private digest for matching. The reader makes only GET
+requests and never fetches job logs or artifacts.
+
+The first sweep establishes a baseline. Subsequent sweeps revisit the
+[30-day rerun window](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+plus ten minutes and keep the oldest observed unfinished run in range.
+The reader splits creation intervals at GitHub’s
+[1,000-result search limit](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow).
+The daemon records attempts returned by a split search and by page
+rechecks. Completions newer than a sweep’s cutoff stay in the journal
+until a later sweep covers them, even if a rerun replaces the attempt.
+The journal records the subscription revision when it first sees the
+attempt. Editing an active subscription before release produces an
+`edited` decision and no run. New subscribers get their own baseline.
+A saturated second requires resync. Scans share the GitHub host budget of
+60 requests per minute and can take multiple ticks. A busy workflow can
+exceed the journal limit above. The provider lists the latest attempt of
+each run. An attempt superseded between reads, deleted runs and older builds
+outside the initial scan can be missed. The reader does no historical
+backfill. The scheduler records a `queue_limit` decision if a matching
+event would exceed 100 pending event runs for an automation.
 
 ## Managing daemon updates
 

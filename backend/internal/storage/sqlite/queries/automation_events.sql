@@ -6,7 +6,7 @@ SELECT s.* FROM automation_sources s WHERE s.stream=? AND EXISTS (
     SELECT 1 FROM automation_subscriptions b WHERE b.stream=s.stream
 ) AND NOT EXISTS (
     SELECT 1 FROM automation_checks c JOIN automation_events e ON e.seq=c.event_seq
-    WHERE c.reason='' AND e.stream=s.stream
+    WHERE c.reason='' AND e.release_at='' AND e.stream=s.stream
 );
 
 -- name: AdvanceAutomationSource :execrows
@@ -19,15 +19,23 @@ UPDATE automation_sources SET generation=generation+1, checked_at=sqlc.arg(now),
 WHERE stream=sqlc.arg(stream) AND generation=sqlc.arg(generation);
 
 -- name: InsertAutomationEvent :one
-INSERT INTO automation_events(stream,identity,payload) VALUES(?,?,?)
+INSERT INTO automation_events(stream,identity,payload,release_at,branch_digest) VALUES(?,?,?,?,?)
 ON CONFLICT(stream,identity) DO NOTHING RETURNING seq;
+
+-- name: ReleaseAutomationEvents :many
+UPDATE automation_events SET release_at=''
+WHERE stream=sqlc.arg(stream) AND release_at<>'' AND release_at<=sqlc.arg(through)
+RETURNING seq;
 
 -- name: SubscribeAutomationEvent :exec
 INSERT INTO automation_checks(automation_id,revision,event_seq,baseline,checked_at)
 SELECT a.id, a.revision, sqlc.arg(event_seq), b.baseline, sqlc.arg(now)
 FROM automation_subscriptions b JOIN automations a ON a.id=b.automation_id
 WHERE b.stream=sqlc.arg(stream) AND (b.start_after=0 OR b.start_after<CAST(sqlc.arg(source_sequence) AS INTEGER))
-ORDER BY a.id;
+ORDER BY a.id
+-- On release refresh baseline coverage, preserving the observed revision.
+ON CONFLICT(automation_id,event_seq) DO UPDATE SET baseline=excluded.baseline
+WHERE automation_checks.reason='';
 
 -- name: StartAutomationBaseline :exec
 UPDATE automation_subscriptions SET baseline_started=TRUE WHERE stream=? AND baseline;
@@ -45,14 +53,24 @@ INSERT INTO provider_cooldowns(host,until_ms) VALUES(?,?)
 ON CONFLICT(host) DO UPDATE SET until_ms=excluded.until_ms
 WHERE excluded.until_ms>provider_cooldowns.until_ms;
 
+-- name: RetireUnsubscribedAutomationEvents :exec
+-- No future poll will advance these cutoffs. Include events whose checks
+-- disappeared with a deleted automation.
+UPDATE automation_events SET release_at=''
+WHERE release_at<>'' AND NOT EXISTS (
+    SELECT 1 FROM automation_subscriptions b WHERE b.stream=automation_events.stream
+);
+
 -- name: PendingAutomationChecks :many
-SELECT c.*, e.payload, a.enabled, a.revision AS current_revision, v.event_trigger,
+SELECT c.*, e.payload, e.branch_digest, a.enabled, a.revision AS current_revision, v.event_trigger,
+    CAST(b.automation_id IS NOT NULL AS INTEGER) AS subscribed,
     CAST((a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL) AS INTEGER) AS available
 FROM automation_checks c JOIN automations a ON a.id=c.automation_id
 JOIN automation_versions v ON v.automation_id=c.automation_id AND v.revision=c.revision
 JOIN automation_events e ON e.seq=c.event_seq LEFT JOIN projects p ON p.id=a.project_id
+LEFT JOIN automation_subscriptions b ON b.automation_id=c.automation_id AND b.stream=e.stream
 -- Leave a durable task obligation outstanding while its queue is full.
-WHERE c.reason='' AND NOT (e.stream GLOB 'ao.task.completed@*' AND a.enabled AND a.revision=c.revision
+WHERE c.reason='' AND e.release_at='' AND NOT (e.stream GLOB 'ao.task.completed@*' AND a.enabled AND a.revision=c.revision
     AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
     AND (SELECT COUNT(*) FROM automation_runs r WHERE r.automation_id=a.id AND r.status='pending' AND r.event_input<>'') >= CAST(sqlc.arg(queue_limit) AS INTEGER))
 ORDER BY c.seq LIMIT sqlc.arg(batch_size);
@@ -69,7 +87,9 @@ FROM automations a WHERE a.id=sqlc.arg(automation_id) AND a.enabled AND a.revisi
 UPDATE automation_checks SET reason=?,run_id=?,checked_at=? WHERE seq=? AND reason='';
 
 -- name: CheckpointAutomation :exec
-UPDATE automation_subscriptions SET checkpoint=? WHERE automation_id=?;
+-- A deferred check can finish after a later sequence.
+UPDATE automation_subscriptions SET checkpoint=sqlc.arg(checkpoint)
+WHERE automation_id=sqlc.arg(automation_id) AND checkpoint<sqlc.arg(checkpoint);
 
 -- name: ListAutomationChecks :many
 SELECT c.*,e.identity,e.stream,e.payload FROM automation_checks c JOIN automation_events e ON e.seq=c.event_seq
@@ -91,7 +111,7 @@ SELECT s.stream FROM automation_sources s
 WHERE EXISTS (SELECT 1 FROM automation_subscriptions b WHERE b.stream=s.stream)
 -- Rotate ties within one scheduler tick toward resources that still need
 -- their first successful read or last succeeded furthest in the past.
-AND NOT s.resync_required ORDER BY s.checked_at,s.succeeded_at,s.stream;
+AND (NOT s.resync_required OR CAST(sqlc.arg(include_gaps) AS INTEGER)=1) ORDER BY s.checked_at,s.succeeded_at,s.stream;
 
 -- name: ResyncAutomationSource :execrows
 UPDATE automation_sources SET cursor='',generation=generation+1,more=FALSE,
@@ -115,7 +135,7 @@ DELETE FROM automation_checks WHERE reason<>'' AND event_seq IN
     (SELECT h.seq FROM automation_events h WHERE h.stream=? AND h.seq<=?);
 
 -- name: TrimAutomationHistory :exec
-DELETE FROM automation_events WHERE stream=? AND automation_events.seq<=?
+DELETE FROM automation_events WHERE stream=? AND automation_events.seq<=? AND release_at=''
 AND NOT EXISTS (SELECT 1 FROM automation_checks WHERE event_seq=automation_events.seq);
 
 -- name: ExpireAutomationHistory :exec
