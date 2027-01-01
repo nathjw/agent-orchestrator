@@ -76,3 +76,8 @@
 .event-check button { justify-content: start; min-height: 48px; text-align: left; overflow-wrap: anywhere; }
 .task-row.sample-result { display: flex; align-items: center; gap: .75rem; justify-content: start; overflow-wrap: anywhere; }
 .task-row.sample-result svg.schedule-success { color: var(--green); }
+
+.event-sources button { min-height: 48px; }
+.event-sources .next-schedule { overflow-wrap: anywhere; }
+.event-sources .task-row span { flex: 1; }
+.attempt-reference { user-select: text; overflow-wrap: anywhere; }

@@ -848,3 +848,31 @@ it("guards the task source, workspace and draft destination up to dispatch", () 
 	}
 	client.close();
 });
+
+it("isolates GitHub discovery, access tests and gap acknowledgement by pairing generation", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	client.reconciled(0);
+	const scope = "a".repeat(64);
+	const health = { gaps: 2, more: false };
+	const choice = client.read("discoverAutomationWorkflows", { body: { scope, page: 2, kind: "workflows" } });
+	f.deliver({ generation: b.generation, status: 200, body: { repositoryId: "wrong" } });
+	f.reply({ repositoryId: "42", health });
+	expect((await choice).body.repositoryId).toBe("42");
+	const source = { source: "github.workflow.completed", scope: scope + ".10" } as const;
+	const probe = client.read("testAutomationSource", { body: source });
+	f.reply(health);
+	expect((await probe).body).toEqual(health);
+	const guard = client.guard("", []);
+	const body = { ...source, expectedGaps: 2 };
+	const resync = client.write("resyncAutomationSource", { body }, guard);
+	expect(f.sent.at(-1)).toMatchObject({ ...a, args: { body } });
+	client.close();
+	await expect(resync).rejects.toThrow();
+	const next = new PairedClient(f.port, { ...a, generation: b.generation }, vi.fn());
+	next.reconciled(0);
+	expect(() => next.write("resyncAutomationSource", { body }, guard)).toThrow(HostError);
+	expect(f.ops().filter(op => op === "resyncAutomationSource")).toHaveLength(1);
+	guard.dispose();
+	next.close();
+});

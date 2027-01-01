@@ -1,3 +1,4 @@
+import { frozenAttempt } from "../../../../packages/product-ui/src/workflow-source";
 import { ConversationEvidence, FileEvidence } from "../../../../packages/product-ui/src/ScheduleContext";
 import { runDraftPermission } from "../../../../packages/product-ui/src/schedule-drafts";
 import { DraftReceipts } from "../../../../packages/product-ui/src/DraftReceipts";
@@ -123,7 +124,7 @@ function recordedEvent({ run, brief }: RunDetail) {
 
 function runInput(detail: RunDetail) {
 	const { run } = detail;
-	const event = recordedEvent(detail);
+	const event = frozenAttempt(run, detail.brief) ?? recordedEvent(detail);
 	if (event) return event;
 	if (run.source === "retry") return "Retry input unavailable";
 	if (run.source === "manual") return "No event input";
@@ -146,7 +147,7 @@ function FrozenBrief({ detail, input }: { detail: RunDetail; input?: string }) {
 				<strong>Your instructions</strong>
 				<p className="select-text whitespace-pre-wrap">{settings?.prompt || "Unavailable"}</p>
 				<strong className="border-t pt-4">{label}</strong>
-				{input && <p className="select-text">{input}</p>}
+				{input && <p className="select-text whitespace-pre-wrap">{input}</p>}
 				<p className="select-text">{run.automationId} · {time(run.scheduledFor, settings?.timezone || "UTC", true)}</p>
 				{brief ? <details className="space-y-2">
 					<summary className="cursor-pointer font-medium">Frozen brief and trigger</summary>
@@ -185,7 +186,7 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 		<ol className="space-y-4 text-xs text-muted-foreground [&_li]:flex [&_li]:gap-2 [&_strong]:block [&_strong]:text-sm [&_strong]:text-foreground [&_svg]:size-4 [&_svg]:shrink-0">
 			<li><CalendarClock /><div>
 				<strong>{label} · {when(run.scheduledFor)}</strong>
-				{input && <p className="select-text">{input}</p>}
+				{input && <p className="select-text whitespace-pre-wrap">{input}</p>}
 				{settings ? <p>Saved definition · v{settings.revision} · {settings.trigger && settings.trigger.kind !== "timer"
 					? eventSummary(settings.trigger) : `${schedule(settings.rrule)} · ${settings.timezone}`}</p>
 					: <>Original schedule unavailable{run.revision && " · v" + run.revision}</>}

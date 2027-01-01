@@ -1,3 +1,4 @@
+import { workflowEntry, workflowSource } from "../../../../packages/product-ui/src/workflow-source";
 import { sameTrigger, taskCompletion } from "./automation-events";
 import { conversationError, conversationSource, type ConversationProblem } from "../../../../packages/product-ui/src/schedule-conversation";
 import { matchesGrantReceipt } from "../../../../packages/product-ui/src/schedule-drafts";
@@ -372,7 +373,7 @@ export async function controlAutomation(host: RemoteHost, d: Decision, check: bo
 	return read(host, result);
 }
 
-export function useTaskSources(host: RemoteHost, enabled: boolean) {
+export function useEventSources(host: RemoteHost, enabled: boolean) {
 	const base = options(host);
 	return useQuery({
 		...base, enabled: base.enabled && enabled,
@@ -380,7 +381,8 @@ export function useTaskSources(host: RemoteHost, enabled: boolean) {
 		queryFn: async ({ signal }) => {
 			const { sources } = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/sources", { signal }));
 			if (!Array.isArray(sources)) throw new UnsupportedRead("Event sources unavailable.");
-			return sources.filter(({ source, health }) => source.id === taskCompletion && source.permission && source.scope && health && Array.isArray(source.fields));
+			return sources.filter(({ source, health }) => source?.permission && source.scope && health && Array.isArray(source.fields) &&
+				(source.id === taskCompletion || workflowEntry({ source, health })));
 		},
 	});
 }
@@ -465,4 +467,19 @@ export function useDraftItem(host: RemoteHost, projectId: string, itemId: string
 			return read(host, result).item;
 		},
 	});
+}
+
+export async function discoverWorkflows(host: RemoteHost, body: components["schemas"]["DiscoverWorkflowsRequest"], signal: AbortSignal) {
+	if (!currentConnection(host)) throw new Error("Host connection changed.");
+	return read(host, await clientForHost(host.hostId).POST("/api/v1/automations/sources/workflows", { body, signal }));
+}
+
+export async function checkWorkflow(host: RemoteHost, scope: string, expectedGaps?: number) {
+	if (!currentConnection(host)) throw new Error("Host connection changed.");
+	const client = clientForHost(host.hostId);
+	const signal = AbortSignal.timeout(30_000);
+	const body = { source: workflowSource, scope };
+	return expectedGaps === undefined
+		? read(host, await client.POST("/api/v1/automations/sources/test", { body, signal }))
+		: read(host, await client.POST("/api/v1/automations/sources/resync", { body: { ...body, expectedGaps }, signal }));
 }

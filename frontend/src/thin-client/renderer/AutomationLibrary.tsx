@@ -1,6 +1,11 @@
+import { connectedHost } from "../../renderer/lib/host-clients";
+import { workflowLabel } from "../../../../packages/product-ui/src/WorkflowPicker";
+import { EventSources } from "../../../../packages/product-ui/src/EventSources";
+import { healthLabel, workflowSource } from "../../../../packages/product-ui/src/workflow-source";
+import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
 import { Checks } from "./AutomationChecks";
 import { EventCard, SavedEventTest, PollStatus } from "./AutomationEvents";
-import { supportedSource, taskTrigger, timerTrigger } from "./automation-events";
+import { supportedSource, eventTrigger, timerTrigger } from "./automation-events";
 import { conversationIssue, supportsContext } from "../../../../packages/product-ui/src/schedule-conversation";
 import { ProposalNavigation } from "./AutomationReceipts";
 import { ScheduleContext } from "../../../../packages/product-ui/src/ScheduleContext";
@@ -12,7 +17,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
-	AlertTriangle, ArrowLeft, Bot, CalendarClock, ChevronDown, CircleAlert, Clock, History,
+	AlertTriangle, ArrowLeft, Bot, CalendarClock, ChevronDown, ChevronRight, CircleAlert, Clock, History,
 	Pause, Pencil, Plus, Search, Zap,
 } from "../../renderer/components/app-icons";
 import { noDragStyle, PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
@@ -33,7 +38,7 @@ import { cn } from "../../renderer/lib/utils";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import {
-	ConversationError, MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useConversationSource, useAutomationRuns, useAutomations, useTaskSources, type Automation, type Capabilities, type HistoryRun, type RunDetail, type Run,
+	checkWorkflow, ConversationError, MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useConversationSource, useAutomationRuns, useAutomations, useEventSources, type Automation, type Capabilities, type HistoryRun, type RunDetail, type Run,
 } from "./automation-queries";
 import { canToggle, editable, previewInput, startEditing, supported, type Editing } from "./automation-draft";
 import { AutomationControls } from "./AutomationControls";
@@ -51,7 +56,7 @@ const result = (run: Run) => run.held ? "Held" : run.status === "completed" ? "C
 	: run.status.slice(0, 1).toUpperCase() + run.status.slice(1);
 
 type View = {
-	section?: "Archive" | "All runs";
+	section?: "Archive" | "All runs" | "Event sources";
 	feedFilter?: string;
 	search: string;
 	projectId?: string;
@@ -105,12 +110,14 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 	const editing = !!edit && !edit.toggle;
 	const [view, setView] = useState<View>(saved?.view ?? { search: "", filter: "All", tab: "Overview", runs: "All", pages: 1 });
 	const query = useAutomations(host, view.section === "Archive");
+	const sourcesView = view.section === "Event sources";
 	const listed = query.data?.find(item => item.id === view.id);
 	const direct = useAutomation(host, view.id ?? "", !!view.id && !listed);
 	const active = direct.data && (!listed || direct.data.revision > listed.revision) ? direct.data : listed;
 	const projectId = edit ? edit.draft.projectId : active?.target === "worktree" ? active.projectId : undefined;
 	const capabilities = useAutomationCapabilities(host, projectId || undefined);
 	const caps = capabilities.data;
+	const sources = useEventSources(host, !!caps && !!query.data && !editing);
 	const canWrite = host.status === "connected" && supported(caps) && !capabilities.error && !query.error && !!query.data;
 	const newButton = useRef<HTMLButtonElement>(null);
 	const restore = useRef<"new" | "edit" | undefined>(undefined);
@@ -187,7 +194,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 			restore.current = undefined;
 			const disclosure = row && row.closest("details");
 			if (disclosure) disclosure.open = true;
-			((!trigger?.disabled && trigger) || row || (view.id ? back.current : search.current))?.focus({ preventScroll: true });
+			((!trigger?.disabled && trigger) || row || (view.id || sourcesView ? back.current : search.current))?.focus({ preventScroll: true });
 			if (!trigger && row && (position.run || position.focus?.startsWith("task-"))) {
 				if (root && position.run?.offset !== undefined) {
 					root.scrollTop += row.getBoundingClientRect().top - root.getBoundingClientRect().top - position.run.offset;
@@ -215,7 +222,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 			if (edit.toggle) return;
 			restore.current = edit.base ? "edit" : "new";
 			if (item && view.projectId !== undefined && view.projectId !== item.projectId) update({ projectId: undefined });
-			if (item && view.tab === "Checks" && !taskTrigger(item.trigger)) update({ tab: "Overview" });
+			if (item && view.tab === "Checks" && !eventTrigger(item.trigger)) update({ tab: "Overview" });
 			if (item && item.id !== view.id) {
 				setSelectedRun(undefined);
 				detail.current = { top: 0 };
@@ -231,6 +238,9 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 		[item.displayName, item.projectId, project(item)].some(text => text.toLocaleLowerCase().includes(term)));
 	const selected = active;
 	const controls = caps?.runControls === true && caps.runDetail;
+	const sections: ("Automations" | NonNullable<View["section"]>)[] = ["Automations"];
+	if (controls) sections.push("All runs", "Archive");
+	if (sources.data || sourcesView) sections.push("Event sources");
 	const section = (section?: View["section"]) => {
 		setSelectedRun(undefined);
 		list.current = { top: 0 };
@@ -248,11 +258,11 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 			<div className="flex min-h-0 w-full flex-col @2xl:flex-row">
 				<div className={cn("flex min-h-0 shrink-0 flex-col border-b bg-sidebar p-3 @2xl:w-56 @2xl:border-r @2xl:border-b-0",
 					view.id && "@max-2xl:hidden")}>
-					{controls && <div className="mb-2 flex flex-wrap gap-1">
-						{(["Automations", "All runs", "Archive"] as const).map(name => <Button key={name} variant="quiet" aria-label={name === "Archive" ? "Archived automations" : undefined}
+					{sections.length > 1 && <div className="mb-2 flex flex-wrap gap-1">
+						{sections.map(name => <Button key={name} variant="quiet" aria-label={name === "Archive" ? "Archived automations" : undefined}
 							aria-pressed={name === (view.section ?? "Automations")} onClick={() => section(name === "Automations" ? undefined : name)}>{name}</Button>)}
 					</div>}
-					{view.section !== "All runs" && <><label className="relative">
+					{!sourcesView && view.section !== "All runs" && <><label className="relative">
 						<Search className="absolute top-2 left-2 size-4 text-muted-foreground" />
 						<Input ref={search} type="search" className="pl-8" placeholder="Find automations" aria-label="Find automations by name or project"
 							value={view.search} onChange={e => update({ search: e.target.value })} />
@@ -305,7 +315,19 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 						}} runsReady={pages => {
 							setWaitingForRuns(false);
 							if (pages > view.pages) update({ pages });
-						}} /> : view.section === "All runs" ? controls && <HostRuns host={host} items={query.data ?? []}
+						}} /> : sourcesView ? <>
+						<h1 className="border-b pb-2 text-xl font-semibold">Event sources</h1>
+						<Button variant="quiet" disabled={!connected || sources.isFetching} onClick={() => { void sources.refetch(); void query.refetch(); }}>Refresh connections</Button>
+						{sources.error && <ReadError error={sources.error} cached={!!sources.data} retry={() => void sources.refetch()} />}
+						{sources.data && <EventSources owner={connectedHost(host.hostId)} key={JSON.stringify([host.hostId, host.url, host.revision, connected])}
+							entries={sources.data} items={query.data ?? []} current={connected && !sources.error && !query.error && !!query.data}
+							refresh={() => void sources.refetch()} check={(scope, gaps) => checkWorkflow(host, scope, gaps)}
+							consumer={item => <Button key={item.id} variant="quiet" data-row={"list-" + item.id} onClick={() => select(item.id, false)}>
+								{item.displayName} · {status(item)}<ChevronRight /></Button>}
+							button={(label, click, disabled) => <Button variant="quiet" disabled={disabled} onClick={click}>{label}</Button>}
+							confirm={(description, cancel, proceed, disabled) => <ConfirmDialog open title="Resume from now?" description={description}
+								confirmLabel="Resume from now" confirmDisabled={disabled} onOpenChange={open => { if (!open) cancel(); }} onConfirm={proceed} />} />}
+					</> : view.section === "All runs" ? controls && <HostRuns host={host} items={query.data ?? []}
 						filter={view.feedFilter ?? "All"} change={feedFilter => update({ feedFilter })} open={(id, run) => {
 							list.current = { top: pane.current?.scrollTop ?? 0, focus: (run ? "feed-" + run.id : "definition-" + id) };
 							detail.current = { top: 0 };
@@ -340,7 +362,7 @@ function ScheduleRow({ item, project, active, onClick }: {
 }) {
 	const event = item.trigger?.kind === "event" ? item.trigger : undefined;
 	const Icon = !item.enabled ? Pause : event ? Zap : CalendarClock;
-	const summary = taskTrigger(event) ? "Event trigger · " + event?.scope : event ? eventSummary(event)
+	const summary = event?.source === workflowSource ? "GitHub · Workflow completed" : eventTrigger(event) ? "Event trigger · " + event?.scope : event ? eventSummary(event)
 		: timerTrigger(item.trigger) ? schedule(item.rrule) : "Unknown trigger";
 	return <Pressable data-row={(project ? "list-" : "rail-") + item.id} className={cn(rowClass, active && "bg-interactive-active")}
 		aria-current={active ? "page" : undefined} onClick={onClick}>
@@ -384,8 +406,8 @@ function Detail({
 	const connected = host.status === "connected";
 	const item = fallback && query.data && fallback.revision > query.data.revision ? fallback : query.data ?? fallback;
 	const timer = timerTrigger(item?.trigger);
-	const task = taskTrigger(item?.trigger);
-	const catalog = useTaskSources(host, task);
+	const knownEvent = eventTrigger(item?.trigger);
+	const catalog = useEventSources(host, knownEvent);
 	const entry = supportedSource(item?.trigger, catalog.data);
 	const event = item?.trigger?.kind === "event" ? item.trigger : undefined;
 	const scheduled = !!item && (timer || !!event) && canToggle(item);
@@ -400,13 +422,13 @@ function Detail({
 	const runProps = { host, item, linked, inspect: caps?.runDetail ? inspect : undefined };
 	const chat = scheduled || item.archivedAt && canToggle({ ...item, archivedAt: undefined });
 	const showContext = chat && (supportsContext(caps) || !!item.checkpointName || !!item.continueConversation);
-	const tabs = ["Overview", "Runs", ...(task ? ["Checks"] : []), ...(showContext ? ["Run context"] : []), ...(caps?.versions ? ["Versions"] : [])];
+	const tabs = ["Overview", "Runs", ...(knownEvent ? ["Checks"] : []), ...(showContext ? ["Run context"] : []), ...(caps?.versions ? ["Versions"] : [])];
 	const tab = tabs.includes(view.tab) ? view.tab : "Overview";
 	const canEdit = canWrite && (item.target === "worktree" ? !!caps?.worktree : !!caps?.standalone) && item === query.data && !query.error;
 	const stale = !connected || !!query.error || item !== query.data || !!catalog.error || !entry || !!entry.health.resyncRequired;
 	const checking = connected && (catalog.isPending || query.isPending);
-	const allowEdit = editable(item) && (!task || !stale);
-	const eventTools = task && event && <>
+	const allowEdit = editable(item) && (!knownEvent || !stale);
+	const eventTools = knownEvent && event && <>
 		{checking ? <Loading label="source" /> : <PollStatus item={item} entry={entry} stale={stale} />}
 		{!checking && stale && connected && <Button variant="quiet" onClick={() => { void catalog.refetch(); void query.refetch(); }}>Check connection</Button>}
 		{!stale && entry && <SavedEventTest host={host} source={entry.source} item={item} />}
@@ -430,7 +452,7 @@ function Detail({
 			</div>
 			{controls && caps?.runControls && caps.runDetail && !selectedRun && <AutomationControls {...controls} />}
 			{scheduled && <>
-				<Button variant="secondary" disabled={!canEdit || (!item.enabled && (task && stale || !selection.ready || !!(controls && item.latestRun?.held)))}
+				<Button variant="secondary" disabled={!canEdit || (!item.enabled && (knownEvent && stale || !selection.ready || !!(controls && item.latestRun?.held)))}
 					onClick={() => openEditor(item, true)}>{item.enabled ? "Pause" : "Resume"}</Button>
 				{editable(item) && <Button data-edit variant="secondary" disabled={!canEdit || !allowEdit} onClick={() => openEditor(item)}><Pencil />Edit</Button>}
 			</>}
@@ -453,9 +475,9 @@ function Detail({
 			</TabsContent> : <div className="grid gap-6 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
 				<div className="min-w-0">
 					<TabsContent value="Overview" className="space-y-4">
-						{task && event ? <>
-							<EventCard trigger={event} enabled={item.enabled && !item.archivedAt}
-								status={item.archivedAt || !item.enabled ? "Paused" : checking ? "Checking source…" : stale ? "Source unavailable" : "Listening"} />
+						{knownEvent && event ? <>
+							<EventCard workflow={workflowLabel(connectedHost(host.hostId), event.scope)} resource={entry?.source.resource} trigger={event} enabled={item.enabled && !item.archivedAt}
+								status={item.archivedAt || !item.enabled ? "Paused" : checking ? "Checking source…" : stale ? "Source unavailable" : entry?.source.workflowId ? healthLabel(entry.health) : "Listening"} />
 							{eventTools}
 						</> : event ? <div className="space-y-2 rounded-xl border bg-muted/50 p-4">
 							<span className="flex items-center gap-2"><Zap className="size-4" />Event source</span>
@@ -480,7 +502,7 @@ function Detail({
 								{item.latestRun ? <RunRow key={item.latestRun.id} {...runProps} run={item.latestRun} /> : <p className="text-muted-foreground">No runs recorded.</p>}</>}
 						<Button variant="quiet" onClick={() => update({ tab: "Runs" })}><History />View run history</Button>
 					</TabsContent>
-					{task && <TabsContent value="Checks" className="space-y-3">
+					{knownEvent && <TabsContent value="Checks" className="space-y-3">
 						<h2 className="font-semibold">Recent checks</h2>
 						{eventTools}
 						<Checks {...runProps} versions={!!caps?.versions} ready={runsReady} target={checkTarget} openTask={openTask} />

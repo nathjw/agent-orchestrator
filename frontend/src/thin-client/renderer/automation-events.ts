@@ -1,3 +1,4 @@
+import { workflowSource, workflowFields, savedWorkflow, selectedWorkflow, type WorkflowSelection } from "../../../../packages/product-ui/src/workflow-source";
 import type { components } from "../../api/schema";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 
@@ -13,7 +14,7 @@ export const taskCompletion = "ao.task.completed";
 export const conditions = { equals: "Is", differs: "Is not", contains: "Contains" };
 export const fieldLabel = (name: string) => name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/^./, c => c.toUpperCase()).replace(/ id$/, " ID");
 export const scopeLabel = (scope?: string) => scope === STANDALONE_WORKSPACE_ID ? "Standalone tasks" : scope;
-export const taskTrigger = (trigger?: Trigger) => trigger?.kind === "event" && trigger.source === taskCompletion;
+export const eventTrigger = (trigger?: Trigger) => trigger?.kind === "event" && (trigger.source === taskCompletion || trigger.source === workflowSource);
 export const timerTrigger = (trigger?: Trigger) => !trigger || trigger.kind === "timer";
 
 export function operators(field: Field) {
@@ -22,16 +23,17 @@ export function operators(field: Field) {
 }
 
 export function fields(source: Source) {
-	return source.fields.filter(field => ["text", "boolean", "integer"].includes(field.type) && operators(field).length);
+	return source.fields.filter(field => (source.id !== workflowSource || workflowFields.includes(field.name) && field.type === "text") && ["text", "boolean", "integer"].includes(field.type) && operators(field).length);
 }
 
 // Keep partial integer input as text. Never send a rounded ID or coerce a
 // missing boolean to false. A saved rule must round-trip before we offer Edit.
 type Rule = Pick<Predicate, "field" | "operator"> & { input: string };
-export type Subscription = { scope: string; permission: string; match: "all" | "any"; rules: Rule[] };
+export type Subscription = { github?: WorkflowSelection; scope: string; permission: string; match: "all" | "any"; rules: Rule[] };
 
 export function subscription(trigger: Trigger): Subscription {
 	return {
+		...(trigger.source === workflowSource && trigger.scope && { github: savedWorkflow(trigger.scope) }),
 		scope: trigger.scope ?? "", permission: trigger.permission ?? "", match: trigger.match ?? "all",
 		rules: trigger.filters?.map(({ field, operator, value }) => ({
 			field, operator, input: String(value.text ?? value.integer ?? value.boolean ?? ""),
@@ -56,7 +58,7 @@ export function predicate(rule: Rule, source: Source): Predicate | undefined {
 }
 
 export function triggerFor(draft?: Subscription, source?: Source): Trigger | undefined {
-	if (!draft || !source || source.id !== taskCompletion || draft.scope !== source.scope || draft.permission !== source.permission ||
+	if (!draft || !source || source.id !== (draft.github ? workflowSource : taskCompletion) || draft.scope !== source.scope || draft.permission !== source.permission ||
 		draft.rules.length > 32 || draft.match === "any" && !draft.rules.length) return;
 	const filters: Predicate[] = [];
 	for (const rule of draft.rules) {
@@ -75,8 +77,9 @@ export function sameTrigger(a?: Trigger, b?: Trigger) {
 }
 
 export function supportedSource(trigger?: Trigger, entries?: Entry[]) {
-	if (!trigger || !taskTrigger(trigger)) return;
-	const entry = entries?.find(row => row.source.scope === trigger.scope);
+	if (!trigger || !eventTrigger(trigger)) return;
+	const entry = trigger.source === workflowSource ? selectedWorkflow(entries ?? [], trigger.scope ?? "")
+		: entries?.find(row => row.source.id === trigger.source && row.source.scope === trigger.scope);
 	if (!entry || !sameTrigger(trigger, triggerFor(subscription(trigger), entry.source))) return;
 	return entry;
 }

@@ -1,7 +1,9 @@
+import { WorkflowPicker, type Picker } from "../../packages/product-ui/src/WorkflowPicker";
+import { attemptTitle, conclusions, workflowFacts, workflowTitle } from "../../packages/product-ui/src/workflow-source";
 import { useState, type ReactNode } from "react";
 import { CircleCheck, ListFilter, Minus, Plus, X } from "lucide-react";
-import { buildTrigger, fieldLabels, reasonLabel, removeRule, scopeName, sourceFor, testSamples, type EventDraft, type Filter } from "./automationEvents";
-import { type EventEntry, type PairedClient, type TaskTrigger } from "./client";
+import { completion, buildTrigger, fieldLabels, reasonLabel, removeRule, scopeName, sourceFor, testSamples, type EventDraft, type Filter } from "./automationEvents";
+import { type EventEntry, type PairedClient, type EventTrigger } from "./client";
 import { types, useLive } from "./discovery";
 import { activeEvent, type ScheduleDraft } from "./schedule";
 import { Choice } from "./Choice";
@@ -10,7 +12,7 @@ import { capitalise, join } from "./WorkFacts";
 import { ReadStatus } from "./AutomationRun";
 
 export function TestFilters({ client, entry, trigger, automationId }: {
-	client?: PairedClient; entry?: EventEntry; trigger?: TaskTrigger; automationId?: string;
+	client?: PairedClient; entry?: EventEntry; trigger?: EventTrigger; automationId?: string;
 }) {
 	const [open, show] = useState(false);
 	const close = () => show(false);
@@ -30,9 +32,9 @@ export function TestFilters({ client, entry, trigger, automationId }: {
 					const fields = event.fields;
 					return <div className="task-row sample-result" key={i}>
 						{matched ? <CircleCheck className="schedule-success" /> : <Minus />}
-						<span><strong>{fields?.taskId?.text || event.id}</strong>
+						<span><strong>{attemptTitle(event) || fields?.taskId?.text || event.id}</strong>
 							<small>{join(matched ? "Would run" : "Skipped", fields?.taskType?.text && capitalise(fields.taskType.text),
-								!matched && reasonLabel(reason, event, trigger))}</small></span>
+								workflowFacts(event), !matched && reasonLabel(reason, event, trigger))}</small></span>
 					</div>;
 				})}
 				{!query.value.some(d => d.matched) && <p>No examples matched. Adjust the filters to test again.</p>}
@@ -41,14 +43,16 @@ export function TestFilters({ client, entry, trigger, automationId }: {
 	</>;
 }
 
-export interface TriggerOptions { client?: PairedClient; sources: EventEntry[]; automationId?: string }
+export interface TriggerOptions { picker: Picker; client?: PairedClient; sources: EventEntry[]; automationId?: string }
 
-export function TriggerSettings({ sources, client, automationId, draft, change, issue, children }: TriggerOptions & {
+export function TriggerSettings({ picker, sources, client, automationId, draft, change, issue, children }: TriggerOptions & {
 	draft: ScheduleDraft; change: (next: ScheduleDraft) => void; issue?: string; children: ReactNode;
 }) {
 	const event = activeEvent(draft);
 	const update = (event: EventDraft) => change({ ...draft, triggerKind: "event", event });
-	const entry = sourceFor(sources, event?.scope);
+	const tasks = sources.filter(e => e.source.id === completion);
+	const github = event?.github;
+	const entry = !github || picker.selected ? sourceFor(sources, event?.scope, !!github) : undefined;
 	const trigger = event && buildTrigger(event, entry);
 	const fields = entry?.source.fields ?? [];
 	const ruleFor = (field: typeof fields[number]): Filter =>
@@ -56,13 +60,25 @@ export function TriggerSettings({ sources, client, automationId, draft, change, 
 	const patch = (index: number, change: Partial<Filter>) => event && update({ ...event,
 		rules: event.rules.map((rule, i) => i === index ? { ...rule, ...change } : rule) });
 	return <>
-		<Choice label="Trigger" value={event ? "event" : "timer"} rows={[["timer", "Schedule"], ["event", "AO · Task completed"]]}
-			change={kind => kind === "timer" ? change({ ...draft, triggerKind: "timer" }) :
-				update(draft.event ?? { scope: sources.length === 1 ? sources[0].source.scope : "", match: "all", rules: [] })} />
+		<Choice label="Trigger" value={github ? "github" : event ? "event" : "timer"}
+			rows={[["timer", "Schedule"], ["event", "AO · Task completed", !tasks.length],
+				...(picker.connections.length || github ? [["github", workflowTitle] as [string, string]] : [])]}
+			change={kind => {
+				if (kind === "timer") change({ ...draft, triggerKind: "timer" });
+				else if (kind === "github") update(draft.event?.github ? draft.event : { scope: "", match: "all", rules: [],
+					github: { connection: picker.connections.length === 1 ? picker.connections[0].value : "", repository: "" } });
+				else update(draft.event && !draft.event.github ? draft.event :
+					{ scope: tasks.length === 1 ? tasks[0].source.scope : "", match: "all", rules: [] });
+			}} />
 		{!event ? children : <>
+			{github ? <WorkflowPicker selection={github} scope={event.scope} picker={picker}
+				update={(github, scope) => update({ ...event, github, scope })}
+				choice={(label, value, options, change) => <Choice label={label} value={value} change={change}
+					rows={[["", "Choose " + label.toLowerCase(), true], ...options.map(c => [c.value, c.label] as [string, string])]} />}
+				action={(label, click) => <button className="ghost" onClick={click}>{label}</button>} /> : <>
 			<Choice label="Source project" value={event.scope} change={scope => update({ ...event, scope })}
-				rows={[["", "Choose a source project", true], ...sources.map(({ source: s }): [string, string] => [s.scope, scopeName(s.scope)])]} />
-			<small>Only newly completed root tasks qualify. Cancelled tasks and automation descendants are excluded.</small>
+				rows={[["", "Choose a source project", true], ...tasks.map(({ source: s }): [string, string] => [s.scope, scopeName(s.scope)])]} />
+			<small>Only newly completed root tasks qualify. Cancelled tasks and automation descendants are excluded.</small></>}
 			<strong>Filters</strong>
 			<div className="schedule-target" role="group" aria-label="Match filters">
 				{(["all", "any"] as const).map(match => <button key={match} className="ghost" aria-pressed={event.match === match}
@@ -75,9 +91,10 @@ export function TriggerSettings({ sources, client, automationId, draft, change, 
 						change={value => patch(i, ruleFor(fields.find(f => f.name === value)!))} />
 					<Choice label="Condition" value={operator} change={value => patch(i, { operator: value as Filter["operator"] })}
 						rows={(current?.operators ?? []).map(op => [op, op === "equals" ? "Is" : "Is not"])} />
-					{field === "taskType" || current?.type === "boolean" ?
+					{field === "taskType" || field === "conclusion" || current?.type === "boolean" ?
 						<Choice label="Value" value={input} change={input => patch(i, { input })}
-							rows={field === "taskType" ? [["", "Choose a task type", true], ...Object.entries(types).map(([key, label]): [string, string] => [key, label])] :
+							rows={field === "conclusion" ? [["", "Choose conclusion", true], ...conclusions.map(c => [c, c] as [string, string])] :
+								field === "taskType" ? [["", "Choose a task type", true], ...Object.entries(types).map(([key, label]): [string, string] => [key, label])] :
 								[["", "Choose a value", true], ["true", "True"], ["false", "False"]]} /> :
 						<label>Value<input inputMode={current?.type === "integer" ? "numeric" : "text"} maxLength={4096}
 							value={input} onChange={e => patch(i, { input: e.target.value })} /></label>}

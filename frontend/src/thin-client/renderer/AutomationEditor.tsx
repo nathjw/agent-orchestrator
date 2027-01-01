@@ -1,3 +1,6 @@
+import { connectedHost } from "../../renderer/lib/host-clients";
+import { selectedWorkflow } from "../../../../packages/product-ui/src/workflow-source";
+import { useWorkflowPicker } from "../../../../packages/product-ui/src/WorkflowPicker";
 import { EventCard, EventTest, TriggerFields, useFilterTest } from "./AutomationEvents";
 import { sameTrigger, supportedSource, triggerFor } from "./automation-events";
 import { DraftSettings, useDraftAccess } from "./AutomationDrafts";
@@ -30,7 +33,7 @@ import {
 	type Draft, type Editing,
 } from "./automation-draft";
 import {
-	ConversationError, SaveRejected, saveAutomation, useAutomation, useTaskSources, useConversationSource, useAutomationPreview, type Automation, type Capabilities,
+	ConversationError, SaveRejected, saveAutomation, discoverWorkflows, useAutomation, useEventSources, useConversationSource, useAutomationPreview, type Automation, type Capabilities,
 } from "./automation-queries";
 
 type Props = {
@@ -93,15 +96,20 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const options = caps ?? edit.capabilities;
 	const pausing = toggle && !draft.enabled;
 	const event = draft.event;
-	const catalog = useTaskSources(host, !toggle);
+	const catalog = useEventSources(host, !toggle);
 	const entries = catalog.isError || !online ? [] : catalog.data ?? [];
-	const entry = entries.find(e => e.source.scope === draft.subscription?.scope);
+	const sub = draft.subscription;
+	const github = event && sub?.github;
+	const picker = useWorkflowPicker(online ? JSON.stringify([host.hostId, host.url, host.revision]) : "", entries,
+		github || undefined, sub?.scope, (body, signal) => discoverWorkflows(host, body, signal), connectedHost(host.hostId));
+	const entry = github ? picker.selected && selectedWorkflow(entries, sub.scope)
+		: entries.find(e => !e.source.workflowId && !e.source.discoverWorkflows && e.source.scope === sub?.scope);
 	// A paused stream retains its last poll error until someone subscribes again.
 	const sourceAvailable = entry && !entry.health.resyncRequired;
 	const trigger = event && sourceAvailable ? triggerFor(draft.subscription, entry.source) : undefined;
 	const lostSource = !toggle && edit.initial.event && !supportedSource(base?.trigger, entries);
 	const eventProblem = lostSource ? "Saved event source unavailable. Your edits have been kept."
-		: !event ? undefined : !draft.subscription?.scope ? "Choose a source project."
+		: !event ? undefined : github && !picker.selected ? "Choose a verified workflow." : !draft.subscription?.scope ? "Choose a source project."
 		: !sourceAvailable ? "Source unavailable. Check the connection and try again."
 		: !trigger ? "Finish the filter to see matching examples." : undefined;
 	const selection = useAutomationAgent(host, pausing ? undefined : caps, draft, edit.selecting, edit.logins);
@@ -416,7 +424,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 						</fieldset>
 						<fieldset className="min-w-0 space-y-4 border-t pt-4">
 							{(!!entries.length || event || !!draft.subscription) && <TriggerFields draft={draft} change={change} caps={options}
-								entries={entries} source={entry?.source} />}
+								entries={entries} picker={picker} source={entry?.source} />}
 							{online && (catalog.isError || catalog.isSuccess && (!entries.length || lostSource || event && draft.subscription?.scope && !sourceAvailable)) && <p className="text-xs text-muted-foreground">
 								{!event && "Task completion events unavailable on this host."} <Button variant="quiet" onClick={() => void catalog.refetch()}>Check connection</Button>
 							</p>}
@@ -436,7 +444,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 				<aside className="min-w-0 space-y-5 rounded-xl border border-border bg-muted/50 p-5 @3xl:sticky @3xl:top-6">
 					<div aria-live="polite" className="space-y-3 border-b pb-4">
 						<p className="text-xs text-muted-foreground sm:hidden">{host.label}</p>
-						{event && (trigger && !eventProblem ? <EventCard trigger={trigger} enabled={draft.enabled}
+						{event && (trigger && !eventProblem ? <EventCard workflow={picker.selected?.label} resource={entry?.source.resource} trigger={trigger} enabled={draft.enabled}
 							status={draft.enabled ? "Listening after activation" : "Polling paused"} /> : <p className="text-warning">{eventProblem}</p>)}
 						{!event && <>
 							<h2 className="font-semibold">{draft.enabled ? "Upcoming runs" : "Schedule preview · Paused"}</h2>

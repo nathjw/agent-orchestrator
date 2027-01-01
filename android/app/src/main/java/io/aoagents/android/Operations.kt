@@ -127,8 +127,22 @@ private fun validCheckpointName(file: String) =
 
 // Only scheduled Chat workers cross this bridge. A state change is
 // intentionally a separate patch so a pause survives credential removal.
-// Task completions are the only event source the phone can author. Keep
-// provider configuration and launch authority out of both nested payloads.
+// The host supplies opaque repository scopes. Only decimal workflow IDs
+// can select a child, and no provider endpoint crosses the bridge.
+private const val workflowSource = "github.workflow.completed"
+private val repositoryScope = Regex("[a-f0-9]{64}")
+private val workflowScope = Regex("[a-f0-9]{64}[.][1-9][0-9]{0,18}")
+
+private fun workflowValue(field: Any?, input: Any?, sample: Boolean): Map<*, *> {
+    val value = input as? Map<*, *> ?: fail(Status.CANCELLED)
+    require(value.size == 1)
+    if (sample && field == "attempt") return mapOf("integer" to value.positive("integer"))
+    require(field in setOf("conclusion", "branch", "event") ||
+        sample && field in setOf("workflowId", "runId", "headSha", "createdAt", "startedAt", "updatedAt"))
+    require(value.text("text").toByteArray().size in 1..4096)
+    return value
+}
+
 private fun taskValue(field: Any?, input: Any?): Map<*, *> {
     val value = input as? Map<*, *> ?: fail(Status.CANCELLED)
     require(value.size == 1)
@@ -142,13 +156,18 @@ private fun taskValue(field: Any?, input: Any?): Map<*, *> {
     return value
 }
 
-private fun taskTrigger(input: Any?): Map<*, *> {
+private fun eventTrigger(input: Any?): Map<*, *> {
     val trigger = input as? Map<*, *> ?: fail(Status.CANCELLED)
     val keys = setOf("kind", "source", "permission", "scope", "match")
     require(trigger.keys == keys || trigger.keys == keys + "filters")
-    require(trigger["kind"] == "event" && trigger["source"] == "ao.task.completed" &&
-        trigger["permission"] == "automation.task-completions.read")
-    trigger.identifier("scope")
+    require(trigger["kind"] == "event")
+    val github = trigger["source"] == workflowSource
+    if (github) {
+        require(trigger["permission"] == "automation.github-actions.read" && workflowScope.matches(trigger.text("scope")))
+    } else {
+        require(trigger["source"] == "ao.task.completed" && trigger["permission"] == "automation.task-completions.read")
+        trigger.identifier("scope")
+    }
     val filters = if ("filters" in trigger) trigger["filters"] as? List<*> ?: fail(Status.CANCELLED) else emptyList<Any>()
     require(filters.size <= 32 && (trigger["match"] == "all" || trigger["match"] == "any" && filters.isNotEmpty()))
     if ("filters" !in trigger) return trigger
@@ -156,7 +175,8 @@ private fun taskTrigger(input: Any?): Map<*, *> {
         val rule = it as? Map<*, *> ?: fail(Status.CANCELLED)
         require(rule.keys == setOf("field", "operator", "value"))
         require(rule["operator"] == "equals" || rule["operator"] == "differs")
-        rule + ("value" to taskValue(rule["field"], rule["value"]))
+        val value = if (github) workflowValue(rule["field"], rule["value"], false) else taskValue(rule["field"], rule["value"])
+        rule + ("value" to value)
     })
 }
 
@@ -164,7 +184,7 @@ private fun eventPreview(body: Map<*, *>): String {
     val keys = setOf("trigger", "samples")
     require(body.keys == keys || body.keys == keys + "automationId")
     if ("automationId" in body) body.identifier("automationId")
-    val trigger = taskTrigger(body["trigger"])
+    val trigger = eventTrigger(body["trigger"])
     val samples = body["samples"] as? List<*> ?: fail(Status.CANCELLED)
     require(samples.size in 1..50)
     val checked = samples.map {
@@ -178,7 +198,12 @@ private fun eventPreview(body: Map<*, *>): String {
             require(origin.size <= 9 && origin.all { id -> id is String && segment.matches(id) })
         }
         val fields = sample["fields"] as? Map<*, *> ?: fail(Status.CANCELLED)
-        val values = fields.mapValues { (key, value) -> taskValue(key, value) }
+        val values = fields.mapValues { (key, value) ->
+            if (trigger["source"] == workflowSource) workflowValue(key, value, true) else taskValue(key, value)
+        }
+        if (trigger["source"] == workflowSource) {
+            require("origin" !in sample && values["workflowId"]?.get("text") == trigger.text("scope").substringAfter('.'))
+        }
         require("projectId" !in values || values["projectId"]?.get("text") == trigger["scope"])
         sample + ("fields" to values)
     }
@@ -319,7 +344,7 @@ private fun automationBody(name: String, body: Map<*, *>): String {
         if ("trigger" in body) {
             require(!preview)
             fields.add("trigger")
-            if (event) payload = payload + ("trigger" to taskTrigger(body["trigger"]))
+            if (event) payload = payload + ("trigger" to eventTrigger(body["trigger"]))
             else require(patch && body["trigger"] == mapOf("kind" to "timer"))
         }
         val existing = (patch && "trigger" !in body) || "automationId" in fields
@@ -824,6 +849,29 @@ internal class Operation private constructor(
                 "listAutomationSources" -> {
                     fields()
                     Operation(route("automations/sources"), largeRead = true)
+                }
+                "discoverAutomationWorkflows" -> {
+                    fields("body")
+                    val body = args["body"] as? Map<*, *> ?: fail(Status.CANCELLED)
+                    require(body.keys == setOf("kind", "scope", "page") && repositoryScope.matches(body.text("scope")))
+                    require(body["kind"] == "repositories" || body["kind"] == "workflows")
+                    val page = body.positive("page")
+                    require(page <= 200)
+                    Operation(route("automations/sources/workflows"), json.toJson(body + ("page" to page)), readOnlyPost = true)
+                }
+                "testAutomationSource", "resyncAutomationSource" -> {
+                    fields("body")
+                    val body = args["body"] as? Map<*, *> ?: fail(Status.CANCELLED)
+                    val scope = body.text("scope")
+                    require(body["source"] == workflowSource)
+                    if (name == "testAutomationSource") {
+                        require(body.keys == setOf("source", "scope") && (workflowScope.matches(scope) || repositoryScope.matches(scope)))
+                        Operation(route("automations/sources/test"), json.toJson(body), readOnlyPost = true)
+                    } else {
+                        require(body.keys == setOf("source", "scope", "expectedGaps") && workflowScope.matches(scope))
+                        val gaps = body.positive("expectedGaps")
+                        Operation(route("automations/sources/resync"), json.toJson(body + ("expectedGaps" to gaps)))
+                    }
                 }
                 "previewAutomationEvents" -> {
                     fields("body")

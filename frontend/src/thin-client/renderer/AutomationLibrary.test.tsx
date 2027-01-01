@@ -3418,3 +3418,106 @@ it("unlocks an expired draft grant only after a definitive Check save rejection"
 		draftGrant: { ...grant, expiresAt: new Date(renewed).toISOString() } });
 	expect(writes[3].requestId).not.toBe(writes[0].requestId);
 });
+
+const rootScope = "a".repeat(64);
+const workflowId = "9007199254740993";
+const workflowScope = rootScope + "." + workflowId;
+const workflowHealth = { succeededAt: morning.createdAt, checkedAt: morning.createdAt, more: false, gaps: 0 };
+const workflowSamples = ["failure", "success"].map((conclusion, i) => ({
+	id: "123/" + (i + 1), occurredAt: morning.createdAt,
+	fields: { runId: { text: "123" }, attempt: { integer: i + 1 }, workflowId: { text: "1" }, conclusion: { text: conclusion },
+		branch: { text: "main" }, event: { text: "push" }, runLink: { text: "https://github.com/org/app/actions/runs/123/attempts/" + (i + 1) } },
+}));
+const githubRoot: Entry = {
+	health: { gaps: 0, more: false },
+	source: { id: "github.workflow.completed", permission: "automation.github-actions.read", resource: "org/app",
+		scope: rootScope, discoverWorkflows: true, examples: workflowSamples,
+		fields: ["conclusion", "branch", "event", "runLink"].map(name => ({ name, type: "text", operators: ["equals", "differs"] })) },
+};
+const githubChild: Entry = { health: workflowHealth, source: { ...githubRoot.source, scope: workflowScope, workflowId, discoverWorkflows: false } };
+const githubTrigger: Trigger = { kind: "event", source: githubRoot.source.id, permission: githubRoot.source.permission, scope: workflowScope,
+	match: "all", filters: [{ field: "conclusion", operator: "equals", value: { text: "failure" } }] };
+
+const githubDecisions = [{ reason: "matched", matched: true }, { reason: "filter", matched: false }];
+function githubDiscovery(url: URL, request: Request) {
+	if (url.pathname.endsWith("/events/preview")) return json({ decisions: githubDecisions });
+	if (url.pathname.endsWith("/sources")) return json({ sources: [githubRoot] });
+	if (url.pathname.endsWith("/workflows")) return request.json().then(body => {
+		expect(body.scope).toBe(rootScope);
+		if (body.kind === "repositories") return json({ health: workflowHealth, repositories: [{ id: "42", scope: rootScope, name: "org/app" }] });
+		return json({ health: workflowHealth, repository: "org/app", repositoryId: "42",
+			workflows: [{ id: workflowId, scope: workflowScope, name: "Build", path: "build.yml" }] });
+	});
+	return undefined;
+}
+
+it("can resume and edit a paused GitHub workflow with only its repository in the catalog", async () => {
+	const { user, writes } = await authoring({ ...subscription, enabled: false, trigger: githubTrigger }, capabilities, githubDiscovery);
+	await waitFor(() => expect(button("Resume")).toBeEnabled());
+	expect(button("Edit")).toBeEnabled();
+	await user.click(button("Resume"));
+	await waitFor(() => expect(dialogAction("Resume")).toBeEnabled());
+	await user.click(dialogAction("Resume"));
+	await waitFor(() => expect(writes).toEqual([{ requestId: expect.any(String), expectedRevision: 3, enabled: true }]));
+	await screen.findByRole("button", { name: "Pause" });
+	await user.click(button("Edit"));
+	await waitFor(() => expect(button("Workflow")).toHaveTextContent("Build · build.yml"));
+	await choose(user, "Value", "success");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await waitFor(() => expect(writes[1]).toMatchObject({ trigger: { scope: workflowScope, filters: [{ value: { text: "success" } }] } }));
+});
+
+it("binds a verified GitHub workflow to a standalone target and previews the host's failure match and successful skip", async () => {
+	let samples: Sample[] = [];
+	const { user, writes } = await authoring(undefined, capabilities, (url, request) => {
+		if (url.pathname.endsWith("/events/preview")) return request.json().then(body => {
+			samples = body.samples;
+			return json({ decisions: githubDecisions });
+		});
+		return githubDiscovery(url, request);
+	});
+	await user.click(button("New automation"));
+	input("Name", "Build follow-up");
+	input("Instructions", "Investigate this failure.");
+	await screen.findByRole("button", { name: "Trigger" });
+	await choose(user, "Trigger", "GitHub · Workflow completed");
+	await screen.findByRole("button", { name: "Repository" });
+	await choose(user, "Repository", "org/app");
+	await screen.findByRole("button", { name: "Workflow" });
+	await choose(user, "Workflow", "Build · build.yml");
+	await user.click(button("Add filter"));
+	await choose(user, "Value", "failure");
+	await user.click(button("Test filters"));
+	const modal = within(screen.getByRole("dialog"));
+	await modal.findByText(/Would run/);
+	expect(modal.getByText(/Skipped/)).toBeVisible();
+	expect(modal.getByText("success")).toBeVisible();
+	expect(samples.map(s => s.fields?.workflowId.text)).toEqual([workflowId, workflowId]);
+	await user.click(button("Done"));
+	await user.click(button("Create automation"));
+	await waitFor(() => expect(writes[0]).toMatchObject({ target: "standalone", trigger: githubTrigger }));
+	expect(writes[0]).not.toHaveProperty("rrule");
+});
+
+it("requires explicit gap review, sends the reviewed count and disables source actions after disconnect", async () => {
+	const resyncs: unknown[] = [];
+	const { user, disconnect } = await authoring({ ...subscription, trigger: githubTrigger }, capabilities, (url, request) => {
+		if (url.pathname.endsWith("/sources")) return json({ sources: [githubRoot,
+			{ ...githubChild, health: { ...workflowHealth, gaps: 3, resyncRequired: !resyncs.length } }] });
+		if (url.pathname.endsWith("/resync")) return request.json().then(body => { resyncs.push(body); return json({ ...workflowHealth, gaps: 3 }); });
+		return undefined;
+	});
+	await user.click(await screen.findByRole("button", { name: "Event sources" }));
+	await user.click(button("Review resync"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Missed events will not be replayed");
+	await user.keyboard("{Escape}");
+	expect(resyncs).toHaveLength(0);
+	await user.click(button("Review resync"));
+	await user.click(button("Resume from now"));
+	await screen.findByText(/Resync accepted/);
+	await screen.findByText("Awaiting a successful check");
+	expect(resyncs).toEqual([{ source: githubTrigger.source, scope: workflowScope, expectedGaps: 3 }]);
+	await disconnect();
+	for (const b of screen.getAllByRole("button", { name: "Check access" })) expect(b).toBeDisabled();
+});
