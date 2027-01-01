@@ -1216,6 +1216,7 @@ func (s *Service) indexAll(ctx context.Context) (int, error) {
 		stamps = nil
 	}
 	written := 0
+	planner := s.newNativePlanner()
 	for start := 0; start < len(targets); start += pageSize {
 		end := min(start+pageSize, len(targets))
 		for _, target := range targets[start:end] {
@@ -1237,7 +1238,7 @@ func (s *Service) indexAll(ctx context.Context) (int, error) {
 				written += count
 			}
 		}
-		s.forEachNativePlan(ctx, targets[start:end], func(plan nativePlan) bool {
+		planner.forEachNativePlan(ctx, targets[start:end], func(plan nativePlan) bool {
 			if s.applyNativePlan(ctx, plan) {
 				written++
 			}
@@ -1306,7 +1307,7 @@ func (s *Service) Sweep(ctx context.Context) (int, error) {
 	if err != nil {
 		return written, err
 	}
-	s.forEachNativePlan(ctx, targets, func(plan nativePlan) bool {
+	s.newNativePlanner().forEachNativePlan(ctx, targets, func(plan nativePlan) bool {
 		if s.applyNativePlan(ctx, plan) {
 			written++
 		}
