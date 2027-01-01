@@ -861,6 +861,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/automations/{automationId}/checkpoint/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview the selected checkpoint by exact filename */
+        get: operations["previewAutomationCheckpoint"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/automations/{automationId}/checks": {
         parameters: {
             query?: never;
@@ -872,6 +889,23 @@ export interface paths {
         get: operations["listAutomationChecks"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/reset-checkpoint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clear the selected file and fence in-flight updates */
+        post: operations["resetAutomationCheckpoint"];
         delete?: never;
         options?: never;
         head?: never;
@@ -974,6 +1008,23 @@ export interface paths {
         put?: never;
         /** Queue a linked retry with reviewed settings and original trigger */
         post: operations["retryAutomationRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/runs/{runId}/retry-finalization": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry a checkpoint commit without relaunching the worker */
+        post: operations["retryAutomationFinalization"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6802,6 +6853,11 @@ export interface components {
         AutomationCapabilitiesResponse: {
             /** @description Chat agents and unattended policies available to the operator. */
             agents: components["schemas"]["AutomationAgentResponse"][];
+            /**
+             * Format: int64
+             * @description Maximum size of a single UTF-8 checkpoint. Absent when unsupported.
+             */
+            checkpointMaxBytes?: number;
             conditionalUpdates: boolean;
             cron: components["schemas"]["AutomationCronCapabilities"];
             finiteRules: boolean;
@@ -6821,13 +6877,45 @@ export interface components {
             /** @description Use target worktree with a projectId and a scheduled Chat agent. Each run fetches the configured default branch for the root and every registered child. Local changes are discarded. */
             worktree: boolean;
         };
+        AutomationCheckpointPreviewResponse: {
+            checkpoint: components["schemas"]["AutomationCheckpointResponse"];
+            /** @description Untrusted UTF-8 text of the verified current version. Absent for empty or missing state. */
+            text?: string;
+        };
+        AutomationCheckpointRef: {
+            artifactId: string;
+            name: string;
+            runId: string;
+            sessionId: string;
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            version: number;
+        };
+        AutomationCheckpointResponse: {
+            /**
+             * Format: int64
+             * @description Generation consumed by the run, or the current generation on a definition.
+             */
+            generation: number;
+            /** @description Selected versions available at claim. */
+            inputs?: components["schemas"]["AutomationCheckpointRef"][];
+            name: string;
+            /** @description Registered candidates. Only a saved result replaced the selected file. */
+            outputs?: components["schemas"]["AutomationCheckpointRef"][];
+            /** @enum {string} */
+            status: "empty" | "ready" | "missing" | "saved" | "unchanged" | "failed" | "superseded";
+        };
         AutomationChecksResponse: {
             checks: components["schemas"]["EventCheck"][];
             nextCursor?: string;
         };
         AutomationControlRequest: {
-            /** @description Required for stop, retry, release and skip. Copy the selected run's attemptCount. */
+            /** @description Required for stop, retry, retry-finalization, release and skip. Copy the selected run's attemptCount. */
             expectedAttempt?: null | number;
+            /** @description Required for reset-checkpoint and retry-finalization. Copy the current checkpoint generation. */
+            expectedGeneration?: null | number;
             /**
              * Format: int64
              * @description Current definition revision reviewed by the operator.
@@ -6869,6 +6957,14 @@ export interface components {
             approvalMode?: string;
             /** Format: date-time */
             archivedAt?: null | string;
+            checkpoint?: components["schemas"]["AutomationCheckpointResponse"];
+            /**
+             * Format: int64
+             * @description Current checkpoint generation. Defaults to zero.
+             */
+            checkpointGeneration?: number;
+            /** @description Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection. */
+            checkpointName?: string;
             /** Format: date-time */
             createdAt: string;
             displayName: string;
@@ -6931,6 +7027,7 @@ export interface components {
             /** Format: int64 */
             attemptCount: number;
             automationId: string;
+            checkpoint?: components["schemas"]["AutomationCheckpointResponse"];
             /** Format: date-time */
             claimedAt?: null | string;
             /** Format: date-time */
@@ -6969,6 +7066,7 @@ export interface components {
         AutomationRunSummaryResponse: {
             /** Format: int64 */
             attemptCount?: number;
+            checkpoint?: components["schemas"]["AutomationCheckpointResponse"];
             errorMessage?: string;
             /** Format: date-time */
             finishedAt?: null | string;
@@ -7023,6 +7121,8 @@ export interface components {
             /** @description Explicit unattended policy from agents. Codex default grants Full access. */
             approvalMode?: string;
             automationId: string;
+            /** @description Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection. */
+            checkpointName?: string;
             displayName: string;
             effort?: string;
             enabled: boolean;
@@ -8625,6 +8725,8 @@ export interface components {
             accountId?: string;
             /** @description Explicit unattended policy from agents. Codex default grants Full access. */
             approvalMode?: string;
+            /** @description Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection. */
+            checkpointName?: string;
             cron?: string;
             displayName: string;
             effort?: string;
@@ -9857,6 +9959,8 @@ export interface components {
             approvalMode?: null | string;
             /** @description Inherit omitted schedule fields and the stored anchor for an existing definition. */
             automationId?: string;
+            /** @description Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection. */
+            checkpointName?: null | string;
             /** @description Defaults to five future instants. */
             count?: null | number;
             cron?: null | string;
@@ -11710,6 +11814,10 @@ export interface components {
             accountId?: null | string;
             /** @description Explicit unattended policy from agents. Codex default grants Full access. */
             approvalMode?: null | string;
+            /** @description Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection. */
+            checkpointName?: null | string;
+            /** @description Required to change checkpoint policy or change the task or recipient of retained state. Copy the current generation. */
+            confirmCheckpointGeneration?: null | number;
             cron?: null | string;
             displayName?: null | string;
             effort?: null | string;
@@ -16072,6 +16180,76 @@ export interface operations {
             };
         };
     };
+    previewAutomationCheckpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Automation identifier. */
+                automationId: string;
+                /** @description Exact configured filename. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationCheckpointPreviewResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listAutomationChecks: {
         parameters: {
             query?: {
@@ -16116,6 +16294,87 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resetAutomationCheckpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Automation identifier. */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutomationControlRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationControlResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16519,6 +16778,88 @@ export interface operations {
         };
     };
     retryAutomationRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Automation identifier. */
+                automationId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutomationControlRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationControlResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    retryAutomationFinalization: {
         parameters: {
             query?: never;
             header?: never;

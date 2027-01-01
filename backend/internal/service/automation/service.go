@@ -72,7 +72,9 @@ func New(deps Deps) *Service {
 
 // CreateInput is the validated user intent for one recurring definition.
 type CreateInput struct {
-	Trigger      *domain.AutomationTrigger `json:",omitempty"`
+	Trigger        *domain.AutomationTrigger `json:",omitempty"`
+	CheckpointName string                    `json:",omitempty"`
+
 	ApprovalMode domain.PermissionMode
 	UseMemories  bool
 	MemoryScope  string
@@ -98,7 +100,10 @@ type CreateInput struct {
 // UpdateInput distinguishes omitted fields from explicit false/empty values.
 // Supplying either schedule source replaces the schedule atomically.
 type UpdateInput struct {
-	Trigger          *domain.AutomationTrigger `json:",omitempty"`
+	Trigger                     *domain.AutomationTrigger `json:",omitempty"`
+	CheckpointName              *string                   `json:",omitempty"`
+	ConfirmCheckpointGeneration *int64                    `json:",omitempty"`
+
 	ApprovalMode     *domain.PermissionMode
 	UseMemories      *bool
 	MemoryScope      *string
@@ -133,7 +138,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		if err != nil || replay {
 			return saved, err
 		}
-	} else if input.Target != "" && input.Target != domain.AutomationProject || input.ApprovalMode != "" || input.UseMemories || input.MemoryScope != "" || input.AccountID != "" || input.RequestID != "" {
+	} else if input.CheckpointName != "" || input.Target != "" && input.Target != domain.AutomationProject || input.ApprovalMode != "" || input.UseMemories || input.MemoryScope != "" || input.AccountID != "" || input.RequestID != "" {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone or worktree for scheduled Chat agents", nil)
 	}
 	if input.TemplateID == "" {
@@ -188,8 +193,8 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		enabled = *input.Enabled
 	}
 	rec := domain.Automation{
-		Trigger: trigger,
-		Target:  input.Target, AccountID: input.AccountID, ApprovalMode: input.ApprovalMode, UseMemories: input.UseMemories, MemoryScope: input.MemoryScope,
+		Trigger:        trigger,
+		CheckpointName: input.CheckpointName, Target: input.Target, AccountID: input.AccountID, ApprovalMode: input.ApprovalMode, UseMemories: input.UseMemories, MemoryScope: input.MemoryScope,
 		ID:          domain.AutomationID("automation-" + s.newID()),
 		ProjectID:   input.ProjectID,
 		DisplayName: displayName,
@@ -225,6 +230,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 func (s *Service) Get(ctx context.Context, id domain.AutomationID) (domain.Automation, error) {
 	rec, err := s.readDefinition(ctx, id)
 	if err != nil {
+		return domain.Automation{}, err
+	}
+	if _, err := s.checkpointContent(ctx, id, rec.CheckpointHead); err != nil {
 		return domain.Automation{}, err
 	}
 	return s.withLatestRun(ctx, rec)
@@ -267,6 +275,9 @@ func (s *Service) List(ctx context.Context, filter domain.AutomationFilter) (dom
 	}
 	ids := make([]domain.AutomationID, 0, len(page.Items))
 	for _, item := range page.Items {
+		if _, err := s.checkpointContent(ctx, item.ID, item.CheckpointHead); err != nil {
+			return domain.AutomationPage{}, err
+		}
 		ids = append(ids, item.ID)
 	}
 	latest, err := s.store.ListLatestAutomationRuns(ctx, ids)
@@ -290,7 +301,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, err
 	}
 	var req domain.AutomationRequest
-	if !domain.RestrictedAutomation(rec.Target) && (input.AccountID != nil || input.ApprovalMode != nil || input.MemoryScope != nil || input.UseMemories != nil) {
+	if !domain.RestrictedAutomation(rec.Target) && (input.CheckpointName != nil || input.ConfirmCheckpointGeneration != nil || input.AccountID != nil || input.ApprovalMode != nil || input.MemoryScope != nil || input.UseMemories != nil) {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Project automations do not support standalone settings", nil)
 	}
 	if domain.RestrictedAutomation(rec.Target) || input.RequestID != "" {
@@ -314,6 +325,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, revisionConflict(rec.Revision)
 	}
 	original := rec
+	if input.CheckpointName != nil {
+		rec.CheckpointName = *input.CheckpointName
+	}
 	if input.ApprovalMode != nil {
 		rec.ApprovalMode = *input.ApprovalMode
 	}
@@ -410,6 +424,12 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		}
 	}
 	if domain.RestrictedAutomation(rec.Target) {
+		if checkpointChange(original, rec) {
+			if input.ConfirmCheckpointGeneration == nil || *input.ConfirmCheckpointGeneration != rec.CheckpointGeneration {
+				return domain.Automation{}, checkpointConflict()
+			}
+			rec.FenceCheckpoint = true
+		}
 		// Pausing must remain possible if the selected credential disappeared.
 		pauseOnly := input.Enabled != nil && !*input.Enabled
 		withoutPause := rec
@@ -470,6 +490,8 @@ func (s *Service) Versions(ctx context.Context, id domain.AutomationID, before, 
 
 // PreviewInput can describe a new schedule or a partial edit to an existing one.
 type PreviewInput struct {
+	CheckpointName *string
+
 	ApprovalMode             *domain.PermissionMode
 	UseMemories              *bool
 	MemoryScope              *string
@@ -510,7 +532,10 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 	}
 	var result PreviewResult
 	if domain.RestrictedAutomation(input.Target) || domain.RestrictedAutomation(rec.Target) {
-		result.WorkerInstructions = WorkerInstructions
+		if input.CheckpointName != nil {
+			rec.CheckpointName = *input.CheckpointName
+		}
+		result.WorkerInstructions = WorkerInstructions + checkpointInstructions(rec.CheckpointName)
 		if input.AutomationID == "" {
 			rec.Target, rec.ProjectID = input.Target, input.ProjectID
 		} else if input.Target != "" && input.Target != rec.Target || input.ProjectID != "" && input.ProjectID != rec.ProjectID {
@@ -546,7 +571,7 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 		if err := s.validateAgent(ctx, rec); err != nil {
 			return PreviewResult{}, err
 		}
-	} else if input.ProjectID != "" || input.Target != "" && input.Target != domain.AutomationProject || input.ApprovalMode != nil || input.UseMemories != nil || input.MemoryScope != nil || input.AccountID != nil || input.Harness != nil || input.Model != nil || input.Effort != nil {
+	} else if input.CheckpointName != nil || input.ProjectID != "" || input.Target != "" && input.Target != domain.AutomationProject || input.ApprovalMode != nil || input.UseMemories != nil || input.MemoryScope != nil || input.AccountID != nil || input.Harness != nil || input.Model != nil || input.Effort != nil {
 		return PreviewResult{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Use target standalone or worktree to preview a scheduled agent", nil)
 	}
 	schedule, err := scheduleForEdit(rec, input.RRule, input.Cron, input.Timezone, s.clock().UTC())

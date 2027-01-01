@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 var ErrAutomationUnavailable = errors.New("scheduled Chat unavailable")
@@ -104,7 +105,7 @@ func (m *Manager) checkInvocation(ctx context.Context, cfg ports.SpawnConfig) er
 	v, allowed, err := st.GetAutomationDispatch(ctx, run.ID)
 	if err != nil || !allowed || v.AutomationID != run.AutomationID || v.Revision != *run.Revision ||
 		!domain.RestrictedAutomation(v.Target) || v.Kind != domain.KindWorker || v.Mode != "" ||
-		!reflect.DeepEqual(cfg, automation.WorkerConfig(v, run)) || !ports.UnattendedPermission(v.Harness, v.ApprovalMode) {
+		!automation.ValidCheckpointClaim(v, run) || !reflect.DeepEqual(cfg, automation.WorkerConfig(v, run)) || !ports.UnattendedPermission(v.Harness, v.ApprovalMode) {
 		return ErrAutomationUnavailable
 	}
 	return nil
@@ -129,4 +130,38 @@ func (m *Manager) stopInvocation(ctx context.Context, rec domain.SessionRecord) 
 		cur.IsTerminated = true
 		return true, nil
 	})
+}
+
+func (m *Manager) prepareCheckpoint(ctx context.Context, rec domain.SessionRecord) error {
+	st, ok := m.store.(automationClaims)
+	if !ok || rec.AutomationRunID == nil {
+		return domain.ErrSessionChanged
+	}
+	run, found, err := st.GetAutomationRun(ctx, *rec.AutomationRunID)
+	if err != nil || !found {
+		return domain.ErrSessionChanged
+	}
+	if run.Checkpoint == nil || len(run.Checkpoint.Inputs) == 0 {
+		return nil
+	}
+	reader, ok := m.store.(interface {
+		GetAutomation(context.Context, domain.AutomationID) (domain.Automation, bool, error)
+		ReadCheckpoint(context.Context, domain.AutomationID, domain.CheckpointRef) ([]byte, error)
+	})
+	if !ok {
+		return ErrAutomationUnavailable
+	}
+	// A reset or policy change can race a slow checkout. Do not present
+	// the old version if the operator has already withdrawn it.
+	a, found, err := reader.GetAutomation(ctx, run.AutomationID)
+	if err != nil || !found || a.CheckpointHead == nil || a.CheckpointGeneration != run.Checkpoint.Generation ||
+		a.CheckpointHead.Status != "ready" || !slices.Equal(a.CheckpointHead.Inputs, run.Checkpoint.Inputs) {
+		return domain.ErrSessionChanged
+	}
+	ref := run.Checkpoint.Inputs[0]
+	data, err := reader.ReadCheckpoint(ctx, run.AutomationID, ref)
+	if err != nil {
+		return ErrAutomationUnavailable
+	}
+	return sessionartifacts.WriteCheckpointInput(rec.Metadata.WorkspacePath, ref, data)
 }

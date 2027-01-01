@@ -25,6 +25,9 @@ type invocationOwner interface {
 }
 
 func (s *Service) dispatchInvocation(ctx context.Context, store invocationStore, v domain.AutomationVersion, run domain.AutomationRun, now time.Time) error {
+	if !ValidCheckpointClaim(v, run) {
+		return store.RecordAutomationStage(ctx, run, "checkpoint-input", "Checkpoint missing, invalid or revoked. Review or reset the selected file.", domain.AutomationRunFailed, now)
+	}
 	var launchErr error
 	owner, ok := s.spawner.(invocationOwner)
 	if !ok || !domain.RestrictedAutomation(v.Target) || v.ProjectID != run.WorktreeProjectID || (v.Target == domain.AutomationStandalone) != run.Standalone {
@@ -201,7 +204,13 @@ func (s *Service) reconcileInvocation(ctx context.Context, store invocationStore
 	if err := owner.ReclaimAutomation(ctx, session.ID, run.ID); err != nil {
 		return block("cleanup", err)
 	}
+	if run.StopRequested && run.Checkpoint != nil {
+		return store.RecordAutomationStage(ctx, run, "cancelled", "", domain.AutomationRunCancelled, now)
+	}
 	if turn.Outcome == "completed" && turn.Answer != "" {
+		if run.Checkpoint != nil {
+			return finalizeCheckpoint(ctx, store, run, stopped, ready, now)
+		}
 		return store.RecordAutomationStage(ctx, run, "completed", "", domain.AutomationRunCompleted, now)
 	}
 	if run.StopRequested {

@@ -1587,6 +1587,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		if err != nil || rec.IsTerminated || rec.Metadata.WorkspacePath != ws.Path || ws.Path == "" {
 			return domain.SessionRecord{}, 0, 0, domain.ErrSessionChanged
 		}
+		if err = m.prepareCheckpoint(ctx, rec); err != nil {
+			return domain.SessionRecord{}, 0, 0, err
+		}
 	}
 	prompt, systemPrompt, err := m.buildSpawnTextsAt(ctx, cfg, id, ws.Path)
 	if err != nil {

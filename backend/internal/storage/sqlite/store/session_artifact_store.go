@@ -38,6 +38,11 @@ func (s *Store) AddSessionArtifacts(ctx context.Context, id domain.SessionID, re
 			}); err != nil {
 				return err
 			}
+			if pin := registration.Checkpoint; pin != nil {
+				if err := pinCheckpoint(ctx, q, id, path, *pin); err != nil {
+					return err
+				}
+			}
 		}
 		registered, err = q.ListRegisteredSessionArtifactPaths(ctx, id)
 		return err

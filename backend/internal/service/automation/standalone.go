@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 type receiptStore interface {
@@ -35,6 +36,9 @@ func (s *Service) Agents(ctx context.Context, project domain.ProjectID) []domain
 }
 
 func (s *Service) validateAgent(ctx context.Context, rec domain.Automation) error {
+	if rec.CheckpointName != "" && !sessionartifacts.ValidCheckpointName(rec.CheckpointName) {
+		return apierr.Invalid("INVALID_CHECKPOINT_NAME", "Choose a single portable text filename ending in .txt, .md, .json, .jsonl, .csv, .yaml or .yml", nil)
+	}
 	validTarget := rec.Target == domain.AutomationStandalone && rec.ProjectID == "" || rec.Target == domain.AutomationWorktree && rec.ProjectID != ""
 	if !validTarget || rec.Kind != domain.KindWorker || rec.Mode != "" || !rec.Harness.IsKnown() || s.agents == nil || strings.TrimSpace(rec.AccountID) != rec.AccountID {
 		return apierr.Invalid("INVALID_AUTOMATION_AGENT", "Select an available Chat agent for this workspace", nil)
@@ -93,6 +97,9 @@ func (s *Service) save(ctx context.Context, req domain.AutomationRequest, rec do
 		current, err := s.readDefinition(ctx, rec.ID)
 		if err != nil {
 			return domain.Automation{}, err
+		}
+		if current.CheckpointGeneration != rec.CheckpointGeneration {
+			return domain.Automation{}, checkpointConflict()
 		}
 		if current.Revision == rec.Revision {
 			return domain.Automation{}, apierr.Conflict("AUTOMATION_SCHEDULE_ADVANCED", "Schedule advanced during edit. Refresh and retry.", nil)

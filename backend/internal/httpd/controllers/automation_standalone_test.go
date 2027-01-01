@@ -154,3 +154,43 @@ func (a testScheduledAgents) ValidateAutomationAgent(_ context.Context, r domain
 	}
 	return nil
 }
+
+func TestAutomationCheckpointControls(t *testing.T) {
+	available := true
+	svc := automation.New(automation.Deps{Store: sqlitetest.MustOpen(t), Agents: testScheduledAgents{available: &available}})
+	router := automationTestRouter(svc)
+	call := func(method, path, body string, status int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(method, "/automations"+path, strings.NewReader(body)))
+		require.Equal(t, status, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	const create = `{"target":"standalone","requestId":"new","harness":"codex","approvalMode":"default","accountId":"test","model":"demo","effort":"low","rrule":"FREQ=MINUTELY","timezone":"UTC","displayName":"Test","prompt":"task","kind":"worker","checkpointName":"cursor.txt"}`
+	call("POST", "", strings.Replace(create, "cursor.txt", "../secret.txt", 1), 400)
+	var created AutomationEnvelope
+	require.NoError(t, json.Unmarshal([]byte(call("POST", "", create, 201)), &created))
+	path := "/" + created.Automation.ID
+	preview := path + "/checkpoint/cursor.txt"
+	require.Contains(t, call("GET", preview, "", 200), `"status":"empty"`)
+	call("GET", path+"/checkpoint/report.txt", "", 404)
+	req := httptest.NewRequest("GET", "/automations"+preview, nil)
+	req.Header.Set(caller.Header, "agent")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, 403, w.Code)
+	const reset = `{"requestId":"reset","expectedRevision":1,"expectedGeneration":0}`
+	call("POST", path+"/reset-checkpoint", reset, 200)
+	call("POST", path+"/reset-checkpoint", strings.Replace(reset, "reset", "again", 1), 409)
+	const change = `{"requestId":"edit","expectedRevision":1,"checkpointName":"new.md","confirmCheckpointGeneration":1}`
+	call("PATCH", path, strings.Replace(change, `,"confirmCheckpointGeneration":1`, "", 1), 409)
+	call("PATCH", path, strings.Replace(change, `Generation":1`, `Generation":0`, 1), 409)
+	require.Contains(t, call("PATCH", path, change, 200), `"checkpointGeneration":2`)
+	call("GET", preview, "", 404)
+	call("PATCH", path, `{"requestId":"prompt","expectedRevision":2,"prompt":"new"}`, 409)
+	call("PATCH", path, `{"requestId":"disable","expectedRevision":2,"checkpointName":"","confirmCheckpointGeneration":2}`, 200)
+	call("GET", path+"/checkpoint/new.md", "", 404)
+	history := call("GET", path+"/versions", "", 200)
+	require.Contains(t, history, "cursor.txt")
+	require.Contains(t, history, "new.md")
+}

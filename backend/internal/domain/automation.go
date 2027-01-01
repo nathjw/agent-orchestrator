@@ -32,6 +32,11 @@ const (
 // Automation is the durable user-authored recurring definition. RRuleText is
 // canonical; Timezone preserves the wall-clock intent used to advance it.
 type Automation struct {
+	CheckpointName       string              `json:"checkpointName,omitempty"`
+	CheckpointGeneration int64               `json:"checkpointGeneration,omitempty"`
+	CheckpointHead       *CheckpointManifest `json:"checkpointHead,omitempty"`
+	FenceCheckpoint      bool                `json:"-"`
+
 	Trigger      *AutomationTrigger `json:"trigger,omitempty"`
 	ArchivedAt   *time.Time         `json:"archivedAt,omitempty"`
 	ApprovalMode PermissionMode     `json:"approvalMode,omitempty"`
@@ -110,6 +115,7 @@ type AutomationPage struct {
 // AutomationRun is the durable execution record for one occurrence.
 type AutomationRun struct {
 	Event             *AutomationEvent       `json:"event,omitempty"`
+	Checkpoint        *CheckpointManifest    `json:"checkpoint,omitempty"`
 	ChatTurnID        string                 `json:"-"`
 	Sequence          int64                  `json:"-"`
 	Source            string                 `json:"source"`
@@ -157,6 +163,8 @@ type AutomationRunPage struct {
 
 // AutomationVersion contains only user configuration, independent of scheduler progress.
 type AutomationVersion struct {
+	CheckpointName string `json:"checkpointName,omitempty"`
+
 	Trigger      *AutomationTrigger `json:"trigger,omitempty"`
 	ApprovalMode PermissionMode     `json:"approvalMode,omitempty"`
 	UseMemories  bool               `json:"useMemories"`
@@ -263,16 +271,20 @@ type AutomationRetry struct {
 }
 
 const (
-	AutomationRunNow   = "run-now"
-	AutomationRetryRun = "retry"
-	AutomationStop     = "stop"
-	AutomationRelease  = "release"
-	AutomationSkip     = "skip"
-	AutomationArchive  = "archive"
-	AutomationRestore  = "restore"
+	AutomationResetCheckpoint   = "reset-checkpoint"
+	AutomationRetryFinalization = "retry-finalization"
+	AutomationRunNow            = "run-now"
+	AutomationRetryRun          = "retry"
+	AutomationStop              = "stop"
+	AutomationRelease           = "release"
+	AutomationSkip              = "skip"
+	AutomationArchive           = "archive"
+	AutomationRestore           = "restore"
 )
 
 type AutomationControl struct {
+	ExpectedGeneration *int64 `json:",omitempty"`
+
 	Action           string
 	AutomationID     AutomationID
 	RunID            AutomationRunID

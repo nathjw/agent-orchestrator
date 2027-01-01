@@ -108,8 +108,9 @@ func updateAutomation(ctx context.Context, q *gen.Queries, rec domain.Automation
 		newNext = timePtrToNullTime(&rec.NextRunAt)
 	}
 	row, err := q.UpdateAutomation(ctx, gen.UpdateAutomationParams{
-		EventTrigger: encodeTrigger(rec.Trigger),
-		AccountID:    rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
+		EventTrigger:   encodeTrigger(rec.Trigger),
+		CheckpointName: rec.CheckpointName, CheckpointGeneration: rec.CheckpointGeneration, FenceCheckpoint: boolInt(rec.FenceCheckpoint),
+		AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 		DisplayName: rec.DisplayName, Prompt: rec.Prompt, UseCase: rec.UseCase,
 		Kind: rec.Kind, Harness: rec.Harness, Model: rec.Model, Mode: rec.Mode, Effort: rec.Effort,
 		RruleText: rec.RRuleText, Timezone: rec.Timezone, Enabled: rec.Enabled,
@@ -136,8 +137,9 @@ func updateAutomation(ctx context.Context, q *gen.Queries, rec domain.Automation
 
 func automationVersionFromGen(row gen.AutomationVersion) domain.AutomationVersion {
 	return domain.AutomationVersion{
-		Trigger:      decodeTrigger(row.EventTrigger),
-		ApprovalMode: domain.PermissionMode(row.ApprovalMode), UseMemories: row.UseMemories, MemoryScope: row.MemoryScope, Target: row.Target, AccountID: row.AccountID,
+		Trigger:        decodeTrigger(row.EventTrigger),
+		CheckpointName: row.CheckpointName,
+		ApprovalMode:   domain.PermissionMode(row.ApprovalMode), UseMemories: row.UseMemories, MemoryScope: row.MemoryScope, Target: row.Target, AccountID: row.AccountID,
 
 		AutomationID: domain.AutomationID(row.AutomationID), Revision: row.Revision, ProjectID: domain.ProjectID(row.ProjectID),
 		DisplayName: row.DisplayName, Prompt: row.Prompt, Kind: domain.SessionKind(row.Kind), Harness: domain.AgentHarness(row.Harness),
@@ -271,6 +273,11 @@ func (s *Store) ClaimNextAutomationRun(ctx context.Context, now, leaseExpiresAt 
 		if err != nil {
 			return err
 		}
+		if row.Standalone || row.WorktreeProjectID != "" {
+			if err := bindCheckpoint(ctx, q, &row); err != nil {
+				return err
+			}
+		}
 		claimed, found = automationRunFromGen(row), true
 		return nil
 	})
@@ -282,8 +289,9 @@ func (s *Store) ClaimNextAutomationRun(ctx context.Context, now, leaseExpiresAt 
 
 func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 	return gen.InsertAutomationParams{
-		EventTrigger: encodeTrigger(rec.Trigger),
-		Target:       rec.Target, AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
+		EventTrigger:   encodeTrigger(rec.Trigger),
+		CheckpointName: rec.CheckpointName,
+		Target:         rec.Target, AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 
 		TemplateID:  rec.TemplateID,
 		ID:          rec.ID,
@@ -308,7 +316,8 @@ func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 
 func automationFromGen(row gen.Automation) domain.Automation {
 	return domain.Automation{
-		Trigger:    decodeTrigger(row.EventTrigger),
+		Trigger:        decodeTrigger(row.EventTrigger),
+		CheckpointName: row.CheckpointName, CheckpointGeneration: row.CheckpointGeneration, CheckpointHead: checkpointHead(row),
 		ArchivedAt: nullTimeToTimePtr(row.ArchivedAt), ApprovalMode: domain.PermissionMode(row.ApprovalMode), UseMemories: row.UseMemories, MemoryScope: row.MemoryScope, Target: row.Target, AccountID: row.AccountID,
 
 		Revision:    row.Revision,
@@ -473,6 +482,11 @@ func automationRunFromGen(row gen.AutomationRun) domain.AutomationRun {
 		}
 		if err := json.Unmarshal([]byte(row.EventInput), &run.Event); err != nil {
 			run.Stage, run.ErrorMessage = "ownership", "Invalid event input"
+		}
+	}
+	if row.Checkpoint != "" {
+		if json.Unmarshal([]byte(row.Checkpoint), &run.Checkpoint) != nil || run.Checkpoint == nil {
+			run.Checkpoint = &domain.CheckpointManifest{Status: "missing"}
 		}
 	}
 	if row.RetryContext != "" {

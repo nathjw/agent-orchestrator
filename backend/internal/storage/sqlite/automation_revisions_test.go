@@ -287,3 +287,21 @@ func TestAutomationEventDeliveryUpgrade(t *testing.T) {
 	forkExec(t, db, "UPDATE automation_sources SET cursor='2' WHERE stream='ao.run.created@host'")
 	forkCount(t, db, "SELECT COUNT(*) FROM automation_run_creations", 0)
 }
+
+func TestAutomationCheckpointUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	const before = 20270101021611978
+	require.NoError(t, goose.UpTo(db, "migrations", before))
+	forkExec(t, db, `INSERT INTO automations(id,target,display_name,prompt,kind,harness,rrule_text,timezone,next_run_at,created_at,updated_at,approval_mode,use_memories,memory_scope,event_trigger)
+    VALUES('a','standalone','Inbox','check','worker','codex','','',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'default',1,'host',
+    '{"kind":"event","source":"fixture","scope":"host","match":"all"}')`)
+	require.NoError(t, migrate(db))
+	forkCount(t, db, `SELECT count(*) FROM automation_versions WHERE checkpoint_name='' AND use_memories AND memory_scope='host' AND approval_mode='default'`, 1)
+	require.NoError(t, goose.DownTo(db, "migrations", before))
+	forkCount(t, db, `SELECT count(*) FROM automation_config WHERE json_extract(event_trigger,'$.source')='fixture'`, 1)
+	require.NoError(t, migrate(db))
+	forkExec(t, db, `UPDATE automations SET revision=2, checkpoint_name='cursor.txt'`)
+	forkCount(t, db, `SELECT count(*) FROM automation_versions WHERE checkpoint_name='cursor.txt' AND revision=2 AND json_extract(event_trigger,'$.source')='fixture'`, 1)
+	forkCount(t, db, `SELECT count(*) FROM pragma_foreign_key_check`, 0)
+	require.Error(t, goose.DownTo(db, "migrations", before))
+}

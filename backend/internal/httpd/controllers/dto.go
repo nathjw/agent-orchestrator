@@ -2526,8 +2526,27 @@ type StartInstallResponse = systeminstall.Job
 // InstallStatusResponse is the body of GET /api/v1/system/install/{target}.
 type InstallStatusResponse = systeminstall.Job
 
+// AutomationCheckpointResponse keeps state references separate from reports.
+type AutomationCheckpointResponse struct {
+	Name       string                 `json:"name"`
+	Generation int64                  `json:"generation" description:"Generation consumed by the run, or the current generation on a definition."`
+	Status     string                 `json:"status" enum:"empty,ready,missing,saved,unchanged,failed,superseded"`
+	Inputs     []domain.CheckpointRef `json:"inputs,omitempty" description:"Selected versions available at claim."`
+	Outputs    []domain.CheckpointRef `json:"outputs,omitempty" description:"Registered candidates. Only a saved result replaced the selected file."`
+}
+
+type AutomationCheckpointParam struct {
+	Name string `path:"name" description:"Exact configured filename."`
+}
+
+type AutomationCheckpointPreviewResponse struct {
+	Checkpoint AutomationCheckpointResponse `json:"checkpoint"`
+	Text       string                       `json:"text,omitempty" description:"Untrusted UTF-8 text of the verified current version. Absent for empty or missing state."`
+}
+
 // AutomationCapabilitiesResponse describes the daemon's scheduling and edit contract.
 type AutomationCapabilitiesResponse struct {
+	CheckpointMaxBytes     int64                      `json:"checkpointMaxBytes,omitempty" description:"Maximum size of a single UTF-8 checkpoint. Absent when unsupported."`
 	RunControls            bool                       `json:"runControls,omitempty" description:"Operator supports manual runs, stop, retry, held decisions, archive, restore and host run history."`
 	Worktree               bool                       `json:"worktree" description:"Use target worktree with a projectId and a scheduled Chat agent. Each run fetches the configured default branch for the root and every registered child. Local changes are discarded."`
 	Standalone             bool                       `json:"standalone" description:"Supports standalone Chat workers. Writes require requestId and edits also require expectedRevision. Resolve held runs before resume."`
@@ -2601,6 +2620,8 @@ type AutomationCronCapabilities struct {
 
 // PreviewAutomationRequest accepts a new schedule or a partial edit.
 type PreviewAutomationRequest struct {
+	CheckpointName *string `json:"checkpointName,omitempty" description:"Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection."`
+
 	ApprovalMode *string `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
 	UseMemories  *bool   `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
 	MemoryScope  *string `json:"memoryScope,omitempty" description:"Reviewed host or project source when AO memories are enabled."`
@@ -2638,6 +2659,8 @@ type PreviewAutomationResponse struct {
 
 // AutomationVersionResponse is one saved configuration without mutable scheduler state.
 type AutomationVersionResponse struct {
+	CheckpointName string `json:"checkpointName,omitempty" description:"Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection."`
+
 	Trigger      *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
 	ApprovalMode string                    `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
 	UseMemories  bool                      `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
@@ -2690,6 +2713,8 @@ type ListAutomationRunsQuery struct {
 
 // CreateAutomationRequest is the body accepted when creating an automation.
 type CreateAutomationRequest struct {
+	CheckpointName string `json:"checkpointName,omitempty" description:"Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection."`
+
 	Trigger      *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
 	ApprovalMode string                    `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
 	UseMemories  bool                      `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
@@ -2715,6 +2740,9 @@ type CreateAutomationRequest struct {
 
 // UpdateAutomationRequest is the partial body accepted when updating an automation.
 type UpdateAutomationRequest struct {
+	ConfirmCheckpointGeneration *int64  `json:"confirmCheckpointGeneration,omitempty" minimum:"0" description:"Required to change checkpoint policy or change the task or recipient of retained state. Copy the current generation."`
+	CheckpointName              *string `json:"checkpointName,omitempty" description:"Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection."`
+
 	Trigger          *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
 	ApprovalMode     *string                   `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
 	UseMemories      *bool                     `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
@@ -2738,6 +2766,8 @@ type UpdateAutomationRequest struct {
 
 // AutomationRunSummaryResponse is the latest-run projection attached to a definition.
 type AutomationRunSummaryResponse struct {
+	Checkpoint *AutomationCheckpointResponse `json:"checkpoint,omitempty"`
+
 	Source        string     `json:"source,omitempty" enum:"scheduled,manual,retry,event"`
 	AttemptCount  int64      `json:"attemptCount,omitempty"`
 	StopRequested bool       `json:"stopRequested,omitempty"`
@@ -2755,7 +2785,11 @@ type AutomationRunSummaryResponse struct {
 
 // AutomationResponse is the API representation of an automation definition.
 type AutomationResponse struct {
-	Trigger      *domain.AutomationTrigger     `json:"trigger,omitempty" description:"Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
+	Trigger              *domain.AutomationTrigger     `json:"trigger,omitempty" description:"Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
+	CheckpointGeneration int64                         `json:"checkpointGeneration,omitempty" description:"Current checkpoint generation. Defaults to zero."`
+	Checkpoint           *AutomationCheckpointResponse `json:"checkpoint,omitempty"`
+	CheckpointName       string                        `json:"checkpointName,omitempty" description:"Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection."`
+
 	ApprovalMode string                        `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
 	UseMemories  bool                          `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
 	MemoryScope  string                        `json:"memoryScope,omitempty" description:"Reviewed host or project source when AO memories are enabled."`
@@ -2797,9 +2831,11 @@ type ListAutomationsResponse struct {
 
 // AutomationControlRequest identifies one confirmed operator action.
 type AutomationControlRequest struct {
+	ExpectedGeneration *int64 `json:"expectedGeneration,omitempty" minimum:"0" description:"Required for reset-checkpoint and retry-finalization. Copy the current checkpoint generation."`
+
 	RequestID        string `json:"requestId" description:"Unique for each decision. Reuse only for identical redelivery."`
 	ExpectedRevision int64  `json:"expectedRevision" minimum:"1" description:"Current definition revision reviewed by the operator."`
-	ExpectedAttempt  *int64 `json:"expectedAttempt,omitempty" minimum:"0" description:"Required for stop, retry, release and skip. Copy the selected run's attemptCount."`
+	ExpectedAttempt  *int64 `json:"expectedAttempt,omitempty" minimum:"0" description:"Required for stop, retry, retry-finalization, release and skip. Copy the selected run's attemptCount."`
 	Reason           string `json:"reason,omitempty" description:"Required only for skip. Maximum 512 bytes."`
 }
 
@@ -2822,6 +2858,8 @@ type AutomationRetryResponse struct {
 
 // AutomationRunResponse is the API representation of one occurrence.
 type AutomationRunResponse struct {
+	Checkpoint *AutomationCheckpointResponse `json:"checkpoint,omitempty"`
+
 	Source         string                         `json:"source,omitempty" enum:"scheduled,manual,retry,event"`
 	RequestID      string                         `json:"requestId,omitempty"`
 	RetryOf        string                         `json:"retryOf,omitempty"`

@@ -23,6 +23,9 @@ func archivedConflict() error {
 }
 
 func controlError(err error) error {
+	if errors.Is(err, domain.ErrCheckpointMissing) {
+		return apierr.Conflict("CHECKPOINT_MISSING", "The captured checkpoint is missing or invalid", nil)
+	}
 	if errors.Is(err, domain.ErrAutomationChanged) {
 		return apierr.Conflict("AUTOMATION_STATE_CONFLICT", "Automation or attempt changed. Refresh before trying again.", nil)
 	}
@@ -92,12 +95,16 @@ func validateControl(cmd *domain.AutomationControl) error {
 	if cmd.ExpectedRevision < 1 || cmd.Action != domain.AutomationSkip && cmd.Reason != "" {
 		return invalid
 	}
+	checkpoint := cmd.Action == domain.AutomationResetCheckpoint || cmd.Action == domain.AutomationRetryFinalization
+	if checkpoint != (cmd.ExpectedGeneration != nil) || checkpoint && *cmd.ExpectedGeneration < 0 {
+		return invalid
+	}
 	switch cmd.Action {
-	case domain.AutomationRunNow, domain.AutomationArchive, domain.AutomationRestore:
+	case domain.AutomationResetCheckpoint, domain.AutomationRunNow, domain.AutomationArchive, domain.AutomationRestore:
 		if cmd.RunID != "" || cmd.ExpectedAttempt != nil {
 			return invalid
 		}
-	case domain.AutomationRetryRun, domain.AutomationStop, domain.AutomationRelease, domain.AutomationSkip:
+	case domain.AutomationRetryFinalization, domain.AutomationRetryRun, domain.AutomationStop, domain.AutomationRelease, domain.AutomationSkip:
 		if cmd.RunID == "" || cmd.ExpectedAttempt == nil || *cmd.ExpectedAttempt < 0 {
 			return invalid
 		}
@@ -211,7 +218,7 @@ func changedFields(a domain.Automation, v domain.AutomationVersion) []string {
 		name    string
 		changed bool
 	}{
-		{"displayName", a.DisplayName != v.DisplayName}, {"prompt", a.Prompt != v.Prompt}, {"kind", a.Kind != v.Kind},
+		{"checkpointName", a.CheckpointName != v.CheckpointName}, {"displayName", a.DisplayName != v.DisplayName}, {"prompt", a.Prompt != v.Prompt}, {"kind", a.Kind != v.Kind},
 		{"harness", a.Harness != v.Harness}, {"model", a.Model != v.Model}, {"mode", a.Mode != v.Mode}, {"effort", a.Effort != v.Effort},
 		{"approvalMode", a.ApprovalMode != v.ApprovalMode}, {"useMemories", a.UseMemories != v.UseMemories}, {"memoryScope", a.MemoryScope != v.MemoryScope},
 		{"accountId", a.AccountID != v.AccountID}, {"useCase", a.UseCase != v.UseCase}, {"rrule", a.RRuleText != v.RRuleText},

@@ -378,6 +378,38 @@ In a disposable project, advance main between runs and ask the agent to read
 the changed file and register a copy as an artifact. Check the conversation
 and file in run history. Pause the test schedule when finished.
 
+#### Named checkpoint API
+
+Scheduled Chat definitions can opt in with `checkpointName`, for example
+`cursor.json`. Omit it to start with checkpoints off. Use one portable basename
+ending in `.txt`, `.md`, `.json`, `.jsonl`, `.csv`, `.yaml` or `.yml`. Content
+must be nonempty UTF-8 text up to 256 KiB. AO memories and the agent's
+ordinary permissions remain independent.
+
+The first run starts empty. The next claim selects the last successful
+version and supplies a read-only copy at `.ao-checkpoint/cursor.json` in
+the new workspace. The worker writes the replacement to its own artifact
+directory and runs `ao artifact add cursor.json` once. Registration pins
+those bytes. Other reports stay in the turn's artifact list. Omission or
+identical bytes retain the prior version. A failed turn or an unregistered
+output cannot replace it. A missing selected version blocks launch.
+
+Under `/api/v1/automations/{automationId}`, the operator can use these routes.
+
+| Operation | Behavior |
+| --- | --- |
+| `GET /checkpoint/{name}` | Preview the selected file as untrusted text and inspect the generation. |
+| `PATCH` on the definition | Include `confirmCheckpointGeneration` when changing the policy, prompt, agent, account, model or approval mode with state enabled. Use zero for an absent generation. Renaming or disabling clears the selection. |
+| `POST /reset-checkpoint` | Pass `expectedGeneration` to start empty and prevent an older run from restoring the selection. Historical receipts and pinned files remain. |
+| `POST /runs/{runId}/retry-finalization` | For a failed `checkpoint-finalize` stage, pass `expectedAttempt` and `expectedGeneration` to commit the captured result without another turn. A newer success or reset invalidates the retry. |
+
+All three writes also require `expectedRevision` and a unique `requestId`
+per decision. Run details distinguish `checkpoint.inputs` and
+`checkpoint.outputs` from reports. Only `saved` selects a replacement.
+Run `go test ./internal/daemon ./internal/cli ./internal/httpd/controllers
+./internal/storage/sqlite -run 'AutomationCheckpoint|AutomationSignedArtifactCommands'`
+from `backend` for the isolated scheduler, CLI, HTTP and migration checks.
+
 #### Android standalone automations
 
 Open **Schedule** for the host preview and **Keep paused**.
