@@ -44,6 +44,18 @@ func WorkQueueStateNoticeProject(w CoordinationWork) (ProjectID, bool) {
 	return m.Recipient.ProjectID, true
 }
 
+// WorkQueueMissingPRPrefix identifies the queue's one-shot publishing reminder.
+const WorkQueueMissingPRPrefix = "queue-retry-missing-pr-"
+
+// WorkQueueMissingPRReminder recognizes only a callback-free queue input to the lead.
+func WorkQueueMissingPRReminder(w CoordinationWork) bool {
+	m := w.MessageMetadata
+	return strings.HasPrefix(w.ID, WorkQueueMissingPRPrefix) && w.Operation == "send" && w.WakeState == "unavailable" &&
+		w.TargetSessionID != "" && w.CallerSessionID == w.TargetSessionID &&
+		m != nil && m.SourceKind == MessageSourceQueue && m.Intent == MessageIntentWorkflowFollowup &&
+		m.RequestID == w.ID && m.WorkItemID != ""
+}
+
 // WorkQueueAttentionItem identifies the callback-free orchestrator input created
 // by NotifyAttention. Older receipts may lack metadata. Parse the entire 12-byte
 // boundary from the right because item IDs themselves can contain hyphens.

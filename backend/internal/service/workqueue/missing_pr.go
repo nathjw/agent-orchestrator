@@ -2,6 +2,7 @@ package workqueue
 
 import (
 	"context"
+	"errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
@@ -10,22 +11,18 @@ import (
 
 const (
 	recoverMissingPR = "recover_missing_pr"
-	missingPRPrefix  = "queue-retry-missing-pr-"
 	missingPRBlock   = manualInterventionPrefix + "the lead finished without a tracked pull request after a reminder. Check the lead's reply, resolve any publishing restrictions and claim the PR before retrying this item."
 )
 
 // A new turn, queue restart, supervisor replacement or Retry must not renew
 // the allowance. The coordination receipt is the durable record of the attempt.
 func missingPRRequestID(item domain.WorkQueueItem) string {
-	return missingPRPrefix + workflow.Identity(item.ID, item.PRCycle)
+	return domain.WorkQueueMissingPRPrefix + workflow.Identity(item.ID, item.PRCycle)
 }
 
 func isMissingPRRequest(w domain.CoordinationWork, item domain.WorkQueueItem) bool {
-	m := w.MessageMetadata
-	return w.ID == missingPRRequestID(item) && w.Operation == "send" && w.WakeState == "unavailable" &&
-		w.TargetSessionID == item.LeadSessionID && w.CallerSessionID == item.LeadSessionID &&
-		m != nil && m.SourceKind == domain.MessageSourceQueue && m.Intent == domain.MessageIntentWorkflowFollowup &&
-		m.RequestID == w.ID && m.WorkItemID == item.ID
+	return domain.WorkQueueMissingPRReminder(w) && w.ID == missingPRRequestID(item) &&
+		w.TargetSessionID == item.LeadSessionID && w.MessageMetadata.WorkItemID == item.ID
 }
 
 // The queue requires either a ready PR or a merged PR regardless of review
@@ -35,7 +32,7 @@ func missingPRProgress(item domain.WorkQueueItem, task domain.Session, root doma
 	if item.Settings.UnboundImplementation() || item.State != "in_progress" || item.Phase != "running" || item.CancelRequested ||
 		item.RuntimeFailures != 0 || item.Error != "" || item.ObsoleteAgents || task.ID != item.LeadSessionID ||
 		task.ExecutionBlocked() || task.NeedsResume || (task.InteractionState != "" && task.InteractionState != "available") ||
-		task.StatusReadiness != "ready" || root.Operation != "spawn" || root.TargetSessionID != task.ID || root.Outcome != "completed" {
+		task.StatusReadiness != "ready" || root.Operation != "spawn" || root.TargetSessionID != task.ID {
 		return unknown
 	}
 	id := missingPRRequestID(item)
@@ -73,6 +70,12 @@ func (r SessionRuntime) requestMissingPR(ctx context.Context, item domain.WorkQu
 	}
 	message := domain.WorkQueueWorkflowInstructions(item) + "\n\nYour turn ended without a tracked pull request. Recheck the original brief. Distinguish requirements on the software from restrictions on publishing your work. Preserve completed work and verify any remaining changes. Check for an existing PR before opening one. If authorized, push and open or update the PR, then claim it. If a human restriction, ambiguity or genuine blocker prevents publishing, stop and explain the specific conflict to the user."
 	w, err := r.Coordination.TrackQueueInput(ctx, p.Boundary, item.LeadSessionID, message, queueFollowupMetadata(item, p.Boundary, p.Reason))
+	// These admission checks run before the insert. A storage or transport
+	// error may instead mean a committed reservation whose reply was lost.
+	if errors.Is(err, domain.ErrTaskCostLimitReached) || errors.Is(err, domain.ErrTaskExecutionClosed) ||
+		errors.Is(err, domain.ErrTaskOperationActive) || errors.Is(err, domain.ErrWorkQueueConflict) {
+		return errors.Join(ErrNoticeNotScheduled, err)
+	}
 	if err == nil && !isMissingPRRequest(w, item) {
 		return domain.ErrCoordinationRequestConflict
 	}

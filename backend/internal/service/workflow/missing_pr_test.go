@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/stretchr/testify/require"
@@ -40,7 +41,7 @@ func TestImplementationMissingPRRecovery(t *testing.T) {
 			}
 			f := launchQueueWithReviewer(t, merge, uninterrupted, "", "", reviewer)
 			h, item := f.h, f.item
-			settleLeadForAttention(t, f)
+			settleLeadForAttention(t, f, domain.TurnStateCompleted)
 			runtime := f.host.Merge.Runtime
 			owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
 			must(t, err)
@@ -152,6 +153,172 @@ func TestImplementationMissingPRRecovery(t *testing.T) {
 				_, notice := domain.WorkQueueAttentionItem(w)
 				require.False(t, notice)
 			}
+		})
+	}
+}
+
+func TestMissingPRAfterHumanContinuation(t *testing.T) {
+	f := newLiveQueue(t, true, uninterrupted)
+	h, runtime := f.h, f.host.Merge.Runtime
+	settleLeadForAttention(t, f, domain.TurnStateInterrupted)
+	queue := workqueue.New(workqueue.Deps{Store: h.Store, Runtime: runtime, Now: func() time.Time { return h.now }})
+	reconcile := func() domain.WorkQueueItem {
+		t.Helper()
+		_, err := queue.Reconcile(h.ctx, f.item.ProjectID)
+		must(t, err)
+		item, _, err := h.Store.GetWorkQueueItem(h.ctx, f.item.ID)
+		must(t, err)
+		return item
+	}
+	require.Equal(t, "blocked", reconcile().Phase)
+	advanceLive(h, f.host)
+	h.now = h.now.Add(time.Second)
+	_, err := h.Store.AppendUserMessage(h.ctx, "chat", h.id.Root, "gen", domain.ConversationMessage{
+		ID: "human", Origin: domain.MessageOriginHuman, Text: "Continue and publish the PR",
+	}, "continue", h.now)
+	must(t, err)
+	must(t, h.Store.BindTurnToProvider(h.ctx, "continue", "continued", h.now))
+	require.Equal(t, "blocked", reconcile().Phase)
+	must(t, h.Store.RecordConversationInputReceipt(h.ctx, "continue", "continued", h.now))
+	item := reconcile()
+	require.Equal(t, "running", item.Phase)
+	require.NotZero(t, item.ResumeGeneration)
+	advanceLive(h, f.host)
+	requests, err := h.Store.ListWorkQueueOwnedRequests(h.ctx, item.ID)
+	must(t, err)
+	require.Len(t, requests, 1)
+	require.Equal(t, "interrupted", requests[0].Outcome)
+	must(t, h.Store.SettleTurn(h.ctx, "chat", "continued", domain.TurnStateCompleted, "", h.now))
+	advanceLive(h, f.host)
+	requests, err = h.Store.ListWorkQueueOwnedRequests(h.ctx, item.ID)
+	must(t, err)
+	require.Len(t, requests, 2)
+	require.Equal(t, h.id.Root, requests[1].TargetSessionID)
+	require.Equal(t, domain.MessageIntentWorkflowFollowup, requests[1].MessageMetadata.Intent)
+	svc := coordination.New(coordination.Deps{Store: h.Store, Messenger: reminderChat{f.lead, h}, InputGate: f.lead,
+		HoldWork: queue.HoldWork, QueueNoticeGate: queue.QueueNoticeGate})
+	must(t, svc.Process(h.ctx, requests[1].ID))
+	require.Equal(t, 2, f.lead.sends)
+	must(t, h.Store.BindTurnToProvider(h.ctx, "recovery", "recovery", h.now))
+	must(t, h.Store.SettleTurn(h.ctx, "chat", "recovery", domain.TurnStateCompleted, "", h.now))
+	must(t, svc.Process(h.ctx, requests[1].ID))
+	advanceLive(h, f.host)
+	require.Contains(t, reconcile().Error, "without a tracked pull request")
+}
+
+type reminderReservation struct {
+	coordination.Store
+	h         *harness
+	loseReply bool
+}
+
+func (s reminderReservation) ReserveCoordinationWork(ctx context.Context, w domain.CoordinationWork) (domain.CoordinationWork, bool, error) {
+	if !s.loseReply {
+		limit := int64(0)
+		_, err := s.h.Store.SetTaskCostLimit(ctx, s.h.id.Root, &limit)
+		must(s.h.T, err)
+	}
+	saved, fresh, err := s.Store.ReserveCoordinationWork(ctx, w)
+	if s.loseReply {
+		must(s.h.T, err)
+		return domain.CoordinationWork{}, false, context.DeadlineExceeded
+	}
+	require.ErrorIs(s.h.T, err, domain.ErrTaskCostLimitReached)
+	return saved, fresh, err
+}
+
+func TestMissingPRReservation(t *testing.T) {
+	for _, scenario := range []string{"cost hold", "lost reply"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newLiveQueue(t, true, uninterrupted)
+			h := f.h
+			settleLeadForAttention(t, f, domain.TurnStateCompleted)
+			o, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+			must(t, err)
+			a, err := f.host.receiver(h.ctx, o)
+			must(t, err)
+			h.candidates(a, "idle")
+			c := h.claim("ao.notifySupervisor")
+			svc := a.Merge.Runtime.Coordination
+			a.Merge.Runtime.Coordination = coordination.New(coordination.Deps{Store: reminderReservation{h.Store, h, scenario == "lost reply"}})
+			result := a.Execute(h.ctx, c)
+			a.Merge.Runtime.Coordination = svc
+			must(t, h.finish(h.ctx, c, result))
+			_, found, err := h.Store.GetCoordinationWork(h.ctx, c.Effect.SourceEvidence)
+			must(t, err)
+			if scenario == "lost reply" {
+				require.True(t, found)
+				require.True(t, result.Unknown)
+				require.False(t, result.NotAccepted)
+				h.now = h.now.Add(lease + time.Second)
+				h.dispatch(a)
+			} else {
+				require.False(t, found)
+				require.True(t, result.NotAccepted, "%+v", result)
+				require.False(t, result.Unknown)
+				require.Empty(t, h.view().Commands)
+				budget, err := h.Store.ShutdownBudget(h.ctx, h.id.Root)
+				must(t, err)
+				must(t, h.Store.ConfirmTaskCostStop(h.ctx, budget))
+				_, err = h.Store.SetTaskCostLimit(h.ctx, h.id.Root, nil)
+				must(t, err)
+				advanceLive(h, f.host)
+			}
+			require.Empty(t, h.view().Commands)
+			requests, err := h.Store.ListWorkQueueOwnedRequests(h.ctx, f.item.ID)
+			must(t, err)
+			require.Len(t, requests, 2)
+		})
+	}
+}
+
+func TestMissingPRClaimDuringDispatch(t *testing.T) {
+	for _, scenario := range []string{"pending", "unaccepted", "accepted"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newLiveQueue(t, true, uninterrupted)
+			h, runtime := f.h, f.host.Merge.Runtime
+			settleLeadForAttention(t, f, domain.TurnStateCompleted)
+			p, err := runtime.Progress(h.ctx, f.item)
+			must(t, err)
+			advanceLive(h, f.host)
+			id := p.Boundary
+			if scenario != "pending" {
+				started, err := h.Store.BeginCoordinationDispatch(h.ctx, id, domain.SessionModeChat, "", h.now)
+				must(t, err)
+				require.True(t, started)
+			}
+			queue := workqueue.New(workqueue.Deps{Store: h.Store, Runtime: runtime})
+			claimed := false
+			hold := func(ctx context.Context, w domain.CoordinationWork) (bool, error) {
+				if !claimed {
+					claimed = true
+					if scenario == "accepted" {
+						_, err := h.Store.AppendUserMessage(ctx, "chat", h.id.Root, "gen", domain.ConversationMessage{
+							ID: "accepted", Origin: domain.MessageOriginAutomation, ClientMessageID: domain.CoordinationWorkDeliveryID(id), Text: "reminder",
+						}, "accepted", h.now)
+						must(t, err)
+					}
+					pr := domain.PullRequest{SessionID: h.id.Root, URL: "https://github.com/o/r/pull/1", Number: 1, HeadSHA: "A", UpdatedAt: h.now}
+					_, err := h.Store.ClaimPR(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve, false)
+					must(t, err)
+					f.sessions.current.PRs = []domain.PRFacts{{URL: pr.URL, Number: pr.Number, HeadSHA: pr.HeadSHA}}
+				}
+				return queue.HoldWork(ctx, w)
+			}
+			svc := coordination.New(coordination.Deps{Store: h.Store, Messenger: reminderChat{f.lead, h}, InputGate: f.lead, HoldWork: hold, QueueNoticeGate: queue.QueueNoticeGate})
+			must(t, svc.Process(h.ctx, id))
+			require.True(t, claimed)
+			require.Equal(t, 1, f.lead.sends)
+			must(t, svc.Process(h.ctx, id))
+			saved, _, err := h.Store.GetCoordinationWork(h.ctx, id)
+			must(t, err)
+			if scenario == "accepted" {
+				require.Equal(t, "accepted", saved.TargetTurnID)
+				require.Equal(t, "running", saved.Phase)
+			} else {
+				require.Equal(t, "cancelled", saved.Outcome)
+			}
+			require.Equal(t, 1, f.lead.sends)
 		})
 	}
 }

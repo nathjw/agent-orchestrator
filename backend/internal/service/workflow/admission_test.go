@@ -350,7 +350,7 @@ func testSupervisorReceipt(t *testing.T, replace bool) {
 	h.id.Root = supervisor.ID
 	f := launchQueueOn(h, false, uninterrupted, "", "", "")
 	item, runtime := f.item, f.host.Merge.Runtime
-	settleLeadForAttention(t, f)
+	settleLeadForAttention(t, f, domain.TurnStateCompleted)
 	// Draft PRs still use the regular supervisor, including replacement.
 	f.sessions.current.PRs = []domain.PRFacts{{URL: "https://github.com/o/r/pull/1", Draft: true}}
 	receiver := func(host *Host) *Implementation {
@@ -541,7 +541,7 @@ func testReactionAdmission(t *testing.T, scenario string) {
 	}
 }
 
-func settleLeadForAttention(t *testing.T, f liveQueue) {
+func settleLeadForAttention(t *testing.T, f liveQueue, state domain.TurnState) {
 	t.Helper()
 	h, item := f.h, f.item
 	f.sessions.current.StatusReadiness = "ready"
@@ -555,6 +555,6 @@ func settleLeadForAttention(t *testing.T, f liveQueue) {
 	must(t, err)
 	must(t, h.Store.BindTurnToProvider(h.ctx, "turn", "turn", h.now))
 	advanceLive(h, f.host)
-	must(t, h.Store.SettleTurn(h.ctx, conv.ID, "turn", domain.TurnStateCompleted, "", h.now))
-	must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(item.ID), "completed", "", "", h.now))
+	must(t, h.Store.SettleTurn(h.ctx, conv.ID, "turn", state, "", h.now))
+	must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(item.ID), string(state), "", "", h.now))
 }

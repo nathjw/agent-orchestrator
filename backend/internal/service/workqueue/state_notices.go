@@ -40,7 +40,7 @@ func matchesStateNotice(w domain.CoordinationWork, notice domain.WorkQueueStateN
 // intent; SetRunning never waits for this lock or provider I/O. Stale pending
 // notices retire without waking an agent or relaxing ordinary queue holds.
 func (s *Service) QueueNoticeGate(ctx context.Context, w domain.CoordinationWork) (func(), bool, error) {
-	if strings.HasPrefix(w.ID, missingPRPrefix) && w.MessageMetadata != nil && w.MessageMetadata.SourceKind == domain.MessageSourceQueue &&
+	if strings.HasPrefix(w.ID, domain.WorkQueueMissingPRPrefix) && w.MessageMetadata != nil && w.MessageMetadata.SourceKind == domain.MessageSourceQueue &&
 		(w.Phase == "pending" || w.Phase == "dispatching") {
 		current, err := s.missingPRCurrent(ctx, w)
 		return func() {}, current, err

@@ -979,7 +979,7 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 		if err != nil || !started {
 			return err
 		}
-	} else if _, notice := domain.WorkQueueAttentionItem(w); notice {
+	} else if _, notice := domain.WorkQueueAttentionItem(w); notice || domain.WorkQueueMissingPRReminder(w) {
 		admitted, err := s.d.Store.AdmitQueueAttentionRecovery(ctx, w.ID, w.TargetSessionID)
 		if err != nil || !admitted {
 			return err

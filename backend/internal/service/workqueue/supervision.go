@@ -301,6 +301,17 @@ func (r *leadChecks) progress(ctx context.Context, item domain.WorkQueueItem, di
 		}
 	}
 	if len(task.PRs) == 0 && item.Settings.TaskType.WithDefault() == domain.TaskImplementation && item.Settings.WorkflowRef != "" {
+		if root.Outcome != "completed" {
+			// The opening receipt stays interrupted after a person continues.
+			// ResumeGeneration alone can also mean a queue restart.
+			if item.ResumeGeneration == 0 || !item.DispatchAccepted || turn.State != domain.TurnStateCompleted || turn.ID == root.TargetTurnID {
+				return unknown, nil
+			}
+			continued, err := humanContinuedRoot(ctx, r.Store, item, root, domain.WorkQueuePause{})
+			if err != nil || !continued {
+				return unknown, err
+			}
+		}
 		return missingPRProgress(item, task, root, turn, requests), nil
 	}
 	progress := plan.Attention(item, task, true, turn, requests)
