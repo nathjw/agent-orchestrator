@@ -175,7 +175,10 @@ class OperationTest {
                 "filters" to listOf(rule + ("value" to mapOf("integer" to 1.0))))) {
                 assertThrows(Exception::class.java) { call("createAutomation", create + ("trigger" to trigger + bad)) }
             }
-            for (bad in listOf("link", "body", "title", "branch", "url")) {
+            assertThrows(Exception::class.java) {
+                call("previewAutomationEvents", preview + ("samples" to listOf(sample + ("origin" to listOf("worker")))))
+            }
+            for (bad in listOf("link", "body", "title", "targetBranch", "branch", "url")) {
                 val unsafe = sample + ("fields" to fields + (bad to mapOf("text" to "untrusted")))
                 assertThrows(Exception::class.java) { call("previewAutomationEvents", preview + ("samples" to listOf(unsafe))) }
             }

@@ -14,12 +14,14 @@ const taskFields: Record<string, string> = {
 };
 const workflowLabels: Record<string, string> = { conclusion: "Conclusion", branch: "Branch", event: "Event" };
 export const fieldLabels = { ...taskFields, ...mergeFields, ...workflowLabels, ...openingLabels };
-const keysFor = (source?: string) => source === mergeSource ? mergeFields : source === workflowSource ? workflowLabels : taskFields;
-const supported = (source?: string, scope?: string, grant?: string) => !!scope && (
-	source === workflowSource && grant === workflowPermission && workflowScope.test(scope) ||
-	source === completion && grant === permission && bridgeIdentifier(scope) ||
-	source === mergeSource && grant === mergePermission && mergeScope(scope) ||
-	!!openingFor(source) && grant === openingFor(source)?.permission && repositoryScope.test(scope));
+function supported(source?: string, scope?: string, grant?: string) {
+	if (!scope) return false;
+	const opening = openingFor(source);
+	if (opening) return grant === opening.permission && repositoryScope.test(scope);
+	return source === workflowSource && grant === workflowPermission && workflowScope.test(scope) ||
+		source === completion && grant === permission && bridgeIdentifier(scope) ||
+		source === mergeSource && grant === mergePermission && mergeScope(scope);
+}
 export const eventName = (source?: string) => source === mergeSource ? "PR merged by AO" : "Task completed";
 export const scopeName = (scope: string) => scope === "__standalone__" ? "Standalone tasks" : scope;
 const fieldType = (field: string) => ["epoch", "priority", "prNumber", "stackLayer"].includes(field) ? "integer" : field === "automationOrigin" || field === "draft" ? "boolean" : "text";
@@ -56,7 +58,7 @@ function supportedField(source: string | undefined, field: string) {
 	const opening = openingFor(source);
 	if (opening) return opening.fields.some(name => name === field);
 	if (source === workflowSource) return workflowFields.includes(field);
-	return (source === completion || source === mergeSource) && Object.hasOwn(keysFor(source), field);
+	return source === mergeSource ? Object.hasOwn(mergeFields, field) : source === completion && Object.hasOwn(taskFields, field);
 }
 
 export async function eventSources(api: PairedClient, signal: AbortSignal) {
@@ -150,7 +152,7 @@ export function triggerLabel(t: Trigger, client?: PairedClient, entries?: EventE
 }
 
 export async function testSamples(api: PairedClient, signal: AbortSignal, trigger: EventTrigger, samples: EventSample[], automationId?: string) {
-	if (trigger.source !== completion) samples = samples.map(sample => {
+	if (trigger.source === workflowSource || openingFor(trigger.source)) samples = samples.map(sample => {
 		const fields = { ...sample.fields };
 		delete fields.runLink;
 		delete fields.link;

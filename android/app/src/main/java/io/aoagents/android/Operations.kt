@@ -263,7 +263,7 @@ private fun eventPreview(body: Map<*, *>): String {
             if (trigger["source"] == linearSource) linearValue(key, value, true)
             else eventValue(trigger["source"], key, value, true)
         }
-        if (trigger["source"] != "ao.task.completed") require("origin" !in sample)
+        if (trigger["source"] in setOf(workflowSource, issueSource, pullSource)) require("origin" !in sample)
         if (trigger["source"] == workflowSource) {
             require(values["workflowId"]?.get("text") == trigger.text("scope").substringAfter('.'))
         }
