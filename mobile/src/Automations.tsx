@@ -90,7 +90,7 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 
 function SavedBrief({ row, agent, client }: { row: Automation; agent: ScheduledAgent; client?: PairedClient }) {
 	const [open, show] = useState(false);
-	const preview = useSchedulePreview((open || row.projectId) && agent.valid ? client : undefined, row.revision, row.timezone,
+	const preview = useSchedulePreview((open || row.projectId) && agent.canPreview ? client : undefined, row.revision, row.timezone,
 		{ ...selectionOf(row), ...workspaceFields(row.projectId), count: 1, automationId: row.id });
 	const close = () => show(false);
 	return <>

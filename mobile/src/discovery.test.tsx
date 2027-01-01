@@ -3583,17 +3583,19 @@ const authoring = {
 const reviewCaps = { ...authoring, agents: [{ ...authoring.agents[0], approvalModes: ["auto", "bypass-permissions"],
 	memoryStatus: "available", memoryScope: "host" }] };
 
-async function openOverview({ failPolicy = false, deviceEmail = "" } = {}) {
+async function openOverview({ failPolicy = false, deviceEmail = "", projectId = "" } = {}) {
 	const api = paired("Home", false, "", "g", true);
 	api.scheduleHost.failPolicy = failPolicy;
 	api.scheduleHost.deviceEmail = deviceEmail;
 	api.client.reconciled(0);
-	const row = { ...schedule, templateId: "custom", target: "standalone", projectId: "", enabled: false, revision: 1,
+	const row = { ...schedule, templateId: "custom", target: projectId ? "worktree" : "standalone", projectId, enabled: false, revision: 1,
 		...(deviceEmail ? { harness: "codex", approvalMode: "default", useMemories: false, memoryScope: "" } :
 			{ harness: "deepseek-harness", approvalMode: "bypass-permissions", useMemories: true, memoryScope: "host" }) };
-	const caps = deviceEmail ? { ...authoring, agents: [
+	const profile = deviceEmail ? { ...authoring, agents: [
 		{ harness: "codex", approvalModes: ["default"], memoryStatus: "available", memoryScope: "host" },
 	] } : reviewCaps;
+	const caps = projectId ? { ...profile, worktree: true, workspaceUpdates: true, workspaceProjects: { [projectId]: "Atlas" },
+		agents: profile.agents.map(agent => ({ ...agent, memoryKey: api.scheduleHost.memory })) } : profile;
 	const app = render(api.view());
 	fireEvent.click(button(/General Chat/));
 	menu("Automations");
@@ -3685,20 +3687,29 @@ it("schedule review retries a failed policy read on overview refresh", async () 
 	expect(button("Resume")).toBeEnabled();
 });
 
-it("schedule review keeps the saved brief open during passive invalidation", async () => {
-	const api = await openOverview();
+it.each(["", "same"])("schedule review keeps the saved brief open during passive invalidation for workspace '%s'", async projectId => {
+	const api = await openOverview({ projectId });
 	vi.useFakeTimers();
+	const launch = { defaults: { worker: api.row.harness, projectId, config: {} } };
+	if (projectId) await api.respond("getTaskLaunch", launch);
+	const resume = button("Resume");
+	expect(resume).toBeEnabled();
 	fireEvent.click(button("Preview full brief"));
 	await act(() => vi.advanceTimersByTimeAsync(300));
-	await api.respond("previewAutomation", api.preview);
+	const repositories = projectId ? [{ name: "__root__", relativePath: ".", remote: "origin", branch: "main" }] : undefined;
+	await api.respond("previewAutomation", { ...api.preview, repositories });
 	const brief = screen.getByText("Your instructions");
 	api.scheduleHost.holdModels = true;
 	await act(async () => { api.client.invalidate("periodic"); await vi.advanceTimersByTimeAsync(600); });
 	expect(brief).toBeVisible();
+	if (projectId) expect(screen.getByRole("dialog", { name: "Agent brief" })).toHaveTextContent("origin/main");
+	expect(resume).toBeDisabled();
 	await api.respond("getAutomation", { automation: api.row });
-	await api.respond("getAutomationCapabilities", reviewCaps);
+	await api.respond("getAutomationCapabilities", api.caps);
+	if (projectId) await api.respond("getTaskLaunch", launch);
 	await api.respond("getAgentModels", { agentId: api.row.harness, models: [] });
 	expect(brief).toBeVisible();
+	expect(resume).toBeEnabled();
 });
 
 it("schedule review compares a conflict with only policy and memories changed", async () => {

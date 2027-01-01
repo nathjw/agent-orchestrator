@@ -95,7 +95,10 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 		return policy.issue;
 	}
 	const issue = problem();
-	const valid = !!current && !issue && !!policy.effective && !!c && available(c, p) && !config.loading && !roster.loading;
+	// Passive reads retain the verified selection. Keep the saved brief
+	// readable, but wait for both refreshes before authorizing a write.
+	const canPreview = !!current && !issue && !!policy.effective && !!c && available(c, p);
+	const valid = canPreview && !config.loading && !roster.loading;
 	const login = current?.login;
 	const account = join(login?.email, login?.orgName || login?.orgId) || login?.id || accountId;
 	const name = installed?.label || (harness ? agentName(harness) : "Choose agent");
@@ -133,7 +136,7 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 	const canConfirm = !!review && !!current && !current.issue && !changed && !config.loading && !roster.loading;
 	return { agents, options, current, recipient, modelLabel, name, policy, memory, project, memoryScope: agent?.memoryScope, resolveModel, recordSavedMemory: observe,
 		confirmDevice: canConfirm && deviceChanged, confirmMemory: canConfirm && memoryChanged && !!memory.key,
-		unconfigured: agent?.memoryStatus === "unconfigured", issue, valid, changed, choose, refresh, recheck };
+		unconfigured: agent?.memoryStatus === "unconfigured", issue, canPreview, valid, changed, choose, refresh, recheck };
 }
 
 export type ScheduledAgent = ReturnType<typeof useScheduledAgent>;
