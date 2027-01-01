@@ -1,7 +1,7 @@
 import { workflowTitle } from "../../../../packages/product-ui/src/workflow-source";
 import { subscription, eventTrigger, timerTrigger, type Subscription, type Trigger } from "./automation-events";
 import { conversationChanges, conversationPolicy, type Conversation } from "../../../../packages/product-ui/src/schedule-conversation";
-import { draftPermission, grantFields, sameGrant } from "../../../../packages/product-ui/src/schedule-drafts";
+import { draftPermission, grantFields, pendingSupported, sameGrant } from "../../../../packages/product-ui/src/schedule-drafts";
 import { projectChoices, workspaceFields, type Workspace } from "../../../../packages/product-ui/src/schedule-workspace";
 import { approvalCopyFor, approvalOrder, unattendedPolicy } from "../../../../packages/product-ui/src/approval";
 import { agentLabel } from "../../renderer/lib/agent-options";
@@ -195,7 +195,8 @@ export function previewInput(edit: Editing, caps: Capabilities): PreviewInput {
 	const { draft, base } = edit;
 	return {
 		...conversationChanges(draft, base),
-		...grantFields(draft.draftGrant, base?.draftGrant, draft.projectId !== base?.projectId), ...workspaceFields(draft.projectId), automationId: base?.id, ...agentFields(draft),
+		...grantFields(draft.draftGrant, base?.draftGrant, draft.projectId !== base?.projectId, !edit.toggle && pendingSupported(caps, draft.draftGrant)),
+		...workspaceFields(draft.projectId), automationId: base?.id, ...agentFields(draft),
 		...(caps.checkpointMaxBytes && (draft.savedFile || base?.checkpointName) ? { checkpointName: draft.savedFile ?? "" } : {}),
 		count: draft.repeat !== "Interval" && caps.maxPreviewCount >= 7 ? 7 : 3,
 		...(!base || ruleChanged(edit) ? ruleInput(draft, base?.rrule) : {}),
@@ -286,7 +287,7 @@ export function onlyRevoking({ base, draft, initial, toggle }: Editing) {
 		JSON.stringify({ ...initial, draftGrant: undefined }) === JSON.stringify(draft);
 }
 
-export function mutation(edit: Editing, preview?: Preview, confirmCheckpointGeneration?: number, trigger?: Trigger): Write {
+export function mutation(edit: Editing, preview?: Preview, confirmCheckpointGeneration?: number, trigger?: Trigger, renewPending = false): Write {
 	const { draft, base, initial } = edit;
 	const requestId = crypto.randomUUID();
 	const { displayName, prompt, enabled, timezone } = draft;
@@ -295,13 +296,13 @@ export function mutation(edit: Editing, preview?: Preview, confirmCheckpointGene
 	if (draft.event ? !trigger : !preview) throw new Error("Missing trigger preview");
 	if (!base) {
 		return { body: {
-			requestId, ...grantFields(draft.draftGrant), ...conversationChanges(draft), ...workspaceFields(draft.projectId), kind: "worker", displayName, prompt, enabled, ...agentFields(draft),
+			requestId, ...grantFields(draft.draftGrant, undefined, false, renewPending), ...conversationChanges(draft), ...workspaceFields(draft.projectId), kind: "worker", displayName, prompt, enabled, ...agentFields(draft),
 			...(draft.event ? { trigger } : { rrule: preview?.rrule, timezone: preview?.timezone }),
 			...(draft.savedFile && { checkpointName: draft.savedFile }),
 		} };
 	}
 	return { id: base.id, body: {
-		requestId, expectedRevision: base.revision, ...grantFields(draft.draftGrant, base.draftGrant, draft.projectId !== base.projectId),
+		requestId, expectedRevision: base.revision, ...grantFields(draft.draftGrant, base.draftGrant, draft.projectId !== base.projectId, renewPending),
 		...conversationChanges(draft, base),
 		...(draft.savedFile !== initial.savedFile && { checkpointName: draft.savedFile ?? "" }),
 		...(enabled !== initial.enabled && { enabled }),

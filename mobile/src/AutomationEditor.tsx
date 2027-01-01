@@ -2,13 +2,13 @@ import { useWorkflowPicker } from "../../packages/product-ui/src/WorkflowPicker"
 import { workflowSource } from "../../packages/product-ui/src/workflow-source";
 import { conversationChanges, conversationError, conversationIssue, conversationLabel, conversationPolicy, conversationProblem } from "../../packages/product-ui/src/schedule-conversation";
 import { recheckGrant, useDraftAccess } from "./AutomationDrafts";
-import { draftPermission, grantFields, matchesGrantReceipt, pausedLane } from "../../packages/product-ui/src/schedule-drafts";
+import { downstream, pendingHelp, pendingEffect, pickupWarning, planningSettings, pendingDestination, pendingLimits, revokePending, pendingSupported, sameGrant, draftPermission, grantFields, matchesGrantReceipt, pausedLane } from "../../packages/product-ui/src/schedule-drafts";
 import { buildTrigger, eventDraft, triggerGuard, sourceFor, eventSources, supportedTrigger, timer, triggerLabel } from "./automationEvents";
 import { pauseEffects, resumeEffects } from "../../packages/product-ui/src/automation-control";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
 import { fileIssue, supportsFile, unsupportedFile } from "../../packages/product-ui/src/schedule-file";
-import { editedDraftAccess, projectChoices, scheduleReview, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
+import { editedDraftAccess, projectChoices, reviewSave, scheduleReview, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
 import { BriefEditor } from "./BriefEditor";
 import { AgentBrief, Checkouts, scheduleSections, timingLabel } from "./ScheduleSettings";
 import { Confirmation, Sheet } from "./Surface";
@@ -140,7 +140,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 		lifetime.current = controller;
 		return () => controller.abort();
 	}, []);
-	const [panel, show] = useState<"discard" | "compare" | "brief" | ReturnType<typeof scheduleReview>>();
+	const [panel, show] = useState<"discard" | "compare" | "brief" | ReturnType<typeof reviewSave>>();
 	const review = typeof panel === "object" ? panel : undefined;
 	const [error, report] = useState("");
 	const conflict = !!base && !!row && row.revision !== base.revision;
@@ -193,7 +193,11 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 	const trigger = event && buildTrigger(event, entry);
 	const triggers = entries?.length || event ? { picker, client, sources: entries ?? [], automationId: target?.automationId } : undefined;
 	const access = useDraftAccess(client, c, projectId, draft.draftGrant);
-	const grantChange = grantFields(draft.draftGrant, row?.draftGrant, switched);
+	const renew = !!(pending ? pending.grantChange?.draftGrant?.markPending :
+		draft.draftGrant?.markPending && pendingSupported(c, draft.draftGrant));
+	const pendingScope = renew ? JSON.stringify([client?.scope, client?.continuity, agent.current?.resolved, agent.current?.device,
+		agent.memory.key, draft, title, prompt]) : undefined;
+	const grantChange = grantFields(draft.draftGrant, row?.draftGrant, switched, renew);
 	const invalid = (!pending && access.issue) || chatProblem?.message || fileError || (event ? needsWorkflow ? "Choose a verified workflow." : !event.scope ? "Choose a source project." : !entry ? "Source unavailable. Refresh host support." :
 		!trigger ? "Choose a valid value for each filter or remove it." : undefined : c && scheduleIssue(c, timing));
 	const changed = changes(draft);
@@ -207,7 +211,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 		!!base?.event || !!changed.rrule || !!changed.cron || !!changed.timezone;
 	const { draftGrant, instructions } = editedDraftAccess(row, {
 		...selection, draftGrant: draft.draftGrant, displayName: title, prompt, enabled: draft.enabled, savedFile: file,
-	}, scheduleChanged, preview);
+	}, scheduleChanged, preview, renew);
 	const contextProblem = chatProblem ?? (policy.continueConversation && fields ?
 		conversationError(query.error?.body?.code, query.error?.body?.message) : undefined);
 	const problem = contextProblem?.message || invalid || (fields && query.error && (query.error.status === 400 ?
@@ -217,7 +221,8 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 	const disabled = saving || !!pending;
 	const canPreview = !!preview || !!trigger && supported && agent.valid && !invalid && !conflict;
 	const revokeOnly = !!(base && target && row && onlyRevoking(draft, row, title, prompt));
-	const allowed = !saving && supported && ready && (revokeOnly ? !!c.draftGrantHostId : !invalid && !!title.trim() && !!prompt.trim() && !writing &&
+	const grantReady = !renew || pendingSupported(c, draftGrant) && (!pending || sameGrant(pending.grantChange?.draftGrant, draftGrant));
+	const allowed = !saving && grantReady && supported && ready && (revokeOnly ? !!c.draftGrantHostId : !invalid && !!title.trim() && !!prompt.trim() && !writing &&
 		agent.valid && (!!pending || canPreview && !conflict && !access.checking));
 	function cancel() {
 		if (lock.current) return;
@@ -228,12 +233,13 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 		else clear();
 	}
 	function saveChanges() {
-		const decision = base && row && !pending && !revokeOnly && scheduleReview(row, { ...profile, ...policy, projectId, prompt, savedFile: file });
+		const decision = reviewSave(base && row && !pending && !revokeOnly ?
+			scheduleReview(row, { ...profile, ...policy, projectId, prompt, savedFile: file }) : undefined, pendingScope);
 		if (decision) show(decision);
 		else void submit();
 	}
 	async function submit() {
-		if (!allowed || !client || lock.current || !client.writable) return;
+		if (!allowed || !client || lock.current || !client.writable || renew && review?.pendingScope !== pendingScope) return;
 		lock.current = true;
 		busy(true);
 		report("");
@@ -269,7 +275,8 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 			if (!fresh || conversationIssue(fresh.agents.find(a => a.harness === profile.harness), selection, conversationBase) ||
 				attempt.checkpointName !== undefined && !supportsFile(fresh) || workspaceIssue(fresh, projectId, base && (base.projectId ?? ""))) throw new HostError("getAutomationCapabilities", 501);
 			if (attempt.grantChange?.revokeDraftGrant && !fresh.draftGrantHostId ||
-				!pending && draft.draftGrant && await recheckGrant(client, signal, fresh, projectId, draft.draftGrant)) {
+				renew && !pendingSupported(fresh, draftGrant) ||
+				(!pending || renew) && draft.draftGrant && await recheckGrant(client, signal, fresh, projectId, draft.draftGrant)) {
 				report("Draft permission changed. Review the destination and lane before saving.");
 				if (!pending) store({ ...draft, pending: undefined });
 				refreshAll();
@@ -297,7 +304,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 					enabled: draft.enabled, ...(trigger ? { trigger } : { timezone: timing.timezone, rrule: attempt.rrule! }) } }, guard, signal, dispatched);
 			const receipt = checkReceipt(result.body.automation, row, project);
 			if (signal.aborted || client.signal.aborted || guard.continuity !== client.continuity) return;
-			if (!unknownPendingGrant(draft) && !matchesGrantReceipt(receipt.draftGrant, draft.draftGrant) ||
+			if (renew && !receipt.draftGrant?.markPending || !unknownPendingGrant(draft) && !matchesGrantReceipt(receipt.draftGrant, draft.draftGrant) ||
 				!!receipt.continueConversation !== policy.continueConversation || !!receipt.compactAfterSuccess !== policy.compactAfterSuccess ||
 				attempt.checkpointName !== undefined && (receipt.checkpointName || "") !== attempt.checkpointName ||
 				receipt.displayName !== body.displayName || receipt.prompt !== body.prompt || (trigger ?
@@ -332,7 +339,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 	const canReviewMemory = agent.confirmMemory && (!pending || profile.memoryScope === agent.memoryScope);
 	const defaults = pending && agent.changed && agent.current;
 	const confirming = canReviewMemory || agent.confirmDevice || defaults;
-	const staleReview = review?.generation !== undefined && review.generation !== (row?.checkpointGeneration ?? 0);
+	const staleReview = review?.pendingScope !== pendingScope || review?.generation !== undefined && review.generation !== (row?.checkpointGeneration ?? 0);
 	const contextIssue = contextProblem?.message || fileError;
 	const issue = access.issue ? { section: "Work items" as const, message: access.issue } : contextIssue ? { section: "Run context" as const, message: contextIssue } : workspaceError ? { section: "Workspace" as const, message: workspaceError } : agent.issue && !confirming && !needsChoice ? { section: "Agent" as const, message: agent.issue } :
 		problem ? { section: triggers ? "Trigger" as const : "Schedule" as const, message: problem } : writing ? { message: writing } : undefined;
@@ -353,6 +360,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 				!supported ? "Refresh host support to preview." : undefined), retry: !event && query.error ? refreshAll : undefined }) : []}
 		issue={!disabled && !conflict ? issue : undefined}
 		notices={saving ? <p role="status">Saving changes… Checking the host for confirmation.</p> : <>
+			{row?.draftGrant?.markPending && !draftGrant?.markPending && !unknownPendingGrant(draft) && <small>{revokePending}</small>}
 			{row?.draftGrant && !unknownPendingGrant(draft) && <small>{draftPermission(draftGrant)}</small>}
 			{base && !pending && <small>Changes apply to future runs. Earlier runs keep their original settings.</small>}
 			{defaults && <button className="secondary" onClick={() => store({ ...draft, resolved: defaults.resolved })}>
@@ -375,20 +383,30 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 			<button className="ghost" disabled={!canPreview || !prompt.trim()} onClick={() => { done(); show("brief"); }}><FileText />Preview full brief</button>
 			<button className="ghost danger" disabled={saving} onClick={() => { done(); show("discard"); }}><Trash2 />Discard edits</button>
 		</>}>
-		{review && <Sheet title={review.title} close={dismiss} actions={<>
+		{review && <Sheet title={review.title} subtitle={review.pendingScope ? host : undefined} close={dismiss} actions={<>
 			<button className="secondary" onClick={dismiss}>Cancel</button>
 			<button disabled={!allowed || staleReview} onClick={() => { dismiss(); void submit(); }}>{review.action}</button>
 		</>}>
-			{staleReview && <p role="alert">Run context changed. Close and review the latest checkpoint.</p>}
+			{staleReview && <p role="alert">{review.pendingScope ? "Settings changed. Close and review the grant again." : "Run context changed. Close and review the latest checkpoint."}</p>}
+			{review.pendingScope && draftGrant && <>
+				<strong>AO agent · {agent.recipient}</strong>
+				<p>{agent.modelLabel} · Tool approval policy · {agent.policy.summary}</p>
+				<strong>Destination · {pendingDestination(draftGrant, c?.workspaceProjects, access.options)}</strong>
+				<small>{pendingLimits(draftGrant)}</small>
+				<strong>{planningSettings(draftGrant.lead)}</strong>
+				<small>{downstream}</small>
+				<p className="request-notice">{pickupWarning}</p>
+				<p>{pendingHelp} {pendingEffect}</p>
+			</>}
 			{review.switched && <strong>Current · {base?.projectId || "No repository"}</strong>}
 			<p>Next run · {project || "No repository"}</p>
 			<p>{conversationLabel(policy)}</p>
 			{review.warning && <p>{review.warning}</p>}
 			<Checkouts project={project} rows={preview?.repositories} />
-			<p>{agent.recipient} · {agent.modelLabel}</p>
-			<p>Approval policy · {row && row.approvalMode !== profile.approvalMode && policyLabel(row) + " → "}{agent.policy.summary}</p>
+			{!review.pendingScope && <p>{agent.recipient} · {agent.modelLabel}</p>}
+			{(!review.pendingScope || row && row.approvalMode !== profile.approvalMode) && <p>Approval policy · {row && row.approvalMode !== profile.approvalMode && policyLabel(row) + " → "}{agent.policy.summary}</p>}
 			<p>AO memories · {row?.useMemories ? row.memoryScope : "Off"} → {profile.useMemories ? agent.memory.note : "Off"}</p>
-			<p>{draftPermission(draftGrant)}</p>
+			{!review.pendingScope && <p>{draftPermission(draftGrant)}</p>}
 			{review.description}
 		</Sheet>}
 		{panel === "brief" && (canPreview ? <AgentBrief source={source} policy={policy} savedFile={file} trigger={trigger} schedule={row} draftGrant={draftGrant} agent={agent}

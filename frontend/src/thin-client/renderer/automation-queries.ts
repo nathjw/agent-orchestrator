@@ -332,7 +332,8 @@ export async function saveAutomation(host: RemoteHost, write: Write, base?: Auto
 	const target = write.body.target ?? base?.target;
 	const projectId = target === "standalone" ? "" : write.body.projectId ?? base?.projectId;
 	const grant = "revokeDraftGrant" in write.body && write.body.revokeDraftGrant ? undefined : write.body.draftGrant ?? base?.draftGrant;
-	if (!automation?.id || !matchesGrantReceipt(automation.draftGrant, grant) || !sameTrigger(automation.trigger, write.body.trigger ?? base?.trigger) || !!automation.continueConversation !== (write.body.continueConversation ?? !!base?.continueConversation) ||
+	if (!automation?.id || write.body.draftGrant?.markPending && !automation.draftGrant?.markPending ||
+		!matchesGrantReceipt(automation.draftGrant, grant) || !sameTrigger(automation.trigger, write.body.trigger ?? base?.trigger) || !!automation.continueConversation !== (write.body.continueConversation ?? !!base?.continueConversation) ||
 		!!automation.compactAfterSuccess !== (write.body.compactAfterSuccess ?? !!base?.compactAfterSuccess) ||
 		write.body.checkpointName != null && (automation.checkpointName || "") !== write.body.checkpointName || automation.target !== target || automation.projectId !== projectId || !(automation.revision > 0) ||
 		(write.id !== undefined && automation.id !== write.id)) throw new Error("Invalid automation receipt.");
@@ -448,7 +449,7 @@ export function useDraftLanes(host: RemoteHost, projectId?: string) {
 				signal, params: { path: { projectId } },
 			}));
 			if (queue.queue?.projectId !== projectId || !Array.isArray(queue.lanes)) throw new Error("Could not verify destination lanes.");
-			return queue.lanes;
+			return { lanes: queue.lanes, running: queue.queue.running };
 		},
 	});
 }

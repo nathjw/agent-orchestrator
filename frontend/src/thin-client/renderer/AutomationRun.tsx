@@ -1,6 +1,6 @@
 import { frozenAttempt } from "../../../../packages/product-ui/src/workflow-source";
 import { ConversationEvidence, FileEvidence } from "../../../../packages/product-ui/src/ScheduleContext";
-import { runDraftPermission } from "../../../../packages/product-ui/src/schedule-drafts";
+import { staleGrant, runDraftPermission } from "../../../../packages/product-ui/src/schedule-drafts";
 import { DraftReceipts } from "../../../../packages/product-ui/src/DraftReceipts";
 import { Proposal } from "./AutomationReceipts";
 import { reports, saveFailed, saveFailureLabel } from "../../../../packages/product-ui/src/schedule-file";
@@ -265,6 +265,7 @@ export function RunRecord({ inspect, controls, openOriginal, draftHostId, ...pro
 	const { host, linked } = props;
 	const query = useQuery(runDetailOptions(host, props.item, props.run));
 	const detail = query.data;
+	const grantNotice = staleGrant(detail, props.item);
 	const item = detail?.settings ? { ...props.item, projectId: detail.settings.projectId, target: detail.settings.target } : props.item;
 	const setup = setupFailure(detail?.run ?? props.run, detail?.settings?.target === "worktree" ? item.projectId : undefined);
 	const run = detail?.run ?? props.run;
@@ -288,6 +289,7 @@ export function RunRecord({ inspect, controls, openOriginal, draftHostId, ...pro
 			{online && query.isPending && <Loading label="run details" />}
 			{!inspect && !setup && description && <p>{description}</p>}
 			{label === "Failed" && unexpectedApproval(run, turn) && <p className="rounded-md bg-warning/10 p-3">AO denied the request. No approval is pending. Earlier actions may have completed.</p>}
+			{!inspect && grantNotice && <p className="rounded-md bg-warning/10 p-3 text-warning">{grantNotice}</p>}
 			{detail && !inspect && <DraftReceipts detail={detail} hostId={draftHostId}>{receipt =>
 				<Proposal host={host} receipt={receipt} current={!query.isError && !query.isFetching} />}</DraftReceipts>}
 			{detail && controls?.(detail, !query.isError && !query.isFetching)}

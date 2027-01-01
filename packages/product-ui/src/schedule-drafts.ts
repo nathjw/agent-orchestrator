@@ -11,7 +11,7 @@ type Lane = { id: string; name: string; paused: boolean; projectId: string };
 
 export const noAccess = "Even with full access, this agent needs separate permission to create work items.";
 export const unchanged = "The agent, login, approval policy, memory source and repository access stay the same.";
-export const pausedLane = "This lane is paused. Drafts can be created, but work cannot start until the lane resumes.";
+export const pausedLane = "This lane is paused. The agent can create drafts but cannot move them to Pending until the lane resumes.";
 
 export function newGrant(hostId: string, owner: Workspace): DraftGrant {
 	const expiry = new Date(Date.now() + 30 * 86400000);
@@ -45,8 +45,59 @@ export function sameGrant(a?: DraftGrant, b?: DraftGrant) {
 	return key(a) === key(b);
 }
 
-// Only the host can carry forward a previously authorized Pending permission.
-// Omit the field altogether on explicit edits, including native bridge calls.
+export const pendingLabel = "Move own drafts to Pending";
+export const pendingHelp = "Only unchanged drafts created in the active run qualify.";
+export const pickupWarning = "A running queue may start this work without asking you again.";
+export const pendingUnavailable = "Delegated approval is unavailable on this host. Review the saved grant before running.";
+export const revokePending = "Saving will revoke Pending permission. New drafts will need human approval.";
+export const revisedDraft = "The draft changed after creation. A person needs to approve the revised item.";
+export const downstream = "Publishing, Auto Review and Auto Merge off";
+export const pendingEffect = "This permission is separate from the agent’s tool approval policy. It does not start a stopped queue.";
+export const runEffect = "This choice applies once. Future runs keep the saved setting.";
+export const stoppedQueue = "The queue is stopped. This task has not started.";
+
+export function pendingSupported(caps?: { markPending?: boolean; draftGrantHostId?: string }, grant?: DraftGrant) {
+	return caps?.markPending === true && !!grant && !!caps.draftGrantHostId && grant.hostId === caps.draftGrantHostId;
+}
+
+export function pendingDestination(grant: DraftGrant, projects?: Record<string, string>, lanes?: { value: string; label: string }[]) {
+	const project = projects?.[grant.projectId];
+	const lane = lanes?.find(l => l.value === grant.laneId)?.label;
+	return [project && project !== grant.projectId ? project + " (" + grant.projectId + ")" : grant.projectId,
+		lane && lane !== grant.laneId ? lane + " (" + grant.laneId + ")" : "Lane " + grant.laneId].join(" · ");
+}
+
+export function pendingLimits({ maxDrafts, expiresAt }: DraftGrant) {
+	return `Up to ${maxDrafts} ${maxDrafts === 1 ? "draft" : "drafts"} per run including retries · Expires ${new Date(expiresAt).toLocaleString()}`;
+}
+
+export function launchPending(caps: Parameters<typeof pendingSupported>[0], grant: DraftGrant | undefined,
+	action: string | undefined, override?: boolean) {
+	const supported = pendingSupported(caps, grant);
+	const manual = action === "run-now" && supported;
+	const preview = manual && grant && override !== undefined ? { draftGrant: { ...grant, markPending: override } } : {};
+	// An older host may still describe a saved grant. Only an explicit
+	// policy denial or a lost override capability blocks its use.
+	const unavailable = !supported && (override !== undefined || caps?.markPending === false && !!grant?.markPending);
+	return { manual, preview, unavailable, recheck: override !== undefined || supported && !!grant?.markPending };
+}
+
+export function runChoice(grant: DraftGrant, on: boolean) {
+	return on === !!grant.markPending ? undefined : on;
+}
+
+export function queueWait(item: Item, running?: boolean) {
+	if (item.state !== "pending" || item.draft || item.startedAt || item.phase !== "pending") return;
+	return running === false ? stoppedQueue : "Pending · Waiting for pickup. This task has not started.";
+}
+
+export function changedDraft(receipt: Receipt, item: Item) {
+	if (!receipt.markedPendingAt && !receipt.changedDraftRefusedAt && item.draft && receipt.itemRevision &&
+		item.revision > receipt.itemRevision)
+		return revisedDraft;
+	return undefined;
+}
+
 export function draftsOnly({ markPending: _, ...grant }: DraftGrant): DraftGrant {
 	return grant;
 }
@@ -79,7 +130,10 @@ export function matchesGrantReceipt(actual?: DraftGrant, expected?: DraftGrant) 
 	return sameGrant(actual, expected?.markPending && !actual?.markPending ? draftsOnly(expected) : expected);
 }
 
-export function grantFields(next?: DraftGrant, base?: DraftGrant, workspaceChanged = false) {
+export function grantFields(next?: DraftGrant, base?: DraftGrant, workspaceChanged = false, renewPending = false) {
+	// Even if the destination is identical, the daemon needs an explicit
+	// grant to retain Pending on a new revision.
+	if (renewPending && next?.markPending) return { draftGrant: next };
 	// The daemon clears the old grant on a move. An explicit reselection
 	// must travel with both preview and save even when every value matches.
 	if (!(workspaceChanged && next) && sameGrant(next, base)) return {};
@@ -117,14 +171,24 @@ export function grantIssue(caps: Support | undefined, owner: Workspace, grant: D
 }
 
 export type Receipt = {
+	itemRevision?: number; markedPendingAt?: string | null; changedDraftRefusedAt?: string | null;
 	automationId: string; revision: number; runId: string; originalRunId: string; sessionId: string;
 	hostId: string; projectId: string; laneId: string; itemId: string; createdAt: string;
 };
 export type Source = {
-	run: { automationId: string; id: string; revision?: number | null; sessionId?: string; retryContext?: { originalRunId: string } };
+	run: DraftRun & { automationId: string; id: string; revision?: number | null; sessionId?: string; retryContext?: { originalRunId: string } };
 	settings?: { draftGrant?: DraftGrant };
 	turn?: { sessionId: string };
 };
+
+export function staleGrant(detail?: Source, current?: { id: string; revision: number; draftGrant?: DraftGrant }) {
+	const grant = detail?.settings?.draftGrant;
+	if (!detail?.run.revision || !grant || !current || current.id !== detail.run.automationId ||
+		current.revision <= detail.run.revision) return;
+	const change = !current.draftGrant ? "Draft creation was revoked." :
+		grant.markPending && !current.draftGrant.markPending ? "Pending permission was revoked." : "The automation changed.";
+	return change + " This run’s grant is stale. Its original settings and receipts remain below.";
+}
 
 export function attributed(receipt: Receipt, { run, settings, turn }: Source, hostId?: string) {
 	const grant = settings?.draftGrant;
@@ -138,7 +202,7 @@ export function attributed(receipt: Receipt, { run, settings, turn }: Source, ho
 
 type Item = {
 	id: string; projectId: string; laneId: string; revision: number; state: string; phase: string; outcome?: string;
-	draft?: boolean; createdAt: string; raisedByAgent?: { runId?: string; sessionId: string };
+	draft?: boolean; startedAt?: string | null; createdAt: string; raisedByAgent?: { runId?: string; sessionId: string };
 };
 
 export function currentDraft(receipt: Receipt, item: Item) {

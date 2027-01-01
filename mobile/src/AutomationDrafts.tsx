@@ -1,4 +1,4 @@
-import { draftMode, draftsOnly, pendingWarning, destinationIssue, grantIssue, laneOptions, localExpiry, newGrant, noAccess, pausedLane, planningSettings, selectLane, unchanged, type DraftGrant } from "../../packages/product-ui/src/schedule-drafts";
+import { pendingSupported, pendingLabel, pendingHelp, pickupWarning, pendingUnavailable, runEffect, draftMode, draftsOnly, destinationIssue, grantIssue, laneOptions, localExpiry, newGrant, noAccess, pausedLane, planningSettings, selectLane, unchanged, type DraftGrant } from "../../packages/product-ui/src/schedule-drafts";
 import { projectChoices, type Workspace } from "../../packages/product-ui/src/schedule-workspace";
 import type { AutomationCapabilities, PairedClient } from "./client";
 import { Choice } from "./Choice";
@@ -23,11 +23,23 @@ export async function recheckGrant(client: PairedClient, signal: AbortSignal, ca
 	return destinationIssue(caps, owner, grant) || grantIssue(caps, owner, grant, (await readQueue(client, grant.projectId, signal)).lanes);
 }
 
+export function PendingSwitch({ on, disabled, change, saved }: {
+	on: boolean; disabled: boolean; change: (on: boolean) => void; saved?: DraftGrant;
+}) {
+	return <>
+		<SettingSwitch label={pendingLabel} enabled={on} disabled={disabled} change={change}
+			help={saved ? "Saved setting · " + draftMode(saved) : pendingHelp} />
+		{on && <p className="request-notice" role="note">{pickupWarning}</p>}
+		{saved && <small>{runEffect}</small>}
+	</>;
+}
+
 export function DraftSettings({ c, owner, grant, agent, access, change, refresh }: {
 	c: AutomationCapabilities; owner: Workspace; grant?: DraftGrant; agent: ScheduledAgent; access: ReturnType<typeof useDraftAccess>;
 	change: (grant?: DraftGrant) => void; refresh: () => void;
 }) {
 	const host = c.draftGrantHostId;
+	const supported = pendingSupported(c, grant);
 	const update = (patch: Partial<DraftGrant>) => grant && change({ ...draftsOnly(grant), ...patch });
 	const current = agent.current;
 	return <>
@@ -46,9 +58,15 @@ export function DraftSettings({ c, owner, grant, agent, access, change, refresh 
 				onChange={e => update({ maxDrafts: Number(e.target.value) })} /></label>
 			<label>Expires (local time)<input type="datetime-local" value={localExpiry(grant.expiresAt)}
 				onChange={e => update({ expiresAt: e.target.value ? new Date(e.target.value).toISOString() : "" })} /></label>
+			{(c.markPending !== undefined || grant.markPending) && <>
+				<PendingSwitch on={supported && !!grant.markPending} disabled={!supported || !grant.markPending && !!access.issue}
+					change={markPending => update({ markPending })} />
+				{!supported && <p role="alert">{pendingUnavailable}</p>}
+				<p>AO agent · {agent.recipient}<br />Tool approval policy · {agent.policy.summary}</p>
+			</>}
 			{grant.laneId && <><strong>{planningSettings(grant.lead)}</strong><small>Publishing, Auto Review and Auto Merge off</small></>}
-			<p className="hint">{grant.markPending ? pendingWarning : "Drafts await human approval."} {unchanged}</p>
-			<small>{agent.recipient} · {agent.modelLabel} · {owner || "No repository"}</small>
+			<p className="hint">{!grant.markPending && "Drafts await human approval."} {unchanged}</p>
+			<small>{agent.modelLabel} · {owner || "No repository"}</small>
 		</>}
 	</>;
 }

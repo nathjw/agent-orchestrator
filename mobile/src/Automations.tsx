@@ -288,7 +288,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 			query.refresh();
 			nav.confirmed("Automation saved");
 		}} />;
-	if (target.run) return <><RunInspector {...{ target, nav, host }} draftHostId={author.c?.draftGrantHostId} pin={target.run} name={definition?.displayName}
+	if (target.run) return <><RunInspector {...{ target, nav, host }} current={query.verified ? definition : undefined} draftHostId={author.c?.draftGrantHostId} pin={target.run} name={definition?.displayName}
 		controls={controlProps ? (detail, current) => (controlProps.regular || saveFailed(detail.run)) && <>
 			<AutomationControls key={detail.run.id} {...controlProps} detail={detail} current={current && query.verified} />
 			{agent.issue && <p role="alert">{agent.issue}</p>}

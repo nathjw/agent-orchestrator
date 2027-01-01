@@ -32,6 +32,7 @@ export function unexpectedApproval(run: { errorMessage?: string }, turn?: { erro
 }
 
 type Run = {
+	markPendingOverride?: boolean | null;
 	checkpoint?: { generation: number; status: string; name: string };
 	id: string; automationId: string; scheduledFor: string; revision?: number | null; attemptCount: number;
 	sessionId?: string; status: string; stage?: string; source?: string; held?: boolean; requestId?: string; retryOf?: string;
@@ -78,7 +79,7 @@ export function decision(action: Action, item: Definition, run?: Run) {
 			...(run && { expectedAttempt: run.attemptCount }),
 			...(action === "skip" && { reason: "Skipped by operator before release" }) } };
 }
-export type Decision = ReturnType<typeof decision>;
+export type Decision = ReturnType<typeof decision> & { body: { markPendingOverride?: boolean } };
 
 // Check both POST receipts and subsequent read-only reconciliation. The
 // automation's latest run alone cannot identify a lost manual request.
@@ -93,7 +94,7 @@ export function matches(d: Decision, receipt: { automation?: Definition; run?: R
 			item.enabled === false && !!item.archivedAt === (action === "archive");
 	if (!run?.id || run.automationId !== automationId || !Number.isSafeInteger(run.attemptCount) || run.attemptCount < 0 ||
 		!Number.isFinite(Date.parse(run.scheduledFor)) || !["pending", "spawning", "running", "failed", "completed", "cancelled", "skipped"].includes(run.status)) return false;
-	if (newRun(action)) return run.requestId === body.requestId && (run.revision === body.expectedRevision || run.releasedFrom === body.expectedRevision) &&
+	if (newRun(action)) return (run.markPendingOverride ?? undefined) === body.markPendingOverride && run.requestId === body.requestId && (run.revision === body.expectedRevision || run.releasedFrom === body.expectedRevision) &&
 		(action === "retry" ? run.source === "retry" && run.retryOf === runId && run.id !== runId : run.source === "manual");
 	if (run.id !== runId || run.scheduledFor !== scheduledFor) return false;
 	if (action === "release") return !run.held && run.revision === body.expectedRevision && run.releasedFrom != null;

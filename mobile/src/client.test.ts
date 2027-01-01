@@ -755,7 +755,7 @@ it("rejects stale schedule writes and drops retired previews without replaying u
 	const replacement = new PairedClient(next.port, { ...a, generation: b.generation }, vi.fn());
 	client.reconciled(0);
 	replacement.reconciled(0);
-	const draftGrant = { hostId: "host", projectId: "demo", laneId: "lane", maxDrafts: 1, expiresAt: "2030-01-01T00:00:00Z",
+	const draftGrant = { markPending: true, hostId: "host", projectId: "demo", laneId: "lane", maxDrafts: 1, expiresAt: "2030-01-01T00:00:00Z",
 		lead: { agent: "codex", agentConfig: { model: "demo", permissions: "default" } } };
 	const profile = { draftGrant, target: "standalone" as const, approvalMode: "default", useMemories: false, memoryScope: "", accountId: "a", harness: "codex", model: "demo", effort: "high",
 		timezone: "UTC", rrule: "FREQ=DAILY" };
@@ -782,7 +782,9 @@ it("binds manual actions, stop and host history to the active pairing and never 
 	client.reconciled(0);
 	const guard = client.guard("", []);
 	const args = { automationId: "morning", body: { requestId: "once", expectedRevision: 2 } };
-	const sent = client.write("runAutomationNow", args, guard);
+	const once = { ...args, body: { ...args.body, markPendingOverride: false } };
+	const sent = client.write("runAutomationNow", once, guard);
+	expect(f.sent.at(-1)).toMatchObject({ ...a, op: "runAutomationNow", args: once });
 	f.deliver({ ...b, status: 200, body: { run: { id: "wrong" } } });
 	f.deliver({ failure: "INCOMPATIBLE" });
 	await expect(sent).rejects.toMatchObject({ unsupported: false });

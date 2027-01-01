@@ -1,6 +1,6 @@
 import { conversationIssue, supportsContext } from "../../../../packages/product-ui/src/schedule-conversation";
-import { useDraftAccess } from "./AutomationDrafts";
-import { pausedLane } from "../../../../packages/product-ui/src/schedule-drafts";
+import { PendingSwitch, useDraftAccess } from "./AutomationDrafts";
+import { pendingSupported, pendingUnavailable, launchPending, runChoice, pausedLane } from "../../../../packages/product-ui/src/schedule-drafts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { create } from "zustand";
@@ -43,14 +43,21 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 		active.current = true;
 		return () => { active.current = false; };
 	}, []);
-	const identity = JSON.stringify([host.revision, item.checkpointGeneration, checkpoint ? [] : [selection.loginKey, selection.model?.id, modelSummary(selection), selection.choice?.memoryKey]]);
+	const identity = JSON.stringify([host.revision, item.checkpointGeneration, checkpoint ? [] : [caps.markPending, selection.loginKey, selection.model?.id, modelSummary(selection), selection.choice?.memoryKey]]);
 	const request = review?.request;
 	const action = request?.action;
 	const launch = !!action && launches(action);
+	const override = request?.body.markPendingOverride;
+	const permission = launchPending(caps, launch && item.enabled ? item.draftGrant : undefined, action, override);
+	function setPending(on: boolean) {
+		if (!review || !item.draftGrant || !permission.manual || pending || busy) return;
+		const { request } = review;
+		show({ ...review, request: { ...request, body: { ...request.body, markPendingOverride: runChoice(item.draftGrant, on) } } });
+	}
 	const event = !!item.trigger && item.trigger.kind !== "timer";
 	const preview = useAutomationPreview(host, launch && !checking && !event && selection.valid && canToggle(item)
-		? previewInput(startEditing(caps, item), caps) : undefined, item);
-	const { draftGrant, instructions } = launchDraftAccess(item, action, run, preview.data);
+		? { ...previewInput(startEditing(caps, item), caps), ...permission.preview } : undefined, item);
+	const { draftGrant, instructions } = launchDraftAccess(item, action, run, preview.data, override);
 	const prior = run?.retryContext;
 	const originalQuery = useQuery({
 		...runDetailOptions(host, item, { id: prior?.originalRunId ?? "", scheduledFor: prior?.originalScheduledFor ?? "",
@@ -71,7 +78,7 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 		request.body.expectedRevision !== item.revision || request.body.expectedAttempt !== run?.attemptCount ||
 		!actions.includes(request.action));
 	const stale = outdated || request && (launch || checkpoint) && review.identity !== identity;
-	const ready = enabled && !stale && !error && (!launch || !issue && !access.checking && selection.ready && (event || preview.data && !preview.isError && !preview.isFetching)
+	const ready = !permission.unavailable && enabled && !stale && !error && (!launch || !issue && !access.checking && selection.ready && (event || preview.data && !preview.isError && !preview.isFetching)
 		&& (action !== "retry" || original?.settings && !originalQuery.error));
 	const refresh = () => cache.invalidateQueries({ queryKey: ["automations", host.hostId, host.url, host.revision] });
 	async function submit(check: boolean) {
@@ -90,6 +97,10 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 			}
 			if (!check && launch && (item.useMemories || draftGrant)) {
 				const fresh = await recheckCapabilities().catch(() => undefined);
+				if (permission.recheck && !pendingSupported(fresh, draftGrant)) {
+					report(pendingUnavailable);
+					return;
+				}
 				const problem = await access.recheck(fresh);
 				if (problem) { report(problem); return; }
 				const agent = fresh?.agents?.find(a => a.harness === item.harness);
@@ -165,6 +176,9 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 						<p className="whitespace-pre-wrap">{item.prompt}</p>
 						{access.paused && <p className="text-warning">{pausedLane}</p>}
 						{event && action === "run-now" && <p className="rounded-md bg-interactive-active p-3">Manual input · No event is supplied. This run skips the filters and leaves the poll position and future matches unchanged.</p>}
+						{permission.manual && item.draftGrant && <PendingSwitch
+							saved={item.draftGrant} on={!!draftGrant?.markPending} disabled={!!pending || busy || !!issue} change={setPending} />}
+						{permission.unavailable && <p role="alert">{pendingUnavailable}</p>}
 						<AgentSummary manual={event && action === "run-now"} agent={{ ...item, draftGrant }} modelLabel={modelSummary(selection)} projectId={item.projectId}
 							repositories={preview.data?.repositories} instructions={instructions} account={selection.accountLabel} />
 						{(issue || preview.error) && <p role="alert">{issue || preview.error?.message}</p>}

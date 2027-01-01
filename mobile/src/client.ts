@@ -286,6 +286,7 @@ type RunAction = "retryAutomationFinalization" | "stopAutomationRun" | "retryAut
 type Controls = { [K in DefinitionAction | RunAction]: Path<K> & {
 	body: Pick<Schema["AutomationControlRequest"], "requestId" | "expectedRevision"> &
 		(K extends "resetAutomationCheckpoint" | "retryAutomationFinalization" ? { expectedGeneration: number } : unknown) &
+		(K extends "runAutomationNow" ? Pick<Schema["AutomationControlRequest"], "markPendingOverride"> : unknown) &
 		(K extends RunAction ? { expectedAttempt: number } : unknown) & (K extends "skipAutomationRun" ? { reason: string } : unknown)
 } };
 type Mutations = Controls & {

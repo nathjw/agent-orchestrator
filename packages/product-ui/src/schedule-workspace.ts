@@ -37,12 +37,13 @@ function draftAccess<T extends DraftGrant>(grant: T | undefined, preview: Brief 
 type Timer = { rrule: string; timezone: string };
 type ScheduleSettings = ScheduleRecipient & Retention & { displayName: string; enabled: boolean; effort?: string };
 
-// Neither editor renews Pending access. Compare the values that will be
+// Without explicit renewal compare the values that will be
 // saved, excluding inactive controls and whitespace discarded by the host.
 export function editedDraftAccess<T extends DraftGrant>(
 	saved: ScheduleSettings & Timer & { draftGrant?: T; trigger?: { kind: string } } | undefined,
-	next: ScheduleSettings & { draftGrant?: T; savedFile: string | null }, scheduleEdited: boolean, preview?: Brief & Timer,
+	next: ScheduleSettings & { draftGrant?: T; savedFile: string | null }, scheduleEdited: boolean, preview?: Brief & Timer, renewPending = false,
 ) {
+	if (renewPending) return draftAccess(next.draftGrant, preview, false);
 	if (!saved || saved.projectId !== next.projectId || !next.draftGrant?.markPending)
 		return draftAccess(next.draftGrant, preview, true);
 	// Cron and presets can resolve to the same anchored rule. Both editors
@@ -60,8 +61,10 @@ export function editedDraftAccess<T extends DraftGrant>(
 }
 
 export function launchDraftAccess<T extends DraftGrant>(row: { enabled: boolean; draftGrant?: T }, action: string | undefined,
-	run?: { automationOrigin?: boolean }, preview?: Brief) {
+	run?: { automationOrigin?: boolean }, preview?: Brief, override?: boolean) {
 	if (!row.enabled && row.draftGrant) return { draftGrant: undefined, instructions: undefined };
+	if (action === "run-now" && row.draftGrant && override !== undefined)
+		return draftAccess({ ...row.draftGrant, markPending: override }, preview, false);
 	return draftAccess(row.draftGrant, preview, action === "release" || action === "retry" && !!run?.automationOrigin);
 }
 
@@ -125,6 +128,15 @@ export function scheduleReview(row: ScheduleRecipient & Retention & { checkpoint
 		title: switched ? "Change workspace?" : modeChanged ? "Change conversation?" : fileChanged ? "Change file handoff?" : "Keep checkpoint?",
 		action: switched ? "Change workspace" : modeChanged ? "Change conversation" : fileChanged ? "Change file handoff" : "Keep checkpoint",
 	};
+}
+
+// Keep the confirmation ephemeral, including when retrying a lost receipt.
+// Compose with the checkpoint decision so both consequences stay visible.
+export function reviewSave(context: ReturnType<typeof scheduleReview>, pendingScope?: string) {
+	if (!pendingScope) return context && { ...context, pendingScope: undefined };
+	return { ...context, generation: context?.generation, switched: context?.switched, warning: context?.warning,
+		title: "Allow moving to Pending?", action: "Allow and save", pendingScope,
+		description: "Applies to future runs until revoked or expired. " + (context?.description ?? "") };
 }
 
 export function projectChoices(c?: Support) {

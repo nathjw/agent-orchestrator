@@ -68,6 +68,11 @@ class OperationTest {
             assertEquals("/api/v1/automations/digest" + (if (selected) "/runs/one" else "") + "/$suffix", result.url.encodedPath)
             assertFalse(result.jsonRead)
             assertEquals(body, json.fromJson(result.post!!))
+            for (value in listOf(true, false, "true", 1.0, null)) {
+                val override = body + ("markPendingOverride" to value)
+                if (op == "runAutomationNow" && value is Boolean) assertEquals(override, json.fromJson(call(override).post!!))
+                else assertThrows(Exception::class.java) { call(override) }
+            }
             for (field in body.keys) assertThrows(Exception::class.java) { call(body - field) }
             for (extra in listOf("expectedGeneration" to -1.0, "expectedGeneration" to 1.5, "expectedRevision" to 0.0, "expectedAttempt" to -1.0, "expectedAttempt" to 0.1,
                 "enabled" to true, "accountId" to "other", "requestId" to "", "reason" to "é".repeat(257))) {
@@ -195,11 +200,12 @@ class OperationTest {
         for ((op, body) in listOf("previewAutomation" to preview, "createAutomation" to create, "updateAutomation" to (edit + ("target" to "standalone")))) {
             val allowed = body + ("draftGrant" to grant)
             call(op, allowed)
+            call(op, body + ("draftGrant" to (grant + ("markPending" to true))))
             call(op, allowed + mapOf("target" to "worktree", "projectId" to "lab"))
             assertThrows(Exception::class.java) { call(op, allowed + revoke) }
             assertThrows(Exception::class.java) { call(op, allowed + mapOf("target" to "worktree", "projectId" to "other")) }
             for (bad in listOf("laneId" to "../bad", "maxDrafts" to 11.0, "maxDrafts" to 1.5,
-                "projectId" to "", "expiresAt" to "later", "promote" to true,
+                "projectId" to "", "expiresAt" to "later", "promote" to true, "markPending" to "true", "markPending" to 1.0, "markPending" to null,
                 "lead" to (lead + ("agentConfig" to (config + ("useMemories" to true)))))) {
                 assertThrows(Exception::class.java) { call(op, body + ("draftGrant" to (grant + bad))) }
             }

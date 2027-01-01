@@ -52,6 +52,17 @@ export function automationHost() {
 				lanes: [{ projectId: "lab-0", id: "triage", name: "Triage", paused: false, maxConcurrency: 2 }] } });
 			return true;
 		}
+		if (window.delegation && current) {
+			if (op === "listAutomationRuns") body = { runs: window.manual ? [window.manual] : [] };
+			if (op === "runAutomationNow") {
+				window.manual = { ...args.body, status: "pending", scheduledFor: run.scheduledFor, attemptCount: 0,
+					automationId: current.id, revision: current.revision, source: "manual", id: "manual-" + current.revision };
+				body = { run: window.manual };
+			}
+			if (op === "getAutomationRun") body = { run: window.manual,
+				settings: { ...current, automationId: current.id, savedAt: current.createdAt } };
+			if (body) { reply({ status: 200, body }); return true; }
+		}
 		if (window.proposals && args.projectId === "lab-0") {
 			const lead = { agent: "codex", agentConfig: { model: "gpt-5.4", permissions: "default" } };
 			const settings = { lead, mode: "chat", taskType: "planning", autoReview: false, taskAgents: [] };
@@ -203,7 +214,7 @@ export function automationHost() {
 				reply({ status: 503, body: {} });
 				return true;
 			}
-			reply({ status: 200, body: { draftGrantHostId: window.proposals ? "host" : window.taskSources || window.controls ? "lab" : undefined, checkpointMaxBytes: 262144, runControls: !!window.controls || !!window.taskSources, versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
+			reply({ status: 200, body: { markPending: window.proposals || undefined, draftGrantHostId: window.proposals ? "host" : window.taskSources || window.controls ? "lab" : undefined, checkpointMaxBytes: 262144, runControls: !!window.controls || !!window.taskSources || !!window.delegation, versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
 				preview: true, kinds: ["worker"], conditionalUpdates: true,
 				timezoneFormat: "IANA", minimumIntervalSeconds: 60, maxPreviewCount: 16, rruleInterval: true,
 				rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], agents: workers.map(a => args.projectId && a === codex ?
@@ -288,6 +299,7 @@ export function automationHost() {
 					body.settings = { ...settings, target: "standalone", projectId: "", draftGrant: grant };
 					body.run = { ...run, source: "manual", markPendingOverride: true, repositories: undefined };
 					body.drafts = ["proposal", "deleted", "denied"].map(itemId => ({ hostId: "host", projectId: "lab-0", laneId: "survey",
+						...(itemId === "deleted" && { changedDraftRefusedAt: run.finishedAt }),
 						sessionId: "river-200", runId: run.id, originalRunId: run.id, revision: 1, automationId: morning.id, itemId, itemRevision: 1, createdAt: run.scheduledFor }));
 				}
 				window.detailReads = (window.detailReads ?? 0) + 1;
@@ -1623,6 +1635,8 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 		await button(/Waiting for human approval/).waitFor();
 		await page.evaluate(() => { window.changedDraft = true; window.ordered("lab-0"); });
 		await button(/Now · Pending · v2/).waitFor();
+		await page.getByText(/The queue is stopped/).waitFor();
+		await page.getByText(/Approval refused/).waitFor();
 		await shot("changed-proposal");
 		await button(/Open work item/).tap();
 		await button("More").tap();
@@ -1805,7 +1819,59 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 	const move = await page.evaluate(() => window.scheduleWrites.at(-1));
 	assert.equal(move.projectId, "lab-0");
 	assert.deepEqual(move.draftGrant, sent.draftGrant);
-	console.log("Draft access, effort, receipt deletion, revocation, legacy replay, concurrent revocation and workspace reselection passed");
+	await page.setViewportSize({ width: 390, height: 810 });
+	await page.evaluate(() => { window.delegation = true; window.ordered(""); });
+	const pending = page.getByRole("switch", { name: "Move own drafts to Pending" });
+	await button("Edit").tap();
+	await button(/^Work items Drafts only/).tap();
+	assert.equal(await pending.getAttribute("aria-checked"), "false");
+	await pending.tap();
+	await panel.getByText(/without asking you again/).waitFor();
+	assert.ok(await pending.evaluate(el => el.offsetHeight >= 48 && el.offsetWidth >= 48));
+	await shot("delegate");
+	await tick.tap();
+	const count = await page.evaluate(() => window.scheduleWrites.length);
+	await button("Save changes").tap();
+	await button("Allow and save").waitFor();
+	await shot("allow");
+	await back();
+	assert.equal(await page.evaluate(() => window.scheduleWrites.length), count);
+	await button("Save changes").tap();
+	await page.evaluate(() => { window.dropScheduleReceipt = true; });
+	await button("Allow and save").tap();
+	await button("Retry save").tap();
+	await button("Allow and save").waitFor();
+	assert.equal(await page.evaluate(() => window.scheduleWrites.length), count + 1);
+	await button("Allow and save").tap();
+	await button("Edit").waitFor();
+	const approved = await page.evaluate(() => window.scheduleWrites.slice(-2));
+	assert.deepEqual(approved[0], approved[1]);
+	assert.equal(approved[0].draftGrant.markPending, true);
+	assert.equal(approved[0].approvalMode, sent.approvalMode);
+	for (const saved of [true, false]) {
+		await button("Run now").tap();
+		assert.equal(await pending.getAttribute("aria-checked"), String(saved));
+		await pending.tap();
+		await panel.getByRole("button", { name: "Run now", exact: true, disabled: false }).waitFor();
+		await pending.evaluate(el => el.scrollIntoView({ block: "center" }));
+		await shot(saved ? "once-off" : "once-on");
+		await panel.getByRole("button", { name: "Run now", exact: true }).tap();
+		await page.getByText(/Run override ·/).first().waitFor();
+		const result = await page.evaluate(() => ({ manual: window.manual, row: JSON.parse(sessionStorage.schedules).at(-1) }));
+		assert.equal(result.manual.markPendingOverride, !saved);
+		assert.equal("approvalMode" in result.manual, false);
+		assert.equal(!!result.row.draftGrant.markPending, saved);
+		await back();
+		if (saved) {
+			await button("Edit").tap();
+			await button(/^Work items Drafts and Pending/).tap();
+			await pending.tap();
+			await tick.tap();
+			await button("Save changes").tap();
+			await button("Edit").waitFor();
+		}
+	}
+	console.log("Draft receipts, review, Back, lost reply, revocation, one-run overrides and workspace reselection passed");
 }
 
 async function checkWorkflowEvents({ page, button, back, shot, before, unfold }) {

@@ -4,12 +4,13 @@ import { useWorkflowPicker } from "../../../../packages/product-ui/src/WorkflowP
 import { EventCard, EventTest, TriggerFields, useFilterTest } from "./AutomationEvents";
 import { sameTrigger, supportedSource, triggerFor } from "./automation-events";
 import { DraftSettings, useDraftAccess } from "./AutomationDrafts";
-import { draftPermission } from "../../../../packages/product-ui/src/schedule-drafts";
+import { agentLabel } from "../../renderer/lib/agent-options";
+import { draftPermission, downstream, pendingHelp, pendingEffect, pickupWarning, planningSettings, pendingDestination, pendingLimits, revokePending, pendingSupported } from "../../../../packages/product-ui/src/schedule-drafts";
 import { openComposerModelPicker } from "../../renderer/lib/composer-shortcuts";
 import { compactHelp, conversationIssue, conversationLabel, conversationSupport, conversationProblem, memoryHistory } from "../../../../packages/product-ui/src/schedule-conversation";
 import { pauseEffects, resumeEffects } from "../../../../packages/product-ui/src/automation-control";
 import { fileIssue, filePolicy, reportsPolicy, supportsFile, unsupportedFile } from "../../../../packages/product-ui/src/schedule-file";
-import { disposable, editedDraftAccess, projectChoices, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
+import { disposable, editedDraftAccess, projectChoices, reviewSave, scheduleReview, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import { AutomationControls } from "./AutomationControls";
 import { Repositories } from "./AutomationRepositories";
@@ -67,7 +68,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const { base, draft, pending, toggle } = edit;
 	const cache = useQueryClient();
 	const current = useAutomation(host, base?.id ?? "", !!base);
-	const [review, confirm] = useState<ReturnType<typeof scheduleReview>>();
+	const [review, confirm] = useState<ReturnType<typeof reviewSave>>();
 	const [comparing, setComparing] = useState(false);
 	const [conflict, setConflict] = useState(false);
 	const [error, setError] = useState("");
@@ -156,7 +157,11 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const result = preview.isEnabled && !preview.error && (!draft.projectId || !preview.isFetching) ? preview.data : undefined;
 	const triggerEdited = event ? !trigger || !sameTrigger(base?.trigger, trigger)
 		: ruleChanged(edit) || draft.timezone.trim() !== edit.initial.timezone;
-	const { draftGrant, instructions } = editedDraftAccess(base, draft, triggerEdited, result);
+	const renew = !toggle && !!(pending ? pending.write.body.draftGrant?.markPending :
+		draft.draftGrant?.markPending && pendingSupported(caps, draft.draftGrant));
+	const { draftGrant, instructions } = editedDraftAccess(base, draft, triggerEdited, result, renew);
+	const recipient = [draft.harness && agentLabel(draft.harness), selection.accountLabel || draft.accountId || "Default login"].filter(Boolean).join(" · ");
+	const pendingScope = renew ? JSON.stringify([host.revision, host.url, draft, selection.loginKey, selection.model?.id, selection.effort, edit.memoryKey]) : undefined;
 	const bytes = new TextEncoder().encode(draft.prompt.trim()).length;
 	const validName = !!draft.displayName.trim() && [...draft.displayName.trim()].length <= 120;
 	const validTrigger = event ? test.ready && !catalog.isFetching : !!result && !preview.isFetching;
@@ -165,7 +170,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	// Revocation alone does not launch a worker. Keep the narrow write
 	// available even if the saved login can no longer produce a preview.
 	const revokeOnly = onlyRevoking(edit);
-	const ready = available && (revokeOnly ? !!caps?.draftGrantHostId && (!!pending || !stale && validBase) :
+	const ready = available && (!renew || pendingSupported(caps, draftGrant)) && (revokeOnly ? !!caps?.draftGrantHostId && (!!pending || !stale && validBase) :
 		(pausing || (!loginChanged && !checkingCapabilities && selection.ready && !reviewMemory && !chatError)) && (!!pending || (!stale && validBase && (pausing || !access.issue && !access.checking && (toggle && event || validFields)))));
 	const change = (patch: Partial<Draft>) => {
 		if (sending.current || pending) return;
@@ -178,8 +183,8 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		setEdit({ ...edit, logins, memoryKey, draft: { ...draft, ...patch, ...(switched && { draftGrant: undefined }) } });
 	};
 	const submit = async () => {
-		if (!ready || sending.current) return;
-		const attempt = pending ?? { write: mutation(edit, result, review?.generation, trigger), loginKey: selection.loginKey };
+		if (!ready || sending.current || renew && review?.pendingScope !== pendingScope) return;
+		const attempt = pending ?? { write: mutation(edit, result, review?.generation, trigger, renew), loginKey: selection.loginKey };
 		const { write } = attempt;
 		sending.current = true;
 		setBusy(true);
@@ -193,7 +198,11 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			}
 			if (!revokeOnly && !pausing && (draft.continueConversation || draft.useMemories || write.body.checkpointName != null || draft.draftGrant || base?.draftGrant)) {
 				const fresh = await recheckCapabilities().catch(() => undefined);
-				if (!pending && (draft.draftGrant || base?.draftGrant)) {
+				if (renew && !pendingSupported(fresh, draftGrant)) {
+					setError("Pending permission changed. Review work items before saving.");
+					return;
+				}
+				if ((!pending || renew) && (draft.draftGrant || base?.draftGrant)) {
 					if (!fresh?.draftGrantHostId) {
 						setError("Could not verify draft creation support. Refresh settings.");
 						return;
@@ -201,7 +210,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 					// The refreshed query owns the lane warning and clears it when resolved.
 					if (await access.recheck(fresh)) return;
 				}
-				if (!pending && draft.draftGrant && (policyError(fresh?.agents?.find(a => a.harness === draft.harness), draft) || !await selection.recheckLogin())) {
+				if ((!pending || renew) && draft.draftGrant && (policyError(fresh?.agents?.find(a => a.harness === draft.harness), draft) || !await selection.recheckLogin(attempt.loginKey))) {
 					setError("The login or approval policy changed. Review the agent settings before saving.");
 					return;
 				}
@@ -261,9 +270,9 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			setBusy(false);
 		}
 	};
-	const staleReview = review?.generation !== undefined && review.generation !== (current.data?.checkpointGeneration ?? 0);
+	const staleReview = review?.pendingScope !== pendingScope || review?.generation !== undefined && review.generation !== (current.data?.checkpointGeneration ?? 0);
 	const save = () => {
-		const decision = base && !revokeOnly && !pending && scheduleReview(current.data ?? base, draft);
+		const decision = reviewSave(base && !revokeOnly && !pending ? scheduleReview(current.data ?? base, draft) : undefined, pendingScope);
 		if (decision) confirm(decision);
 		else void submit();
 	};
@@ -418,9 +427,10 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 								<p className="rounded-md bg-interactive-active p-3">{disposable}</p>
 							</fieldset>
 							<DraftSettings caps={options} owner={draft.projectId} grant={draftGrant} access={access}
-								disabled={!!pending || busy || !available || draft.projectId === null} agent={draft.harness}
+								disabled={!!pending || busy || !available || draft.projectId === null} agent={draft.harness} recipient={recipient} policy={policyLabel(draft.harness, draft.approvalMode)}
 								model={selection.model?.id || selection.modelId} effort={selection.effort || selection.model?.defaultEffort}
 								change={draftGrant => change({ draftGrant })} />
+							{base?.draftGrant?.markPending && !draftGrant?.markPending && <p role="status">{revokePending}</p>}
 						</fieldset>
 						<fieldset className="min-w-0 space-y-4 border-t pt-4">
 							{(!!entries.length || event || !!draft.subscription) && <TriggerFields draft={draft} change={change} caps={options}
@@ -472,19 +482,29 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 			</div>
 		</div>
 		{confirmation}
-		{review && base && <ConfirmDialog open title={review.title} confirmLabel={review.action}
+		{review && <ConfirmDialog open title={review.title} confirmLabel={review.action}
 			description={review.description}
 			confirmDisabled={!ready || staleReview} onOpenChange={open => { if (!open) confirm(undefined); }} onConfirm={() => { confirm(undefined); void submit(); }}>
 			{staleReview &&
-				<p role="alert">Run context changed. Close and review the latest checkpoint.</p>}
-			{review.switched && <p>Current · {base.projectId || "No repository"}</p>}
+				<p role="alert">{review.pendingScope ? "Settings changed. Close and review the grant again." : "Run context changed. Close and review the latest checkpoint."}</p>}
+			{review.pendingScope && draftGrant && <div className="space-y-2 [overflow-wrap:anywhere]">
+				<strong>AO agent · {recipient}</strong>
+				<p>Tool approval policy · {policyLabel(draft.harness, draft.approvalMode)}</p>
+				<p>Destination · {pendingDestination(draftGrant, caps?.workspaceProjects, access.options)}</p>
+				<p>{pendingLimits(draftGrant)}</p>
+				<strong>{planningSettings(draftGrant.lead)}</strong>
+				<p>{downstream}</p>
+				<p className="rounded-md bg-warning/10 p-3 text-warning">{pickupWarning}</p>
+				<p>{pendingHelp} {pendingEffect}</p>
+			</div>}
+			{review.switched && <p>Current · {base?.projectId || "No repository"}</p>}
 			<p>Next run · {draft.projectId || "No repository"}</p>
-			<p>{draftPermission(draftGrant)}</p>
+			{!review.pendingScope && <p>{draftPermission(draftGrant)}</p>}
 			<p>{conversationLabel(draft)}</p>
 			{review.warning && <p>{review.warning}</p>}
 			{draft.projectId && !event && <Repositories project={draft.projectId} rows={result?.repositories} />}
-			<p>{selection.accountLabel} · {modelSummary(selection)}</p>
-			<p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)}</p>
+			<p>{!review.pendingScope && selection.accountLabel + " · "}{modelSummary(selection)}</p>
+			<p>{!review.pendingScope && policyLabel(draft.harness, draft.approvalMode) + " · "}{memoryLabel(draft)}</p>
 			{summary.filter(line => /^(Memories|Approval policy)/.test(line)).map(line => <p key={line}>{line}</p>)}
 		</ConfirmDialog>}
 		{base && comparing && <ConfirmDialog open title="Automation changed" confirmLabel="Apply my edits to latest" cancelLabel="Keep editing"

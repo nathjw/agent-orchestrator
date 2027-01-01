@@ -1,7 +1,7 @@
 import { conversationIssue, nextConversation } from "../../packages/product-ui/src/schedule-conversation";
 import { triggerGuard } from "./automationEvents";
-import { recheckGrant, useDraftAccess } from "./AutomationDrafts";
-import { draftPermission, pausedLane } from "../../packages/product-ui/src/schedule-drafts";
+import { recheckGrant, PendingSwitch, useDraftAccess } from "./AutomationDrafts";
+import { draftPermission, pendingSupported, pendingUnavailable, launchPending, runChoice, pausedLane } from "../../packages/product-ui/src/schedule-drafts";
 import { useLayoutEffect, useRef, useState } from "react";
 import { AttemptReview } from "../../packages/product-ui/src/AttemptReview";
 import { nextFile, reportsPolicy, saveFailed } from "../../packages/product-ui/src/schedule-file";
@@ -65,18 +65,25 @@ export function AutomationControls({ caps, client, row, target, nav, agent, deta
 	const lock = useRef<AbortController | null>(null);
 	useLayoutEffect(() => () => lock.current?.abort(), [client]);
 	const identity = (action: Action) => JSON.stringify([client?.scope.handle, client?.scope.generation, client?.continuity, row.checkpointGeneration,
-		...(launches(action) ? [agent.current?.resolved, agent.current?.device, agent.memory.key] : [])]);
+		...(launches(action) ? [caps?.markPending, agent.current?.resolved, agent.current?.device, agent.memory.key] : [])]);
 	const request = review?.request;
 	const action = request?.action;
 	const launch = !!action && launches(action);
+	const override = request?.body.markPendingOverride;
+	const permission = launchPending(caps, launch && row.enabled ? row.draftGrant : undefined, action, override);
+	function setPending(on: boolean) {
+		if (!review || !row.draftGrant || !permission.manual || pending || busy) return;
+		const { request } = review;
+		show({ ...review, request: { ...request, body: { ...request.body, markPendingOverride: runChoice(row.draftGrant, on) } } });
+	}
 	const connection = useWriteState(client);
 	const enabled = connection === "ready" && current;
 	// A release may already have changed the revision pinned by the inspector.
 	const canCheck = connection !== "offline" && !!pending && pending.body.requestId === request?.body.requestId;
 	const event = row.trigger?.kind === "event";
 	const preview = useSchedulePreview(launch && !event && !checking && agent.canPreview ? client : undefined, row.revision, row.timezone,
-		{ ...selectionOf(row), ...workspaceFields(row.projectId), count: 1, automationId: row.id }, row.checkpointGeneration);
-	const { draftGrant, instructions } = launchDraftAccess(row, action, run, preview.value);
+		{ ...selectionOf(row), ...workspaceFields(row.projectId), ...permission.preview, count: 1, automationId: row.id }, row.checkpointGeneration);
+	const { draftGrant, instructions } = launchDraftAccess(row, action, run, preview.value, override);
 	const prior = run?.retryContext;
 	const evidence = useLive(prior && action === "retry" && !checking ? client : undefined, target.projectId,
 		JSON.stringify([target.automationId, prior]), (api, signal) => readRun(api, signal, target, {
@@ -95,7 +102,7 @@ export function AutomationControls({ caps, client, row, target, nav, agent, deta
 		!actions.includes(request.action));
 	const stale = outdated || request && (review.identity !== identity(request.action));
 	const access = useDraftAccess(client, caps, row.projectId, launch && !checking ? draftGrant : undefined);
-	const ready = !access.issue && !access.checking && enabled && !stale && !error && (!launch || agent.valid && (event || preview.verified) && (action !== "retry" || original && original.settings));
+	const ready = !permission.unavailable && !access.issue && !access.checking && enabled && !stale && !error && (!launch || agent.valid && (event || preview.verified) && (action !== "retry" || original && original.settings));
 	async function submit(check: boolean) {
 		if (!request || !client || lock.current || !(check ? canCheck : ready)) return;
 		if (request.automationId !== row.id || request.createdAt !== row.createdAt || request.runId !== run?.id) return;
@@ -109,6 +116,10 @@ export function AutomationControls({ caps, client, row, target, nav, agent, deta
 		try {
 			if (!check) {
 				const fresh = await capabilities(client, signal, row.projectId);
+				if (permission.recheck && !pendingSupported(fresh.author, draftGrant)) {
+					report(pendingUnavailable);
+					return;
+				}
 				if ((checkpoint ? !fresh.context : !fresh.runControls) || launch && (!fresh.author || conversationIssue(fresh.author.agents.find(a => a.harness === row.harness), row, row) || workspaceIssue(fresh.author, row.projectId, row.projectId) ||
 					draftGrant && await recheckGrant(client, signal, fresh.author, row.projectId, draftGrant) || !await agent.recheck(client, fresh.author, signal)) || !guard.current()) {
 					report("Couldn’t verify the saved login, settings or host support. Review the definition.");
@@ -201,6 +212,9 @@ export function AutomationControls({ caps, client, row, target, nav, agent, deta
 					<p>Saved file · {nextFile(row)}</p>
 					<small>{reportsPolicy}</small>
 					<p><strong>{conversation.title}</strong> · {conversation.detail} {nextConversation(row, row.latestRun)}</p>
+					{permission.manual && row.draftGrant && <PendingSwitch
+						saved={row.draftGrant} on={!!draftGrant?.markPending} disabled={!!pending || busy || !!access.issue} change={setPending} />}
+					{permission.unavailable && <p role="alert">{pendingUnavailable}</p>}
 					<p>{draftPermission(draftGrant)}</p>
 					{access.issue && <p role="alert">{access.issue}</p>}
 					{access.paused && <p className="hint">{pausedLane}</p>}
