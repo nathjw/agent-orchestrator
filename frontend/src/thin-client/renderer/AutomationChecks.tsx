@@ -2,10 +2,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useState } from "react";
 import { ChevronRight, CircleCheck, Minus, Zap } from "../../renderer/components/app-icons";
 import { Button } from "../../renderer/components/ui/button";
+import { useLatestCallback } from "../../renderer/hooks/useStable";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { parseSessionLink } from "../../renderer/lib/session-links";
 import { referenceOwnerQuery } from "../../renderer/lib/use-artifact-reference";
+import { useArchivedProjects } from "./Archive";
+import { useActiveProjectLookup } from "./AutomationRun";
 import { Evidence } from "./AutomationEvents";
 import { emptyClass, eventFilters, Loading, ReadError, time } from "./AutomationShared";
 import { reasonText, taskCompletion, type Check, type Trigger } from "./automation-events";
@@ -19,7 +22,9 @@ type Links = {
 	openTask: (project: string, task: string, check: number) => void;
 };
 
-function CheckRow({ host, item, check, inspect, openTask, trigger }: Links & { check: Check; trigger?: Trigger }) {
+function CheckRow({ host, item, check, inspect, openTask, trigger, projectIssue }: Links & {
+	check: Check; trigger?: Trigger; projectIssue: (id: string) => Promise<string | undefined>;
+}) {
 	const cache = useQueryClient();
 	const connection = useHostConnection(host.hostId);
 	const [busy, setBusy] = useState(false);
@@ -40,7 +45,11 @@ function CheckRow({ host, item, check, inspect, openTask, trigger }: Links & { c
 				if (!verified) return;
 				const session = await cache.fetchQuery({ ...referenceOwnerQuery({ hostId: host.hostId, ...target }, connection.baseUrl, host.revision), staleTime: 0 });
 				if (!session || session.taskParentId) throw new Error();
-				if (button.isConnected && currentConnection(host)) openTask(target.projectId, target.sessionId, check.sequence);
+				if (!button.isConnected || !currentConnection(host)) return;
+				const issue = await projectIssue(target.projectId);
+				if (!button.isConnected || !currentConnection(host)) return;
+				if (issue) setError(issue);
+				else openTask(target.projectId, target.sessionId, check.sequence);
 			} else if (runId && inspect) {
 				const run = await checkedRun(host, item.id, runId, revision);
 				if (button.isConnected && currentConnection(host)) inspect(run);
@@ -86,6 +95,16 @@ export function Checks({ versions, ready, target, ...props }: Links & {
 }) {
 	const { host, item } = props;
 	const history = useEventChecks(host, item.id);
+	const isActive = useActiveProjectLookup(host.hostId);
+	const archived = useArchivedProjects(host.hostId, false);
+	// The workspace list can change while the host verifies the session.
+	const projectIssue = useLatestCallback(async (id: string) => {
+		if (isActive(id)) return undefined;
+		const projects = await archived.refetch({ throwOnError: true });
+		return projects.data?.some(p => p.id === id)
+			? "Restore the archived project before opening the source task."
+			: "The source project is unavailable on this host.";
+	});
 	const rows = [...new Map(history.data?.pages.flatMap(p => p.checks).map(c => [c.sequence, c])).values()];
 	const online = host.status === "connected";
 	const previous = useAutomationVersions(host, item.id, versions && rows.some(c => c.revision !== item.revision));
@@ -110,7 +129,7 @@ export function Checks({ versions, ready, target, ...props }: Links & {
 			<Zap /><strong className="text-foreground">No events checked yet</strong>
 			<p>New completions will appear here after polling.</p>
 		</div>}
-		<div className="divide-y">{rows.map(check => <CheckRow key={check.sequence} {...props} check={check}
+		<div className="divide-y">{rows.map(check => <CheckRow key={check.sequence} {...props} check={check} projectIssue={projectIssue}
 			trigger={check.revision === item.revision ? item.trigger : revisions.get(check.revision)} />)}</div>
 		{online && history.hasNextPage && <Button variant="quiet" disabled={history.isFetching} onClick={() => void history.fetchNextPage()}>Load older checks</Button>}
 		{online && previous.isEnabled && previous.error && <ReadError error={previous.error} cached retry={() => void previous.refetch()} />}

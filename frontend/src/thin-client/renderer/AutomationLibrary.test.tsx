@@ -3028,3 +3028,99 @@ it("edits only the read scope on a project worker and tests saved samples withou
 	expect(calls.some(call => call.includes("projectId=other"))).toBe(false);
 	expect(previews).toHaveLength(0);
 });
+
+it("can resume and edit the only paused subscriber when its last poll failed", async () => {
+	const { user, writes } = await authoring({ ...subscription, enabled: false }, capabilities, url => {
+		if (url.pathname.endsWith("/sources")) return json({ sources: [{ ...taskEntry, health: { ...taskEntry.health, failure: "read_failed" } }] });
+		if (url.pathname.endsWith("/events/preview")) return json({ decisions });
+		return undefined;
+	});
+	await screen.findByText(/Check failed · read_failed/);
+	expect(screen.queryByText(/Source unavailable/)).toBeNull();
+	await waitFor(() => expect(button("Resume")).toBeEnabled());
+	expect(button("Edit")).toBeEnabled();
+	await user.click(button("Resume"));
+	await waitFor(() => expect(dialogAction("Resume")).toBeEnabled());
+	await user.click(dialogAction("Resume"));
+	await screen.findByText("Listening");
+	expect(writes).toEqual([{ requestId: expect.any(String), expectedRevision: 3, enabled: true }]);
+	await user.click(button("Edit"));
+	expect(await screen.findByText(/Check failed · read_failed/)).toBeVisible();
+	input("Value", "planning");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText("Listening");
+	expect(writes[1]).toMatchObject({ trigger: { scope: "demo", filters: [{ value: { text: "planning" } }] } });
+});
+
+it("can subscribe to a verified source whose last poll failed", async () => {
+	const { user, writes } = await authoring(undefined, capabilities, url => {
+		if (url.pathname.endsWith("/sources")) return json({ sources: [{ ...taskEntry, health: { ...taskEntry.health, failure: "read_failed" } }] });
+		if (url.pathname.endsWith("/events/preview")) return json({ decisions });
+		return undefined;
+	});
+	await user.click(button("New automation"));
+	input("Name", "Replacement");
+	input("Instructions", "Check completions");
+	await screen.findByRole("button", { name: "Trigger" });
+	await choose(user, "Trigger", "AO · Task completed");
+	await choose(user, "Source project", "demo");
+	await waitFor(() => expect(button("Create automation")).toBeEnabled());
+	await user.click(button("Create automation"));
+	await screen.findByText("Listening");
+	expect(writes[0]).toMatchObject({ trigger: { ...trigger, filters: [] } });
+});
+
+it.each(["archived", "__standalone__"])("verifies the source workspace before leaving Checks for a task in %s", async project => {
+	const event = { ...root, fields: { ...root.fields, projectId: { text: project }, taskLink: { text: "ao://sessions/" + project + "/worker" } } };
+	const { user, onSession, calls } = await authoring(subscription, capabilities, url => {
+		if (url.pathname.endsWith("/sources")) return sourceList();
+		if (url.pathname.endsWith("/checks")) return json({ checks: [{ sequence: 1, reason: "filter", eventId: event.id, event,
+			revision: 1, stream: "ao.task.completed@" + project, checkedAt: completed.scheduledFor }] });
+		if (url.pathname.endsWith("/sessions/worker")) return json({ session: { id: "worker", projectId: project === "archived" ? project : "" } });
+		if (url.pathname.endsWith("/projects/archived")) return json({ projects: [{ id: "archived" }] });
+		return undefined;
+	});
+	await user.click(screen.getByRole("tab", { name: "Checks" }));
+	await user.click(await screen.findByText("Skipped · Filters did not match · v1"));
+	await user.click(button("View source task"));
+	if (project === "archived") {
+		expect(await screen.findByText(/Restore the archived project/)).toBeVisible();
+		expect(onSession).not.toHaveBeenCalled();
+		expect(screen.getByRole("tab", { name: "Checks", selected: true })).toBeVisible();
+	} else {
+		await waitFor(() => expect(onSession).toHaveBeenCalledWith(project, "worker", "a"));
+		expect(calls.some(call => call.endsWith("/projects/archived"))).toBe(false);
+	}
+	expect(calls).toContain("GET https://a.test/api/v1/sessions/worker");
+});
+
+it.each(["retry", "event"] as const)("separates retained input from the saved definition after a source change for %s", async source => {
+	const detail: RunDetail = {
+		...finished,
+		run: { ...finished.run, source, revision: 2, ...(source === "retry" ? { retryOf: "original" } : { releasedFrom: 1 }) },
+		settings: { ...saved, revision: 2, trigger: { ...trigger, scope: "project-b" }, rrule: "", timezone: "" },
+		brief: JSON.stringify({ trigger: { automationId: saved.automationId, runId: completed.id, source, revision: 2,
+			event: { ...root, source: trigger.source, scope: "project-a" } } }),
+	};
+	const { user } = await historyPage([detail]);
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(await screen.findByRole("button", { name: /Three findings/ }));
+	expect(await screen.findByText(/Event input · ao.task.completed · project-a/)).toBeVisible();
+	expect(screen.getByText(/Saved definition · v2 · ao.task.completed · project-b/)).toBeVisible();
+	await user.click(button("Exact settings · v2"));
+	const dialog = within(screen.getByRole("dialog"));
+	expect(dialog.getByText(/Event input · ao.task.completed · project-a/)).toBeVisible();
+	expect(dialog.queryByText("Schedule trigger")).toBeNull();
+	expect(dialog.getByText(source === "retry" ? "Retry trigger" : "Released trigger")).toBeVisible();
+});
+
+it.each([undefined, "invalid JSON", JSON.stringify({ trigger: { runId: "other", event: { source: trigger.source, scope: "wrong", id: "wrong" } } })])(
+	"keeps unknown retry input neutral for unavailable or unrelated briefs (%s)", async brief => {
+	const { user } = await historyPage([{ ...finished, run: { ...finished.run, source: "retry", retryOf: "original" },
+		brief, settings: { ...saved, trigger, rrule: "", timezone: "" } }]);
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(await screen.findByRole("button", { name: /Three findings/ }));
+	expect(await screen.findByText("Retry input unavailable")).toBeVisible();
+	expect(screen.getByText(/Saved definition · v1 · ao.task.completed · demo/)).toBeVisible();
+});

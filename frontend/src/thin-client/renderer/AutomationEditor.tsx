@@ -93,7 +93,8 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const catalog = useTaskSources(host, !toggle);
 	const entries = catalog.isError || !online ? [] : catalog.data ?? [];
 	const entry = entries.find(e => e.source.scope === draft.subscription?.scope);
-	const sourceAvailable = entry && !entry.health.failure && !entry.health.resyncRequired;
+	// A paused stream retains its last poll error until someone subscribes again.
+	const sourceAvailable = entry && !entry.health.resyncRequired;
 	const trigger = event && sourceAvailable ? triggerFor(draft.subscription, entry.source) : undefined;
 	const lostSource = !toggle && edit.initial.event && !supportedSource(base?.trigger, entries);
 	const eventProblem = lostSource ? "Saved event source unavailable. Your edits have been kept."
@@ -388,6 +389,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 							{online && (catalog.isError || catalog.isSuccess && (!entries.length || lostSource || event && draft.subscription?.scope && !sourceAvailable)) && <p className="text-xs text-muted-foreground">
 								{!event && "Task completion events unavailable on this host."} <Button variant="quiet" onClick={() => void catalog.refetch()}>Check connection</Button>
 							</p>}
+							{event && entry?.health.failure && <p className="text-warning">Check failed · {entry.health.failure}</p>}
 							{eventProblem && <p role="alert" className="text-warning">{eventProblem}</p>}
 							{event ? trigger && entry && canTest &&
 								<EventTest test={test} trigger={trigger} source={entry.source} />

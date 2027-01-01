@@ -402,7 +402,7 @@ function Detail({
 	const tabs = ["Overview", "Runs", ...(task ? ["Checks"] : []), ...(showContext ? ["Run context"] : []), ...(caps?.versions ? ["Versions"] : [])];
 	const tab = tabs.includes(view.tab) ? view.tab : "Overview";
 	const canEdit = canWrite && (item.target === "worktree" ? !!caps?.worktree : !!caps?.standalone) && item === query.data && !query.error;
-	const stale = !connected || !!query.error || item !== query.data || !!catalog.error || !entry || !!entry.health.failure || !!entry.health.resyncRequired;
+	const stale = !connected || !!query.error || item !== query.data || !!catalog.error || !entry || !!entry.health.resyncRequired;
 	const checking = connected && (catalog.isPending || query.isPending);
 	const allowEdit = editable(item) && (!task || !stale);
 	const eventTools = task && event && <>

@@ -125,7 +125,7 @@ export function PollStatus({ entry, item, stale }: { entry?: Entry; item: Automa
 		{health && <>
 			<p>Last check · {health.checkedAt ? time(health.checkedAt, zone, true) : "Pending"}</p>
 			{!paused && !stale && <p>Next check · {health.nextPollAt ? time(health.nextPollAt, zone, true) : "Time unavailable"}</p>}
-			{stale && health.succeededAt && <p>Last verified · {time(health.succeededAt, zone, true)}</p>}
+			{(stale || health.failure) && health.succeededAt && <p>Last verified · {time(health.succeededAt, zone, true)}</p>}
 			{health.failure && <p className="text-warning">Check failed · {health.failure}</p>}
 			{health.resyncRequired && <p className="text-warning">Source needs to be resynced.</p>}
 			{health.more && <p>More events pending.</p>}

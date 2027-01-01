@@ -103,8 +103,36 @@ export function RunButton({ run, detail, inspect, overview }: {
 	</Pressable>;
 }
 
-function FrozenBrief({ detail }: { detail: RunDetail }) {
+// A retry or release can run a different definition with the original input.
+// Read only display text from the matching frozen envelope, never a link.
+function recordedEvent({ run, brief }: RunDetail) {
+	if (!brief || run.source !== "event" && run.source !== "retry") return;
+	try {
+		const trigger = JSON.parse(brief)?.trigger;
+		if (trigger?.runId !== run.id || trigger.automationId !== run.automationId || trigger.revision !== run.revision) return;
+		const event = trigger.event;
+		if (typeof event?.source !== "string" || typeof event.scope !== "string" || typeof event.id !== "string") return;
+		return `Event input · ${event.source} · ${event.scope} · ${event.id}`;
+	} catch {
+		return undefined;
+	}
+}
+
+function runInput(detail: RunDetail) {
+	const { run } = detail;
+	const event = recordedEvent(detail);
+	if (event) return event;
+	if (run.source === "retry") return "Retry input unavailable";
+	if (run.source === "manual") return "No event input";
+	if (run.releasedFrom) return "Released input unavailable";
+	if (run.source === "event") return "Event input unavailable";
+	return undefined;
+}
+
+function FrozenBrief({ detail, input }: { detail: RunDetail; input?: string }) {
 	const { settings, brief, run } = detail;
+	const label = run.releasedFrom ? "Released trigger" : run.source === "retry" ? "Retry trigger"
+		: run.source === "manual" ? "Manual trigger" : run.source === "event" ? "Event trigger" : "Schedule trigger";
 	if (!settings && !brief) return <p className="rounded-lg bg-muted p-3">Original settings and brief unavailable.</p>;
 	return <Dialog>
 		<DialogTrigger asChild><Button variant="ghost"><FileText />Exact settings{run.revision && " · v" + run.revision}</Button></DialogTrigger>
@@ -114,7 +142,8 @@ function FrozenBrief({ detail }: { detail: RunDetail }) {
 				<DialogDescription>Run {run.id}{run.revision && " · Version " + run.revision}</DialogDescription>
 				<strong>Your instructions</strong>
 				<p className="select-text whitespace-pre-wrap">{settings?.prompt || "Unavailable"}</p>
-				<strong className="border-t pt-4">{run.source === "manual" ? "Manual trigger" : run.source === "event" ? "Event trigger" : "Schedule trigger"}</strong>
+				<strong className="border-t pt-4">{label}</strong>
+				{input && <p className="select-text">{input}</p>}
 				<p className="select-text">{run.automationId} · {time(run.scheduledFor, settings?.timezone || "UTC", true)}</p>
 				{brief ? <details className="space-y-2">
 					<summary className="cursor-pointer font-medium">Frozen brief and trigger</summary>
@@ -123,7 +152,10 @@ function FrozenBrief({ detail }: { detail: RunDetail }) {
 				{turnPolicy(detail)}
 				<ConversationEvidence run={run} settings={settings} />
 				<FileEvidence run={run} name={settings?.checkpointName} />
-				{settings && <SavedSettings version={settings} />}
+				{settings && <>
+					<strong className="border-t pt-4">Saved definition · v{settings.revision}</strong>
+					<SavedSettings version={settings} />
+				</>}
 			</div>
 			<div className={settingsDialogFooterClass}><DialogClose asChild><Button>Done</Button></DialogClose></div>
 		</DialogContent>
@@ -137,6 +169,9 @@ function turnPolicy(detail: RunDetail) {
 
 function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 	const settings = detail?.settings;
+	const input = detail && runInput(detail);
+	const label = detail?.run.releasedFrom ? "Released from v" + detail.run.releasedFrom
+		: run.source === "event" ? "Event matched" : run.source === "manual" ? "Manual" : run.source === "retry" ? "Retry" : "Scheduled";
 	const turn = detail?.turn;
 	const when = (value?: string | null) => time(value ?? "", settings?.timezone || "UTC", true);
 	const failedLaunch = launchFailed(run);
@@ -146,8 +181,11 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 		<h2 className="font-semibold">What happened</h2>
 		<ol className="space-y-4 text-xs text-muted-foreground [&_li]:flex [&_li]:gap-2 [&_strong]:block [&_strong]:text-sm [&_strong]:text-foreground [&_svg]:size-4 [&_svg]:shrink-0">
 			<li><CalendarClock /><div>
-				<strong>{run.source === "event" ? "Event matched" : run.source === "manual" ? "Manual" : run.source === "retry" ? "Retry" : "Scheduled"} · {when(run.scheduledFor)}</strong>
-				{settings ? <>{settings.trigger && settings.trigger.kind !== "timer" ? run.source === "manual" ? "No event input" : eventSummary(settings.trigger) : `${schedule(settings.rrule)} · ${settings.timezone}`} · v{settings.revision}</> : <>Original schedule unavailable{run.revision && " · v" + run.revision}</>}
+				<strong>{label} · {when(run.scheduledFor)}</strong>
+				{input && <p className="select-text">{input}</p>}
+				{settings ? <p>Saved definition · v{settings.revision} · {settings.trigger && settings.trigger.kind !== "timer"
+					? eventSummary(settings.trigger) : `${schedule(settings.rrule)} · ${settings.timezone}`}</p>
+					: <>Original schedule unavailable{run.revision && " · v" + run.revision}</>}
 			</div></li>
 			<li><History /><div>
 				<strong>Attempts · {run.attemptCount ?? "Unavailable"}</strong>
@@ -177,7 +215,7 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 				{terminal(run) ? "Finished · " + when(run.finishedAt) : "Updated · " + when(run.updatedAt)}
 			</div></li>
 		</ol>
-		{detail && <FrozenBrief detail={detail} />}
+		{detail && <FrozenBrief detail={detail} input={input} />}
 	</aside>;
 }
 
@@ -277,10 +315,16 @@ export function RunRecord({ inspect, controls, openOriginal, ...props }: Props &
 	</div>;
 }
 
+export function useActiveProjectLookup(hostId: string) {
+	const home = useContext(RemoteHomeContext);
+	return (projectId: string) => !projectId || projectId === STANDALONE_WORKSPACE_ID ||
+		!!home?.workspaces.some(w => w.hostId === hostId && w.id === projectId);
+}
+
 export function LinkedSession({ host, item, sessionId, open }: Pick<Props, "host" | "item"> & { sessionId: string; open: () => void }) {
 	const connection = useHostConnection(host.hostId);
-	const home = useContext(RemoteHomeContext);
-	const active = !item.projectId || item.projectId === STANDALONE_WORKSPACE_ID || home?.workspaces.some(w => w.hostId === host.hostId && w.id === item.projectId);
+	const isActive = useActiveProjectLookup(host.hostId);
+	const active = isActive(item.projectId);
 	const query = useQuery({
 		...referenceOwnerQuery({ hostId: host.hostId, projectId: item.projectId || undefined, sessionId }, connection.baseUrl, host.revision),
 		enabled: !!connection.baseUrl,
