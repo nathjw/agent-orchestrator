@@ -5,7 +5,7 @@ import { create } from "zustand";
 import { saveFailed } from "../../../../packages/product-ui/src/schedule-file";
 import { checkpointActions, actionLabels, changed, controlConflict, decision, effects, launches, matches, runActions, unknownResult, type Action, type Decision } from "../../../../packages/product-ui/src/automation-control";
 import { AttemptReview } from "../../../../packages/product-ui/src/AttemptReview";
-import { workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
+import { launchDraftAccess, workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
 import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
 import { Button } from "../../renderer/components/ui/button";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
@@ -48,6 +48,7 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 	const event = item.trigger?.kind === "event";
 	const preview = useAutomationPreview(host, launch && !checking && !event && selection.valid && canToggle(item)
 		? previewInput(startEditing(caps, item), caps) : undefined, item);
+	const { draftGrant, instructions } = launchDraftAccess(item, action, run, preview.data);
 	const prior = run?.retryContext;
 	const originalQuery = useQuery({
 		...runDetailOptions(host, item, { id: prior?.originalRunId ?? "", scheduledFor: prior?.originalScheduledFor ?? "",
@@ -157,8 +158,8 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 					{launch && <>
 						<strong>Run settings · v{item.revision}</strong>
 						<p className="whitespace-pre-wrap">{item.prompt}</p>
-						<AgentSummary agent={item} modelLabel={modelSummary(selection)} projectId={item.projectId}
-							repositories={preview.data?.repositories} instructions={preview.data?.workerInstructions} account={selection.accountLabel} />
+						<AgentSummary agent={{ ...item, draftGrant }} modelLabel={modelSummary(selection)} projectId={item.projectId}
+							repositories={preview.data?.repositories} instructions={instructions} account={selection.accountLabel} />
 						{(issue || preview.error) && <p role="alert">{issue || preview.error?.message}</p>}
 					</>}
 					<p className="rounded-md bg-muted p-3">{effects(action, item)}</p>

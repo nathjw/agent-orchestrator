@@ -246,7 +246,7 @@ type WorkQueueDependency struct {
 
 // WorkQueueItem is an assignment's durable history, not a stored session status.
 type WorkQueueItem struct {
-	DraftReceipt      *AutomationDraftReceipt `json:"-"` // Creation response only, independent of the mutable item.
+	DraftReceipt      *AutomationDraftReceipt `json:"-"` // Scheduled worker receipt, independent of the mutable item.
 	WorkflowReaderKey string                  `json:"-"` // Write precondition only, never part of the saved settings.
 
 	ObsoleteAgents   bool                  `json:"-"`

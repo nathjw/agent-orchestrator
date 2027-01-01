@@ -474,7 +474,8 @@ func (c *WorkQueueController) draft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project, id, actor := queueProject(r), chi.URLParam(r, "itemId"), domain.SessionID(caller.From(r.Context()))
-	if !caller.AgentScopeMatches(r.Context(), string(actor), string(project)) {
+	scheduled := caller.HasAutomationScope(r.Context()) && r.Method == http.MethodPut && actor != "" && string(actor) == caller.AgentSession(r.Context())
+	if !scheduled && !caller.AgentScopeMatches(r.Context(), string(actor), string(project)) {
 		envelope.WriteAPIError(w, r, 403, "forbidden", "WORK_QUEUE_AGENT_REQUIRED", "A scoped agent CLI connection in this project is required", nil)
 		return
 	}
@@ -493,7 +494,13 @@ func (c *WorkQueueController) draft(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out, err := c.Svc.EditDraft(r.Context(), project, id, actor, workqueuesvc.AgentDraftEdit(in))
-		queueReply(w, r, 200, WorkQueueDraftEditResponse(out), err)
+		response := WorkQueueDraftEditResponse{ChangedFields: out.ChangedFields}
+		if scheduled {
+			response.Receipt = out.Item.DraftReceipt
+		} else {
+			response.Item = &out.Item
+		}
+		queueReply(w, r, 200, response, err)
 	case http.MethodDelete:
 		revision, err := strconv.ParseInt(r.URL.Query().Get("revision"), 10, 64)
 		if err != nil || revision < 1 || len(r.URL.Query()) != 1 || len(r.URL.Query()["revision"]) != 1 || r.ContentLength != 0 {

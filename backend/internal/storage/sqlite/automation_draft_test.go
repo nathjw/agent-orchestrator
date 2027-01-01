@@ -43,3 +43,20 @@ func TestAutomationDraftAliasUpgrade(t *testing.T) {
 	require.Error(t, goose.DownTo(db, "migrations", before))
 	forkCount(t, db, "SELECT count(*) FROM automation_draft_aliases WHERE request_id='second' AND item_id='item'", 1)
 }
+
+func TestAutomationPendingGrantUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	const before = 20270101064627443
+	require.NoError(t, goose.UpTo(db, "migrations", before))
+	forkExec(t, db, `INSERT INTO automations(id,target,display_name,prompt,kind,harness,rrule_text,timezone,next_run_at,created_at,updated_at,approval_mode,draft_grant)
+ VALUES('a','standalone','Daily','work','worker','codex','FREQ=DAILY','UTC',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'default','{"laneId":"chosen"}')`)
+	forkExec(t, db, `INSERT INTO automation_runs(id,automation_id,scheduled_for,status,created_at,updated_at,revision,standalone)
+ VALUES('queued','a',CURRENT_TIMESTAMP,'pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,TRUE)`)
+	require.NoError(t, migrate(db))
+	forkCount(t, db, `SELECT count(*) FROM automation_runs WHERE mark_pending_override IS NULL AND revision=1`, 1)
+	require.NoError(t, goose.DownTo(db, "migrations", before))
+	require.NoError(t, migrate(db))
+	forkExec(t, db, `UPDATE automation_runs SET mark_pending_override=FALSE`)
+	require.Error(t, goose.DownTo(db, "migrations", before))
+	forkCount(t, db, `SELECT count(*) FROM automation_runs WHERE mark_pending_override=FALSE`, 1)
+}

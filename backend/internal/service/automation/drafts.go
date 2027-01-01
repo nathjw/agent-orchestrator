@@ -22,6 +22,17 @@ func applyDraftGrant(a *domain.Automation, grant *domain.AutomationDraftGrant, r
 	return nil
 }
 
+// A saved approval covers only the reviewed configuration. Compare after
+// resolving the schedule in both preview and save, before updating timestamps.
+func clearUnrenewedPending(rec *domain.Automation, original domain.Automation, supplied *domain.AutomationDraftGrant) {
+	if supplied != nil || rec.DraftGrant == nil || !rec.DraftGrant.MarkPending || *rec == original {
+		return
+	}
+	grant := *rec.DraftGrant
+	grant.MarkPending = false
+	rec.DraftGrant = &grant
+}
+
 func (s *Service) validateDraftGrant(ctx context.Context, a domain.Automation) error {
 	g := a.DraftGrant
 	if g == nil {
@@ -54,5 +65,9 @@ func draftInstructions(g *domain.AutomationDraftGrant) string {
 	if g == nil {
 		return ""
 	}
-	return fmt.Sprintf("\nYou may only propose Planning drafts for human review with ao work-queue raise --project %s --lane %s --request-id STABLE_ID --title TITLE --description BRIEF. Use a stable ID per proposal across retries. No attachments, dependencies or workflow selection. Limit %d including retries, expires %s. Return the receipt IDs and links. This destination gives no additional project or memory access.", g.ProjectID, g.LaneID, g.MaxDrafts, g.ExpiresAt.UTC().Format(time.RFC3339))
+	instructions := fmt.Sprintf("\nYou may propose Planning drafts with ao work-queue raise --project %s --lane %s --request-id STABLE_ID --title TITLE --description BRIEF. Use a stable ID per proposal across retries. No attachments, dependencies or workflow selection. Limit %d including retries, expires %s. Return the receipt IDs and links. This destination gives no additional project or memory access.", g.ProjectID, g.LaneID, g.MaxDrafts, g.ExpiresAt.UTC().Format(time.RFC3339))
+	if g.MarkPending {
+		return instructions + fmt.Sprintf(" This run may mark its own unchanged drafts pending with ao work-queue mark-pending ITEM_ID --project %s --revision ITEM_REVISION using the creation receipt. A running queue may pick them up immediately. Never retry with a newer revision.", g.ProjectID)
+	}
+	return instructions + " Leave drafts for human review."
 }

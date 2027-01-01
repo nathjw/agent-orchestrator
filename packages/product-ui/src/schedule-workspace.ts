@@ -21,10 +21,54 @@ type ScheduleRecipient = {
 	memoryScope?: string;
 };
 
-export function draftPermission(grant?: { projectId: string; laneId: string; maxDrafts: number; expiresAt: string }) {
+type DraftGrant = { markPending?: boolean; projectId: string; laneId: string; maxDrafts: number; expiresAt: string };
+type Brief = { workerInstructions?: string; draftOnlyInstructions?: string };
+
+// Keep the summary and the daemon's full brief on the same permission.
+// A schedule edit already accounted for by Preview has no alternate brief.
+function draftAccess<T extends DraftGrant>(grant: T | undefined, preview: Brief | undefined, draftOnly: boolean) {
+	if (grant?.markPending && draftOnly) return {
+		draftGrant: { ...grant, markPending: false },
+		instructions: preview?.draftOnlyInstructions ?? preview?.workerInstructions,
+	};
+	return { draftGrant: grant, instructions: preview?.workerInstructions };
+}
+
+type Timer = { rrule: string; timezone: string };
+type ScheduleSettings = ScheduleRecipient & Retention & { displayName: string; enabled: boolean; effort?: string };
+
+// Neither editor renews Pending access. Compare the values that will be
+// saved, excluding inactive controls and whitespace discarded by the host.
+export function editedDraftAccess<T extends DraftGrant>(
+	saved: ScheduleSettings & Timer & { draftGrant?: T; trigger?: { kind: string } } | undefined,
+	next: ScheduleSettings & { savedFile: string | null }, scheduleEdited: boolean, preview?: Brief & Timer,
+) {
+	if (!saved || saved.projectId !== next.projectId) return draftAccess<T>(undefined, preview, false);
+	// Cron and presets can resolve to the same anchored rule. Both editors
+	// save the verified timer. Event edits have no timer preview.
+	const scheduleChanged = preview && saved.trigger?.kind !== "event"
+		? preview.rrule !== saved.rrule || preview.timezone !== saved.timezone
+		: scheduleEdited;
+	const changed = scheduleChanged || saved.enabled !== next.enabled || saved.displayName !== next.displayName.trim() ||
+		saved.prompt !== next.prompt.trim() || (saved.checkpointName || "") !== (next.savedFile || "") ||
+		!!saved.continueConversation !== !!next.continueConversation || !!saved.compactAfterSuccess !== !!next.compactAfterSuccess ||
+		!!saved.useMemories !== !!next.useMemories ||
+		(["harness", "accountId", "model", "effort", "approvalMode", "memoryScope"] as const)
+			.some(key => (saved[key] ?? "") !== (next[key] ?? ""));
+	return draftAccess(saved.draftGrant, preview, changed);
+}
+
+export function launchDraftAccess<T extends DraftGrant>(row: { enabled: boolean; draftGrant?: T }, action: string | undefined,
+	run?: { automationOrigin?: boolean }, preview?: Brief) {
+	if (!row.enabled && row.draftGrant) return { draftGrant: undefined, instructions: undefined };
+	return draftAccess(row.draftGrant, preview, action === "release" || action === "retry" && !!run?.automationOrigin);
+}
+
+export function draftPermission(grant?: DraftGrant) {
 	if (!grant) return "No work items";
 	const { maxDrafts, projectId, laneId, expiresAt } = grant;
-	return `Drafts only · Up to ${maxDrafts} ${maxDrafts === 1 ? "draft" : "drafts"} per run including retries · Project ${projectId} · Lane ${laneId} · Expires ${new Date(expiresAt).toLocaleString()}`;
+	const permission = grant.markPending ? "May mark its own unchanged drafts pending. A running queue can pick them up immediately." : "Drafts only";
+	return `${permission} · Up to ${maxDrafts} ${maxDrafts === 1 ? "draft" : "drafts"} per run including retries · Project ${projectId} · Lane ${laneId} · Expires ${new Date(expiresAt).toLocaleString()}`;
 }
 
 type Retention = { continueConversation?: boolean; compactAfterSuccess?: boolean; checkpointName?: string };

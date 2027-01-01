@@ -2546,7 +2546,7 @@ export interface paths {
         };
         /** Read an unstarted draft or pending item through scoped agent transport */
         get: operations["readWorkQueueDraft"];
-        /** Edit a draft or switch between draft and pending at the supplied revision */
+        /** Edit or transition at a supplied revision. A scheduled worker with permission can only mark its own unchanged draft pending and receives a receipt */
         put: operations["editWorkQueueDraft"];
         post?: never;
         /** Delete a planning draft at the supplied revision; retries return not found */
@@ -7018,6 +7018,8 @@ export interface components {
              * @description Current definition revision reviewed by the operator.
              */
             expectedRevision: number;
+            /** @description Run-now or retry only. Override the pinned draft grant for this run. True permits marking own unchanged drafts pending, false opts out, omission inherits. */
+            markPendingOverride?: boolean;
             /** @description Required only for skip. Maximum 512 bytes. */
             reason?: string;
             /** @description Unique for each decision. Reuse only for identical redelivery. */
@@ -7055,6 +7057,8 @@ export interface components {
             laneId: string;
             /** @description Reviewed lead for proposed Planning tasks only. */
             lead: components["schemas"]["RoleOverride"];
+            /** @description Allow this run to mark only its own untouched Planning drafts pending within the same limits. Off by default. */
+            markPending?: boolean;
             /**
              * Format: int64
              * @description Shared by the occurrence and all its retries.
@@ -7068,9 +7072,19 @@ export interface components {
             createdAt: string;
             hostId: string;
             itemId: string;
+            /**
+             * Format: int64
+             * @description Immutable item revision at creation.
+             */
+            itemRevision: number;
             laneId: string;
             /** @description Item resource relative to the issuing host. */
             link: string;
+            /**
+             * Format: date-time
+             * @description When the original scheduled worker made this draft eligible, independent of later item changes.
+             */
+            markedPendingAt?: null | string;
             originalRunId: string;
             projectId: string;
             requestId: string;
@@ -7110,7 +7124,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             displayName: string;
-            /** @description Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default. */
+            /** @description Optional permission to propose Planning drafts and, if separately enabled, mark them pending. Standalone destinations grant queue access only. Off by default. */
             draftGrant?: components["schemas"]["AutomationDraftGrant"];
             effort?: string;
             enabled: boolean;
@@ -7172,6 +7186,8 @@ export interface components {
             /** Format: int64 */
             attemptCount: number;
             automationId: string;
+            /** @description The pinned event originated in automation. A retry inherits this event and cannot mark drafts pending. */
+            automationOrigin?: boolean;
             checkpoint?: components["schemas"]["AutomationCheckpointResponse"];
             /** Format: date-time */
             claimedAt?: null | string;
@@ -7185,6 +7201,8 @@ export interface components {
             id: string;
             /** Format: date-time */
             leaseExpiresAt?: null | string;
+            /** @description Operator decision for this run only. Omission inherits the pinned draft grant. */
+            markPendingOverride?: null | boolean;
             /** @description Previous revision of this held occurrence before release. */
             releasedFrom?: null | number;
             /** @description Exact commits pinned before checkout, retained after local changes are discarded. */
@@ -7218,6 +7236,7 @@ export interface components {
             /** @description Resolve by release or skip before resuming. */
             held?: boolean;
             id: string;
+            markPendingOverride?: null | boolean;
             /** @description Pinned configuration revision. Absent for legacy runs. */
             revision?: null | number;
             /** Format: date-time */
@@ -7275,7 +7294,7 @@ export interface components {
             /** @description Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history. */
             continueConversation?: boolean;
             displayName: string;
-            /** @description Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default. */
+            /** @description Optional permission to propose Planning drafts and, if separately enabled, mark them pending. Standalone destinations grant queue access only. Off by default. */
             draftGrant?: components["schemas"]["AutomationDraftGrant"];
             effort?: string;
             enabled: boolean;
@@ -8886,7 +8905,7 @@ export interface components {
             continueConversation?: boolean;
             cron?: string;
             displayName: string;
-            /** @description Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default. */
+            /** @description Optional permission to propose Planning drafts and, if separately enabled, mark them pending. Standalone destinations grant queue access only. Off by default. */
             draftGrant?: components["schemas"]["AutomationDraftGrant"];
             effort?: string;
             enabled?: null | boolean;
@@ -10172,7 +10191,7 @@ export interface components {
             /** @description Defaults to five future instants. */
             count?: null | number;
             cron?: null | string;
-            /** @description Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default. */
+            /** @description Optional permission to propose Planning drafts and, if separately enabled, mark them pending. Standalone destinations grant queue access only. Off by default. */
             draftGrant?: components["schemas"]["AutomationDraftGrant"];
             effort?: null | string;
             harness?: null | string;
@@ -10193,6 +10212,8 @@ export interface components {
         PreviewAutomationResponse: {
             /** Format: date-time */
             anchor: string;
+            /** @description Alternate worker instructions when an edit or run restriction removes Pending permission from this preview. */
+            draftOnlyInstructions?: string;
             nextRuns: string[];
             /** @description Worktree scope and configured branches. Commits are fetched and pinned at launch. */
             repositories?: components["schemas"]["AutomationRepositoryResponse"][];
@@ -12049,7 +12070,7 @@ export interface components {
             continueConversation?: null | boolean;
             cron?: null | string;
             displayName?: null | string;
-            /** @description Optional permission to create Planning drafts only. Standalone destinations grant queue access only. Off by default. */
+            /** @description Optional permission to propose Planning drafts and, if separately enabled, mark them pending. Standalone destinations grant queue access only. Off by default. */
             draftGrant?: components["schemas"]["AutomationDraftGrant"];
             effort?: null | string;
             enabled?: null | boolean;
@@ -12328,7 +12349,9 @@ export interface components {
         };
         WorkQueueDraftEditResponse: {
             changedFields: string[];
-            item: components["schemas"]["WorkQueueItem"];
+            item?: components["schemas"]["WorkQueueItem"];
+            /** @description Scheduled workers receive only the immutable approval receipt. */
+            receipt?: components["schemas"]["AutomationDraftReceipt"];
         };
         WorkQueueInspectionResponse: {
             item: components["schemas"]["WorkQueueItem"];

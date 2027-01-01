@@ -35,32 +35,7 @@ func addWorkQueueDraftCommands(parent *cobra.Command, c *commandContext, project
 		return writeJSON(cmd.OutOrStdout(), out)
 	}})
 	parent.AddCommand(newWorkQueueEditCommand(c, project))
-	for _, action := range []struct{ name, help string }{
-		{"mark-pending", "Make a draft eligible to run with its saved settings when authorized"},
-		{"return-to-draft", "Remove pending work from scheduling before pickup so it can be edited"},
-	} {
-		var revision int64
-		cmd := &cobra.Command{
-			Use: action.name + " <item-id>", Short: action.help, Args: taskAgentArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				path, err := draftPath(*project, args[0])
-				if err != nil {
-					return err
-				}
-				if revision < 1 {
-					return usageError{fmt.Errorf("--revision must be positive")}
-				}
-				body := map[string]any{"revision": revision, "transition": action.name}
-				var out any
-				if err := c.putJSON(cmd.Context(), path, body, &out); err != nil {
-					return err
-				}
-				return writeJSON(cmd.OutOrStdout(), out)
-			},
-		}
-		cmd.Flags().Int64Var(&revision, "revision", 0, "Revision from work-queue read (required)")
-		parent.AddCommand(cmd)
-	}
+	addDraftTransitions(parent, c, project, false)
 	var revision int64
 	var yes bool
 	del := &cobra.Command{Use: "delete <item-id>", Short: "Delete an unadmitted draft at an explicit revision", Long: "Delete only a planning draft. Requires confirmation or --yes. A retry after deletion returns WORK_ITEM_NOT_FOUND; it never recreates an item. Revision conflicts require inspection, not automatic retry.", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
@@ -256,4 +231,36 @@ func newWorkQueueEditCommand(c *commandContext, project *string) *cobra.Command 
 	cmd.Flags().StringArrayVar(&keep, "keep-attachment", nil, "Replace retained files with these exact saved paths; repeat as needed")
 	cmd.Flags().BoolVar(&clearFiles, "clear-attachments", false, "Remove all saved attachments (combine with --attach to replace all)")
 	return cmd
+}
+
+func addDraftTransitions(parent *cobra.Command, c *commandContext, project *string, scheduled bool) {
+	for _, action := range []struct{ name, help string }{
+		{"mark-pending", "Make a draft eligible to run with its saved settings when authorized"},
+		{"return-to-draft", "Remove pending work from scheduling before pickup so it can be edited"},
+	} {
+		if scheduled && action.name != "mark-pending" {
+			continue
+		}
+		var revision int64
+		cmd := &cobra.Command{
+			Use: action.name + " <item-id>", Short: action.help, Args: taskAgentArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				path, err := draftPath(*project, args[0])
+				if err != nil {
+					return err
+				}
+				if revision < 1 {
+					return usageError{fmt.Errorf("--revision must be positive")}
+				}
+				body := map[string]any{"revision": revision, "transition": action.name}
+				var out any
+				if err := c.putJSON(cmd.Context(), path, body, &out); err != nil {
+					return err
+				}
+				return writeJSON(cmd.OutOrStdout(), out)
+			},
+		}
+		cmd.Flags().Int64Var(&revision, "revision", 0, "Item revision from the creation receipt or work-queue read (required)")
+		parent.AddCommand(cmd)
+	}
 }

@@ -30,9 +30,16 @@ func decodeDraftGrant(raw string) *domain.AutomationDraftGrant {
 }
 
 // Discovery only. The assigned Chat turn may not exist at launch yet.
-func (s *Store) AutomationDraftOffered(ctx context.Context, host string, id domain.AutomationRunID) bool {
+func (s *Store) AutomationDraftOffered(ctx context.Context, host string, id domain.AutomationRunID) *domain.AutomationDraftGrant {
 	v, err := s.RunVersion(ctx, id)
-	return err == nil && s.draftOffered(ctx, host, v)
+	if err != nil || !s.draftOffered(ctx, host, v) {
+		return nil
+	}
+	run, found, err := s.GetAutomationRun(ctx, id)
+	if err != nil || !found || run.Revision == nil || *run.Revision != v.Revision {
+		return nil
+	}
+	return v.DraftGrant.ForRun(run)
 }
 
 func (s *Store) draftOffered(ctx context.Context, host string, v domain.AutomationVersion) bool {
@@ -82,7 +89,7 @@ func (s *Store) AutomationDraftGrant(ctx context.Context, host string, project d
 }
 
 func draftReceipt(r gen.AutomationDraftReceipt) domain.AutomationDraftReceipt {
-	result := domain.AutomationDraftReceipt{HostID: r.HostID, AutomationID: domain.AutomationID(r.AutomationID), Revision: r.Revision, OriginalRunID: domain.AutomationRunID(r.OriginalRunID), RunID: domain.AutomationRunID(r.RunID), SessionID: domain.SessionID(r.SessionID), ProjectID: domain.ProjectID(r.ProjectID), LaneID: r.LaneID, RequestID: r.RequestID, ItemID: r.ItemID, CreatedAt: r.CreatedAt}
+	result := domain.AutomationDraftReceipt{ItemRevision: domain.AutomationDraftCreationRevision, HostID: r.HostID, AutomationID: domain.AutomationID(r.AutomationID), Revision: r.Revision, OriginalRunID: domain.AutomationRunID(r.OriginalRunID), RunID: domain.AutomationRunID(r.RunID), SessionID: domain.SessionID(r.SessionID), ProjectID: domain.ProjectID(r.ProjectID), LaneID: r.LaneID, RequestID: r.RequestID, ItemID: r.ItemID, CreatedAt: r.CreatedAt}
 	result.Link = result.ItemLink()
 	return result
 }
@@ -94,7 +101,9 @@ func (s *Store) ListAutomationDraftReceipts(ctx context.Context, id domain.Autom
 	}
 	out := make([]domain.AutomationDraftReceipt, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, draftReceipt(r))
+		receipt := draftReceipt(r.AutomationDraftReceipt)
+		receipt.MarkedPendingAt = queueTime(r.MarkedPendingAt)
+		out = append(out, receipt)
 	}
 	return out, nil
 }
@@ -156,4 +165,79 @@ func reserveAutomationDraft(ctx context.Context, q *gen.Queries, host, request s
 	receipt := draftReceipt(row)
 	item.DraftReceipt = &receipt
 	return false, nil
+}
+
+// Check at broker entry (including cached responses), before reading the
+// draft, and again with the writer held. Never trust the CLI discovery hint.
+func (s *Store) AutomationPendingReceipt(ctx context.Context, host string, project domain.ProjectID, id string) (domain.AutomationDraftReceipt, error) {
+	receipt, _, err := activePendingReceipt(ctx, s.qr, host, project, id)
+	return receipt, err
+}
+
+func activePendingReceipt(ctx context.Context, q *gen.Queries, host string, project domain.ProjectID, id string) (domain.AutomationDraftReceipt, *domain.AutomationDraftGrant, error) {
+	var empty domain.AutomationDraftReceipt
+	row, err := q.GetAutomationDraftReceipt(ctx, gen.GetAutomationDraftReceiptParams{ItemID: id, SessionID: caller.AgentSession(ctx), ProjectID: string(project)})
+	if errors.Is(err, sql.ErrNoRows) {
+		return empty, nil, domain.ErrAutomationDraftDenied
+	}
+	if err != nil {
+		return empty, nil, err
+	}
+	d := row.AutomationDraftReceipt
+	g, r, err := activeDraftGrant(ctx, q, host, project, d.LaneID, time.Now().UTC())
+	if err != nil {
+		return empty, nil, err
+	}
+	if d.HostID != host || d.RunID != string(r.ID) || d.AutomationID != string(r.AutomationID) || d.Revision != r.Revision {
+		return empty, nil, domain.ErrAutomationDraftDenied
+	}
+	run := domain.AutomationRun{ReleasedFrom: nullInt64Ptr(r.ReleasedFrom)}
+	if r.MarkPendingOverride.Valid {
+		run.MarkPendingOverride = &r.MarkPendingOverride.Bool
+	}
+	if r.EventInput != "" && (json.Unmarshal([]byte(r.EventInput), &run.Event) != nil || run.Event == nil) {
+		return empty, nil, domain.ErrAutomationDraftDenied
+	}
+	g = g.ForRun(run)
+	if !g.MarkPending {
+		return empty, nil, domain.ErrAutomationDraftDenied
+	}
+	receipt := draftReceipt(d)
+	receipt.MarkedPendingAt = queueTime(row.MarkedPendingAt)
+	return receipt, g, nil
+}
+
+func (s *Store) TransitionAutomationDraft(ctx context.Context, item *domain.WorkQueueItem, actor domain.SessionID, host string) error {
+	if !caller.HasAutomationScope(ctx) || host == "" || actor == "" || string(actor) != caller.AgentSession(ctx) ||
+		item.Revision != domain.AutomationDraftCreationRevision || item.Draft {
+		return domain.ErrAutomationDraftDenied
+	}
+	return s.editWorkQueueItem(ctx, item, actor, true, host)
+}
+
+func checkAutomationDraft(ctx context.Context, q *gen.Queries, old gen.WorkQueueItem, item *domain.WorkQueueItem, g *domain.AutomationDraftGrant) error {
+	d := item.DraftReceipt
+	settings, err := json.Marshal(g.Settings())
+	if err != nil {
+		return err
+	}
+	if old.RaisedBySessionID != string(d.SessionID) || old.RaisedByRunID != string(d.RunID) ||
+		old.LaneID != d.LaneID || item.LaneID != d.LaneID || old.SettingsJson != string(settings) ||
+		!reflect.DeepEqual(item.Settings, g.Settings()) || item.WorkflowReaderKey != "" ||
+		old.CreationHash != domain.AutomationDraftFingerprint(d.ProjectID, d.LaneID, old.Title, old.Prompt, old.Category) ||
+		item.Title != old.Title || item.Prompt != old.Prompt || item.Category != old.Category ||
+		len(item.DependencyIDs) != 0 || len(item.Attachments) != 0 || item.TaskGroupChange != nil || item.Parallelisable {
+		return domain.ErrAutomationDraftDenied
+	}
+	// The creation receipt has already consumed one slot. Promotions are
+	// one-to-one with receipts and share the occurrence and rolling limits.
+	now := time.Now().UTC()
+	volume, err := q.AutomationDraftVolume(ctx, gen.AutomationDraftVolumeParams{OriginalRunID: string(d.OriginalRunID), AutomationID: string(d.AutomationID), CreatedAt: now.Add(-24 * time.Hour)})
+	if err != nil {
+		return err
+	}
+	if volume.Occurrence > g.MaxDrafts || volume.Recent > 50 || !g.ExpiresAt.After(now) {
+		return domain.ErrAutomationDraftDenied
+	}
+	return nil
 }

@@ -4,7 +4,7 @@ import { AttemptReview } from "../../packages/product-ui/src/AttemptReview";
 import { nextFile, reportsPolicy, saveFailed } from "../../packages/product-ui/src/schedule-file";
 import { checkpointActions, actionLabels, changed, controlConflict, decision, effects, findReceipt, launches, matches, newRun, runActions, unknownResult,
 	type Action, type Decision } from "../../packages/product-ui/src/automation-control";
-import { conversationSummary, disposable, draftPermission, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
+import { conversationSummary, disposable, draftPermission, launchDraftAccess, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
 import { historyPage, readAutomation, readRun, validRun, type Schedule } from "./automationModel";
 import { useSchedulePreview } from "./AutomationEditor";
 import { LaunchFacts } from "./AutomationVersions";
@@ -73,6 +73,7 @@ export function AutomationControls({ client, row, target, nav, agent, detail, re
 	const event = row.trigger?.kind === "event";
 	const preview = useSchedulePreview(launch && !event && !checking && agent.canPreview ? client : undefined, row.revision, row.timezone,
 		{ ...selectionOf(row), ...workspaceFields(row.projectId), count: 1, automationId: row.id }, row.checkpointGeneration);
+	const { draftGrant, instructions } = launchDraftAccess(row, action, run, preview.value);
 	const prior = run?.retryContext;
 	const evidence = useLive(prior && action === "retry" && !checking ? client : undefined, target.projectId,
 		JSON.stringify([target.automationId, prior]), (api, signal) => readRun(api, signal, target, {
@@ -196,9 +197,9 @@ export function AutomationControls({ client, row, target, nav, agent, detail, re
 					<p>Saved file · {nextFile(row)}</p>
 					<small>{reportsPolicy}</small>
 					<p><strong>{conversation.title}</strong> · {conversation.detail} {nextConversation(row, row.latestRun)}</p>
-					<p>{draftPermission(row.draftGrant)}</p>
+					<p>{draftPermission(draftGrant)}</p>
 					<p>Automatic publishing, Auto Review and Auto Merge off. {disposable}</p>
-					{preview.value?.workerInstructions && <details><summary>Added by AO</summary>{preview.value.workerInstructions}</details>}
+					{instructions && <details><summary>Added by AO</summary>{instructions}</details>}
 					{(agent.issue || preview.error) && <p role="alert">{agent.issue || preview.error?.body?.message || "Couldn’t verify settings."}</p>}
 				</>}
 				{action === "run-now" && event ?

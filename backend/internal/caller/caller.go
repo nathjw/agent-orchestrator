@@ -115,9 +115,21 @@ func InvocationDraftProject(method, uri string) (string, bool) {
 	return project, method == http.MethodPost && ok && raise && project != "" && !strings.ContainsAny(project, "/%\\?#") && !strings.Contains(project, "..")
 }
 
+// InvocationPendingDraft identifies the canonical transition route. Both
+// the broker and the queue must also check the body and signed live grant.
+func InvocationPendingDraft(method, uri string) (project, item string, ok bool) {
+	path, prefix := strings.CutPrefix(uri, "/api/v1/projects/")
+	project, item, split := strings.Cut(path, "/work-queue/drafts/")
+	return project, item, method == http.MethodPut && prefix && split &&
+		project != "" && item != "" && len(item) <= maxLen && !strings.ContainsAny(project+item, "/%\\?#") && !strings.Contains(uri, "..")
+}
+
 // InvocationRoute scopes AO integrations to the authenticated session. No
 // Chat permission level grants queue, workflow, publishing or review rights.
 func InvocationRoute(method, uri, id string) bool {
+	if _, _, ok := InvocationPendingDraft(method, uri); ok {
+		return true
+	}
 	if _, ok := InvocationDraftProject(method, uri); ok {
 		return true
 	}

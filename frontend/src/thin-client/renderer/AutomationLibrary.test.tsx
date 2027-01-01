@@ -1965,6 +1965,65 @@ it.each([
 	expect(previews.some(p => p.projectId === "demo")).toBe(false);
 });
 
+const pendingGrant = { markPending: true, hostId: "a", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } };
+const grantPreview = { ...preview, workerInstructions: "Use ao work-queue mark-pending", draftOnlyInstructions: "Leave drafts for human review." };
+
+it("keeps the pickup warning and full brief when Cron resolves to the saved daily timer", async () => {
+	const { user, server, previews, writes } = await authoring({ ...standalone, draftGrant: pendingGrant });
+	server.preview.mockImplementation(async body => json(body.cron === "0 10 * * *" ?
+		{ ...preview, rrule: standalone.rrule.replace("BYHOUR=9", "BYHOUR=10"), workerInstructions: grantPreview.draftOnlyInstructions } :
+		grantPreview));
+	await user.click(await screen.findByText("Edit"));
+	await user.click(button("Repeat"));
+	await user.click(await screen.findByRole("menuitem", { name: "Cron" }));
+	const summary = screen.getByRole("complementary");
+	for (const [cron, equivalent] of [["0 10 * * *", false], ["0 9 * * *", true]] as const) {
+		input("Five-field cron", cron);
+		await waitFor(() => expect(button("Save changes")).toBeEnabled());
+		expect(previews.at(-1)).toMatchObject({ cron });
+		expect(summary).toHaveTextContent(equivalent ? "pick them up immediately" : "Drafts only");
+		await user.click(button("Preview full brief"));
+		const brief = screen.getByRole("dialog");
+		expect(brief).toHaveTextContent(equivalent ? "ao work-queue mark-pending" : "Leave drafts for human review");
+		back();
+	}
+	await user.click(button("Save changes"));
+	await waitFor(() => expect(writes).toHaveLength(1));
+	expect(writes[0]).toEqual({ requestId: expect.any(String), expectedRevision: 1, rrule: standalone.rrule });
+});
+
+it.each(["Instructions", "Time zone"])("shows the effective Pending permission when editing %s", async field => {
+	const { user, server, writes } = await authoring({ ...standalone, harness: "codex", approvalMode: "default",
+		continueConversation: true, draftGrant: pendingGrant }, continuationCaps);
+	server.preview.mockImplementation(async body => json(body.timezone ? { ...preview, timezone: body.timezone,
+		workerInstructions: grantPreview.draftOnlyInstructions } : grantPreview));
+	await user.click(await screen.findByText("Edit"));
+	const summary = screen.getByRole("complementary");
+	await screen.findByLabelText("Week from next occurrence");
+	expect(summary).toHaveTextContent("pick them up immediately");
+	await user.click(button("Preview full brief"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("ao work-queue mark-pending");
+	back();
+	input(field, field === "Instructions" ? "Read today's changes" : "Australia/Brisbane");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(summary).toHaveTextContent("Drafts only");
+	expect(summary).not.toHaveTextContent("pick them up immediately");
+	await user.click(button("Preview full brief"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Leave drafts for human review");
+	expect(screen.getByRole("dialog")).not.toHaveTextContent("mark-pending");
+	back();
+	if (field === "Instructions") {
+		await user.click(button("Save changes"));
+		expect(screen.getByRole("dialog")).toHaveTextContent("Drafts only");
+		await user.click(button("Keep checkpoint"));
+		await waitFor(() => expect(writes).toHaveLength(1));
+		expect(writes[0]).not.toHaveProperty("draftGrant");
+	} else {
+		input(field, "UTC");
+		await waitFor(() => expect(summary).toHaveTextContent("pick them up immediately"));
+	}
+});
+
 it.each(["prompt", "memories", "workspace", "chat and file"])("reviews continued chat before a %s edit", async edit => {
 	const caps = { ...capabilities, agents: [{ ...codex, continueConversation: true }], workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
 	const initial = { ...standalone, harness: "codex", approvalMode: "default", continueConversation: true,
@@ -2001,8 +2060,9 @@ it.each(["prompt", "memories", "workspace", "chat and file"])("reviews continued
 	else expect(writes[0]).toMatchObject({ prompt: "Check updated files" });
 });
 
-async function invocationLibrary(accountId = "work", { file = false, checkpointPreview, ...overrides }: Partial<Automation> & {
+async function invocationLibrary(accountId = "work", { file = false, checkpointPreview, automationOrigin, ...overrides }: Partial<Automation> & {
 	file?: boolean;
+	automationOrigin?: boolean;
 	checkpointPreview?: () => Promise<Response>;
 } = {}) {
 	const item = { ...standalone, enabled: false, revision: 3, harness: "codex", approvalMode: "default", accountId, useMemories: true, memoryScope: "host", ...overrides };
@@ -2013,7 +2073,7 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 	const run = { id: "original", automationId: item.id, status: "failed" as const, scheduledFor: item.createdAt,
 		attemptCount: 1, sessionId: "worker", revision: 1 };
 	const old = { ...saved, effort: "high", revision: 1, useMemories: false, memoryScope: "" };
-	const original: RunDetail = { run: { ...run, createdAt: item.createdAt, updatedAt: item.createdAt }, settings: old,
+	const original: RunDetail = { run: { ...run, ...(automationOrigin && { source: "event", automationOrigin }), createdAt: item.createdAt, updatedAt: item.createdAt }, settings: old,
 		turn: { id: run.id, sessionId: "worker", turnId: "turn-1", outcome: "failed", truncated: false, artifacts: [],
 			startedAt: item.createdAt, finishedAt: item.updatedAt, error: "Scheduled Chat unexpectedly requested human approval or input." } };
 	const history = [original];
@@ -2094,19 +2154,22 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 
 const dialogAction = (name: string) => within(screen.getByRole("dialog")).getByRole("button", { name });
 
-it("discloses draft-only access for a manual event launch without a timer preview", async () => {
+it.each([false, true])("discloses markPending=%s for a manual event launch and full brief", async markPending => {
+	const permission = markPending ? "May mark its own unchanged drafts pending" : "Drafts only";
 	const { user } = await invocationLibrary("work", {
 		file: true, enabled: true, rrule: "", timezone: "",
 		trigger: { kind: "event", source: "ao.task.completed", scope: "lab-0", match: "all", permission: "automation.task-completions.read", filters: [] },
-		draftGrant: { hostId: "a", projectId: "app.api", laneId: "triage", maxDrafts: 2, expiresAt: "2030-01-01T00:00:00Z", lead: { agent: "codex" } },
+		draftGrant: { ...pendingGrant, markPending },
 	});
 	await user.click(button("Run now"));
 	const modal = screen.getByRole("dialog");
-	expect(modal).toHaveTextContent(/Drafts only.*2 drafts.*app\.api.*triage/);
+	expect(modal).toHaveTextContent(permission);
+	expect(modal).toHaveTextContent(/2 drafts.*app\.api.*triage/);
+	expect(modal.textContent?.includes("pick them up immediately")).toBe(markPending);
 	expect(modal).not.toHaveTextContent("No work items");
 	await user.click(within(modal).getByRole("button", { name: "Preview full brief" }));
 	const brief = screen.getAllByRole("dialog").at(-1)!;
-	expect(brief).toHaveTextContent("Drafts only");
+	expect(brief).toHaveTextContent(permission);
 	expect(brief).toHaveTextContent("read the last successful version of state.json");
 	expect(brief).not.toHaveTextContent("Work items, automatic publishing");
 });
@@ -2138,6 +2201,34 @@ it("checks lost manual and stop replies by request and attempt without re-dispat
 	await screen.findByText(/Stop requested. Waiting/);
 	expect(writes).toHaveLength(2);
 	expect(writes[1]).toEqual({ path: path + "/automation-1/runs/manual/stop", body: { expectedAttempt: 0, expectedRevision: 3, requestId: expect.any(String) } });
+});
+
+it.each([false, true])("discloses the current markPending=%s grant when confirming a retry", async markPending => {
+	const { user } = await invocationLibrary("work", {
+		enabled: true,
+		draftGrant: { ...pendingGrant, markPending },
+	});
+	await user.click(await screen.findByRole("button", { name: /unexpectedly requested/ }));
+	await screen.findByText(/No approval is pending/);
+	await user.click(button("Retry run"));
+	const modal = screen.getByRole("dialog");
+	expect(modal).toHaveTextContent(markPending ? "May mark its own unchanged drafts pending" : "Drafts only");
+	expect(modal.textContent?.includes("pick them up immediately")).toBe(markPending);
+});
+
+it("limits an automation-originated retry while allowing Run now on the same event schedule", async () => {
+	const { user } = await invocationLibrary("work", {
+		automationOrigin: true, enabled: true, draftGrant: pendingGrant, rrule: "", timezone: "",
+		trigger: { kind: "event", source: "ao.run.created", scope: "host", match: "all", filters: [] },
+	});
+	await user.click(button("Run now"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("pick them up immediately");
+	await user.click(dialogAction("Cancel"));
+	await user.click(await screen.findByRole("button", { name: /unexpectedly requested/ }));
+	await screen.findByText(/No approval is pending/);
+	await user.click(button("Retry run"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Drafts only");
+	expect(screen.getByRole("dialog")).not.toHaveTextContent("pick them up immediately");
 });
 
 it("compares the original turn, keeps its history and opens it from a retry", async () => {
@@ -2508,12 +2599,14 @@ it.each([false, true])("changes conversation policy independently of a saved fil
 
 it.each([false, true])("retries a compaction-only edit after a newer model saves a turn (previously on=%s)", async on => {
 	const initial = { ...standalone, harness: "codex", approvalMode: "default", accountId: account.id,
-		continueConversation: true, compactAfterSuccess: on };
+		continueConversation: true, compactAfterSuccess: on, draftGrant: pendingGrant };
 	const { user, server, writes } = await authoring(initial, continuationCaps);
 	server.accounts.mockImplementation(() => json({ accounts: [account] }));
 	await user.click(button("Edit"));
+	expect(screen.getByRole("complementary")).toHaveTextContent("pick them up immediately");
 	await user.click(screen.getByRole("switch", { name: "Compact after each run" }));
 	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(screen.getByRole("complementary")).toHaveTextContent("Drafts only");
 	server.save.mockRejectedValueOnce(new TypeError("PATCH lost"));
 	await user.click(button("Save changes"));
 	if (on) {

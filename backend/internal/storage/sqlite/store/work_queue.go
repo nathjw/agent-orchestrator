@@ -433,7 +433,7 @@ func (s *Store) ListActiveWorkQueueItems(ctx context.Context, project domain.Pro
 
 // EditWorkQueueItem fences mutable briefs against concurrent claims and edits.
 func (s *Store) EditWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) error {
-	return s.editWorkQueueItem(ctx, &item, "", false)
+	return s.editWorkQueueItem(ctx, &item, "", false, "")
 }
 
 // EditWorkQueueDraft checks eligibility and actor in the same transaction as the write.
@@ -441,7 +441,7 @@ func (s *Store) EditWorkQueueDraft(ctx context.Context, item *domain.WorkQueueIt
 	if actor == "" {
 		return domain.ErrWorkQueueConflict
 	}
-	return s.editWorkQueueItem(ctx, item, actor, false)
+	return s.editWorkQueueItem(ctx, item, actor, false, "")
 }
 
 // TransitionWorkQueueDraft requires the opposite draft flag at the reviewed revision.
@@ -449,10 +449,13 @@ func (s *Store) TransitionWorkQueueDraft(ctx context.Context, item *domain.WorkQ
 	if actor == "" {
 		return domain.ErrWorkQueueConflict
 	}
-	return s.editWorkQueueItem(ctx, item, actor, true)
+	return s.editWorkQueueItem(ctx, item, actor, true, "")
 }
 
-func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueItem, actor domain.SessionID, transition bool) error {
+func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueItem, actor domain.SessionID, transition bool, host string) error {
+	if caller.HasAutomationScope(ctx) != (host != "") {
+		return domain.ErrAutomationDraftDenied
+	}
 	if item.Category == "" {
 		item.Category = "other"
 	}
@@ -478,6 +481,18 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "edit pending queue item", func(q *gen.Queries) error {
+		var grant *domain.AutomationDraftGrant
+		if host != "" {
+			receipt, g, err := activePendingReceipt(ctx, q, host, item.ProjectID, item.ID)
+			if err != nil {
+				return err
+			}
+			item.DraftReceipt = &receipt
+			if receipt.MarkedPendingAt != nil {
+				return nil
+			}
+			grant = g
+		}
 		old, err := q.GetWorkQueueItem(ctx, item.ID)
 		if actor != "" && errors.Is(err, sql.ErrNoRows) {
 			return domain.ErrWorkQueueConflict
@@ -507,7 +522,11 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 			} else if !old.Draft || !item.Draft {
 				return domain.ErrWorkQueueConflict
 			}
-			if err := authorizeDraftActor(ctx, q, item.ProjectID, actor); err != nil {
+			if grant != nil {
+				if err := checkAutomationDraft(ctx, q, old, item, grant); err != nil {
+					return err
+				}
+			} else if err := authorizeDraftActor(ctx, q, item.ProjectID, actor); err != nil {
 				return err
 			}
 		}
@@ -535,6 +554,14 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 			}
 			saved.TaskType = saved.TaskType.WithDefault()
 			item.Settings = saved
+		}
+		if grant != nil {
+			n, err := q.PromoteAutomationDraft(ctx, gen.PromoteAutomationDraftParams{ID: item.ID, ProjectID: string(item.ProjectID), LaneID: item.LaneID, UpdatedAt: item.UpdatedAt})
+			if err := queueChanged(n, err); err != nil {
+				return err
+			}
+			item.DraftReceipt.MarkedPendingAt = &item.UpdatedAt
+			return recordDraftEdit(ctx, q, item, actor)
 		}
 		data, err := json.Marshal(item.Settings)
 		if err != nil {
@@ -573,10 +600,14 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 			if err := loadWorkQueueItemRelations(ctx, q, item); err != nil {
 				return err
 			}
-			return q.RecordWorkQueueDraftMutation(ctx, gen.RecordWorkQueueDraftMutationParams{ItemID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, Action: "edit", ActorSessionID: string(actor), CreatedAt: item.UpdatedAt})
+			return recordDraftEdit(ctx, q, item, actor)
 		}
 		return nil
 	})
+}
+
+func recordDraftEdit(ctx context.Context, q *gen.Queries, item *domain.WorkQueueItem, actor domain.SessionID) error {
+	return q.RecordWorkQueueDraftMutation(ctx, gen.RecordWorkQueueDraftMutationParams{ItemID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, Action: "edit", ActorSessionID: string(actor), CreatedAt: item.UpdatedAt})
 }
 
 func authorizeDraftActor(ctx context.Context, q *gen.Queries, project domain.ProjectID, actor domain.SessionID) error {

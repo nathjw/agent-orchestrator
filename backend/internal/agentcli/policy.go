@@ -346,6 +346,23 @@ func (b *Broker) authorizeAutomation(ctx context.Context, actor domain.SessionRe
 		actor.IsTerminated || actor.CreatedAt.IsZero() || p.ReviewID != "" || in.Headers.Get("X-AO-Side-Conversation") != "" || !caller.InvocationRoute(in.Method, in.Path, p.SessionID) {
 		return denied
 	}
+	if project, id, ok := caller.InvocationPendingDraft(in.Method, in.Path); ok {
+		var body struct {
+			Revision   int64  `json:"revision"`
+			Transition string `json:"transition"`
+		}
+		store, ok := b.store.(interface {
+			AutomationPendingReceipt(context.Context, string, domain.ProjectID, string) (domain.AutomationDraftReceipt, error)
+		})
+		if !ok || b.HostID == "" || readJSON(in.Body, &body) != nil || body.Transition != "mark-pending" || body.Revision != domain.AutomationDraftCreationRevision {
+			return denied
+		}
+		signed := caller.WithAutomationIdentity(ctx, p.SessionID, p.ProjectID, p.Epoch, p.AutomationRunID)
+		if _, err := store.AutomationPendingReceipt(signed, b.HostID, domain.ProjectID(project), id); err != nil {
+			return denied
+		}
+		return nil
+	}
 	if project, ok := caller.InvocationDraftProject(in.Method, in.Path); ok {
 		var body struct {
 			ClientRequestID string `json:"clientRequestId"`

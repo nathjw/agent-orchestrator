@@ -111,6 +111,13 @@ func (c *AutomationsController) capabilities(w http.ResponseWriter, r *http.Requ
 	})
 }
 
+// An omitted override inherits the saved grant. Explicit null must never
+// select that behavior through encoding/json's nil pointer handling.
+func (in *AutomationControlRequest) UnmarshalJSON(data []byte) error {
+	type plain AutomationControlRequest
+	return decodeStrictObject(data, (*plain)(in), "expectedgeneration", "expectedattempt")
+}
+
 func validAutomationBody(w http.ResponseWriter, r *http.Request, out any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
@@ -143,9 +150,10 @@ func (c *AutomationsController) preview(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, PreviewAutomationResponse{
-		WorkerInstructions: result.WorkerInstructions,
-		Repositories:       automationRepositories(result.Repositories),
-		RRule:              result.RRuleText, Timezone: result.Timezone, Anchor: result.Anchor,
+		WorkerInstructions:    result.WorkerInstructions,
+		DraftOnlyInstructions: result.DraftOnlyInstructions,
+		Repositories:          automationRepositories(result.Repositories),
+		RRule:                 result.RRuleText, Timezone: result.Timezone, Anchor: result.Anchor,
 		NextRuns: result.NextRuns,
 	})
 }
@@ -362,8 +370,8 @@ func automationResponse(rec domain.Automation) AutomationResponse {
 }
 func automationRunSummaryResponse(run domain.AutomationRun) AutomationRunSummaryResponse {
 	response := AutomationRunSummaryResponse{
-		Checkpoint: (*AutomationCheckpointResponse)(run.Checkpoint),
-		Source:     run.Source, StopRequested: run.StopRequested, AttemptCount: run.AttemptCount,
+		Checkpoint:          (*AutomationCheckpointResponse)(run.Checkpoint),
+		MarkPendingOverride: run.MarkPendingOverride, Source: run.Source, StopRequested: run.StopRequested, AttemptCount: run.AttemptCount,
 		Held: run.Held, Stage: run.Stage, Revision: run.Revision, ID: string(run.ID), Status: string(run.Status),
 		ScheduledFor: run.ScheduledFor, ErrorMessage: run.ErrorMessage, StartedAt: run.StartedAt,
 		FinishedAt: run.FinishedAt,
@@ -375,8 +383,9 @@ func automationRunSummaryResponse(run domain.AutomationRun) AutomationRunSummary
 }
 func automationRunResponse(run domain.AutomationRun) AutomationRunResponse {
 	response := AutomationRunResponse{
-		Checkpoint: (*AutomationCheckpointResponse)(run.Checkpoint),
-		Source:     run.Source, RequestID: run.RequestID, RetryOf: string(run.RetryOf), ReleasedFrom: run.ReleasedFrom, StopRequested: run.StopRequested,
+		AutomationOrigin:    run.Event != nil && run.Event.AutomationOrigin(),
+		Checkpoint:          (*AutomationCheckpointResponse)(run.Checkpoint),
+		MarkPendingOverride: run.MarkPendingOverride, Source: run.Source, RequestID: run.RequestID, RetryOf: string(run.RetryOf), ReleasedFrom: run.ReleasedFrom, StopRequested: run.StopRequested,
 		Repositories: automationRepositories(run.Repositories),
 		Held:         run.Held, Stage: run.Stage, Revision: run.Revision, ID: string(run.ID), AutomationID: string(run.AutomationID),
 		ScheduledFor: run.ScheduledFor, Status: string(run.Status), AttemptCount: run.AttemptCount,
@@ -483,7 +492,7 @@ func (c *AutomationsController) control(action string) http.HandlerFunc {
 			return
 		}
 		res, err := c.Svc.Control(r.Context(), req.RequestID, domain.AutomationControl{
-			Action: action, AutomationID: domain.AutomationID(chi.URLParam(r, "automationId")), RunID: domain.AutomationRunID(chi.URLParam(r, "runId")),
+			MarkPendingOverride: req.MarkPendingOverride, Action: action, AutomationID: domain.AutomationID(chi.URLParam(r, "automationId")), RunID: domain.AutomationRunID(chi.URLParam(r, "runId")),
 			ExpectedRevision: req.ExpectedRevision, ExpectedGeneration: req.ExpectedGeneration, ExpectedAttempt: req.ExpectedAttempt, Reason: req.Reason,
 		})
 		if err != nil {

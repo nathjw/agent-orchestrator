@@ -92,6 +92,9 @@ func (s *Service) Control(ctx context.Context, key string, cmd domain.Automation
 
 func validateControl(cmd *domain.AutomationControl) error {
 	invalid := apierr.Invalid("INVALID_AUTOMATION_CONTROL", "Provide the confirmed revision, selected attempt for run operations and a reason only for skip", nil)
+	if cmd.MarkPendingOverride != nil && cmd.Action != domain.AutomationRunNow && cmd.Action != domain.AutomationRetryRun {
+		return invalid
+	}
 	if cmd.ExpectedRevision < 1 || cmd.Action != domain.AutomationSkip && cmd.Reason != "" {
 		return invalid
 	}
@@ -120,6 +123,9 @@ func validateControl(cmd *domain.AutomationControl) error {
 
 func (s *Service) prepareControl(ctx context.Context, cmd domain.AutomationControl, a domain.Automation) (domain.AutomationRun, error) {
 	var next domain.AutomationRun
+	if cmd.MarkPendingOverride != nil && (!domain.RestrictedAutomation(a.Target) || a.DraftGrant == nil || *cmd.MarkPendingOverride && !a.Enabled) {
+		return next, apierr.Invalid("INVALID_DRAFT_GRANT", "Pending overrides require a reviewed draft grant on this schedule and an enabled schedule to opt in", nil)
+	}
 	if cmd.Action == domain.AutomationRunNow || cmd.Action == domain.AutomationRetryRun || cmd.Action == domain.AutomationRelease {
 		if domain.RestrictedAutomation(a.Target) {
 			if err := s.validateRestricted(ctx, a); err != nil {

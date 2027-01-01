@@ -404,14 +404,30 @@ tasks. Substitute the host, project, lane, model and expiry before use.
 }
 ```
 
-The active worker may use only `ao work-queue raise` with the given project
+The active worker can use `ao work-queue raise` with the given project
 and lane, a stable request ID, title, description and optional category.
-The operator reviews the proposal before pickup. Drafts start with publishing,
+By default, the operator reviews each proposal before pickup. Drafts start with publishing,
 Auto Review and Auto Merge off. Run details retain `drafts` receipts with
 host-relative item links even when the worker fails. Repeating a proposal
 during a retry returns the original receipt, including after deletion. The
 limit of 1–10 covers the occurrence and its retries. Each automation may
 create up to 50 drafts in a rolling 24 hours.
+
+To let the worker mark its own unchanged drafts pending, include
+`"markPending": true` in the reviewed `draftGrant`. When editing a schedule,
+resubmit the grant to renew that permission. For a single **Run now** or
+**Retry**, include `"markPendingOverride": true` or `false` alongside
+`expectedRevision` and `requestId` in the operator request. Omission inherits
+the saved choice. An override requires a saved draft grant and applies only
+to the newly queued run. Held work released against a new revision and events
+originating from automation cannot use this permission.
+
+Use the creation receipt's `itemId`, `projectId` and `itemRevision` with
+`ao work-queue mark-pending ITEM_ID --project PROJECT_ID --revision ITEM_REVISION`.
+The queue must already be running and the lane unpaused. Pickup may be immediate.
+Only the creating session's active turn can promote a draft. Repeating that
+request returns the approval receipt. Run details retain `markedPendingAt`
+even if the worker fails or someone subsequently edits or removes the item.
 
 PATCH with `revokeDraftGrant: true`, `expectedRevision` and a fresh `requestId`
 to revoke. A new revision invalidates the previous run's grant immediately.

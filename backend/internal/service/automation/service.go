@@ -485,6 +485,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 				return domain.Automation{}, err
 			}
 		}
+		clearUnrenewedPending(&rec, original, input.DraftGrant)
 	}
 	if req.ID != "" {
 		unchanged := rec == original
@@ -558,8 +559,9 @@ type PreviewInput struct {
 // partial edits that inherit the target from an existing definition.
 type PreviewResult struct {
 	Schedule
-	WorkerInstructions string
-	Repositories       []domain.AutomationRepository
+	WorkerInstructions    string
+	DraftOnlyInstructions string
+	Repositories          []domain.AutomationRepository
 }
 
 // Preview is read-only. It uses the same clock, edit semantics and recurrence
@@ -610,7 +612,6 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 		if err := s.validateDraftGrant(ctx, rec); err != nil {
 			return PreviewResult{}, err
 		}
-		result.WorkerInstructions += draftInstructions(rec.DraftGrant)
 		rec.Kind = domain.KindWorker
 		if input.Harness != nil && *input.Harness != rec.Harness {
 			rec.Harness = *input.Harness
@@ -633,10 +634,10 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 			rec.AccountID = *input.AccountID
 		}
 		if input.Model != nil {
-			rec.Model = *input.Model
+			rec.Model = strings.TrimSpace(*input.Model)
 		}
 		if input.Effort != nil {
-			rec.Effort = *input.Effort
+			rec.Effort = strings.TrimSpace(*input.Effort)
 		}
 		if checkpointWorkspaceChanged(original, rec) {
 			if rec.CheckpointHead != nil {
@@ -664,6 +665,19 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 	schedule, err := scheduleForEdit(rec, input.RRule, input.Cron, input.Timezone, s.clock().UTC())
 	if err != nil {
 		return PreviewResult{}, err
+	}
+	if domain.RestrictedAutomation(rec.Target) {
+		rec.RRuleText, rec.Timezone = schedule.RRuleText, schedule.Timezone
+		clearUnrenewedPending(&rec, original, input.DraftGrant)
+		// The timer preview does not see every edit (for example, a prompt
+		// change) or the event carried by a retry. Supply the restricted
+		// brief too so clients never have to rewrite worker instructions.
+		if g := rec.DraftGrant; g != nil && g.MarkPending {
+			drafts := *g
+			drafts.MarkPending = false
+			result.DraftOnlyInstructions = result.WorkerInstructions + draftInstructions(&drafts)
+		}
+		result.WorkerInstructions += draftInstructions(rec.DraftGrant)
 	}
 	if rec.Target == domain.AutomationWorktree {
 		result.Repositories, err = s.previewWorktree(ctx, rec.ProjectID)

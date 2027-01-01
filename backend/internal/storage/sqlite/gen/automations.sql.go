@@ -258,7 +258,7 @@ func (q *Queries) AutomationCompactionTurn(ctx context.Context, arg AutomationCo
 }
 
 const automationFeed = `-- name: AutomationFeed :many
-SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding FROM automation_runs
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding, mark_pending_override FROM automation_runs
 WHERE sequence < ?1
 ORDER BY sequence DESC LIMIT ?2
 `
@@ -310,6 +310,7 @@ func (q *Queries) AutomationFeed(ctx context.Context, arg AutomationFeedParams) 
 			&i.EventInput,
 			&i.Checkpoint,
 			&i.ConversationBinding,
+			&i.MarkPendingOverride,
 		); err != nil {
 			return nil, err
 		}
@@ -430,7 +431,7 @@ WHERE automation_runs.id=? AND attempt_count=? AND stop_requested AND status IN 
         AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.automation_run_id=automation_runs.id))
     OR (NOT standalone AND worktree_project_id='' AND EXISTS (SELECT 1 FROM sessions s
         WHERE s.id=automation_runs.session_id AND s.automation_run_id=automation_runs.id AND s.is_terminated)))
-RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding, mark_pending_override
 `
 
 type CancelAutomationRunParams struct {
@@ -481,6 +482,7 @@ func (q *Queries) CancelAutomationRun(ctx context.Context, arg CancelAutomationR
 		&i.EventInput,
 		&i.Checkpoint,
 		&i.ConversationBinding,
+		&i.MarkPendingOverride,
 	)
 	return i, err
 }
@@ -776,7 +778,7 @@ func (q *Queries) GetAutomationReceipt(ctx context.Context, requestID string) (A
 }
 
 const getAutomationRun = `-- name: GetAutomationRun :one
-SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding FROM automation_runs
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding, mark_pending_override FROM automation_runs
 WHERE id = ?
 `
 
@@ -816,12 +818,13 @@ func (q *Queries) GetAutomationRun(ctx context.Context, id domain.AutomationRunI
 		&i.EventInput,
 		&i.Checkpoint,
 		&i.ConversationBinding,
+		&i.MarkPendingOverride,
 	)
 	return i, err
 }
 
 const getAutomationRunByOccurrence = `-- name: GetAutomationRunByOccurrence :one
-SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding FROM automation_runs
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding, mark_pending_override FROM automation_runs
 WHERE automation_id = ? AND scheduled_for = ? AND source='scheduled' AND event_input=''
 `
 
@@ -866,12 +869,13 @@ func (q *Queries) GetAutomationRunByOccurrence(ctx context.Context, arg GetAutom
 		&i.EventInput,
 		&i.Checkpoint,
 		&i.ConversationBinding,
+		&i.MarkPendingOverride,
 	)
 	return i, err
 }
 
 const getNextClaimableAutomationRun = `-- name: GetNextClaimableAutomationRun :one
-SELECT r.sequence, r.id, r.automation_id, r.scheduled_for, r.session_id, r.status, r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at, r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision, r.standalone, r.held, r.turn_result, r.stage, r.worktree_project_id, r.repository_pins, r.source, r.request_id, r.retry_of, r.retry_context, r.released_from, r.stop_requested, r.hold_on_release, r.chat_turn_id, r.event_input, r.checkpoint, r.conversation_binding FROM automation_runs r
+SELECT r.sequence, r.id, r.automation_id, r.scheduled_for, r.session_id, r.status, r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at, r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision, r.standalone, r.held, r.turn_result, r.stage, r.worktree_project_id, r.repository_pins, r.source, r.request_id, r.retry_of, r.retry_context, r.released_from, r.stop_requested, r.hold_on_release, r.chat_turn_id, r.event_input, r.checkpoint, r.conversation_binding, r.mark_pending_override FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
 LEFT JOIN projects p ON p.id = CASE WHEN r.worktree_project_id<>'' THEN r.worktree_project_id ELSE a.project_id END
 WHERE r.status = 'pending' AND NOT r.held AND (r.standalone OR p.id IS NOT NULL AND p.archived_at IS NULL)
@@ -921,6 +925,7 @@ func (q *Queries) GetNextClaimableAutomationRun(ctx context.Context) (Automation
 		&i.EventInput,
 		&i.Checkpoint,
 		&i.ConversationBinding,
+		&i.MarkPendingOverride,
 	)
 	return i, err
 }
@@ -1174,7 +1179,7 @@ func (q *Queries) InsertAutomationRun(ctx context.Context, arg InsertAutomationR
 }
 
 const listActiveAutomationRuns = `-- name: ListActiveAutomationRuns :many
-SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding FROM automation_runs
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding, mark_pending_override FROM automation_runs
 WHERE status IN ('spawning', 'running')
 ORDER BY scheduled_for, id
 `
@@ -1221,6 +1226,7 @@ func (q *Queries) ListActiveAutomationRuns(ctx context.Context) ([]AutomationRun
 			&i.EventInput,
 			&i.Checkpoint,
 			&i.ConversationBinding,
+			&i.MarkPendingOverride,
 		); err != nil {
 			return nil, err
 		}
@@ -1236,7 +1242,7 @@ func (q *Queries) ListActiveAutomationRuns(ctx context.Context) ([]AutomationRun
 }
 
 const listAutomationRuns = `-- name: ListAutomationRuns :many
-SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding FROM automation_runs
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding, mark_pending_override FROM automation_runs
 WHERE automation_id = ?1
   AND (?2 = '' OR status = ?2)
 ORDER BY scheduled_for DESC, sequence DESC
@@ -1297,6 +1303,7 @@ func (q *Queries) ListAutomationRuns(ctx context.Context, arg ListAutomationRuns
 			&i.EventInput,
 			&i.Checkpoint,
 			&i.ConversationBinding,
+			&i.MarkPendingOverride,
 		); err != nil {
 			return nil, err
 		}
@@ -1526,7 +1533,7 @@ func (q *Queries) ListDueAutomations(ctx context.Context, arg ListDueAutomations
 }
 
 const listLatestAutomationRuns = `-- name: ListLatestAutomationRuns :many
-SELECT r.sequence, r.id, r.automation_id, r.scheduled_for, r.session_id, r.status, r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at, r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision, r.standalone, r.held, r.turn_result, r.stage, r.worktree_project_id, r.repository_pins, r.source, r.request_id, r.retry_of, r.retry_context, r.released_from, r.stop_requested, r.hold_on_release, r.chat_turn_id, r.event_input, r.checkpoint, r.conversation_binding FROM automation_runs r
+SELECT r.sequence, r.id, r.automation_id, r.scheduled_for, r.session_id, r.status, r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at, r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision, r.standalone, r.held, r.turn_result, r.stage, r.worktree_project_id, r.repository_pins, r.source, r.request_id, r.retry_of, r.retry_context, r.released_from, r.stop_requested, r.hold_on_release, r.chat_turn_id, r.event_input, r.checkpoint, r.conversation_binding, r.mark_pending_override FROM automation_runs r
 WHERE r.automation_id IN (/*SLICE:automation_ids*/?)
   AND r.id = (
       SELECT newest.id
@@ -1590,6 +1597,7 @@ func (q *Queries) ListLatestAutomationRuns(ctx context.Context, automationIds []
 			&i.EventInput,
 			&i.Checkpoint,
 			&i.ConversationBinding,
+			&i.MarkPendingOverride,
 		); err != nil {
 			return nil, err
 		}
@@ -1662,27 +1670,28 @@ func (q *Queries) PinAutomationRepositories(ctx context.Context, arg PinAutomati
 
 const queueAutomationRequest = `-- name: QueueAutomationRequest :one
 INSERT INTO automation_runs (id, automation_id, scheduled_for, status, created_at, updated_at,
-    revision, standalone, worktree_project_id, source, request_id, retry_of, retry_context, event_input)
+    revision, standalone, worktree_project_id, source, request_id, retry_of, retry_context, event_input, mark_pending_override)
 SELECT ?1, a.id, ?2, 'pending', ?2, ?2,
     a.revision, a.target='standalone', CASE WHEN a.target='worktree' THEN a.project_id ELSE '' END,
-    ?3, ?4, ?5, ?6, ?7
+    ?3, ?4, ?5, ?6, ?7, ?8
 FROM automations a
-WHERE a.id=?8 AND a.revision=?9 AND a.archived_at IS NULL
+WHERE a.id=?9 AND a.revision=?10 AND a.archived_at IS NULL
     AND (a.target='standalone' OR EXISTS (SELECT 1 FROM projects p WHERE p.id=a.project_id AND p.archived_at IS NULL))
 ON CONFLICT(retry_of) DO NOTHING
-RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding, mark_pending_override
 `
 
 type QueueAutomationRequestParams struct {
-	RunID        domain.AutomationRunID
-	Now          time.Time
-	Source       string
-	RequestID    sql.NullString
-	RetryOf      sql.NullString
-	RetryContext string
-	EventInput   string
-	AutomationID domain.AutomationID
-	Revision     int64
+	RunID               domain.AutomationRunID
+	Now                 time.Time
+	Source              string
+	RequestID           sql.NullString
+	RetryOf             sql.NullString
+	RetryContext        string
+	EventInput          string
+	MarkPendingOverride sql.NullBool
+	AutomationID        domain.AutomationID
+	Revision            int64
 }
 
 func (q *Queries) QueueAutomationRequest(ctx context.Context, arg QueueAutomationRequestParams) (AutomationRun, error) {
@@ -1694,6 +1703,7 @@ func (q *Queries) QueueAutomationRequest(ctx context.Context, arg QueueAutomatio
 		arg.RetryOf,
 		arg.RetryContext,
 		arg.EventInput,
+		arg.MarkPendingOverride,
 		arg.AutomationID,
 		arg.Revision,
 	)
@@ -1731,6 +1741,7 @@ func (q *Queries) QueueAutomationRequest(ctx context.Context, arg QueueAutomatio
 		&i.EventInput,
 		&i.Checkpoint,
 		&i.ConversationBinding,
+		&i.MarkPendingOverride,
 	)
 	return i, err
 }
@@ -1866,7 +1877,7 @@ UPDATE automation_runs SET held=FALSE, hold_on_release=FALSE, released_from=COAL
     retry_context=?2,
     stage='released', updated_at=?3
 WHERE automation_runs.id=?4 AND held AND status='pending'
-RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding, mark_pending_override
 `
 
 type ReleaseHeldAutomationParams struct {
@@ -1917,6 +1928,7 @@ func (q *Queries) ReleaseHeldAutomation(ctx context.Context, arg ReleaseHeldAuto
 		&i.EventInput,
 		&i.Checkpoint,
 		&i.ConversationBinding,
+		&i.MarkPendingOverride,
 	)
 	return i, err
 }
@@ -1931,7 +1943,7 @@ WHERE automation_runs.id=?2 AND attempt_count=?3
         SELECT 1 FROM sessions s WHERE s.id=automation_runs.session_id
             AND s.automation_run_id=automation_runs.id AND NOT s.is_terminated))
     AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.automation_run_id=automation_runs.id AND s.is_terminated)
-RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding, mark_pending_override
 `
 
 type RequestAutomationStopParams struct {
@@ -1978,6 +1990,7 @@ func (q *Queries) RequestAutomationStop(ctx context.Context, arg RequestAutomati
 		&i.EventInput,
 		&i.Checkpoint,
 		&i.ConversationBinding,
+		&i.MarkPendingOverride,
 	)
 	return i, err
 }
@@ -1987,7 +2000,7 @@ UPDATE automation_runs SET status='completed', stage='completed', error_message=
 WHERE automation_runs.id=? AND status='failed' AND stage='checkpoint-finalize' AND NOT stop_requested
     AND NOT EXISTS (SELECT 1 FROM automation_runs other WHERE other.automation_id=automation_runs.automation_id
         AND other.status IN ('spawning','running'))
-RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding, mark_pending_override
 `
 
 type RetryCheckpointFinalizationParams struct {
@@ -2032,6 +2045,7 @@ func (q *Queries) RetryCheckpointFinalization(ctx context.Context, arg RetryChec
 		&i.EventInput,
 		&i.Checkpoint,
 		&i.ConversationBinding,
+		&i.MarkPendingOverride,
 	)
 	return i, err
 }
@@ -2078,7 +2092,7 @@ func (q *Queries) SettleDeletedAutomationLaunch(ctx context.Context, arg SettleD
 const skipHeldAutomation = `-- name: SkipHeldAutomation :one
 UPDATE automation_runs SET held=FALSE, status='skipped', stage='skipped', error_message=?, finished_at=?, updated_at=?
 WHERE id=? AND held AND status='pending'
-RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding, mark_pending_override
 `
 
 type SkipHeldAutomationParams struct {
@@ -2129,6 +2143,7 @@ func (q *Queries) SkipHeldAutomation(ctx context.Context, arg SkipHeldAutomation
 		&i.EventInput,
 		&i.Checkpoint,
 		&i.ConversationBinding,
+		&i.MarkPendingOverride,
 	)
 	return i, err
 }

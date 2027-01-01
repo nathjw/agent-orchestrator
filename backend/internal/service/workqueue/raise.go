@@ -2,8 +2,7 @@ package workqueue
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
+
 	"errors"
 	"fmt"
 	"strings"
@@ -88,11 +87,11 @@ func (s *Service) raiseAutomationDraft(ctx context.Context, project domain.Proje
 		name = string(actorID)
 	}
 	title := strings.TrimSpace(in.Title)
-	payload, _ := json.Marshal([]string{string(project), in.LaneID, title, in.Description, category})
+
 	item, err := store.CreateAutomationDraft(ctx, domain.WorkQueueItem{
 		ID: "wq-" + s.d.NewID(), ProjectID: project, LaneID: in.LaneID, Draft: true, Title: title, Prompt: in.Description, Category: category,
 		RaisedByAgent: &domain.WorkQueueAgent{SessionID: actorID, RunID: *actor.AutomationRunID, Name: name},
-		CreationHash:  fmt.Sprintf("%x", sha256.Sum256(payload)), CreatedAt: s.d.Now().UTC(),
+		CreationHash:  domain.AutomationDraftFingerprint(project, in.LaneID, title, in.Description, category), CreatedAt: s.d.Now().UTC(),
 	}, s.d.HostID, in.ClientRequestID)
 	if errors.Is(err, domain.ErrAutomationDraftDenied) {
 		return domain.WorkQueueItem{}, denied

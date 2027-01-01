@@ -4,7 +4,7 @@ import { pauseEffects, resumeEffects } from "../../packages/product-ui/src/autom
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
 import { fileIssue, supportsFile, unsupportedFile } from "../../packages/product-ui/src/schedule-file";
-import { draftPermission, projectChoices, scheduleReview, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
+import { draftPermission, editedDraftAccess, projectChoices, scheduleReview, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
 import { BriefEditor } from "./BriefEditor";
 import { AgentBrief, Checkouts, scheduleSections, timingLabel } from "./ScheduleSettings";
 import { Confirmation, Sheet } from "./Surface";
@@ -183,11 +183,18 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	const triggers = entries?.length || event ? { client, sources: entries ?? [], automationId: target?.automationId } : undefined;
 	const invalid = chatProblem?.message || fileError || (event ? !event.scope ? "Choose a source project." : !entry ? "Source unavailable. Refresh host support." :
 		!trigger ? "Choose a valid value for each filter or remove it." : undefined : c && scheduleIssue(c, timing));
+	const changed = changes(draft);
 	const fields: PreviewFields | undefined = !event && supported && agent.valid && !invalid && !conflict && !pending ?
-		{ ...workspaceFields(projectId), count: Math.min(3, c.maxPreviewCount), ...profile, ...chatChanges, ...changes(draft), ...(fileChange && { checkpointName: file ?? "" }),
+		{ ...workspaceFields(projectId), count: Math.min(3, c.maxPreviewCount), ...profile, ...chatChanges, ...changed, ...(fileChange && { checkpointName: file ?? "" }),
 			...(target && { automationId: target.automationId }) } : undefined;
 	const query = useSchedulePreview(client, base?.revision, timing.timezone, fields, row?.checkpointGeneration);
 	const preview = fields && query.verified ? query.value : undefined;
+	const scheduleChanged = event ? !trigger || !taskTrigger(row?.trigger, entries) ||
+		JSON.stringify(eventDraft(trigger)) !== JSON.stringify(eventDraft(row.trigger)) :
+		!!base?.event || !!changed.rrule || !!changed.cron || !!changed.timezone;
+	const { draftGrant, instructions } = editedDraftAccess(row, {
+		...selection, displayName: title, prompt, enabled: draft.enabled, savedFile: file,
+	}, scheduleChanged, preview);
 	const contextProblem = chatProblem ?? (policy.continueConversation && fields ?
 		conversationError(query.error?.body?.code, query.error?.body?.message) : undefined);
 	const problem = contextProblem?.message || invalid || (fields && query.error && (query.error.status === 400 ?
@@ -218,7 +225,6 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 		report("");
 		const signal = lifetime.current!.signal;
 		const guard = triggerGuard(client, project, trigger?.scope);
-		const changed = changes(draft);
 		const attempt = pending ?? { policy, requestId: crypto.randomUUID(), rrule: changed.rrule || changed.cron ? preview!.rrule : undefined,
 			...chatChanges, confirmCheckpointGeneration: review?.generation, ...(fileChange && { checkpointName: file ?? "" }) };
 		const body = { ...profile,
@@ -312,6 +318,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 				!supported ? "Refresh host support to preview." : undefined), retry: !event && query.error ? refreshAll : undefined }) : []}
 		issue={!disabled && !conflict ? issue : undefined}
 		notices={saving ? <p role="status">Saving changes… Checking the host for confirmation.</p> : <>
+			{row?.draftGrant && <small>{draftPermission(draftGrant)}</small>}
 			{base && !pending && <small>Changes apply to future runs. Earlier runs keep their original settings.</small>}
 			{defaults && <button className="secondary" onClick={() => store({ ...draft, resolved: defaults.resolved })}>
 				Use these defaults · {agent.recipient} · {agent.modelLabel}</button>}
@@ -346,10 +353,12 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			<p>{agent.recipient} · {agent.modelLabel}</p>
 			<p>Approval policy · {row && row.approvalMode !== profile.approvalMode && policyLabel(row) + " → "}{agent.policy.summary}</p>
 			<p>AO memories · {row?.useMemories ? row.memoryScope : "Off"} → {profile.useMemories ? agent.memory.note : "Off"}</p>
-			{row?.draftGrant && <p>{draftPermission(switched ? undefined : row.draftGrant)}</p>}
+			{row?.draftGrant && <p>{draftPermission(draftGrant)}</p>}
 			{review.description}
 		</Sheet>}
-		{panel === "brief" && (canPreview ? <AgentBrief source={source} policy={policy} savedFile={file} trigger={trigger} schedule={row} agent={agent} profile={profile} project={project} enabled={draft.enabled} prompt={prompt} preview={preview} close={dismiss} /> :
+		{panel === "brief" && (canPreview ? <AgentBrief source={source} policy={policy} savedFile={file} trigger={trigger} schedule={row && { ...row, draftGrant }} agent={agent}
+			profile={profile} project={project} enabled={draft.enabled} prompt={prompt}
+			preview={preview && { ...preview, workerInstructions: instructions }} close={dismiss} /> :
 			<Sheet title="Agent brief" close={dismiss}><p role="status">{problem || "Checking schedule…"}</p></Sheet>)}
 		{panel === "discard" && <Confirmation title="Discard changes?" cancelLabel="Keep editing" cancel={dismiss}
 			confirmLabel="Discard edits" confirm={clear}>
@@ -451,7 +460,7 @@ export function ScheduleState({ author, row, current, refresh, confirmed, agent,
 			cancel={() => { if (!lock.current) choose(undefined); }} confirm={apply} disabled={!eligible || stale || saving}>
 			<strong>{review.displayName}</strong>
 			{!pause && !stale && <><br />{agent.recipient}</>}
-			{!pause && review.draftGrant && <><br />{draftPermission(review.draftGrant)}</>}
+			{!pause && review.draftGrant && <><br />{draftPermission({ ...review.draftGrant, markPending: false })}</>}
 			<br />{pause ? pauseEffects : resumeEffects}
 			{stale && <span role="alert"><br />Automation changed. Close and check its current status.</span>}
 		</Confirmation>}
