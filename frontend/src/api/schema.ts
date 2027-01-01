@@ -1167,6 +1167,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/automations/sources/linear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discover Linear workspace, teams, statuses and issue labels */
+        post: operations["discoverAutomationLinear"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/automations/sources/resync": {
         parameters: {
             query?: never;
@@ -9063,6 +9080,13 @@ export interface components {
             sessionId: string;
             workspacePath: string;
         };
+        DiscoverLinearRequest: {
+            /** @description Use the previous discovery page's nextCursor. */
+            after?: string;
+            /** @enum {string} */
+            kind: "workspace" | "teams" | "labels" | "statuses";
+            scope: string;
+        };
         DiscoverWorkflowsRequest: {
             /** @enum {string} */
             kind: "repositories" | "workflows";
@@ -9286,7 +9310,7 @@ export interface components {
         EventCheck: {
             /** Format: date-time */
             checkedAt: string;
-            /** @description Public completion facts at the time of the check, including the task or workflow run link. */
+            /** @description Public completion facts at the time of the check, including the issue key or task or workflow run link. */
             event?: components["schemas"]["SourceEvent"];
             eventId: string;
             reason: string;
@@ -9314,6 +9338,10 @@ export interface components {
             value: components["schemas"]["EventValue"];
         };
         EventSource: {
+            /** @description Reader coverage and limitations. */
+            coverage?: string;
+            /** @description Workspace discovery only. Select a label scope before subscribing. */
+            discoverLinear?: boolean;
             /** @description Repository scope for workflow discovery. Select a workflow before subscribing. */
             discoverWorkflows?: boolean;
             /** @description Synthetic samples for match preview, including ineligible events. */
@@ -9321,6 +9349,7 @@ export interface components {
             excludeAutomationOrigin?: boolean;
             fields: components["schemas"]["EventField"][];
             id: string;
+            labelId?: string;
             permission?: string;
             required?: components["schemas"]["EventPredicate"][];
             /** @description Host-installed read-only resource. */
@@ -9588,6 +9617,22 @@ export interface components {
             freed?: boolean;
             ok: boolean;
             sessionId: string;
+        };
+        LinearChoice: {
+            id: string;
+            name: string;
+            /** @description Subscription scope for this label. */
+            scope?: string;
+            /** @description Owning team of a status or team label. */
+            teamId?: string;
+        };
+        LinearDiscovery: {
+            choices?: components["schemas"]["LinearChoice"][];
+            health: components["schemas"]["SourceHealth"];
+            /** @description Discovery continuation for the same scope and kind. */
+            nextCursor?: string;
+            workspaceId?: string;
+            workspaceName?: string;
         };
         LinkPreviewResponse: {
             description?: string;
@@ -17618,6 +17663,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AutomationSourcesResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    discoverAutomationLinear: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoverLinearRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinearDiscovery"];
                 };
             };
             /** @description Bad Request */

@@ -45,6 +45,12 @@ type workflowReader interface {
 	DiscoverWorkflows(context.Context, string, int) (domain.WorkflowDiscovery, error)
 }
 
+type linearReader interface {
+	managedReader
+	SelectLabel(string) EventReader
+	DiscoverLinear(context.Context, string, string) (domain.LinearDiscovery, error)
+}
+
 type eventStore interface {
 	ResyncAutomationSource(context.Context, string, int64) error
 	AutomationSourceProjects(context.Context) ([]domain.ProjectID, error)
@@ -120,6 +126,18 @@ func validPredicates(spec domain.EventSource, filters []domain.EventPredicate) b
 	}
 	for _, p := range filters {
 		f := field(spec, p.Field)
+		if spec.ID == domain.LinearLabelSource {
+			switch p.Field {
+			case "teamId", "statusId", "labelId", "issueId":
+				if p.Value.Text == nil || !domain.ValidLinearID(*p.Value.Text) {
+					return false
+				}
+			case "priority":
+				if p.Value.Integer == nil || *p.Value.Integer < 0 || *p.Value.Integer > 4 {
+					return false
+				}
+			}
+		}
 		if f.Type == "" || valueType(p.Value) != f.Type || !slices.Contains(f.Operators, p.Operator) || p.Operator == "contains" && *p.Value.Text == "" {
 			return false
 		}
@@ -136,18 +154,19 @@ func (s *Service) lookupSource(id, scope string) (registeredSource, bool) {
 		spec := reader.Describe()
 		return registeredSource{spec, reader}, spec.ID == id && spec.Scope == scope && spec.Permission != ""
 	}
-	if id == domain.WorkflowRunSource {
-		parent, workflow, scoped := strings.Cut(scope, ".")
-		if scoped {
-			root := s.sources[id+"@"+parent]
-			if reader, ok := root.reader.(workflowReader); ok && root.spec.DiscoverWorkflows {
-				if child := reader.SelectWorkflow(workflow); child != nil {
-					spec := child.Describe()
-					return registeredSource{spec, child}, spec.Scope == scope && spec.ID == id
-				}
-			}
+	if parent, selection, scoped := strings.Cut(scope, "."); scoped && (id == domain.LinearLabelSource || id == domain.WorkflowRunSource) {
+		root := s.sources[id+"@"+parent]
+		var child EventReader
+		if reader, ok := root.reader.(linearReader); ok && root.spec.DiscoverLinear {
+			child = reader.SelectLabel(selection)
+		} else if reader, ok := root.reader.(workflowReader); ok && root.spec.DiscoverWorkflows {
+			child = reader.SelectWorkflow(selection)
+		}
+		if child == nil {
 			return registeredSource{}, false
 		}
+		spec := child.Describe()
+		return registeredSource{spec, child}, spec.Scope == scope && spec.ID == id
 	}
 	src, ok := s.sources[id+"@"+scope]
 	return src, ok && src.spec.ID == id && src.spec.Scope == scope
@@ -155,7 +174,7 @@ func (s *Service) lookupSource(id, scope string) (registeredSource, bool) {
 
 func (s *Service) source(t domain.AutomationTrigger) (registeredSource, error) {
 	src, ok := s.lookupSource(t.Source, t.Scope)
-	if !ok || src.spec.DiscoverWorkflows || src.spec.Permission != t.Permission || t.Kind != "event" || t.Match != "all" && t.Match != "any" || t.Match == "any" && len(t.Filters) == 0 || !validPredicates(src.spec, t.Filters) {
+	if !ok || src.spec.DiscoverLinear || src.spec.DiscoverWorkflows || src.spec.Permission != t.Permission || t.Kind != "event" || t.Match != "all" && t.Match != "any" || t.Match == "any" && len(t.Filters) == 0 || !validPredicates(src.spec, t.Filters) {
 		return registeredSource{}, apierr.Invalid("INVALID_EVENT_TRIGGER", "Select a registered source, scope, permission and supported typed filters", nil)
 	}
 	return src, nil
@@ -262,21 +281,22 @@ func (s *Service) EventCatalog(ctx context.Context) ([]domain.EventCatalogEntry,
 		return nil, failure
 	}
 	sources := make([]registeredSource, 0, len(s.sources))
-	hasWorkflows := false
+	hasSelections := false
 	for _, src := range s.sources {
 		sources = append(sources, src)
-		hasWorkflows = hasWorkflows || src.spec.DiscoverWorkflows
+		hasSelections = hasSelections || src.spec.DiscoverWorkflows || src.spec.DiscoverLinear
 	}
-	// Include durable health even when discovery is offline or the workflow
+	// Include durable health even when discovery is offline or the selection
 	// has been removed. Never make live provider calls from the catalog.
-	if hasWorkflows {
+	if hasSelections {
 		streams, err := store.SubscribedAutomationStreams(ctx, true)
 		if err != nil {
 			return nil, failure
 		}
 		for _, stream := range streams {
-			if scope, ok := strings.CutPrefix(stream, domain.WorkflowRunSource+"@"); ok {
-				if src, ok := s.lookupSource(domain.WorkflowRunSource, scope); ok && src.spec.WorkflowID != "" {
+			id, scope, _ := strings.Cut(stream, "@")
+			if id == domain.WorkflowRunSource || id == domain.LinearLabelSource {
+				if src, ok := s.lookupSource(id, scope); ok && (src.spec.WorkflowID != "" || src.spec.LabelID != "") {
 					sources = append(sources, src)
 				}
 			}
@@ -400,6 +420,26 @@ func (s *Service) managedSource(id, scope string) (registeredSource, eventStore,
 	return src, store, nil
 }
 
+// DiscoverLinear reads one operator-selected catalog page without changing poll positions.
+func (s *Service) DiscoverLinear(ctx context.Context, scope, kind, after string) (domain.LinearDiscovery, error) {
+	src := s.sources[domain.LinearLabelSource+"@"+scope]
+	r, ok := src.reader.(linearReader)
+	if !ok || !src.spec.DiscoverLinear || !slices.Contains([]string{"workspace", "teams", "labels", "statuses"}, kind) ||
+		src.spec.Resource == "discover" && kind != "workspace" || kind == "workspace" && after != "" || len(after) > 512 {
+		return domain.LinearDiscovery{}, apierr.Invalid("INVALID_EVENT_SOURCE", "Select an installed Linear workspace and discovery kind", nil)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	now := s.clock().UTC()
+	result, err := r.DiscoverLinear(ctx, kind, after)
+	if err != nil {
+		next, failure, _ := r.Schedule(domain.SourcePosition{}, domain.EventPage{}, err, now)
+		return domain.LinearDiscovery{Health: domain.SourceHealth{CheckedAt: &now, Failure: failure, NextPollAt: next}}, nil
+	}
+	result.Health = domain.SourceHealth{CheckedAt: &now, SucceededAt: &now}
+	return result, nil
+}
+
 // DiscoverWorkflows lists repositories or workflows without modifying
 // subscription state. Provider errors share the same classification as probes.
 func (s *Service) DiscoverWorkflows(ctx context.Context, scope, kind string, page int) (domain.WorkflowDiscovery, error) {
@@ -426,6 +466,10 @@ func (s *Service) TestSource(ctx context.Context, id, scope string) (domain.Sour
 	src, store, err := s.managedSource(id, scope)
 	if err != nil {
 		return domain.SourceHealth{}, err
+	}
+	if src.spec.DiscoverLinear {
+		result, err := s.DiscoverLinear(ctx, scope, "workspace", "")
+		return result.Health, err
 	}
 	if src.spec.DiscoverWorkflows {
 		result, err := s.DiscoverWorkflows(ctx, scope, "workflows", 1)

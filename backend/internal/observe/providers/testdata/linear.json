@@ -1,0 +1,641 @@
+{
+  "teams": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000", "name": "Operations"},
+      "choices": {"nodes": [{"id": "00000004-0000-4000-8000-000000000000", "name": "Engineering"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}
+    }
+  },
+  "labels": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000", "name": "Operations"},
+      "choices": {
+        "nodes": [{"id": "00000003-0000-4000-8000-000000000000", "name": "Ready", "team": null}],
+        "pageInfo": {"hasNextPage": true, "endCursor": "catalog-2"}
+      }
+    }
+  },
+  "renamed": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000", "name": "Operations"},
+      "choices": {
+        "nodes": [{"id": "00000003-0000-4000-8000-000000000000", "name": "Accepted", "team": null}],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "statuses": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000", "name": "Operations"},
+      "choices": {
+        "nodes": [{"id": "00000005-0000-4000-8000-000000000000", "name": "Started", "team": {"id": "00000004-0000-4000-8000-000000000000"}}],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "present": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:00:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000100-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:00:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              }
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "removed": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:02:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000102-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:02:00Z",
+                    "addedLabelIds": null,
+                    "fromTeamId": null,
+                    "removedLabelIds": ["00000003-0000-4000-8000-000000000000"]
+                  },
+                  {
+                    "id": "00000100-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:00:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              }
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "assigned": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:03:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000103-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:03:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              },
+              "title": "untrusted ignored title"
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "unchanged": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:04:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {"id": "00000104-0000-4000-8000-000000000000", "createdAt": "2026-01-01T12:04:00Z", "addedLabelIds": null, "fromTeamId": null},
+                  {
+                    "id": "00000103-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:03:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              }
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "removedAgain": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:06:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000106-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:06:00Z",
+                    "addedLabelIds": null,
+                    "fromTeamId": null,
+                    "removedLabelIds": ["00000003-0000-4000-8000-000000000000"]
+                  },
+                  {
+                    "id": "00000103-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:03:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              }
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "readded": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:07:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000107-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:07:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  },
+                  {
+                    "id": "00000106-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:06:00Z",
+                    "addedLabelIds": null,
+                    "fromTeamId": null,
+                    "removedLabelIds": ["00000003-0000-4000-8000-000000000000"]
+                  },
+                  {
+                    "id": "00000103-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:03:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              }
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "nested": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:07:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000107-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:07:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": true, "endCursor": "history-2"}
+              }
+            },
+            "cursor": "issues-2"
+          }
+        ],
+        "pageInfo": {"hasNextPage": true, "endCursor": "issues-2"}
+      }
+    }
+  },
+  "multiple": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000009-0000-4000-8000-000000000000",
+              "identifier": "ENG-43",
+              "updatedAt": "2026-01-01T12:07:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [{"id": "00000107-0000-4000-8000-000000000000", "createdAt": "2026-01-01T12:07:00Z", "addedLabelIds": null, "fromTeamId": null}],
+                "pageInfo": {"hasNextPage": true, "endCursor": "history-2"}
+              }
+            },
+            "cursor": "first-issue"
+          },
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:03:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000103-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:03:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              },
+              "title": "untrusted ignored title"
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": "final"}
+      }
+    }
+  },
+  "disappeared": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {"nodes": []}
+    }
+  },
+  "unrelatedHistory": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {"nodes": [{
+        "id": "00000009-0000-4000-8000-000000000000",
+        "identifier": "ENG-43",
+        "updatedAt": "2026-01-01T12:07:00Z",
+        "team": {"id": "00000004-0000-4000-8000-000000000000"},
+        "state": {"id": "00000005-0000-4000-8000-000000000000"},
+        "priority": 2,
+        "history": {
+          "nodes": [{"id": "00000108-0000-4000-8000-000000000000", "createdAt": "2026-01-01T12:06:00Z", "addedLabelIds": null, "fromTeamId": null}],
+          "pageInfo": {"hasNextPage": false, "endCursor": null}
+        }
+      }]}
+    }
+  },
+  "continued": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {"nodes": [{
+        "id": "00000006-0000-4000-8000-000000000000",
+        "identifier": "ENG-42",
+        "updatedAt": "2026-01-01T12:07:00Z",
+        "team": {"id": "00000004-0000-4000-8000-000000000000"},
+        "state": {"id": "00000005-0000-4000-8000-000000000000"},
+        "priority": 2,
+        "history": {
+          "nodes": [
+            {
+              "id": "00000106-0000-4000-8000-000000000000",
+              "createdAt": "2026-01-01T12:06:00Z",
+              "addedLabelIds": null,
+              "fromTeamId": null,
+              "removedLabelIds": ["00000003-0000-4000-8000-000000000000"]
+            },
+            {
+              "id": "00000103-0000-4000-8000-000000000000",
+              "createdAt": "2026-01-01T12:03:00Z",
+              "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+              "fromTeamId": null
+            }
+          ],
+          "pageInfo": {"hasNextPage": false, "endCursor": null}
+        }
+      }]}
+    }
+  },
+  "repeated": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:07:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000107-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:07:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  },
+                  {
+                    "id": "00000106-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:06:00Z",
+                    "addedLabelIds": null,
+                    "fromTeamId": null,
+                    "removedLabelIds": ["00000003-0000-4000-8000-000000000000"]
+                  },
+                  {
+                    "id": "00000103-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:03:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              }
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "moved": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "OPS-8",
+              "updatedAt": "2026-01-01T12:08:00Z",
+              "team": {"id": "00000007-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000108-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:08:00Z",
+                    "addedLabelIds": null,
+                    "fromTeamId": "00000004-0000-4000-8000-000000000000"
+                  },
+                  {
+                    "id": "00000107-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:07:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              }
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "wrongTeam": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": {"id": "00000007-0000-4000-8000-000000000000"}},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:07:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000107-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:07:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              }
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "otherScope": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000008-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:07:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000107-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:07:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              }
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "missing": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:07:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000107-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:07:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              }
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "expired": {"errors": [{"message": "private cursor", "extensions": {"code": "INVALID_CURSOR"}}]},
+  "revoked": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:07:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000107-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:07:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              }
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    },
+    "errors": [{"message": "private diagnostic", "extensions": {"code": "FORBIDDEN"}}]
+  },
+  "throttled": {"errors": [{"message": "private diagnostic", "extensions": {"code": "RATELIMITED"}}]}
+}

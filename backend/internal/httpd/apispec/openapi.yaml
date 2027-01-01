@@ -3333,6 +3333,55 @@ paths:
         examples and health
       tags:
       - automations
+  /api/v1/automations/sources/linear:
+    post:
+      operationId: discoverAutomationLinear
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiscoverLinearRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LinearDiscovery'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Discover Linear workspace, teams, statuses and issue labels
+      tags:
+      - automations
   /api/v1/automations/sources/resync:
     post:
       operationId: resyncAutomationSource
@@ -27503,6 +27552,24 @@ components:
       - sessionId
       - workspacePath
       type: object
+    DiscoverLinearRequest:
+      properties:
+        after:
+          description: Use the previous discovery page's nextCursor.
+          type: string
+        kind:
+          enum:
+          - workspace
+          - teams
+          - labels
+          - statuses
+          type: string
+        scope:
+          type: string
+      required:
+      - scope
+      - kind
+      type: object
     DiscoverWorkflowsRequest:
       properties:
         kind:
@@ -28069,7 +28136,7 @@ components:
         event:
           $ref: '#/components/schemas/SourceEvent'
           description: Public completion facts at the time of the check, including
-            the task or workflow run link.
+            the issue key or task or workflow run link.
         eventId:
           type: string
         reason:
@@ -28140,6 +28207,12 @@ components:
       type: object
     EventSource:
       properties:
+        coverage:
+          description: Reader coverage and limitations.
+          type: string
+        discoverLinear:
+          description: Workspace discovery only. Select a label scope before subscribing.
+          type: boolean
         discoverWorkflows:
           description: Repository scope for workflow discovery. Select a workflow
             before subscribing.
@@ -28156,6 +28229,8 @@ components:
             $ref: '#/components/schemas/EventField'
           type: array
         id:
+          type: string
+        labelId:
           type: string
         permission:
           type: string
@@ -28826,6 +28901,40 @@ components:
       required:
       - ok
       - sessionId
+      type: object
+    LinearChoice:
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        scope:
+          description: Subscription scope for this label.
+          type: string
+        teamId:
+          description: Owning team of a status or team label.
+          type: string
+      required:
+      - id
+      - name
+      type: object
+    LinearDiscovery:
+      properties:
+        choices:
+          items:
+            $ref: '#/components/schemas/LinearChoice'
+          type: array
+        health:
+          $ref: '#/components/schemas/SourceHealth'
+        nextCursor:
+          description: Discovery continuation for the same scope and kind.
+          type: string
+        workspaceId:
+          type: string
+        workspaceName:
+          type: string
+      required:
+      - health
       type: object
     LinkPreviewResponse:
       properties:

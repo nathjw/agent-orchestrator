@@ -403,6 +403,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainEventPredicate":                                 "EventPredicate",
 	"DomainEventValue":                                     "EventValue",
 	"DomainEventField":                                     "EventField",
+	"ControllersDiscoverLinearRequest":                     "DiscoverLinearRequest",
+	"DomainLinearDiscovery":                                "LinearDiscovery",
+	"DomainLinearChoice":                                   "LinearChoice",
 	"ControllersDiscoverWorkflowsRequest":                  "DiscoverWorkflowsRequest",
 	"DomainWorkflowRepository":                             "WorkflowRepository",
 	"DomainWorkflowChoice":                                 "WorkflowChoice",
@@ -1017,6 +1020,7 @@ func automationOperations() []operation {
 	run := []any{controllers.AutomationIDParam{}, controllers.AutomationRunIDParam{}}
 	return []operation{
 		{method: http.MethodGet, path: "/api/v1/automations/sources", id: "listAutomationSources", tag: "automations", summary: "List event sources, scopes, permissions, typed fields, required predicates, examples and health", resps: append([]respUnit{{http.StatusOK, controllers.AutomationSourcesResponse{}}, {http.StatusForbidden, envelope.APIError{}}}, commonErrors...)},
+		{method: http.MethodPost, path: "/api/v1/automations/sources/linear", id: "discoverAutomationLinear", tag: "automations", summary: "Discover Linear workspace, teams, statuses and issue labels", reqBody: controllers.DiscoverLinearRequest{}, resps: append([]respUnit{{http.StatusOK, domain.LinearDiscovery{}}, {http.StatusForbidden, envelope.APIError{}}}, commonErrors...)},
 		{method: http.MethodPost, path: "/api/v1/automations/sources/workflows", id: "discoverAutomationWorkflows", tag: "automations", summary: "Discover accessible host repositories and GitHub Actions workflows", reqBody: controllers.DiscoverWorkflowsRequest{}, resps: append([]respUnit{{http.StatusOK, domain.WorkflowDiscovery{}}, {http.StatusForbidden, envelope.APIError{}}}, commonErrors...)},
 		{method: http.MethodPost, path: "/api/v1/automations/sources/test", id: "testAutomationSource", tag: "automations", summary: "Test one installed resource without ingesting events", reqBody: controllers.TestSourceRequest{}, resps: append([]respUnit{{http.StatusOK, domain.SourceHealth{}}, {http.StatusForbidden, envelope.APIError{}}}, commonErrors...)},
 		{method: http.MethodPost, path: "/api/v1/automations/sources/resync", id: "resyncAutomationSource", tag: "automations", summary: "Acknowledge a coverage gap and rebaseline all subscribers", reqBody: controllers.ResyncSourceRequest{}, resps: append([]respUnit{{http.StatusOK, domain.SourceHealth{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}, commonErrors...)},

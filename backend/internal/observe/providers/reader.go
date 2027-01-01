@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/scmtoken"
@@ -17,7 +18,7 @@ import (
 type Reader struct {
 	spec         domain.EventSource
 	repositories map[string]string // allowlisted Actions repositories sharing this credential
-	account      int64
+	account      string
 	adapter      adapter
 	tokens       scmtoken.Source
 	budget       *budget
@@ -56,6 +57,13 @@ const (
 
 // Poll reads one page using a fresh credential snapshot and the last committed cursor.
 func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventPage, error) {
+	if r.spec.ID == domain.LinearLabelSource {
+		return r.pollLinear(ctx, raw, limit)
+	}
+	api, ok := r.adapter.(offsetAdapter)
+	if !ok {
+		return domain.EventPage{}, errRead
+	}
 	now := r.clock().UTC()
 	var c cursor
 	if raw == "" {
@@ -90,7 +98,7 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 		return domain.EventPage{}, err
 	}
 	read := func(number int) (decodedPage, error) {
-		return r.adapter.readPage(ctx, r, c, number, limit, token)
+		return api.readPage(ctx, r, c, number, limit, token)
 	}
 	currentPage, err := read(c.Page)
 	if err != nil {
@@ -175,14 +183,18 @@ func (r *Reader) credential(ctx context.Context) (string, error) {
 	}
 	// Pin the same secret to every request in the poll. Never fall back to the agent's
 	// environment or the CLI's current account on an authentication failure.
-	user, err := r.get(ctx, r.adapter.accountPath(), token)
+	api, ok := r.adapter.(offsetAdapter)
+	if !ok {
+		return "", errRead
+	}
+	user, err := r.get(ctx, api.accountPath(), token)
 	if err != nil {
 		return "", err
 	}
 	var identity struct {
 		ID int64 `json:"id"`
 	}
-	if json.Unmarshal(user.data, &identity) != nil || identity.ID != r.account {
+	if json.Unmarshal(user.data, &identity) != nil || strconv.FormatInt(identity.ID, 10) != r.account {
 		return "", errRevoked
 	}
 	return token, nil

@@ -3,6 +3,7 @@ package domain
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"regexp"
 	"time"
 )
 
@@ -11,6 +12,28 @@ const TaskCompletionSource = "ao.task.completed"
 
 // WorkflowRunSource identifies GitHub Actions workflow completions.
 const WorkflowRunSource = "github.workflow.completed"
+
+// LinearLabelSource identifies additions recorded in Linear issue history.
+const LinearLabelSource = "linear.issue.label.added"
+
+var linearUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func ValidLinearID(id string) bool { return linearUUID.MatchString(id) }
+
+type LinearDiscovery struct {
+	WorkspaceID   string         `json:"workspaceId,omitempty"`
+	WorkspaceName string         `json:"workspaceName,omitempty"`
+	Choices       []LinearChoice `json:"choices,omitempty"`
+	NextCursor    string         `json:"nextCursor,omitempty" description:"Discovery continuation for the same scope and kind."`
+	Health        SourceHealth   `json:"health"`
+}
+
+type LinearChoice struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	TeamID string `json:"teamId,omitempty" description:"Owning team of a status or team label."`
+	Scope  string `json:"scope,omitempty" description:"Subscription scope for this label."`
+}
 
 // WorkflowDiscovery lists accessible host repositories or one repository’s
 // workflows. IDs are strings so clients can preserve them exactly.
@@ -74,6 +97,9 @@ type EventField struct {
 
 // EventSource describes one host-registered stream. Required predicates always apply.
 type EventSource struct {
+	DiscoverLinear          bool             `json:"discoverLinear,omitempty" description:"Workspace discovery only. Select a label scope before subscribing."`
+	LabelID                 string           `json:"labelId,omitempty"`
+	Coverage                string           `json:"coverage,omitempty" description:"Reader coverage and limitations."`
 	DiscoverWorkflows       bool             `json:"discoverWorkflows,omitempty" description:"Repository scope for workflow discovery. Select a workflow before subscribing."`
 	WorkflowID              string           `json:"workflowId,omitempty"`
 	Resource                string           `json:"resource,omitempty" description:"Host-installed read-only resource."`
@@ -161,7 +187,7 @@ type SourcePosition struct {
 
 // EventCheck records a committed match or the reason an event was skipped.
 type EventCheck struct {
-	Event     *SourceEvent    `json:"event,omitempty" description:"Public completion facts at the time of the check, including the task or workflow run link."`
+	Event     *SourceEvent    `json:"event,omitempty" description:"Public completion facts at the time of the check, including the issue key or task or workflow run link."`
 	Sequence  int64           `json:"sequence"`
 	Revision  int64           `json:"revision"`
 	Stream    string          `json:"stream"`

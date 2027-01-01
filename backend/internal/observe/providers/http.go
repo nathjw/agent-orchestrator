@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/httpkit"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 var (
@@ -55,7 +56,11 @@ func (b *budget) backoff(ctx context.Context, resp *http.Response, now time.Time
 	if date, err := http.ParseTime(resp.Header.Get("Retry-After")); err == nil && date.After(until) {
 		until = date
 	}
-	if hints.ResetAt.After(until) && hints.ResetAt.Year() <= 9999 {
+	if b.host == (linearAPI{}).host() {
+		if !until.After(now) {
+			until = linearReset(resp.Header, now)
+		}
+	} else if hints.ResetAt.After(until) && hints.ResetAt.Year() <= 9999 {
 		until = hints.ResetAt
 	}
 	if !until.After(now) {
@@ -96,7 +101,11 @@ func (r *Reader) get(ctx context.Context, path, token string) (responsePage, err
 	if err != nil || req.URL.Host != r.adapter.host() || req.URL.User != nil {
 		return responsePage{}, errRead
 	}
-	if err = r.budget.take(r.clock()); err != nil {
+	return r.request(ctx, req, token)
+}
+
+func (r *Reader) request(ctx context.Context, req *http.Request, token string) (responsePage, error) {
+	if err := r.budget.take(r.clock()); err != nil {
 		return responsePage{}, err
 	}
 	req.Header.Set("Accept", "application/json")
@@ -115,6 +124,10 @@ func (r *Reader) get(ctx context.Context, path, token string) (responsePage, err
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:
+	case http.StatusBadRequest:
+		if r.spec.ID != domain.LinearLabelSource {
+			return responsePage{}, errRead
+		}
 	case http.StatusTooManyRequests:
 		return responsePage{}, r.budget.backoff(ctx, resp, r.clock())
 	case http.StatusForbidden:
@@ -141,6 +154,12 @@ func (r *Reader) get(ctx context.Context, path, token string) (responsePage, err
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil || len(data) > maxBytes {
 		return responsePage{}, errRead
+	}
+	if r.spec.ID == domain.LinearLabelSource {
+		if err := r.linearErrors(ctx, resp, data); err != nil {
+			return responsePage{}, err
+		}
+		return responsePage{data: data}, nil
 	}
 	// Use pagination headers only as a hint. Neither a next link nor any
 	// returned page number controls the next request's URL.

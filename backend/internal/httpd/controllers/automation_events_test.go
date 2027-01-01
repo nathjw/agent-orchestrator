@@ -278,3 +278,63 @@ func TestAutomationWorkflowHTTP(t *testing.T) {
 	call("GET", "/sources", "", 200, &catalog)
 	require.Equal(t, "access_revoked", catalog.Sources[1].Health.Failure)
 }
+
+func TestAutomationLinearHTTP(t *testing.T) {
+	const config = `[{"provider":"linear","account":"00000001-0000-4000-8000-000000000000","resource":"00000002-0000-4000-8000-000000000000","credential":"private-ref"}]`
+	const label = "00000003-0000-4000-8000-000000000000"
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "provider-readers.json"), []byte(config), 0600))
+	st := sqlitetest.MustOpenAt(t, dir)
+	rs, err := providers.Load(t.Context(), dir, "test", st)
+	require.NoError(t, err)
+	svc := automation.New(automation.Deps{Store: st, Readers: []automation.EventReader{rs[0]}, Agents: testScheduledAgents{}})
+	call := automationEventHTTP(t, svc)
+	var catalog AutomationSourcesResponse
+	call("GET", "/sources", "", 200, &catalog)
+	require.Len(t, catalog.Sources, 1)
+	parent := catalog.Sources[0].Source
+	require.True(t, parent.DiscoverLinear)
+	require.Contains(t, parent.Coverage, "between polls")
+	path := "/sources/linear"
+	query := `{"kind":"labels","scope":"` + parent.Scope + `"}`
+	call("POST", path, query, 403, nil)
+	for _, bad := range []string{strings.Replace(query, "labels", "issues", 1), strings.Replace(query, parent.Scope, "unregistered", 1), strings.Replace(query, `"kind"`, `"token":"secret","kind"`, 1)} {
+		call("POST", path, bad, 400, nil)
+	}
+	var result domain.LinearDiscovery
+	call("POST", path, query, 200, &result)
+	require.Equal(t, "access_revoked", result.Health.Failure)
+	require.Empty(t, result.Choices)
+	child := rs[0].SelectLabel(label).Describe()
+	trigger := domain.AutomationTrigger{Kind: "event", Source: parent.ID, Scope: child.Scope, Match: "all", Permission: parent.Permission, Filters: []domain.EventPredicate{
+		{Field: "priority", Operator: "equals", Value: domain.EventValue{Integer: new(int64(2))}},
+		{Field: "statusId", Operator: "equals", Value: child.Examples[0].Fields["statusId"]},
+	}}
+	data, err := json.Marshal(trigger)
+	require.NoError(t, err)
+	body := `{"target":"standalone","harness":"codex","approvalMode":"default","accountId":"test","model":"demo","effort":"low","displayName":"triage","prompt":"read","kind":"worker","requestId":"create","trigger":` + string(data) + `}`
+	for _, bad := range []string{
+		strings.Replace(body, child.Scope, parent.Scope, 1),
+		strings.Replace(body, child.Scope, parent.Scope+".name", 1),
+		strings.Replace(body, parent.Permission, "", 1),
+		strings.Replace(body, `"integer":2`, `"text":"2"`, 1),
+		strings.Replace(body, `"integer":2`, `"integer":5`, 1),
+		strings.Replace(body, *trigger.Filters[1].Value.Text, "started", 1),
+		strings.Replace(body, `"source"`, `"guarantee":"everyChange","source"`, 1),
+	} {
+		call("POST", "", bad, 400, nil)
+	}
+	call("POST", "", body, 201, nil)
+	require.NoError(t, svc.Tick(t.Context(), time.Now().UTC()))
+	call("GET", "/sources", "", 200, &catalog)
+	require.Len(t, catalog.Sources, 2)
+	require.Equal(t, "access_revoked", catalog.Sources[1].Health.Failure)
+	require.Equal(t, label, catalog.Sources[1].Source.LabelID)
+	samples := catalog.Sources[1].Source.Examples
+	other := rs[0].SelectLabel("00000004-0000-4000-8000-000000000000").Describe()
+	data, err = json.Marshal(PreviewEventsRequest{Trigger: trigger, Samples: append(samples, other.Examples[0])})
+	require.NoError(t, err)
+	var preview PreviewEventsResponse
+	call("POST", "/events/preview", string(data), 200, &preview)
+	require.Equal(t, []domain.EventDecision{{Matched: true, Reason: "matched"}, {Reason: "required"}}, preview.Decisions)
+}

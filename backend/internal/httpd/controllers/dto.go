@@ -5405,6 +5405,13 @@ type InboxResponse struct {
 	HasMore          bool                     `json:"hasMore"`
 }
 
+// DiscoverLinearRequest selects a host workspace and one discovery connection.
+type DiscoverLinearRequest struct {
+	Scope string `json:"scope"`
+	Kind  string `json:"kind" enum:"workspace,teams,labels,statuses"`
+	After string `json:"after,omitempty" description:"Use the previous discovery page's nextCursor."`
+}
+
 // DiscoverWorkflowsRequest addresses a repository by its host catalog scope.
 type DiscoverWorkflowsRequest struct {
 	Kind  string `json:"kind" enum:"repositories,workflows"`

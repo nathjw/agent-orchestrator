@@ -29,7 +29,8 @@ Forward only the authenticated port. Never expose the primary API.
 ## Outbound automation readers
 
 The daemon can watch GitHub Actions completions and issue updates on
-github.com, and issue updates on gitlab.com, with both clients closed.
+github.com, issue updates on gitlab.com and label additions in Linear
+with both clients closed.
 This is opt-in and independent of tracker intake. In the daemon data
 directory, create `provider-readers.json` with the resources
 operators may discover. For example, to watch one repository and one project,
@@ -57,18 +58,19 @@ credential name and reselect the source when changing scope. A different
 host, account, credential name or resource has an independent stream.
 
 - Discover resources and health with `GET /api/v1/automations/sources`.
-  For issues, copy the source ID and opaque scope into the event trigger. Use the
-  ordinary scheduled Chat login. Issue events contain a number and an
-  open flag, along with the event identity and update time.
+  For GitHub and GitLab issue updates, copy the source ID and opaque scope
+  into the event trigger. Use the ordinary scheduled Chat login. Issue
+  events contain a number and an open flag, along with the event identity and update time.
 - Send `source` and `scope` to `POST /api/v1/automations/sources/test` to
   check access. This consumes the shared host request budget without
   changing the cursor, saved health or run queue. A provider rate limit
   pauses reads for that endpoint across resources and daemon restarts.
 - Enabled subscriptions share a scan approximately once a minute. The first
   complete scan after each subscription establishes its baseline. The
-  daemon rechecks the previous page before accepting a continuation. If
-  rows moved, it retries from the original lower bound up to three times.
-  Subsequent issue scans overlap by ten minutes for late updates. The provider
+  daemon rechecks the previous GitHub or GitLab page before accepting a
+  continuation. If rows moved, it retries from the original lower bound
+  up to three times.
+  GitHub and GitLab issue scans overlap by ten minutes. Each provider
   exposes current issue state, so intermediate edits between scans and
   updates delayed beyond the overlap can be missed.
 - If `resyncRequired` is true, review the gap before sending `source`, `scope`
@@ -78,6 +80,106 @@ host, account, credential name or resource has an independent stream.
   Repeated page shifts, a cursor older than seven days, a scan exceeding
   200 pages or a full 10,000-event journal that still needs its oldest
   identities can require this action.
+
+### Linear issue label additions
+
+Use this trigger for a scheduled Chat that should start once per observed
+addition of a particular label. The daemon only sends read queries to
+[Linear GraphQL](https://linear.app/developers/graphql). It uses no webhook,
+push subscription or agent login to read Linear.
+
+1. In Linear, create a [personal API key](https://linear.app/docs/api-and-webhooks)
+   with **Read** only. Restrict it to the intended teams. Filters control
+   dispatch. The key controls which teams the host can read. Use the
+   authenticated `query { viewer { id } organization { id } }` to find the
+   user and workspace UUIDs. Keep the key off command lines and out of chat.
+2. Add a binding to the host's `provider-readers.json` array. Replace
+   `account` with the viewer ID and `resource` with the workspace ID.
+   For this example the private key file is
+   `provider-credentials/linear-00000001-0000-4000-8000-000000000000-triage.token`.
+   Store just the key in that file with the permissions above and restart
+   the daemon.
+
+```json
+{"provider":"linear","account":"00000001-0000-4000-8000-000000000000","credential":"triage","resource":"00000002-0000-4000-8000-000000000000"}
+```
+
+3. In the operator API under `/api/v1/automations`, find the
+   `linear.issue.label.added` entry with `discoverLinear` in `GET /sources`.
+   Send `{"scope":"<catalog scope>","kind":"workspace"}` to
+   `POST /sources/linear` to confirm the workspace name and ID.
+   If you only know the viewer ID, temporarily set `resource` to
+   `"discover"` for this lookup. This permits only workspace discovery.
+   Replace it with the returned `workspaceId`, restart and use the new scope.
+4. Use that endpoint with `kind` set to `teams`, `statuses` or `labels`.
+   Check `health.failure` before using `choices`. Pass `nextCursor` as
+   `after` for the same kind and scope until it is absent. Each page has up
+   to 50 choices. A team label or status has a `teamId`. Use the selected
+   label's **scope** for `POST /sources/test` and the automation trigger.
+5. Create an unattended Chat definition without timer fields. For example,
+   to require the selected team, status and high priority, replace the
+   sample IDs in this trigger with the discovered IDs. Omit any or all
+   of the filters to broaden the match. The selected label always applies.
+
+```json
+{
+  "kind":"event",
+  "source":"linear.issue.label.added",
+  "scope":"<label scope>",
+  "permission":"automation.linear.read",
+  "match":"all",
+  "filters":[
+    {"field":"teamId","operator":"equals","value":{"text":"00000004-0000-4000-8000-000000000000"}},
+    {"field":"statusId","operator":"equals","value":{"text":"00000005-0000-4000-8000-000000000000"}},
+    {"field":"priority","operator":"equals","value":{"integer":2}}
+  ]
+}
+```
+
+Priority is an integer from 0 to 4 (none, urgent, high, medium, low).
+Team, status, priority and issue key reflect the issue **when read**.
+A later status or priority edit alone cannot trigger a run. Checks and run
+inputs contain the issue key, issue and label IDs, these observed facts
+and the change identity and time. They exclude titles, descriptions, label
+names, actors, credentials and raw responses.
+
+#### What the reader observes
+
+The first complete sweep for each subscriber establishes a baseline. An
+already present label produces no run. The daemon scans accessible issues
+updated since ten minutes before the last completed cutoff, including
+archived issues and issues that have lost the label. It follows Linear's
+[cursor pagination](https://linear.app/developers/pagination) on issues and
+each issue's newest-first history. A pending history page and outer issue
+position survive a restart. If the issue disappears or changes during
+history pagination, the daemon retries the same sweep from its beginning
+up to three times before requiring resync. Only a complete sweep advances
+the cutoff.
+
+The [Linear schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql)
+exposes `Issue.history` with `IssueHistory.id`, `createdAt` and
+`addedLabelIds`. The journal deduplicates the issue UUID and history UUID
+within each label scope. Retaining or renaming a label cannot retrigger it.
+A removal followed by a distinct recorded addition can trigger again, even
+between polls. The reader stops at the latest team move to avoid treating
+older additions as changes in the new team.
+
+This is observed history. Linear can group edits or omit a separate addition
+record, including for initial labels. Changes can be missed between polls,
+after deletion, team moves or access loss, or when they arrive beyond the
+overlap. The API supports no lossless, exactly-once or backfill option.
+The seven-day cursor limit is a daemon policy, independent of Linear retention.
+
+Check the subscribed label's health under `GET /sources`. The daemon verifies
+viewer, workspace and label on each poll. Revocation, partial GraphQL errors
+and credential changes during a read leave the page uncommitted. Replace a
+revoked key for the same access scope as above. Use a fresh credential name
+for a different account or team grant. All Linear reads share the host
+budget and [provider cooldowns](https://linear.app/developers/rate-limiting).
+The daemon honors `Retry-After` first. When falling back to quota resets,
+it ignores windows that report remaining capacity.
+For expired or stalled cursors, repeated changes during a history scan, or
+a sweep over 200 pages, follow the resync procedure above.
 
 ### GitHub Actions completions
 
