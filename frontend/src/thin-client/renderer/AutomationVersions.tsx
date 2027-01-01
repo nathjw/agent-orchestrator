@@ -10,10 +10,10 @@ import { cn } from "../../renderer/lib/utils";
 import { useAutomationVersions, type Automation, type Version } from "./automation-queries";
 import { agentLabel } from "../../renderer/lib/agent-options";
 import { policyLabel } from "./automation-draft";
-import { Loading, ReadError, rowClass, time } from "./AutomationShared";
+import { eventFilters, eventSummary, Loading, ReadError, rowClass, time } from "./AutomationShared";
 
 const fields = {
-	displayName: "Name", enabled: "Status", rrule: "Schedule", timezone: "Time zone",
+	displayName: "Name", enabled: "Status", trigger: "Event trigger", rrule: "Schedule", timezone: "Time zone",
 	target: "Workspace", projectId: "Project", kind: "Agent type", mode: "Mode",
 	harness: "Agent", accountId: "Account", model: "Model", effort: "Reasoning effort",
 	approvalMode: "Approval policy", useMemories: "AO memories", memoryScope: "Memory source",
@@ -23,6 +23,13 @@ type Field = keyof typeof fields;
 const keys = Object.keys(fields) as Field[];
 
 function value(version: Version, field: Field) {
+	if (field === "trigger") {
+		const trigger = version.trigger;
+		if (trigger?.kind !== "event") return "Timer";
+		const filters = eventFilters(trigger);
+		if (!filters.length) return eventSummary(trigger);
+		return [eventSummary(trigger), trigger.match === "any" ? "Match any filter" : "Match all filters", ...filters].join("\n");
+	}
 	if (field === "enabled") return version.enabled ? "Active" : "Paused";
 	if (field === "target" && version.target === "standalone") return "No repository";
 	if (field === "target" && version.target === "worktree") return "Private worktree";
@@ -37,8 +44,12 @@ function value(version: Version, field: Field) {
 }
 
 export function SavedSettings({ version }: { version: Version }) {
+	const visible = keys.filter(key => {
+		if (key === "prompt" || (key === "projectId" && version.target === "standalone") || (key === "mode" && !version.mode)) return false;
+		return version.trigger?.kind === "event" ? key !== "rrule" && key !== "timezone" : key !== "trigger";
+	});
 	return <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-		{keys.filter(key => key !== "prompt" && !(key === "projectId" && version.target === "standalone") && !(key === "mode" && !version.mode)).map(field => <div key={field} className="contents">
+		{visible.map(field => <div key={field} className="contents">
 			<dt className="text-muted-foreground">{fields[field]}</dt>
 			<dd className="min-w-0 select-text whitespace-pre-wrap">{value(version, field)}</dd>
 		</div>)}
@@ -46,7 +57,7 @@ export function SavedSettings({ version }: { version: Version }) {
 }
 
 function VersionRow({ version, previous, current }: { version: Version; previous?: Version; current: boolean }) {
-	const changes = keys.filter(key => previous && previous[key] !== version[key]);
+	const changes = keys.filter(key => previous && (key === "trigger" ? JSON.stringify(previous.trigger) !== JSON.stringify(version.trigger) : previous[key] !== version[key]));
 	const summary = previous ? changes.map(key => fields[key]).join(", ") || "No settings changed"
 		: version.revision === 1 ? "Initial settings" : "Saved settings";
 	const saved = time(version.savedAt, version.timezone, true);

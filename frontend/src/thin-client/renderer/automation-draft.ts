@@ -40,6 +40,10 @@ export function supported(caps?: Capabilities) {
 }
 
 export function editable(item: Automation) {
+	return canToggle(item) && item.trigger?.kind !== "event";
+}
+
+export function canToggle(item: Automation) {
 	return ((item.target === "standalone" && !item.projectId) || (item.target === "worktree" && !!item.projectId)) &&
 		item.kind === "worker" && !item.mode && !item.archivedAt &&
 		Number.isSafeInteger(item.revision) && item.revision > 0;
@@ -219,6 +223,7 @@ export function mutation(edit: Editing, preview?: Preview): Write {
 	const { draft, base, initial } = edit;
 	const requestId = crypto.randomUUID();
 	const { displayName, prompt, enabled, timezone } = draft;
+	if (base && edit.toggle) return { id: base.id, body: { requestId, expectedRevision: base.revision, enabled } };
 	if (!base) {
 		if (!preview) throw new Error("Missing preview");
 		return { body: {

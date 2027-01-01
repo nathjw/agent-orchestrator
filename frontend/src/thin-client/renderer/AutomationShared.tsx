@@ -1,7 +1,7 @@
 import { AlertTriangle, LoaderCircle, Server } from "../../renderer/components/app-icons";
 import { Button } from "../../renderer/components/ui/button";
 import { Skeleton } from "../../renderer/components/ui/skeleton";
-import { UnsupportedRead } from "./automation-queries";
+import { type Automation, UnsupportedRead } from "./automation-queries";
 
 export const rowClass = "flex w-full min-w-0 items-center gap-2.5 rounded-md p-2.5 hover:bg-interactive-hover focus-visible:bg-interactive-hover";
 export const emptyClass = "flex min-h-64 flex-col items-center justify-center gap-3 text-center text-muted-foreground";
@@ -17,6 +17,15 @@ export function time(value: string, zone: string, exact = false) {
 	} catch {
 		return value;
 	}
+}
+
+export function eventSummary(trigger: NonNullable<Automation["trigger"]>) {
+	return [trigger.source, trigger.scope].filter(Boolean).join(" · ");
+}
+
+export function eventFilters(trigger: NonNullable<Automation["trigger"]>) {
+	return trigger.filters?.map(({ field, operator, value }) =>
+		`${field} ${operator} ${value.text ?? value.integer ?? value.boolean}`) ?? [];
 }
 
 // Only abbreviate the exact daily/weekly forms saved by the daemon's cron converter.

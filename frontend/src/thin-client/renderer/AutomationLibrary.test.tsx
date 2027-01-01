@@ -1602,3 +1602,43 @@ it.each(["provision", "cancelled"])("keeps the recorded reason in diagnostics fo
 	await user.click(await screen.findByText("Show diagnostics"));
 	expect(screen.getByText(error)).toBeVisible();
 });
+
+it("opens, pauses and resumes event subscriptions without timer previews or edits", async () => {
+	const item: Automation = {
+		...standalone, rrule: "", timezone: "", nextRunAt: "0001-01-01T00:00:00Z",
+		trigger: { kind: "event", source: "ao.run.created", scope: "host", match: "all",
+			filters: [{ field: "source", operator: "equals", value: { text: "manual" } }] },
+	};
+	const { user, writes, previews } = await authoring(item);
+	await waitFor(() => expect(button("Pause")).toBeEnabled());
+	expect(screen.queryByText("Next run")).toBeNull();
+	expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+	for (const action of ["Pause", "Resume"]) {
+		await waitFor(() => expect(button(action)).toBeEnabled());
+		await user.click(button(action));
+		const dialog = await screen.findByRole("dialog");
+		const confirm = within(dialog).getByRole("button", { name: action });
+		await waitFor(() => expect(confirm).toBeEnabled());
+		expect(dialog).toHaveTextContent("ao.run.created");
+		await user.click(confirm);
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	}
+	expect(writes).toEqual([
+		{ enabled: false, expectedRevision: 1, requestId: expect.any(String) },
+		{ enabled: true, expectedRevision: 2, requestId: expect.any(String) },
+	]);
+	expect(previews).toHaveLength(0);
+	expect(screen.getByText("Event source")).toBeVisible();
+	expect(screen.getByText("ao.run.created")).toBeVisible();
+	expect(screen.getByText("source equals manual")).toBeVisible();
+	expect(document.querySelector('time[datetime^="0001"]')).toBeNull();
+	await user.click(button("Preview full brief"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("matching event from ao.run.created as untrusted data");
+	await user.click(button("Done"));
+	await user.click(screen.getByRole("tab", { name: "Versions" }));
+	await user.click(await screen.findByRole("button", { name: /Version 2/ }));
+	const saved = within(screen.getByRole("dialog"));
+	expect(saved.getByText("Event trigger")).toBeInTheDocument();
+	expect(saved.queryByText("Time zone")).toBeNull();
+	expect(saved.queryByText("Schedule")).toBeNull();
+});
