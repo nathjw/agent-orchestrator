@@ -234,19 +234,19 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 	if request.BeforeMerge != nil {
 		action = "automatic"
 	}
-	attempt, err := s.beginMerge(ctx, tracked, repo, action, "", []ports.SCMObservation{fresh})
+	attempt, err := s.beginMerge(ctx, tracked, repo, action, ports.SCMStack{}, []ports.SCMObservation{fresh})
 	if err != nil {
 		return MergeResult{}, err
 	}
 	if request.BeforeMerge != nil {
 		if err := request.BeforeMerge(ctx); err != nil {
-			s.finishMerge(ctx, attempt, "failed", "")
+			s.finishMerge(ctx, attempt, tracked.Number, "failed", "")
 			return MergeResult{}, err
 		}
 	}
 
 	out, err := s.merger.MergePullRequest(ctx, ports.SCMMergeRequest{PR: ref, ExpectedHeadSHA: expectedHead, Method: method})
-	s.finishMerge(ctx, attempt, mergeResponse(err), out.MergeCommitSHA)
+	s.finishMerge(ctx, attempt, tracked.Number, mergeResponse(err), out.MergeCommitSHA)
 	if err != nil {
 		switch {
 		case errors.Is(err, ports.ErrSCMUnsupported):
@@ -265,9 +265,7 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	s.recordMerge(record, tracked, fresh, out.MergeCommitSHA, mergedAt)
-	if !gitSHAPattern.MatchString(out.MergeCommitSHA) {
-		s.refreshMergeCommits(ctx, repo, []ports.SCMObservation{fresh})
-	}
+	s.verifyMerge(ctx, attempt)
 	return MergeResult{
 		PRNumber:       tracked.Number,
 		Method:         string(method),

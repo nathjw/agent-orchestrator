@@ -16,10 +16,15 @@ CREATE TABLE ao_merge_actions (
     automation_origin BOOLEAN NOT NULL,
     started_at TIMESTAMP NOT NULL,
     response TEXT NOT NULL DEFAULT 'intent' CHECK(response IN ('intent','failed','unknown','merged')),
+    confirmation INTEGER NOT NULL DEFAULT 0,
+    receipt_commit TEXT NOT NULL DEFAULT '',
+    retry_at INTEGER NOT NULL DEFAULT 0,
+    reads INTEGER NOT NULL DEFAULT 0,
     merge_commit TEXT NOT NULL DEFAULT '',
     UNIQUE(attempt,number)
 );
-CREATE INDEX ao_merge_incomplete ON ao_merge_actions(pr_url,head)
+CREATE INDEX ao_merge_confirmations ON ao_merge_actions(confirmation);
+CREATE INDEX ao_merge_incomplete ON ao_merge_actions(retry_at,id)
     WHERE merge_commit='' AND response='merged';
 
 -- Append only. A missing response can never be upgraded by observing a PR.
@@ -61,7 +66,7 @@ END;
 CREATE TRIGGER ao_merge_subscribe AFTER INSERT ON automation_subscriptions
 WHEN NEW.stream GLOB 'ao.pr.merged@*' BEGIN
     UPDATE automation_subscriptions SET start_after=COALESCE((
-        SELECT MAX(sequence) FROM ao_merge_events WHERE repository=substr(NEW.stream,length('ao.pr.merged@')+1)
+        SELECT MAX(confirmation) FROM ao_merge_actions
     ),0) WHERE automation_id=NEW.automation_id;
 END;
 -- +goose StatementEnd
@@ -69,7 +74,7 @@ END;
 CREATE TRIGGER ao_merge_change AFTER UPDATE OF stream ON automation_subscriptions
 WHEN NEW.stream<>OLD.stream AND NEW.stream GLOB 'ao.pr.merged@*' BEGIN
     UPDATE automation_subscriptions SET start_after=COALESCE((
-        SELECT MAX(sequence) FROM ao_merge_events WHERE repository=substr(NEW.stream,length('ao.pr.merged@')+1)
+        SELECT MAX(confirmation) FROM ao_merge_actions
     ),0) WHERE automation_id=NEW.automation_id;
 END;
 -- +goose StatementEnd
@@ -77,7 +82,10 @@ END;
 CREATE TRIGGER ao_merge_baseline AFTER UPDATE OF start_after ON automation_subscriptions
 WHEN NEW.stream GLOB 'ao.pr.merged@*' BEGIN
     UPDATE automation_subscriptions SET baseline=FALSE WHERE automation_id=NEW.automation_id;
-    UPDATE automation_sources SET cursor=CAST(MAX(CAST(cursor AS INTEGER),NEW.start_after) AS TEXT)
+    -- A receipt can precede delivery by many pages. Only skip events already delivered.
+    UPDATE automation_sources SET cursor=CAST(MAX(CAST(cursor AS INTEGER),COALESCE((
+        SELECT MAX(sequence) FROM ao_merge_events WHERE repository=substr(NEW.stream,length('ao.pr.merged@')+1)
+    ),0)) AS TEXT)
     WHERE stream=NEW.stream AND NOT EXISTS (
         SELECT 1 FROM automation_subscriptions WHERE stream=NEW.stream AND automation_id<>NEW.automation_id
     );

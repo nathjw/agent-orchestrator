@@ -22,7 +22,7 @@ func MergeRepository(remote string) string {
 		return ""
 	}
 	scope := strings.ToLower(r.Host + "/" + r.Namespace + "/" + r.Name)
-	if len(scope) > 128 || !mergeRepository.MatchString(scope) {
+	if !mergeRepository.MatchString(scope) {
 		return ""
 	}
 	return scope
@@ -44,10 +44,17 @@ type AOMergeLayer struct {
 	Number, Layer                                              int64
 }
 
+// AOMergeRead identifies a successful submission awaiting provider details.
+// Its lifetime is independent of the session and local PR record.
+type AOMergeRead struct {
+	ID, Number            int64
+	Repository, URL, Head string
+}
+
 type AOMergeEvent struct {
 	AOMergeLayer
-	Sequence, ActionID int64
-	Commit             string
-	AutomationOrigin   bool
-	OccurredAt         time.Time
+	Sequence, Confirmation, ActionID int64
+	Commit                           string
+	AutomationOrigin                 bool
+	OccurredAt                       time.Time
 }

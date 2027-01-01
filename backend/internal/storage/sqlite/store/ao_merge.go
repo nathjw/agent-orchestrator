@@ -2,10 +2,7 @@ package store
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -44,64 +41,48 @@ func (s *Store) StartAOMerge(ctx context.Context, attempt string, owner domain.S
 	})
 }
 
-func (s *Store) FinishAOMerge(ctx context.Context, attempt, response, commit string) error {
+func (s *Store) FinishAOMerge(ctx context.Context, attempt string, target int64, response, commit string) error {
 	if err := s.writeMu.LockContext(ctx); err != nil {
 		return err
 	}
 	defer s.writeMu.Unlock()
-	return s.qw.FinishAOMerge(ctx, gen.FinishAOMergeParams{Attempt: attempt, Response: response, MergeCommit: commit})
+	return s.qw.FinishAOMerge(ctx, gen.FinishAOMergeParams{Attempt: attempt, TargetNumber: target, Outcome: response, ReceiptCommit: commit})
 }
 
-// Only fill an already successful action's commit. An intent, enqueued
-// request or lost reply never becomes evidence of who performed the merge.
-func completeMerge(ctx context.Context, q *gen.Queries, url, head string, number int64, sha string) error {
-	sha = strings.ToLower(sha)
-	if !domain.ValidMergeCommit(sha) {
-		return nil
-	}
-	return q.CompleteAOMergeCommit(ctx, gen.CompleteAOMergeCommitParams{PRURL: url, Head: strings.ToLower(head), Number: number, MergeCommit: sha})
-}
-
-func (s *Store) CompleteAOMerge(ctx context.Context, url, head string, number int64, sha string) error {
+// A lost reply remains uncertain, even if the local PR now appears merged.
+func (s *Store) ReconcileAOMerges(ctx context.Context) error {
 	if err := s.writeMu.LockContext(ctx); err != nil {
 		return err
 	}
 	defer s.writeMu.Unlock()
-	return completeMerge(ctx, s.qw, url, head, number, sha)
+	return s.qw.InterruptAOMerges(ctx)
 }
 
-// ReconcileAOMerges runs before accepting new actions. A previous process
-// may have died between the provider response and the per-layer refresh.
-func (s *Store) ReconcileAOMerges(ctx context.Context) ([]string, error) {
+func (s *Store) ClaimAOMergeReads(ctx context.Context, attempt string, now time.Time) ([]domain.AOMergeRead, error) {
 	if err := s.writeMu.LockContext(ctx); err != nil {
 		return nil, err
 	}
 	defer s.writeMu.Unlock()
-	var refresh []string
-	err := s.inTx(ctx, "reconcile AO merges", func(q *gen.Queries) error {
-		if err := q.InterruptAOMerges(ctx); err != nil {
-			return err
-		}
-		rows, err := q.MissingAOMergeCommits(ctx)
-		if err != nil {
-			return err
-		}
-		for _, r := range rows {
-			pr, err := q.GetPR(ctx, r.PRURL)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			if pr.PRState == domain.PRStateMerged && pr.Number == r.Number && strings.EqualFold(pr.HeadSha, r.Head) && domain.ValidMergeCommit(strings.ToLower(pr.MergeCommitSha)) {
-				if err := completeMerge(ctx, q, r.PRURL, r.Head, r.Number, pr.MergeCommitSha); err != nil {
-					return err
-				}
-			} else {
-				refresh = append(refresh, r.PRURL)
-			}
-		}
+	rows, err := s.qw.ClaimAOMergeReads(ctx, gen.ClaimAOMergeReadsParams{AttemptID: attempt, NowSec: now.Unix()})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.AOMergeRead, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, domain.AOMergeRead{ID: r.ID, Repository: r.Repository, URL: r.PRURL, Head: r.Head, Number: r.Number})
+	}
+	return out, nil
+}
+
+func (s *Store) CompleteAOMerge(ctx context.Context, id int64, commit, branch, digest string) error {
+	if !domain.ValidMergeCommit(commit) || branch == "" {
 		return nil
-	})
-	return refresh, err
+	}
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer s.writeMu.Unlock()
+	return s.qw.CompleteAOMerge(ctx, gen.CompleteAOMergeParams{ID: id, MergeCommit: commit, TargetBranch: branch, BranchDigest: digest})
 }
 
 func (s *Store) AOMergeHead(ctx context.Context, scope string) (int64, error) {
@@ -115,7 +96,7 @@ func (s *Store) AOMergeEvents(ctx context.Context, scope string, after, limit in
 	}
 	out := make([]domain.AOMergeEvent, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, domain.AOMergeEvent{Sequence: r.Sequence, ActionID: r.ID, Commit: r.MergeCommit, AutomationOrigin: r.AutomationOrigin, OccurredAt: r.OccurredAt,
+		out = append(out, domain.AOMergeEvent{Sequence: r.Sequence, Confirmation: r.Confirmation, ActionID: r.ID, Commit: r.MergeCommit, AutomationOrigin: r.AutomationOrigin, OccurredAt: r.OccurredAt,
 			AOMergeLayer: domain.AOMergeLayer{Repository: scope, URL: r.PRURL, Number: r.Number, Branch: r.TargetBranch, BranchDigest: r.BranchDigest, Title: r.Title, Action: r.Action, Layer: r.Layer}})
 	}
 	return out, nil

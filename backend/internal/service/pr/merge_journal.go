@@ -18,8 +18,9 @@ import (
 
 type mergeJournal interface {
 	StartAOMerge(context.Context, string, domain.SessionID, []domain.AOMergeLayer, time.Time) error
-	FinishAOMerge(context.Context, string, string, string) error
-	CompleteAOMerge(context.Context, string, string, int64, string) error
+	FinishAOMerge(context.Context, string, int64, string, string) error
+	ClaimAOMergeReads(context.Context, string, time.Time) ([]domain.AOMergeRead, error)
+	CompleteAOMerge(context.Context, int64, string, string, string) error
 }
 
 var providerSecret = regexp.MustCompile(`(?i)(github_pat_|gh[pousr]_|glpat-)[a-z0-9_-]+`)
@@ -33,21 +34,21 @@ func mergeText(v string) string {
 
 // Capture all layers in one transaction before any provider mutation.
 // The caller still runs the final workflow consent guard after this write.
-func (s *ActionService) beginMerge(ctx context.Context, tracked domain.PullRequest, repo ports.SCMRepo, action, base string, landing []ports.SCMObservation) (string, error) {
+func (s *ActionService) beginMerge(ctx context.Context, tracked domain.PullRequest, repo ports.SCMRepo, action string, stack ports.SCMStack, landing []ports.SCMObservation) (string, error) {
 	if s.journal == nil {
 		return "", nil
 	}
 	scope := domain.MergeRepository("https://" + repo.Host + "/" + repo.Repo)
 	layers := make([]domain.AOMergeLayer, 0, len(landing))
-	for i, o := range landing {
+	positions := make(map[int]int64, len(stack.Layers))
+	for i, layer := range stack.Layers {
+		positions[layer.Number] = int64(i + 1)
+	}
+	for _, o := range landing {
 		pr := o.PR
 		branch := pr.TargetBranch
-		var layer int64
-		if action == "stack" {
-			layer = int64(i + 1)
-			if base != "" {
-				branch = base
-			}
+		if stack.BaseBranch != "" {
+			branch = stack.BaseBranch
 		}
 		if scope == "" || !strings.EqualFold(pr.URL, domain.MergePRLink(scope, int64(pr.Number))) || branch == "" {
 			return "", fmt.Errorf("%w: cannot verify merge repository or target", ErrPRPreconditions)
@@ -55,7 +56,7 @@ func (s *ActionService) beginMerge(ctx context.Context, tracked domain.PullReque
 		layers = append(layers, domain.AOMergeLayer{
 			Repository: scope, Number: int64(pr.Number), URL: pr.URL, Head: strings.ToLower(pr.HeadSHA),
 			Branch: mergeText(branch), BranchDigest: domain.WorkflowBranchDigest(branch),
-			Title: mergeText(pr.Title), Action: action, Layer: layer,
+			Title: mergeText(pr.Title), Action: action, Layer: positions[pr.Number],
 		})
 	}
 	id := uuid.NewString()
@@ -77,7 +78,7 @@ func mergeResponse(err error) string {
 	return "unknown"
 }
 
-func (s *ActionService) finishMerge(ctx context.Context, attempt, response, sha string) {
+func (s *ActionService) finishMerge(ctx context.Context, attempt string, target int, response, sha string) {
 	if attempt == "" {
 		return
 	}
@@ -88,39 +89,63 @@ func (s *ActionService) finishMerge(ctx context.Context, attempt, response, sha 
 	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	// Retrying the idempotent receipt write is safe. Never retry the merge.
-	if err := s.journal.FinishAOMerge(record, attempt, response, sha); err != nil {
-		if err := s.journal.FinishAOMerge(record, attempt, response, sha); err != nil {
+	if err := s.journal.FinishAOMerge(record, attempt, int64(target), response, sha); err != nil {
+		if err := s.journal.FinishAOMerge(record, attempt, int64(target), response, sha); err != nil {
 			s.logger.Error("merge response persistence failed", "attempt", attempt, "err", err)
 		}
 	}
 }
 
-// The stack endpoint confirms the operation, but supplies no per-layer
-// commits. Fetch once here, including layers with no local PR record. The
-// regular SCM writer can also supply late commits for the exact same head.
-func (s *ActionService) refreshMergeCommits(ctx context.Context, repo ports.SCMRepo, landing []ports.SCMObservation) {
-	if s.journal == nil {
+// A successful response pins a head, but the PR could have been retargeted
+// since readiness. Only an authoritative post-merge read can supply the branch.
+func (s *ActionService) verifyMerge(ctx context.Context, attempt string) {
+	if attempt != "" {
+		s.readMergeResults(context.WithoutCancel(ctx), attempt)
+	}
+}
+
+// RecoverAOMerges reads one batch independently of live sessions and PR
+// discovery. The journal reserves each batch with durable backoff.
+func (s *ActionService) RecoverAOMerges(ctx context.Context) {
+	if s.journal != nil && s.reader != nil {
+		s.readMergeResults(ctx, "")
+	}
+}
+
+func (s *ActionService) readMergeResults(ctx context.Context, attempt string) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	pending, err := s.journal.ClaimAOMergeReads(ctx, attempt, s.clock())
+	if err != nil {
+		s.logger.Warn("claim merge verification reads", "err", err)
 		return
 	}
-	refs := make([]ports.SCMPRRef, 0, len(landing))
-	for _, o := range landing {
-		refs = append(refs, ports.SCMPRRef{Repo: repo, Number: o.PR.Number, URL: o.PR.URL})
+	refs := make([]ports.SCMPRRef, 0, len(pending))
+	for _, r := range pending {
+		host, path, _ := strings.Cut(r.Repository, "/")
+		repo, ok := scmRepoForPR(domain.PullRequest{Host: host, Repo: path, Provider: domain.RepositoryProvider(host)})
+		if ok {
+			refs = append(refs, ports.SCMPRRef{Repo: repo, Number: int(r.Number), URL: r.URL})
+		}
 	}
-	read, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	rows, err := s.reader.FetchPullRequests(read, refs)
+	if len(refs) == 0 {
+		return
+	}
+	rows, err := s.reader.FetchPullRequests(ctx, refs)
 	if err != nil {
 		return
 	}
 	for _, o := range rows {
-		if !o.Fetched || !o.PR.Merged {
+		pr := o.PR
+		if !o.Fetched || !pr.Merged || pr.TargetBranch == "" || !gitSHAPattern.MatchString(pr.MergeCommitSHA) {
 			continue
 		}
-		for _, layer := range landing {
-			if o.PR.Number == layer.PR.Number && o.PR.URL == layer.PR.URL && strings.EqualFold(o.PR.HeadSHA, layer.PR.HeadSHA) {
-				if err := s.journal.CompleteAOMerge(read, o.PR.URL, o.PR.HeadSHA, int64(o.PR.Number), o.PR.MergeCommitSHA); err != nil {
-					s.logger.Warn("merge commit persistence failed", "err", err)
-				}
+		for _, r := range pending {
+			if int64(pr.Number) != r.Number || pr.URL != r.URL || !strings.EqualFold(pr.HeadSHA, r.Head) {
+				continue
+			}
+			if err := s.journal.CompleteAOMerge(ctx, r.ID, strings.ToLower(pr.MergeCommitSHA), mergeText(pr.TargetBranch), domain.WorkflowBranchDigest(pr.TargetBranch)); err != nil {
+				s.logger.Warn("merge verification persistence failed", "err", err)
 			}
 		}
 	}

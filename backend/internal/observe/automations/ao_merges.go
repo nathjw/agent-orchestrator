@@ -78,7 +78,7 @@ func (r AOMerges) event(row domain.AOMergeEvent) domain.SourceEvent {
 		fields["prLink"] = domain.EventValue{Text: new(domain.MergePRLink(r.Scope, row.Number))}
 	}
 	fields["attribution"] = domain.EventValue{Text: &attribution}
-	return domain.SourceEvent{ID: identity, Sequence: row.Sequence, OccurredAt: row.OccurredAt, Fields: fields, BranchDigest: row.BranchDigest}
+	return domain.SourceEvent{ID: identity, Sequence: row.Confirmation, OccurredAt: row.OccurredAt, Fields: fields, BranchDigest: row.BranchDigest}
 }
 
 func (r AOMerges) Poll(ctx context.Context, cursor string, limit int) (domain.EventPage, error) {

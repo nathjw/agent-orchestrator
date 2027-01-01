@@ -95,6 +95,10 @@ type AoMergeAction struct {
 	AutomationOrigin bool
 	StartedAt        time.Time
 	Response         string
+	Confirmation     int64
+	ReceiptCommit    string
+	RetryAt          int64
+	Reads            int64
 	MergeCommit      string
 }
 

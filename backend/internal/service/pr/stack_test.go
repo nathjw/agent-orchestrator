@@ -10,6 +10,8 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -280,6 +282,15 @@ func TestMergeStack_LandsTheLayersUpToThisPR(t *testing.T) {
 
 func TestMergeStack_SkipsLayersAlreadyMerged(t *testing.T) {
 	f := newStackFixture(2)
+	st, err := sqlitetest.Open(t.TempDir())
+	require.NoError(t, err)
+	defer st.Close()
+	f.svc.journal = st
+	f.stacker.onMerge = func() {
+		o := f.reader.byNumber[2]
+		o.PR.Merged, o.PR.MergeCommitSHA, o.PR.TargetBranch = true, headC, "main"
+		f.reader.byNumber[2] = o
+	}
 	stack := threeLayers()
 	stack.Layers[0].Merged, stack.Layers[0].Open = true, false
 	f.stacker.stacks[2] = stack
@@ -287,6 +298,11 @@ func TestMergeStack_SkipsLayersAlreadyMerged(t *testing.T) {
 	if err != nil || len(got.Numbers) != 1 {
 		t.Fatalf("got=%#v err=%v", got, err)
 	}
+	rows, err := st.AOMergeEvents(t.Context(), "github.com/acme/widgets", 0, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.EqualValues(t, 2, rows[0].Layer)
+	require.Equal(t, headC, rows[0].Commit)
 }
 
 // layerBook is the store, merge writer and lifecycle behind a stack merge. It

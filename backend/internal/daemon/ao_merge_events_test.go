@@ -11,10 +11,36 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/automations"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
+	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/stretchr/testify/require"
 )
+
+type mergeResults struct {
+	head, sha string
+	reads     []int
+	err       error
+}
+
+func (r *mergeResults) FetchReviewThreads(context.Context, ports.SCMPRRef) (ports.SCMReviewObservation, error) {
+	panic("merge recovery must not fetch reviews")
+}
+
+func (r *mergeResults) FetchPullRequests(_ context.Context, refs []ports.SCMPRRef) ([]ports.SCMObservation, error) {
+	var rows []ports.SCMObservation
+	for _, ref := range refs {
+		r.reads = append(r.reads, ref.Number)
+		branch := "main"
+		if ref.Number == 15 || ref.Number == 16 {
+			branch = "release"
+		}
+		rows = append(rows, ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{
+			URL: domain.MergePRLink(ref.Repo.Host+"/"+ref.Repo.Repo, int64(ref.Number)), Number: ref.Number, HeadSHA: r.head, Merged: true, MergeCommitSHA: r.sha, TargetBranch: branch,
+		}})
+	}
+	return rows, r.err
+}
 
 func TestAOMergeJournalAcrossRestart(t *testing.T) {
 	ctx := t.Context()
@@ -52,6 +78,11 @@ func TestAOMergeJournalAcrossRestart(t *testing.T) {
 	decisions, err := svc.PreviewEvents(*a.Trigger, a.ID, spec.Examples)
 	require.NoError(t, err)
 	require.Equal(t, []domain.EventDecision{{Matched: true, Reason: "matched"}, {Reason: "required"}, {Reason: "filter"}, {Reason: "uncertain"}}, decisions)
+	input.RequestID, input.DisplayName = "paused", "Paused"
+	paused, err := svc.Create(ctx, input)
+	require.NoError(t, err)
+	paused, err = svc.Update(ctx, paused.ID, automation.UpdateInput{RequestID: "pause", Enabled: new(false), ExpectedRevision: &paused.Revision})
+	require.NoError(t, err)
 	seed := domain.SessionRecord{ProjectID: "demo", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, Activity: domain.Activity{State: domain.ActivityExited, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now}
 	task, err := st.CreateSession(ctx, seed)
 	require.NoError(t, err)
@@ -70,37 +101,72 @@ func TestAOMergeJournalAcrossRestart(t *testing.T) {
 	start("lost", 11, task.ID)
 	poll(11)
 	start("failed", 12, task.ID)
-	require.NoError(t, st.FinishAOMerge(ctx, "failed", "failed", ""))
+	require.NoError(t, st.FinishAOMerge(ctx, "failed", 12, "failed", ""))
 	poll(12)
 	start("descendant", 13, origin.ID)
-	require.NoError(t, st.FinishAOMerge(ctx, "descendant", "merged", sha))
+	require.NoError(t, st.FinishAOMerge(ctx, "descendant", 13, "merged", sha))
 	start("confirmed", 14, task.ID)
-	// The SCM write beat the response. Restart before recording its commit.
+	// A terminal PR and an untracked target both need a fresh provider read.
 	poll(14)
-	require.NoError(t, st.FinishAOMerge(ctx, "confirmed", "merged", ""))
+	require.NoError(t, st.FinishAOMerge(ctx, "confirmed", 14, "merged", ""))
+	require.NoError(t, st.StartAOMerge(ctx, "untracked", task.ID, []domain.AOMergeLayer{{
+		Number: 15, URL: domain.MergePRLink(scope, 15), Repository: scope, Head: head, Branch: "main", Action: "stack", Layer: 2,
+	}}, now))
+	require.NoError(t, st.FinishAOMerge(ctx, "untracked", 15, "merged", ""))
+	start("retargeted", 16, task.ID)
+	require.NoError(t, st.FinishAOMerge(ctx, "retargeted", 16, "merged", sha))
+	poll(16) // the lifecycle row still has the pre-merge branch
+	reader := &mergeResults{head: head, sha: sha, err: context.DeadlineExceeded}
+	clock := func() time.Time { return now }
+	prsvc.NewActionService(prsvc.ActionDeps{Store: st, Reader: reader, Clock: clock}).RecoverAOMerges(ctx)
+	require.ElementsMatch(t, []int{13, 14, 15, 16}, reader.reads)
+	reader.reads, reader.err = nil, nil
 	require.NoError(t, st.Close())
 	st, err = sqlite.OpenPreMigrated(dir)
 	require.NoError(t, err)
 	for range 2 {
-		_, err = st.ReconcileAOMerges(ctx)
-		require.NoError(t, err)
+		require.NoError(t, st.ReconcileAOMerges(ctx))
 		poll(10)
 		poll(11)
 		poll(12)
 		poll(14)
 	}
-	start("duplicate", 14, task.ID)
-	require.NoError(t, st.FinishAOMerge(ctx, "duplicate", "merged", sha))
+	terminal, ok, err := st.GetPR(ctx, domain.MergePRLink(scope, 14))
+	require.NoError(t, err)
+	require.True(t, ok && terminal.Merged)
+	_, ok, err = st.GetPR(ctx, domain.MergePRLink(scope, 15))
+	require.NoError(t, err)
+	require.False(t, ok)
+	entries, err := st.AOMergeEvents(ctx, scope, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.EqualValues(t, 11, entries[0].Number)
 	svc = boot()
+	// Subscribe after success but before the missing details arrive.
 	input.RequestID = "later"
 	input.DisplayName = "Later"
 	late, err := svc.Create(ctx, input)
 	require.NoError(t, err)
+	_, err = svc.Update(ctx, paused.ID, automation.UpdateInput{RequestID: "resume", Enabled: new(true), ExpectedRevision: &paused.Revision})
+	require.NoError(t, err)
+	actions := prsvc.NewActionService(prsvc.ActionDeps{Store: st, Reader: reader, Clock: clock})
+	actions.RecoverAOMerges(ctx)
+	require.Empty(t, reader.reads, "restart must respect the prior retry delay")
+	now = now.Add(10 * time.Second)
+	actions.RecoverAOMerges(ctx)
+	require.ElementsMatch(t, []int{13, 14, 15, 16}, reader.reads)
+	start("duplicate", 14, task.ID)
+	require.NoError(t, st.FinishAOMerge(ctx, "duplicate", 14, "merged", sha))
+	actions.RecoverAOMerges(ctx)
+	require.ElementsMatch(t, []int{13, 14, 15, 16, 14}, reader.reads)
 	require.NoError(t, svc.Tick(ctx, time.Now()))
 	checks, _, err := svc.Checks(ctx, a.ID, 0, 20)
 	require.NoError(t, err)
-	require.Len(t, checks, 3)
+	require.Len(t, checks, 5)
 	history, _, err := svc.Checks(ctx, late.ID, 0, 20)
+	require.NoError(t, err)
+	require.Empty(t, history)
+	history, _, err = svc.Checks(ctx, paused.ID, 0, 20)
 	require.NoError(t, err)
 	require.Empty(t, history)
 	reasons := map[int64]string{}
@@ -108,6 +174,12 @@ func TestAOMergeJournalAcrossRestart(t *testing.T) {
 		require.NotNil(t, c.Event)
 		n := *c.Event.Fields["prNumber"].Integer
 		reasons[n] = c.Reason
+		if n == 15 || n == 16 {
+			require.Equal(t, "release", *c.Event.Fields["targetBranch"].Text)
+		}
+		if n == 15 {
+			require.EqualValues(t, 2, *c.Event.Fields["stackLayer"].Integer)
+		}
 		if n == 14 {
 			require.NotEmpty(t, c.RunID)
 			require.Equal(t, sha, *c.Event.Fields["mergeCommit"].Text)
@@ -127,5 +199,5 @@ func TestAOMergeJournalAcrossRestart(t *testing.T) {
 			require.Empty(t, c.RunID)
 		}
 	}
-	require.Equal(t, map[int64]string{11: "uncertain", 13: "origin", 14: "matched"}, reasons)
+	require.Equal(t, map[int64]string{11: "uncertain", 13: "origin", 14: "matched", 15: "filter", 16: "filter"}, reasons)
 }

@@ -11,7 +11,7 @@ import (
 )
 
 const aOMergeEvents = `-- name: AOMergeEvents :many
-SELECT e.sequence,e.occurred_at,e.merge_commit,a.id,a.number,a.pr_url,a.target_branch,a.branch_digest,a.title,a.action,a.layer,a.automation_origin
+SELECT e.sequence,a.confirmation,e.occurred_at,e.merge_commit,a.id,a.number,a.pr_url,a.target_branch,a.branch_digest,a.title,a.action,a.layer,a.automation_origin
 FROM ao_merge_events e JOIN ao_merge_actions a ON a.id=e.action_id
 WHERE e.repository=? AND e.sequence>? ORDER BY e.sequence LIMIT ?
 `
@@ -24,6 +24,7 @@ type AOMergeEventsParams struct {
 
 type AOMergeEventsRow struct {
 	Sequence         int64
+	Confirmation     int64
 	OccurredAt       time.Time
 	MergeCommit      string
 	ID               int64
@@ -48,6 +49,7 @@ func (q *Queries) AOMergeEvents(ctx context.Context, arg AOMergeEventsParams) ([
 		var i AOMergeEventsRow
 		if err := rows.Scan(
 			&i.Sequence,
+			&i.Confirmation,
 			&i.OccurredAt,
 			&i.MergeCommit,
 			&i.ID,
@@ -114,81 +116,46 @@ func (q *Queries) AutomationRepositoryURLs(ctx context.Context) ([]string, error
 	return items, nil
 }
 
-const completeAOMergeCommit = `-- name: CompleteAOMergeCommit :exec
-UPDATE ao_merge_actions SET merge_commit=?
-WHERE pr_url=? AND head=? AND number=? AND response='merged' AND merge_commit=''
+const claimAOMergeReads = `-- name: ClaimAOMergeReads :many
+UPDATE ao_merge_actions SET reads=reads+1,
+    retry_at=CAST(?1 AS INTEGER)+MIN(300,10 << MIN(reads,5))
+WHERE ao_merge_actions.id IN (
+    SELECT a.id FROM ao_merge_actions a WHERE a.response='merged' AND a.merge_commit=''
+        AND a.retry_at<=?1 AND (CAST(?2 AS TEXT)='' OR a.attempt=?2)
+    ORDER BY a.retry_at,a.id LIMIT 16
+) RETURNING id,repository,pr_url,number,head
 `
 
-type CompleteAOMergeCommitParams struct {
-	MergeCommit string
-	PRURL       string
-	Head        string
-	Number      int64
+type ClaimAOMergeReadsParams struct {
+	NowSec    int64
+	AttemptID string
 }
 
-func (q *Queries) CompleteAOMergeCommit(ctx context.Context, arg CompleteAOMergeCommitParams) error {
-	_, err := q.db.ExecContext(ctx, completeAOMergeCommit,
-		arg.MergeCommit,
-		arg.PRURL,
-		arg.Head,
-		arg.Number,
-	)
-	return err
+type ClaimAOMergeReadsRow struct {
+	ID         int64
+	Repository string
+	PRURL      string
+	Number     int64
+	Head       string
 }
 
-const finishAOMerge = `-- name: FinishAOMerge :exec
-UPDATE ao_merge_actions SET response=?, merge_commit=? WHERE attempt=? AND response='intent'
-`
-
-type FinishAOMergeParams struct {
-	Response    string
-	MergeCommit string
-	Attempt     string
-}
-
-func (q *Queries) FinishAOMerge(ctx context.Context, arg FinishAOMergeParams) error {
-	_, err := q.db.ExecContext(ctx, finishAOMerge, arg.Response, arg.MergeCommit, arg.Attempt)
-	return err
-}
-
-const interruptAOMerges = `-- name: InterruptAOMerges :exec
-UPDATE ao_merge_actions SET response='unknown' WHERE response='intent'
-`
-
-func (q *Queries) InterruptAOMerges(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, interruptAOMerges)
-	return err
-}
-
-const missingAOMergeCommits = `-- name: MissingAOMergeCommits :many
-SELECT id, attempt, repository, number, pr_url, head, target_branch, branch_digest, title, "action", layer, automation_origin, started_at, response, merge_commit FROM ao_merge_actions WHERE response='merged' AND merge_commit='' ORDER BY id
-`
-
-func (q *Queries) MissingAOMergeCommits(ctx context.Context) ([]AoMergeAction, error) {
-	rows, err := q.db.QueryContext(ctx, missingAOMergeCommits)
+// Reserve a bounded batch before I/O, including across daemon restarts.
+// Retry after 10, 20, 40, ... seconds, capped at five minutes.
+func (q *Queries) ClaimAOMergeReads(ctx context.Context, arg ClaimAOMergeReadsParams) ([]ClaimAOMergeReadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, claimAOMergeReads, arg.NowSec, arg.AttemptID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AoMergeAction{}
+	items := []ClaimAOMergeReadsRow{}
 	for rows.Next() {
-		var i AoMergeAction
+		var i ClaimAOMergeReadsRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.Attempt,
 			&i.Repository,
-			&i.Number,
 			&i.PRURL,
+			&i.Number,
 			&i.Head,
-			&i.TargetBranch,
-			&i.BranchDigest,
-			&i.Title,
-			&i.Action,
-			&i.Layer,
-			&i.AutomationOrigin,
-			&i.StartedAt,
-			&i.Response,
-			&i.MergeCommit,
 		); err != nil {
 			return nil, err
 		}
@@ -201,6 +168,68 @@ func (q *Queries) MissingAOMergeCommits(ctx context.Context) ([]AoMergeAction, e
 		return nil, err
 	}
 	return items, nil
+}
+
+const completeAOMerge = `-- name: CompleteAOMerge :exec
+UPDATE ao_merge_actions SET merge_commit=?1, target_branch=?2, branch_digest=?3
+WHERE id=?4 AND response='merged' AND merge_commit=''
+    AND (receipt_commit='' OR receipt_commit=?1)
+`
+
+type CompleteAOMergeParams struct {
+	MergeCommit  string
+	TargetBranch string
+	BranchDigest string
+	ID           int64
+}
+
+func (q *Queries) CompleteAOMerge(ctx context.Context, arg CompleteAOMergeParams) error {
+	_, err := q.db.ExecContext(ctx, completeAOMerge,
+		arg.MergeCommit,
+		arg.TargetBranch,
+		arg.BranchDigest,
+		arg.ID,
+	)
+	return err
+}
+
+const finishAOMerge = `-- name: FinishAOMerge :exec
+UPDATE ao_merge_actions SET
+    response=CASE WHEN CAST(?1 AS TEXT)='merged' AND ao_merge_actions.number<>?2
+        THEN 'unknown' ELSE ?1 END,
+    receipt_commit=?3,
+    confirmation=(SELECT COALESCE(MAX(confirmation),0)+1 FROM ao_merge_actions)
+WHERE ao_merge_actions.attempt=?4 AND ao_merge_actions.response='intent'
+`
+
+type FinishAOMergeParams struct {
+	Outcome       string
+	TargetNumber  int64
+	ReceiptCommit string
+	Attempt       string
+}
+
+// The stack endpoint guards only the requested PR. Earlier readiness
+// observations do not prove which other layers the provider actually landed.
+func (q *Queries) FinishAOMerge(ctx context.Context, arg FinishAOMergeParams) error {
+	_, err := q.db.ExecContext(ctx, finishAOMerge,
+		arg.Outcome,
+		arg.TargetNumber,
+		arg.ReceiptCommit,
+		arg.Attempt,
+	)
+	return err
+}
+
+const interruptAOMerges = `-- name: InterruptAOMerges :exec
+UPDATE ao_merge_actions SET response='unknown',
+    confirmation=(SELECT COALESCE(MAX(confirmation),0)+1 FROM ao_merge_actions)
+WHERE ao_merge_actions.response='intent'
+`
+
+func (q *Queries) InterruptAOMerges(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, interruptAOMerges)
+	return err
 }
 
 const startAOMerge = `-- name: StartAOMerge :exec
