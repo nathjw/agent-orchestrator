@@ -107,6 +107,7 @@ type ActionService struct {
 	merger       ports.SCMMerger
 	reader       actionReader
 	resolver     ports.SCMReviewResolver
+	journal      mergeJournal
 	mergeWriter  mergeStateWriter
 	lifecycle    actionLifecycle
 	clock        func() time.Time
@@ -151,7 +152,8 @@ func NewActionService(deps ActionDeps) *ActionService {
 	if details == nil {
 		details, _ = deps.Store.(detailsStore)
 	}
-	return &ActionService{
+	journal, _ := deps.Store.(mergeJournal)
+	return &ActionService{journal: journal,
 		store:         deps.Store,
 		resolve:       resolve,
 		merger:        deps.Merger,
@@ -228,13 +230,23 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 	if err != nil {
 		return MergeResult{}, err
 	}
+	action := "direct"
+	if request.BeforeMerge != nil {
+		action = "automatic"
+	}
+	attempt, err := s.beginMerge(ctx, tracked, repo, action, ports.SCMStack{}, []ports.SCMObservation{fresh})
+	if err != nil {
+		return MergeResult{}, err
+	}
 	if request.BeforeMerge != nil {
 		if err := request.BeforeMerge(ctx); err != nil {
+			s.finishMerge(ctx, attempt, tracked.Number, "failed", "")
 			return MergeResult{}, err
 		}
 	}
 
 	out, err := s.merger.MergePullRequest(ctx, ports.SCMMergeRequest{PR: ref, ExpectedHeadSHA: expectedHead, Method: method})
+	s.finishMerge(ctx, attempt, tracked.Number, mergeResponse(err), out.MergeCommitSHA)
 	if err != nil {
 		switch {
 		case errors.Is(err, ports.ErrSCMUnsupported):
@@ -250,7 +262,10 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		}
 	}
 	mergedAt := s.clock().UTC()
-	s.recordMerge(ctx, tracked, fresh, out.MergeCommitSHA, mergedAt)
+	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	s.recordMerge(record, tracked, fresh, out.MergeCommitSHA, mergedAt)
+	s.verifyMerge(ctx, attempt)
 	return MergeResult{
 		PRNumber:       tracked.Number,
 		Method:         string(method),

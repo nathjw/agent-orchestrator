@@ -1,5 +1,6 @@
 import { guidance, workflowTitle, workflowPermission, workflowSource, conclusions, attemptTitle, attemptReference } from "../../../../packages/product-ui/src/workflow-source";
 import { WorkflowPicker, type Picker } from "../../../../packages/product-ui/src/WorkflowPicker";
+import { mergeSource, mergeLabel, mergeHint, mergeSample } from "../../../../packages/product-ui/src/automation-merge";
 import { useId, useRef, useState } from "react";
 import { CircleCheck, Filter, Minus, Plus, Zap } from "../../renderer/components/app-icons";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
@@ -19,29 +20,33 @@ import {
 } from "./automation-events";
 import { useEventPreview, type Automation, type Capabilities } from "./automation-queries";
 
-const empty: Subscription = { scope: "", permission: "", rules: [], match: "all" };
+const empty: Subscription = { source: taskCompletion, scope: "", permission: "", rules: [], match: "all" };
 
 export function TriggerFields({ draft, change, entries, caps, source, picker }: {
 	draft: Draft; change: (patch: Partial<Draft>) => void; entries: Entry[]; picker: Picker; caps: Capabilities; source?: Source;
 }) {
 	const sub = draft.subscription ?? empty;
+	const merge = sub.source === mergeSource;
+	const scopes = entries.filter(e => e.source.id === sub.source);
+	const scopeTitle = merge ? "Repository" : "Source project";
 	const update = (patch: Partial<Subscription>) => change({ subscription: { ...sub, ...patch } });
 	const choices = source ? fields(source) : [];
-	const first = choices.find(f => f.name === "taskType") ?? choices[0];
+	const first = choices.find(f => f.name === (merge ? "targetBranch" : "taskType")) ?? choices[0];
 	const types = useId();
 	const add = useRef<HTMLButtonElement>(null);
 	const { rules, github } = sub;
 	const tasks = entries.filter(e => e.source.id === taskCompletion);
 	return <>
 		<div className={field}>Trigger
-			<SettingsOptionMenu aria-label="Trigger" triggerClassName={control} value={draft.event ? github ? "github" : "event" : "timer"}
-				options={[{ value: "timer", label: "Schedule" }, { value: "event", label: "AO · Task completed", disabled: !tasks.length },
+			<SettingsOptionMenu aria-label="Trigger" triggerClassName={control} value={draft.event ? github ? "github" : sub.source : "timer"}
+				options={[{ value: "timer", label: "Schedule" }, { value: taskCompletion, label: "AO · Task completed", disabled: !tasks.length },
+					...(merge || entries.some(e => e.source.id === mergeSource) ? [{ value: mergeSource, label: mergeLabel }] : []),
 					...(picker.connections.length || github ? [{ value: "github", label: workflowTitle }] : [])]}
 				onChange={kind => {
 					if (kind === "timer") change({ event: false });
-					else if (kind === "github") change({ event: true, subscription: github ? sub : { ...empty, permission: workflowPermission,
+					else if (kind === "github") change({ event: true, subscription: github ? sub : { ...empty, source: workflowSource, permission: workflowPermission,
 						github: { connection: picker.connections.length === 1 ? picker.connections[0].value : "", repository: "" } } });
-					else change({ event: true, subscription: github ? empty : sub });
+					else change({ event: true, subscription: kind === sub.source ? sub : { ...empty, source: kind } });
 				}} />
 		</div>
 		{draft.event && <>
@@ -52,16 +57,16 @@ export function TriggerFields({ draft, change, entries, caps, source, picker }: 
 						placeholder={"Choose " + label.toLowerCase()} options={options} onChange={onChange} />
 				</div>}
 				action={(label, click) => <Button variant="quiet" onClick={click}>{label}</Button>} /> : <>
-			<div className={field}>Source project
-				<SettingsOptionMenu aria-label="Source project" triggerClassName={control} value={sub.scope} searchable
-					placeholder={sub.scope || "Choose a source project"}
-					options={tasks.map(({ source: { scope } }) => {
-						const name = caps.workspaceProjects?.[scope];
+			<div className={field}>{scopeTitle}
+				<SettingsOptionMenu aria-label={scopeTitle} triggerClassName={control} value={sub.scope} searchable
+					placeholder={sub.scope || (merge ? "Choose a repository" : "Choose a source project")}
+					options={scopes.map(({ source: { scope } }) => {
+						const name = !merge && caps.workspaceProjects?.[scope];
 						return { value: scope, label: name && name !== scope ? name + " · " + scope : scopeLabel(scope) || scope };
 					})}
-					onChange={scope => update({ scope, permission: tasks.find(e => e.source.scope === scope)!.source.permission })} />
+					onChange={scope => update({ scope, permission: scopes.find(e => e.source.scope === scope)!.source.permission })} />
 			</div>
-			<p className="text-xs text-muted-foreground">Only new, successfully completed root tasks qualify. Cancelled tasks and automation descendants are ignored.</p></>}
+			<p className="text-xs text-muted-foreground">{merge ? mergeHint : "Only new, successfully completed root tasks qualify. Cancelled tasks and automation descendants are ignored."}</p></>}
 			{source && <>
 				<datalist id={types}>{[...new Set(source.examples?.map(event => event.fields?.taskType?.text).filter(Boolean))]
 					.map(value => value && <option key={value} value={value} />)}</datalist>
@@ -120,7 +125,7 @@ export function TriggerFields({ draft, change, entries, caps, source, picker }: 
 export function EventCard({ trigger, enabled, status, workflow, resource }: { workflow?: string; resource?: string; trigger: Trigger; enabled: boolean; status: string }) {
 	return <div className="space-y-2 rounded-xl border bg-muted/50 p-4">
 		<span className="flex items-center gap-2"><Zap className="size-4" />{status}</span>
-		<h3 className="text-xl font-semibold">{trigger.source === workflowSource ? "When a workflow finishes" : "When a task completes"}</h3>
+		<h3 className="text-xl font-semibold">{trigger.source === workflowSource ? "When a workflow finishes" : trigger.source === mergeSource ? "When AO merges a PR" : "When a task completes"}</h3>
 		{trigger.source === workflowSource ? <p className="text-xs text-muted-foreground">
 			GitHub · {resource && resource + " · "}{workflow || "Workflow " + trigger.scope?.split(".")[1]}{enabled && " · About every minute"}
 		</p> :
@@ -204,9 +209,9 @@ export function EventTest({ test, source, trigger }: { test: ReturnType<typeof u
 						return <div key={i} className="flex gap-2 py-3">
 							<Icon className={matched ? "size-4 shrink-0 text-success" : "size-4 shrink-0 text-muted-foreground"} />
 							<div className="min-w-0 flex-1 space-y-1">
-								<strong>{attemptTitle(sample) || sample.fields?.taskId?.text || sample.id}</strong>
-								<p>{matched ? "Would run" : "Skipped"} · {reasonText(reason, sample)}</p>
-								<Evidence compact sample={sample} names={[...source.required ?? [], ...trigger.filters ?? []].map(p => p.field)} />
+								<strong>{source.id === mergeSource ? mergeSample(sample) : attemptTitle(sample) || sample.fields?.taskId?.text || sample.id}</strong>
+								<p>{matched ? "Would run" : "Skipped"} · {source.id === mergeSource && (matched || reason === "filter") ? "Target " + sample.fields?.targetBranch?.text : reasonText(reason, sample)}</p>
+								{source.id !== mergeSource && <Evidence compact sample={sample} names={[...source.required ?? [], ...trigger.filters ?? []].map(p => p.field)} />}
 							</div>
 						</div>;
 					})}</div>

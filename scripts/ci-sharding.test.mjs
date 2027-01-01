@@ -15,7 +15,11 @@ test('go-test-parallel.sh runs every test of every package exactly once', t => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const capture = join(dir, 'runs.jsonl');
   writeFileSync(capture, '');
-  const tests = { sqlite: [...Array.from({ length: 9 }, (_, i) => `TestCase${i}`), 'ExampleStore', 'FuzzDecode'], chat: ['TestOnly'] };
+  const tests = {
+    sqlite: [...Array.from({ length: 9 }, (_, i) => `TestCase${i}`), 'ExampleStore', 'FuzzDecode'],
+    store: ['TestA', 'TestB', 'TestC', 'TestD'],
+    chat: ['TestOnly'],
+  };
   const fakeTest = join(dir, 'fake-test');
   writeFileSync(fakeTest, `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -47,7 +51,8 @@ if (args[0] === 'list') {
 `);
   chmodSync(join(dir, 'go'), 0o755);
   const script = fileURLToPath(new URL('../.github/scripts/go-test-parallel.sh', import.meta.url));
-  const run = (extra = {}) => spawnSync('bash', [script, '3', './internal/storage/sqlite', './internal/service/chat'], {
+  const packages = ['./internal/storage/sqlite', './internal/storage/sqlite/store', './internal/service/chat'];
+  const run = (extra = {}) => spawnSync('bash', [script, '3', ...packages], {
     encoding: 'utf8',
     env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CAPTURE: capture, PKGDIR: dir, TESTS: JSON.stringify(tests), ...extra },
   });
@@ -56,8 +61,13 @@ if (args[0] === 'list') {
   const result = run();
   assert.equal(result.status, 0, result.stderr);
   const runs = readFileSync(capture, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const expectedGroups = { sqlite: 6, store: 3, chat: 1 };
   for (const [name, names] of Object.entries(tests)) {
     const patterns = runs.filter(run => run.name === name).map(run => new RegExp(run.run));
+    assert.equal(patterns.length, expectedGroups[name], name);
+    for (const pattern of patterns) {
+      assert.ok(names.filter(test => pattern.test(test)).length <= Math.ceil(names.length / patterns.length), name);
+    }
     for (const test of [...names, 'BenchmarkIgnored']) {
       assert.equal(patterns.filter(pattern => pattern.test(test)).length, test.startsWith('Benchmark') ? 0 : 1, `${name} ${test}`);
     }

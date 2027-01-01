@@ -810,11 +810,14 @@ func Run(version, commit string) (retErr error) {
 	})
 	workflowCoordinator.Agents = coordinationSvc
 	coordinationSvc.DispatchGate = gate
+	if mergeErr := store.ReconcileAOMerges(ctx); mergeErr != nil {
+		log.Warn("AO merge reconciliation failed", "err", mergeErr)
+	}
 	var prActions prsvc.ActionManager
 	prReader := newMultiSCMProvider(cfg.GitLab, log)
 	prMerger := newMultiSCMMerger(cfg.GitLab, log)
 	if prReader != nil && prMerger != nil {
-		prActions = prsvc.NewActionService(prsvc.ActionDeps{
+		actions := prsvc.NewActionService(prsvc.ActionDeps{
 			Store:         store,
 			Merger:        prMerger,
 			Reader:        prReader,
@@ -834,6 +837,8 @@ func Run(version, commit string) (retErr error) {
 			Lifecycle:     lcStack.LCM,
 			Logger:        log,
 		})
+		prActions = actions
+		lcStack.mergeRecoveryDone = startMergeRecovery(ctx, actions)
 	} else {
 		log.Warn("pr action service disabled: no usable SCM provider")
 	}

@@ -66,6 +66,7 @@ type lifecycleStack struct {
 	artifactsDone           <-chan struct{}
 	panelReconciliationDone <-chan struct{}
 	scmDone                 <-chan struct{}
+	mergeRecoveryDone       <-chan struct{}
 	trackerDone             <-chan struct{}
 }
 
@@ -185,6 +186,9 @@ func (l *lifecycleStack) Stop() {
 	}
 	if l.scmDone != nil {
 		<-l.scmDone
+	}
+	if l.mergeRecoveryDone != nil {
+		<-l.mergeRecoveryDone
 	}
 	if l.trackerDone != nil {
 		<-l.trackerDone

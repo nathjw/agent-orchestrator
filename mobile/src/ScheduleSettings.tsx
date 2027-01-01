@@ -4,7 +4,7 @@ import { draftMode, draftPermission } from "../../packages/product-ui/src/schedu
 import { fileIssue, filePolicy, nextFile, reportsPolicy, supportsFile, unsupportedFile } from "../../packages/product-ui/src/schedule-file";
 import { SettingSwitch } from "./SettingSwitch";
 import { TriggerSettings, type TriggerOptions } from "./TriggerSettings";
-import { scopeName, triggerLabel } from "./automationEvents";
+import { eventName, scopeName, triggerLabel } from "./automationEvents";
 import { conversationSummary, disposable, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
 import { useMemo } from "react";
 import { CalendarClock, Clock, Layers, ShieldCheck } from "lucide-react";
@@ -227,8 +227,8 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 				{ field: "Approval policy", detail: agent.policy.summary, icon: ShieldCheck },
 				{ field: "Use memories", detail: join(draft.profile.useMemories ? "On" : "Off", agent.memory.note), icon: Layers },
 			] },
-		{ name: triggers ? "Trigger" : "Schedule", summary: event?.github ? "Workflow completed" : event ? "Task completed" : timingLabel(draft.timing),
-			detail: join(triggers && "Trigger", event?.github ? triggers?.picker.selected?.label || "Choose workflow" : event ? scopeName(event.scope) || "Choose source project" : draft.timing.timezone, !draft.enabled && "Paused"),
+		{ name: triggers ? "Trigger" : "Schedule", summary: event?.github ? "Workflow completed" : event ? eventName(event.source) : timingLabel(draft.timing),
+			detail: join(triggers && "Trigger", event?.github ? triggers?.picker.selected?.label || "Choose workflow" : event ? scopeName(event.scope) || (event.source === "ao.pr.merged" ? "Choose a repository" : "Choose source project") : draft.timing.timezone, !draft.enabled && "Paused"),
 			fields: triggers ? <TriggerSettings {...triggers} draft={draft} issue={settings.issue} change={settings.change}>{timing}</TriggerSettings> : timing },
 		{ name: "Workspace", summary: draft.projectId === null ? "Choose project" : draft.projectId || "No repository",
 			detail: draft.projectId === null ? "Select a workspace" : join(draft.projectId ? "Private checkout" : "Temporary folder", conversation.title),

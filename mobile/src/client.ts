@@ -57,6 +57,7 @@ export type EventTrigger = {
 	kind: "event";
 	scope: string; match: "all" | "any"; filters?: EventRule[];
 } & ({ source: "ao.task.completed"; permission: "automation.task-completions.read" } |
+	{ source: "ao.pr.merged"; permission: "automation.pr-merges.read" } |
 	{ source: "github.workflow.completed"; permission: "automation.github-actions.read" });
 type EventFields = { trigger: EventTrigger; timezone?: never; rrule?: never };
 export type NewAutomation = Pick<GrantChange, "draftGrant"> & Authored & { enabled: boolean } &

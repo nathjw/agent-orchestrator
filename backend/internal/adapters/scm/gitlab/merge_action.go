@@ -74,19 +74,14 @@ func (p *Provider) MergePullRequest(ctx context.Context, request ports.SCMMergeR
 
 	var result struct {
 		MergeCommitSHA string `json:"merge_commit_sha"`
-		SHA            string `json:"sha"`
+		State          string `json:"state"`
 	}
 	if err := json.Unmarshal(resp.Body, &result); err != nil {
 		return ports.SCMMergeResult{}, fmt.Errorf("gitlab scm: decode merge response: %w", err)
 	}
-	// GitLab returns merge_commit_sha on success. Fall back to sha for
-	// self-managed instances that return a different field name.
-	mergeSHA := result.MergeCommitSHA
-	if mergeSHA == "" {
-		mergeSHA = result.SHA
+	// sha identifies the source head. It is not proof of a successful merge.
+	if resp.StatusCode != http.StatusOK || (result.State != "" && result.State != "merged") || (result.State == "" && result.MergeCommitSHA == "") {
+		return ports.SCMMergeResult{}, fmt.Errorf("gitlab scm: unconfirmed merge response")
 	}
-	if mergeSHA == "" {
-		return ports.SCMMergeResult{}, fmt.Errorf("gitlab scm: merge response missing commit sha")
-	}
-	return ports.SCMMergeResult{MergeCommitSHA: mergeSHA}, nil
+	return ports.SCMMergeResult{MergeCommitSHA: result.MergeCommitSHA}, nil
 }

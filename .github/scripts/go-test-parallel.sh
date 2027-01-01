@@ -8,8 +8,8 @@
 #
 # Usage, from the module root:
 #   go-test-parallel.sh PROCS PACKAGE...
-# Each package's top-level tests are dealt round-robin by name into PROCS
-# groups, and all the groups share a pool of PROCS processes, so the next
+# Each package's top-level tests are dealt round-robin by name into groups.
+# All the groups share a pool of PROCS processes, so the next
 # package starts on cores the last one has finished with.
 set -euo pipefail
 
@@ -37,9 +37,15 @@ for pkg in "$@"; do
 		echo "$pkg: no tests listed" >&2
 		exit 1
 	fi
-	for ((p = 0; p < procs; p++)); do
+	# Migration tests rebuild historical schemas. Halve their group size
+	# to stay within the per-process timeout while keeping the same pool.
+	shards=$procs
+	if [[ $pkg == ./internal/storage/sqlite ]]; then
+		shards=$((procs * 2))
+	fi
+	for ((p = 0; p < shards; p++)); do
 		group=()
-		for ((i = p; i < ${#tests[@]}; i += procs)); do
+		for ((i = p; i < ${#tests[@]}; i += shards)); do
 			group+=("${tests[i]}")
 		done
 		[ "${#group[@]}" -gt 0 ] || continue

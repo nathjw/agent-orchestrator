@@ -80,6 +80,39 @@ type AgentNativeSession struct {
 	LastUsedAt       time.Time
 }
 
+type AoMergeAction struct {
+	ID               int64
+	Attempt          string
+	Repository       string
+	Number           int64
+	PRURL            string
+	Head             string
+	TargetBranch     string
+	BranchDigest     string
+	Title            string
+	Action           string
+	Layer            int64
+	AutomationOrigin bool
+	StartedAt        time.Time
+	Response         string
+	Confirmation     int64
+	ReceiptCommit    string
+	ReceiptAt        sql.NullTime
+	MergedAtProvider sql.NullTime
+	RetryAt          int64
+	Reads            int64
+	MergeCommit      string
+}
+
+type AoMergeEvent struct {
+	Sequence    int64
+	ActionID    int64
+	Repository  string
+	Number      int64
+	MergeCommit string
+	OccurredAt  time.Time
+}
+
 type AppSetting struct {
 	ID                   int64
 	DefaultSessionMode   domain.SessionMode

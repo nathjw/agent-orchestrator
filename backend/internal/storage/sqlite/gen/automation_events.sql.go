@@ -404,7 +404,7 @@ FROM automation_checks c JOIN automations a ON a.id=c.automation_id
 JOIN automation_versions v ON v.automation_id=c.automation_id AND v.revision=c.revision
 JOIN automation_events e ON e.seq=c.event_seq LEFT JOIN projects p ON p.id=a.project_id
 LEFT JOIN automation_subscriptions b ON b.automation_id=c.automation_id AND b.stream=e.stream
-WHERE c.reason='' AND e.release_at='' AND NOT (e.stream GLOB 'ao.task.completed@*' AND a.enabled AND a.revision=c.revision
+WHERE c.reason='' AND e.release_at='' AND NOT ((e.stream GLOB 'ao.task.completed@*' OR e.stream GLOB 'ao.pr.merged@*') AND a.enabled AND a.revision=c.revision
     AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
     AND (SELECT COUNT(*) FROM automation_runs r WHERE r.automation_id=a.id AND r.status='pending' AND r.event_input<>'') >= CAST(?1 AS INTEGER))
 ORDER BY c.seq LIMIT ?2

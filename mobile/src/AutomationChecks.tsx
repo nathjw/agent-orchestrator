@@ -1,4 +1,6 @@
 import { healthLabel, attemptReference, attemptTitle, guidance, workflowFacts, workflowSource } from "../../packages/product-ui/src/workflow-source";
+import { mergeEvidence, mergeSource } from "../../packages/product-ui/src/automation-merge";
+import { providerPage } from "./changeModel";
 import { useLayoutEffect, useRef, useState } from "react";
 import { CircleCheck, CirclePause, Minus, Radio } from "lucide-react";
 import { completion, reasonLabel, scopeName, supportedTrigger, triggerLabel } from "./automationEvents";
@@ -25,7 +27,7 @@ export function EventStatus({ row, entry, current, failed, client, refresh }: {
 	return <>
 		<section className="next-schedule">
 			<span>{row.enabled ? <Radio /> : <CirclePause />}{status}</span>
-			<strong>{t?.source === workflowSource ? "When a workflow finishes" : t?.kind === "event" && t.source === completion ? "When a task completes" : "Event trigger"}</strong>
+			<strong>{t?.source === workflowSource ? "When a workflow finishes" : t?.kind === "event" && t.source === completion ? "When a task completes" : t?.source === mergeSource ? "When AO merges a PR" : "Event trigger"}</strong>
 			<small>{join(entry?.source.resource, triggerLabel(t, client))}</small>
 			{supported && <small>Read-only source · Polled by the host</small>}
 			{health && <>
@@ -82,12 +84,22 @@ export function CheckRows({ rows, client, target, nav, detailed }: {
 		const reference = github && attemptReference(row.event);
 		const epoch = fields?.epoch?.integer;
 		const project = fields?.projectId?.text;
+		const merge = mergeEvidence(row.stream, row.event);
+		const url = merge?.url && providerPage({ url: merge.url, number: merge.number, provider: merge.url.startsWith("https://github.com/") ? "github" : "gitlab" });
 		const matched = row.reason === "matched";
+		if (merge?.warning) return <div key={row.sequence} className="event-check" data-anchor={row.sequence} data-created={row.checkedAt}>
+			<span className="merge-warning">{merge.label} · {merge.warning}</span>
+			<small>{join(fields?.repository?.text, "Filter v" + row.revision, time(row.checkedAt))}</small>
+		</div>;
 		return <div key={row.sequence} className="event-check" data-anchor={row.sequence} data-created={row.checkedAt}>
 			<span className="automation-instant">{matched ? <CircleCheck className="schedule-success" /> : <Minus />}
-				<strong>{github && attemptTitle(row.event) || task || row.eventId}</strong></span>
-			<small>{join(github ? "GitHub" : project ? scopeName(project) : row.stream, Number.isSafeInteger(epoch) && "Epoch " + epoch, "Filter v" + row.revision, time(row.checkedAt))}</small>
+				{merge?.commit && <strong className="merged">Merged</strong>}
+				<strong>{merge?.label ?? (github && attemptTitle(row.event) || task || row.eventId)}</strong></span>
+			{merge?.commit && <><strong>{merge.title}</strong><span className="merged">AO merge confirmed</span><small>{merge.detail}</small></>}
+			<small>{join(merge ? fields?.repository?.text : github ? "GitHub" : project ? scopeName(project) : row.stream,
+				Number.isSafeInteger(epoch) && "Epoch " + epoch, "Filter v" + row.revision, time(row.checkedAt))}</small>
 			<span>{join(!matched && "Skipped", reasonLabel(row.reason, row.event), fields?.taskType?.text && capitalise(fields.taskType.text))}</span>
+			{url && <button className="ghost" disabled={!client} onClick={() => client?.openPullRequest(url).catch(() => report(row.sequence))}>View merged PR</button>}
 			{github && <>
 				<small>{workflowFacts(row.event)}</small>
 				{fields?.headSha?.text && <small>Commit {fields.headSha.text}</small>}

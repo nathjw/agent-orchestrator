@@ -313,6 +313,7 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	}
 	projects.Manager = project.New(store)
 	schedules := automation.New(automation.Deps{Store: store, Agents: testScheduledAgents{},
+		MergeReader: func(scope string) automation.EventReader { return automations.AOMerges{Scope: scope, Store: store} },
 		ProjectReaders: map[string]func(string) automation.EventReader{
 			domain.TaskCompletionSource: func(scope string) automation.EventReader {
 				return automations.TaskCompletions{Scope: scope, Store: store}
@@ -355,7 +356,7 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 		t.Fatalf("create lost-reply task: %v (%s)", err, other.ID)
 	}
 	// Use the real creation and receipt path for direct Android automation.
-	if err := store.UpsertProject(t.Context(), domain.ProjectRecord{ID: "phone", RegisteredAt: now, Path: t.TempDir(),
+	if err := store.UpsertProject(t.Context(), domain.ProjectRecord{ID: "phone", RepoOriginURL: "https://github.com/example/river", RegisteredAt: now, Path: t.TempDir(),
 		Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessCodex}, AutoReview: true}}); err != nil {
 		t.Fatal(err)
 	}

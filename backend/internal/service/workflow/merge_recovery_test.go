@@ -556,12 +556,20 @@ func TestImplementationMergeFreshProbe(t *testing.T) {
 	}
 	h.restart()
 	host = run()
+	// Count preflight at submission so a later verification read cannot
+	// mask a skipped guard on the retry.
+	var readsAtRetry int
+	scm.onMerge = func() { readsAtRetry = scm.reads }
 	for range 3 {
 		advanceLive(h, host)
 	}
-	if scm.reads != 4 || scm.writes != 2 || h.view().State.Outcome != "" {
-		t.Fatal("retry must probe then guard, never settle on submission", scm.reads, scm.writes)
-	}
+	require.Equal(t, 2, scm.writes)
+	require.Equal(t, 4, readsAtRetry, "retry must repeat preflight after the successful probe")
+	require.Equal(t, readsAtRetry+1, scm.reads, "the merge journal verifies the provider result once")
+	require.Empty(t, h.view().State.Outcome, "submission alone cannot settle the workflow")
+	events, err := h.Store.AOMergeEvents(h.ctx, "github.com/a/b", 0, 1)
+	must(t, err)
+	require.Empty(t, events, "the provider still reports the PR open")
 }
 
 type mergeTransport struct {

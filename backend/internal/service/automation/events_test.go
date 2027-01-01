@@ -567,3 +567,33 @@ func TestAutomationRunSubscriberJoiningBetweenPages(t *testing.T) {
 	require.Len(t, runs.Items, 1)
 	require.Equal(t, string(fresh), runs.Items[0].Event.ID)
 }
+
+func TestAOMergeRuleRequiresAttributionEvenForMatchAny(t *testing.T) {
+	const scope = "github.com/acme/widgets"
+	lookup := func(scope string) EventReader { return automations.AOMerges{Scope: scope} }
+	svc := New(Deps{MergeReader: lookup})
+	spec := lookup(scope).Describe()
+	trigger := domain.AutomationTrigger{Kind: "event", Source: spec.ID, Scope: scope, Permission: spec.Permission, Match: "any",
+		Filters: []domain.EventPredicate{{Field: "targetBranch", Operator: "equals", Value: domain.EventValue{Text: new("main")}}}}
+	samples := spec.Examples
+	missing := lookup(scope).Describe().Examples[0]
+	delete(missing.Fields, "mergeCommit")
+	other := lookup("github.com/acme/other").Describe().Examples[0]
+	recursive := lookup(scope).Describe().Examples[0]
+	recursive.Origin = []domain.AutomationID{"other"}
+	decisions, err := svc.PreviewEvents(trigger, "notes", append(samples, missing, other, recursive))
+	require.NoError(t, err)
+	require.Equal(t, []domain.EventDecision{
+		{Matched: true, Reason: "matched"}, {Reason: "required"}, {Reason: "filter"}, {Reason: "uncertain"},
+		{Reason: "required"}, {Reason: "required"}, {Reason: "origin"},
+	}, decisions)
+	scrubbed := samples[0]
+	scrubbed.BranchDigest = domain.WorkflowBranchDigest("main")
+	scrubbed.Fields["targetBranch"] = domain.EventValue{Text: new("[redacted]")}
+	require.True(t, decide(spec, trigger, "notes", scrubbed).Matched)
+	trigger.Filters[0].Value.Text = new("[redacted]")
+	require.False(t, decide(spec, trigger, "notes", scrubbed).Matched)
+	trigger.Permission = "automation.task-completions.read"
+	_, err = svc.PreviewEvents(trigger, "notes", samples)
+	require.Error(t, err)
+}

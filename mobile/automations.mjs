@@ -98,9 +98,16 @@ export function automationHost() {
 			const event = window.taskSources[0].source.examples;
 			if (op === "previewAutomationEvents") {
 				window.tested = args.body;
-				body = { decisions: ["matched", "filter", "required", "filter"].map(reason => ({ reason, matched: reason === "matched" })) };
+				const reasons = args.body.trigger.source === "ao.pr.merged" ? ["matched", "required", "filter", "uncertain"] : ["matched", "filter", "required", "filter"];
+				body = { decisions: reasons.map(reason => ({ reason, matched: reason === "matched" })) };
 			}
-			if (op === "listAutomationChecks") {
+			if (op === "listAutomationChecks" && current.trigger.source === "ao.pr.merged") {
+				const { scope, source } = current.trigger;
+				const samples = window.taskSources.find(e => e.source.id === source).source.examples;
+				body = { checks: [0, 3].map(i => ({ stream: source + "@" + scope, revision: current.revision,
+					checkedAt: run.scheduledFor, eventId: samples[i].id, event: i ? samples[i] : { ...samples[i], fields: { ...samples[i].fields, stackLayer: { integer: 2 } } }, sequence: 5 - i,
+					reason: i ? "uncertain" : "matched", runId: i ? undefined : run.id })) };
+			} else if (op === "listAutomationChecks") {
 				const reopened = { ...event[0], id: "river-200:2", fields: { ...event[0].fields, epoch: { integer: 2 } } };
 				const check = { stream: "ao.task.completed@lab-0", revision: 1, checkedAt: run.scheduledFor };
 				body = args.cursor ? { checks: [{ ...check, sequence: 1, eventId: event[2].id, event: event[2], reason: "required" }] } :
@@ -1313,7 +1320,7 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 		const draftOnly = { ...row, id: "draft-only", displayName: "Propose drafts", draftGrant: { ...row.draftGrant, markPending: false } };
 		const daily = { ...row, id: "daily", displayName: "Daily review", trigger: undefined, useMemories: false, memoryScope: "",
 			rrule: "DTSTART:20261217T090000Z\nRRULE:FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0", timezone: "UTC", nextRunAt: "2026-12-17T09:00:00Z" };
-		sessionStorage.schedules = JSON.stringify([row, draftOnly, daily]);
+		sessionStorage.schedules = JSON.stringify([row, draftOnly, daily, { ...row, id: "notes", displayName: "Release notes", draftGrant: undefined }]);
 		window.scheduleWrites = [];
 		window.taskSources = ["lab-0", "lab-1"].map(scope => ({
 			health: { checkedAt: at, nextPollAt: "2026-12-16T22:29:05Z", gaps: 0, more: false },
@@ -1325,10 +1332,57 @@ async function checkEvents({ page, button, back, shot, before, metrics, unfold }
 						automationOrigin: { boolean: false }, outcome: { text: i === 2 ? "cancelled" : "completed" },
 						...(i !== 3 && { taskType: { text: i === 1 ? "planning" : "implementation" } }) } })) },
 		}));
+		const repository = "github.com/acme/widgets";
+		window.taskSources.push({ health: window.taskSources[0].health, source: {
+			id: "ao.pr.merged", permission: "automation.pr-merges.read", scope: repository,
+			fields: [{ name: "targetBranch", type: "text", operators: ["equals", "differs"] }],
+			examples: ["ao", "external", "ao", "unknown"].map((text, i) => ({
+				id: "event-" + i, occurredAt: at, fields: { attribution: { text }, repository: { text: repository },
+					prNumber: { integer: 431 + i }, targetBranch: { text: i === 2 ? "release" : "main" },
+					...(text === "ao" && { title: { text: "Add keyboard shortcut" }, mergeCommit: { text: "a".repeat(40) },
+						...(i === 2 && { stackLayer: { integer: 2 } }), prLink: { text: "https://" + repository + "/pull/" + (431 + i) } }) },
+			})),
+		} });
 		window.ordered("");
 	});
 	const sheet = page.locator("dialog[open]").last();
 	if (!before) {
+		await button(/Release notes/).tap();
+		await page.getByText("Listening", { exact: true }).waitFor();
+		await button("Edit").tap();
+		await button(/Confirm host memories/).tap();
+		await button(/^Task completed Trigger/).tap();
+		if (process.argv.includes("--originals-base")) {
+			await shot("merge-before");
+			return;
+		}
+		await sheet.getByRole("combobox", { name: "Trigger", exact: true }).selectOption("ao.pr.merged");
+		assert.equal(await page.getByLabel("Repository", { exact: true }).inputValue(), "github.com/acme/widgets");
+		await button("Add filter").tap();
+		assert.equal(await page.getByLabel("Field", { exact: true }).inputValue(), "targetBranch");
+		await page.getByLabel("Value", { exact: true }).fill("main");
+		await shot("merge-trigger");
+		await sheet.getByRole("button", { name: "Test filters" }).tap();
+		await page.getByText("Would run · Target main").waitFor();
+		await page.getByText("Skipped · AO observed this merge").waitFor();
+		await page.getByText("Skipped · Target release").waitFor();
+		await shot("merge-samples");
+		await back();
+		await button("Close Trigger").tap();
+		await button("Save changes").tap();
+		await page.getByText("When AO merges a PR").waitFor();
+		const rule = await page.evaluate(() => window.scheduleWrites.at(-1).trigger);
+		assert.equal(rule.permission, "automation.pr-merges.read");
+		assert.deepEqual(rule.filters, [{ field: "targetBranch", operator: "equals", value: { text: "main" } }]);
+		await button("Checks").tap();
+		await page.getByText("AO merge confirmed").waitFor();
+		await page.getByText(/Merge attribution uncertain/).waitFor();
+		assert.equal(await button("View merged PR").count(), 1);
+		await page.getByText(/Merge attribution uncertain/).scrollIntoViewIfNeeded();
+		await shot("merge-checks");
+		if (process.argv.includes("--merge-only")) return;
+		await back();
+		await page.evaluate(() => { window.scheduleWrites = []; });
 		await button(/Daily review/).tap();
 		await button("Edit").tap();
 		await button(/^Daily .*Trigger/).tap();

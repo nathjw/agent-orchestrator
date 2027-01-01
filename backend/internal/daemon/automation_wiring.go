@@ -19,6 +19,9 @@ import (
 // row cannot prevent daemon readiness.
 func startAutomations(ctx context.Context, hostID string, store *sqlite.Store, sessions *sessionsvc.Service, cfg automationobserver.Config, gate *dispatch.Gate, agents automationsvc.AgentSettings, readers ...automationsvc.EventReader) (*automationsvc.Service, <-chan struct{}) {
 	service := automationsvc.New(automationsvc.Deps{HostID: hostID,
+		MergeReader: func(scope string) automationsvc.EventReader {
+			return automationobserver.AOMerges{Scope: scope, Store: store}
+		},
 		ProjectReaders: map[string]func(string) automationsvc.EventReader{
 			domain.TaskCompletionSource: func(scope string) automationsvc.EventReader {
 				return automationobserver.TaskCompletions{Scope: scope, Store: store}
