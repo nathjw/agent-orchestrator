@@ -308,7 +308,7 @@ export function useAutomationPreview(host: RemoteHost, body?: PreviewInput, sour
 // Only a definite rejection unlocks the form. On transport errors the daemon
 // may already have committed the operation. Recover with the identical receipt key.
 export class SaveRejected extends Error {
-	constructor(message: string, readonly code?: string) { super(message); }
+	constructor(message: string, readonly code?: string, readonly status?: number) { super(message); }
 }
 
 export async function saveAutomation(host: RemoteHost, write: Write, base?: Automation) {
@@ -323,7 +323,7 @@ export async function saveAutomation(host: RemoteHost, write: Write, base?: Auto
 	const status = result.response.status;
 	if (currentConnection(host) && status >= 400 && status < 500 && status !== 408) {
 		if (status === 401 || apiErrorCode(result.error) === "DEVICE_REVOKED") reject(host);
-		throw new SaveRejected(apiErrorMessage(result.error, "Could not save automation."), apiErrorCode(result.error));
+		throw new SaveRejected(apiErrorMessage(result.error, "Could not save automation."), apiErrorCode(result.error), status);
 	}
 	const { automation } = read(host, result);
 	const target = write.body.target ?? base?.target;

@@ -107,7 +107,11 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const reviewMemory = draft.useMemories && (source === "host" || source === "project") &&
 		(source !== draft.memoryScope || edit.memoryKey !== selection.choice?.memoryKey);
 	const chatSupport = conversationSupport(selection.choice);
-	const chatProblem = caps && conversationProblem(selection.choice, draft, current.data ?? base);
+	// A guarded PATCH must reach the host's receipt lookup even if a run
+	// saved a new turn. Still check the agent's current capabilities and login.
+	const guardedRetry = pending?.write.id !== undefined && pending.write.body.confirmCheckpointGeneration != null;
+	const conversationBase = guardedRetry ? undefined : current.data ?? base;
+	const chatProblem = caps && conversationProblem(selection.choice, draft, conversationBase);
 	const chatError = chatProblem?.message;
 	const chatSource = useConversationSource(host, current.data, !!caps?.runDetail && draft.continueConversation && !switched);
 	const fileError = supportsFile(options) ? fileIssue(draft.savedFile, options)
@@ -153,7 +157,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 					return;
 				}
 				const agent = fresh?.agents?.find(a => a.harness === draft.harness);
-				if (fresh && conversationIssue(agent, draft, current.data ?? base)) {
+				if (fresh && conversationIssue(agent, draft, conversationBase)) {
 					setError("Conversation support changed. Review run context before saving.");
 					return;
 				}
@@ -185,10 +189,11 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 		} catch (failure) {
 			if (failure instanceof SaveRejected) {
 				setError(failure.message);
-				// The host checks PATCH receipts before revisions. A revision conflict
-				// rules out a committed edit, while a proxy rejection leaves it uncertain.
+				// The host checks PATCH receipts before revision, conversation
+				// compatibility and generation. A proxy rejection is still uncertain.
 				const revisionConflict = write.id !== undefined && failure.code === "AUTOMATION_REVISION_CONFLICT";
-				if (pending && !revisionConflict && failure.code !== "CHECKPOINT_CHANGED") return;
+				const incompatible = write.id !== undefined && failure.status === 409 && failure.code === "CONVERSATION_INCOMPATIBLE";
+				if (pending && !revisionConflict && !incompatible && failure.code !== "CHECKPOINT_CHANGED") return;
 				setEdit({ ...edit, pending: undefined });
 				if (revisionConflict) {
 					setConflict(true);

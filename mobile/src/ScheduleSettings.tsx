@@ -190,7 +190,7 @@ function ContextSettings({ draft, schedule, change, c, agent, contextProblem, re
 			</>}
 			<SettingSwitch label="Compact after each run" enabled={policy.compactAfterSuccess}
 				disabled={!policy.compactAfterSuccess && !!support.compaction} help={support.compaction || compactHelp}
-				change={compactAfterSuccess => change({ ...draft, compactAfterSuccess })} />
+				change={compactAfterSuccess => change({ ...draft, continueConversation: true, compactAfterSuccess })} />
 		</> : <small>{support.continuation || "Start a new chat every time."}</small>}
 		<SettingSwitch label="Pass a saved file" enabled={file !== null} disabled={!supportsFile(c)}
 			help={supportsFile(c) ? "Only successful runs can update this file." : unsupportedFile}

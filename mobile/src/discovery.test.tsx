@@ -4024,6 +4024,83 @@ it("offers a compaction policy change without a reset for an unsupported schedul
 	expect(screen.queryByText(/explicitly clear run context/)).toBeNull();
 });
 
+it("recovers a pending model edit when the first conversation turn arrives before Retry save", async () => {
+	const api = await openOverview({ deviceEmail: "First", continueConversation: true });
+	vi.useFakeTimers();
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	fireEvent.click(button(/^Codex · Default · First/));
+	fireEvent.change(screen.getByLabelText("Model"), { target: { value: "small" } });
+	back();
+	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Keep these edits" } });
+	await act(async () => {});
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", api.preview);
+	fireEvent.click(button("Save changes"));
+	await act(async () => { fireEvent.click(button("Keep checkpoint")); });
+	await api.respond("getAutomationCapabilities", api.caps);
+	const writes = () => api.calls.filter(call => call.op === "updateAutomation");
+	expect(writes()[0].args.body).toMatchObject({ model: "small", confirmCheckpointGeneration: 0 });
+	await api.respond("updateAutomation", {}, 504);
+	const latest = { ...api.row, checkpointGeneration: 1, checkpoint: { generation: 1, name: "", status: "ready",
+		conversationInput: { runId: "first", sessionId: "session", turnId: "turn", providerTurnId: "native",
+			turnCount: 1, driver: "codex", model: "large", accountId: "" } } };
+	await api.respond("getAutomation", { automation: latest });
+	await api.respond("getAutomationCapabilities", api.caps);
+	expect(button("Retry save")).toBeEnabled();
+	await act(async () => { fireEvent.click(button("Retry save")); });
+	await api.respond("getAutomationCapabilities", { ...api.caps, agents: api.caps.agents.map(a => ({ ...a, continueConversation: false })) });
+	expect(writes()).toHaveLength(1);
+	await api.respond("getAutomation", { automation: latest });
+	await api.respond("getAutomationCapabilities", api.caps);
+	await act(async () => { fireEvent.click(button("Retry save")); });
+	await api.respond("getAutomationCapabilities", api.caps);
+	expect(writes()).toHaveLength(2);
+	expect(writes()[1].args).toEqual(writes()[0].args);
+	await api.respond("updateAutomation", { code: "CONVERSATION_INCOMPATIBLE", message: "Saved turn requires Large." }, 409);
+	await api.respond("getAutomation", { automation: latest });
+	await api.respond("getAutomationCapabilities", api.caps);
+	expect(screen.queryByText("Retry save")).toBeNull();
+	expect(screen.getByLabelText("Instructions")).not.toHaveAttribute("readonly");
+	expect(screen.getByLabelText("Instructions")).toHaveValue("Keep these edits");
+	expect(button("Save changes")).toBeDisabled();
+	fireEvent.click(button(/^Run context.*Continue conversation/));
+	expect(button("Choose compatible agent")).toBeEnabled();
+});
+
+it("keeps Continue with a compaction edit when another client switches the schedule to New conversation", async () => {
+	const api = await openOverview({ deviceEmail: "First", continueConversation: true, generation: 3 });
+	vi.useFakeTimers();
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	fireEvent.click(button(/^Run context.*Continue conversation/));
+	fireEvent.click(screen.getByRole("switch", { name: "Compact after each run" }));
+	back();
+	const preview = () => api.calls.findLast(call => call.op === "previewAutomation")?.args.body;
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	expect(preview()).toMatchObject({ compactAfterSuccess: true });
+	expect(preview()).not.toHaveProperty("continueConversation");
+	await api.respond("previewAutomation", api.preview);
+	await act(async () => { api.client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await api.respond("getAutomation", { automation: { ...api.row, revision: 2, continueConversation: false, checkpointGeneration: 4 } });
+	await api.respond("getAutomationCapabilities", api.caps);
+	fireEvent.click(button(/Compare versions/));
+	const panel = screen.getByRole("dialog", { name: "Automation changed" });
+	expect(panel).toHaveTextContent(/Current on host.*New conversation.*Your edits.*Continue conversation · Compact after each run on/);
+	fireEvent.click(button("Use my edits"));
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	expect(preview()).toMatchObject({ continueConversation: true, compactAfterSuccess: true });
+	await api.respond("previewAutomation", api.preview);
+	fireEvent.click(button("Save changes"));
+	expect(screen.getByRole("dialog", { name: "Change conversation?" })).toHaveTextContent("Compact after each run on");
+	expect(api.calls.some(call => call.op === "updateAutomation")).toBe(false);
+	await act(async () => { fireEvent.click(button("Change conversation")); });
+	await api.respond("getAutomationCapabilities", api.caps);
+	expect(api.calls.find(call => call.op === "updateAutomation")?.args.body).toMatchObject({
+		expectedRevision: 2, confirmCheckpointGeneration: 4, continueConversation: true, compactAfterSuccess: true,
+	});
+});
+
 it("accepts the original schedule receipt after a later compaction edit", async () => {
 	const api = await openOverview({ continueConversation: true, deviceEmail: "First" });
 	vi.useFakeTimers();

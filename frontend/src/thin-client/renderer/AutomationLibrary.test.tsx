@@ -2506,6 +2506,46 @@ it.each([false, true])("changes conversation policy independently of a saved fil
 	expect(server.item).toMatchObject(identity);
 });
 
+it("recovers a pending model edit when the first conversation turn arrives before Check save", async () => {
+	const initial = { ...standalone, harness: "codex", accountId: account.id, approvalMode: "default", continueConversation: true };
+	const { user, server, writes } = await authoring(initial, continuationCaps);
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	await user.click(button("Edit"));
+	await waitFor(() => expect(button(picker)).toBeEnabled());
+	await user.click(button(picker));
+	await user.click(await screen.findByRole("menuitem", { name: /Model/ }));
+	fireEvent.click(await screen.findByRole("menuitemradio", { name: /Small/ }));
+	await user.keyboard("{Escape}");
+	await user.click(button(policy));
+	await user.click(await screen.findByRole("menuitem", { name: /Full access/ }));
+	input("Instructions", "Keep these edits");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	server.save.mockRejectedValueOnce(new TypeError("PATCH lost"));
+	await user.click(button("Save changes"));
+	await user.click(button("Keep checkpoint"));
+	await screen.findByText(/Save unconfirmed/);
+	expect(writes[0]).toMatchObject({ model: "small", confirmCheckpointGeneration: 0 });
+	server.item = { ...initial, checkpointGeneration: 1, checkpoint: { generation: 1, name: "", status: "ready",
+		conversationInput: { runId: "first", sessionId: "session", turnId: "turn", providerTurnId: "native",
+			turnCount: 1, driver: "codex", model: "demo", accountId: account.id } } };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations", "a"] }); });
+	await screen.findByText(/Run first · 1 turn/);
+	await waitFor(() => expect(button("Check save")).toBeEnabled());
+	server.accounts.mockImplementationOnce(() => json({ accounts: [{ ...account, email: "other@example.test" }] }));
+	await user.click(button("Check save"));
+	await screen.findByText(/Restore the reviewed login/);
+	expect(writes).toHaveLength(1);
+	server.save.mockResolvedValueOnce(json({ code: "CONVERSATION_INCOMPATIBLE", message: "Saved turn requires Demo." }, 409));
+	await user.click(button("Check save"));
+	await screen.findByText("Saved turn requires Demo.");
+	expect(writes).toEqual([writes[0], writes[0]]);
+	expect(screen.queryByText(/Save unconfirmed/)).toBeNull();
+	expect(screen.getByLabelText("Instructions")).toBeEnabled();
+	expect(screen.getByLabelText("Instructions")).toHaveValue("Keep these edits");
+	expect(button("Save changes")).toBeDisabled();
+	expect(button("Choose compatible agent")).toBeEnabled();
+});
+
 it("keeps incompatible edits blocked until the shared picker restores a compatible model or context is cleared", async () => {
 	const ref = { runId: "run-1", sessionId: "first", turnId: "turn", providerTurnId: "native", turnCount: 2,
 		driver: "codex", model: "demo", accountId: account.id };

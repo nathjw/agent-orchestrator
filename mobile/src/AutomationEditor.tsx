@@ -170,7 +170,10 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 	const source = useConversationSource(policy.continueConversation && !switched && c?.runDetail && current ? client : undefined, row);
 	const chatChanges = conversationChanges(policy, row);
 	const selection = { ...profile, ...policy, projectId, savedFile: draft.savedFile };
-	const chatProblem = c && conversationProblem(c.agents.find(a => a.harness === profile.harness), selection, row);
+	// The host looks up the original receipt before checking a newer turn.
+	// Keep capability and login checks for the same generation-guarded PATCH.
+	const conversationBase = base && pending?.confirmCheckpointGeneration != null ? undefined : row;
+	const chatProblem = c && conversationProblem(c.agents.find(a => a.harness === profile.harness), selection, conversationBase);
 	const file = draft.savedFile === undefined ? row?.checkpointName || null : draft.savedFile;
 	const fileChange = draft.savedFile !== undefined && (file || "") !== (row?.checkpointName || "");
 	const fileError = c && draft.savedFile !== undefined && (fileChange && !supportsFile(c) ? unsupportedFile : fileIssue(file, c));
@@ -229,7 +232,7 @@ export function AutomationEditor({ author, draft, host, row, current, saved, ref
 			store({ ...draft, pending: attempt });
 			await durable();
 			const { author: fresh } = await capabilities(client, signal, project);
-			if (!fresh || conversationIssue(fresh.agents.find(a => a.harness === profile.harness), selection, row) ||
+			if (!fresh || conversationIssue(fresh.agents.find(a => a.harness === profile.harness), selection, conversationBase) ||
 				attempt.checkpointName !== undefined && !supportsFile(fresh) || workspaceIssue(fresh, projectId, base && (base.projectId ?? ""))) throw new HostError("getAutomationCapabilities", 501);
 			if (!await agent.recheck(client, fresh, signal)) {
 				if (signal.aborted) return;
