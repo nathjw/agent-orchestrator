@@ -2277,6 +2277,67 @@ paths:
       summary: Pause and archive a definition while preserving history
       tags:
       - automations
+  /api/v1/automations/{automationId}/checks:
+    get:
+      operationId: listAutomationChecks
+      parameters:
+      - description: Automation identifier.
+        in: path
+        name: automationId
+        required: true
+        schema:
+          description: Automation identifier.
+          type: string
+      - in: query
+        name: limit
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+      - in: query
+        name: cursor
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationChecksResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read event decisions and skip reasons newest first
+      tags:
+      - automations
   /api/v1/automations/{automationId}/restore:
     post:
       operationId: restoreAutomation
@@ -2886,6 +2947,55 @@ paths:
         memory sources
       tags:
       - automations
+  /api/v1/automations/events/preview:
+    post:
+      operationId: previewAutomationEvents
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewEventsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewEventsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Evaluate supplied samples without polling, saving or dispatching
+      tags:
+      - automations
   /api/v1/automations/preview:
     post:
       operationId: previewAutomation
@@ -2987,6 +3097,50 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Page through host runs newest insertion first using an exclusive cursor
+      tags:
+      - automations
+  /api/v1/automations/sources:
+    get:
+      operationId: listAutomationSources
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationSourcesResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List registered event sources, scopes, fields, required predicates
+        and health
       tags:
       - automations
   /api/v1/awake:
@@ -21465,6 +21619,17 @@ components:
       - finiteRules
       - cron
       type: object
+    AutomationChecksResponse:
+      properties:
+        checks:
+          items:
+            $ref: '#/components/schemas/EventCheck'
+          type: array
+        nextCursor:
+          type: string
+      required:
+      - checks
+      type: object
     AutomationControlRequest:
       properties:
         expectedAttempt:
@@ -21624,6 +21789,10 @@ components:
           type: string
         timezone:
           type: string
+        trigger:
+          $ref: '#/components/schemas/AutomationTrigger'
+          description: Event subscriptions exclude timer fields. Timer is the default.
+            Use kind timer and a schedule to replace an event subscription.
         updatedAt:
           format: date-time
           type: string
@@ -21771,6 +21940,7 @@ components:
           - scheduled
           - manual
           - retry
+          - event
           type: string
         stage:
           type: string
@@ -21835,6 +22005,7 @@ components:
           - scheduled
           - manual
           - retry
+          - event
           type: string
         stage:
           type: string
@@ -21859,6 +22030,38 @@ components:
       - id
       - status
       - scheduledFor
+      type: object
+    AutomationSourcesResponse:
+      properties:
+        sources:
+          items:
+            $ref: '#/components/schemas/EventCatalogEntry'
+          type: array
+      required:
+      - sources
+      type: object
+    AutomationTrigger:
+      properties:
+        filters:
+          items:
+            $ref: '#/components/schemas/EventPredicate'
+          type: array
+        kind:
+          enum:
+          - timer
+          - event
+          type: string
+        match:
+          enum:
+          - all
+          - any
+          type: string
+        scope:
+          type: string
+        source:
+          type: string
+      required:
+      - kind
       type: object
     AutomationTurnResponse:
       properties:
@@ -21954,6 +22157,10 @@ components:
           type: string
         timezone:
           type: string
+        trigger:
+          $ref: '#/components/schemas/AutomationTrigger'
+          description: Event subscriptions exclude timer fields. Timer is the default.
+            Use kind timer and a schedule to replace an event subscription.
         useCase:
           type: string
         useMemories:
@@ -26179,7 +26386,12 @@ components:
           - weekly_release_notes_v1
           type: string
         timezone:
+          description: Required for timers.
           type: string
+        trigger:
+          $ref: '#/components/schemas/AutomationTrigger'
+          description: Event subscriptions exclude timer fields. Timer is the default.
+            Use kind timer and a schedule to replace an event subscription.
         useCase:
           enum:
           - pr_review
@@ -26200,7 +26412,6 @@ components:
       - displayName
       - prompt
       - kind
-      - timezone
       type: object
     CreateConversationSideChatRequest:
       properties:
@@ -27250,6 +27461,123 @@ components:
       - outputNanos
       - coverage
       - providerAttribution
+      type: object
+    EventCatalogEntry:
+      properties:
+        health:
+          $ref: '#/components/schemas/SourceHealth'
+        source:
+          $ref: '#/components/schemas/EventSource'
+      required:
+      - source
+      - health
+      type: object
+    EventCheck:
+      properties:
+        checkedAt:
+          format: date-time
+          type: string
+        eventId:
+          type: string
+        reason:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        runId:
+          type: string
+        sequence:
+          format: int64
+          type: integer
+        stream:
+          type: string
+      required:
+      - sequence
+      - revision
+      - stream
+      - eventId
+      - reason
+      - checkedAt
+      type: object
+    EventDecision:
+      properties:
+        matched:
+          type: boolean
+        reason:
+          type: string
+      required:
+      - reason
+      - matched
+      type: object
+    EventField:
+      properties:
+        name:
+          type: string
+        operators:
+          items:
+            type: string
+          type: array
+        type:
+          enum:
+          - text
+          - integer
+          - boolean
+          type: string
+      required:
+      - name
+      - type
+      - operators
+      type: object
+    EventPredicate:
+      properties:
+        field:
+          type: string
+        operator:
+          enum:
+          - equals
+          - differs
+          - contains
+          type: string
+        value:
+          $ref: '#/components/schemas/EventValue'
+      required:
+      - field
+      - operator
+      - value
+      type: object
+    EventSource:
+      properties:
+        fields:
+          items:
+            $ref: '#/components/schemas/EventField'
+          type: array
+        id:
+          type: string
+        required:
+          items:
+            $ref: '#/components/schemas/EventPredicate'
+          type: array
+        scope:
+          type: string
+      required:
+      - id
+      - scope
+      - fields
+      type: object
+    EventValue:
+      properties:
+        boolean:
+          type:
+          - "null"
+          - boolean
+        integer:
+          type:
+          - "null"
+          - integer
+        text:
+          type:
+          - "null"
+          - string
       type: object
     ExitAgentResponse:
       properties:
@@ -29273,6 +29601,30 @@ components:
       - timezone
       - anchor
       - nextRuns
+      type: object
+    PreviewEventsRequest:
+      properties:
+        automationId:
+          description: Include this definition in origin loop detection.
+          type: string
+        samples:
+          items:
+            $ref: '#/components/schemas/SourceEvent'
+          type: array
+        trigger:
+          $ref: '#/components/schemas/AutomationTrigger'
+      required:
+      - trigger
+      - samples
+      type: object
+    PreviewEventsResponse:
+      properties:
+        decisions:
+          items:
+            $ref: '#/components/schemas/EventDecision'
+          type: array
+      required:
+      - decisions
       type: object
     PrewarmChatAgentResponse:
       properties:
@@ -32568,6 +32920,51 @@ components:
       - state
       - createdAt
       type: object
+    SourceEvent:
+      properties:
+        fields:
+          additionalProperties:
+            $ref: '#/components/schemas/EventValue'
+          type:
+          - object
+          - "null"
+        id:
+          type: string
+        occurredAt:
+          format: date-time
+          type: string
+        origin:
+          items:
+            type: string
+          type: array
+      required:
+      - id
+      - occurredAt
+      - fields
+      type: object
+    SourceHealth:
+      properties:
+        checkedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        failure:
+          type: string
+        gaps:
+          format: int64
+          type: integer
+        more:
+          type: boolean
+        succeededAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+      required:
+      - gaps
+      - more
+      type: object
     SpawnOrchestratorRequest:
       properties:
         approvalMode:
@@ -33917,6 +34314,10 @@ components:
           type:
           - "null"
           - string
+        trigger:
+          $ref: '#/components/schemas/AutomationTrigger'
+          description: Event subscriptions exclude timer fields. Timer is the default.
+            Use kind timer and a schedule to replace an event subscription.
         useCase:
           enum:
           - pr_review

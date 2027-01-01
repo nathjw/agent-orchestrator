@@ -1,0 +1,173 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+)
+
+func encodeTrigger(t *domain.AutomationTrigger) string {
+	if t == nil {
+		return ""
+	}
+	data, _ := json.Marshal(t)
+	return string(data)
+}
+
+func decodeTrigger(raw string) *domain.AutomationTrigger {
+	if raw == "" {
+		return nil
+	}
+	var t domain.AutomationTrigger
+	if json.Unmarshal([]byte(raw), &t) != nil {
+		return &domain.AutomationTrigger{Kind: "invalid"}
+	}
+	return &t
+}
+
+// AutomationSourceHealth omits the private reader position.
+func (s *Store) AutomationSourceHealth(ctx context.Context, stream string) (domain.SourceHealth, error) {
+	row, err := s.qr.GetAutomationSource(ctx, stream)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.SourceHealth{}, nil
+	}
+	return domain.SourceHealth{CheckedAt: nullTimeToTimePtr(row.CheckedAt), SucceededAt: nullTimeToTimePtr(row.SucceededAt), Failure: row.Failure, Gaps: row.Gaps, More: row.More}, err
+}
+
+// AutomationSourcePosition pauses ingestion until earlier checks drain.
+func (s *Store) AutomationSourcePosition(ctx context.Context, stream string) (domain.SourcePosition, bool, error) {
+	row, err := s.qr.ActiveAutomationSource(ctx, stream)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.SourcePosition{}, false, nil
+	}
+	return domain.SourcePosition{Generation: row.Generation, Cursor: row.Cursor}, err == nil, err
+}
+
+// CommitAutomationPage fences concurrent polls, then journals each first
+// observation and its intended recipients with the new provider cursor.
+func (s *Store) CommitAutomationPage(ctx context.Context, src domain.EventSource, pos domain.SourcePosition, page domain.EventPage, failure string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "commit automation page", func(q *gen.Queries) error {
+		args := gen.AdvanceAutomationSourceParams{Stream: src.Stream(), Generation: pos.Generation, Now: timePtrToNullTime(&now), Cursor: page.NextCursor, More: page.More, Failure: failure}
+		if failure != "" {
+			args.Cursor = pos.Cursor
+		} else if page.Gap {
+			args.Gap = 1
+		}
+		n, err := q.AdvanceAutomationSource(ctx, args)
+		if err != nil || n == 0 || failure != "" {
+			return err
+		}
+		for _, e := range page.Events {
+			data, err := json.Marshal(domain.AutomationEvent{Source: src.ID, Scope: src.Scope, SourceEvent: e})
+			if err != nil {
+				return err
+			}
+			seq, err := q.InsertAutomationEvent(ctx, gen.InsertAutomationEventParams{Stream: src.Stream(), Identity: e.ID, Payload: string(data)})
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if err = q.SubscribeAutomationEvent(ctx, gen.SubscribeAutomationEventParams{Stream: src.Stream(), EventSeq: seq, Now: now}); err != nil {
+				return err
+			}
+		}
+		if !page.More {
+			return q.FinishAutomationBaseline(ctx, src.Stream())
+		}
+		return nil
+	})
+}
+
+// MatchAutomationEvents consumes a bounded FIFO batch. The decision,
+// occurrence and subscription checkpoint always commit or roll back together.
+func (s *Store) MatchAutomationEvents(ctx context.Context, now time.Time, limit, queueLimit int64, match domain.EventMatcher) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "match automation events", func(q *gen.Queries) error {
+		rows, err := q.PendingAutomationChecks(ctx, limit)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			reason := "invalid"
+			var runID domain.AutomationRunID
+			id := domain.AutomationID(row.AutomationID)
+			t := decodeTrigger(row.EventTrigger)
+			var event domain.AutomationEvent
+			switch {
+			case !row.Enabled || row.Available == 0:
+				reason = "paused"
+			case row.CurrentRevision != row.Revision:
+				reason = "edited"
+			case t != nil && json.Unmarshal([]byte(row.Payload), &event) == nil:
+				reason, runID = match(id, *t, event)
+			}
+			if runID != "" {
+				n, err := q.QueueAutomationEvent(ctx, gen.QueueAutomationEventParams{RunID: runID, Now: now, AutomationID: id, Revision: row.Revision, EventInput: row.Payload, QueueLimit: queueLimit})
+				if err != nil {
+					return err
+				}
+				if n == 0 {
+					reason, runID = "queue_limit", ""
+				}
+			}
+			n, err := q.DecideAutomationEvent(ctx, gen.DecideAutomationEventParams{Seq: row.Seq, Reason: reason, RunID: string(runID), CheckedAt: now})
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return domain.ErrAutomationChanged
+			}
+			if err = q.CheckpointAutomation(ctx, gen.CheckpointAutomationParams{AutomationID: row.AutomationID, Checkpoint: row.Seq}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ListAutomationChecks excludes pending decisions and raw event data.
+func (s *Store) ListAutomationChecks(ctx context.Context, id domain.AutomationID, before, limit int64) ([]domain.EventCheck, error) {
+	rows, err := s.qr.ListAutomationChecks(ctx, gen.ListAutomationChecksParams{AutomationID: string(id), BeforeSeq: before, PageLimit: limit})
+	out := make([]domain.EventCheck, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, domain.EventCheck{Sequence: r.Seq, Revision: r.Revision, Stream: r.Stream, EventID: r.Identity, Reason: r.Reason, RunID: domain.AutomationRunID(r.RunID), CheckedAt: r.CheckedAt})
+	}
+	return out, err
+}
+
+// AutomationRunHead provides the current baseline for the internal reader.
+func (s *Store) AutomationRunHead(ctx context.Context) (int64, error) {
+	return s.qr.AutomationRunHead(ctx)
+}
+
+// AutomationRunEvents reads identifiers and lineage without the session brief or result.
+func (s *Store) AutomationRunEvents(ctx context.Context, after, limit int64) ([]domain.AutomationRun, error) {
+	rows, err := s.qr.AutomationRunEvents(ctx, gen.AutomationRunEventsParams{Sequence: after, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	runs := make([]domain.AutomationRun, 0, len(rows))
+	for _, r := range rows {
+		run := domain.AutomationRun{ID: r.ID, AutomationID: r.AutomationID, Sequence: r.Sequence, Source: r.Source, CreatedAt: r.CreatedAt}
+		if r.EventInput != "" {
+			if err = json.Unmarshal([]byte(r.EventInput), &run.Event); err != nil {
+				return nil, err
+			}
+			if run.Source == "scheduled" {
+				run.Source = "event"
+			}
+		}
+		runs = append(runs, run)
+	}
+	return runs, nil
+}

@@ -32,12 +32,13 @@ const (
 // Automation is the durable user-authored recurring definition. RRuleText is
 // canonical; Timezone preserves the wall-clock intent used to advance it.
 type Automation struct {
-	ArchivedAt   *time.Time     `json:"archivedAt,omitempty"`
-	ApprovalMode PermissionMode `json:"approvalMode,omitempty"`
-	UseMemories  bool           `json:"useMemories"`
-	MemoryScope  string         `json:"memoryScope,omitempty"`
-	Target       string         `json:"target"`
-	AccountID    string         `json:"accountId,omitempty"`
+	Trigger      *AutomationTrigger `json:"trigger,omitempty"`
+	ArchivedAt   *time.Time         `json:"archivedAt,omitempty"`
+	ApprovalMode PermissionMode     `json:"approvalMode,omitempty"`
+	UseMemories  bool               `json:"useMemories"`
+	MemoryScope  string             `json:"memoryScope,omitempty"`
+	Target       string             `json:"target"`
+	AccountID    string             `json:"accountId,omitempty"`
 
 	Revision    int64        `json:"revision"`
 	ID          AutomationID `json:"id"`
@@ -108,6 +109,7 @@ type AutomationPage struct {
 
 // AutomationRun is the durable execution record for one occurrence.
 type AutomationRun struct {
+	Event             *AutomationEvent       `json:"event,omitempty"`
 	ChatTurnID        string                 `json:"-"`
 	Sequence          int64                  `json:"-"`
 	Source            string                 `json:"source"`
@@ -155,11 +157,12 @@ type AutomationRunPage struct {
 
 // AutomationVersion contains only user configuration, independent of scheduler progress.
 type AutomationVersion struct {
-	ApprovalMode PermissionMode `json:"approvalMode,omitempty"`
-	UseMemories  bool           `json:"useMemories"`
-	MemoryScope  string         `json:"memoryScope,omitempty"`
-	Target       string         `json:"target"`
-	AccountID    string         `json:"accountId,omitempty"`
+	Trigger      *AutomationTrigger `json:"trigger,omitempty"`
+	ApprovalMode PermissionMode     `json:"approvalMode,omitempty"`
+	UseMemories  bool               `json:"useMemories"`
+	MemoryScope  string             `json:"memoryScope,omitempty"`
+	Target       string             `json:"target"`
+	AccountID    string             `json:"accountId,omitempty"`
 
 	AutomationID AutomationID
 	Revision     int64

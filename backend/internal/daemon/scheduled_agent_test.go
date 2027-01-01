@@ -237,19 +237,29 @@ func scheduledTestInput(t *testing.T, st *sqlite.Store, project bool) automation
 }
 
 func TestAutomationUnexpectedApproval(t *testing.T) {
-	t.Run("standalone", func(t *testing.T) { testAutomationUnexpectedApproval(t, false) })
-	t.Run("project", func(t *testing.T) { testAutomationUnexpectedApproval(t, true) })
+	t.Run("standalone", func(t *testing.T) { testAutomationUnexpectedApproval(t, false, false) })
+	t.Run("event", func(t *testing.T) { testAutomationUnexpectedApproval(t, true, true) })
+	t.Run("project", func(t *testing.T) { testAutomationUnexpectedApproval(t, true, false) })
 }
 
-func testAutomationUnexpectedApproval(t *testing.T, project bool) {
+func testAutomationUnexpectedApproval(t *testing.T, project, event bool) {
 	ctx := t.Context()
 	st := sqlitetest.MustOpen(t)
 	denied := make(chan string, 1)
 	sessions := standaloneSessions(st, t.TempDir(), scheduledDriver{deny: denied})
-	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager})
-	a, err := svc.Create(ctx, scheduledTestInput(t, st, project))
+	svc := automation.New(automation.Deps{Readers: []automation.EventReader{fixtureEventReader{"fixture-reader-secret"}}, Store: st, Spawner: sessions, Agents: sessions.manager})
+	input := scheduledTestInput(t, st, project)
+	if event {
+		input = fixtureSubscription(input)
+	}
+	a, err := svc.Create(ctx, input)
 	require.NoError(t, err)
-	require.NoError(t, svc.Tick(ctx, a.NextRunAt))
+	at := a.NextRunAt
+	if event {
+		at = time.Now().UTC()
+		require.NoError(t, svc.Tick(ctx, at))
+	}
+	require.NoError(t, svc.Tick(ctx, at))
 	select {
 	case decision := <-denied:
 		require.Equal(t, "no", decision)
@@ -285,7 +295,7 @@ func testAutomationUnexpectedApproval(t *testing.T, project bool) {
 	require.Error(t, sessions.runtime.Resolve(ctx, rec.ID, "approve", ports.ChatDecision{ID: "yes"}))
 	require.Empty(t, denied)
 	require.NoError(t, svc.Reconcile(ctx))
-	require.NoError(t, svc.Tick(ctx, a.NextRunAt))
+	require.NoError(t, svc.Tick(ctx, at))
 	runs, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: a.ID})
 	require.NoError(t, err)
 	require.Len(t, runs.Items, 1)
@@ -467,7 +477,7 @@ func compareCodexLaunch(t *testing.T, useMemories bool) {
 	provider := &fixtureCodex{agentaccount.Codex{DeviceHome: t.TempDir()}}
 	accounts := agentaccounts.New(st, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, slog.Default())
 	sessions.manager.SetAgentAccounts(accounts)
-	svc := automation.New(automation.Deps{Store: st, Spawner: sessions, Agents: sessions.manager})
+	svc := automation.New(automation.Deps{Readers: []automation.EventReader{fixtureEventReader{"fixture-reader-secret"}}, Store: st, Spawner: sessions, Agents: sessions.manager})
 	input := standaloneInput()
 	input.AccountID = "chosen"
 	input.UseMemories = useMemories
@@ -486,6 +496,7 @@ func compareCodexLaunch(t *testing.T, useMemories bool) {
 	require.Empty(t, cfg.Env["ANTHROPIC_API_KEY"])
 	waitTurn(t, st, cfg.SessionID)
 	require.NoError(t, svc.Reconcile(ctx))
+	compareAutomationRuns(t, st, svc, a, input, cfg, launched)
 	ordinary, _, _, err := sessions.Spawn(ctx, ports.SpawnConfig{
 		Harness: input.Harness, Kind: domain.KindWorker, TaskType: domain.TaskPlanning,
 		RequestedMode: domain.SessionModeChat, Prompt: "ordinary", AgentAccountID: input.AccountID,

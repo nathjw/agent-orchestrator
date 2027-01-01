@@ -19,7 +19,10 @@ func WorkerConfig(v domain.AutomationVersion, run domain.AutomationRun) ports.Sp
 		"untrusted": true, "runId": run.ID, "automationId": v.AutomationID, "revision": v.Revision,
 		"scheduledFor": run.ScheduledFor.UTC().Format(time.RFC3339Nano), "timezone": v.Timezone,
 	}
-	if run.RequestID != "" {
+	if run.Event != nil {
+		trigger["event"] = run.Event
+	}
+	if run.RequestID != "" || run.Event != nil {
 		trigger["source"] = run.Source
 	}
 	if retry := run.RetryContext; retry != nil {

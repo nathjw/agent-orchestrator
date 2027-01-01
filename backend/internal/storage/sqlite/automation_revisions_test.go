@@ -233,3 +233,30 @@ func TestAutomationScheduledAgentUpgrade(t *testing.T) {
 		forkExec(t, db, `INSERT INTO automation_requests VALUES('create','new','{"id":"after"}')`)
 	}
 }
+
+func TestAutomationEventsUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20270101004810295))
+	forkExec(t, db, `INSERT INTO automations(id,target,display_name,prompt,kind,harness,account_id,approval_mode,use_memories,memory_scope,rrule_text,timezone,next_run_at,created_at,updated_at)
+        VALUES('a','standalone','Daily','report','worker','codex','chosen','default',1,'host','FREQ=DAILY','UTC',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO automation_runs(id,automation_id,scheduled_for,status,created_at,updated_at,revision,standalone,source,request_id)
+        VALUES('timer','a',1,'pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,1,'scheduled',NULL),
+              ('manual','a',1,'pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,1,'manual','req')`)
+	require.NoError(t, migrate(db))
+	forkCount(t, db, "SELECT count(*) FROM automation_subscriptions", 0)
+	forkCount(t, db, "SELECT count(*) FROM automation_runs WHERE event_input=''", 2)
+	forkExec(t, db, `UPDATE automations SET revision=2,rrule_text='',event_trigger='{"kind":"event","source":"fixture","scope":"host","match":"all"}' WHERE id='a'`)
+	forkCount(t, db, "SELECT count(*) FROM automation_subscriptions WHERE stream='fixture@host' AND baseline", 1)
+	forkCount(t, db, "SELECT count(*) FROM automation_versions WHERE account_id='chosen' AND approval_mode='default' AND use_memories AND memory_scope='host'", 2)
+	const insert = `INSERT INTO automation_runs(id,automation_id,scheduled_for,status,created_at,updated_at,revision,standalone,event_input)
+        VALUES(?,'a',?,'pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?,1,?)`
+	const first = `{"source":"fixture","scope":"host","id":"1"}`
+	forkExec(t, db, insert, "first", 1, 2, first)
+	forkExec(t, db, insert, "second", 1, 2, `{"source":"fixture","scope":"host","id":"2"}`)
+	forkExec(t, db, "UPDATE automations SET revision=3,prompt='new' WHERE id='a'")
+	_, err := db.Exec(insert, "replay", 2, 3, first)
+	require.ErrorContains(t, err, "UNIQUE")
+	_, err = db.Exec(insert, "duplicate-timer", 1, 1, "")
+	require.ErrorContains(t, err, "UNIQUE")
+	forkCount(t, db, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+}

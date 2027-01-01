@@ -19,6 +19,9 @@ import (
 
 // AutomationService defines the automation operations exposed over HTTP.
 type AutomationService interface {
+	EventCatalog(context.Context) ([]domain.EventCatalogEntry, error)
+	PreviewEvents(domain.AutomationTrigger, domain.AutomationID, []domain.SourceEvent) ([]domain.EventDecision, error)
+	Checks(context.Context, domain.AutomationID, int64, int64) ([]domain.EventCheck, int64, error)
 	Control(context.Context, string, domain.AutomationControl) (domain.AutomationControlResult, error)
 	Feed(context.Context, int64, int64) ([]domain.AutomationRun, int64, error)
 	Detail(context.Context, domain.AutomationID, domain.AutomationRunID) (automationsvc.RunDetail, error)
@@ -39,6 +42,9 @@ type AutomationsController struct{ Svc AutomationService }
 func (c *AutomationsController) Register(r chi.Router) {
 	r.Get("/automations", c.list)
 	r.Get("/automations/runs", c.feed)
+	r.Get("/automations/sources", c.sources)
+	r.Post("/automations/events/preview", c.previewEvents)
+	r.Get("/automations/{automationId}/checks", c.checks)
 	for _, action := range []string{domain.AutomationRunNow, domain.AutomationArchive, domain.AutomationRestore} {
 		r.Post("/automations/{automationId}/"+action, c.control(action))
 	}
@@ -159,7 +165,7 @@ func (c *AutomationsController) create(w http.ResponseWriter, r *http.Request) {
 	if domain.RestrictedAutomation(req.Target) && !allowLaunchControl(w, r) {
 		return
 	}
-	rec, err := c.Svc.Create(r.Context(), automationsvc.CreateInput{
+	rec, err := c.Svc.Create(r.Context(), automationsvc.CreateInput{Trigger: req.Trigger,
 		Target: req.Target, RequestID: req.RequestID, AccountID: req.AccountID, ApprovalMode: domain.PermissionMode(req.ApprovalMode), UseMemories: req.UseMemories, MemoryScope: req.MemoryScope,
 		ProjectID: domain.ProjectID(req.ProjectID), DisplayName: req.DisplayName, Prompt: req.Prompt, TemplateID: req.TemplateID, UseCase: req.UseCase,
 		Kind: domain.SessionKind(req.Kind), Harness: domain.AgentHarness(req.Harness), RRule: req.RRule,
@@ -246,10 +252,10 @@ func (c *AutomationsController) update(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if (req.Enabled != nil || req.RequestID != "" || req.AccountID != nil || req.ApprovalMode != nil || req.UseMemories != nil || req.MemoryScope != nil) && !allowLaunchControl(w, r) {
+	if (req.Trigger != nil || req.Enabled != nil || req.RequestID != "" || req.AccountID != nil || req.ApprovalMode != nil || req.UseMemories != nil || req.MemoryScope != nil) && !allowLaunchControl(w, r) {
 		return
 	}
-	input := automationsvc.UpdateInput{
+	input := automationsvc.UpdateInput{Trigger: req.Trigger,
 		RequestID: req.RequestID, AccountID: req.AccountID, ApprovalMode: (*domain.PermissionMode)(req.ApprovalMode), UseMemories: req.UseMemories, MemoryScope: req.MemoryScope,
 		ExpectedRevision: req.ExpectedRevision, UseCase: req.UseCase, Model: req.Model,
 		Mode: req.Mode, Effort: req.Effort, DisplayName: req.DisplayName,
@@ -316,7 +322,7 @@ func automationResponse(rec domain.Automation) AutomationResponse {
 		response := automationRunSummaryResponse(*rec.LatestRun)
 		latest = &response
 	}
-	return AutomationResponse{
+	return AutomationResponse{Trigger: rec.Trigger,
 		ArchivedAt: rec.ArchivedAt, Target: rec.Target, AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 		Revision: rec.Revision, ID: string(rec.ID), ProjectID: string(rec.ProjectID),
 		DisplayName: rec.DisplayName, Prompt: rec.Prompt, TemplateID: rec.TemplateID,
@@ -389,7 +395,7 @@ func encodeAutomationCursor(offset int64) string {
 }
 
 func automationVersionResponse(v domain.AutomationVersion) AutomationVersionResponse {
-	return AutomationVersionResponse{
+	return AutomationVersionResponse{Trigger: v.Trigger,
 		Target: v.Target, AccountID: v.AccountID, ApprovalMode: string(v.ApprovalMode), UseMemories: v.UseMemories, MemoryScope: v.MemoryScope,
 		AutomationID: string(v.AutomationID), Revision: v.Revision, ProjectID: string(v.ProjectID), DisplayName: v.DisplayName, Prompt: v.Prompt,
 		Kind: string(v.Kind), Harness: string(v.Harness), Model: v.Model, Mode: v.Mode, Effort: v.Effort,
@@ -489,6 +495,68 @@ func (c *AutomationsController) feed(w http.ResponseWriter, r *http.Request) {
 	for _, run := range rows {
 		res.Runs = append(res.Runs, automationRunResponse(run))
 	}
+	if next > 0 {
+		res.NextCursor = encodeAutomationCursor(next)
+	}
+	envelope.WriteJSON(w, http.StatusOK, res)
+}
+
+func (c *AutomationsController) sources(w http.ResponseWriter, r *http.Request) {
+	if !allowLaunchControl(w, r) {
+		return
+	}
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+		return
+	}
+	sources, err := c.Svc.EventCatalog(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, AutomationSourcesResponse{Sources: sources})
+}
+
+func (c *AutomationsController) previewEvents(w http.ResponseWriter, r *http.Request) {
+	if !allowLaunchControl(w, r) {
+		return
+	}
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+		return
+	}
+	var req PreviewEventsRequest
+	if !validAutomationBody(w, r, &req) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	decisions, err := c.Svc.PreviewEvents(req.Trigger, req.AutomationID, req.Samples)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, PreviewEventsResponse{Decisions: decisions})
+}
+
+func (c *AutomationsController) checks(w http.ResponseWriter, r *http.Request) {
+	if !allowLaunchControl(w, r) {
+		return
+	}
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+		return
+	}
+	limit, before, err := automationPage(r)
+	if err != nil || before == 0 && r.URL.Query().Get("cursor") != "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_QUERY", "Invalid check page", nil)
+		return
+	}
+	rows, next, err := c.Svc.Checks(r.Context(), domain.AutomationID(chi.URLParam(r, "automationId")), before, limit)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	res := AutomationChecksResponse{Checks: rows}
 	if next > 0 {
 		res.NextCursor = encodeAutomationCursor(next)
 	}
