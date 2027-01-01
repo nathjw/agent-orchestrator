@@ -45,7 +45,7 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 	const request = review?.request;
 	const action = request?.action;
 	const launch = !!action && launches(action);
-	const event = item.trigger?.kind === "event";
+	const event = !!item.trigger && item.trigger.kind !== "timer";
 	const preview = useAutomationPreview(host, launch && !checking && !event && selection.valid && canToggle(item)
 		? previewInput(startEditing(caps, item), caps) : undefined, item);
 	const { draftGrant, instructions } = launchDraftAccess(item, action, run, preview.data);
@@ -158,11 +158,12 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 					{launch && <>
 						<strong>Run settings · v{item.revision}</strong>
 						<p className="whitespace-pre-wrap">{item.prompt}</p>
-						<AgentSummary agent={{ ...item, draftGrant }} modelLabel={modelSummary(selection)} projectId={item.projectId}
+						{event && action === "run-now" && <p className="rounded-md bg-interactive-active p-3">Manual input · No event is supplied. This run skips the filters and leaves the poll position and future matches unchanged.</p>}
+						<AgentSummary manual={event && action === "run-now"} agent={{ ...item, draftGrant }} modelLabel={modelSummary(selection)} projectId={item.projectId}
 							repositories={preview.data?.repositories} instructions={instructions} account={selection.accountLabel} />
 						{(issue || preview.error) && <p role="alert">{issue || preview.error?.message}</p>}
 					</>}
-					<p className="rounded-md bg-muted p-3">{effects(action, item)}</p>
+					<p className="rounded-md bg-muted p-3">{event && action === "run-now" ? (item.enabled ? "Polling settings stay unchanged." : "Stays paused.") + " If another run is busy, this one waits." : effects(action, item)}</p>
 					{edit && (issue || error) && <Button variant="quiet" onClick={() => { show(undefined); edit(); }}>Edit definition</Button>}
 				</>}
 			</div>

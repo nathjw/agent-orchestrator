@@ -104,7 +104,9 @@ export function modelSummary(selection: ReturnType<typeof useAutomationAgent>) {
 	return effort ? model + " · " + formatEffortLabel(effort) + " effort" : model;
 }
 
-export function AgentSummary({ agent, invalidFile, conversationReset, source, fileReset, account, projectId, repositories, instructions, reviewingMemory, modelLabel, switched }: {
+export function AgentSummary({ manual, agent, invalidTrigger, invalidFile, conversationReset, source, fileReset, account, projectId, repositories, instructions, reviewingMemory, modelLabel, switched }: {
+	manual?: boolean;
+	invalidTrigger?: boolean;
 	modelLabel: string;
 	agent: Partial<Agent> & Pick<Automation, "prompt" | "trigger" | "continueConversation" | "compactAfterSuccess" | "checkpointName" | "checkpoint" | "checkpointGeneration" | "latestRun" | "draftGrant">;
 	invalidFile?: boolean;
@@ -150,16 +152,16 @@ export function AgentSummary({ agent, invalidFile, conversationReset, source, fi
 		<p className="rounded-md bg-interactive-active p-3">{disposable}</p>
 		{workItems}
 		<Dialog>
-			<DialogTrigger asChild><Button variant="ghost" disabled={invalidFile || !agent.prompt.trim() || missingBranches && !event}><FileText />Preview full brief</Button></DialogTrigger>
+			<DialogTrigger asChild><Button variant="ghost" disabled={invalidTrigger || invalidFile || !agent.prompt.trim() || missingBranches && !event}><FileText />Preview full brief</Button></DialogTrigger>
 			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
 				<DialogTitle className={settingsDialogHeaderClass}>Agent brief</DialogTitle>
 				<div className={settingsDialogBodyClass + " [overflow-wrap:anywhere]"}>
-					<DialogDescription>{event ? "Each matching event starts a run with your instructions." : "Each run receives your instructions and its schedule details."}</DialogDescription>
+					<DialogDescription>{manual ? "Manual run with your instructions and no event input." : event ? "Each matching event starts a run with your instructions." : "Each run receives your instructions and its schedule details."}</DialogDescription>
 					{identity}
 					<strong>Your instructions</strong>
 					<p className="select-text whitespace-pre-wrap [overflow-wrap:anywhere]">{agent.prompt.trim()}</p>
 					<strong className="border-t pt-4">Added by AO</strong>
-					{event ? <p>AO supplies the run ID, automation ID, saved revision and matching event from {event.source} as untrusted data.</p>
+					{manual ? <p>AO marks the trigger as manual. The event cursor stays unchanged.</p> : event ? <p>AO supplies the run ID, automation ID, saved revision and matching event from {event.source} as untrusted data.</p>
 						: <p>AO supplies the run ID, automation ID, saved revision, scheduled instant and time zone as untrusted data.</p>}
 					{agent.checkpointName && !instructions && <p>{filePolicy(agent.checkpointName)}</p>}
 					<p>{instructions || "Use permitted Chat tools. Register deliverables as AO artifacts. AO keeps the answer, conversation and registered artifacts. Local changes are discarded."}</p>
