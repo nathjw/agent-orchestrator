@@ -1,3 +1,4 @@
+import { conversationChanges, conversationPolicy, type Conversation } from "../../../../packages/product-ui/src/schedule-conversation";
 import { projectChoices, workspaceFields, type Workspace } from "../../../../packages/product-ui/src/schedule-workspace";
 import { approvalCopyFor, approvalOrder, unattendedPolicy } from "../../../../packages/product-ui/src/approval";
 import { agentLabel } from "../../renderer/lib/agent-options";
@@ -10,7 +11,7 @@ type Repeat = typeof repeats[number];
 export const days = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 const weekdays = days.slice(0, 5);
 
-export type Draft = Agent & {
+export type Draft = Agent & Required<Conversation> & {
 	projectId: Workspace;
 	savedFile: string | null;
 	displayName: string;
@@ -110,6 +111,7 @@ export function preset(rule: string): Partial<Draft> {
 
 export function startEditing(caps: Capabilities, base?: Automation, toggle = false, projectId = ""): Editing {
 	const draft: Draft = {
+		...conversationPolicy({}, base),
 		savedFile: base?.checkpointName || null,
 		projectId: base?.projectId ?? (projectId || (caps.standalone ? "" : null)), displayName: "", prompt: "", enabled: true, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
 		repeat: offers(caps, "Weekdays") ? "Weekdays" : repeats.find(value => offers(caps, value)) ?? "RRULE",
@@ -178,7 +180,7 @@ function agentFields({ harness, accountId, model, effort, approvalMode, useMemor
 export function previewInput(edit: Editing, caps: Capabilities): PreviewInput {
 	const { draft, base } = edit;
 	return {
-		...workspaceFields(draft.projectId), automationId: base?.id, ...agentFields(draft),
+		...conversationChanges(draft, base), ...workspaceFields(draft.projectId), automationId: base?.id, ...agentFields(draft),
 		...(caps.checkpointMaxBytes && (draft.savedFile || base?.checkpointName) ? { checkpointName: draft.savedFile ?? "" } : {}),
 		count: draft.repeat !== "Interval" && caps.maxPreviewCount >= 7 ? 7 : 3,
 		...(!base || ruleChanged(edit) ? ruleInput(draft, base?.rrule) : {}),
@@ -196,6 +198,8 @@ export function changes(edit: Editing) {
 		if (draft[key] === initial[key]) continue;
 		lines.push(key === "prompt" ? "Instructions updated" : `${fields[key]} · ${show(initial[key])} → ${show(draft[key])}`);
 	}
+	if (draft.continueConversation !== initial.continueConversation) lines.push("Conversation · " + (draft.continueConversation ? "New → Continue" : "Continue → New"));
+	if (draft.compactAfterSuccess !== initial.compactAfterSuccess) lines.push("Compact after each run · " + (draft.compactAfterSuccess ? "On" : "Off"));
 	if (draft.savedFile !== initial.savedFile) lines.push("Saved file · " + (initial.savedFile || "Off") + " → " + (draft.savedFile ?? "Off"));
 	if (draft.harness !== initial.harness) lines.push(`Agent · ${agentLabel(initial.harness)} → ${agentLabel(draft.harness)}`);
 	for (const [key, label] of [["accountId", "Account"], ["model", "Model"], ["effort", "Effort"]] as const) {
@@ -223,6 +227,8 @@ export function rebase(edit: Editing, current: Automation, caps: Capabilities) {
 	for (const key of ["displayName", "prompt", "timezone", "enabled", "savedFile"] as const) {
 		if (draft[key] !== initial[key]) Object.assign(next.draft, { [key]: draft[key] });
 	}
+	if (draft.continueConversation !== initial.continueConversation || draft.compactAfterSuccess !== initial.compactAfterSuccess)
+		Object.assign(next.draft, conversationPolicy(draft));
 	if (draft.projectId !== initial.projectId) next.draft.projectId = draft.projectId;
 	if (selectionChanged(edit)) next.draft = { ...next.draft, ...agentFields(draft) };
 	else if (draft.useMemories !== initial.useMemories || draft.memoryScope !== initial.memoryScope && next.draft.useMemories) {
@@ -246,13 +252,14 @@ export function mutation(edit: Editing, preview?: Preview, confirmCheckpointGene
 	if (!base) {
 		if (!preview) throw new Error("Missing preview");
 		return { body: {
-			requestId, ...workspaceFields(draft.projectId), kind: "worker", displayName, prompt, enabled, ...agentFields(draft),
+			requestId, ...conversationChanges(draft), ...workspaceFields(draft.projectId), kind: "worker", displayName, prompt, enabled, ...agentFields(draft),
 			rrule: preview.rrule, timezone: preview.timezone,
 			...(draft.savedFile && { checkpointName: draft.savedFile }),
 		} };
 	}
 	return { id: base.id, body: {
 		requestId, expectedRevision: base.revision,
+		...conversationChanges(draft, base),
 		...(draft.savedFile !== initial.savedFile && { checkpointName: draft.savedFile ?? "" }),
 		...(enabled !== initial.enabled && { enabled }),
 		...(displayName !== initial.displayName && { displayName }),

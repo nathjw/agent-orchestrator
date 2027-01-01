@@ -3599,8 +3599,9 @@ async function openOverview({ failPolicy = false, deviceEmail = "", projectId = 
 	const profile = deviceEmail ? { ...authoring, agents: [
 		{ harness: "codex", approvalModes: ["default"], memoryStatus: "available", memoryScope: "host" },
 	] } : reviewCaps;
-	const caps = projectId ? { ...profile, worktree: true, workspaceUpdates: true, workspaceProjects: { [projectId]: "Atlas" },
-		agents: profile.agents.map(agent => ({ ...agent, memoryKey: api.scheduleHost.memory })) } : profile;
+	const supported = { ...profile, agents: profile.agents.map(a => ({ ...a, continueConversation, compactAfterSuccess: continueConversation })) };
+	const caps = projectId ? { ...supported, worktree: true, workspaceUpdates: true, workspaceProjects: { [projectId]: "Atlas" },
+		agents: supported.agents.map(agent => ({ ...agent, memoryKey: api.scheduleHost.memory })) } : supported;
 	const app = render(api.view());
 	fireEvent.click(button(/General Chat/));
 	menu("Automations");

@@ -143,12 +143,25 @@ class OperationTest {
         val generation = "confirmCheckpointGeneration"
         val move = edit + ("target" to "standalone")
         assertTrue(call("updateAutomation", move + (generation to 0.0)).patchSettings)
+        val continuation = "continueConversation"
+        val compact = "compactAfterSuccess"
+        for (key in listOf(continuation, compact)) {
+            assertThrows(Exception::class.java) { call("updateAutomation", pause + (key to true)) }
+            assertThrows(Exception::class.java) { call("createAutomation", create + (key to "true")) }
+        }
+        assertThrows(Exception::class.java) { call("updateAutomation", edit + (continuation to false)) }
+        assertThrows(Exception::class.java) { call("createAutomation", create + (compact to true)) }
+        assertTrue(call("updateAutomation", edit + (compact to false)).patchSettings)
         val file = "checkpointName"
         val confirmed = edit + (generation to 1.0)
         assertTrue(call("updateAutomation", confirmed + (file to "")).patchSettings)
         assertThrows(Exception::class.java) { call("updateAutomation", edit + (file to "state.json")) }
         assertThrows(Exception::class.java) { call("updateAutomation", pause + (file to "state.json")) }
         for ((op, body) in listOf("previewAutomation" to preview, "createAutomation" to create, "updateAutomation" to confirmed)) {
+            val continued = body + mapOf(continuation to true, compact to true, file to "state.json")
+            assertEquals(continued, json.fromJson(call(op, continued).post!!))
+            assertThrows(Exception::class.java) { call(op, continued + (continuation to false)) }
+            assertThrows(Exception::class.java) { call(op, continued + (compact to 1.0)) }
             call(op, body + (file to "state.json"))
             for (bad in listOf("../a.md", "CON.txt", "a..b.csv", "a.exe", "x".repeat(91) + ".md"))
                 assertThrows(Exception::class.java) { call(op, body + (file to bad)) }

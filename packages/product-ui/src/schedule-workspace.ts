@@ -27,13 +27,14 @@ export function draftPermission(grant?: { projectId: string; laneId: string; max
 	return `Drafts only · Up to ${maxDrafts} ${maxDrafts === 1 ? "draft" : "drafts"} per run including retries · Project ${projectId} · Lane ${laneId} · Expires ${new Date(expiresAt).toLocaleString()}`;
 }
 
-type Retention = { continueConversation?: boolean; checkpointName?: string };
+type Retention = { continueConversation?: boolean; compactAfterSuccess?: boolean; checkpointName?: string };
 
 export function conversationSummary(row?: Retention, switched = false) {
 	if (row?.continueConversation) {
+		const policy = row.compactAfterSuccess ? " Compact after each run is on." : " Compact after each run is off.";
 		return switched
-			? { title: "Start a new conversation", detail: "Changing workspace clears the retained conversation. Later runs continue from the last successful run." }
-			: { title: "Continue conversation", detail: "Reuse the conversation from the last successful run. Provider context limits apply." };
+			? { title: "Start a new conversation", detail: "Changing workspace clears the retained conversation. Later runs continue from the last successful run." + policy }
+			: { title: "Continue conversation", detail: "Reuse the conversation from the last successful run. Provider context limits apply." + policy };
 	}
 	return { title: "New conversation", detail: row?.checkpointName && !switched
 		? "No previous chat. The named file and any enabled AO memories are available." : "No previous chat or working files" };
@@ -42,26 +43,30 @@ export function conversationSummary(row?: Retention, switched = false) {
 // Mirror the host's checkpointChange for the fields these editors can change.
 // Snapshot the generation when opening the dialog. A run can replace the
 // checkpoint without changing the schedule revision.
-export function scheduleReview(row: ScheduleRecipient & Retention & { checkpointGeneration?: number }, next: ScheduleRecipient & { savedFile?: string | null }) {
+export function scheduleReview(row: ScheduleRecipient & Retention & { checkpointGeneration?: number }, next: ScheduleRecipient & { continueConversation?: boolean; savedFile?: string | null }) {
 	const switched = next.projectId !== row.projectId;
 	const recipientChanged = (["harness", "accountId", "model", "approvalMode"] as const)
 		.some(key => (next[key] ?? "") !== (row[key] ?? ""));
 	const fileChanged = next.savedFile !== undefined && (next.savedFile || "") !== (row.checkpointName || "");
+	const continuing = next.continueConversation ?? !!row.continueConversation;
+	const modeChanged = continuing !== !!row.continueConversation;
 	const retained = row.continueConversation || !!row.checkpointName;
 	const memoryChanged = row.continueConversation && (!!next.useMemories !== !!row.useMemories ||
 		(next.memoryScope ?? "") !== (row.memoryScope ?? ""));
-	if (!switched && !fileChanged && (!retained || !recipientChanged && !memoryChanged && next.prompt.trim() === row.prompt)) return;
-	const generation = retained || fileChanged ? row.checkpointGeneration ?? 0 : undefined;
+	if (!switched && !modeChanged && !fileChanged && (!retained || !recipientChanged && !memoryChanged && next.prompt.trim() === row.prompt)) return;
+	const generation = retained || modeChanged || fileChanged ? row.checkpointGeneration ?? 0 : undefined;
 	const effect = switched ? "will start empty in the new workspace" : fileChanged ? "will be cleared" : "will be kept for the updated schedule";
-	const description = !row.continueConversation ? "Future runs start a new conversation."
-		: switched ? conversationSummary(row, true).detail
+	const description = !continuing ? row.continueConversation ? "Turning off continuation clears the saved conversation. Future runs start a new conversation." : "Future runs start a new conversation."
+		: !row.continueConversation ? "The first run starts without earlier messages. Later runs continue from the last successful run."
+		: switched ? "Changing workspace clears the retained conversation. Later runs continue from the last successful run."
 		: "Future runs will reuse the conversation from the last successful run.";
 	const warning = [
+		switched && retained && "Changing workspace starts a new generation without the previous conversation or file.",
 		row.checkpointName && `Checkpoint ${row.checkpointName} (generation ${generation}) ${effect}.`,
 		fileChanged && next.savedFile && `${next.savedFile} starts without a previous file.`,
 		fileChanged && !next.savedFile && "Future runs will receive no file.",
-		!row.checkpointName && !fileChanged && row.continueConversation && `Conversation checkpoint (generation ${generation}) ${effect}.`,
-		!switched && row.continueConversation && row.useMemories && !next.useMemories &&
+		row.continueConversation && !switched && `Conversation checkpoint (generation ${generation}) ${continuing ? "will be kept for the updated schedule" : "will be cleared"}.`,
+		!switched && continuing && row.continueConversation && row.useMemories && !next.useMemories &&
 			"Turning off AO memories stops new memories from being added. It cannot remove information already in the conversation.",
 		retained && "Queued runs using the previous checkpoint will fail before a worker starts.",
 		row.checkpointName && "Earlier runs keep their files.",
@@ -69,8 +74,8 @@ export function scheduleReview(row: ScheduleRecipient & Retention & { checkpoint
 	return {
 		switched, generation, warning,
 		description: description + " Earlier runs keep their original settings.",
-		title: switched ? "Change workspace?" : fileChanged ? "Change file handoff?" : "Keep checkpoint?",
-		action: switched ? "Change workspace" : fileChanged ? "Change file handoff" : "Keep checkpoint",
+		title: switched ? "Change workspace?" : modeChanged ? "Change conversation?" : fileChanged ? "Change file handoff?" : "Keep checkpoint?",
+		action: switched ? "Change workspace" : modeChanged ? "Change conversation" : fileChanged ? "Change file handoff" : "Keep checkpoint",
 	};
 }
 

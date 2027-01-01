@@ -1966,7 +1966,7 @@ it.each([
 });
 
 it.each(["prompt", "memories", "workspace", "chat and file"])("reviews continued chat before a %s edit", async edit => {
-	const caps = { ...capabilities, agents: [codex], workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
+	const caps = { ...capabilities, agents: [{ ...codex, continueConversation: true }], workspaceUpdates: true, workspaceProjects: { demo: "Demo" } };
 	const initial = { ...standalone, harness: "codex", approvalMode: "default", continueConversation: true,
 		useMemories: edit === "memories", memoryScope: edit === "memories" ? "host" : "",
 		...(edit === "chat and file" && { checkpointName: "state.md" }),
@@ -2022,8 +2022,11 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 			size: 14, sha256: "a".repeat(64) };
 		const head = { name: pin.name, generation: 3, status: "ready" as const, inputs: [pin] };
 		Object.assign(support, { checkpointMaxBytes: 262144 });
-		Object.assign(item, { checkpointName: pin.name, checkpoint: head, checkpointGeneration: 3 });
-		Object.assign(original.run, { stage: "checkpoint-finalize", checkpoint: { ...head, status: "failed" } });
+		Object.assign(support.agents[0], { continueConversation: true, compactAfterSuccess: true });
+		const retained = { checkpointName: pin.name, continueConversation: true, compactAfterSuccess: true };
+		Object.assign(item, retained, { checkpoint: head, checkpointGeneration: 3 });
+		Object.assign(old, retained, { useMemories: true, memoryScope: "host" });
+		Object.assign(original.run, { stage: "checkpoint-finalize", checkpoint: { ...head, status: "failed", compaction: { status: "compacted" } } });
 		Object.assign(original.turn!, { outcome: "completed", error: undefined, answer: "Work done" });
 	}
 	const writes: { path: string; body: Record<string, unknown> }[] = [];
@@ -2046,8 +2049,11 @@ async function invocationLibrary(accountId = "work", { file = false, checkpointP
 			}
 			if (file && url.pathname.endsWith("/retry-finalization")) {
 				Object.assign(original.run, { status: "completed", stage: "completed" });
-				original.run.checkpoint!.status = "unchanged";
-				Object.assign(item, { checkpointGeneration: 4, checkpoint: { ...original.run.checkpoint, generation: 4, status: "ready" } });
+				const ref = { runId: run.id, turnId: "turn-1", sessionId: run.sessionId, turnCount: 2,
+					driver: "codex", providerTurnId: "native", accountId, model: "demo" };
+				Object.assign(original.run.checkpoint!, { status: "saved", conversationOutput: ref });
+				Object.assign(item, { checkpointGeneration: 4, checkpoint: { name: "state.json", inputs: original.run.checkpoint!.inputs,
+					conversationInput: ref, generation: 4, status: "ready" } });
 				return json({ run: original.run });
 			}
 			if (url.pathname.endsWith("/run-now")) {
@@ -2289,6 +2295,8 @@ it("leaves old hosts editable without sending a handoff field", async () => {
 	const { user, previews } = await authoring(standalone);
 	await user.click(button("Edit"));
 	expect(screen.getByRole("switch", { name: "Pass a saved file" })).toBeDisabled();
+	expect(button("Continue")).toBeDisabled();
+	expect(button("New conversation")).toHaveAttribute("aria-pressed", "true");
 	await waitFor(() => expect(previews.length).toBeGreaterThan(0));
 	expect(previews.at(-1)).not.toHaveProperty("checkpointName");
 });
@@ -2324,6 +2332,8 @@ it("retries only finalization and fences a clear without editing shared AO memor
 	await user.click(button("Retry save only"));
 	await user.click(dialogAction("Retry save only"));
 	await screen.findByText(/Output · File unchanged/);
+	expect(screen.getByText(/Conversation compacted · Checkpoint saved/)).toBeVisible();
+	expect(item).toMatchObject({ approvalMode: "default", useMemories: true, compactAfterSuccess: true });
 	expect(writes[0]).toEqual({ path: path + "/" + item.id + "/runs/original/retry-finalization",
 		body: { expectedAttempt: 1, expectedGeneration: 3, expectedRevision: 3, requestId: expect.any(String) } });
 	back();
@@ -2337,6 +2347,7 @@ it("retries only finalization and fences a clear without editing shared AO memor
 		body: { expectedGeneration: 4, expectedRevision: 3, requestId: expect.any(String) } });
 	await waitFor(() => expect(screen.getAllByText(/No checkpoint yet/).length).toBeGreaterThan(0));
 	expect(screen.getByText(/Host memories/)).toBeVisible();
+	expect(item).toMatchObject({ approvalMode: "default", useMemories: true, continueConversation: true, compactAfterSuccess: true });
 });
 
 it("reads the selected checkpoint after the owner is gone and rejects a different head during preview", async () => {
@@ -2389,4 +2400,114 @@ it("orders checkpoint commits by generation and finds a held run that failed to 
 	render(<ScheduleContext item={item} rows={rows} view={() => null} reader={() => null} retry={run => "Retry " + run.id} />);
 	expect(screen.getByText("Latest successful run · released")).toBeVisible();
 	expect(screen.getByText("Retry held")).toBeVisible();
+});
+
+const continuationCaps = { ...capabilities, checkpointMaxBytes: 262144,
+	agents: [{ ...codex, continueConversation: true, compactAfterSuccess: true, memoryKey: "host" }] };
+
+it.each([false, true])("changes conversation policy independently of a saved file (file=%s)", async file => {
+	const identity = { harness: "codex", accountId: account.id, approvalMode: "default", useMemories: file, memoryScope: file ? "host" : "" };
+	const { user, server, writes, previews } = await authoring({ ...standalone, ...identity,
+		...(file && { checkpointName: "triage.json", checkpointGeneration: 3 }) }, continuationCaps);
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	await user.click(button("Edit"));
+	if (!file) expect(screen.getByText(/Clean start/)).toBeVisible();
+	await user.click(button("Continue"));
+	const compact = screen.getByRole("switch", { name: "Compact after each run" });
+	expect(compact).not.toBeChecked();
+	expect(screen.getByText(/First run ·/)).toBeVisible();
+	await user.click(compact);
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	expect(previews.at(-1)).toMatchObject({ ...identity, continueConversation: true, compactAfterSuccess: true });
+	await user.click(button("Preview full brief"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Compact after each run is on");
+	expect(screen.getByRole("dialog")).toHaveTextContent(file ? "Host memories" : "AO memories off");
+	await user.click(button("Done"));
+	await user.click(button("Save changes"));
+	await user.click(button("Change conversation"));
+	await screen.findByText("Next run");
+	expect(server.item).toMatchObject(identity);
+	expect(writes[0]).toEqual({ continueConversation: true, compactAfterSuccess: true, confirmCheckpointGeneration: file ? 3 : 0,
+		requestId: expect.any(String), expectedRevision: 1 });
+	await user.click(button("Edit"));
+	await user.click(button("New conversation"));
+	expect(screen.queryByRole("switch", { name: "Compact after each run" })).toBeNull();
+	expect(screen.getByRole("switch", { name: "Pass a saved file" })).toHaveAttribute("aria-checked", String(file));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await user.click(button("Change conversation"));
+	await screen.findByText("Next run");
+	expect(writes[1]).toMatchObject({ continueConversation: false, compactAfterSuccess: false });
+	expect(writes[1]).not.toHaveProperty("checkpointName");
+	expect(server.item).toMatchObject(identity);
+});
+
+it("keeps incompatible edits blocked until the shared picker restores a compatible model or context is cleared", async () => {
+	const ref = { runId: "run-1", sessionId: "first", turnId: "turn", providerTurnId: "native", turnCount: 2,
+		driver: "codex", model: "demo", accountId: account.id };
+	const { user, server, writes } = await authoring({ ...standalone, harness: "codex", accountId: account.id, approvalMode: "default",
+		continueConversation: true, checkpointGeneration: 2, checkpoint: { generation: 2, name: "", status: "ready", conversationInput: ref },
+		latestRun: { ...completed, id: "run-1", checkpoint: { generation: 1, name: "", status: "saved", conversationOutput: ref,
+			compaction: { status: "compacted" } } } }, continuationCaps);
+	server.accounts.mockImplementation(() => json({ accounts: [account] }));
+	await user.click(button("Edit"));
+	await screen.findByText(/Compacted conversation · Run run-1/);
+	await waitFor(() => expect(button(picker)).toBeEnabled());
+	await user.click(button(picker));
+	await user.click(await screen.findByRole("menuitem", { name: /Model/ }));
+	fireEvent.click(await screen.findByRole("menuitemradio", { name: /Small/ }));
+	await user.keyboard("{Escape}");
+	await screen.findByText(/won’t switch to a new conversation/);
+	expect(button("Save changes")).toBeDisabled();
+	expect(button("Continue")).toHaveAttribute("aria-pressed", "true");
+	expect(button("Clear run context")).toBeVisible();
+	await user.click(button("Choose compatible agent"));
+	expect(await screen.findByRole("menuitem", { name: /Model/ })).toBeVisible();
+	expect(writes).toHaveLength(0);
+});
+
+it("allows a new conversation when continuation or compaction is unsupported", async () => {
+	const { user, server } = await authoring({ ...standalone, harness: "codex", approvalMode: "default" },
+		{ ...capabilities, agents: [{ ...codex, continueConversation: true, compactionUnavailable: "Host cannot compact." }] });
+	await user.click(button("Edit"));
+	await user.click(button("Continue"));
+	expect(screen.getByRole("switch", { name: "Compact after each run" })).toBeDisabled();
+	expect(screen.getByText("Host cannot compact.")).toBeVisible();
+	server.preview.mockImplementation(async () => json({ code: "CONTINUATION_UNAVAILABLE", message: "Verified login required." }, 400));
+	await screen.findByText("Verified login required.");
+	expect(button("Save changes")).toBeDisabled();
+	server.preview.mockImplementation(async () => json(preview));
+	await user.click(button("New conversation"));
+	input("Instructions", "Run fresh");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+});
+
+it.each(["compacting", "compacted"] as const)("shows %s evidence in the inspector and frozen brief", async status => {
+	const record: RunDetail = { ...finished, settings: { ...saved, continueConversation: true, compactAfterSuccess: true },
+		run: { ...finished.run, stage: status, status: status === "compacting" ? "running" : "completed",
+			checkpoint: { generation: 2, name: "", status: status === "compacting" ? "ready" : "saved", compaction: { status } } } };
+	const { user } = await historyPage([record]);
+	const message = status === "compacting" ? /Compacting conversation/ : /Conversation compacted/;
+	await user.click(screen.getByRole("tab", { name: "Runs" }));
+	await user.click(await screen.findByRole("button", { name: status === "compacting" ? /Running/ : /Three findings/ }));
+	await screen.findByText(message);
+	await user.click(screen.getByRole("button", { name: /Exact settings/ }));
+	expect(screen.getByRole("dialog")).toHaveTextContent(message);
+	expect(screen.getByRole("dialog")).toHaveTextContent("Compact after each runOn");
+});
+
+it("requires another review when a run advances the generation during confirmation", async () => {
+	const initial = { ...standalone, harness: "codex", approvalMode: "default", continueConversation: true,
+		checkpointGeneration: 3, checkpoint: { generation: 3, name: "", status: "empty" as const } };
+	const { user, server, writes } = await authoring(initial, continuationCaps);
+	await user.click(button("Edit"));
+	input("Instructions", "Check the latest report");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	expect(button("Keep checkpoint")).toBeEnabled();
+	server.item = { ...initial, checkpointGeneration: 4, checkpoint: { ...initial.checkpoint, generation: 4 } };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["automations", "a"] }); });
+	await screen.findByText(/Close and review the latest checkpoint/);
+	expect(button("Keep checkpoint")).toBeDisabled();
+	expect(writes).toHaveLength(0);
 });

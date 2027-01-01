@@ -10,7 +10,7 @@ export function automationHost() {
 		nextRunAt: "2026-12-16T22:30:00Z", createdAt: "2026-10-01T00:00:00Z" };
 	const paused = { ...morning, id: "release", displayName: "Release digest", enabled: false, latestRun: undefined,
 		rrule: "FREQ=DAILY;BYHOUR=18;BYMINUTE=0" };
-	const codex = { harness: "codex", approvalModes: ["default"], memoryStatus: "available", memoryScope: "host" };
+	const codex = { harness: "codex", continueConversation: true, compactAfterSuccess: true, approvalModes: ["default"], memoryStatus: "available", memoryScope: "host" };
 	const deepseek = { harness: "deepseek-harness", approvalModes: ["auto", "bypass-permissions"], memoryStatus: "unconfigured" };
 	const store = () => JSON.parse(sessionStorage.schedules || "[]");
 	const save = rows => { sessionStorage.schedules = JSON.stringify(rows); };
@@ -107,7 +107,11 @@ export function automationHost() {
 					const run = history.find(r => r.id === args.runId);
 					run.status = "completed";
 					run.stage = "completed";
-					run.checkpoint.status = "unchanged";
+					if (run.checkpoint.compaction?.status === "compacted") {
+						run.checkpoint.status = "saved";
+						run.checkpoint.conversationOutput = { ...run.checkpoint.conversationInput, turnId: "seven", turnCount: 8, runId: run.id };
+						definition.checkpoint.conversationInput = run.checkpoint.conversationOutput;
+					} else run.checkpoint.status = "unchanged";
 					definition.checkpoint.generation++;
 					body = { run };
 				}
@@ -754,6 +758,14 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await back();
 	await button(/^Run context /).tap();
 	const pass = page.getByRole("switch", { name: "Pass a saved file" });
+	const compact = page.getByRole("switch", { name: "Compact after each run" });
+	await button("Continue").tap();
+	assert.equal(await compact.getAttribute("aria-checked"), "false");
+	await panel.getByText(/First run ·/).waitFor();
+	await shot("continued");
+	await compact.tap();
+	await button("New conversation").tap();
+	assert.equal(await compact.count(), 0);
 	assert.equal(await pass.getAttribute("aria-checked"), "false");
 	await pass.tap();
 	const fileName = page.getByRole("textbox", { name: "Saved file name" });
@@ -766,12 +778,19 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await fileName.fill("state.md");
 	await panel.getByText(/No checkpoint yet/).waitFor();
 	await shot("file-policy");
+	await button("Continue").tap();
+	assert.equal(await compact.getAttribute("aria-checked"), "false");
+	assert.equal(await pass.getAttribute("aria-checked"), "true");
+	await compact.tap();
+	await shot("compact-file");
 	await tick.tap();
 	await submit.tap();
 	await button("Pause").waitFor();
 	const created = await page.evaluate(() => window.scheduleWrites.at(-1));
 	assert.equal(created.enabled, true);
 	assert.equal(created.checkpointName, "state.md");
+	assert.equal(created.continueConversation, true);
+	assert.equal(created.compactAfterSuccess, true);
 	assert.equal(created.accountId, "login-1");
 	assert.equal(created.model, "gpt-5.4");
 	assert.equal(created.effort, "high");
@@ -857,6 +876,8 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 		row.latestRun = { id: "denied", automationId: row.id, status: "failed", sessionId: "digest-session",
 			revision: row.revision, attemptCount: 1, scheduledFor: row.nextRunAt, startedAt: row.nextRunAt, finishedAt: row.nextRunAt,
 			errorMessage: "Scheduled Chat unexpectedly requested human approval or input. The run was stopped." };
+		row.checkpoint = { name: row.checkpointName, generation: row.checkpointGeneration, status: "ready",
+			conversationInput: { runId: "previous", sessionId: "prior", turnId: "one", turnCount: 1, driver: "codex", accountId: row.accountId, model: row.model } };
 		window.digest = { ...row, automationId: row.id, savedAt: row.createdAt };
 		sessionStorage.schedules = JSON.stringify(rows);
 		window.inspection = true;
@@ -866,6 +887,14 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await button(/unexpectedly requested/).waitFor();
 	await button("Edit").tap();
 	await button(/^Codex · Work/).tap();
+	await page.getByLabel("Model", { exact: true }).selectOption("small");
+	await tick.tap();
+	assert.ok(await button("Save changes").isDisabled());
+	await button(/^Run context /).tap();
+	await panel.getByText(/won’t switch to a new conversation/).last().waitFor();
+	await shot("incompatible");
+	await button("Choose compatible agent").tap();
+	assert.equal(await page.getByLabel("Account", { exact: true }).inputValue(), "login-1");
 	await page.getByLabel("Agent", { exact: true }).selectOption("deepseek-harness");
 	await button(/^Approval policy · Future runs .*Auto-approve/).tap();
 	assert.equal(await page.getByRole("radio").count(), 2);
@@ -875,6 +904,13 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	assert.equal(await memories.getAttribute("aria-checked"), "false");
 	assert.ok(await memories.isDisabled());
 	await tick.tap();
+	assert.ok(await button("Save changes").isDisabled());
+	await button(/^Run context /).tap();
+	assert.ok(await button("Continue").isDisabled());
+	assert.equal(await button("Continue").getAttribute("aria-pressed"), "true");
+	await button("New conversation").tap();
+	assert.equal(await pass.getAttribute("aria-checked"), "true");
+	await tick.tap();
 	await button(/^No repository Temporary folder/).tap();
 	await button("Project").tap();
 	await choice.selectOption("lab-0");
@@ -883,6 +919,10 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await button("Save changes").tap();
 	await button("Change workspace").tap();
 	await page.getByText("Bypass permissions", { exact: true }).waitFor();
+	const fresh = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.equal(fresh.continueConversation, false);
+	assert.equal(fresh.compactAfterSuccess, false);
+	assert.ok(!("checkpointName" in fresh));
 	await button(/unexpectedly requested/).tap();
 	await page.getByText(/No approval is pending/).waitFor();
 	await page.getByText("Full access", { exact: true }).waitFor();
@@ -927,16 +967,33 @@ async function checkControls({ page, button, shot, before, back }) {
 		const { definition, history } = window.controls;
 		const pin = { name: "state.md", runId: "6", sessionId: "deleted-owner", artifactId: "cursor",
 			size: 14, version: 2, sha256: "2".repeat(64) };
-		const checkpoint = { name: pin.name, status: "ready", generation: 4, inputs: [pin] };
+		const ref = { runId: "6", sessionId: "digest-session", turnId: "six", turnCount: 6, driver: "codex", model: "gpt-5.4", accountId: "login-1" };
+		const checkpoint = { name: pin.name, status: "ready", generation: 4, inputs: [pin], conversationInput: ref };
 		Object.assign(definition, { checkpointName: pin.name, checkpointGeneration: 4, checkpoint });
 		history.unshift({ ...history[2], id: "7", revision: 2, stage: "checkpoint-finalize",
 			errorMessage: "Could not save", checkpoint: { ...checkpoint, status: "failed" } },
 			{ ...history[2], id: "6", revision: 2, status: "completed", errorMessage: "",
-				checkpoint: { generation: 3, name: pin.name, status: "saved", outputs: [pin] } });
+				checkpoint: { generation: 3, name: pin.name, status: "saved", outputs: [pin], conversationOutput: ref, compaction: { status: "compacted" } } });
 		window.ordered("");
 	});
 	await button("Run context").tap();
 	await page.getByText(/Latest successful run · 6/).waitFor();
+	await page.getByText(/Compacted conversation · Run 6/).waitFor();
+	await page.evaluate(() => {
+		const run = window.controls.history[0];
+		Object.assign(run, { stage: "compacting", status: "running" });
+		run.checkpoint.compaction = { status: "compacting" };
+		window.ordered("");
+	});
+	await page.getByText(/Compacting conversation/).waitFor();
+	assert.equal(await button("Retry save only").count(), 0);
+	await shot("compacting");
+	await page.evaluate(() => {
+		const run = window.controls.history[0];
+		Object.assign(run, { stage: "checkpoint-finalize", status: "failed" });
+		run.checkpoint.compaction = { status: "compacted" };
+		window.ordered("");
+	});
 	await page.evaluate(() => {
 		window.controls.definition.checkpoint.status = "missing";
 		window.ordered("");
@@ -965,6 +1022,9 @@ async function checkControls({ page, button, shot, before, back }) {
 	await button("Retry save only").tap();
 	await confirm("Retry save only").tap();
 	await page.getByText(/File unchanged/).waitFor();
+	await page.getByText(/Conversation compacted .*Checkpoint saved/).waitFor();
+	await page.getByText(/Output · Run 7 · 8 turns saved/).waitFor();
+	await shot("compacted");
 	await back();
 	await page.evaluate(() => {
 		const { definition, history } = window.controls;
@@ -979,6 +1039,10 @@ async function checkControls({ page, button, shot, before, back }) {
 	await page.getByText(/No checkpoint yet/).waitFor();
 	await page.getByText("Host memories", { exact: true }).waitFor();
 	await shot("empty-file");
+	assert.deepEqual(await page.evaluate(() => {
+		const { useMemories, approvalMode, continueConversation } = window.controls.definition;
+		return { useMemories, approvalMode, continueConversation };
+	}), { useMemories: true, approvalMode: "default", continueConversation: true });
 	// Turning off file handoff keeps conversation recovery available. The
 	// released run was scheduled before the manual one but finished later.
 	await page.evaluate(() => {

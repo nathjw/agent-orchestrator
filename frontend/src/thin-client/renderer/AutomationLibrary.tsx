@@ -1,3 +1,4 @@
+import { conversationIssue, supportsContext } from "../../../../packages/product-ui/src/schedule-conversation";
 import { ScheduleContext } from "../../../../packages/product-ui/src/ScheduleContext";
 import { pinLabel, saveFailed, supportsFile } from "../../../../packages/product-ui/src/schedule-file";
 import { AutomationFile } from "./AutomationFile";
@@ -28,7 +29,7 @@ import { cn } from "../../renderer/lib/utils";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import {
-	MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useAutomationRuns, useAutomations, type Automation, type Capabilities, type HistoryRun, type RunDetail, type Run,
+	ConversationError, MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useConversationSource, useAutomationRuns, useAutomations, type Automation, type Capabilities, type HistoryRun, type RunDetail, type Run,
 } from "./automation-queries";
 import { canToggle, editable, previewInput, startEditing, supported, type Editing } from "./automation-draft";
 import { AutomationControls } from "./AutomationControls";
@@ -373,19 +374,20 @@ function Detail({
 	const scheduled = !!item && canToggle(item);
 	const event = item?.trigger?.kind === "event" ? item.trigger : undefined;
 	const selection = useAutomationAgent(host, scheduled ? caps : undefined, item);
+	const source = useConversationSource(host, item, !!caps?.runDetail && !selectedRun);
 	const savedPreview = useAutomationPreview(host, scheduled && !event && caps && item && canWrite && selection.valid && !selectedRun &&
-		(view.tab === "Overview" || view.tab === "Run context") && (item.enabled || item.projectId || item.checkpointName) ? previewInput(startEditing(caps, item), caps) : undefined, item);
+		(view.tab === "Overview" || view.tab === "Run context") && (item.enabled || item.projectId || item.checkpointName || item.continueConversation) ? previewInput(startEditing(caps, item), caps) : undefined, item);
 	if (connected && query.error && (!item || query.error instanceof UnsupportedRead || query.error instanceof MissingAutomation)) {
 		return <ReadError error={query.error} retry={() => void query.refetch()} />;
 	}
 	if (!item) return connected ? <Loading label="automation" /> : <p>Reconnect to see this automation.</p>;
 	const runProps = { host, item, linked, inspect: caps?.runDetail ? inspect : undefined };
 	const chat = scheduled || item.archivedAt && canToggle({ ...item, archivedAt: undefined });
-	const showContext = chat && (supportsFile(caps) || !!item.checkpointName);
+	const showContext = chat && (supportsContext(caps) || !!item.checkpointName || !!item.continueConversation);
 	const tab = view.tab === "Run context" && !showContext || view.tab === "Versions" && !caps?.versions ? "Overview" : view.tab;
 	const canEdit = canWrite && (item.target === "worktree" ? !!caps?.worktree : !!caps?.standalone) && item === query.data && !query.error;
-	const unavailable = selection.problem || (caps && workspaceIssue(caps, item.projectId, item.projectId));
-	const controls = caps && (caps.runControls && caps.runDetail || supportsFile(caps)) && chat && {
+	const unavailable = selection.problem || (savedPreview.error instanceof ConversationError && savedPreview.error.message) || (caps && conversationIssue(selection.choice, item, item)) || (caps && workspaceIssue(caps, item.projectId, item.projectId));
+	const controls = caps && (caps.runControls && caps.runDetail || supportsContext(caps)) && chat && {
 		host, item, caps, selection, inspect, recheckCapabilities, enabled: connected && canWrite && item === query.data && !query.error && !query.isFetching,
 		edit: canEdit && editable(item) ? () => openEditor(item) : undefined,
 	};
@@ -449,7 +451,7 @@ function Detail({
 						<Button variant="quiet" onClick={() => update({ tab: "Runs" })}><History />View run history</Button>
 					</TabsContent>
 					{showContext && <TabsContent value="Run context" className="space-y-4">
-						<ContextPanel {...runProps} limit={caps?.checkpointMaxBytes} runsReady={runsReady} target={target}
+						<ContextPanel receipt={source.data} {...runProps} limit={caps?.checkpointMaxBytes} runsReady={runsReady} target={target}
 							actions={(run, current) => controls && <AutomationControls {...controls} context checkpointRun={run}
 								enabled={controls.enabled && current} />} />
 					</TabsContent>}
@@ -461,7 +463,7 @@ function Detail({
 				<aside className="min-w-0 space-y-4 border-t pt-5 @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-6">
 					<h2 className="font-semibold">Agent instructions</h2>
 					<p className="select-text border-b pb-4 whitespace-pre-wrap">{item.prompt}</p>
-					{scheduled ? <AgentSummary agent={item} modelLabel={modelSummary(selection)} projectId={item.projectId} repositories={savedPreview.isError ? undefined : savedPreview.data?.repositories} instructions={savedPreview.data?.workerInstructions} account={selection.accountLabel} /> : <div className="flex items-start gap-2"><Bot className="size-4 shrink-0" />
+					{scheduled ? <AgentSummary source={source.data} agent={item} modelLabel={modelSummary(selection)} projectId={item.projectId} repositories={savedPreview.isError ? undefined : savedPreview.data?.repositories} instructions={savedPreview.data?.workerInstructions} account={selection.accountLabel} /> : <div className="flex items-start gap-2"><Bot className="size-4 shrink-0" />
 						<div>
 							<p className="font-medium">{[item.harness && agentLabel(item.harness), item.model, item.effort, item.mode].filter(Boolean).join(" · ") || "Project defaults"}</p>
 							<p className="text-xs text-muted-foreground">{item.kind === "worker" ? "Project worker" : "Orchestrator"}</p>
@@ -490,8 +492,8 @@ function SavedPreview({ item, preview }: { item: Automation; preview: ReturnType
 
 type RunProps = { host: RemoteHost; item: Automation; linked: DetailProps["linked"]; inspect?: DetailProps["inspect"] };
 
-function ContextPanel({ host, item, inspect, limit, target, runsReady, actions }: RunProps & Pick<DetailProps, "target" | "runsReady"> & {
-	limit?: number; actions: (run: RunDetail["run"] | undefined, current: boolean) => React.ReactNode;
+function ContextPanel({ host, item, inspect, limit, target, runsReady, actions, receipt }: RunProps & Pick<DetailProps, "target" | "runsReady"> & {
+	receipt?: Run | null; limit?: number; actions: (run: RunDetail["run"] | undefined, current: boolean) => React.ReactNode;
 }) {
 	const history = useAutomationRuns(host, item.id);
 	const rows = history.data?.pages.flatMap(page => page.runs) ?? [];
@@ -502,7 +504,7 @@ function ContextPanel({ host, item, inspect, limit, target, runsReady, actions }
 	const current = !history.isFetching && !history.isError;
 	return <>
 		{history.error && <ReadError error={history.error} cached={!!history.data} retry={() => void history.refetch()} />}
-		<ScheduleContext item={item} rows={rows} limit={limit}
+		<ScheduleContext receipt={receipt} item={item} rows={rows} limit={limit}
 			reader={pin => supportsFile({ checkpointMaxBytes: limit })
 				? <AutomationFile key={JSON.stringify([host.hostId, host.revision, item.id, item.checkpointGeneration, pin])}
 					host={host} project={item.projectId} pin={pin} current={{ automationId: item.id, generation: item.checkpointGeneration ?? 0 }} />

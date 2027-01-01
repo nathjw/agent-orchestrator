@@ -58,8 +58,8 @@ export function runActions(run: Run, archived: boolean, evidence: boolean, turnC
 
 export function effects(action: Action, definition: Definition) {
 	switch (action) {
-		case "reset-checkpoint": return "The next run starts without a saved conversation or file. Active runs cannot restore cleared state. Earlier reports and pinned files remain available. AO memories and the Use memories setting stay unchanged.";
-		case "retry-finalization": return "Save the captured checkpoint without repeating the agent’s work. A newer save or reset prevents this retry.";
+		case "reset-checkpoint": return "The next run starts without a saved conversation or file. Active runs cannot restore cleared state. Earlier reports and pinned files remain available. AO memories and the Use memories setting stay unchanged. Approval policy stays unchanged.";
+		case "retry-finalization": return "Save the captured checkpoint without repeating the agent’s work or compaction. A newer save or reset prevents this retry.";
 		case "archive": return "Stops new triggers and holds waiting runs. Current work can finish. History and saved outputs remain available. Restoring leaves the automation paused.";
 		case "restore": return "Restore this automation paused. Review its settings and held runs before resuming.";
 		case "stop": return "Stop only this attempt and its linked turn. Existing outputs and previous work remain. The next waiting run can still start.";

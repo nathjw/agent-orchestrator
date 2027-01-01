@@ -1,3 +1,4 @@
+import { conversationError, conversationSource } from "../../../../packages/product-ui/src/schedule-conversation";
 import { checkpointText, type FilePin } from "../../../../packages/product-ui/src/schedule-file";
 import { findReceipt, newRun, type Decision } from "../../../../packages/product-ui/src/automation-control";
 import { validRepositories } from "../../../../packages/product-ui/src/schedule-workspace";
@@ -17,6 +18,7 @@ export type HistoryRun = Run & Partial<Pick<components["schemas"]["AutomationRun
 export type RunDetail = components["schemas"]["AutomationRunDetailResponse"];
 export type Version = components["schemas"]["AutomationVersionResponse"];
 
+export class ConversationError extends Error {}
 export class UnsupportedRead extends Error {}
 export class MissingAutomation extends Error {}
 
@@ -51,6 +53,7 @@ function read<T>(host: RemoteHost, result: { data?: T; error?: unknown; response
 	}
 	if (result.data) return result.data;
 	const code = apiErrorCode(result.error);
+	if (conversationError(code)) throw new ConversationError(apiErrorMessage(result.error, "Review conversation compatibility."));
 	if (code === "AUTOMATION_RUN_NOT_FOUND") throw new MissingAutomation("This run is no longer available.");
 	if (code === "AUTOMATION_NOT_FOUND") throw new MissingAutomation("This automation is no longer available.");
 	if (code === "NOT_IMPLEMENTED" || [404, 405, 501].includes(result.response.status)) {
@@ -247,11 +250,29 @@ export function currentConnection(host: RemoteHost) {
 	return connectedHost(host.hostId)?.url === host.url && connectionRevisionForHost(host.hostId) === host.revision;
 }
 
+export function useConversationSource(host: RemoteHost, item?: Automation, enabled = false) {
+	const base = options(host);
+	const ref = item?.checkpoint?.conversationInput;
+	return useQuery({
+		...base,
+		queryKey: [...base.queryKey, item?.id, "conversation-source", item?.checkpointGeneration, ref],
+		enabled: base.enabled && enabled && !!ref?.runId && item?.checkpoint?.status === "ready",
+		staleTime: Infinity, refetchInterval: false,
+		queryFn: async ({ signal }) => {
+			if (!item || !ref) return null;
+			const { run } = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/{automationId}/runs/{runId}", {
+				signal, params: { path: { automationId: item.id, runId: ref.runId } },
+			}));
+			return run?.automationId === item.id && conversationSource(ref, run) ? run : null;
+		},
+	});
+}
+
 export function useAutomationPreview(host: RemoteHost, body?: PreviewInput, source?: Automation) {
 	const base = options(host);
 	return useQuery({
 		...base,
-		queryKey: [...base.queryKey, { preview: body, revision: source?.revision, next: source?.nextRunAt }],
+		queryKey: [...base.queryKey, { preview: body, generation: source?.checkpointGeneration, revision: source?.revision, next: source?.nextRunAt }],
 		enabled: base.enabled && !!body,
 		gcTime: 0,
 		queryFn: async ({ signal }) => {
@@ -304,7 +325,9 @@ export async function saveAutomation(host: RemoteHost, write: Write, base?: Auto
 	const { automation } = read(host, result);
 	const target = write.body.target ?? base?.target;
 	const projectId = target === "standalone" ? "" : write.body.projectId ?? base?.projectId;
-	if (!automation?.id || write.body.checkpointName != null && (automation.checkpointName || "") !== write.body.checkpointName || automation.target !== target || automation.projectId !== projectId || !(automation.revision > 0) ||
+	if (!automation?.id || !!automation.continueConversation !== (write.body.continueConversation ?? !!base?.continueConversation) ||
+		!!automation.compactAfterSuccess !== (write.body.compactAfterSuccess ?? !!base?.compactAfterSuccess) ||
+		write.body.checkpointName != null && (automation.checkpointName || "") !== write.body.checkpointName || automation.target !== target || automation.projectId !== projectId || !(automation.revision > 0) ||
 		(write.id !== undefined && automation.id !== write.id)) throw new Error("Invalid automation receipt.");
 	return automation;
 }

@@ -13,7 +13,7 @@ export interface SettingSection {
 	name: NonNullable<FieldIssue["section"]>;
 	summary: string;
 	detail: ReactNode;
-	fields: ReactNode;
+	fields: ReactNode | ((open: (name: SettingSection["name"]) => void) => ReactNode);
 	inline?: ReactNode;
 	shortcuts?: { field: string; detail: string; icon: LucideIcon }[];
 }
@@ -109,10 +109,11 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 	}, [size, focused]);
 	const summaryRow = (sheet: boolean, { name, summary, detail, inline, shortcuts, fields: controls }: SettingSection) => {
 		const Icon = sectionIcons[name];
+		const content = typeof controls === "function" ? controls(configure) : controls;
 		// An optional source catalog may finish loading while Schedule is open.
 		const open = sheet && (settings === name || (name === "Trigger" || name === "Schedule") &&
 			(settings === "Trigger" || settings === "Schedule"));
-		if (open && shortcuts) return <div key={name} className="setting-fields direct-fields" ref={fields}>{controls}</div>;
+		if (open && shortcuts) return <div key={name} className="setting-fields direct-fields" ref={fields}>{content}</div>;
 		return <div key={name}>
 			<button type="button" className="ghost setting-summary" disabled={disabled} aria-expanded={sheet ? open : undefined}
 				onMouseDown={event => {
@@ -128,7 +129,7 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 					<Shortcut aria-hidden="true" /><span>{field}<small>{detail}</small></span><ChevronIcon direction="right" />
 				</button>)}
 			{!sheet && inline}
-			{open && <div className="setting-fields" ref={fields}>{controls}</div>}
+			{open && <div className="setting-fields" ref={fields}>{content}</div>}
 		</div>;
 	};
 	const summaries = (sheet: boolean) => {

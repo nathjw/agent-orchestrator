@@ -1,10 +1,11 @@
+import { cleanRun, conversationIssue, nextConversation } from "../../packages/product-ui/src/schedule-conversation";
 import { checksPage, completion, knownTaskTrigger, sourceFor, taskTrigger, timer, triggerLabel } from "./automationEvents";
 import { CheckRows, EventStatus } from "./AutomationChecks";
-import { conversationSummary, setupFailure, workspaceFields } from "../../packages/product-ui/src/schedule-workspace";
+import { conversationSummary, disposable, setupFailure, workspaceFields } from "../../packages/product-ui/src/schedule-workspace";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { CalendarClock, ChevronDown, ChevronRight, CirclePause, FileText, Folder, History, MessageSquare, Plus, Search } from "lucide-react";
 import { AutomationControls } from "./AutomationControls";
-import { bridgeIdentifier, definitions, hostHistory, validDefinition, historyPage, readAutomation, scheduleClock, scheduleLabel, useAutomationPages, useRunResults, versionPage, runResult, terminalRun, type Schedule } from "./automationModel";
+import { bridgeIdentifier, useConversationSource, definitions, hostHistory, validDefinition, historyPage, readAutomation, scheduleClock, scheduleLabel, useAutomationPages, useRunResults, versionPage, runResult, terminalRun, type Schedule } from "./automationModel";
 import { type Automation, type AutomationRun, type PairedClient } from "./client";
 import { useLive } from "./discovery";
 import type { Host } from "./hosts";
@@ -107,17 +108,17 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 	</>;
 }
 
-function SavedBrief({ row, agent, client }: { row: Automation; agent: ScheduledAgent; client?: PairedClient }) {
+function SavedBrief({ row, agent, client, source }: { source?: AutomationRun; row: Automation; agent: ScheduledAgent; client?: PairedClient }) {
 	const [open, show] = useState(false);
-	const preview = useSchedulePreview((open || row.projectId) && agent.canPreview ? client : undefined, row.revision, row.timezone,
-		{ ...selectionOf(row), ...workspaceFields(row.projectId), count: 1, automationId: row.id });
+	const preview = useSchedulePreview((open || row.projectId || row.continueConversation) && agent.canPreview ? client : undefined, row.revision, row.timezone,
+		{ ...selectionOf(row), ...workspaceFields(row.projectId), count: 1, automationId: row.id }, row.checkpointGeneration);
 	const close = () => show(false);
 	return <>
 		{preview.verified && <Checkouts project={row.projectId} rows={preview.value?.repositories} />}
-		{row.projectId && preview.error && <p role="alert">{preview.error.body?.message || "Could not verify repository branches."}</p>}
+		{(row.projectId || row.continueConversation) && preview.error && <p role="alert">{preview.error.body?.message || "Could not verify repository branches."}</p>}
 		<button className="ghost" disabled={!client || !agent.valid} onClick={() => show(true)}><FileText />Preview full brief</button>
 		{open && (!agent.issue && preview.verified && preview.value ?
-			<AgentBrief schedule={row} project={row.projectId} profile={selectionOf(row)} agent={agent} enabled={row.enabled} prompt={row.prompt} preview={preview.value} close={close} /> :
+			<AgentBrief source={source} schedule={row} project={row.projectId} profile={selectionOf(row)} agent={agent} enabled={row.enabled} prompt={row.prompt} preview={preview.value} close={close} /> :
 			<Sheet title="Agent brief" close={close}>
 				{agent.issue ? <p role="alert">{agent.issue}</p> : <ReadStatus query={preview} name="brief" client={client} />}
 			</Sheet>)}
@@ -179,7 +180,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const detailed = !!support?.runDetail;
 	const runs = tab === "Runs";
 	const versions = tab === "Versions" && support?.versions;
-	const showContext = definition?.kind === "worker" && !definition.mode && (standalone || definition.target === "worktree") && (support?.files || !!definition?.checkpointName);
+	const showContext = definition?.kind === "worker" && !definition.mode && (standalone || definition.target === "worktree") && (support?.context || !!definition?.checkpointName || !!definition.continueConversation);
 	const context = tab === "Run context" && showContext;
 	const showChecks = event?.source === completion && event.kind === "event";
 	const checks = showChecks && tab === "Checks";
@@ -187,7 +188,9 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const decisions = useAutomationPages(!target.run && checks && query.verified ? client : undefined,
 		checkScope, (api, signal, cursor) => checksPage(api, signal, cursor, target.automationId));
 	const overview = !runs && !versions && !checks && !context;
-	const controllable = (support?.runControls || support?.files) && author.catalog.verified && definition &&
+	const chatSource = useConversationSource(detailed && (overview || context) && !author.visible && !target.run && query.verified ? client : undefined, definition);
+	const contextProblem = author.c && definition && conversationIssue(author.c.agents.find(a => a.harness === definition.harness), definition, definition);
+	const controllable = (support?.runControls || support?.context) && author.catalog.verified && definition &&
 		(timer(definition.trigger) || knownTaskTrigger(event)) &&
 		Number.isSafeInteger(definition.revision) && definition.revision > 0 && definition.kind === "worker" && !definition.mode &&
 		(standalone && !definition.projectId || definition.target === "worktree" && bridgeIdentifier(definition.projectId));
@@ -233,10 +236,11 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const older = history.value?.cursor && <button className="ghost" disabled={!history.verified || history.loading} onClick={history.more}>
 		<ChevronDown />Load older runs</button>;
 	const status = <ReadStatus query={query} name="automation" client={client} />;
-	const controlProps = controllable && definition && { regular: support.runControls, detailed, fileSupport: support.files, client, row: definition, target, nav, agent, host: host.label,
+	const controlProps = controllable && definition && { regular: support.runControls, detailed, contextSupport: support.context, client, row: definition, target, nav, agent, host: host.label,
 		sourceUnavailable: !!event && !taskTrigger(event, author.entries),
 		edit: canEdit ? () => author.start(definition) : undefined };
 	const editor = author.visible && <AutomationEditor author={author} draft={author.visible} host={host.label} row={definition}
+		reset={controlProps && <AutomationControls {...controlProps} context current={query.verified} />}
 		current={query.verified} refresh={query.refresh} saved={(saved, memoryKey) => {
 			if (saved.projectId !== target.projectId) nav.replace({ ...target, projectId: saved.projectId });
 			agent.recordSavedMemory(memoryKey);
@@ -296,7 +300,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 					refresh={() => { query.refresh(); author.sources.refresh(); }} />}
 				{context ? <>
 					<ReadStatus query={history} name="run history" client={client} />
-					<ScheduleContext item={definition} rows={loaded} limit={support?.author?.checkpointMaxBytes}
+					<ScheduleContext receipt={chatSource} item={definition} rows={loaded} limit={support?.author?.checkpointMaxBytes}
 						reader={pin => <CurrentFile key={JSON.stringify([client?.scope, definition.id, definition.checkpointGeneration, pin])}
 							client={query.verified && author.catalog.verified && support?.files ? client : undefined}
 							host={host.label} row={definition} pin={pin} />}
@@ -375,13 +379,16 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 				{!context && <><strong className="schedule-instructions">Agent instructions</strong>
 					<div className="schedule-prompt">{definition.prompt}</div></>}
 				{canEdit && overview && !event &&
-					<SavedBrief agent={agent} row={definition} client={query.verified ? client : undefined} />}
+					<SavedBrief source={chatSource} agent={agent} row={definition} client={query.verified ? client : undefined} />}
+				{contextProblem && <p role="alert">{contextProblem}</p>}
+				{(standalone || definition.target === "worktree") && <small>{disposable}</small>}
 				<dl className="review-facts">
 					<LaunchFacts row={definition} agent={canEdit ? agent : undefined} />
 					{standalone || definition.target === "worktree" ? <>
 						<Fact icon={Folder} name={standalone ? "No repository" : "Project"}>{standalone ? "New temporary folder" : projectLabel}</Fact>
 						<Fact icon={MessageSquare} name={conversation.title} note="Auto Review and Auto Merge off">
-							{conversation.detail}
+							{conversation.detail} {overview && nextConversation(definition, chatSource ?? definition.latestRun)}
+							{cleanRun(definition)}
 						</Fact>
 						{definition.checkpointName && <Fact icon={FileText} name="Saved file">{definition.checkpointName}</Fact>}
 						<Fact icon={FileText} name="Tools and artifacts">Available</Fact>

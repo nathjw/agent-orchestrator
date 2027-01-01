@@ -232,6 +232,18 @@ private fun automationBody(name: String, body: Map<*, *>): String {
         }
     }
     if (!patch || "enabled" !in body) {
+        for (key in listOf("continueConversation", "compactAfterSuccess")) {
+            if (key in body) {
+                fields.add(key)
+                require(body[key] is Boolean)
+            }
+        }
+        if (patch && "continueConversation" in body) require("confirmCheckpointGeneration" in body)
+        if (body["compactAfterSuccess"] == true) {
+            // A partial edit may inherit continuation from the saved definition.
+            require(body["continueConversation"] == true ||
+                "continueConversation" !in body && (patch || preview && "automationId" in body))
+        }
         if ("checkpointName" in body) {
             fields.add("checkpointName")
             val file = body.text("checkpointName")
