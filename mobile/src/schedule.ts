@@ -1,4 +1,5 @@
-import { HostError, type Automation, type AutomationCapabilities, type PairedClient, type PreviewFields,
+import { eventDraft, knownTaskTrigger, taskTrigger, timer, type EventDraft } from "./automationEvents";
+import { HostError, type Automation, type AutomationCapabilities, type EventEntry, type PairedClient, type PreviewFields,
 	type ScheduleFields, type ScheduleSelection } from "./client";
 import { projectChoices, validRepositories, type Workspace } from "../../packages/product-ui/src/schedule-workspace";
 import { bridgeIdentifier, validDefinition } from "./automationModel";
@@ -16,8 +17,10 @@ export interface ScheduleDraft {
 	projectId?: Workspace;
 	profile: ScheduleSelection;
 	timing: Timing;
+	triggerKind?: "timer" | "event";
+	event?: EventDraft;
 	enabled: boolean;
-	base?: { projectId?: string; revision: number; rrule: string; timezone: string };
+	base?: { event?: boolean; projectId?: string; revision: number; rrule: string; timezone: string };
 	// IDs only. Login details and memory preview keys never enter the draft.
 	resolved?: string;
 	// Bind an interrupted save to the locked draft and the exact previewed
@@ -64,13 +67,20 @@ function supportedRule(c: AutomationCapabilities, rule: string) {
 		(c.finiteRules || !/;(COUNT|UNTIL)=/.test(rule)) && (c.rruleInterval || !/;INTERVAL=/.test(rule));
 }
 
-export function editable(row: Automation, c: AutomationCapabilities) {
+function conditionalWorker(row: Automation, c: AutomationCapabilities) {
 	return c.conditionalUpdates === true && (c.standalone === true && row.target === "standalone" && row.projectId === "" ||
 		c.worktree === true && c.workspaceUpdates === true && row.target === "worktree" && bridgeIdentifier(row.projectId)) &&
 		row.kind === "worker" && !row.mode && !row.archivedAt && row.templateId === "custom" &&
 		Number.isSafeInteger(row.revision) && row.revision > 0 && known(row.harness ?? "") &&
-		bounded(row.approvalMode, 32) &&
-		bounded(row.timezone, 128) && supportedRule(c, row.rrule);
+		bounded(row.approvalMode, 32);
+}
+
+export function canPauseTaskTrigger(row: Automation, c: AutomationCapabilities) {
+	return row.enabled && conditionalWorker(row, c) && knownTaskTrigger(row.trigger);
+}
+
+export function editable(row: Automation, c: AutomationCapabilities, sources?: EventEntry[]) {
+	return conditionalWorker(row, c) && (timer(row.trigger) ? bounded(row.timezone, 128) && supportedRule(c, row.rrule) : taskTrigger(row.trigger, sources));
 }
 
 export function selectionOf({ harness, model, accountId, effort, approvalMode, useMemories, memoryScope }: Automation | ScheduleSelection): ScheduleSelection {
@@ -99,13 +109,14 @@ export function newAgent(harness: string): ScheduleSelection {
 	return { harness, accountId: "", model: "", effort: "", approvalMode: "", useMemories: false, memoryScope: "" };
 }
 
-export function initialDraft(c: AutomationCapabilities, row?: Automation): ScheduleDraft {
-	const timing = timingFor(row?.rrule ?? "", row?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+export function initialDraft(c: AutomationCapabilities, row?: Automation, sources?: EventEntry[]): ScheduleDraft {
+	const event = taskTrigger(row?.trigger, sources) ? eventDraft(row.trigger) : undefined;
+	const timing = timingFor(row?.rrule ?? "", row?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone);
 	const choices = modes(c);
-	if (!row && !choices.includes(timing.repeat)) timing.repeat = choices[0];
+	if ((!row || event) && !choices.includes(timing.repeat)) timing.repeat = choices[0];
 	return { projectId: row?.projectId ?? (c.standalone ? "" : null), timing, enabled: row?.enabled ?? true,
-		profile: row ? selectionOf(row) : newAgent(""),
-		base: row && { projectId: row.projectId, revision: row.revision, rrule: row.rrule, timezone: row.timezone } };
+		triggerKind: event ? "event" : "timer", event, profile: row ? selectionOf(row) : newAgent(""),
+		base: row && { event: !!event, projectId: row.projectId, revision: row.revision, rrule: row.rrule, timezone: row.timezone } };
 }
 
 export function ruleText(t: Timing) {
@@ -117,11 +128,18 @@ export function ruleText(t: Timing) {
 	return "FREQ=" + freq + ";BYHOUR=" + Number(hour) + ";BYMINUTE=" + Number(minute) + ";BYSECOND=0";
 }
 
-export function changes({ timing: t, base }: ScheduleDraft): ScheduleFields {
+export function activeEvent(draft: ScheduleDraft) {
+	// Older encrypted drafts only carried an event when it was active.
+	return draft.triggerKind === "timer" ? undefined : draft.event;
+}
+
+export function changes(draft: ScheduleDraft): ScheduleFields {
+	if (activeEvent(draft)) return {};
+	const { timing: t, base } = draft;
 	const text = ruleText(t);
 	const fields: ScheduleFields = {};
 	if (t.timezone !== base?.timezone) fields.timezone = t.timezone;
-	if (!base || text !== base.rrule && text !== ruleText(timingFor(base.rrule, base.timezone))) {
+	if (!base || base.event || text !== base.rrule && text !== ruleText(timingFor(base.rrule, base.timezone))) {
 		if (t.repeat === "Cron") fields.cron = text;
 		else fields.rrule = text;
 	}

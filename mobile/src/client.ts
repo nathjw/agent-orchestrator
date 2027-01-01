@@ -47,10 +47,20 @@ export type ScheduleSelection = Required<Pick<Automation, "accountId" | "harness
 export type ScheduleFields = { timezone?: string; rrule?: string; cron?: string };
 export type PreviewFields = ScheduleSelection & ScheduleFields & WorkspaceFields & { count: number; automationId?: string };
 type Authored = ScheduleSelection & Pick<Automation, "displayName" | "prompt"> & { requestId: string };
-export type NewAutomation = Authored & Required<Pick<Automation, "timezone" | "rrule" | "enabled">> &
+export type EventEntry = Schema["EventCatalogEntry"];
+export type EventCheck = Schema["EventCheck"];
+export type EventSample = Schema["SourceEvent"];
+export type EventRule = Schema["EventPredicate"];
+export type TaskTrigger = {
+	kind: "event"; source: "ao.task.completed"; permission: "automation.task-completions.read";
+	scope: string; match: "all" | "any"; filters?: EventRule[];
+};
+type EventFields = { trigger: TaskTrigger; timezone?: never; rrule?: never };
+export type NewAutomation = Authored & { enabled: boolean } &
+	(EventFields | { trigger?: never; timezone: string; rrule: string }) &
 	WorkspaceFields & { kind: "worker" };
 export type AutomationPatch = { requestId: string; expectedRevision: number } &
-	({ enabled: boolean } | Authored & Pick<ScheduleFields, "timezone" | "rrule"> & (WorkspaceFields | { target?: never }) & { confirmCheckpointGeneration?: number });
+	({ enabled: boolean } | Authored & (EventFields | { trigger?: { kind: "timer" }; timezone?: string; rrule?: string }) & (WorkspaceFields | { target?: never }) & { confirmCheckpointGeneration?: number });
 type AutomationPage = Required<Pick<NonNullable<operations["listAutomationRuns"]["parameters"]["query"]>, "limit" | "cursor">>;
 export type Scope = Readonly<{ handle: string; generation: string }>;
 export type Change = { type: string; seq: string; projectId: string; sessionId: string };
@@ -244,6 +254,9 @@ interface Reads {
 	listProjects: Record<string, never>;
 	getAutomationCapabilities: { projectId?: string };
 	previewAutomation: { body: PreviewFields };
+	listAutomationSources: Record<string, never>;
+	previewAutomationEvents: { body: { trigger: TaskTrigger; samples: EventSample[]; automationId?: string } };
+	listAutomationChecks: Path<"listAutomationChecks"> & AutomationPage;
 	listAutomations: AutomationPage & ({ projectId?: string } | { archived: true });
 	listHostAutomationRuns: AutomationPage;
 	getAutomation: Path<"getAutomation">;

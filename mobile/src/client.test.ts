@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi, expectTypeOf } from "vitest";
 import type { components } from "../../frontend/src/api/schema";
 import type { NativePort } from "./bridge";
 import { HostError, PairedClient, type Projects, type Writes } from "./client";
+import { triggerGuard } from "./automationEvents";
 import { foreground } from "./foreground";
 import { verifyFiles } from "./planning";
 import { WriteAttempt } from "./writes";
@@ -784,5 +785,57 @@ it("binds manual actions, stop and host history to the active pairing and never 
 	expect(() => client.write("stopAutomationRun", { ...args, runId: "one", body: { ...args.body, expectedAttempt: 0 } }, guard)).toThrow();
 	expect(f.ops()).toEqual(["runAutomationNow", "listHostAutomationRuns"]);
 	guard.dispose();
+	client.close();
+});
+
+it("isolates task source, sample and checks reads across reconnect without dispatching a run", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	client.reconciled(0);
+	const guard = client.guard("", []);
+	const catalog = client.read("listAutomationSources", {});
+	f.deliver({ ...b, status: 200, body: { sources: ["other"] } });
+	f.reply({ sources: [] });
+	expect((await catalog).body.sources).toEqual([]);
+	const trigger = { kind: "event", source: "ao.task.completed", scope: "same",
+		permission: "automation.task-completions.read", match: "all" } as const;
+	const body = { trigger, automationId: "digest", samples: [{ id: "a:1", fields: {}, occurredAt: "2026-12-16T22:30:00Z" }] };
+	const preview = client.read("previewAutomationEvents", { body });
+	expect(f.sent.at(-1)).toMatchObject({ ...a, args: { body } });
+	f.deliver({ generation: b.generation, status: 200, body: { decisions: [{ matched: true }] } });
+	f.reply({ decisions: [{ matched: false, reason: "required" }] });
+	expect((await preview).body.decisions[0].matched).toBe(false);
+	const args = { automationId: "digest", cursor: "Mg", limit: 25 };
+	const pending = client.read("listAutomationChecks", args);
+	expect(f.sent.at(-1)).toMatchObject({ ...a, args });
+	expect(f.ops()).toEqual(["listAutomationSources", "previewAutomationEvents", "listAutomationChecks"]);
+	client.close();
+	await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+	const next = new PairedClient(f.port, { ...a, generation: b.generation }, vi.fn());
+	next.reconciled(0);
+	const head = next.read("listAutomationChecks", { ...args, cursor: "" });
+	f.deliver({ ...a, status: 200, body: { checks: [{ revision: 1 }] } });
+	f.reply({ checks: [] });
+	expect((await head).body.checks).toEqual([]);
+	expect(() => next.write("updateAutomation", { automationId: "digest", body: { trigger, expectedRevision: 1,
+		requestId: "once", harness: "codex", accountId: "", model: "", effort: "", useMemories: false, memoryScope: "",
+		approvalMode: "default", prompt: "Read", displayName: "Follow up" } }, guard)).toThrow(HostError);
+	expect(f.ops()).not.toContain("updateAutomation");
+	guard.dispose();
+	next.close();
+});
+
+it("guards both the task source and the workspace up to event dispatch", () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	client.reconciled(0);
+	for (const projectId of ["source", "workspace"]) {
+		const guard = triggerGuard(client, "workspace", "source");
+		client.invalidate({ type: "session_updated", projectId, sessionId: "task", seq: "1" });
+		expect(guard.current()).toBe(true);
+		client.invalidate({ type: "project_updated", projectId, sessionId: "", seq: "2" });
+		expect(guard.current()).toBe(false);
+		guard.dispose();
+	}
 	client.close();
 });

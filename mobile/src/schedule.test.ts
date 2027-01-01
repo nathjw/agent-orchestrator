@@ -1,7 +1,9 @@
+import { buildTrigger, removeRule } from "./automationEvents";
+import type { EventEntry } from "./client";
 import { expect, it } from "vitest";
 import { scheduleReview } from "../../packages/product-ui/src/schedule-workspace";
 import type { Automation, AutomationCapabilities } from "./client";
-import { available, changes, checkReceipt, editable, initialDraft, modes, ruleText, scheduleIssue, writingIssue } from "./schedule";
+import { activeEvent, available, canPauseTaskTrigger, changes, checkReceipt, editable, initialDraft, modes, ruleText, scheduleIssue, writingIssue } from "./schedule";
 
 const profile = { useMemories: false, memoryScope: "", harness: "codex", model: "demo", accountId: "work", approvalModes: ["default"], memoryStatus: "unconfigured", approvalMode: "default" };
 const c: AutomationCapabilities = {
@@ -84,4 +86,45 @@ it("reviews conversation state independently of the file and defaults a missing 
 	expect(scheduleReview({ ...row, checkpointName: "cursor.txt" }, memory)).toBeUndefined();
 	expect(scheduleReview({ ...memory, checkpointName: "cursor.txt" }, { ...memory, projectId: "p" })?.description)
 		.toContain("clears the retained conversation");
+});
+
+it("keeps task sources independent of workspace, agent, approval and memories without context or work item support", () => {
+	const entry: EventEntry = {
+		source: { id: "ao.task.completed", scope: "inbox", permission: "automation.task-completions.read",
+			fields: [{ name: "epoch", type: "integer", operators: ["differs"] },
+				{ name: "automationOrigin", type: "boolean", operators: ["equals"] }] },
+		health: { gaps: 0, more: false },
+	};
+	const trigger = buildTrigger({ scope: "inbox", match: "any", rules: [
+		{ field: "epoch", operator: "differs", input: "2" },
+		{ field: "automationOrigin", operator: "equals", input: "false" },
+	] }, entry)!;
+	expect(trigger.filters?.map(f => f.value)).toEqual([{ integer: 2 }, { boolean: false }]);
+	const saved = { ...row, trigger, useMemories: true, memoryScope: "host", rrule: "", timezone: "", nextRunAt: "" };
+	expect(editable(saved, c, [entry])).toBe(true);
+	expect(editable(saved, c, [])).toBe(false);
+	expect(canPauseTaskTrigger(saved, c)).toBe(true);
+	expect(canPauseTaskTrigger({ ...saved, enabled: false }, c)).toBe(false);
+	expect(canPauseTaskTrigger(saved, { ...c, conditionalUpdates: false })).toBe(false);
+	expect(canPauseTaskTrigger({ ...saved, trigger: { ...trigger, source: "other" } }, c)).toBe(false);
+	expect(editable({ ...row, trigger: { ...trigger, source: "other" } }, c, [entry])).toBe(false);
+	expect(editable({ ...row, trigger: { kind: "future" } } as unknown as Automation, c, [entry])).toBe(false);
+	const draft = initialDraft(c, saved, [entry]);
+	expect(draft.projectId).toBe("");
+	expect(draft.profile).toMatchObject({ harness: "codex", model: "demo", approvalMode: "default",
+		accountId: "work", effort: "high", useMemories: true, memoryScope: "host" });
+	expect(changes(draft)).toEqual({});
+	const event = draft.event!;
+	expect(buildTrigger(event, entry)).toEqual(trigger);
+	expect(buildTrigger({ ...event, scope: "elsewhere" }, entry)).toBeUndefined();
+	for (const input of ["", "2.5", "1e3", "9007199254740992"])
+		expect(buildTrigger({ ...event, rules: [{ ...event.rules[0], input }] }, entry)).toBeUndefined();
+	expect(buildTrigger({ ...event, rules: [{ ...event.rules[0], field: "unknown" }] }, entry)).toBeUndefined();
+	const empty = removeRule(removeRule(event, 1), 0);
+	expect(empty.match).toBe("all");
+	expect(buildTrigger(empty, entry)).toEqual({ ...trigger, match: "all", filters: undefined });
+	const timer = { ...draft, triggerKind: "timer" as const };
+	expect(activeEvent(timer)).toBeUndefined();
+	expect(activeEvent({ ...timer, triggerKind: "event" })).toEqual(event);
+	expect(changes(timer)).toMatchObject({ timezone: draft.timing.timezone, rrule: ruleText(draft.timing) });
 });

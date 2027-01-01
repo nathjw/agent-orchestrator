@@ -66,3 +66,13 @@
 
 .invocation-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .invocation-actions button { flex: 1 1 8rem; min-height: 48px; min-width: 48px; }
+
+.event-rule { display: grid; grid-template-columns: minmax(0, 1fr); gap: .875rem; padding-top: .875rem; border-top: 1px solid var(--border); }
+.event-rule button { justify-self: start; }
+.setting-fields:has([data-anchor="Trigger"]) { grid-template-columns: minmax(0, 1fr); }
+.setting-fields:has([data-anchor="Trigger"]) :is(button, input, select) { min-height: 48px; min-width: 48px; }
+.event-check { display: grid; gap: .375rem; padding: var(--pad); overflow-wrap: anywhere; }
+.event-check + .event-check { border-top: 1px solid var(--border); }
+.event-check button { justify-content: start; min-height: 48px; text-align: left; overflow-wrap: anywhere; }
+.task-row.sample-result { display: flex; align-items: center; gap: .75rem; justify-content: start; overflow-wrap: anywhere; }
+.task-row.sample-result svg.schedule-success { color: var(--green); }

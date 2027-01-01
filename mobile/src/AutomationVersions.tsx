@@ -1,3 +1,4 @@
+import { timer, triggerLabel } from "./automationEvents";
 import { useState } from "react";
 import { Folder, Bot, CalendarClock, ChevronDown, GitBranch, History, Layers, ShieldCheck } from "lucide-react";
 import { approvalCopyFor, approvalOrder } from "../../packages/product-ui/src/approval";
@@ -9,7 +10,7 @@ import { Sheet } from "./Surface";
 import { agentName, capitalise, Fact, join } from "./WorkFacts";
 
 const settings = {
-	displayName: "Title", enabled: "Schedule state", timezone: "Time zone", rrule: "Schedule rule",
+	displayName: "Title", trigger: "Trigger", enabled: "Schedule state", timezone: "Time zone", rrule: "Schedule rule",
 	target: "Target", projectId: "Project", kind: "Agent type", harness: "Harness", accountId: "Account",
 	approvalMode: "Approval policy", useMemories: "Use memories", memoryScope: "Memory source",
 	model: "Model", effort: "Reasoning effort", mode: "Mode", templateId: "Template", useCase: "Use case", prompt: "Instructions",
@@ -49,6 +50,7 @@ export function LaunchFacts({ row, effective, agent }: { row: Launch; effective?
 }
 
 function display(key: Field, row: AutomationVersion) {
+	if (key === "trigger") return triggerLabel(row.trigger);
 	const value = row[key];
 	if (key === "approvalMode") return policyLabel(row);
 	if (key === "useMemories") return value ? "On" : "Off";
@@ -66,7 +68,7 @@ export function VersionFacts({ row, effective }: { row: AutomationVersion; effec
 		{(row.target === "worktree" || row.target === "standalone") &&
 			<Fact icon={Folder} name="Workspace" note={row.continueConversation ? "Continue conversation" : "New conversation"}>{row.projectId || "No repository"}</Fact>}
 		<Fact icon={CalendarClock} name={"Version " + row.revision} note={row.timezone}>
-			<span className="schedule-prompt">{scheduleLabel(row.rrule)}</span>
+			<span className="schedule-prompt">{timer(row.trigger) ? scheduleLabel(row.rrule) : triggerLabel(row.trigger)}</span>
 		</Fact>
 	</dl>;
 }
@@ -78,7 +80,7 @@ function Compare({ versions, first, close, host }: {
 	const [other, choose] = useState(String((previous ?? versions.find(row => row !== first))?.revision ?? ""));
 	const second = versions.find(row => String(row.revision) === other);
 	const [from, to] = second && second.revision < first.revision ? [second, first] : [first, second];
-	const changed = fields.filter(key => !to || from[key] !== to[key]);
+	const changed = fields.filter(key => !to || JSON.stringify(from[key]) !== JSON.stringify(to[key]));
 	return <Sheet title={"Version " + from.revision + (to ? " → " + to.revision : "")} subtitle={host} close={close}
 		actions={<button onClick={close}>Done</button>}>
 		{versions.length > 1 && <Choice label={"Compare version " + first.revision + " with"} value={other} change={choose}
@@ -107,13 +109,13 @@ export function VersionList({ rows, current, more, disabled, host }: {
 		<div className="schedule-rows">{rows.map((row, i) => {
 			const previous = rows[i + 1];
 			const summary = previous && previous.revision === row.revision - 1 ?
-				fields.filter(key => previous[key] !== row[key]).map(key => settings[key]).join(", ") : undefined;
+				fields.filter(key => JSON.stringify(previous[key]) !== JSON.stringify(row[key])).map(key => settings[key]).join(", ") : undefined;
 			return <button className="task-row" data-anchor={"version-" + row.revision} data-created={row.savedAt}
 				key={row.revision} onClick={() => compare({ first: row, versions: rows })}>
 				{row.revision === current.revision ? <GitBranch /> : <History />}
 				<span><strong>Version {row.revision}</strong>
 					<small>{join(row.revision === 1 ? "Created" : summary, row.approvalMode && policyLabel(row),
-						row.approvalMode && (row.useMemories ? capitalise(row.memoryScope || "AO") + " memories" : "Memories off"), scheduleClock(row.timezone)(row.savedAt), row.timezone)}</small></span>
+						row.approvalMode && (row.useMemories ? capitalise(row.memoryScope || "AO") + " memories" : "Memories off"), scheduleClock(row.timezone || "UTC")(row.savedAt), row.timezone || "UTC")}</small></span>
 				{current.revision === row.revision && <small>Current</small>}
 			</button>;
 		})}</div>

@@ -1,3 +1,5 @@
+import { TriggerSettings, type TriggerOptions } from "./TriggerSettings";
+import { scopeName, triggerLabel } from "./automationEvents";
 import { conversationSummary, disposable, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
 import { useMemo } from "react";
 import { CalendarClock, Clock, Layers, ShieldCheck } from "lucide-react";
@@ -9,7 +11,7 @@ import type { ScheduledAgent } from "./scheduledAgent";
 import { LaunchFacts } from "./AutomationVersions";
 import { agentName, join } from "./WorkFacts";
 import { scheduleClock, scheduleLabel } from "./automationModel";
-import { days, modes, ruleText, type Repeat, type ScheduleDraft, type Timing } from "./schedule";
+import { activeEvent, days, modes, ruleText, type Repeat, type ScheduleDraft, type Timing } from "./schedule";
 import type { SettingSection } from "./BriefEditor";
 import { Sheet } from "./Surface";
 import { ReadState } from "./Status";
@@ -142,6 +144,7 @@ function WorkspaceSettings({ draft, c, change, preview, workspaceError, agent, i
 }
 
 interface Settings {
+	triggers?: TriggerOptions;
 	schedule?: Automation;
 	workspaceError?: string;
 	agent: ScheduledAgent;
@@ -155,7 +158,9 @@ interface Settings {
 }
 
 export function scheduleSections(settings: Settings): SettingSection[] {
-	const { draft, agent, schedule } = settings;
+	const { draft, agent, schedule, triggers } = settings;
+	const timing = <ScheduleSettings {...settings} />;
+	const event = activeEvent(draft);
 	const conversation = conversationSummary(schedule, draft.projectId !== (schedule?.projectId ?? ""));
 	return [
 		{ name: "Agent", summary: agent.recipient, detail: agent.modelLabel, fields: <AgentSettings {...settings} />,
@@ -163,28 +168,29 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 				{ field: "Approval policy", detail: agent.policy.summary, icon: ShieldCheck },
 				{ field: "Use memories", detail: join(draft.profile.useMemories ? "On" : "Off", agent.memory.note), icon: Layers },
 			] },
-		{ name: "Schedule", summary: timingLabel(draft.timing), detail: join(draft.timing.timezone, !draft.enabled && "Paused"),
-			fields: <ScheduleSettings {...settings} /> },
+		{ name: triggers ? "Trigger" : "Schedule", summary: event ? "Task completed" : timingLabel(draft.timing),
+			detail: join(triggers && "Trigger", event ? scopeName(event.scope) || "Choose source project" : draft.timing.timezone, !draft.enabled && "Paused"),
+			fields: triggers ? <TriggerSettings {...triggers} draft={draft} issue={settings.issue} change={settings.change}>{timing}</TriggerSettings> : timing },
 		{ name: "Workspace", summary: draft.projectId === null ? "Choose project" : draft.projectId || "No repository",
 			detail: draft.projectId === null ? "Select a workspace" : join(draft.projectId ? "Private checkout" : "Temporary folder", conversation.title),
 			fields: <WorkspaceSettings {...settings} /> },
 	];
 }
 
-export function AgentBrief({ prompt, preview, enabled, close, profile, agent, project, schedule }: {
+export function AgentBrief({ prompt, trigger, preview, enabled, close, profile, agent, project, schedule }: {
 	schedule?: Automation;
 	project: string;
-	prompt: string; enabled: boolean; preview: AutomationPreview; close: () => void; profile: ScheduleSelection; agent: ScheduledAgent;
+	prompt: string; enabled: boolean; trigger?: Automation["trigger"]; preview?: AutomationPreview; close: () => void; profile: ScheduleSelection; agent: ScheduledAgent;
 }) {
 	return <Sheet title="Agent brief" close={close} actions={<button onClick={close}>Done</button>}>
-		<span className="automation-instant"><CalendarClock />{join(!enabled && "Paused · Schedule while active", scheduleClock(preview.timezone)(preview.nextRuns[0]), preview.timezone)}</span>
+		{preview ? <span className="automation-instant"><CalendarClock />{join(!enabled && "Paused · Schedule while active", scheduleClock(preview.timezone)(preview.nextRuns[0]), preview.timezone)}</span> : <strong>{triggerLabel(trigger)}</strong>}
 		<dl className="review-facts"><LaunchFacts row={profile} agent={agent} /></dl>
 		<strong>{project || "No repository"}</strong>
-		<Checkouts project={project} rows={preview.repositories} />
+		<Checkouts project={project} rows={preview?.repositories} />
 		<strong>Your instructions</strong>
 		<div className="schedule-prompt">{prompt.trim()}</div>
-		<strong>Added by AO</strong>
-		<div className="schedule-prompt">{preview.workerInstructions || "This host doesn’t provide the full worker instructions."}</div>
+		{preview && <><strong>Added by AO</strong>
+		<div className="schedule-prompt">{preview.workerInstructions || "This host doesn’t provide the full worker instructions."}</div></>}
 		<small>{schedule?.continueConversation ? conversationSummary(schedule, schedule.projectId !== project).detail :
 			`Each run starts a new conversation in a ${project ? "private checkout" : "temporary folder with no repository"}.`} {disposable}
 			Normal tools and artifacts are available. Auto Review and Auto Merge are off. Work-item permissions are separate.</small>

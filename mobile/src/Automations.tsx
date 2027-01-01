@@ -1,3 +1,5 @@
+import { checksPage, completion, knownTaskTrigger, sourceFor, taskTrigger, timer, triggerLabel } from "./automationEvents";
+import { CheckRows, EventStatus } from "./AutomationChecks";
 import { conversationSummary, setupFailure, workspaceFields } from "../../packages/product-ui/src/schedule-workspace";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { CalendarClock, ChevronDown, CirclePause, FileText, Folder, History, MessageSquare, Plus, Search } from "lucide-react";
@@ -18,7 +20,7 @@ import { capitalise, Fact, join } from "./WorkFacts";
 import { ReadingPane, useView } from "./Workspace";
 import { AutomationEditor, ScheduleState, useAuthoring, useSchedulePreview } from "./AutomationEditor";
 import { AgentBrief, Checkouts } from "./ScheduleSettings";
-import { editable, modes, newAgent, selectionOf } from "./schedule";
+import { canPauseTaskTrigger, editable, modes, newAgent, selectionOf } from "./schedule";
 import "./automations.css";
 
 interface Context {
@@ -77,7 +79,7 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 					return !!group.length && <Fragment key={String(enabled)}>
 						<h3>{archived ? "Archived" : enabled ? "Active" : "Paused"}</h3>
 						<div className="schedule-rows">{group.map(row => {
-							const label = row.trigger?.kind === "event" ? row.trigger.source || "Event" : scheduleLabel(row.rrule);
+							const label = timer(row.trigger) ? scheduleLabel(row.rrule) : triggerLabel(row.trigger);
 							const selected = nav.automation;
 							return <button className="task-row" key={row.id} data-anchor={row.id} data-created={row.createdAt}
 								aria-pressed={selected?.automationId === row.id && selected.createdAt === row.createdAt}
@@ -136,20 +138,27 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 		if (query.verified && definition && definition.projectId !== target.projectId)
 			nav.replace({ ...target, projectId: definition.projectId });
 	}, [query.verified, definition, target, nav]);
-	const author = useAuthoring(client, target);
+	const event = definition && !timer(definition.trigger) ? definition.trigger : undefined;
+	const author = useAuthoring(client, target, !!event);
+	const source = event?.kind === "event" && event.source === completion ? sourceFor(author.sources.value, event.scope) : undefined;
 	const standalone = definition?.target === "standalone";
-	const canEdit = definition && author.c && !!editable(definition, author.c);
+	const canEdit = definition && author.c && !!editable(definition, author.c, author.entries);
 	if (standalone) projectLabel = "No repository";
-	const event = definition?.trigger?.kind === "event" ? definition.trigger : undefined;
 	const time = scheduleClock(definition?.timezone || "UTC");
 	const historyScope = { ...scope, form: "automation-runs" };
 	const support = author.catalog.value;
 	const detailed = !!support?.runDetail;
 	const runs = tab === "Runs";
 	const versions = tab === "Versions" && support?.versions;
-	const overview = !runs && !versions;
-	const controls = support?.runControls && author.catalog.verified && definition && Number.isSafeInteger(definition.revision) &&
-		definition.revision > 0 && definition.kind === "worker" && !definition.mode &&
+	const showChecks = event?.source === completion && event.kind === "event";
+	const checks = showChecks && tab === "Checks";
+	const checkScope = { ...scope, form: "automation-checks" };
+	const decisions = useAutomationPages(!target.run && checks && query.verified ? client : undefined,
+		checkScope, (api, signal, cursor) => checksPage(api, signal, cursor, target.automationId));
+	const overview = !runs && !versions && !checks;
+	const controls = support?.runControls && author.catalog.verified && definition &&
+		(timer(definition.trigger) || knownTaskTrigger(event)) &&
+		Number.isSafeInteger(definition.revision) && definition.revision > 0 && definition.kind === "worker" && !definition.mode &&
 		(standalone && !definition.projectId || definition.target === "worktree" && bridgeIdentifier(definition.projectId));
 	const agent = useScheduledAgent((controls || canEdit && overview && !target.run) && !author.visible && query.verified ? client : undefined,
 		author.c, definition ? selectionOf(definition) : newAgent(""), undefined, definition?.projectId);
@@ -174,7 +183,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const finished = work.find(terminalRun);
 	const highlighted = listWork ? [...running, ...(finished ? [finished] : [])] : work;
 	const last = listWork ? finished : latest;
-	const canRead = !!inspect && !target.run && !versions && (!runs || history.verified);
+	const canRead = !!inspect && !target.run && !versions && !checks && (!runs || history.verified);
 	const { summary, retry } = useRunResults(client, target, runs ? loaded : highlighted, canRead);
 	const recent = last && detailed ? summary(last) : undefined;
 	const setup = last && setupFailure(last, recent?.projectId);
@@ -193,6 +202,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 		<ChevronDown />Load older runs</button>;
 	const status = <ReadStatus query={query} name="automation" client={client} />;
 	const controlProps = controls && definition && { client, row: definition, target, nav, agent, host: host.label,
+		sourceUnavailable: !!event && !taskTrigger(event, author.entries),
 		edit: canEdit ? () => author.start(definition) : undefined };
 	const editor = author.visible && <AutomationEditor author={author} draft={author.visible} host={host.label} row={definition}
 		current={query.verified} refresh={query.refresh} saved={(saved, memoryKey) => {
@@ -234,20 +244,32 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 		<div className="tabs" role="group" aria-label="Automation view">
 			<button aria-pressed={overview} onClick={() => changeTab("Overview")}>Overview</button>
 			<button aria-pressed={runs} onClick={() => changeTab("Runs")}>Runs</button>
+			{showChecks && <button aria-pressed={!!checks} onClick={() => changeTab("Checks")}>Checks</button>}
 			{support?.versions && <button aria-pressed={versions} onClick={() => changeTab("Versions")}>Versions</button>}
 		</div>
-		<ReadingPane key={runs ? filter : versions ? "versions" : "overview"}
-			scope={runs ? { ...historyScope, agent: filter } : versions ? versionScope : scope}
-			label={runs ? "Run history" : versions ? "Version history" : "Schedule"}
+		<ReadingPane key={checks ? "checks" : runs ? filter : versions ? "versions" : "overview"}
+			scope={checks ? checkScope : runs ? { ...historyScope, agent: filter } : versions ? versionScope : scope}
+			label={checks ? "Checks" : runs ? "Run history" : versions ? "Version history" : event ? "Trigger" : "Schedule"}
 			refresh={() => {
 				if (overview && canEdit) agent.refresh();
-				return Promise.all([retry(), query.refreshIfIdle(), history.refreshFromHead(), saved.refreshFromHead(), author.catalog.refreshIfIdle()]);
+				return Promise.all([retry(), author.sources.refreshIfIdle(), decisions.refreshFromHead(), query.refreshIfIdle(), history.refreshFromHead(), saved.refreshFromHead(), author.catalog.refreshIfIdle()]);
 			}}>
 			{status}
 			{author.catalog.error && !author.catalog.error.unsupported &&
 				<ReadStatus query={author.catalog} name="automation support" client={client} />}
 			{definition && <section className="schedule-detail">
-				{versions ? <>
+				{event && (overview || checks) && <EventStatus row={definition} entry={source} client={client}
+					current={query.verified && author.sources.verified} failed={!!(author.sources.error || query.error)}
+					refresh={() => { query.refresh(); author.sources.refresh(); }} />}
+				{checks ? <>
+					<strong>Recent checks</strong>
+					<ReadStatus query={decisions} name="checks" client={client} />
+					{decisions.verified && !decisions.value?.rows.length && <p>No events checked yet.</p>}
+					<CheckRows rows={decisions.value?.rows ?? []} target={target} nav={nav} detailed={detailed}
+						client={query.verified && decisions.verified && author.catalog.verified ? client : undefined} />
+					{decisions.value?.cursor && <button className="ghost" disabled={!decisions.verified || decisions.loading}
+						onClick={decisions.more}><ChevronDown />Load older checks</button>}
+				</> : versions ? <>
 					<ReadStatus query={saved} name="version history" client={client} />
 					{saved.verified && !saved.value?.rows.length && <p>No saved versions available.</p>}
 					{!!saved.value?.rows.length && <VersionList rows={saved.value.rows} current={definition} host={host.label}
@@ -266,18 +288,18 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 					{!!rows.length && <div className="schedule-rows">{rows.map(runRow)}</div>}
 					{older}
 				</> : <>
-					<section className="next-schedule">
-						<span>{definition.archivedAt ? "Archived" : event && definition.enabled ? "Event source" : definition.enabled ? <><CalendarClock />Next run</> : <><CirclePause />Paused</>}</span>
-						<strong>{event ? event.source : definition.enabled ? time(definition.nextRunAt) : "No upcoming runs"}</strong>
-						<small>{event ? event.scope : join(scheduleLabel(definition.rrule), definition.timezone)}</small>
-					</section>
+					{!event && <section className="next-schedule">
+						<span>{definition.archivedAt ? "Archived" : definition.enabled ? <><CalendarClock />Next run</> : <><CirclePause />Paused</>}</span>
+						<strong>{definition.enabled ? time(definition.nextRunAt) : "No upcoming runs"}</strong>
+						<small>{join(scheduleLabel(definition.rrule), definition.timezone)}</small>
+					</section>}
 					{definition.archivedAt && <p>No triggers are active. Restore paused to review this automation.</p>}
 					{controlProps && <AutomationControls {...controlProps} current={query.verified} />}
-					{!controls && standalone && (!definition.enabled || latest?.held) &&
+					{!event && !controls && standalone && (!definition.enabled || latest?.held) &&
 						<p>Earlier held matches stay held on resume. Only future matches can start.</p>}
 					{(canEdit || controls && !definition.archivedAt) && agent.issue && <p role="alert">{agent.issue}
 						{controlProps && controlProps.edit && <button className="ghost" onClick={controlProps.edit}>Edit definition</button>}</p>}
-					{standalone && author.c && !canEdit && <small>Read-only on this phone. The saved settings are unsupported.</small>}
+					{!event && standalone && author.c && !canEdit && <small>Read-only on this phone. The saved settings are unsupported.</small>}
 					{listWork && <>
 						<ReadStatus query={history} name="run history" client={client} />
 						{!!running.length && <div className="schedule-rows">{running.map(runRow)}</div>}
@@ -303,7 +325,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 				</>}
 				<strong className="schedule-instructions">Agent instructions</strong>
 				<div className="schedule-prompt">{definition.prompt}</div>
-				{canEdit && overview &&
+				{canEdit && overview && !event &&
 					<SavedBrief agent={agent} row={definition} client={query.verified ? client : undefined} />}
 				<dl className="review-facts">
 					<LaunchFacts row={definition} agent={canEdit ? agent : undefined} />
@@ -320,8 +342,9 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 			</section>}
 		</ReadingPane>
 		{evidence.viewer}
-		{overview && definition && canEdit && <ScheduleState agent={agent} author={author} row={definition} current={query.verified} held={!!controls && !!held.length}
-			refresh={query.refresh} confirmed={nav.confirmed} />}
+		{overview && definition && author.c && (canEdit || canPauseTaskTrigger(definition, author.c)) &&
+			<ScheduleState canEdit={!!canEdit} agent={agent} author={author} row={definition} current={query.verified} held={!!controls && !!held.length}
+				refresh={query.refresh} confirmed={nav.confirmed} />}
 		{overview && author.draft && !canEdit && <button className="secondary" onClick={() => author.start()}>Continue editing</button>}
 		{editor}
 		{selected && definition && <RunSheet source={selected.source} row={matching ?? selected.row} host={host} definition={definition}

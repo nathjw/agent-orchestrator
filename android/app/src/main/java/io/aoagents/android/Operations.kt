@@ -123,6 +123,64 @@ internal fun checkLaunchModes(agent: String, body: Map<*, *>) {
 
 // Only scheduled Chat workers cross this bridge. A state change is
 // intentionally a separate patch so a pause survives credential removal.
+// Task completions are the only event source the phone can author. Keep
+// provider configuration and launch authority out of both nested payloads.
+private fun taskValue(field: Any?, input: Any?): Map<*, *> {
+    val value = input as? Map<*, *> ?: fail(Status.CANCELLED)
+    require(value.size == 1)
+    when (field) {
+        "epoch" -> return mapOf("integer" to value.integer("integer", -9007199254740991.0))
+        "automationOrigin" -> require(value["boolean"] is Boolean)
+        "projectId", "taskId", "taskType", "outcome", "completionReason", "taskLink" ->
+            require(value.text("text").toByteArray().size <= 4096)
+        else -> fail(Status.CANCELLED)
+    }
+    return value
+}
+
+private fun taskTrigger(input: Any?): Map<*, *> {
+    val trigger = input as? Map<*, *> ?: fail(Status.CANCELLED)
+    val keys = setOf("kind", "source", "permission", "scope", "match")
+    require(trigger.keys == keys || trigger.keys == keys + "filters")
+    require(trigger["kind"] == "event" && trigger["source"] == "ao.task.completed" &&
+        trigger["permission"] == "automation.task-completions.read")
+    trigger.identifier("scope")
+    val filters = if ("filters" in trigger) trigger["filters"] as? List<*> ?: fail(Status.CANCELLED) else emptyList<Any>()
+    require(filters.size <= 32 && (trigger["match"] == "all" || trigger["match"] == "any" && filters.isNotEmpty()))
+    if ("filters" !in trigger) return trigger
+    return trigger + ("filters" to filters.map {
+        val rule = it as? Map<*, *> ?: fail(Status.CANCELLED)
+        require(rule.keys == setOf("field", "operator", "value"))
+        require(rule["operator"] == "equals" || rule["operator"] == "differs")
+        rule + ("value" to taskValue(rule["field"], rule["value"]))
+    })
+}
+
+private fun eventPreview(body: Map<*, *>): String {
+    val keys = setOf("trigger", "samples")
+    require(body.keys == keys || body.keys == keys + "automationId")
+    if ("automationId" in body) body.identifier("automationId")
+    val trigger = taskTrigger(body["trigger"])
+    val samples = body["samples"] as? List<*> ?: fail(Status.CANCELLED)
+    require(samples.size in 1..50)
+    val checked = samples.map {
+        val sample = it as? Map<*, *> ?: fail(Status.CANCELLED)
+        val names = setOf("id", "occurredAt", "fields")
+        require(sample.keys == names || sample.keys == names + "origin")
+        require(sample.text("id").toByteArray().size in 1..256 && sample.text("id").isNotBlank())
+        require(sample.text("occurredAt").length in 1..64)
+        if ("origin" in sample) {
+            val origin = sample["origin"] as? List<*> ?: fail(Status.CANCELLED)
+            require(origin.size <= 9 && origin.all { id -> id is String && segment.matches(id) })
+        }
+        val fields = sample["fields"] as? Map<*, *> ?: fail(Status.CANCELLED)
+        val values = fields.mapValues { (key, value) -> taskValue(key, value) }
+        require("projectId" !in values || values["projectId"]?.get("text") == trigger["scope"])
+        sample + ("fields" to values)
+    }
+    return json.toJson(body + ("trigger" to trigger) + ("samples" to checked)).also { require(it.toByteArray().size <= 65536) }
+}
+
 private fun automationBody(name: String, body: Map<*, *>): String {
     val preview = name == "previewAutomation"
     val patch = name == "updateAutomation"
@@ -201,10 +259,17 @@ private fun automationBody(name: String, body: Map<*, *>): String {
             require(title.isNotBlank() && title.codePointCount(0, title.length) <= 120)
             require(prompt.isNotBlank() && prompt.toByteArray().size <= 4096)
         }
-        val existing = patch || "automationId" in fields
-        if (!existing || "timezone" in body) bounded("timezone", 128)
+        val event = "trigger" in body && (body["trigger"] as? Map<*, *>)?.get("kind") == "event"
+        if ("trigger" in body) {
+            require(!preview)
+            fields.add("trigger")
+            if (event) payload = payload + ("trigger" to taskTrigger(body["trigger"]))
+            else require(patch && body["trigger"] == mapOf("kind" to "timer"))
+        }
+        val existing = (patch && "trigger" !in body) || "automationId" in fields
+        if (!event && (!existing || "timezone" in body)) bounded("timezone", 128)
         if (preview && "cron" in body) bounded("cron", 256)
-        else if (!existing || "rrule" in body) {
+        else if (!event && (!existing || "rrule" in body)) {
             fields.add("rrule")
             val rule = body.text("rrule")
             require(rule.isNotBlank() && rule.length <= 8192 && '\u0000' !in rule)
@@ -700,6 +765,15 @@ internal class Operation private constructor(
                     fields()
                     Operation(route("projects"))
                 }
+                "listAutomationSources" -> {
+                    fields()
+                    Operation(route("automations/sources"), largeRead = true)
+                }
+                "previewAutomationEvents" -> {
+                    fields("body")
+                    val body = args["body"] as? Map<*, *> ?: fail(Status.CANCELLED)
+                    Operation(route("automations/events/preview"), eventPreview(body), readOnlyPost = true)
+                }
                 "getAutomationCapabilities" -> {
                     val url = route("automations/capabilities").newBuilder()
                     if ("projectId" in args) {
@@ -755,10 +829,11 @@ internal class Operation private constructor(
                     fields("automationId", "runId")
                     Operation(route("automations/${args.identifier("automationId")}/runs/${args.identifier("runId")}"))
                 }
-                "listAutomations", "listAutomationRuns", "listAutomationVersions", "listHostAutomationRuns" -> {
+                "listAutomations", "listAutomationRuns", "listAutomationVersions", "listAutomationChecks", "listHostAutomationRuns" -> {
                     val child = when (name) {
                         "listAutomationRuns" -> "runs"
                         "listAutomationVersions" -> "versions"
+                        "listAutomationChecks" -> "checks"
                         else -> null
                     }
                     if (child != null) fields("automationId", "limit", "cursor")

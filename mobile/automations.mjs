@@ -47,10 +47,36 @@ export function automationHost() {
 		let body;
 		const rows = store();
 		const current = rows.find(row => row.id === args.automationId);
+		if (op === "listAutomationSources") {
+			reply(window.sourceFailure ? { status: 503, body: {} } : { status: 200, body: { sources: window.taskSources ?? [] } });
+			return true;
+		}
+		if (window.taskSources) {
+			const event = window.taskSources[0].source.examples;
+			if (op === "previewAutomationEvents") {
+				window.tested = args.body;
+				body = { decisions: ["matched", "filter", "required", "filter"].map(reason => ({ reason, matched: reason === "matched" })) };
+			}
+			if (op === "listAutomationChecks") {
+				const reopened = { ...event[0], id: "river-200:2", fields: { ...event[0].fields, epoch: { integer: 2 } } };
+				const check = { stream: "ao.task.completed@lab-0", revision: 1, checkedAt: run.scheduledFor };
+				body = args.cursor ? { checks: [{ ...check, sequence: 1, eventId: event[2].id, event: event[2], reason: "required" }] } :
+					{ checks: [{ ...check, sequence: 3, eventId: reopened.id, event: reopened, reason: "queue_limit" },
+						{ ...check, sequence: 2, eventId: event[0].id, event: event[0], reason: "matched", runId: run.id }], nextCursor: "Mg" };
+			}
+			if (op === "listAutomationRuns") body = { runs: [] };
+			if (op === "getAutomationRun") body = { run: { ...run, automationId: current.id, attemptCount: 1, revision: 1, source: "event", sessionId: undefined } };
+			if (body) { reply({ status: 200, body }); return true; }
+		}
 		if (window.controls) {
 			const { definition, history, previous, writes } = window.controls;
 			if (op === "listAutomations") body = { automations: !!args.archived === !!definition.archivedAt ? [definition] : [] };
 			if (op === "getAutomation") body = { automation: definition };
+			if (op === "updateAutomation") {
+				writes.push({ op, args });
+				Object.assign(definition, { enabled: args.body.enabled, revision: definition.revision + 1 });
+				body = { automation: definition };
+			}
 			if (op === "listHostAutomationRuns" || op === "listAutomationRuns") body = { runs: window.controls.delayReceipt ? history.slice(1) : history };
 			if (op === "getAutomationRun") {
 				const run = history.find(run => run.id === args.runId);
@@ -119,7 +145,7 @@ export function automationHost() {
 				reply({ status: 503, body: {} });
 				return true;
 			}
-			reply({ status: 200, body: { runControls: !!window.controls, versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
+			reply({ status: 200, body: { runControls: !!window.controls || !!window.taskSources, versions: !!window.inspection, runDetail: !!window.inspection, standalone: true, worktree: true, workspaceUpdates: true, workspaceProjects: { "lab-0": "River", "lab-1": "Forest" },
 				preview: true, kinds: ["worker"], conditionalUpdates: true,
 				timezoneFormat: "IANA", minimumIntervalSeconds: 60, maxPreviewCount: 16, rruleInterval: true,
 				rruleFrequencies: ["MINUTELY", "DAILY", "WEEKLY"], agents: workers.map(a => args.projectId && a === codex ?
@@ -146,14 +172,22 @@ export function automationHost() {
 				reply({ status: 409, body: { code: "AUTOMATION_REVISION_CONFLICT" } });
 				return true;
 			}
-			const prior = rows.find(row => row.requestId === input.requestId);
+			const prior = window.lostTimerReceipt?.requestId === input.requestId ? window.lostTimerReceipt :
+				rows.find(row => row.requestId === input.requestId);
 			const automation = prior ?? { ...morning, projectId: "", templateId: "custom", latestRun: undefined, useMemories: false, memoryScope: "", ...current, ...input,
 				...(input.target === "standalone" ? { projectId: "" } : {}),
 				...(input.confirmCheckpointGeneration !== undefined && { checkpointGeneration: input.confirmCheckpointGeneration + 1 }),
 				id: current?.id ?? "new-" + rows.length, revision: (current?.revision ?? 0) + 1 };
+			if (automation.trigger?.kind === "event") Object.assign(automation, { timezone: "", rrule: "", nextRunAt: "" });
+			if (automation.trigger?.kind === "timer") { delete automation.trigger; automation.nextRunAt = morning.nextRunAt; }
 			if (!prior) save([...rows.filter(row => row.id !== automation.id), automation]);
 			if (window.dropScheduleReceipt) {
 				window.dropScheduleReceipt = false;
+				if (window.concurrentTrigger) {
+					window.lostTimerReceipt = automation;
+					save([...rows.filter(row => row.id !== automation.id), { ...automation, revision: automation.revision + 1,
+						requestId: "other-client", trigger: window.concurrentTrigger, rrule: "", timezone: "", nextRunAt: "" }]);
+				}
 				reply({ failure: "UNCERTAIN" });
 			} else reply({ status: 200, body: { automation } });
 			return true;
@@ -216,6 +250,10 @@ export async function checkAutomations({ page, button, before, capture, back, un
 	await button("General Chat").tap();
 	await button("Menu").tap();
 	await page.locator(".drawer .sheet-content").evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+	if (process.argv.includes("--events")) {
+		await button("Automations").tap();
+		return checkEvents({ page, button, back, shot, before, metrics, unfold });
+	}
 	if (process.argv.includes("--controls")) return checkControls({ page, button, shot, before, back });
 	await shot(before ? "before" : "drawer");
 	if (before) {
@@ -332,6 +370,9 @@ export async function checkAutomations({ page, button, before, capture, back, un
 	await back();
 	await page.evaluate(() => { window.inspection = false; });
 	await checkAuthoring({ page, button, back, shot, unfold, metrics });
+	await back();
+	await back();
+	await checkEvents({ page, button, back, shot, before, metrics, unfold });
 	console.log("Automation list, linked session, phone Back, split selection and themes passed");
 }
 
@@ -930,4 +971,238 @@ async function checkControls({ page, button, shot, before, back }) {
 			...(args.runId ? ["expectedAttempt"] : []), ...(args.body.reason ? ["reason"] : [])].sort());
 	}
 	console.log("Paused manual run, check after lost acknowledgement, Stop, Retry, held decisions, archive, restore and filtered history passed");
+}
+
+async function checkEvents({ page, button, back, shot, before, metrics, unfold }) {
+	await page.evaluate(() => {
+		window.inspection = true;
+		const at = "2026-12-16T22:28:50Z";
+		const trigger = { kind: "event", source: "ao.task.completed", scope: "lab-0", match: "all",
+			permission: "automation.task-completions.read", filters: [{ field: "taskType", operator: "equals", value: { text: "implementation" } }] };
+		const row = { id: "follow", projectId: "", target: "standalone", kind: "worker", templateId: "custom", enabled: true,
+			displayName: "Task follow-up", prompt: "Summarise the completed task.", approvalMode: "default", accountId: "login-1",
+			harness: "codex", useMemories: true, memoryScope: "host", model: "gpt-5.4", effort: "high", revision: 2,
+			createdAt: at, rrule: "", timezone: "", nextRunAt: "", trigger };
+		sessionStorage.schedules = JSON.stringify([row]);
+		window.scheduleWrites = [];
+		window.taskSources = ["lab-0", "lab-1"].map(scope => ({
+			health: { checkedAt: at, nextPollAt: "2026-12-16T22:29:05Z", gaps: 0, more: false },
+			source: { id: trigger.source, scope, permission: trigger.permission, excludeAutomationOrigin: true,
+				fields: ["taskType", "taskId", "projectId", "outcome", "automationOrigin", "epoch"].map(name => ({
+					name, operators: ["equals", "differs"], type: name === "epoch" ? "integer" : name === "automationOrigin" ? "boolean" : "text" })),
+				examples: ["river-200", "river-199", "river-198", "river-197"].map((task, i) => ({
+					id: task + ":1", occurredAt: at, fields: { epoch: { integer: 1 }, taskId: { text: task }, projectId: { text: scope },
+						automationOrigin: { boolean: false }, outcome: { text: i === 2 ? "cancelled" : "completed" },
+						...(i !== 3 && { taskType: { text: i === 1 ? "planning" : "implementation" } }) } })) },
+		}));
+		window.ordered("");
+	});
+	await button(/Task follow-up/).tap();
+	if (!before) await page.getByText("Listening", { exact: true }).waitFor();
+	await shot(before ? "before-event" : "listening");
+	await button("Run now").tap();
+	const sheet = page.locator("dialog[open]").last();
+	await sheet.getByText("Host memories", { exact: true }).waitFor();
+	await sheet.getByText("Full access", { exact: true }).waitFor();
+	await sheet.getByText(/Codex · Work/).waitFor();
+	await shot(before ? "before-event-manual" : "event-manual");
+	await back();
+	if (before) {
+		await back();
+		await button("New automation").tap();
+		await button(/^Weekdays/).tap();
+		await shot("before-trigger");
+		return;
+	}
+	await button("Checks").tap();
+	await page.getByText(/Epoch 2 · Filter v1/).waitFor();
+	await page.getByText(/Epoch 1 · Filter v1/).waitFor();
+	await button("Load older checks").tap();
+	await page.getByText(/Skipped · Task cancelled/).waitFor();
+	await shot("checks");
+	await button("View run · first").tap();
+	await page.getByText("What happened").waitFor();
+	await back();
+	await page.getByText(/Skipped · Task cancelled/).waitFor();
+	assert.equal(await button("Checks").getAttribute("aria-pressed"), "true");
+	await button("View source task").first().tap();
+	await page.getByRole("heading", { name: /Survey creek crossings/ }).waitFor();
+	await back();
+	await button("Overview").tap();
+	await button("Edit").tap();
+	const prompt = page.getByRole("textbox", { name: "Instructions", exact: true });
+	await prompt.fill("Keep this edited brief.");
+	await metrics(true);
+	await page.setViewportSize({ width: 351, height: 485 });
+	await button("Settings").tap();
+	await button(/^Task completed Trigger/).tap();
+	await metrics(false);
+	await page.setViewportSize({ width: 390, height: 810 });
+	await shot("trigger");
+	await button("Match any").tap();
+	await button("Remove filter").tap();
+	assert.equal(await button("Match all").getAttribute("aria-pressed"), "true");
+	await button("Add filter").tap();
+	assert.ok(await sheet.getByRole("button", { name: "Test filters" }).isDisabled());
+	await page.getByLabel("Value", { exact: true }).selectOption("implementation");
+	await button("Match any").tap();
+	await page.getByLabel("Source project", { exact: true }).selectOption("lab-1");
+	await page.evaluate(() => window.holdNext("previewAutomationEvents"));
+	await sheet.getByRole("button", { name: "Test filters" }).tap();
+	await page.waitForFunction(() => window.held.has("previewAutomationEvents"));
+	await back();
+	await page.getByLabel("Source project", { exact: true }).selectOption("lab-0");
+	await sheet.getByRole("button", { name: "Test filters" }).tap();
+	await page.getByText(/Would run/).waitFor();
+	await page.evaluate(() => window.held.get("previewAutomationEvents")());
+	await page.getByText(/Task type missing/).waitFor();
+	await page.getByText(/Skipped · Implementation · Task cancelled/).waitFor();
+	await shot("samples");
+	assert.deepEqual(await page.evaluate(() => window.scheduleWrites), []);
+	assert.equal(await page.evaluate(() => window.tested.trigger.scope), "lab-0");
+	await button("Done").tap();
+	await page.getByLabel("Source project", { exact: true }).selectOption("lab-1");
+	const kind = sheet.getByRole("combobox", { name: "Trigger", exact: true });
+	await kind.selectOption("timer");
+	await button("Close Trigger").tap();
+	await button(/^Weekdays .*Trigger/).tap();
+	await kind.selectOption("event");
+	assert.equal(await page.getByLabel("Source project", { exact: true }).inputValue(), "lab-1");
+	assert.equal(await button("Match any").getAttribute("aria-pressed"), "true");
+	assert.equal(await page.getByLabel("Value", { exact: true }).inputValue(), "implementation");
+	await button("Close Trigger").tap();
+	assert.equal(await prompt.inputValue(), "Keep this edited brief.");
+	await button(/Confirm host memories/).tap();
+	await button("Save changes").tap();
+	await page.getByText(/Task completed · lab-1/).first().waitFor();
+	const [saved] = await page.evaluate(() => window.scheduleWrites);
+	assert.equal(saved.expectedRevision, 2);
+	assert.equal(saved.trigger.scope, "lab-1");
+	assert.equal(saved.trigger.match, "any");
+	assert.deepEqual(saved.trigger.filters, [{ field: "taskType", operator: "equals", value: { text: "implementation" } }]);
+	assert.equal(saved.approvalMode, "default");
+	assert.equal(saved.accountId, "login-1");
+	assert.equal(saved.memoryScope, "host");
+	assert.ok(saved.useMemories && !saved.projectId && !saved.rrule && !saved.timezone);
+	await unfold();
+	await button("Checks").tap();
+	await button("View run · first").waitFor();
+	await shot("checks-split");
+	await page.evaluate(() => { sessionStorage.offline = "1"; window.disconnect(); });
+	await page.locator(".next-schedule").getByText("Offline").waitFor();
+	assert.equal(await button("Test filters").count(), 0);
+	await page.evaluate(() => {
+		delete sessionStorage.offline;
+		window.savedGeneration = "f".repeat(36);
+		window.dispatchEvent(new Event("ao-network"));
+	});
+	await page.getByText("Listening", { exact: true }).waitFor();
+	await button("View run · first").waitFor();
+	assert.equal(await page.evaluate(() => window.scheduleWrites.length), 1);
+	await page.setViewportSize({ width: 390, height: 810 });
+	await button("Overview").tap();
+	await button("Pause").tap();
+	await sheet.getByRole("button", { name: "Pause", exact: true }).tap();
+	await page.getByText("Polling paused").waitFor();
+	await shot("event-paused");
+	await page.evaluate(() => {
+		const [row] = JSON.parse(sessionStorage.schedules);
+		row.trigger.kind = "future";
+		sessionStorage.schedules = JSON.stringify([row]);
+		window.ordered("");
+	});
+	await page.getByText("Source unavailable", { exact: true }).waitFor();
+	assert.equal(await button(/^(Run now|Edit|Resume|Archive)$/).count(), 0);
+	await shot("event-unavailable");
+	await back();
+	await page.evaluate(() => {
+		const [entry] = window.taskSources;
+		window.taskSources = [{ ...entry, source: { ...entry.source, scope: "__standalone__", examples: [] } }];
+		window.ordered("");
+	});
+	await button("New automation").tap();
+	await page.getByRole("textbox", { name: "Title", exact: true }).fill("Follow-up");
+	await prompt.fill("Read the completed task.");
+	await button(/^Weekdays .*Trigger/).tap();
+	await sheet.getByRole("combobox", { name: "Trigger", exact: true }).selectOption("event");
+	assert.equal(await page.getByLabel("Source project", { exact: true }).inputValue(), "__standalone__");
+	await button("Add filter").tap();
+	await page.getByLabel("Field", { exact: true }).selectOption("epoch");
+	await page.getByLabel("Value", { exact: true }).fill("1");
+	await button("Close Trigger").tap();
+	await button("Create automation").tap();
+	await page.getByText("Listening", { exact: true }).waitFor();
+	const created = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.deepEqual(created.trigger.filters, [{ field: "epoch", operator: "equals", value: { integer: 1 } }]);
+	assert.equal(created.target, "standalone");
+	assert.ok(!("timezone" in created || "rrule" in created));
+	await button("Edit").tap();
+	await button(/^Task completed Trigger/).tap();
+	await kind.selectOption("timer");
+	await kind.selectOption("event");
+	assert.equal(await page.getByLabel("Source project", { exact: true }).inputValue(), "__standalone__");
+	assert.equal(await page.getByLabel("Field", { exact: true }).inputValue(), "epoch");
+	assert.equal(await page.getByLabel("Value", { exact: true }).inputValue(), "1");
+	await kind.selectOption("timer");
+	await page.getByText("Upcoming runs").waitFor();
+	await button("Close Trigger").tap();
+	await button("Save changes").tap();
+	await page.getByText("Next run", { exact: true }).waitFor();
+	const timer = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.deepEqual(timer.trigger, { kind: "timer" });
+	assert.ok(timer.rrule && timer.timezone);
+	assert.equal(timer.approvalMode, created.approvalMode);
+	// The first timer PATCH committed. Another device changed the trigger
+	// before the phone recovered the original receipt.
+	await button("Edit").tap();
+	await prompt.fill("Updated on this phone.");
+	await page.evaluate(trigger => {
+		window.dropScheduleReceipt = true;
+		window.concurrentTrigger = trigger;
+	}, created.trigger);
+	await button("Save changes").tap();
+	await page.getByText(/Save unconfirmed/).waitFor();
+	await page.getByText("Listening", { exact: true }).waitFor();
+	const interrupted = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.ok(interrupted.requestId && !interrupted.trigger);
+	await button("Retry save").tap();
+	await prompt.waitFor({ state: "hidden" });
+	assert.deepEqual(await page.evaluate(() => window.scheduleWrites.slice(-2)), [interrupted, interrupted]);
+	await page.getByText("Listening", { exact: true }).waitFor();
+
+	// Losing the source must not strand a running attempt or queued work.
+	await page.evaluate(trigger => {
+		const definition = JSON.parse(sessionStorage.schedules).at(-1);
+		const run = { id: "in-flight", automationId: definition.id, scheduledFor: definition.createdAt,
+			revision: 1, attemptCount: 2, status: "running", source: "event", startedAt: definition.createdAt };
+		Object.assign(definition, { trigger, rrule: "", timezone: "", nextRunAt: "", latestRun: run });
+		window.taskSources = undefined;
+		window.controls = { definition, history: [run], writes: [] };
+		window.ordered("");
+	}, created.trigger);
+	await page.getByText("Source unavailable", { exact: true }).waitFor();
+	await shot("event-source-missing");
+	await page.evaluate(() => { window.sourceFailure = true; });
+	await button(/Running/).tap();
+	await page.getByText("What happened").waitFor();
+	await button("Stop run").tap();
+	await sheet.getByRole("button", { name: "Stop run", exact: true }).tap();
+	await page.getByText(/Cancelled · v1/).waitFor();
+	await back();
+	await page.getByText("Source unavailable", { exact: true }).waitFor();
+	assert.equal(await button(/^(Edit|Run now)$/).count(), 0);
+	await button("Pause").tap();
+	await sheet.getByRole("button", { name: "Pause", exact: true }).tap();
+	await page.waitForFunction(() => !window.controls.definition.enabled);
+	await button("Pause").waitFor({ state: "hidden" });
+	assert.equal(await button(/^(Edit|Resume)$/).count(), 0);
+	await button("Archive").tap();
+	await sheet.getByRole("button", { name: "Archive", exact: true }).tap();
+	await page.getByText(/No triggers are active/).waitFor();
+	const writes = await page.evaluate(() => window.controls.writes);
+	assert.deepEqual(writes.map(w => w.op), ["stopAutomationRun", "updateAutomation", "archiveAutomation"]);
+	assert.deepEqual(writes.map(w => w.args.body.expectedRevision), [4, 4, 5]);
+	assert.equal(writes[0].args.body.expectedAttempt, 2);
+	assert.equal(writes[1].args.body.enabled, false);
+	console.log("Event filters, trigger round trips, retry, unavailable source controls, stale samples, IME, scoped edits, checks pagination, task and inspector Back passed");
 }

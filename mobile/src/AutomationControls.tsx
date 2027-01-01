@@ -38,7 +38,8 @@ async function checkControl(client: PairedClient, target: Schedule, d: Decision,
 	return { run: body.run };
 }
 
-export function AutomationControls({ client, row, target, nav, agent, detail, host, edit, current }: {
+export function AutomationControls({ client, row, target, nav, agent, detail, host, edit, current, sourceUnavailable }: {
+	sourceUnavailable: boolean;
 	client?: PairedClient; row: Automation; target: Schedule; nav: Navigation; agent: ScheduledAgent;
 	detail?: AutomationDetailRecord; host: string; edit?: () => void; current: boolean;
 }) {
@@ -71,8 +72,9 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 			id: prior!.originalRunId, scheduledFor: prior!.originalScheduledFor, revision: prior!.originalRevision,
 		}), { watch: false });
 	const original = prior ? evidence.verified && evidence.value : detail;
-	const actions: Action[] = run ? runActions(run, !!row.archivedAt, !!detail.settings && (!run.retryOf || !!prior), !!detail.turn)
+	const available: Action[] = run ? runActions(run, !!row.archivedAt, !!detail.settings && (!run.retryOf || !!prior), !!detail.turn)
 		: row.archivedAt ? ["restore"] : ["run-now", "archive"];
+	const actions = sourceUnavailable ? available.filter(a => a === "stop" || a === "archive") : available;
 	const outdated = request && (request.automationId !== row.id || request.createdAt !== row.createdAt || request.runId !== run?.id ||
 		request.body.expectedRevision !== row.revision || request.body.expectedAttempt !== run?.attemptCount ||
 		!actions.includes(request.action));
@@ -169,6 +171,10 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 				{action === "retry" && detail && (original && original.settings ? <AttemptReview previous={detail} original={original} current={row} />
 					: <p>{evidence.error ? "Original evidence unavailable." : "Checking original evidence…"}</p>)}
 				{launch && <>
+					{event && action === "run-now" && <>
+						<strong>Manual input</strong>
+						<p className="hint">Run once with the saved instructions. No task event is attached. The poll position and future matches stay unchanged.</p>
+					</>}
 					<strong>Run settings</strong>
 					<p className="schedule-prompt">{row.prompt}</p>
 					<dl className="review-facts"><LaunchFacts row={row} agent={agent} effective={agent.policy.effective} /></dl>
@@ -180,7 +186,9 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 					{preview.value?.workerInstructions && <details><summary>Added by AO</summary>{preview.value.workerInstructions}</details>}
 					{(agent.issue || preview.error) && <p role="alert">{agent.issue || preview.error?.body?.message || "Couldn’t verify settings."}</p>}
 				</>}
-				<p className="hint">{effects(action, row)}</p>
+				{action === "run-now" && event ?
+					<small>{row.enabled ? "Listening stays on." : "Polling stays paused."} If another run is busy, this one waits.</small> :
+					<p className="hint">{effects(action, row)}</p>}
 				{stale && <p role="alert">{changed}</p>}
 				{edit && (agent.issue || error) && <button className="ghost" onClick={() => { close(); edit(); }}>Edit definition</button>}
 			</>}

@@ -28,14 +28,16 @@ export function validRun(run: AutomationRun) {
 
 function validSettings(row: Automation | AutomationVersion) {
 	return validOwner(row.projectId) && typeof row.enabled === "boolean" &&
-		[row.displayName, row.prompt, ...(row.trigger?.kind === "event" ? [] : [row.timezone, row.rrule])].every(value => typeof value === "string" && value.trim()) &&
+		(row.trigger === undefined || !!row.trigger && typeof row.trigger.kind === "string" &&
+			optional(row.trigger.source) && optional(row.trigger.scope)) &&
+		[row.displayName, row.prompt, ...(row.trigger && row.trigger.kind !== "timer" ? [] : [row.timezone, row.rrule])].every(value => typeof value === "string" && value.trim()) &&
 		(row.kind === "worker" || row.kind === "orchestrator") &&
 		[row.target, row.model, row.mode, row.effort, row.harness, row.accountId, row.templateId, row.useCase, row.approvalMode, row.memoryScope].every(optional) &&
 		(row.useMemories === undefined || typeof row.useMemories === "boolean");
 }
 
 export function validDefinition(row: Automation) {
-	return row && bridgeIdentifier(row.id) && date(row.createdAt) && (row.trigger?.kind === "event" || date(row.nextRunAt)) && validSettings(row) &&
+	return row && bridgeIdentifier(row.id) && date(row.createdAt) && (row.trigger && row.trigger.kind !== "timer" || date(row.nextRunAt)) && validSettings(row) &&
 		(row.latestRun === undefined || validRun(row.latestRun));
 }
 
