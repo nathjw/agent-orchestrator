@@ -194,7 +194,7 @@ export function previewInput(edit: Editing, caps: Capabilities): PreviewInput {
 	const { draft, base } = edit;
 	return {
 		...conversationChanges(draft, base),
-		...grantFields(draft.draftGrant, base?.draftGrant), ...workspaceFields(draft.projectId), automationId: base?.id, ...agentFields(draft),
+		...grantFields(draft.draftGrant, base?.draftGrant, draft.projectId !== base?.projectId), ...workspaceFields(draft.projectId), automationId: base?.id, ...agentFields(draft),
 		...(caps.checkpointMaxBytes && (draft.savedFile || base?.checkpointName) ? { checkpointName: draft.savedFile ?? "" } : {}),
 		count: draft.repeat !== "Interval" && caps.maxPreviewCount >= 7 ? 7 : 3,
 		...(!base || ruleChanged(edit) ? ruleInput(draft, base?.rrule) : {}),
@@ -251,9 +251,11 @@ export function rebase(edit: Editing, current: Automation, caps: Capabilities) {
 	if (draft.continueConversation !== initial.continueConversation || draft.compactAfterSuccess !== initial.compactAfterSuccess)
 		Object.assign(next.draft, conversationPolicy(draft));
 	if (draft.projectId !== initial.projectId) next.draft.projectId = draft.projectId;
-	if (next.draft.projectId !== current.projectId || current.projectId !== initial.projectId)
-		next.draft.draftGrant = undefined;
-	else if (!sameGrant(draft.draftGrant, initial.draftGrant)) next.draft.draftGrant = draft.draftGrant;
+	// A concurrent move brings its own grant. Only replay local permission
+	// edits in their original workspace, and require reselection on a new move.
+	if (next.draft.projectId !== current.projectId) next.draft.draftGrant = undefined;
+	else if (current.projectId === initial.projectId && !sameGrant(draft.draftGrant, initial.draftGrant))
+		next.draft.draftGrant = draft.draftGrant;
 	if (selectionChanged(edit)) next.draft = { ...next.draft, ...agentFields(draft) };
 	else if (draft.useMemories !== initial.useMemories || draft.memoryScope !== initial.memoryScope && next.draft.useMemories) {
 		next.draft.useMemories = draft.useMemories;
@@ -292,7 +294,7 @@ export function mutation(edit: Editing, preview?: Preview, confirmCheckpointGene
 		} };
 	}
 	return { id: base.id, body: {
-		requestId, expectedRevision: base.revision, ...grantFields(draft.draftGrant, base.draftGrant),
+		requestId, expectedRevision: base.revision, ...grantFields(draft.draftGrant, base.draftGrant, draft.projectId !== base.projectId),
 		...conversationChanges(draft, base),
 		...(draft.savedFile !== initial.savedFile && { checkpointName: draft.savedFile ?? "" }),
 		...(enabled !== initial.enabled && { enabled }),

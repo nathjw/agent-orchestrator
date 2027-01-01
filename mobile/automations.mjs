@@ -213,6 +213,7 @@ export function automationHost() {
 		}
 		if (op === "previewAutomation") {
 			const input = args.body;
+			if (window.proposals) window.lastPreview = input;
 			const original = rows.find(row => row.id === input.automationId);
 			if (input.rrule?.includes("INVALID")) reply({ status: 400, body: { message: "Invalid schedule" } });
 			else reply({ status: 200, body: { repositories: input.projectId ? repositories : undefined, anchor: morning.createdAt, timezone: input.timezone ?? original?.timezone,
@@ -240,7 +241,7 @@ export function automationHost() {
 				...(input.target === "standalone" ? { projectId: "" } : {}),
 				...(input.confirmCheckpointGeneration !== undefined && { checkpointGeneration: input.confirmCheckpointGeneration + 1 }),
 				id: current?.id ?? "new-" + rows.length, revision: (current?.revision ?? 0) + 1 };
-			if (input.revokeDraftGrant) delete automation.draftGrant;
+			if (input.revokeDraftGrant || current && input.target && automation.projectId !== current.projectId && !input.draftGrant) delete automation.draftGrant;
 			if (automation.trigger?.kind === "event") Object.assign(automation, { timezone: "", rrule: "", nextRunAt: "" });
 			if (automation.trigger?.kind === "timer") { delete automation.trigger; automation.nextRunAt = morning.nextRunAt; }
 			if (!prior) save([...rows.filter(row => row.id !== automation.id), automation]);
@@ -1690,7 +1691,10 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 	await page.getByText(/Drafts only .*lab-0/).first().waitFor();
 	await button("Edit").tap();
 	await page.getByRole("textbox", { name: "Title", exact: true }).fill("Updated digest");
-	await page.addInitScript(() => { window.proposals = window.inspection = window.codexOnly = true; });
+	await page.addInitScript(() => {
+		window.proposals = window.inspection = window.codexOnly = true;
+		if (sessionStorage.lostProposalReceipt) window.lostTimerReceipt = JSON.parse(sessionStorage.lostProposalReceipt);
+	});
 	const reopenLegacy = async pending => {
 		await page.waitForFunction(async pending => {
 			const { handle } = JSON.parse(sessionStorage.view);
@@ -1719,11 +1723,32 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 	const change = await page.evaluate(() => window.scheduleWrites.at(-1));
 	assert.equal(change.displayName, "Updated digest");
 	assert.ok(!("draftGrant" in change || "revokeDraftGrant" in change));
+	// The latest definition is now Off, but replay must return the exact
+	// receipt from the previous revision, which still had draft access.
+	await page.evaluate(() => {
+		const rows = JSON.parse(sessionStorage.schedules);
+		sessionStorage.lostProposalReceipt = JSON.stringify(rows.at(-1));
+		delete rows.at(-1).draftGrant;
+		rows.at(-1).revision++;
+		rows.at(-1).requestId = "other-client";
+		sessionStorage.schedules = JSON.stringify(rows);
+	});
 	await reopenLegacy(true);
 	await button("Retry save").tap();
 	await button("Edit").waitFor();
 	assert.deepEqual(await page.evaluate(() => window.scheduleWrites), [change]);
 
+	const restoreAccess = async () => {
+		await page.evaluate(grant => {
+			const rows = JSON.parse(sessionStorage.schedules);
+			const latest = rows.at(-1);
+			Object.assign(latest, { revision: latest.revision + 1, draftGrant: grant, model: grant.lead.agentConfig.model });
+			sessionStorage.schedules = JSON.stringify(rows);
+			window.ordered("");
+		}, sent.draftGrant);
+		await page.getByText(/Drafts only .*lab-0/).first().waitFor();
+	};
+	await restoreAccess();
 	await button("Edit").tap();
 	await page.getByRole("textbox", { name: "Instructions", exact: true }).fill("Keep this prompt.");
 	await page.evaluate(() => {
@@ -1740,7 +1765,27 @@ async function checkProposals({ page, button, back, shot, unfold, before }) {
 	await button("Edit").waitFor();
 	const rebased = await page.evaluate(() => window.scheduleWrites.at(-1));
 	assert.equal(rebased.prompt, "Keep this prompt.");
-	assert.equal(rebased.expectedRevision, 5);
+	assert.equal(rebased.expectedRevision, 7);
 	assert.ok(!("draftGrant" in rebased || "revokeDraftGrant" in rebased));
-	console.log("Draft access, effort, receipt deletion, revocation, legacy edit and retry, concurrent revocation passed");
+	// The fixed phone clock makes the reselected grant byte-for-byte
+	// identical, including the default expiry.
+	await restoreAccess();
+	await button("Edit").tap();
+	await button(/^No repository Temporary folder/).tap();
+	await button("Project").tap();
+	await panel.getByRole("combobox", { name: "Project" }).selectOption("lab-0");
+	await panel.getByText("upstream/release/v2").waitFor();
+	await tick.tap();
+	await button(/^Work items Off/).tap();
+	await toggle.tap();
+	await page.getByLabel("Destination lane", { exact: true }).selectOption("survey");
+	await tick.tap();
+	await button("Save changes").tap();
+	assert.deepEqual(await page.evaluate(() => window.lastPreview.draftGrant), sent.draftGrant);
+	await button("Change workspace").tap();
+	await button("Edit").waitFor();
+	const move = await page.evaluate(() => window.scheduleWrites.at(-1));
+	assert.equal(move.projectId, "lab-0");
+	assert.deepEqual(move.draftGrant, sent.draftGrant);
+	console.log("Draft access, effort, receipt deletion, revocation, legacy replay, concurrent revocation and workspace reselection passed");
 }

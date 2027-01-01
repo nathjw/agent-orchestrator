@@ -1,3 +1,4 @@
+import { localExpiry } from "../../../../packages/product-ui/src/schedule-drafts";
 import { ScheduleContext } from "../../../../packages/product-ui/src/ScheduleContext";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
@@ -3252,4 +3253,44 @@ it("can revoke alone when the saved login is gone, without bypassing checks on o
 	await user.click(button("Save changes"));
 	await screen.findByText("Next run");
 	expect(writes).toEqual([{ requestId: expect.any(String), expectedRevision: 1, revokeDraftGrant: true }]);
+});
+
+it("sends an identical grant in preview and PATCH after reselecting the lane in the new workspace", async () => {
+	const saved = { ...grant, maxDrafts: 1, expiresAt: "2099-01-01T00:00:00.000Z" };
+	const { user, previews, writes } = await authoring({ ...standalone, draftGrant: saved }, grantCaps);
+	await user.click(button("Edit"));
+	await user.click(button("Project"));
+	await user.click(button("Choose project"));
+	await user.click(await screen.findByRole("menuitem", { name: /Demo · demo/ }));
+	const toggle = screen.getByRole("switch", { name: "Create work items" });
+	expect(toggle).not.toBeChecked();
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(toggle);
+	await waitFor(() => expect(button("Destination lane")).toBeEnabled());
+	await user.click(button("Destination lane"));
+	await user.click(await screen.findByRole("menuitem", { name: /Maintenance · Paused/ }));
+	input("Expires (local time)", localExpiry(saved.expiresAt));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	const expected = { target: "worktree", projectId: "demo", draftGrant: saved };
+	expect(previews.at(-1)).toMatchObject(expected);
+	await user.click(button("Save changes"));
+	await user.click(button("Change workspace"));
+	await screen.findByText("Next run");
+	expect(writes[0]).toMatchObject(expected);
+});
+
+it("keeps the latest workspace grant in a title-only PATCH after a concurrent move", async () => {
+	const { user, server, writes } = await authoring(standalone, grantCaps);
+	await user.click(button("Edit"));
+	input("Name", "Renamed");
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	server.item = { ...standalone, projectId: "demo", target: "worktree", revision: 2, draftGrant: grant };
+	server.save.mockResolvedValueOnce(json({ code: "AUTOMATION_REVISION_CONFLICT", message: "Changed" }, 409));
+	await user.click(button("Save changes"));
+	await user.click(await screen.findByRole("button", { name: "Apply my edits to latest" }));
+	await waitFor(() => expect(button("Save changes")).toBeEnabled());
+	await user.click(button("Save changes"));
+	await screen.findByText("Next run");
+	expect(writes[1]).toEqual({ displayName: "Renamed", requestId: expect.any(String), expectedRevision: 2 });
+	expect(server.item.draftGrant).toEqual(grant);
 });

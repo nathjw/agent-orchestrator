@@ -45,7 +45,10 @@ export function sameGrant(a?: DraftGrant, b?: DraftGrant) {
 	return key(a) === key(b);
 }
 
-export function grantFields(next?: DraftGrant, base?: DraftGrant) {
+export function grantFields(next?: DraftGrant, base?: DraftGrant, workspaceChanged = false) {
+	// The daemon clears the old grant on a move. An explicit reselection
+	// must travel with both preview and save even when every value matches.
+	if (workspaceChanged && next) return { draftGrant: next };
 	if (sameGrant(next, base)) return {};
 	return next ? { draftGrant: next } : { revokeDraftGrant: true };
 }

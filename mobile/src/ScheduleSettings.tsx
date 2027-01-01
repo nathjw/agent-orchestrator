@@ -16,7 +16,7 @@ import type { ScheduledAgent } from "./scheduledAgent";
 import { LaunchFacts } from "./AutomationVersions";
 import { agentName, join } from "./WorkFacts";
 import { scheduleClock, scheduleLabel } from "./automationModel";
-import { activeEvent, days, modes, ruleText, type Repeat, type ScheduleDraft, type Timing } from "./schedule";
+import { activeEvent, days, modes, ruleText, unknownPendingGrant, type Repeat, type ScheduleDraft, type Timing } from "./schedule";
 import type { SettingSection } from "./BriefEditor";
 import { Sheet } from "./Surface";
 import { ReadState } from "./Status";
@@ -232,7 +232,7 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 		{ name: "Workspace", summary: draft.projectId === null ? "Choose project" : draft.projectId || "No repository",
 			detail: draft.projectId === null ? "Select a workspace" : join(draft.projectId ? "Private checkout" : "Temporary folder", conversation.title),
 			fields: <WorkspaceSettings {...settings} /> },
-		...(c.draftGrantHostId || draft.draftGrant ? [{ name: "Work items" as const, summary: "Work items",
+		...(!unknownPendingGrant(draft) && (c.draftGrantHostId || draft.draftGrant) ? [{ name: "Work items" as const, summary: "Work items",
 			detail: draft.draftGrant ? join("Drafts only", draft.draftGrant.projectId, draft.draftGrant.laneId) : "Off",
 			fields: <DraftSettings c={c} owner={draft.projectId === undefined ? "" : draft.projectId} agent={agent} access={access}
 				refresh={settings.refresh} grant={draft.draftGrant} change={draftGrant => settings.change({ ...draft, draftGrant })} /> }] : []),

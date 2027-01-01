@@ -126,8 +126,15 @@ export function initialDraft(c: AutomationCapabilities, row?: Automation, source
 		base: row && { grant: row.draftGrant ?? null, event: !!event, projectId: row.projectId, revision: row.revision, rrule: row.rrule, timezone: row.timezone } };
 }
 
+// A pre-grant phone update left permissions untouched in the same
+// workspace. Its replay can predate a later grant or revocation.
+export function unknownPendingGrant({ base, pending, projectId = "", draftGrant }: ScheduleDraft) {
+	return !!base && !!pending && base.grant === undefined && pending.grantChange === undefined &&
+		draftGrant === undefined && projectId === (base.projectId ?? "");
+}
+
 export function restoreGrant(draft: ScheduleDraft, row?: Automation): ScheduleDraft {
-	if (!row || !draft.base || draft.base.grant !== undefined) return draft;
+	if (!row || !draft.base || draft.base.grant !== undefined || unknownPendingGrant(draft)) return draft;
 	const sameScope = (draft.projectId ?? "") === row.projectId && (draft.base.projectId ?? "") === row.projectId;
 	return { ...draft, base: { ...draft.base, grant: row.draftGrant ?? null },
 		draftGrant: sameScope ? draft.draftGrant ?? row.draftGrant : undefined };

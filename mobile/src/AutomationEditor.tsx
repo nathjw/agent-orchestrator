@@ -20,7 +20,7 @@ import { join } from "./WorkFacts";
 import { HostError, type Automation, type AutomationPreview, type PairedClient, type PreviewFields } from "./client";
 import { useLive, useWriteState } from "./discovery";
 import { activeEvent, capabilities, changes, checkReceipt, editable, initialDraft, modes, previewSchedule, selectionOf,
-	onlyRevoking, rebaseSchedule, restoreGrant, ruleText, scheduleIssue, writingIssue, type ScheduleDraft } from "./schedule";
+	onlyRevoking, rebaseSchedule, restoreGrant, unknownPendingGrant, ruleText, scheduleIssue, writingIssue, type ScheduleDraft } from "./schedule";
 import { bridgeIdentifier, useConversationSource, type Schedule } from "./automationModel";
 import { classify } from "./writes";
 
@@ -186,7 +186,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 	const trigger = event && buildTrigger(event, entry);
 	const triggers = entries?.length || event ? { client, sources: entries ?? [], automationId: target?.automationId } : undefined;
 	const access = useDraftAccess(client, c, projectId, draft.draftGrant);
-	const grantChange = grantFields(draft.draftGrant, row?.draftGrant);
+	const grantChange = grantFields(draft.draftGrant, row?.draftGrant, switched);
 	const invalid = (!pending && access.issue) || chatProblem?.message || fileError || (event ? !event.scope ? "Choose a source project." : !entry ? "Source unavailable. Refresh host support." :
 		!trigger ? "Choose a valid value for each filter or remove it." : undefined : c && scheduleIssue(c, timing));
 	const changed = changes(draft);
@@ -290,7 +290,8 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 					enabled: draft.enabled, ...(trigger ? { trigger } : { timezone: timing.timezone, rrule: attempt.rrule! }) } }, guard, signal, dispatched);
 			const receipt = checkReceipt(result.body.automation, row, project);
 			if (signal.aborted || client.signal.aborted || guard.continuity !== client.continuity) return;
-			if (!sameGrant(receipt.draftGrant, draft.draftGrant) || !!receipt.continueConversation !== policy.continueConversation || !!receipt.compactAfterSuccess !== policy.compactAfterSuccess ||
+			if (!unknownPendingGrant(draft) && !sameGrant(receipt.draftGrant, draft.draftGrant) ||
+				!!receipt.continueConversation !== policy.continueConversation || !!receipt.compactAfterSuccess !== policy.compactAfterSuccess ||
 				attempt.checkpointName !== undefined && (receipt.checkpointName || "") !== attempt.checkpointName ||
 				receipt.displayName !== body.displayName || receipt.prompt !== body.prompt || (trigger ?
 				!taskTrigger(receipt.trigger, verified) || JSON.stringify(eventDraft(receipt.trigger)) !== JSON.stringify(eventDraft(trigger)) :

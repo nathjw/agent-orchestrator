@@ -10,6 +10,8 @@ it("keeps approval out of the opt-in, requires an explicit destination and revok
 	expect(draftPermission()).toMatch(/off/);
 	expect(newGrant("host", "")).toMatchObject({ projectId: "", laneId: "" });
 	expect(grantFields(grant, { ...grant })).toEqual({});
+	expect(grantFields(grant, { ...grant }, true)).toEqual({ draftGrant: grant });
+	expect(grantFields(undefined, undefined, true)).toEqual({});
 	expect(grantFields(undefined, grant)).toEqual({ revokeDraftGrant: true });
 	expect(grantIssue(caps, "", grant, lanes)).toBeUndefined();
 	expect(grantIssue(caps, "other", grant, lanes)).toMatch(/workspace/);

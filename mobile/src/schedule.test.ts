@@ -3,7 +3,7 @@ import type { EventEntry } from "./client";
 import { expect, it } from "vitest";
 import { scheduleReview } from "../../packages/product-ui/src/schedule-workspace";
 import type { Automation, AutomationCapabilities } from "./client";
-import { activeEvent, available, canPauseTaskTrigger, changes, checkReceipt, editable, initialDraft, onlyRevoking, rebaseSchedule, restoreGrant, modes, ruleText, scheduleIssue, writingIssue } from "./schedule";
+import { activeEvent, available, canPauseTaskTrigger, changes, checkReceipt, editable, initialDraft, onlyRevoking, rebaseSchedule, restoreGrant, unknownPendingGrant, modes, ruleText, scheduleIssue, writingIssue } from "./schedule";
 
 const profile = { useMemories: false, memoryScope: "", harness: "codex", model: "demo", accountId: "work", approvalModes: ["default"], memoryStatus: "unconfigured", approvalMode: "default" };
 const c: AutomationCapabilities = {
@@ -155,5 +155,10 @@ it("distinguishes legacy settings and retries from explicit Off across checkpoin
 	const pending = { requestId: "once" };
 	const retry = restoreGrant({ ...draft, pending }, { ...granted, revision: row.revision + 1 });
 	expect(retry.pending).toEqual(pending);
-	expect(retry.draftGrant).toEqual(granted.draftGrant);
+	expect(unknownPendingGrant(retry)).toBe(true);
+	expect(unknownPendingGrant(restoreGrant(retry, { ...row, revision: row.revision + 2 }))).toBe(true);
+	expect(unknownPendingGrant({ ...retry, projectId: "lab" })).toBe(false);
+	expect(unknownPendingGrant({ ...off, pending })).toBe(false);
+	expect(unknownPendingGrant({ ...retry, pending: { ...pending, grantChange: {} } })).toBe(false);
+	expect(unknownPendingGrant({ ...retry, base: undefined })).toBe(false);
 });
