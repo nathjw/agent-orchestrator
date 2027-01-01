@@ -33,6 +33,7 @@ const (
 // canonical; Timezone preserves the wall-clock intent used to advance it.
 type Automation struct {
 	ContinueConversation bool                `json:"continueConversation,omitempty"`
+	CompactAfterSuccess  bool                `json:"compactAfterSuccess,omitempty"`
 	CheckpointName       string              `json:"checkpointName,omitempty"`
 	CheckpointGeneration int64               `json:"checkpointGeneration,omitempty"`
 	CheckpointHead       *CheckpointManifest `json:"checkpointHead,omitempty"`
@@ -165,6 +166,7 @@ type AutomationRunPage struct {
 // AutomationVersion contains only user configuration, independent of scheduler progress.
 type AutomationVersion struct {
 	ContinueConversation bool   `json:"continueConversation,omitempty"`
+	CompactAfterSuccess  bool   `json:"compactAfterSuccess,omitempty"`
 	CheckpointName       string `json:"checkpointName,omitempty"`
 
 	Trigger      *AutomationTrigger `json:"trigger,omitempty"`
@@ -207,6 +209,8 @@ const (
 // AutomationAgent describes host-specific Chat capabilities, independent of login.
 type AutomationAgent struct {
 	ContinueConversation                 bool
+	CompactAfterSuccess                  bool
+	CompactionUnavailable                string
 	ContinuationUnavailable              string
 	Harness                              AgentHarness
 	ApprovalModes                        []PermissionMode

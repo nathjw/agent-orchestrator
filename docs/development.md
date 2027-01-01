@@ -393,10 +393,29 @@ ChatGPT account. An API key alone still works for fresh runs. Before forking,
 Codex verifies every retained prompt and full final answer in order against
 the cumulative digest of the committed exchanges.
 
-Missing, compacted or incomplete history blocks reuse. If the provider
-compacts a run or reroutes its turn to a different model, the run fails at
-`checkpoint-ineligible` and the previous checkpoint remains available.
-Only `checkpoint-finalize` failures allow a retry without another run.
+Full continuation is the default when continuation is on. Missing or
+incomplete history, an unsolicited provider compaction or a rerouted turn
+cannot replace the last good checkpoint.
+
+To opt in to compaction, check `agents[].compactAfterSuccess`. If unavailable,
+see `compactionUnavailable` and check `continueConversation` independently.
+Pass `"compactAfterSuccess": true` with continuation enabled on preview and
+save. The same Chat agent and login compact the new candidate after a successful
+answer. Compaction may lose earlier details. It leaves AO memory files, Use
+memories and approval settings alone. PATCH with `"compactAfterSuccess": false`
+to keep the selected checkpoint and skip compaction on future runs. This cannot
+restore details already removed. Turning off continuation also clears the option.
+
+Inspect the run's `checkpoint.compaction` for the operation ID and status.
+While `compacting`, a start reply alone cannot advance the conversation or file.
+AO waits for the provider turn to complete and verifies its compaction marker.
+After a restart, AO checks durable evidence or reads the same surviving Codex
+host without sending another request to compact. If completion remains unknown
+after five minutes, AO fails the step and retains the previous checkpoint.
+Stopping a run or receiving a request for human input also blocks publication.
+A `compacted` receipt still requires successful file validation and a single
+commit of both pointers. For `checkpoint-finalize` failures, use
+`retry-finalization` to commit the result without repeating work or compaction.
 
 The definition's `checkpoint.conversationInput` and the run's
 `checkpoint.conversationInput` and `conversationOutput` identify the source
@@ -409,7 +428,7 @@ the prompt, permissions or memory choice as well. Disabling AO memories
 stops new injection. It cannot erase information in retained turns.
 
 Run `go test ./internal/daemon ./internal/adapters/chatdriver/codexappserver
--run 'AutomationConversation|ConversationCheckpointProtocol'` in `backend`
+-run 'AutomationConversation|AutomationCompaction|ConversationCheckpoint'` in `backend`
 for the isolated scheduler and recorded protocol checks.
 
 #### Named checkpoint API

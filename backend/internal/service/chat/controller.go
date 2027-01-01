@@ -3873,6 +3873,11 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		return c.store.ReconcileSpanningPlans(ctx, c.conversation.ID, now)
 
 	case ports.ChatEventModelRerouted:
+		// A nested agent shares the wire but cannot change the scheduled
+		// candidate's effective model. The event remains in the archive.
+		if c.scheduled != nil && event.ProviderConversationID != "" && event.ProviderConversationID != c.conv.ProviderConversationID() {
+			return nil
+		}
 		// A correction to a claim AO has already made. The composer names the model it
 		// is sending to, so a substitution nobody recorded leaves every later reading
 		// of the turn attributing the answer to a model that did not produce it.

@@ -108,10 +108,10 @@ const (
 )
 
 func newConn(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequestHandler) *conn {
-	return newConnAt(w, r, log, onReq, 0)
+	return newConnAt(w, r, log, onReq, 0, nil)
 }
 
-func newConnAt(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequestHandler, nextID int64) *conn {
+func newConnAt(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequestHandler, nextID int64, observe func(frame)) *conn {
 	c := &conn{
 		w:                 w,
 		log:               log,
@@ -123,7 +123,7 @@ func newConnAt(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequ
 	}
 	c.nextID.Store(nextID)
 	go c.relayNotifications()
-	go c.readLoop(r)
+	go c.readLoop(r, observe)
 	return c
 }
 
@@ -186,7 +186,7 @@ func (c *conn) err() error {
 	}
 }
 
-func (c *conn) readLoop(r io.Reader) {
+func (c *conn) readLoop(r io.Reader, observe func(frame)) {
 	defer func() {
 		c.mu.Lock()
 		c.closed = true
@@ -223,6 +223,11 @@ func (c *conn) readLoop(r io.Reader) {
 			continue
 		}
 
+		// Observe in wire order before an asynchronous handler can refuse
+		// a request or a later response can complete verification.
+		if observe != nil && f.Method != "" {
+			observe(f)
+		}
 		switch {
 		case f.ID != nil && f.Method != "":
 			go c.answer(serverRequest{ID: *f.ID, Method: f.Method, Params: f.Params})

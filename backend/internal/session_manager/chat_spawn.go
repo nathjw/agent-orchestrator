@@ -305,6 +305,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		CheckLaunchApproval:     in.cfg.ExpectedApprovalMode != "",
 		AutomationInvocation:    in.cfg.AutomationInvocation,
 		ContinueConversation:    in.cfg.ContinueConversation,
+		CompactAfterSuccess:     in.cfg.CompactAfterSuccess,
 		SystemPrompt:            in.systemPrompt,
 		ForkHandoffNote:         forkHandoffNote,
 		ForkFirstStart:          in.cfg.Fork != nil && in.cfg.Fork.PrepareChat != nil,

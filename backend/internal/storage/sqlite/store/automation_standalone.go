@@ -102,6 +102,15 @@ func (s *Store) CaptureAutomationTurn(ctx context.Context, turn domain.Automatio
 		if turn.TurnID != "" && turn.TurnID != run.ChatTurnID {
 			return domain.ErrSessionChanged
 		}
+		// The assigned answer is immutable. A later request for human input
+		// invalidates the candidate, even if provider completion races the denial.
+		if run.TurnResult != "" && turn.Error == domain.AutomationInteractionFailure && run.SessionID != nil && *run.SessionID == turn.SessionID && run.Status == domain.AutomationRunRunning {
+			m := automationRunFromGen(run).Checkpoint
+			if m != nil && m.Compaction != nil {
+				m.Compaction.Status = "failed"
+				return saveManifest(ctx, q, run.ID, m)
+			}
+		}
 		turn.TurnID = run.ChatTurnID
 		rows, err := q.ListSessionArtifacts(ctx, turn.SessionID)
 		if err != nil {
@@ -154,6 +163,9 @@ func (s *Store) RecordAutomationStage(ctx context.Context, run domain.Automation
 				}
 			} else if m.Status != "missing" && m.Status != "superseded" {
 				m.Status = "failed"
+				if m.Compaction != nil && m.Compaction.Status != "compacted" {
+					m.Compaction.Status = "failed"
+				}
 			}
 			return saveManifest(ctx, q, row.ID, m)
 		})

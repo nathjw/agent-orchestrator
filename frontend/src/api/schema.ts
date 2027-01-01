@@ -6894,6 +6894,9 @@ export interface components {
         AutomationAgentResponse: {
             /** @description Select explicitly. Codex default means Full access. An empty list means this agent cannot run unattended. */
             approvalModes: string[];
+            /** @description Supports verified compaction after a continued Chat run. */
+            compactAfterSuccess?: boolean;
+            compactionUnavailable?: string;
             continuationUnavailable?: string;
             /** @description Supports verified conversation-only forks. Codex requires a signed-in ChatGPT login. Provider context limits apply. */
             continueConversation?: boolean;
@@ -6941,6 +6944,16 @@ export interface components {
             /** @description Use target worktree with a projectId and a scheduled Chat agent. Each run fetches the configured default branch for the root and every registered child. Local changes are discarded. */
             worktree: boolean;
         };
+        AutomationCheckpointCompaction: {
+            operationId?: string;
+            providerTurnId?: string;
+            /** @description Verified directly on the surviving provider after losing the controller. */
+            recovered?: boolean;
+            /** Format: date-time */
+            startedAt?: null | string;
+            /** @enum {string} */
+            status: "requested" | "compacting" | "compacted" | "failed";
+        };
         AutomationCheckpointPreviewResponse: {
             checkpoint: components["schemas"]["AutomationCheckpointResponse"];
             /** @description Untrusted UTF-8 text of the verified current version. Absent for empty or missing state. */
@@ -6958,6 +6971,7 @@ export interface components {
             version: number;
         };
         AutomationCheckpointResponse: {
+            compaction?: components["schemas"]["AutomationCheckpointCompaction"];
             conversationInput?: components["schemas"]["AutomationConversationCheckpointRef"];
             conversationOutput?: components["schemas"]["AutomationConversationCheckpointRef"];
             /**
@@ -7041,6 +7055,8 @@ export interface components {
             checkpointGeneration?: number;
             /** @description Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection. */
             checkpointName?: string;
+            /** @description Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction. */
+            compactAfterSuccess?: boolean;
             /** @description Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history. */
             continueConversation?: boolean;
             /** Format: date-time */
@@ -7203,6 +7219,8 @@ export interface components {
             automationId: string;
             /** @description Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection. */
             checkpointName?: string;
+            /** @description Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction. */
+            compactAfterSuccess?: boolean;
             /** @description Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history. */
             continueConversation?: boolean;
             displayName: string;
@@ -8809,6 +8827,8 @@ export interface components {
             approvalMode?: string;
             /** @description Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection. */
             checkpointName?: string;
+            /** @description Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction. */
+            compactAfterSuccess?: boolean;
             /** @description Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history. */
             continueConversation?: boolean;
             cron?: string;
@@ -10062,6 +10082,8 @@ export interface components {
             automationId?: string;
             /** @description Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection. */
             checkpointName?: null | string;
+            /** @description Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction. */
+            compactAfterSuccess?: null | boolean;
             /** @description Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history. */
             continueConversation?: null | boolean;
             /** @description Defaults to five future instants. */
@@ -11932,6 +11954,8 @@ export interface components {
             approvalMode?: null | string;
             /** @description Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection. */
             checkpointName?: null | string;
+            /** @description Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction. */
+            compactAfterSuccess?: null | boolean;
             /** @description Required to change checkpoint policy or change the task or recipient of retained state. Copy the current generation. */
             confirmCheckpointGeneration?: null | number;
             /** @description Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history. */

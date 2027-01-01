@@ -429,8 +429,9 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 			return nil
 		}
 		return []ports.ChatEvent{{
-			Kind:           ports.ChatEventModelRerouted,
-			ProviderTurnID: p.TurnID,
+			Kind:                   ports.ChatEventModelRerouted,
+			ProviderConversationID: p.ThreadID,
+			ProviderTurnID:         p.TurnID,
 			Reroute: &ports.ChatModelReroute{
 				FromModel: p.FromModel,
 				ToModel:   p.ToModel,

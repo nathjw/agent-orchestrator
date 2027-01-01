@@ -61,7 +61,12 @@ function summary(run: Run, detail?: RunDetail) {
 	if (launchFailed(run)) return run.stage === "provision" ? "Worker setup failed. No agent start was confirmed." : "Launch failed. The agent did not start.";
 	switch (outcome(run, detail)) {
 		case "Skipped": return "This occurrence was skipped.";
-		case "Cancelled": return detail?.turn ? "The assigned turn was cancelled. No successful result was recorded." : "The run was cancelled.";
+		case "Cancelled":
+			if (detail?.turn?.outcome === "cancelled") return "The assigned turn was cancelled. No successful result was recorded.";
+			if (detail?.turn?.outcome === "completed") return run.checkpoint
+				? "The run was cancelled after the worker finished. The checkpoint was not updated."
+				: "The run was cancelled after the worker finished.";
+			return "The run was cancelled.";
 		case "Failed": return detail?.turn?.error || (run.errorMessage
 			? "The run failed. See diagnostics for the recorded error." : "The run failed. No reason was recorded.");
 		case "Completed": return "The session ended. The task outcome is unavailable.";

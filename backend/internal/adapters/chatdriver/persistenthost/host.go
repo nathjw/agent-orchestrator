@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 )
@@ -147,6 +148,10 @@ type CodexDefaults struct {
 	ThreadID string `json:"threadId"`
 	Model    string `json:"model"`
 	Effort   string `json:"effort"`
+	// Replay frames are consumed by the first reconnect. Keep disqualifying
+	// evidence for later probes even if that attachment dies before saving it.
+	Rerouted             bool `json:"rerouted,omitempty"`
+	InteractionRequested bool `json:"interactionRequested,omitempty"`
 }
 
 // Transport is one authenticated attachment to a persistent provider host.
@@ -1028,6 +1033,15 @@ func (h *host) detach(conn net.Conn) {
 // they must not also enter the generic detached buffer.
 func (h *host) deliverProviderFrameLocked(frame []byte, retainedByACP bool) {
 	if requestID, ok := serverRequestID(frame); ok && !retainedByACP {
+		if d := h.codexDefaults; d != nil && !d.InteractionRequested {
+			var req struct {
+				Method string
+				Params json.RawMessage
+			}
+			if json.Unmarshal(frame, &req) == nil {
+				d.InteractionRequested = CodexInteractionForThread(req.Method, req.Params, d.ThreadID)
+			}
+		}
 		if _, exists := h.pendingRequests[requestID]; !exists {
 			h.pendingRequests[requestID] = &pendingRequest{frame: append([]byte(nil), frame...)}
 			h.pendingOrder = append(h.pendingOrder, requestID)
@@ -1093,6 +1107,9 @@ func (h *host) forwardProvider(stdout io.Reader) error {
 			if h.threadOpenRequest != "" {
 				h.observeThreadOpenLocked(frame)
 			}
+			if h.codexDefaults != nil && bytes.Contains(frame, []byte("model/rerouted")) {
+				h.observeRerouteLocked(frame)
+			}
 			retainedByACP := false
 			if h.acp != nil {
 				var relayErr error
@@ -1117,6 +1134,36 @@ func (h *host) forwardProvider(stdout io.Reader) error {
 		if err != nil {
 			return err
 		}
+	}
+}
+
+// CodexInteractionForThread identifies human decisions before a refusal
+// removes the request from the replay queue. Unscoped decisions fail closed.
+func CodexInteractionForThread(method string, params json.RawMessage, threadID string) bool {
+	switch method {
+	case codexproto.MethodItemCommandExecutionRequestApproval, codexproto.MethodItemFileChangeRequestApproval,
+		codexproto.MethodItemPermissionsRequestApproval, codexproto.MethodItemToolRequestUserInput,
+		codexproto.MethodMcpServerElicitationRequest, codexproto.MethodApplyPatchApproval, codexproto.MethodExecCommandApproval:
+		var scope struct{ ThreadID, ConversationID string }
+		if json.Unmarshal(params, &scope) != nil {
+			return true
+		}
+		return scope.ThreadID == threadID || scope.ConversationID == threadID || scope.ThreadID == "" && scope.ConversationID == ""
+	}
+	return false
+}
+
+func (h *host) observeRerouteLocked(frame []byte) {
+	var event struct {
+		Method string
+		Params struct{ ThreadID, ToModel string }
+	}
+	if json.Unmarshal(frame, &event) != nil || event.Method != "model/rerouted" {
+		return
+	}
+	d := h.codexDefaults
+	if (event.Params.ThreadID == "" || event.Params.ThreadID == d.ThreadID) && event.Params.ToModel != d.Model {
+		d.Rerouted = true
 	}
 }
 

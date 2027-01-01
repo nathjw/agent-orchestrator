@@ -392,6 +392,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSteerConversationResponse":                 "SteerConversationResponse",
 	"ControllersSteerOrSendConversationResponse":           "SteerOrSendConversationResponse",
 	"ControllersPromoteQueuedTurnResponse":                 "PromoteQueuedTurnResponse",
+	"DomainCheckpointCompaction":                           "AutomationCheckpointCompaction",
 	"DomainConversationCheckpointRef":                      "AutomationConversationCheckpointRef",
 	"DomainCheckpointRef":                                  "AutomationCheckpointRef",
 	"ControllersAutomationCheckpointParam":                 "AutomationCheckpointParam",

@@ -2528,6 +2528,7 @@ type InstallStatusResponse = systeminstall.Job
 
 // AutomationCheckpointResponse keeps state references separate from reports.
 type AutomationCheckpointResponse struct {
+	Compaction         *domain.CheckpointCompaction      `json:"compaction,omitempty"`
 	ConversationInput  *domain.ConversationCheckpointRef `json:"conversationInput,omitempty"`
 	ConversationOutput *domain.ConversationCheckpointRef `json:"conversationOutput,omitempty"`
 	Name               string                            `json:"name"`
@@ -2576,6 +2577,8 @@ type AutomationCapabilitiesQuery struct {
 type AutomationAgentResponse struct {
 	MemoryKey               string   `json:"memoryKey,omitempty" description:"Ephemeral launch memory review key for this agent and workspace."`
 	ContinueConversation    bool     `json:"continueConversation,omitempty" description:"Supports verified conversation-only forks. Codex requires a signed-in ChatGPT login. Provider context limits apply."`
+	CompactAfterSuccess     bool     `json:"compactAfterSuccess,omitempty" description:"Supports verified compaction after a continued Chat run."`
+	CompactionUnavailable   string   `json:"compactionUnavailable,omitempty"`
 	ContinuationUnavailable string   `json:"continuationUnavailable,omitempty"`
 	Harness                 string   `json:"harness"`
 	ApprovalModes           []string `json:"approvalModes" description:"Select explicitly. Codex default means Full access. An empty list means this agent cannot run unattended."`
@@ -2628,6 +2631,7 @@ type AutomationCronCapabilities struct {
 // PreviewAutomationRequest accepts a new schedule or a partial edit.
 type PreviewAutomationRequest struct {
 	ContinueConversation *bool   `json:"continueConversation,omitempty" description:"Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history."`
+	CompactAfterSuccess  *bool   `json:"compactAfterSuccess,omitempty" description:"Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction."`
 	CheckpointName       *string `json:"checkpointName,omitempty" description:"Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection."`
 
 	ApprovalMode *string `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
@@ -2668,6 +2672,7 @@ type PreviewAutomationResponse struct {
 // AutomationVersionResponse is one saved configuration without mutable scheduler state.
 type AutomationVersionResponse struct {
 	ContinueConversation bool   `json:"continueConversation,omitempty" description:"Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history."`
+	CompactAfterSuccess  bool   `json:"compactAfterSuccess,omitempty" description:"Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction."`
 	CheckpointName       string `json:"checkpointName,omitempty" description:"Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection."`
 
 	Trigger      *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
@@ -2723,6 +2728,7 @@ type ListAutomationRunsQuery struct {
 // CreateAutomationRequest is the body accepted when creating an automation.
 type CreateAutomationRequest struct {
 	ContinueConversation bool   `json:"continueConversation,omitempty" description:"Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history."`
+	CompactAfterSuccess  bool   `json:"compactAfterSuccess,omitempty" description:"Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction."`
 	CheckpointName       string `json:"checkpointName,omitempty" description:"Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection."`
 
 	Trigger      *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
@@ -2752,6 +2758,7 @@ type CreateAutomationRequest struct {
 type UpdateAutomationRequest struct {
 	ConfirmCheckpointGeneration *int64  `json:"confirmCheckpointGeneration,omitempty" minimum:"0" description:"Required to change checkpoint policy or change the task or recipient of retained state. Copy the current generation."`
 	ContinueConversation        *bool   `json:"continueConversation,omitempty" description:"Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history."`
+	CompactAfterSuccess         *bool   `json:"compactAfterSuccess,omitempty" description:"Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction."`
 	CheckpointName              *string `json:"checkpointName,omitempty" description:"Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection."`
 
 	Trigger          *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
@@ -2802,6 +2809,7 @@ type AutomationResponse struct {
 	CheckpointGeneration int64                         `json:"checkpointGeneration,omitempty" description:"Current checkpoint generation. Defaults to zero."`
 	Checkpoint           *AutomationCheckpointResponse `json:"checkpoint,omitempty"`
 	ContinueConversation bool                          `json:"continueConversation,omitempty" description:"Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history."`
+	CompactAfterSuccess  bool                          `json:"compactAfterSuccess,omitempty" description:"Compact the candidate conversation after successful work. Requires continuation. False keeps the selected history and skips future compaction."`
 	CheckpointName       string                        `json:"checkpointName,omitempty" description:"Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection."`
 
 	ApprovalMode string                        `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`

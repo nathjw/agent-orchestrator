@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
@@ -306,6 +308,64 @@ func TestShutdownReleasesHostBeforeFreshReplacement(t *testing.T) {
 	defer func() { _ = next.Stdin.Close() }()
 	if next.Reconnected || requestProviderPID(t, next, 1, "pid") == oldPID {
 		t.Fatal("fresh replacement reconnected to the retired provider")
+	}
+}
+
+func TestCompactionEvidenceSurvivesDetachedReplay(t *testing.T) {
+	h := &host{raw: true, threadOpenRequest: "1", pendingRequests: make(map[string]*pendingRequest)}
+	h.cond = sync.NewCond(&h.mu)
+	emit := func(frame string) {
+		t.Helper()
+		if err := h.forwardProvider(bytes.NewBufferString(frame + "\n")); !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+	}
+	emit(`{"id":1,"result":{"thread":{"id":"source"},"model":"atlas"}}`)
+	emit(`{"method":"model/rerouted","params":{"threadId":"child","toModel":"other"}}`)
+	emit(`{"id":31,"method":"item/commandExecution/requestApproval","params":{"threadId":"child"}}`)
+	if h.codexDefaults == nil || h.codexDefaults.Rerouted || h.codexDefaults.InteractionRequested {
+		t.Fatal("unrelated thread changed candidate")
+	}
+	emit(`{"method":"model/rerouted","params":{"threadId":"source","toModel":"other"}}`)
+	emit(`{"method":"model/rerouted","params":{"threadId":"source","toModel":"atlas"}}`)
+	emit(`{"id":32,"method":"item/tool/requestUserInput","params":{"threadId":"source","turnId":"compact"}}`)
+	replayCount := len(h.detached)
+	for probe := range 2 {
+		client, server := net.Pipe()
+		done := make(chan struct{})
+		go func() { defer close(done); h.handle(server) }()
+		if err := client.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.NewEncoder(client).Encode(hello{Version: ProtocolVersion, Action: "attach"}); err != nil {
+			t.Fatal(err)
+		}
+		var reply helloResponse
+		decoder := json.NewDecoder(client)
+		if err := decoder.Decode(&reply); err != nil {
+			t.Fatal(err)
+		}
+		if reply.CodexDefaults == nil || !reply.CodexDefaults.Rerouted {
+			t.Fatalf("probe %d lost reroute", probe)
+		}
+		if !reply.CodexDefaults.InteractionRequested {
+			t.Fatalf("probe %d lost human interaction", probe)
+		}
+		if probe == 0 {
+			for range replayCount {
+				var frame json.RawMessage
+				if err := decoder.Decode(&frame); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.observeClientFrame([]byte(`{"id":31,"error":{"code":-32600,"message":"refused"}}`))
+			h.observeClientFrame([]byte(`{"id":32,"error":{"code":-32600,"message":"refused"}}`))
+		}
+		_ = client.Close()
+		<-done
+		if len(h.detached) != 0 || len(h.pendingRequests) != 0 {
+			t.Fatal("attachment did not consume replay")
+		}
 	}
 }
 

@@ -16,7 +16,7 @@ import (
 var ErrAutomationUnavailable = errors.New("scheduled Chat unavailable")
 
 type unattendedCatalog interface {
-	UnattendedCapabilities(context.Context, domain.AgentHarness) ([]ports.PermissionMode, bool, error)
+	UnattendedCapabilities(context.Context, domain.AgentHarness) ([]ports.PermissionMode, ports.UnattendedChatCapabilities, error)
 }
 
 type automationClaims interface {
@@ -40,12 +40,16 @@ func (m *Manager) AutomationAgent(ctx context.Context, id domain.ProjectID, h do
 	}
 	memory := m.LaunchMemories(ctx, project, h)
 	a.MemoryStatus, a.MemoryScope, a.MemoryKey = memory.Status, memory.Source, memory.Key
-	modes, continuation, err := catalog.UnattendedCapabilities(ctx, h)
+	modes, capabilities, err := catalog.UnattendedCapabilities(ctx, h)
 	if err != nil {
 		return a
 	}
-	a.ContinueConversation = continuation
-	if !continuation {
+	a.ContinueConversation = capabilities.ContinueConversation
+	a.CompactAfterSuccess = capabilities.CompactAfterSuccess
+	if !a.CompactAfterSuccess {
+		a.CompactionUnavailable = "This Chat driver cannot compact a continued conversation. Turn off compaction to keep the full conversation when supported."
+	}
+	if !a.ContinueConversation {
 		a.ContinuationUnavailable = "This Chat driver cannot verify an exact settled turn in a new workspace with fresh permissions. Start fresh or keep only a file."
 	}
 	for _, mode := range modes {
@@ -68,6 +72,9 @@ func (m *Manager) ValidateAutomationAgent(ctx context.Context, a domain.Automati
 	}
 	if a.ContinueConversation && !choices.ContinueConversation {
 		return apierr.Invalid("CONTINUATION_UNAVAILABLE", choices.ContinuationUnavailable, nil)
+	}
+	if a.CompactAfterSuccess && !choices.CompactAfterSuccess {
+		return apierr.Invalid("COMPACTION_UNAVAILABLE", choices.CompactionUnavailable, nil)
 	}
 	if !slices.Contains(choices.ApprovalModes, a.ApprovalMode) {
 		return apierr.Invalid("INVALID_AUTOMATION_APPROVAL", "The selected unattended approval policy is unavailable", nil)
@@ -218,4 +225,25 @@ func (m *Manager) prepareCheckpoint(ctx context.Context, rec domain.SessionRecor
 		return ErrAutomationUnavailable
 	}
 	return sessionartifacts.WriteCheckpointInput(rec.Metadata.WorkspacePath, ref, data)
+}
+
+// AutomationCompaction checks the current operation before contacting Chat.
+func (m *Manager) AutomationCompaction(ctx context.Context, rec domain.SessionRecord, target domain.CompactionTarget, start bool) (string, error) {
+	chat, ok := m.chat.(interface {
+		AutomationCompaction(context.Context, domain.SessionRecord, domain.CompactionTarget, bool) (string, error)
+	})
+	st, canRead := m.store.(automationClaims)
+	if !ok || !canRead || rec.AutomationRunID == nil {
+		return "", domain.ErrSessionChanged
+	}
+	run, found, err := st.GetAutomationRun(ctx, *rec.AutomationRunID)
+	if err != nil {
+		return "", err
+	}
+	if !found || run.StopRequested || run.SessionID == nil || *run.SessionID != rec.ID || run.Status != domain.AutomationRunRunning ||
+		run.Checkpoint == nil || run.Checkpoint.Compaction == nil || run.Checkpoint.Compaction.Status != "compacting" ||
+		run.Checkpoint.Compaction.OperationID != target.OperationID {
+		return "", domain.ErrSessionChanged
+	}
+	return chat.AutomationCompaction(ctx, rec, target, start)
 }

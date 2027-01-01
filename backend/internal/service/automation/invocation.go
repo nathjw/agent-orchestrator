@@ -11,6 +11,8 @@ import (
 
 type invocationStore interface {
 	schedulerStore
+	ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
+	CleanupOwnedControllerWork(context.Context, domain.SessionID, string, string, bool, time.Time) (bool, error)
 	GetAutomationRun(context.Context, domain.AutomationRunID) (domain.AutomationRun, bool, error)
 	CaptureAutomationTurn(context.Context, domain.AutomationTurn) error
 	RecordAutomationStage(context.Context, domain.AutomationRun, string, string, domain.AutomationRunStatus, time.Time) error
@@ -33,7 +35,7 @@ func (s *Service) dispatchInvocation(ctx context.Context, store invocationStore,
 	if !ok || !domain.RestrictedAutomation(v.Target) || v.ProjectID != run.WorktreeProjectID || (v.Target == domain.AutomationStandalone) != run.Standalone {
 		launchErr = errors.New("Scheduled Chat unavailable")
 	} else if err := s.validateAgent(ctx, domain.Automation{
-		ID: v.AutomationID, ContinueConversation: v.ContinueConversation, CheckpointName: v.CheckpointName, CheckpointHead: run.Checkpoint,
+		ID: v.AutomationID, ContinueConversation: v.ContinueConversation, CompactAfterSuccess: v.CompactAfterSuccess, CheckpointName: v.CheckpointName, CheckpointHead: run.Checkpoint,
 		ApprovalMode: v.ApprovalMode, UseMemories: v.UseMemories, MemoryScope: v.MemoryScope,
 		Target: v.Target, ProjectID: v.ProjectID, Kind: v.Kind, Harness: v.Harness,
 		AccountID: v.AccountID, Model: v.Model, Mode: v.Mode, Effort: v.Effort,
@@ -193,6 +195,13 @@ func (s *Service) reconcileInvocation(ctx context.Context, store invocationStore
 	if now.Before(turn.FinishedAt) {
 		now = turn.FinishedAt
 	}
+	var compaction string
+	if ready && !run.StopRequested && turn.Outcome == "completed" && turn.Answer != "" && run.Checkpoint != nil && run.Checkpoint.Compaction != nil {
+		compaction, err = s.compactCandidate(ctx, run, session, now)
+		if err != nil || compaction == "compacting" {
+			return err
+		}
+	}
 	if !session.IsTerminated {
 		if _, err := owner.Kill(ctx, session.ID); err != nil {
 			return block("stop", err)
@@ -205,11 +214,29 @@ func (s *Service) reconcileInvocation(ctx context.Context, store invocationStore
 	if !found || !ownsRun(stopped, run) || !stopped.IsTerminated || owner.LaunchInFlight(session.ID) {
 		return block("stop", errors.New("Worker stop has not been confirmed"))
 	}
+	// A detached provider has no controller to project its final stop.
+	// Only interrupt unfinished work once termination and ownership are proven.
+	if run.Checkpoint != nil && run.Checkpoint.Compaction != nil && run.ChatTurnID != "" && (compaction == "failed" || run.StopRequested) {
+		conv, err := store.ConversationForSession(ctx, stopped.ID)
+		if err != nil {
+			return block("cleanup", err)
+		}
+		owned, err := store.CleanupOwnedControllerWork(ctx, stopped.ID, conv.ID, stopped.Metadata.ControllerGeneration, true, now)
+		if err != nil {
+			return block("cleanup", err)
+		}
+		if !owned {
+			return block("cleanup", domain.ErrSessionChanged)
+		}
+	}
 	if err := owner.ReclaimAutomation(ctx, session.ID, run.ID); err != nil {
 		return block("cleanup", err)
 	}
 	if run.StopRequested && run.Checkpoint != nil {
 		return store.RecordAutomationStage(ctx, run, "cancelled", "", domain.AutomationRunCancelled, now)
+	}
+	if compaction == "failed" {
+		return store.RecordAutomationStage(ctx, run, "checkpoint-compaction", "Work completed but conversation compaction could not be verified. The previous checkpoint is unchanged. Turn off compaction for future runs to keep full history.", domain.AutomationRunFailed, now)
 	}
 	if turn.Outcome == "completed" && turn.Answer != "" {
 		if run.Checkpoint != nil {

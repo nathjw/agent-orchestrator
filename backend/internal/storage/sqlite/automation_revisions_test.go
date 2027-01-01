@@ -475,3 +475,22 @@ func TestAutomationObservedWorkflowRollback(t *testing.T) {
 		})
 	}
 }
+
+func TestAutomationCompactionUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	const before = 20270101050641095
+	require.NoError(t, goose.UpTo(db, "migrations", before))
+	forkExec(t, db, `INSERT INTO automations(id,target,display_name,prompt,kind,harness,rrule_text,timezone,next_run_at,created_at,updated_at,continue_conversation,checkpoint_name,approval_mode,use_memories,memory_scope)
+        VALUES('a','standalone','Daily','work','worker','codex','FREQ=DAILY','UTC',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,'state.txt','default',1,'host')`)
+	require.NoError(t, migrate(db))
+	forkCount(t, db, "SELECT count(*) FROM automation_versions WHERE continue_conversation AND NOT compact_after_success AND use_memories AND checkpoint_name='state.txt'", 1)
+	require.NoError(t, goose.DownTo(db, "migrations", before))
+	require.NoError(t, migrate(db))
+	_, err := db.Exec("UPDATE automations SET revision=2,continue_conversation=0,compact_after_success=1")
+	require.Error(t, err)
+	forkExec(t, db, "UPDATE automations SET revision=2,compact_after_success=1")
+	forkExec(t, db, "UPDATE automations SET revision=3,compact_after_success=0")
+	forkCount(t, db, "SELECT count(*) FROM automation_versions WHERE compact_after_success AND revision=2 AND use_memories AND approval_mode='default'", 1)
+	forkCount(t, db, "SELECT count(*) FROM automation_versions WHERE NOT compact_after_success AND continue_conversation", 2)
+	require.Error(t, goose.DownTo(db, "migrations", before))
+}

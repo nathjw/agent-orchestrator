@@ -55,7 +55,7 @@ func WorkerConfig(v domain.AutomationVersion, run domain.AutomationRun) ports.Sp
 	}
 	data, _ := json.Marshal(envelope)
 	return ports.SpawnConfig{
-		ContinueConversation: v.ContinueConversation, AutomationMemoryScope: v.MemoryScope, ExpectedApprovalMode: v.ApprovalMode, EffortOverride: v.Effort != "" || v.Model != "",
+		ContinueConversation: v.ContinueConversation, CompactAfterSuccess: v.CompactAfterSuccess, AutomationMemoryScope: v.MemoryScope, ExpectedApprovalMode: v.ApprovalMode, EffortOverride: v.Effort != "" || v.Model != "",
 		AgentAccountID: v.AccountID, AutomationInvocation: true, AutomationRunID: &run.ID, ProjectID: v.ProjectID,
 		Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Harness: v.Harness,
 		RequestedMode: domain.SessionModeChat, Prompt: string(data),

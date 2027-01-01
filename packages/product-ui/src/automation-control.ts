@@ -30,17 +30,19 @@ export function unexpectedApproval(run: { errorMessage?: string }, turn?: { erro
 
 type Run = {
 	id: string; automationId: string; scheduledFor: string; revision?: number | null; attemptCount: number;
-	sessionId?: string; status: string; source?: string; held?: boolean; requestId?: string; retryOf?: string;
+	sessionId?: string; status: string; stage?: string; source?: string; held?: boolean; requestId?: string; retryOf?: string;
 	stopRequested?: boolean; releasedFrom?: number | null;
 };
 type Definition = { id: string; createdAt: string; revision: number; enabled: boolean; archivedAt?: string | null };
 
-export function runActions(run: Run, archived: boolean, evidence: boolean, ended: boolean): Action[] {
+export function runActions(run: Run, archived: boolean, evidence: boolean, turnCaptured: boolean): Action[] {
 	if (!Number.isSafeInteger(run.attemptCount) || run.attemptCount < 0) return [];
 	if (run.held) return archived || run.status !== "pending" ? [] : ["skip", "release"];
 	if (run.status === "failed" || run.status === "cancelled")
 		return !archived && evidence && run.revision ? ["retry"] : [];
-	return !ended && !run.stopRequested && ["running", "spawning", "pending"].includes(run.status) ? ["stop"] : [];
+	// A captured answer remains stoppable until compaction finishes.
+	if (turnCaptured && !(run.status === "running" && run.stage === "compacting")) return [];
+	return !run.stopRequested && ["running", "spawning", "pending"].includes(run.status) ? ["stop"] : [];
 }
 
 export function effects(action: Action, definition: Definition) {
@@ -98,7 +100,8 @@ export async function findReceipt<T extends Run>(d: Decision, page: (cursor: str
 
 type Settings = {
 	projectId: string; target?: string; harness?: string; accountId?: string; model?: string; effort?: string;
-	approvalMode?: string; useMemories?: boolean; memoryScope?: string; prompt: string; checkpointName?: string; continueConversation?: boolean;
+	approvalMode?: string; useMemories?: boolean; memoryScope?: string; prompt: string; checkpointName?: string;
+	continueConversation?: boolean; compactAfterSuccess?: boolean;
 	enabled: boolean; rrule: string; timezone: string; displayName: string; trigger?: unknown;
 };
 
@@ -109,7 +112,8 @@ function facts(row: Settings, effective = row.approvalMode) {
 		Model: row.model || "Default", Effort: row.effort || "Default",
 		"Approval policy": mode ? approvalCopyFor(row.harness)[mode].label : effective || "Unknown",
 		"AO memories": row.useMemories ? row.memoryScope === "project" ? "Project" : row.memoryScope === "host" ? "Host" : "Unknown" : "Off",
-		Conversation: row.continueConversation ? "Continue" : "New", Instructions: row.prompt, Checkpoint: row.checkpointName || "Off", Name: row.displayName,
+		Conversation: row.continueConversation ? "Continue" : "New", "Compact after success": row.compactAfterSuccess ? "On" : "Off",
+		Instructions: row.prompt, Checkpoint: row.checkpointName || "Off", Name: row.displayName,
 		Schedule: row.rrule, "Time zone": row.timezone, Status: row.enabled ? "Active" : "Paused", Trigger: JSON.stringify(row.trigger),
 	};
 }

@@ -881,7 +881,7 @@ func (c chatLauncher) SupportsChat(harness domain.AgentHarness) bool {
 	return c.svc.SupportsChat(harness)
 }
 
-func (c chatLauncher) UnattendedCapabilities(ctx context.Context, h domain.AgentHarness) ([]ports.PermissionMode, bool, error) {
+func (c chatLauncher) UnattendedCapabilities(ctx context.Context, h domain.AgentHarness) ([]ports.PermissionMode, ports.UnattendedChatCapabilities, error) {
 	return c.svc.UnattendedCapabilities(ctx, h)
 }
 
@@ -1104,4 +1104,8 @@ func (c chatLauncher) StopTaskChat(ctx context.Context, id domain.SessionID) err
 
 func (c chatLauncher) InitialChatPrompt(ctx context.Context, id domain.SessionID, text string, metadata *domain.MessageMetadata, queued bool) (string, error) {
 	return c.svc.InitialChatPrompt(ctx, id, text, metadata, queued)
+}
+
+func (c chatLauncher) AutomationCompaction(ctx context.Context, rec domain.SessionRecord, target domain.CompactionTarget, start bool) (string, error) {
+	return c.svc.AutomationCompaction(ctx, rec, target, start)
 }

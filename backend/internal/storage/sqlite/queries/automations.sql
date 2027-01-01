@@ -1,8 +1,8 @@
 -- name: InsertAutomation :exec
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, account_id, target, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, continue_conversation
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, account_id, target, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, continue_conversation, compact_after_success
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetAutomation :one
 SELECT * FROM automations
@@ -25,7 +25,7 @@ WHERE (sqlc.arg(archived) AND archived_at IS NOT NULL OR NOT sqlc.arg(archived) 
 
 -- name: UpdateAutomation :one
 UPDATE automations
-SET continue_conversation=sqlc.arg(continue_conversation),
+SET compact_after_success=sqlc.arg(compact_after_success), continue_conversation=sqlc.arg(continue_conversation),
     checkpoint_conversation=CASE WHEN sqlc.arg(continue_conversation)
         AND target=sqlc.arg(target) AND project_id IS sqlc.narg(project_id) THEN checkpoint_conversation ELSE '' END,
     event_trigger=sqlc.arg(event_trigger), checkpoint_name=sqlc.arg(checkpoint_name),
@@ -299,7 +299,8 @@ RETURNING *;
 UPDATE automation_runs SET stop_requested=TRUE, updated_at=sqlc.arg(now), stage='stopping',
     session_id=COALESCE(session_id, (SELECT s.id FROM sessions s WHERE s.automation_run_id=automation_runs.id))
 WHERE automation_runs.id=sqlc.arg(id) AND attempt_count=sqlc.arg(attempt_count)
-    AND status IN ('pending','spawning','running') AND NOT held AND NOT stop_requested AND turn_result=''
+    AND status IN ('pending','spawning','running') AND NOT held AND NOT stop_requested
+    AND (turn_result='' OR stage='compacting')
     AND (automation_runs.status<>'running' OR EXISTS (
         SELECT 1 FROM sessions s WHERE s.id=automation_runs.session_id
             AND s.automation_run_id=automation_runs.id AND NOT s.is_terminated))
@@ -396,13 +397,46 @@ WHERE automation_runs.id=? AND status='spawning' AND NOT stop_requested AND conv
         AND s.automation_run_id=automation_runs.id AND s.automation_invocation AND NOT s.is_terminated);
 
 -- name: AutomationCheckpointTurn :one
--- One assigned, successfully settled Chat turn in the stopped worker.
-SELECT t.provider_turn_id, c.model_reroute_json, c.compacted_at FROM conversation_turns t
+-- One assigned successful worker turn, optionally followed by a provider compaction.
+SELECT t.provider_turn_id, c.model_reroute_json, c.compacted_at, c.id AS conversation_id,
+    c.active_branch_id, s.is_terminated,
+    (SELECT count(*) FROM conversation_turns other WHERE other.conversation_id=c.id AND other.id<>t.id) AS extra_turns
+FROM conversation_turns t
 JOIN conversations c ON c.id=t.conversation_id AND c.active_branch_id=t.branch_id
 JOIN sessions s ON s.id=c.current_session_id AND t.handled_by_session_id=s.id
 JOIN automation_runs r ON r.id=s.automation_run_id AND r.session_id=s.id AND r.chat_turn_id=t.id
-WHERE r.id=? AND s.automation_invocation AND s.is_terminated AND s.automation_launch_completed
+WHERE r.id=? AND s.automation_invocation AND s.automation_launch_completed
     AND t.state='completed' AND t.rolled_back_at IS NULL AND t.handled_by_review_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM conversation_activities a WHERE a.conversation_id=c.id
-        AND a.kind IN ('approval','user_input') AND a.status='pending')
-    AND NOT EXISTS (SELECT 1 FROM conversation_turns other WHERE other.conversation_id=c.id AND other.id<>t.id);
+        AND a.kind IN ('approval','user_input') AND a.status='pending');
+
+-- name: AutomationHasOffModelReroute :one
+-- The latest display value can return to the original model before the
+-- scheduler runs. Check every substitution on this candidate branch.
+SELECT EXISTS (
+    SELECT 1 FROM conversation_provider_events e
+    WHERE e.conversation_id = sqlc.arg(conversation_id) AND e.branch_id = sqlc.arg(branch_id) AND e.session_id = sqlc.arg(session_id)
+      AND e.method = 'model.rerouted'
+      AND COALESCE(json_extract(e.payload_json, '$.providerConversationId'), '') IN ('', CAST(sqlc.arg(thread_id) AS TEXT))
+      AND json_extract(e.payload_json, '$.reroute.ToModel') IS NOT CAST(sqlc.arg(expected_model) AS TEXT)
+);
+
+-- name: AutomationCompactionTurn :one
+-- The marker and successful settlement must belong to the same additional
+-- provider turn on the worker branch. A compact/start reply proves neither.
+SELECT t.provider_turn_id, t.state,
+    EXISTS (SELECT 1 FROM conversation_provider_events e
+        WHERE e.conversation_id=t.conversation_id AND e.branch_id=t.branch_id
+        AND e.session_id=t.handled_by_session_id AND e.method='thread.compacted'
+        AND json_extract(e.payload_json,'$.providerTurnId')=t.provider_turn_id
+        AND COALESCE(json_extract(e.payload_json,'$.providerConversationId'),'') IN ('',b.provider_conversation_id)
+        AND EXISTS (SELECT 1 FROM conversation_provider_events done
+            WHERE done.conversation_id=e.conversation_id AND done.branch_id=e.branch_id AND done.session_id=e.session_id
+            AND done.method='turn.completed' AND json_extract(done.payload_json,'$.turnState')='completed'
+            AND json_extract(done.payload_json,'$.error') IS NULL
+            AND json_extract(done.payload_json,'$.providerTurnId')=t.provider_turn_id
+            AND COALESCE(json_extract(done.payload_json,'$.providerConversationId'),'') IN ('',b.provider_conversation_id))) AS marked,
+    EXISTS (SELECT 1 FROM conversation_messages m WHERE m.turn_id=t.id AND m.role IN ('user','assistant')) AS has_messages
+FROM conversation_turns t JOIN conversation_branches b ON b.id=t.branch_id
+WHERE t.conversation_id=? AND t.branch_id=? AND t.handled_by_session_id=? AND t.id<>?
+    AND t.handled_by_review_id IS NULL AND t.rolled_back_at IS NULL AND t.provider_turn_id<>'';
