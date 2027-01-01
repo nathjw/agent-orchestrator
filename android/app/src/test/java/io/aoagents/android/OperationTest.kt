@@ -160,6 +160,30 @@ class OperationTest {
         }
     }
 
+    @Test fun mergePreviewAndWritesUseOnlyRepositoryScopedJournalFields() {
+        val scope = "github.com/acme/repo"
+        val rule = mapOf("field" to "targetBranch", "operator" to "equals", "value" to mapOf("text" to "main"))
+        val trigger = mapOf("kind" to "event", "source" to "ao.pr.merged", "scope" to scope, "match" to "all",
+            "permission" to "automation.pr-merges.read", "filters" to listOf(rule))
+        val fields = mapOf("repository" to mapOf("text" to scope), "prNumber" to mapOf("integer" to 431.0),
+            "stackLayer" to mapOf("integer" to 2.0), "attribution" to mapOf("text" to "ao"), "automationOrigin" to mapOf("boolean" to false))
+        fun preview(values: Map<*, *>) = Operation.from(url, "previewAutomationEvents", mapOf("body" to mapOf(
+            "trigger" to trigger, "samples" to listOf(mapOf("id" to "431:a", "occurredAt" to "2026-12-10T10:00:00Z", "fields" to values)))))
+        fun save(value: Map<*, *>) = Operation.from(url, "createAutomation", mapOf("body" to mapOf(
+            "target" to "standalone", "kind" to "worker", "enabled" to true, "harness" to "codex",
+            "approvalMode" to "default", "useMemories" to false, "memoryScope" to "", "prompt" to "Read",
+            "displayName" to "Notes", "requestId" to "a", "trigger" to value)))
+        assertTrue(preview(fields).jsonRead)
+        assertFalse(save(trigger).jsonRead)
+        for (bad in listOf("scope" to "github.com/../repo", "scope" to "https://example.org/a/b",
+            "permission" to "automation.task-completions.read", "filters" to listOf(rule + ("field" to "taskId")))) {
+            assertThrows(Exception::class.java) { save(trigger + bad) }
+        }
+        for (key in listOf("taskId", "repository", "token", "stackLayer")) {
+            assertThrows(Exception::class.java) { preview(fields + (key to mapOf("text" to "other"))) }
+        }
+    }
+
     @Test fun standaloneAutomationCallsAreNarrowAndConditional() {
         val profile = mapOf("harness" to "codex", "approvalMode" to "default", "useMemories" to false, "memoryScope" to "", "accountId" to "test", "model" to "demo", "effort" to "low")
         val preview = profile + mapOf("target" to "standalone", "count" to 3.0, "cron" to "30 8 * * 1-5", "timezone" to "UTC")

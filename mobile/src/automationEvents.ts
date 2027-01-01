@@ -1,23 +1,31 @@
 import { workflowLabel } from "../../packages/product-ui/src/WorkflowPicker";
 import { savedWorkflow, selectedWorkflow, workflowEntry, workflowFields, workflowPermission, workflowScope, workflowSource, workflowTitle, type WorkflowSelection } from "../../packages/product-ui/src/workflow-source";
+import { mergeFields, mergeSource, mergePermission, mergeReason, repositoryScope } from "../../packages/product-ui/src/automation-merge";
 import { bridgeIdentifier } from "./automationModel";
 import { instant } from "./ChatTime";
 import { HostError, type Automation, type EventEntry, type EventRule, type EventSample, type PairedClient, type EventTrigger } from "./client";
 
 export const completion = "ao.task.completed";
 const permission = "automation.task-completions.read";
-export const fieldLabels: Record<string, string> = {
-	conclusion: "Conclusion", branch: "Branch", event: "Event",
+const taskFields: Record<string, string> = {
 	taskType: "Task type", taskId: "Task ID", completionReason: "Completion reason", outcome: "Outcome",
 	epoch: "Epoch", automationOrigin: "Automation origin", projectId: "Project ID", taskLink: "Task link",
 };
+const workflowLabels: Record<string, string> = { conclusion: "Conclusion", branch: "Branch", event: "Event" };
+export const fieldLabels = { ...taskFields, ...mergeFields, ...workflowLabels };
+const keysFor = (source?: string) => source === mergeSource ? mergeFields : source === workflowSource ? workflowLabels : taskFields;
+const supported = (source?: string, scope?: string, grant?: string) => !!scope && (
+	source === workflowSource && grant === workflowPermission && workflowScope.test(scope) ||
+	source === completion && grant === permission && bridgeIdentifier(scope) ||
+	source === mergeSource && grant === mergePermission && repositoryScope(scope));
+export const eventName = (source?: string) => source === mergeSource ? "PR merged by AO" : "Task completed";
 export const scopeName = (scope: string) => scope === "__standalone__" ? "Standalone tasks" : scope;
-const fieldType = (field: string) => field === "epoch" ? "integer" : field === "automationOrigin" ? "boolean" : "text";
+const fieldType = (field: string) => ["epoch", "prNumber", "stackLayer"].includes(field) ? "integer" : field === "automationOrigin" ? "boolean" : "text";
 export type Filter = { field: string; operator: EventRule["operator"]; input: string };
-export interface EventDraft { github?: WorkflowSelection; scope: string; match: "all" | "any"; rules: Filter[] }
+export interface EventDraft { github?: WorkflowSelection; source?: EventTrigger["source"]; scope: string; match: "all" | "any"; rules: Filter[] }
 
 export function eventDraft(t: EventTrigger): EventDraft {
-	return { ...(t.source === workflowSource && { github: savedWorkflow(t.scope) }), scope: t.scope, match: t.match, rules: (t.filters ?? []).map(({ field, operator, value }) =>
+	return { source: t.source, ...(t.source === workflowSource && { github: savedWorkflow(t.scope) }), scope: t.scope, match: t.match, rules: (t.filters ?? []).map(({ field, operator, value }) =>
 		({ field, operator, input: String(value[fieldType(field)]) })) };
 }
 
@@ -26,14 +34,15 @@ export function removeRule(draft: EventDraft, index: number): EventDraft {
 	return { ...draft, rules, match: rules.length ? draft.match : "all" };
 }
 
-export function sourceFor(entries: EventEntry[] | undefined, scope?: string, github = false) {
-	return github ? selectedWorkflow(entries ?? [], scope ?? "") : entries?.find(e => e.source.id === completion && e.source.scope === scope);
+export function sourceFor(entries: EventEntry[] | undefined, scope?: string, source: string = completion) {
+	return source === workflowSource ? selectedWorkflow(entries ?? [], scope ?? "") : entries?.find(e => e.source.id === source && e.source.scope === scope);
 }
 
 // All selected project catalogs must still be current when the bridge dequeues the write.
-export function triggerGuard(client: PairedClient, project: string, scope?: string, destination?: string) {
+export function triggerGuard(client: PairedClient, project: string, trigger?: Trigger, destination?: string) {
 	const workspace = client.guard(project, []);
 	const guards = [workspace];
+	const scope = trigger?.source === completion ? trigger.scope : undefined;
 	for (const id of new Set([scope, destination])) {
 		if (id && id !== project && id !== "__standalone__") guards.push(client.guard(id, []));
 	}
@@ -46,14 +55,14 @@ export async function eventSources(api: PairedClient, signal: AbortSignal) {
 	const rows: EventEntry[] = [];
 	for (const entry of body.sources) {
 		const { source: s, health } = entry;
-		if (!s || !Array.isArray(s.fields) || !bridgeIdentifier(s.scope) || !health ||
+		if (!s || !Array.isArray(s.fields) || !health ||
 			health.failure !== undefined && typeof health.failure !== "string" ||
 			![health.checkedAt, health.succeededAt, health.nextPollAt].every(d => d == null || instant(d) !== undefined)) continue;
 		const github = workflowEntry(entry);
-		if (!github && (s.id !== completion || s.permission !== permission)) continue;
+		if (s.id === workflowSource ? !github || !bridgeIdentifier(s.scope) : !supported(s.id, s.scope, s.permission)) continue;
 		const fields = s.fields.filter(f => !github || workflowFields.includes(f.name));
 		if (!fields.length || new Set(fields.map(f => f.name)).size !== fields.length ||
-			!fields.every(f => Object.hasOwn(fieldLabels, f.name) && workflowFields.includes(f.name) === github &&
+			!fields.every(f => Object.hasOwn(keysFor(s.id), f.name) &&
 				f.type === fieldType(f.name) && Array.isArray(f.operators) && f.operators.length &&
 				f.operators.every(op => op === "equals" || op === "differs"))) continue;
 		rows.push({ source: { ...s, fields }, health });
@@ -62,9 +71,11 @@ export async function eventSources(api: PairedClient, signal: AbortSignal) {
 }
 
 export function buildTrigger(draft: EventDraft, entry?: EventEntry): EventTrigger | undefined {
-	const source = draft.github ? { source: workflowSource, permission: workflowPermission } as const : { source: completion, permission } as const;
+	const source = draft.github ? { source: workflowSource, permission: workflowPermission } as const :
+		draft.source === mergeSource ? { source: mergeSource, permission: mergePermission } as const : { source: completion, permission } as const;
 	if (!entry || entry.source.id !== source.source || entry.source.permission !== source.permission ||
-		draft.github && (!workflowScope.test(draft.scope) || entry.health.resyncRequired) || draft.scope !== entry.source.scope || draft.rules.length > 32 ||
+		(draft.github ? !workflowScope.test(draft.scope) || entry.health.resyncRequired : !supported(source.source, draft.scope, source.permission)) ||
+		draft.scope !== entry.source.scope || draft.rules.length > 32 ||
 		draft.match !== "all" && !(draft.match === "any" && draft.rules.length)) return;
 	const filters: EventRule[] = [];
 	for (const { field, operator, input } of draft.rules) {
@@ -80,8 +91,8 @@ export function buildTrigger(draft: EventDraft, entry?: EventEntry): EventTrigge
 
 type Trigger = Automation["trigger"];
 
-function knownRule(rule: EventRule) {
-	if (!rule || Object.keys(rule).length !== 3 || !Object.hasOwn(fieldLabels, rule.field) ||
+function knownRule(rule: EventRule, source?: string) {
+	if (!rule || Object.keys(rule).length !== 3 || !Object.hasOwn(keysFor(source), rule.field) ||
 		!["equals", "differs"].includes(rule.operator) || !rule.value || Object.keys(rule.value).length !== 1) return false;
 	const type = fieldType(rule.field);
 	return typeof rule.value[type] === (type === "integer" ? "number" : type === "boolean" ? "boolean" : "string");
@@ -90,17 +101,15 @@ function knownRule(rule: EventRule) {
 // Stopping work only needs to recognize the saved trigger. Authoring and
 // launching also require the live source and its current field catalog.
 export function knownEventTrigger(t: Trigger): t is EventTrigger {
-	const github = t?.source === workflowSource;
-	if (t?.kind !== "event" || !t.scope || !bridgeIdentifier(t.scope) ||
-		(github ? t.permission !== workflowPermission || !workflowScope.test(t.scope) : t.source !== completion || t.permission !== permission) ||
+	if (t?.kind !== "event" || !supported(t.source, t.scope, t.permission) ||
 		Object.keys(t).some(k => !["kind", "source", "scope", "permission", "match", "filters"].includes(k))) return false;
 	const { filters = [] } = t;
-	return Array.isArray(filters) && filters.length <= 32 && filters.every(r => knownRule(r) && workflowFields.includes(r.field) === github) &&
+	return Array.isArray(filters) && filters.length <= 32 && filters.every(rule => knownRule(rule, t.source)) &&
 		(t.match === "all" || t.match === "any" && filters.length > 0);
 }
 
 export function supportedTrigger(t: Trigger, entries?: EventEntry[]): t is EventTrigger {
-	return knownEventTrigger(t) && !!buildTrigger(eventDraft(t), sourceFor(entries, t.scope, t.source === workflowSource));
+	return knownEventTrigger(t) && !!buildTrigger(eventDraft(t), sourceFor(entries, t.scope, t.source));
 }
 
 export function timer(t: Trigger) {
@@ -109,14 +118,14 @@ export function timer(t: Trigger) {
 
 export function triggerLabel(t: Trigger, client?: PairedClient) {
 	if (!t || timer(t)) return "Schedule";
-	if (t.source !== completion && t.source !== workflowSource || !t.scope || t.kind !== "event") return [t.kind || "Unknown trigger", t.source, t.scope].filter(Boolean).join(" · ");
+	if (t.source !== completion && t.source !== mergeSource && t.source !== workflowSource || !t.scope || t.kind !== "event") return [t.kind || "Unknown trigger", t.source, t.scope].filter(Boolean).join(" · ");
 	const rules = Array.isArray(t.filters) ? t.filters.map(r => r?.value &&
 		[fieldLabels[r.field] ?? r.field, r.operator === "equals" ? "is" : r.operator === "differs" ? "is not" : r.operator,
 			Object.values(r.value)[0]].join(" ")) : [];
 	const match = t.match === "any" ? "Match any" : "Match all";
 	const github = t.source === workflowSource;
-	return [github ? workflowTitle : "Task completed", github ? workflowLabel(client, t.scope) ?? "Workflow " + t.scope.split(".")[1] : scopeName(t.scope),
-		rules.length ? match + " · " + rules.join(", ") : github ? "All completed attempts" : "All eligible tasks"].join(" · ");
+	return [github ? workflowTitle : eventName(t.source), github ? workflowLabel(client, t.scope) ?? "Workflow " + t.scope.split(".")[1] : scopeName(t.scope),
+		rules.length ? match + " · " + rules.join(", ") : github ? "All completed attempts" : t.source === mergeSource ? "All eligible merges" : "All eligible tasks"].join(" · ");
 }
 
 export async function testSamples(api: PairedClient, signal: AbortSignal, trigger: EventTrigger, samples: EventSample[], automationId?: string) {
@@ -134,6 +143,8 @@ export async function testSamples(api: PairedClient, signal: AbortSignal, trigge
 
 export function reasonLabel(reason: string, event?: EventSample, trigger?: EventTrigger) {
 	const fields = event?.fields;
+	const merge = mergeReason(event);
+	if (merge) return merge;
 	if (reason === "origin") return "Automation descendant";
 	if (reason === "matched") return "Matched";
 	if (fields?.outcome?.text === "cancelled") return "Task cancelled";

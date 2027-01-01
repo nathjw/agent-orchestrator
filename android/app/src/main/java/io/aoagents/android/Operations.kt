@@ -143,12 +143,19 @@ private fun workflowValue(field: Any?, input: Any?, sample: Boolean): Map<*, *> 
     return value
 }
 
-private fun taskValue(field: Any?, input: Any?): Map<*, *> {
+private const val mergeSource = "ao.pr.merged"
+private val mergeScope = Regex("[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9_.-]+){2,}")
+private val mergeFields = setOf("targetBranch", "repository", "prNumber", "mergeCommit", "prLink",
+    "title", "action", "stackLayer", "attribution", "automationOrigin")
+private fun eventValue(source: Any?, field: Any?, input: Any?): Map<*, *> {
     val value = input as? Map<*, *> ?: fail(Status.CANCELLED)
     require(value.size == 1)
+    if (source == mergeSource) require(field in mergeFields)
+    else require(field !in mergeFields || field == "automationOrigin")
     when (field) {
-        "epoch" -> return mapOf("integer" to value.integer("integer", -9007199254740991.0))
+        "epoch", "prNumber", "stackLayer" -> return mapOf("integer" to value.integer("integer", -9007199254740991.0))
         "automationOrigin" -> require(value["boolean"] is Boolean)
+        "targetBranch", "repository", "mergeCommit", "prLink", "title", "action", "attribution",
         "projectId", "taskId", "taskType", "outcome", "completionReason", "taskLink" ->
             require(value.text("text").toByteArray().size <= 4096)
         else -> fail(Status.CANCELLED)
@@ -164,6 +171,10 @@ private fun eventTrigger(input: Any?): Map<*, *> {
     val github = trigger["source"] == workflowSource
     if (github) {
         require(trigger["permission"] == "automation.github-actions.read" && workflowScope.matches(trigger.text("scope")))
+    } else if (trigger["source"] == mergeSource) {
+        require(trigger["permission"] == "automation.pr-merges.read")
+        val scope = trigger.text("scope")
+        require(scope.length <= 128 && mergeScope.matches(scope) && scope.split('/').none { it == "." || it == ".." })
     } else {
         require(trigger["source"] == "ao.task.completed" && trigger["permission"] == "automation.task-completions.read")
         trigger.identifier("scope")
@@ -175,7 +186,7 @@ private fun eventTrigger(input: Any?): Map<*, *> {
         val rule = it as? Map<*, *> ?: fail(Status.CANCELLED)
         require(rule.keys == setOf("field", "operator", "value"))
         require(rule["operator"] == "equals" || rule["operator"] == "differs")
-        val value = if (github) workflowValue(rule["field"], rule["value"], false) else taskValue(rule["field"], rule["value"])
+        val value = if (github) workflowValue(rule["field"], rule["value"], false) else eventValue(trigger["source"], rule["field"], rule["value"])
         rule + ("value" to value)
     })
 }
@@ -199,11 +210,12 @@ private fun eventPreview(body: Map<*, *>): String {
         }
         val fields = sample["fields"] as? Map<*, *> ?: fail(Status.CANCELLED)
         val values = fields.mapValues { (key, value) ->
-            if (trigger["source"] == workflowSource) workflowValue(key, value, true) else taskValue(key, value)
+            if (trigger["source"] == workflowSource) workflowValue(key, value, true) else eventValue(trigger["source"], key, value)
         }
         if (trigger["source"] == workflowSource) {
             require("origin" !in sample && values["workflowId"]?.get("text") == trigger.text("scope").substringAfter('.'))
         }
+        if (trigger["source"] == mergeSource) require(values["repository"]?.get("text") == trigger["scope"])
         require("projectId" !in values || values["projectId"]?.get("text") == trigger["scope"])
         sample + ("fields" to values)
     }

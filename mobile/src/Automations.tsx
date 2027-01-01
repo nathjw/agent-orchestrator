@@ -1,4 +1,5 @@
 import { EventSources } from "../../packages/product-ui/src/EventSources";
+import { mergeSource } from "../../packages/product-ui/src/automation-merge";
 import { workflowSource } from "../../packages/product-ui/src/workflow-source";
 import { cleanRun, conversationIssue, nextConversation } from "../../packages/product-ui/src/schedule-conversation";
 import { draftPermission } from "../../packages/product-ui/src/schedule-drafts";
@@ -211,7 +212,8 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	}, [query.verified, definition, target, nav]);
 	const event = definition && !timer(definition.trigger) ? definition.trigger : undefined;
 	const author = useAuthoring(client, target, !!event);
-	const source = event?.kind === "event" && (event.source === completion || event.source === workflowSource) ? sourceFor(author.sources.value, event.scope, event.source === workflowSource) : undefined;
+	const showChecks = event?.kind === "event" && (event.source === completion || event.source === mergeSource || event.source === workflowSource);
+	const source = showChecks ? sourceFor(author.sources.value, event.scope, event.source) : undefined;
 	const standalone = definition?.target === "standalone";
 	const canEdit = definition && author.c && !!editable(definition, author.c, author.entries);
 	if (standalone) projectLabel = "No repository";
@@ -223,7 +225,6 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const versions = tab === "Versions" && support?.versions;
 	const showContext = definition?.kind === "worker" && !definition.mode && (standalone || definition.target === "worktree") && (support?.context || !!definition?.checkpointName || !!definition.continueConversation);
 	const context = tab === "Run context" && showContext;
-	const showChecks = (event?.source === completion || event?.source === workflowSource) && event.kind === "event";
 	const checks = showChecks && tab === "Checks";
 	const checkScope = { ...scope, form: "automation-checks" };
 	const decisions = useAutomationPages(!target.run && checks && query.verified ? client : undefined,

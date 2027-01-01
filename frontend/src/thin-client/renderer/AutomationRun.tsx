@@ -1,4 +1,5 @@
 import { frozenAttempt } from "../../../../packages/product-ui/src/workflow-source";
+import { frozenMerge } from "../../../../packages/product-ui/src/automation-merge";
 import { ConversationEvidence, FileEvidence } from "../../../../packages/product-ui/src/ScheduleContext";
 import { staleGrant, runDraftPermission } from "../../../../packages/product-ui/src/schedule-drafts";
 import { DraftReceipts } from "../../../../packages/product-ui/src/DraftReceipts";
@@ -124,7 +125,7 @@ function recordedEvent({ run, brief }: RunDetail) {
 
 function runInput(detail: RunDetail) {
 	const { run } = detail;
-	const event = frozenAttempt(run, detail.brief) ?? recordedEvent(detail);
+	const event = frozenAttempt(run, detail.brief) ?? frozenMerge(detail.brief, run) ?? recordedEvent(detail);
 	if (event) return event;
 	if (run.source === "retry") return "Retry input unavailable";
 	if (run.source === "manual") return "No event input";

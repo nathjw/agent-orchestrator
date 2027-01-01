@@ -1,4 +1,5 @@
 import { frozenAttempt } from "../../packages/product-ui/src/workflow-source";
+import { frozenMerge } from "../../packages/product-ui/src/automation-merge";
 import { ConversationEvidence, FileEvidence } from "../../packages/product-ui/src/ScheduleContext";
 import { DraftReceipts } from "../../packages/product-ui/src/DraftReceipts";
 import { staleGrant, queueWait, changedDraft, currentDraft, deletedDraft, type Receipt } from "../../packages/product-ui/src/schedule-drafts";
@@ -171,6 +172,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 	const detail = query.value;
 	const grantNotice = staleGrant(detail, current);
 	const { run, settings, turn } = detail ?? {};
+	const merge = run && frozenMerge(detail?.brief, run);
 	const owner = settings?.projectId ?? target.projectId;
 	const attempt = run && frozenAttempt(run, detail?.brief);
 	const setup = run && setupFailure(run, settings?.target === "worktree" ? owner : undefined);
@@ -217,6 +219,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				{turn?.truncated && <p>The host saved only part of this answer.</p>}
 				{setup && <p className="schedule-error">{setup}</p>}
 				<Checkouts project={owner} rows={run.repositories} pinned />
+				{merge && <p className="merged">Merged · {merge}</p>}
 				<ConversationEvidence run={run} settings={settings} />
 				<FileEvidence run={run} name={settings?.checkpointName} reader={savedFileReader(query.verified ? client : undefined, owner, evidence.open)} />
 				<RunLinks row={run} project={owner} client={query.verified ? client : undefined} open={nav.open} files={reports(turn?.artifacts, run, settings?.checkpointName)} />
@@ -239,6 +242,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				{brief && <Sheet title="Agent brief" subtitle={join(host.label, !!run.revision && "Version " + run.revision)}
 					close={() => show(false)} actions={<button onClick={() => show(false)}>Done</button>}>
 					{settings && <VersionFacts row={settings} run={run} effective={turn?.effectiveApprovalMode} />}
+					{merge && <p className="merged">Merged · {merge}</p>}
 					<ConversationEvidence run={run} settings={settings} />
 					<FileEvidence run={run} name={settings?.checkpointName} />
 					{settings && settings.prompt !== detail.brief && <><strong>Saved instructions</strong>

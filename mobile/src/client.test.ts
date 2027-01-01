@@ -841,7 +841,8 @@ it("guards the task source, workspace and draft destination up to dispatch", () 
 	const client = new PairedClient(f.port, a, vi.fn());
 	client.reconciled(0);
 	for (const projectId of ["source", "workspace", "destination"]) {
-		const guard = triggerGuard(client, "workspace", "source", "destination");
+		const guard = triggerGuard(client, "workspace", { kind: "event", source: "ao.task.completed", scope: "source",
+			permission: "automation.task-completions.read", match: "all" }, "destination");
 		client.invalidate({ type: "session_updated", projectId, sessionId: "task", seq: "1" });
 		expect(guard.current()).toBe(true);
 		client.invalidate({ type: "project_updated", projectId, sessionId: "", seq: "2" });
@@ -877,4 +878,16 @@ it("isolates GitHub discovery, access tests and gap acknowledgement by pairing g
 	expect(f.ops().filter(op => op === "resyncAutomationSource")).toHaveLength(1);
 	guard.dispose();
 	next.close();
+});
+
+it("guards the draft destination without requiring the merge repository to be a project", () => {
+	const client = new PairedClient(fixture().port, a, vi.fn());
+	client.reconciled(0, projects("Destination").projects);
+	const guard = triggerGuard(client, "", { kind: "event", source: "ao.pr.merged", scope: "github.com/acme/widgets",
+		permission: "automation.pr-merges.read", match: "all" }, "same");
+	expect(guard.current()).toBe(true);
+	client.invalidate({ type: "project_updated", projectId: "same", sessionId: "", seq: "1" });
+	expect(guard.current()).toBe(false);
+	guard.dispose();
+	client.close();
 });

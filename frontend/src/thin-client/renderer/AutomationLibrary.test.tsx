@@ -3669,3 +3669,50 @@ it("requires explicit gap review, sends the reviewed count and disables source a
 	await disconnect();
 	for (const b of screen.getAllByRole("button", { name: "Check access" })) expect(b).toBeDisabled();
 });
+
+it("authors a merge rule and distinguishes provider confirmation from observation in preview and Checks", async () => {
+	const scope = "github.com/acme/widgets";
+	const source = "ao.pr.merged";
+	const permission = "automation.pr-merges.read";
+	const samples = ["ao", "external", "ao", "unknown"].map((text, i) => ({
+		id: "merge-" + i, occurredAt: root.occurredAt, fields: {
+			repository: { text: scope }, prNumber: { integer: 431 + i }, attribution: { text },
+			targetBranch: { text: i === 2 ? "release" : "main" }, stackLayer: { integer: 2 },
+			mergeCommit: { text: "a".repeat(40) }, prLink: { text: "https://" + scope + "/pull/" + (431 + i) },
+		},
+	}));
+	const entry = { health: taskEntry.health, source: { id: source, permission, scope, examples: samples,
+		fields: [{ name: "targetBranch", type: "text", operators: ["equals", "differs"] }] } };
+	const saved = { ...subscription, trigger: { ...trigger, source, scope, permission,
+		filters: [{ field: "targetBranch", operator: "equals" as const, value: { text: "main" } }] } };
+	const { user } = await authoring(saved, capabilities, url => {
+		if (url.pathname.endsWith("/sources")) return json({ sources: [taskEntry, entry] });
+		if (url.pathname.endsWith("/events/preview")) return json({ decisions: [...decisions.slice(0, 3), { reason: "uncertain", matched: false }] });
+		if (url.pathname.endsWith("/checks")) return json({ checks: [0, 3].map(i => ({
+			stream: source + "@" + scope, reason: i ? "uncertain" : "matched", event: samples[i], eventId: samples[i].id,
+			revision: saved.revision, sequence: 5 - i, checkedAt: root.occurredAt,
+		})) });
+		return undefined;
+	});
+	await screen.findByText("When AO merges a PR");
+	await user.click(screen.getByRole("tab", { name: "Checks" }));
+	expect(await screen.findByText("Merged")).toHaveClass("text-status-merged");
+	expect(screen.getByText(/AO merge confirmed · Commit aaaaaaa · Stack layer 2/)).toBeVisible();
+	expect(screen.getByText(/Merge attribution uncertain. No run started/)).toBeVisible();
+	await user.click(screen.getByText("PR #431 · main"));
+	expect(button("View merged PR")).toBeVisible();
+	await user.click(button("Edit"));
+	expect(button("Repository")).toHaveTextContent(scope);
+	await choose(user, "Trigger", "AO · Task completed");
+	await choose(user, "Trigger", "AO · PR merged by AO");
+	await choose(user, "Repository", scope);
+	await user.click(button("Add filter"));
+	expect(button("Field")).toHaveTextContent("Target branch");
+	input("Value", "main");
+	await user.click(await screen.findByRole("button", { name: "Test filters" }));
+	expect(await screen.findByText("Would run · Target main")).toBeVisible();
+	expect(screen.getByText("Skipped · AO observed this merge")).toBeVisible();
+	expect(screen.getByText("Skipped · Target release")).toBeVisible();
+	await user.click(button("Done"));
+	await waitFor(() => expect(button("Test filters")).toHaveFocus());
+});

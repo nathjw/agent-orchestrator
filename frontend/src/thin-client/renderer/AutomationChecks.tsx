@@ -1,4 +1,6 @@
 import { attemptTitle } from "../../../../packages/product-ui/src/workflow-source";
+import { mergeEvidence } from "../../../../packages/product-ui/src/automation-merge";
+import { openLinkInSystemBrowser } from "../../renderer/lib/external-link-policy";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useState } from "react";
 import { ChevronRight, CircleCheck, Minus, Zap } from "../../renderer/components/app-icons";
@@ -31,6 +33,7 @@ function CheckRow({ host, item, check, inspect, openTask, trigger, projectIssue 
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const { event, reason, revision, runId, stream } = check;
+	const merge = mergeEvidence(stream, event);
 	const matched = reason === "matched";
 	const Icon = matched ? CircleCheck : Minus;
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -65,8 +68,10 @@ function CheckRow({ host, item, check, inspect, openTask, trigger, projectIssue 
 		<summary className="flex cursor-pointer items-center gap-2 rounded-md hover:bg-interactive-hover">
 			<Icon className={matched ? "size-4 shrink-0 text-success" : "size-4 shrink-0 text-muted-foreground"} />
 			<span className="min-w-0 flex-1">
-				<strong>{attemptTitle(event) || event?.fields?.taskId?.text || check.eventId}</strong>
-				<span className="block text-xs text-muted-foreground">{matched ? "Matched" : "Skipped · " + reasonText(reason, event)} · v{revision}</span>
+				{merge?.commit && <span className="mr-2 rounded-full bg-status-merged/10 px-2 py-1 text-xs font-medium text-status-merged">Merged</span>}
+				<strong>{merge?.label ?? (attemptTitle(event) || event?.fields?.taskId?.text || check.eventId)}</strong>
+				{merge?.commit && <span className="block">{merge.title}<span className="block text-xs text-status-merged">AO merge confirmed · {merge.detail}</span></span>}
+				<span className={merge?.warning ? "block text-xs text-warning" : "block text-xs text-muted-foreground"}>{matched ? "Matched" : "Skipped · " + reasonText(reason, event)} · v{revision}</span>
 			</span>
 			<time className="text-xs text-muted-foreground" dateTime={check.checkedAt}>{time(check.checkedAt, zone)}</time>
 			<ChevronRight className="size-4 shrink-0 text-muted-foreground group-open/check:rotate-90" />
@@ -82,6 +87,7 @@ function CheckRow({ host, item, check, inspect, openTask, trigger, projectIssue 
 			{eventFilters(trigger).map((filter, i) => <p key={i} className="select-text whitespace-pre-wrap">{filter}</p>)}
 		</> : <p>Original filters unavailable.</p>}
 		<div className="flex flex-wrap gap-2">
+			{merge?.url && <Button variant="ghost" onClick={() => void openLinkInSystemBrowser(merge.url!)}>View merged PR</Button>}
 			{verified && <Button variant="ghost" data-row={"task-" + check.sequence} disabled={!online || busy}
 				onClick={e => void follow(e.currentTarget, "task")}>View source task</Button>}
 			{runId && (inspect ? <Button variant="ghost" data-check={check.sequence} data-row={"run-" + runId} disabled={!online || busy}

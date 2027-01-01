@@ -218,6 +218,15 @@ class AndroidTransportTest {
                     mapOf("trigger" to trigger, "samples" to taskSource["examples"])))
                 val decisions = (next("2923")["body"] as Map<*, *>)["decisions"] as List<*>
                 assertEquals(listOf("matched", "filter", "origin"), decisions.map { (it as Map<*, *>)["reason"] })
+                val merge = taskCatalog.map { (it as Map<*, *>)["source"] as Map<*, *> }
+                    .single { it["id"] == "ao.pr.merged" && it["scope"] == "github.com/example/river" }
+                val branch = mapOf("field" to "targetBranch", "operator" to "equals", "value" to mapOf("text" to "main"))
+                val mergeTrigger = trigger + mapOf("source" to merge["id"], "scope" to merge["scope"],
+                    "permission" to merge["permission"], "filters" to listOf(branch))
+                send("2926", "previewAutomationEvents", mapOf("body" to digest +
+                    mapOf("trigger" to mergeTrigger, "samples" to merge["examples"])))
+                val mergePreview = (next("2926")["body"] as Map<*, *>)["decisions"] as List<*>
+                assertEquals(listOf("matched", "required", "filter", "uncertain"), mergePreview.map { (it as Map<*, *>)["reason"] })
                 send("2924", "listAutomationChecks", schedulePage + digest)
                 assertEquals(emptyList<Any>(), (next("2924")["body"] as Map<*, *>)["checks"])
                 send("2925", "listAutomationRuns", schedulePage + digest)

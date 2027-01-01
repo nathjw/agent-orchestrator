@@ -1,4 +1,5 @@
 import { workflowEntry, workflowSource } from "../../../../packages/product-ui/src/workflow-source";
+import { mergePermission, mergeSource, repositoryScope } from "../../../../packages/product-ui/src/automation-merge";
 import { sameTrigger, taskCompletion } from "./automation-events";
 import { conversationError, conversationSource, type ConversationProblem } from "../../../../packages/product-ui/src/schedule-conversation";
 import { matchesGrantReceipt } from "../../../../packages/product-ui/src/schedule-drafts";
@@ -383,7 +384,7 @@ export function useEventSources(host: RemoteHost, enabled: boolean) {
 			const { sources } = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/sources", { signal }));
 			if (!Array.isArray(sources)) throw new UnsupportedRead("Event sources unavailable.");
 			return sources.filter(({ source, health }) => source?.permission && source.scope && health && Array.isArray(source.fields) &&
-				(source.id === taskCompletion || workflowEntry({ source, health })));
+				(source.id === taskCompletion || source.id === mergeSource && source.permission === mergePermission && repositoryScope(source.scope) || workflowEntry({ source, health })));
 		},
 	});
 }

@@ -2,6 +2,7 @@ import { connectedHost } from "../../renderer/lib/host-clients";
 import { selectedWorkflow } from "../../../../packages/product-ui/src/workflow-source";
 import { useWorkflowPicker } from "../../../../packages/product-ui/src/WorkflowPicker";
 import { EventCard, EventTest, TriggerFields, useFilterTest } from "./AutomationEvents";
+import { mergeSource } from "../../../../packages/product-ui/src/automation-merge";
 import { sameTrigger, supportedSource, triggerFor } from "./automation-events";
 import { DraftSettings, useDraftAccess } from "./AutomationDrafts";
 import { agentLabel } from "../../renderer/lib/agent-options";
@@ -107,13 +108,13 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const picker = useWorkflowPicker(online ? JSON.stringify([host.hostId, host.url, host.revision]) : "", entries,
 		github || undefined, sub?.scope, (body, signal) => discoverWorkflows(host, body, signal), connectedHost(host.hostId));
 	const entry = github ? picker.selected && selectedWorkflow(entries, sub.scope)
-		: entries.find(e => !e.source.workflowId && !e.source.discoverWorkflows && e.source.scope === sub?.scope);
+		: entries.find(e => e.source.id === sub?.source && e.source.scope === sub?.scope);
 	// A paused stream retains its last poll error until someone subscribes again.
 	const sourceAvailable = entry && !entry.health.resyncRequired;
 	const trigger = event && sourceAvailable ? triggerFor(draft.subscription, entry.source) : undefined;
 	const lostSource = !toggle && edit.initial.event && !supportedSource(base?.trigger, entries);
 	const eventProblem = lostSource ? "Saved event source unavailable. Your edits have been kept."
-		: !event ? undefined : github && !picker.selected ? "Choose a verified workflow." : !draft.subscription?.scope ? "Choose a source project."
+		: !event ? undefined : github && !picker.selected ? "Choose a verified workflow." : !draft.subscription?.scope ? sub?.source === mergeSource ? "Choose a repository." : "Choose a source project."
 		: !sourceAvailable ? "Source unavailable. Check the connection and try again."
 		: !trigger ? "Finish the filter to see matching examples." : undefined;
 	const selection = useAutomationAgent(host, pausing ? undefined : caps, draft, edit.selecting, edit.logins);

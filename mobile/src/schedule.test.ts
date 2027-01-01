@@ -162,3 +162,17 @@ it("distinguishes legacy settings and retries from explicit Off across checkpoin
 	expect(unknownPendingGrant({ ...retry, pending: { ...pending, grantChange: {} } })).toBe(false);
 	expect(unknownPendingGrant({ ...retry, base: undefined })).toBe(false);
 });
+
+it("keeps merge permissions and branch filters separate from the task and timer drafts", () => {
+	const scope = "github.com/acme/widgets";
+	const source = "ao.pr.merged";
+	const permission = "automation.pr-merges.read";
+	const entry: EventEntry = { health: { gaps: 0, more: false }, source: { id: source, scope, permission,
+		fields: [{ name: "targetBranch", type: "text", operators: ["equals", "differs"] }] } };
+	const draft = { scope, source, match: "all", rules: [{ field: "targetBranch", operator: "equals", input: "main" }] } as const;
+	const event = { ...draft, rules: [...draft.rules] };
+	expect(buildTrigger(event, entry)).toEqual({ kind: "event", source, scope, permission, match: "all",
+		filters: [{ field: "targetBranch", operator: "equals", value: { text: "main" } }] });
+	expect(buildTrigger(event, { ...entry, source: { ...entry.source, permission: "automation.task-completions.read" } })).toBeUndefined();
+	expect(buildTrigger({ ...event, source: "ao.task.completed" }, entry)).toBeUndefined();
+});
