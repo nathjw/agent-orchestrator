@@ -22,9 +22,9 @@ export async function chatAgents(api: PairedClient, signal: AbortSignal) {
 	return readiness.agents.filter(a => known(a.id) && body.chatHarnesses.includes(a.id) && a.installation.state === "installed");
 }
 
-export async function chatOptions(api: PairedClient, worker: string, signal: AbortSignal) {
+export async function chatOptions(api: PairedClient, worker: string, signal: AbortSignal, refreshAccounts = false) {
 	const [{ body }, provider] = await Promise.all([
-		api.read("getStandaloneLaunch", { worker }, signal), providerOptions(api, worker, signal),
+		api.read("getStandaloneLaunch", { worker }, signal), providerOptions(api, worker, signal, refreshAccounts),
 	]);
 	if (!known(worker) || worker !== body.worker || !body.chatHarnesses.includes(worker))
 		throw new HostError("getStandaloneLaunch", 409);

@@ -81,14 +81,16 @@ it.each(["model", "work", "modes", "key"] as const)("refuses a changed %s before
 	expect(selected.accountId).toBe("work");
 });
 
-it.each(["email", "orgId", "orgName"] as const)("checks device identity when only %s changes in the same slot", async field => {
+it.each([["email", ""], ["orgId", "lab"], ["orgName", ""]] as const)("checks device identity when only %s changes in the same slot (project %s)", async (field, project) => {
 	const { client, state } = host("Lab");
-	const hook = launch(client, profile);
+	const hook = renderHook(() => useScheduledAgent(client, capabilities, profile, undefined, project));
 	await waitFor(() => expect(hook.result.current.valid).toBe(true));
 	const reviewed = hook.result.current;
 	expect(reviewed.current?.resolved).not.toContain(state.email);
+	const read = vi.spyOn(client, "read");
 	state[field] = "Replacement";
 	expect(await reviewed.recheck(client, capabilities, client.signal)).toBe(false);
+	expect(read).toHaveBeenCalledWith("listAgentAccounts", { refresh: true }, expect.any(AbortSignal));
 });
 
 it("rechecks the selected project memory folder, including host fallback and loss of access", async () => {

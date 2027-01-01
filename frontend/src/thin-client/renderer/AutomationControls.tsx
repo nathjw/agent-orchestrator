@@ -1,14 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { create } from "zustand";
-import { actionLabels, changed, decision, effects, launches, matches, runActions, unknownResult, type Action, type Decision } from "../../../../packages/product-ui/src/automation-control";
+import { actionLabels, changed, controlConflict, decision, effects, launches, matches, runActions, unknownResult, type Action, type Decision } from "../../../../packages/product-ui/src/automation-control";
 import { AttemptReview } from "../../../../packages/product-ui/src/AttemptReview";
 import { workspaceIssue } from "../../../../packages/product-ui/src/schedule-workspace";
 import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
 import { Button } from "../../renderer/components/ui/button";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { AgentSummary, modelSummary } from "./AutomationAgent";
-import { canToggle, previewInput, startEditing } from "./automation-draft";
+import { canToggle, policyError, previewInput, startEditing, supported } from "./automation-draft";
 import { controlAutomation, currentConnection, runDetailOptions, SaveRejected, useAutomationPreview,
 	type Automation, type Capabilities, type HistoryRun, type RunDetail } from "./automation-queries";
 import type { useAutomationAgent } from "./useAutomationAgent";
@@ -17,11 +17,12 @@ const usePending = create<Record<string, Decision | undefined>>(() => ({}));
 
 type Props = {
 	host: RemoteHost; item: Automation; caps: Capabilities; enabled: boolean;
+	recheckCapabilities: () => Promise<Capabilities | undefined>;
 	selection: ReturnType<typeof useAutomationAgent>; detail?: RunDetail;
 	inspect: (run: HistoryRun) => void; edit?: () => void;
 };
 
-export function AutomationControls({ host, item, caps, enabled, selection, detail, inspect, edit }: Props) {
+export function AutomationControls({ host, item, caps, enabled, selection, detail, inspect, edit, recheckCapabilities }: Props) {
 	const run = detail?.run;
 	const scope = JSON.stringify([host.hostId, host.url, item.id, item.createdAt, run?.id]);
 	const pending = usePending(state => state[scope]);
@@ -55,9 +56,10 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 	const actions: Action[] = run ? runActions(run, archived, !!detail.settings && (!run.retryOf || !!prior), !!detail.turn)
 		: archived ? ["restore"] : ["run-now", "archive"];
 	const issue = selection.problem || workspaceIssue(caps, item.projectId, item.projectId);
-	const stale = request && (request.automationId !== item.id || request.createdAt !== item.createdAt || request.runId !== run?.id ||
+	const outdated = request && (request.automationId !== item.id || request.createdAt !== item.createdAt || request.runId !== run?.id ||
 		request.body.expectedRevision !== item.revision || request.body.expectedAttempt !== run?.attemptCount ||
-		!actions.includes(request.action) || launch && review.identity !== identity);
+		!actions.includes(request.action));
+	const stale = outdated || request && (launch && review.identity !== identity);
 	const ready = enabled && !stale && !error && (!launch || !issue && selection.ready && (event || preview.data && !preview.isError && !preview.isFetching)
 		&& (action !== "retry" || original?.settings && !originalQuery.error));
 	const refresh = () => cache.invalidateQueries({ queryKey: ["automations", host.hostId, host.url, host.revision] });
@@ -71,11 +73,19 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 				report("Could not verify the reviewed login or project defaults. Review settings first.");
 				return;
 			}
+			if (!check && launch && item.useMemories) {
+				const fresh = await recheckCapabilities().catch(() => undefined);
+				const agent = fresh?.agents?.find(a => a.harness === item.harness);
+				if (!fresh?.runControls || !fresh.runDetail || !supported(fresh) || workspaceIssue(fresh, item.projectId, item.projectId) ||
+					!agent?.memoryKey || agent.memoryKey !== selection.choice?.memoryKey || policyError(agent, item)) {
+					report("Could not verify the reviewed memory source and agent. Review settings before launching.");
+					return;
+				}
+			}
 			if (!active.current || !currentConnection(host)) return;
 			usePending.setState({ [scope]: request });
 			const receipt = await controlAutomation(host, request, check);
 			if (!matches(request, receipt)) {
-				retry(false);
 				report(check ? "No matching confirmation yet." : "");
 				return;
 			}
@@ -84,11 +94,12 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 			show(undefined);
 			if ("run" in receipt && receipt.run) inspect(receipt.run);
 		} catch (cause) {
-			if (cause instanceof SaveRejected && !check) {
+			if (cause instanceof SaveRejected && !check && (!pending || controlConflict(cause.code))) {
 				usePending.setState({ [scope]: undefined });
 				report(cause.message);
-			} else retry(false);
+			}
 		} finally {
+			retry(false);
 			lock.current = false;
 			setBusy(false);
 			void refresh();
@@ -123,8 +134,8 @@ export function AutomationControls({ host, item, caps, enabled, selection, detai
 				{checking ? <>
 					<p role="status">{unknownResult}</p>
 					<p>{actionLabels[action]} · {request.body.requestId}</p>
-					{error && !busy && (stale ? <Button variant="secondary" onClick={() => { usePending.setState({ [scope]: undefined }); show(undefined); }}>Dismiss outdated request</Button> :
-						<Button variant="secondary" onClick={() => { report(""); retry(true); }}>Review same request</Button>)}
+					{error && !busy && (outdated ? <Button variant="secondary" onClick={() => { usePending.setState({ [scope]: undefined }); show(undefined); }}>Dismiss outdated request</Button> :
+						!stale && <Button variant="secondary" onClick={() => { report(""); retry(true); }}>Review same request</Button>)}
 				</> : <>
 					{redeliver && <p>Sending the same request ID will recover the original receipt or apply the action once if it never reached the host.</p>}
 					{action === "stop" && run?.sessionId && <p>Linked session · {run.sessionId}</p>}

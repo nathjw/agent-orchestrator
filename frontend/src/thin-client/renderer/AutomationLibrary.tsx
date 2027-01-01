@@ -198,8 +198,9 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 		railTop.current = rail.current?.scrollTop ?? 0;
 		setEdit(startEditing(caps, item, toggle, view.projectId ?? ""));
 	};
+	const recheckCapabilities = async () => (await capabilities.refetch({ throwOnError: true })).data;
 	const editor = edit && <AutomationEditor host={host} checkingCapabilities={capabilities.isFetching} caps={canWrite ? caps : undefined} reconnect={reconnect} edit={edit} setEdit={setEdit}
-		recheckCapabilities={async () => (await capabilities.refetch({ throwOnError: true })).data}
+		recheckCapabilities={recheckCapabilities}
 		refresh={() => { void capabilities.refetch(); void query.refetch(); }}
 		close={item => {
 			setEdit(undefined);
@@ -280,7 +281,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 							<Button variant="quiet" onClick={() => void capabilities.refetch()}>Refresh availability</Button>
 						</div>}
 					{!unsupported && (view.id ? <Detail key={view.id} host={host} id={view.id} fallback={selected} caps={caps} canWrite={canWrite} openEditor={openEditor}
-						loadingCaps={connected && capabilities.isPending} selectedRun={selectedRun} inspect={inspect} close={leave}
+						recheckCapabilities={recheckCapabilities} loadingCaps={connected && capabilities.isPending} selectedRun={selectedRun} inspect={inspect} close={leave}
 						project={project} view={view} update={patch => {
 							if (patch.tab || patch.runs) {
 								setSelectedRun(undefined);
@@ -345,6 +346,7 @@ type DetailProps = {
 	caps?: Capabilities;
 	canWrite: boolean;
 	loadingCaps: boolean;
+	recheckCapabilities: () => Promise<Capabilities | undefined>;
 	selectedRun?: HistoryRun;
 	inspect: (run: HistoryRun) => void;
 	close: () => void;
@@ -359,7 +361,7 @@ type DetailProps = {
 };
 
 function Detail({
-	host, id, fallback, caps, canWrite, loadingCaps, selectedRun, inspect, close, openEditor, project,
+	host, id, fallback, caps, canWrite, loadingCaps, recheckCapabilities, selectedRun, inspect, close, openEditor, project,
 	view, update, linked, target, runsReady, seekHistory,
 }: DetailProps) {
 	const query = useAutomation(host, id);
@@ -380,7 +382,7 @@ function Detail({
 	const unavailable = selection.problem || (caps && workspaceIssue(caps, item.projectId, item.projectId));
 	const controls = caps?.runControls === true && caps.runDetail && (scheduled ||
 		item.archivedAt && (item.target === "standalone" || item.target === "worktree")) && {
-		host, item, caps, selection, inspect, enabled: connected && canWrite && item === query.data && !query.error && !query.isFetching,
+		host, item, caps, selection, inspect, recheckCapabilities, enabled: connected && canWrite && item === query.data && !query.error && !query.isFetching,
 		edit: canEdit && editable(item) ? () => openEditor(item) : undefined,
 	};
 	return <>

@@ -204,7 +204,7 @@ interface Reads {
 	getTaskTypes: Record<string, never>;
 	getAgentReadiness: Record<string, never>;
 	ensureAgentReadiness: Required<Pick<Schema["EnsureAgentReadinessRequest"], "agentIds">>;
-	listAgentAccounts: Record<string, never>;
+	listAgentAccounts: Record<string, never> | { refresh: true };
 	listChatPermissionModes: { agents: LaunchBody["harness"] };
 	getAgentModels: Path<"getAgentModels">;
 	getWorkflowCatalogue: Path<"getWorkflowCatalogue">;

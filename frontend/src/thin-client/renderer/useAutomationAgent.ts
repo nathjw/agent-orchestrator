@@ -50,7 +50,9 @@ export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefi
 	const accountUnavailable = accountId ? !account?.signedIn : defaultUnavailable;
 	const visible = withoutSameLogins(rows, accountId || login?.id);
 	const defaultLabel = login ? "Default login · " + agentAccountLabel(login, visible) : "Default login";
-	const accountLabel = !accountId ? defaultLabel : account ? agentAccountLabel(account, visible) : accountId;
+	const label = !accountId ? defaultLabel : account ? agentAccountLabel(account, visible) : accountId;
+	const organization = account?.device && (account.orgName || account.orgId);
+	const accountLabel = organization && !label.split(" · ").includes(organization) ? label + " · " + organization : label;
 	const options = visible.filter(row => !cliDefault || row !== login)
 		.map(row => ({ id: row.id, label: agentAccountLabel(row, visible), disabled: !row.signedIn }));
 	if (provider && accounts.isSuccess && (!defaultAccountId || !accountId)) {
@@ -108,9 +110,11 @@ export function useAutomationAgent(host: RemoteHost, caps: Capabilities | undefi
 		valid, ready: valid && !checking, loginKey: loginKey(account),
 		recheckLogin: async () => {
 			if (!provider) return true;
-			const fresh = await accounts.refetch({ throwOnError: true }).catch(() => undefined);
-			if (!fresh?.data) return false;
-			const current = fresh.data.filter(row => row.provider === provider);
+			// A device slot can change user or organization without changing its ID.
+			const fresh = await fetchAgentAccounts(true, hostId).catch(() => undefined);
+			if (!fresh) return false;
+			client.setQueryData([...agentAccountsQueryKeyFor(hostId), ...connection], fresh);
+			const current = fresh.filter(row => row.provider === provider);
 			const chosen = current.find(row => accountId ? row.id === accountId : row.default);
 			return (!current.length || !!chosen) && loginKey(chosen) === loginKey(account);
 		},

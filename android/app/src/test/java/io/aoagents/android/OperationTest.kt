@@ -707,6 +707,13 @@ class OperationTest {
             preview.replace("planning", "pr_review"), preview.replace("@2", ""), preview.replace(project, "$project,\"operation\":\"publish\""))) {
             assertThrows(Exception::class.java) { operation("previewWorkflow", bad) }
         }
+        val fresh = operation("listAgentAccounts", """{"refresh":true}""")
+        assertEquals("/api/v1/agents/accounts", fresh.url.encodedPath)
+        assertEquals("refresh=true", fresh.url.encodedQuery)
+        assertNull(fresh.post)
+        for (bad in listOf("""{"refresh":false}""", """{"refresh":"true"}""", """{"refresh":true,"extra":1}""")) {
+            assertThrows(Exception::class.java) { operation("listAgentAccounts", bad) }
+        }
         for ((name, args) in mapOf("getTaskTypes" to "{}", "getAgentReadiness" to "{}", "listAgentAccounts" to "{}",
             "getAgentModels" to """{"agent":"codex"}""", "getWorkflowCatalogue" to "{$project}",
             "getTaskLaunch" to """{$project,"worker":""}""", "getTaskReceipt" to """{$project,"clientRequestId":"phone"}""",

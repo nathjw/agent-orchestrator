@@ -532,6 +532,7 @@ it("creates paused, enables and edits future runs while retaining held history a
 		enabled: false, accountId: "", harness: "deepseek-harness", model: "demo", effort: "medium", approvalMode: "auto", useMemories: false, memoryScope: "", timezone: "UTC",
 		rrule: preview.rrule, requestId: expect.any(String) });
 	await user.click(button("Resume"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Released scheduled runs can start immediately");
 	const resume = within(screen.getByRole("dialog")).getByRole("button", { name: "Resume" });
 	await waitFor(() => expect(resume).toBeEnabled());
 	await user.click(resume);
@@ -565,6 +566,7 @@ it("creates paused, enables and edits future runs while retaining held history a
 	await user.click(button("Back to overview"));
 	server.item = { ...server.item!, latestRun: { ...completed, revision: 2, held: true, status: "pending" } };
 	await user.click(button("Pause"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Queued manual runs and retries can still start");
 	await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Pause" }));
 	await screen.findByText("Runs held");
 	expect(writes[3]).toEqual({ enabled: false, expectedRevision: 3, requestId: expect.any(String) });
@@ -1985,6 +1987,9 @@ it.each(["prompt", "memories", "workspace", "chat and file"])("reviews continued
 
 async function invocationLibrary() {
 	const item = { ...standalone, enabled: false, revision: 3, harness: "codex", approvalMode: "default", accountId: "work", useMemories: true, memoryScope: "host" };
+	const support = { ...capabilities, agents: [{ ...codex, memoryKey: "a".repeat(64) }], runControls: true };
+	const login = { ...account, device: true, orgId: "lab" };
+	const fresh = { ...login };
 	const saved = { ...item, automationId: item.id, savedAt: item.createdAt };
 	const run = { id: "original", automationId: item.id, status: "failed" as const, scheduledFor: item.createdAt,
 		attemptCount: 1, sessionId: "worker", revision: 1 };
@@ -1996,7 +2001,10 @@ async function invocationLibrary() {
 	const writes: { path: string; body: Record<string, unknown> }[] = [];
 	const { user } = await setup(async (url, request) => {
 		expect(url.host).toBe("a.test");
-		if (url.pathname === "/api/v1/agents/accounts") return json({ accounts: [account] });
+		if (url.pathname === "/api/v1/agents/accounts") {
+			if (url.searchParams.get("refresh") === "true") Object.assign(login, fresh);
+			return json({ accounts: [login] });
+		}
 		if (url.pathname.endsWith("/models")) return json({ agentId: "codex", models: [{ id: "demo", label: "Demo", efforts: ["high", "medium"] }] });
 		if (url.pathname.endsWith("/preview")) return json(preview);
 		if (url.pathname.endsWith("/worker")) return json({ session: { id: "worker", projectId: "", isTerminated: true } });
@@ -2004,6 +2012,7 @@ async function invocationLibrary() {
 			const body = await request.json();
 			writes.push({ path: url.pathname, body });
 			if (url.pathname.endsWith("/run-now")) {
+				if (writes.length > 1) return json({}, 403);
 				history.unshift({ run: { ...original.run, id: "manual", status: "pending", attemptCount: 0,
 					sessionId: undefined, source: "manual", revision: 3, requestId: body.requestId }, settings: saved });
 				return json({}, 503);
@@ -2031,11 +2040,11 @@ async function invocationLibrary() {
 		if (url.pathname.endsWith("/runs")) return json({ runs: history.map(row => row.run) });
 		if (url.pathname.includes("/runs/")) return json(history.find(row => url.pathname.endsWith("/" + row.run.id)));
 		return json({ automation: item });
-	}, () => json({ ...capabilities, agents: [codex], runControls: true }));
+	}, () => json(support));
 	await screen.findByText("1 automation");
 	await user.click(row(/Morning/));
 	await waitFor(() => expect(button("Run now")).toBeEnabled());
-	return { user, item, writes, history };
+	return { user, item, writes, history, support, fresh };
 }
 
 const dialogAction = (name: string) => within(screen.getByRole("dialog")).getByRole("button", { name });
@@ -2118,4 +2127,50 @@ it("blocks both launch actions for an interactive saved policy and keeps the edi
 	await user.click(await screen.findByRole("button", { name: /unexpectedly requested/ }));
 	expect(await screen.findByRole("button", { name: "Retry run" })).toBeDisabled();
 	expect(writes).toEqual([]);
+});
+
+it.each(["email", "orgId"] as const)("requires another review when fresh device %s changes on confirmation", async field => {
+	const { user, fresh, writes } = await invocationLibrary();
+	await user.click(button("Run now"));
+	await waitFor(() => expect(dialogAction("Run now")).toBeEnabled());
+	fresh[field] = "changed";
+	await user.click(dialogAction("Run now"));
+	await screen.findByText(/Could not verify the reviewed login/);
+	expect(dialogAction("Run now")).toBeDisabled();
+	expect(writes).toEqual([]);
+	await user.keyboard("{Escape}");
+	await waitFor(() => expect(button("Run now")).toBeEnabled());
+	await user.click(button("Run now"));
+	await waitFor(() => expect(dialogAction("Run now")).toBeEnabled());
+	expect(screen.getByRole("dialog")).toHaveTextContent(fresh.email + " · " + fresh.orgId);
+});
+
+it.each(["rotated", "missing"])("blocks a %s memory key within the same scope on confirmation", async change => {
+	const { user, support, writes } = await invocationLibrary();
+	await user.click(button("Run now"));
+	await waitFor(() => expect(dialogAction("Run now")).toBeEnabled());
+	support.agents[0].memoryKey = change === "rotated" ? "b".repeat(64) : "";
+	await user.click(dialogAction("Run now"));
+	await screen.findByText(/Could not verify the reviewed memory/);
+	expect(writes).toEqual([]);
+});
+
+it("retains the original request after a proxy rejects redelivery", async () => {
+	const { user, history, writes } = await invocationLibrary();
+	await user.click(button("Run now"));
+	await waitFor(() => expect(dialogAction("Run now")).toBeEnabled());
+	await user.click(dialogAction("Run now"));
+	await waitFor(() => expect(dialogAction("Check status")).toBeEnabled());
+	const committed = history.shift()!;
+	await user.click(dialogAction("Check status"));
+	await user.click(await screen.findByRole("button", { name: "Review same request" }));
+	await waitFor(() => expect(dialogAction("Run now")).toBeEnabled());
+	await user.click(dialogAction("Run now"));
+	await waitFor(() => expect(dialogAction("Check status")).toBeEnabled());
+	expect(writes).toEqual([writes[0], writes[0]]);
+	expect(screen.getByRole("dialog")).toHaveTextContent(String(writes[0].body.requestId));
+	history.unshift(committed);
+	await user.click(dialogAction("Check status"));
+	await screen.findByText("Run manual");
+	expect(writes).toHaveLength(2);
 });

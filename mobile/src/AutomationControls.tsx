@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { AttemptReview } from "../../packages/product-ui/src/AttemptReview";
-import { actionLabels, changed, decision, effects, findReceipt, launches, matches, newRun, runActions, unknownResult,
+import { actionLabels, changed, controlConflict, decision, effects, findReceipt, launches, matches, newRun, runActions, unknownResult,
 	type Action, type Decision } from "../../packages/product-ui/src/automation-control";
 import { conversationSummary, disposable, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
 import { historyPage, readAutomation, readRun, validRun, type Schedule } from "./automationModel";
@@ -58,7 +58,10 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 	const request = review?.request;
 	const action = request?.action;
 	const launch = !!action && launches(action);
-	const enabled = useWriteState(client) === "ready" && current;
+	const connection = useWriteState(client);
+	const enabled = connection === "ready" && current;
+	// A release may already have changed the revision pinned by the inspector.
+	const canCheck = connection !== "offline" && !!pending && pending.body.requestId === request?.body.requestId;
 	const event = row.trigger?.kind === "event";
 	const preview = useSchedulePreview(launch && !event && !checking && agent.canPreview ? client : undefined, row.revision, row.timezone,
 		{ ...selectionOf(row), ...workspaceFields(row.projectId), count: 1, automationId: row.id });
@@ -70,12 +73,13 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 	const original = prior ? evidence.verified && evidence.value : detail;
 	const actions: Action[] = run ? runActions(run, !!row.archivedAt, !!detail.settings && (!run.retryOf || !!prior), !!detail.turn)
 		: row.archivedAt ? ["restore"] : ["run-now", "archive"];
-	const stale = request && (request.automationId !== row.id || request.createdAt !== row.createdAt || request.runId !== run?.id ||
+	const outdated = request && (request.automationId !== row.id || request.createdAt !== row.createdAt || request.runId !== run?.id ||
 		request.body.expectedRevision !== row.revision || request.body.expectedAttempt !== run?.attemptCount ||
-		!actions.includes(request.action) || review.identity !== identity(request.action));
+		!actions.includes(request.action));
+	const stale = outdated || request && (review.identity !== identity(request.action));
 	const ready = enabled && !stale && !error && (!launch || agent.valid && (event || preview.verified) && (action !== "retry" || original && original.settings));
 	async function submit(check: boolean) {
-		if (!request || !client || lock.current || !enabled || !check && !ready) return;
+		if (!request || !client || lock.current || !(check ? canCheck : ready)) return;
 		if (request.automationId !== row.id || request.createdAt !== row.createdAt || request.runId !== run?.id) return;
 		const control = new AbortController();
 		const { signal } = control;
@@ -100,7 +104,6 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 			if (client.signal.aborted || signal.aborted || guard.continuity !== client.continuity) return;
 			const result = receipt.run;
 			if (!matches(request, receipt) || result && !validRun(result)) {
-				retry(false);
 				report(check ? "No matching confirmation yet." : "");
 				return;
 			}
@@ -114,12 +117,16 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 			} else nav.confirmed(request.action === "archive" ? "Automation archived" : "Restored paused");
 		} catch (cause) {
 			if (signal.aborted || client.signal.aborted || guard.continuity !== client.continuity) return;
-			if (!check && (!sent || cause instanceof HostError && (cause.status === 501 || cause.status >= 400 && cause.status < 500 && cause.status !== 408 || cause.failure === "STALE"))) {
+			const rejected = cause instanceof HostError && (cause.status === 501 ||
+				cause.status >= 400 && cause.status < 500 && cause.status !== 408 || cause.failure === "STALE");
+			const conflict = sent && cause instanceof HostError && cause.status === 409 && controlConflict(cause.body?.code);
+			if (!check && (pending ? conflict : !sent || rejected)) {
 				save(undefined);
 				report(cause instanceof HostError && cause.status === 409 ? changed :
 					cause instanceof HostError && cause.body?.message || "Request declined. Check the saved settings.");
-			} else retry(false);
+			}
 		} finally {
+			retry(false);
 			guard.dispose();
 			setBusy(false);
 			lock.current = null;
@@ -147,15 +154,15 @@ export function AutomationControls({ client, row, target, nav, agent, detail, ho
 		{review && action && request && <Sheet title={checking && !busy ? "Checking the host" : actionLabels[action]}
 			subtitle={host} close={close} dismissDisabled={busy} returnFocus={review.source}
 			actions={<><button className="secondary" disabled={busy} onClick={close}>{checking ? "Close" : "Cancel"}</button>
-				<button disabled={busy || !enabled || !checking && !ready} onClick={() => void submit(checking)}>
+				<button disabled={busy || !(checking ? canCheck : ready)} onClick={() => void submit(checking)}>
 					{busy ? "Checking…" : checking ? "Check status" : actionLabels[action]}</button></>}>
 			<strong>{row.displayName} · v{request.body.expectedRevision}</strong>
 			{request.runId && <p>{request.runId} · Attempt {request.body.expectedAttempt} · {request.scheduledFor}</p>}
 			{checking ? <>
 				<p role="status">{unknownResult}</p>
 				<p>{actionLabels[action]} · {request.body.requestId}</p>
-				{error && !busy && (stale ? <button className="secondary" onClick={() => { save(undefined); show(undefined); }}>Dismiss outdated request</button> :
-					<button className="secondary" onClick={() => { report(""); retry(true); }}>Review same request</button>)}
+				{error && !busy && (outdated ? <button className="secondary" onClick={() => { save(undefined); show(undefined); }}>Dismiss outdated request</button> :
+					!stale && <button className="secondary" onClick={() => { report(""); retry(true); }}>Review same request</button>)}
 			</> : <>
 				{redeliver && <p>Sending the same request ID will recover the original receipt or apply the action once if it never reached the host.</p>}
 				{action === "stop" && run?.sessionId && <p>Linked session · {run.sessionId}</p>}

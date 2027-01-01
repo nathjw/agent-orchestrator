@@ -51,7 +51,7 @@ export function automationHost() {
 			const { definition, history, previous, writes } = window.controls;
 			if (op === "listAutomations") body = { automations: !!args.archived === !!definition.archivedAt ? [definition] : [] };
 			if (op === "getAutomation") body = { automation: definition };
-			if (op === "listHostAutomationRuns" || op === "listAutomationRuns") body = { runs: history };
+			if (op === "listHostAutomationRuns" || op === "listAutomationRuns") body = { runs: window.controls.delayReceipt ? history.slice(1) : history };
 			if (op === "getAutomationRun") {
 				const run = history.find(run => run.id === args.runId);
 				const original = run.id === "denied";
@@ -78,7 +78,11 @@ export function automationHost() {
 				} else if (run) {
 					if (op === "stopAutomationRun") Object.assign(run, { stopRequested: true, status: "cancelled" });
 					if (op === "skipAutomationRun") Object.assign(run, { held: false, status: "skipped" });
-					if (op === "releaseAutomationRun") Object.assign(run, { held: false, releasedFrom: run.revision, revision: definition.revision });
+					if (op === "releaseAutomationRun") {
+						Object.assign(run, { held: false, releasedFrom: run.revision, revision: definition.revision });
+						reply({ failure: "UNCERTAIN" });
+						return true;
+					}
 					body = { run };
 				} else {
 					Object.assign(definition, { enabled: false, revision: definition.revision + 1,
@@ -108,7 +112,8 @@ export function automationHost() {
 		}[op];
 		if (provider) { reply({ status: 200, body: provider }); return true; }
 		if (op === "getAutomationCapabilities") {
-			if (window.failCapabilities) {
+			if (window.failCapabilities || window.rejectNextCheck) {
+				window.rejectNextCheck = false;
 				reply({ status: 503, body: {} });
 				return true;
 			}
@@ -570,9 +575,10 @@ async function checkAuthoring({ page, button, back, shot, unfold, metrics }) {
 	await page.getByText(/Treat trigger fields/).waitFor();
 	await back();
 	await button("Resume").tap();
-	await panel.getByText(/Release or skip held runs|Earlier held runs/).waitFor();
+	await panel.getByText(/Released scheduled runs can start immediately/).waitFor();
 	await panel.getByRole("button", { name: "Resume", exact: true }).tap();
 	await button("Pause").tap();
+	await panel.getByText(/Queued manual runs and retries can still start/).waitFor();
 	await shot("pause");
 	await panel.getByRole("button", { name: "Pause", exact: true }).tap();
 	await button("Resume").waitFor();
@@ -821,7 +827,7 @@ async function checkControls({ page, button, shot, before, back }) {
 		const failed = { id: "denied", automationId: definition.id, sessionId: "digest-session", scheduledFor: at,
 			status: "failed", attemptCount: 1, revision: 1, errorMessage: "Scheduled Chat unexpectedly requested human approval or input. The run was stopped." };
 		const hold = { automationId: definition.id, status: "pending", scheduledFor: at, attemptCount: 0, revision: 2, held: true };
-		const history = [{ ...hold, id: "first" }, { ...hold, id: "second" }, failed];
+		const history = [{ ...hold, id: "first" }, { ...hold, id: "second", revision: 1 }, failed];
 		definition.latestRun = history[0];
 		window.controls = { definition, previous, history, writes: [] };
 	});
@@ -843,6 +849,16 @@ async function checkControls({ page, button, shot, before, back }) {
 	await confirm("Run now").tap();
 	await confirm("Check status").waitFor();
 	await shot("unconfirmed");
+	const requestId = await page.evaluate(() => {
+		window.controls.delayReceipt = true;
+		return window.controls.writes[0].args.body.requestId;
+	});
+	await confirm("Check status").tap();
+	await confirm("Review same request").tap();
+	await page.evaluate(() => { window.rejectNextCheck = true; });
+	await confirm("Run now").tap();
+	await sheet.getByText(requestId, { exact: false }).waitFor({ timeout: 4000 });
+	await page.evaluate(() => { window.controls.delayReceipt = false; });
 	await confirm("Check status").tap();
 	await button("Stop run").tap();
 	await sheet.getByText(/manual-1 · Attempt 0/).waitFor();
@@ -869,6 +885,12 @@ async function checkControls({ page, button, shot, before, back }) {
 		await button(/Held/).first().tap();
 		await button(label).tap();
 		await confirm(label).tap();
+		if (label === "Release run") {
+			await page.getByText(/Last known run details/).waitFor({ state: "attached" });
+			assert.ok(await confirm("Check status").isEnabled());
+			await confirm("Check status").tap();
+			await page.getByText(/Queued · v2/).waitFor();
+		}
 		await sheet.waitFor({ state: "hidden" });
 		await back();
 	}

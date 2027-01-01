@@ -577,14 +577,18 @@ internal class Operation private constructor(
                     }
                     Operation(route("daemon-update"), daemonUpdate = decision)
                 }
-                "getTaskTypes", "getAgentReadiness", "listAgentAccounts" -> {
+                "getTaskTypes", "getAgentReadiness" -> {
                     fields()
-                    val path = when (name) {
-                        "getTaskTypes" -> "task-types"
-                        "getAgentReadiness" -> "agents/readiness"
-                        else -> "agents/accounts"
+                    Operation(route(if (name == "getTaskTypes") "task-types" else "agents/readiness"))
+                }
+                "listAgentAccounts" -> {
+                    val url = route("agents/accounts").newBuilder()
+                    if (args.isNotEmpty()) {
+                        fields("refresh")
+                        require(args["refresh"] == true)
+                        url.addQueryParameter("refresh", "true")
                     }
-                    Operation(route(path))
+                    Operation(url.build())
                 }
                 "ensureAgentReadiness" -> {
                     fields("agentIds")

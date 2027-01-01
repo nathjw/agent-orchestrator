@@ -27,13 +27,13 @@ function selection(p: ScheduleSelection, options: Options) {
 	return { settings, login, selected, resolved, device, issue: problem };
 }
 
-async function scheduledOptions(api: PairedClient, harness: string, signal: AbortSignal, project: string, agent?: Agent): Promise<Options> {
-	if (!project || !known(harness)) return chatOptions(api, harness, signal);
+async function scheduledOptions(api: PairedClient, harness: string, signal: AbortSignal, project: string, agent?: Agent, refreshAccounts = false): Promise<Options> {
+	if (!project || !known(harness)) return chatOptions(api, harness, signal, refreshAccounts);
 	const memory = memoryChoice(harness, { status: agent?.memoryStatus === "available" ? "available" : "unavailable",
 		source: agent?.memoryScope === "project" ? "project" : agent?.memoryScope === "host" ? "host" : undefined,
 		key: agent?.memoryKey });
 	const [provider, { body: { defaults } }] = await Promise.all([
-		providerOptions(api, harness, signal), api.read("getTaskLaunch", { projectId: project, worker: harness }, signal),
+		providerOptions(api, harness, signal, refreshAccounts), api.read("getTaskLaunch", { projectId: project, worker: harness }, signal),
 	]);
 	if (defaults?.projectId !== project || defaults.worker !== harness || !defaults.config ||
 		![defaults.config.model, defaults.config.effort].every(v => v === undefined || typeof v === "string"))
@@ -124,7 +124,7 @@ export function useScheduledAgent(client: PairedClient | undefined, c: Automatio
 	}
 	async function recheck(api: PairedClient, fresh: AutomationCapabilities, signal: AbortSignal) {
 		if (!valid || !current || !available(fresh, p)) return false;
-		const next = await scheduledOptions(api, harness, signal, project, fresh.agents.find(a => a.harness === harness));
+		const next = await scheduledOptions(api, harness, signal, project, fresh.agents.find(a => a.harness === harness), true);
 		const checked = selection(p, next);
 		if (checked.issue || checked.resolved !== current.resolved || checked.device !== current.device ||
 			useMemories && next.memory.key !== memory.key ||

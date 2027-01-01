@@ -92,7 +92,7 @@ export function RunSheet({ row, definition, host, client, changed, close, open, 
 		actions={<button onClick={close}>Done</button>}>
 		<strong>{definition.displayName}</strong>
 		<div>{runStatus(row)}<p>{join(time(row.scheduledFor), "UTC · Original zone unknown", elapsed(row))}</p></div>
-		{row.held && <p>This match was held when paused. Resuming only schedules future runs.</p>}
+		{row.held && <p>This match was held when paused.</p>}
 		{row.errorMessage && <p role="alert">{row.errorMessage}</p>}
 		{row.status === "completed" && <div className="hint"><Info />This host recorded the session ending. The task outcome and original settings are unavailable.</div>}
 		<RunLinks {...{ row, client, source, open, changed }} project={definition.projectId} />
@@ -165,7 +165,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				<strong className="schedule-result" data-anchor="result"><ResultIcon result={result} />
 					{join(result, elapsed(run), !!run.revision && "v" + run.revision)}</strong>
 				{blocked && <strong>Launch blocked before a session started</strong>}
-				{run.held && <p>This match was held when paused. Resuming only schedules future runs.</p>}
+				{run.held && <p>This match was held when paused.</p>}
 				{result === "Completed" && <p>Session ended. Original outcome unknown.</p>}
 				{run.stage && run.stage !== "completed" && <p>Stage · {capitalise(run.stage)}</p>}
 				{turn && !finished && <p>Agent outcome · {capitalise(turn.outcome)}. The run has not finished.</p>}

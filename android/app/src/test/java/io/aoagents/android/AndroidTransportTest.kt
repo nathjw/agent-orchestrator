@@ -116,7 +116,10 @@ class AndroidTransportTest {
                 assertEquals("host", codex["memoryScope"])
                 send("2912", "listAgentAccounts")
                 val accounts = (next("2912")["body"] as Map<*, *>)["accounts"] as List<*>
+                send("29120", "listAgentAccounts", mapOf("refresh" to true))
+                val refreshed = (next("29120")["body"] as Map<*, *>)["accounts"] as List<*>
                 val login = accounts.single() as Map<*, *>
+                assertEquals(login["id"], (refreshed.single() as Map<*, *>)["id"])
                 assertEquals(true, login["signedIn"])
                 assertEquals(true, login["default"])
                 send("2913", "getAgentModels", mapOf("agent" to "codex"))

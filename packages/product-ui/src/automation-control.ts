@@ -7,6 +7,13 @@ export const actionLabels = {
 export type Action = keyof typeof actionLabels;
 export const launches = (action: Action) => action === "run-now" || action === "retry" || action === "release";
 export const newRun = (action: Action) => action === "run-now" || action === "retry";
+export const pauseEffects = "Pausing stops new triggers and holds waiting scheduled runs. Current work can finish. Queued manual runs and retries can still start.";
+export const resumeEffects = "Release or skip held runs first. Released scheduled runs can start immediately when you resume. Future matches will run again.";
+// The host checks for a saved receipt before rejecting a stale command.
+// A proxy rejection or a failed preflight says nothing about an earlier POST.
+export function controlConflict(code?: string) {
+	return code === "AUTOMATION_REVISION_CONFLICT" || code === "AUTOMATION_STATE_CONFLICT";
+}
 export const unknownResult = "The host hasn’t confirmed this request. Check status before trying again.";
 export const changed = "The automation or attempt changed. Close and review the current settings.";
 export const denied = "The agent requested human approval or input. AO denied the request and ended this run. No approval is pending. Earlier actions may have completed.";

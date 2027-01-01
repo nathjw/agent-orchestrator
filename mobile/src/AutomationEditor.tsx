@@ -1,3 +1,4 @@
+import { pauseEffects, resumeEffects } from "../../packages/product-ui/src/automation-control";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
 import { projectChoices, scheduleReview, workspaceFields, workspaceIssue } from "../../packages/product-ui/src/schedule-workspace";
@@ -394,8 +395,7 @@ export function ScheduleState({ author, row, current, refresh, confirmed, agent,
 			cancel={() => { if (!lock.current) choose(undefined); }} confirm={apply} disabled={!eligible || stale || saving}>
 			<strong>{review.displayName}</strong>
 			{!pause && !stale && <><br />{agent.recipient}</>}
-			<br />{pause ? "No new runs will start automatically. Current work can finish. Pending matches will be held." :
-				"Only future matches will run. Release or skip held runs first."}
+			<br />{pause ? pauseEffects : resumeEffects}
 			{stale && <span role="alert"><br />Automation changed. Close and check its current status.</span>}
 		</Confirmation>}
 	</>;
