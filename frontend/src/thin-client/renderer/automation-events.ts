@@ -1,3 +1,4 @@
+import { knownLinear, linearSource, selectedLinear } from "../../../../packages/product-ui/src/linear-source";
 import { workflowSource, workflowFields, savedWorkflow, selectedWorkflow, type WorkflowSelection } from "../../../../packages/product-ui/src/workflow-source";
 import { mergeFields, mergeReason, mergeSource } from "../../../../packages/product-ui/src/automation-merge";
 import type { components } from "../../api/schema";
@@ -15,7 +16,7 @@ export const taskCompletion = "ao.task.completed";
 export const conditions = { equals: "Is", differs: "Is not", contains: "Contains" };
 export const fieldLabel = (name: string) => mergeFields[name] ?? name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/^./, c => c.toUpperCase()).replace(/ id$/, " ID");
 export const scopeLabel = (scope?: string) => scope === STANDALONE_WORKSPACE_ID ? "Standalone tasks" : scope;
-export const eventTrigger = (trigger?: Trigger) => trigger?.kind === "event" && (trigger.source === taskCompletion || trigger.source === mergeSource || trigger.source === workflowSource);
+export const eventTrigger = (trigger?: Trigger) => trigger?.kind === "event" && (trigger.source === linearSource || trigger.source === taskCompletion || trigger.source === mergeSource || trigger.source === workflowSource);
 export const timerTrigger = (trigger?: Trigger) => !trigger || trigger.kind === "timer";
 
 export function operators(field: Field) {
@@ -30,10 +31,11 @@ export function fields(source: Source) {
 // Keep partial integer input as text. Never send a rounded ID or coerce a
 // missing boolean to false. A saved rule must round-trip before we offer Edit.
 type Rule = Pick<Predicate, "field" | "operator"> & { input: string };
-export type Subscription = { source: string; github?: WorkflowSelection; scope: string; permission: string; match: "all" | "any"; rules: Rule[] };
+export type Subscription = { source: string; linear?: string; github?: WorkflowSelection; scope: string; permission: string; match: "all" | "any"; rules: Rule[] };
 
 export function subscription(trigger: Trigger): Subscription {
 	return {
+		...(trigger.source === linearSource && trigger.scope && { linear: trigger.scope.split(".")[0] }),
 		...(trigger.source === workflowSource && trigger.scope && { github: savedWorkflow(trigger.scope) }),
 		source: trigger.source ?? "", scope: trigger.scope ?? "", permission: trigger.permission ?? "", match: trigger.match ?? "all",
 		rules: trigger.filters?.map(({ field, operator, value }) => ({
@@ -67,7 +69,9 @@ export function triggerFor(draft?: Subscription, source?: Source): Trigger | und
 		if (!p) return;
 		filters.push(p);
 	}
-	return { kind: "event", source: source.id, scope: source.scope, permission: source.permission, match: draft.match, filters };
+	const trigger: Trigger = { kind: "event", source: source.id, scope: source.scope, permission: source.permission, match: draft.match, filters };
+	if (source.id === linearSource && (!knownLinear(trigger) || source.scope.split(".")[0] !== draft.linear)) return;
+	return trigger;
 }
 
 export function sameTrigger(a?: Trigger, b?: Trigger) {
@@ -79,7 +83,7 @@ export function sameTrigger(a?: Trigger, b?: Trigger) {
 
 export function supportedSource(trigger?: Trigger, entries?: Entry[]) {
 	if (!trigger || !eventTrigger(trigger)) return;
-	const entry = trigger.source === workflowSource ? selectedWorkflow(entries ?? [], trigger.scope ?? "")
+	const entry = trigger.source === linearSource ? selectedLinear(entries ?? [], trigger.scope ?? "") : trigger.source === workflowSource ? selectedWorkflow(entries ?? [], trigger.scope ?? "")
 		: entries?.find(row => row.source.id === trigger.source && row.source.scope === trigger.scope);
 	if (!entry || !sameTrigger(trigger, triggerFor(subscription(trigger), entry.source))) return;
 	return entry;

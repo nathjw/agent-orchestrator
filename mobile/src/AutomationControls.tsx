@@ -1,3 +1,4 @@
+import { linearSource } from "../../packages/product-ui/src/linear-source";
 import { conversationIssue, nextConversation } from "../../packages/product-ui/src/schedule-conversation";
 import { triggerGuard } from "./automationEvents";
 import { recheckGrant, PendingSwitch, useDraftAccess } from "./AutomationDrafts";
@@ -223,7 +224,8 @@ export function AutomationControls({ caps, client, row, target, nav, agent, deta
 					{(agent.issue || preview.error) && <p role="alert">{agent.issue || preview.error?.body?.message || "Couldn’t verify settings."}</p>}
 				</>}
 				{action === "run-now" && event ?
-					<small>{row.enabled ? "Listening stays on." : "Polling stays paused."} If another run is busy, this one waits.</small> :
+					<small>{!row.enabled ? "Polling stays paused." : row.trigger?.source === linearSource ?
+						"This run leaves polling unchanged." : "Listening stays on."} If another run is busy, this one waits.</small> :
 					<p className="hint">{effects(action, row)}</p>}
 				{stale && <p role="alert">{changed}</p>}
 				{edit && (agent.issue || error) && <button className="ghost" onClick={() => { close(); edit(); }}>Edit definition</button>}

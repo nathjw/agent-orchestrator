@@ -86,3 +86,5 @@
 .event-sources .next-schedule { overflow-wrap: anywhere; }
 .event-sources .task-row span { flex: 1; }
 .attempt-reference { user-select: text; overflow-wrap: anywhere; }
+
+details.attempt-reference summary { min-height: 48px; display: flex; align-items: center; color: var(--blue); }

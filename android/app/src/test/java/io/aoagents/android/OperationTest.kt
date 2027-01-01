@@ -84,6 +84,36 @@ class OperationTest {
         }
     }
 
+    @Test fun linearOperationsBindCatalogScopeLabelAndTypedFilters() {
+        val root = "f".repeat(64)
+        val id = "11111111-1111-4111-8111-111111111111"
+        val discovery = mapOf("kind" to "labels", "scope" to root, "after" to "page_2==")
+        fun call(op: String, body: Map<*, *>) = Operation.from(url, op, mapOf("body" to body))
+        val read = call("discoverAutomationLinear", discovery)
+        assertTrue(read.jsonRead)
+        assertEquals("/api/v1/automations/sources/linear", read.url.encodedPath)
+        for (bad in listOf("token" to "secret", "after" to "x".repeat(513), "kind" to "workspace", "kind" to "issues", "scope" to id))
+            assertThrows(Exception::class.java) { call("discoverAutomationLinear", discovery + bad) }
+        val source = mapOf("source" to "linear.issue.label.added", "scope" to "$root.$id")
+        assertTrue(call("testAutomationSource", source).jsonRead)
+        assertFalse(call("resyncAutomationSource", source + ("expectedGaps" to 1.0)).jsonRead)
+        val priority = mapOf("integer" to 0.0)
+        val rule = mapOf("field" to "priority", "operator" to "equals", "value" to priority)
+        val trigger = source + mapOf("kind" to "event", "match" to "all", "permission" to "automation.linear.read", "filters" to listOf(rule))
+        val fields = mapOf("issueId" to mapOf("text" to id), "labelId" to mapOf("text" to id), "priority" to priority)
+        val sample = mapOf("id" to "$id/$id", "occurredAt" to "2026-12-10T10:00:00Z", "fields" to fields)
+        val preview = mapOf("trigger" to trigger, "samples" to listOf(sample, sample + ("fields" to (fields - "labelId"))))
+        assertTrue(call("previewAutomationEvents", preview).jsonRead)
+        val create = mapOf("kind" to "worker", "target" to "standalone", "trigger" to trigger, "enabled" to true,
+            "prompt" to "Triage", "displayName" to "Issue", "requestId" to "a", "harness" to "codex", "approvalMode" to "default",
+            "useMemories" to false, "memoryScope" to "")
+        assertFalse(call("createAutomation", create).jsonRead)
+        for (bad in listOf("permission" to "automation.github-actions.read", "scope" to root, "match" to "any",
+            "filters" to listOf(rule + ("value" to mapOf("integer" to 5.0))), "filters" to listOf(rule + ("field" to "labelId"))))
+            assertThrows(Exception::class.java) { call("createAutomation", create + ("trigger" to trigger + bad)) }
+        assertThrows(Exception::class.java) { call("previewAutomationEvents", preview + ("trigger" to trigger + ("scope" to "$root." + id.replace('1', '2')))) }
+    }
+
     @Test fun workflowOperationsUseOnlyBoundedHostScopesAndConfirmedGaps() {
         val root = "a".repeat(64)
         val scope = "$root.9007199254740993"
