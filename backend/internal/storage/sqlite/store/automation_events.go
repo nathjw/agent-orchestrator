@@ -185,7 +185,7 @@ func (s *Store) MatchAutomationEvents(ctx context.Context, now time.Time, limit,
 					return err
 				}
 				if n == 0 {
-					if event.Source == domain.TaskCompletionSource {
+					if event.Source == domain.TaskCompletionSource || event.Source == domain.AOMergeSource {
 						// An earlier match in this batch filled the queue. Retry after dispatch.
 						continue
 					}
@@ -216,7 +216,7 @@ func (s *Store) ListAutomationChecks(ctx context.Context, id domain.AutomationID
 		var evidence *domain.SourceEvent
 		source, _, _ := strings.Cut(r.Stream, "@")
 		switch source {
-		case domain.TaskCompletionSource, domain.WorkflowRunSource, domain.LinearLabelSource:
+		case domain.AOMergeSource, domain.TaskCompletionSource, domain.WorkflowRunSource, domain.LinearLabelSource:
 			if json.Unmarshal([]byte(r.Payload), &event) == nil {
 				evidence = &event.SourceEvent
 			}

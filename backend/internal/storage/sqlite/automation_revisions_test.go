@@ -494,3 +494,15 @@ func TestAutomationCompactionUpgrade(t *testing.T) {
 	forkCount(t, db, "SELECT count(*) FROM automation_versions WHERE NOT compact_after_success AND continue_conversation", 2)
 	require.Error(t, goose.DownTo(db, "migrations", before))
 }
+
+func TestAOMergeUpgradeDoesNotAttributePriorMerges(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20270101072118858))
+	forkExec(t, db, "INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)")
+	forkSession(t, db, "worker", "codex", 1)
+	forkExec(t, db, "INSERT INTO pr(url,session_id,number,pr_state,review_decision,ci_state,mergeability,updated_at) VALUES('https://github.com/acme/widgets/pull/1','worker',1,'merged','approved','passing','mergeable',CURRENT_TIMESTAMP)")
+	require.NoError(t, migrate(db))
+	forkCount(t, db, "SELECT count(*) FROM ao_merge_actions", 0)
+	forkCount(t, db, "SELECT count(*) FROM ao_merge_events", 0)
+	forkCount(t, db, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+}

@@ -53,6 +53,7 @@ type linearReader interface {
 
 type eventStore interface {
 	ResyncAutomationSource(context.Context, string, int64) error
+	AutomationRepositories(context.Context) ([]string, error)
 	AutomationSourceProjects(context.Context) ([]domain.ProjectID, error)
 	SubscribedAutomationStreams(context.Context, bool) ([]string, error)
 	AutomationSourceHealth(context.Context, string) (domain.SourceHealth, error)
@@ -146,7 +147,14 @@ func validPredicates(spec domain.EventSource, filters []domain.EventPredicate) b
 }
 
 func (s *Service) lookupSource(id, scope string) (registeredSource, bool) {
-	if bind := s.projectReaders[id]; bind != nil {
+	bind := s.projectReaders[id]
+	if id == domain.AOMergeSource {
+		if s.mergeReader == nil || scope == "" || domain.MergeRepository("https://"+scope) != scope {
+			return registeredSource{}, false
+		}
+		bind = s.mergeReader
+	}
+	if bind != nil {
 		if !sourceName.MatchString(scope) || strings.Contains(scope, "://") {
 			return registeredSource{}, false
 		}
@@ -209,7 +217,7 @@ func predicate(p domain.EventPredicate, e domain.SourceEvent) bool {
 		if p.Operator == "contains" {
 			return strings.Contains(*v.Text, *p.Value.Text)
 		}
-		if p.Field == "branch" && e.BranchDigest != "" {
+		if (p.Field == "branch" || p.Field == "targetBranch") && e.BranchDigest != "" {
 			equal = domain.WorkflowBranchDigest(*p.Value.Text) == e.BranchDigest
 		} else {
 			equal = *v.Text == *p.Value.Text
@@ -227,6 +235,15 @@ func predicate(p domain.EventPredicate, e domain.SourceEvent) bool {
 func decide(spec domain.EventSource, t domain.AutomationTrigger, id domain.AutomationID, e domain.SourceEvent) domain.EventDecision {
 	if spec.ExcludeAutomationOrigin && e.AutomationOrigin() {
 		return domain.EventDecision{Reason: "origin"}
+	}
+	if spec.ID == domain.AOMergeSource {
+		if a := e.Fields["attribution"].Text; a != nil && *a == "unknown" {
+			return domain.EventDecision{Reason: "uncertain"}
+		}
+		commit, branch, number := e.Fields["mergeCommit"].Text, e.Fields["targetBranch"].Text, e.Fields["prNumber"].Integer
+		if commit == nil || !domain.ValidMergeCommit(*commit) || branch == nil || *branch == "" || number == nil || *number <= 0 {
+			return domain.EventDecision{Reason: "required"}
+		}
 	}
 	for _, p := range spec.Required {
 		if !predicate(p, e) {
@@ -299,6 +316,17 @@ func (s *Service) EventCatalog(ctx context.Context) ([]domain.EventCatalogEntry,
 				if src, ok := s.lookupSource(id, scope); ok && (src.spec.WorkflowID != "" || src.spec.LabelID != "") {
 					sources = append(sources, src)
 				}
+			}
+		}
+	}
+	if s.mergeReader != nil {
+		repos, err := store.AutomationRepositories(ctx)
+		if err != nil {
+			return nil, failure
+		}
+		for _, repo := range repos {
+			if src, ok := s.lookupSource(domain.AOMergeSource, repo); ok {
+				sources = append(sources, src)
 			}
 		}
 	}
@@ -513,7 +541,7 @@ func (s *Service) ResyncSource(ctx context.Context, id, scope string, gaps int64
 }
 
 func (s *Service) collectEvents(ctx context.Context, now time.Time) error {
-	if len(s.sources) == 0 && len(s.projectReaders) == 0 {
+	if s.mergeReader == nil && len(s.sources) == 0 && len(s.projectReaders) == 0 {
 		return nil
 	}
 	store, ok := s.store.(eventStore)
@@ -553,6 +581,19 @@ func (s *Service) validateTrigger(ctx context.Context, t *domain.AutomationTrigg
 	}
 	if _, err := s.source(*t); err != nil {
 		return nil, err
+	}
+	if t.Source == domain.AOMergeSource {
+		store, ok := s.store.(eventStore)
+		if !ok {
+			return nil, apierr.Internal("AUTOMATION_SOURCE_FAILED", "Repository catalog unavailable")
+		}
+		repos, err := store.AutomationRepositories(ctx)
+		if err != nil {
+			return nil, apierr.Internal("AUTOMATION_SOURCE_FAILED", "Failed to read repositories")
+		}
+		if !slices.Contains(repos, t.Scope) {
+			return nil, apierr.Invalid("INVALID_EVENT_TRIGGER", "Select a source repository", nil)
+		}
 	}
 	if s.projectReaders[t.Source] != nil && t.Scope != domain.StandaloneTaskScope {
 		project, found, err := s.store.GetProject(ctx, t.Scope)

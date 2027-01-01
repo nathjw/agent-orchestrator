@@ -810,6 +810,10 @@ func Run(version, commit string) (retErr error) {
 	})
 	workflowCoordinator.Agents = coordinationSvc
 	coordinationSvc.DispatchGate = gate
+	mergeRefresh, mergeErr := store.ReconcileAOMerges(ctx)
+	if mergeErr != nil {
+		log.Warn("AO merge reconciliation failed", "err", mergeErr)
+	}
 	var prActions prsvc.ActionManager
 	prReader := newMultiSCMProvider(cfg.GitLab, log)
 	prMerger := newMultiSCMMerger(cfg.GitLab, log)
@@ -1030,6 +1034,9 @@ func Run(version, commit string) (retErr error) {
 		}
 	}
 	lcStack.scmDone = startSCMObserver(ctx, store, lcStack.LCM, sessionSvc, cfg.GitLab, reviewRefresher, log)
+	for _, url := range mergeRefresh {
+		reviewRefresher.RequestReviewRefresh(url)
+	}
 
 	// Codex switch recovery is best effort and never blocks unrelated daemon
 	// startup. Its own credential gate still protects any local mutation.

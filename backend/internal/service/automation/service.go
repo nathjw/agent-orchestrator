@@ -37,6 +37,8 @@ type Store interface {
 // Deps are the automation service's injectable dependencies.
 type Deps struct {
 	HostID string
+	// MergeReader binds the local merge journal to a registered repository.
+	MergeReader func(string) EventReader
 	// ProjectReaders bind a host adapter to the selected source project.
 	ProjectReaders map[string]func(scope string) EventReader
 	Readers        []EventReader
@@ -52,6 +54,7 @@ type Deps struct {
 // Service owns automation validation and scheduling behavior.
 type Service struct {
 	hostID          string
+	mergeReader     func(string) EventReader
 	projectReaders  map[string]func(string) EventReader
 	sources         map[string]registeredSource
 	stopping        sync.Map
@@ -72,7 +75,7 @@ func New(deps Deps) *Service {
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
-	return &Service{hostID: deps.HostID, projectReaders: deps.ProjectReaders, sources: registerSources(deps.Readers), agents: deps.Agents, store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
+	return &Service{hostID: deps.HostID, mergeReader: deps.MergeReader, projectReaders: deps.ProjectReaders, sources: registerSources(deps.Readers), agents: deps.Agents, store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
 }
 
 // CreateInput is the validated user intent for one recurring definition.

@@ -131,3 +131,12 @@ func TestMergePullRequest_NilProvider(t *testing.T) {
 func ctx() context.Context {
 	return context.Background()
 }
+
+func TestMergePullRequestRejectsHeadOnlyResponse(t *testing.T) {
+	_, p := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"sha": validMergeRequest().ExpectedHeadSHA, "state": "opened"})
+	}))
+	if _, err := p.MergePullRequest(ctx(), validMergeRequest()); err == nil {
+		t.Fatal("accepted head as a merge")
+	}
+}

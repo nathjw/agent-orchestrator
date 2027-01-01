@@ -275,7 +275,16 @@ func (s *ActionService) MergeStack(ctx context.Context, request StackMergeReques
 		numbers = append(numbers, layer.Number)
 	}
 
+	attempt, err := s.beginMerge(ctx, tracked, repo, "stack", stack.BaseBranch, landing)
+	if err != nil {
+		return StackMergeResult{}, err
+	}
 	status, err := s.stacker.MergeStack(ctx, ports.SCMStackMergeRequest{PR: ref, ExpectedHeadSHA: target.HeadSHA, Method: method})
+	response := mergeResponse(err)
+	if err == nil && status != ports.SCMStackMerged {
+		response = "unknown"
+	}
+	s.finishMerge(ctx, attempt, response, "")
 	if err != nil {
 		switch {
 		case errors.Is(err, ports.ErrSCMUnsupported):
@@ -297,6 +306,9 @@ func (s *ActionService) MergeStack(ctx context.Context, request StackMergeReques
 	at := s.clock().UTC()
 	for _, fresh := range landing {
 		s.recordStackLayer(record, fresh, status, at)
+	}
+	if status == ports.SCMStackMerged {
+		s.refreshMergeCommits(ctx, repo, landing)
 	}
 	return StackMergeResult{PRNumber: tracked.Number, Numbers: numbers, Method: string(method), Status: string(status), StateChangedAt: at}, nil
 }
