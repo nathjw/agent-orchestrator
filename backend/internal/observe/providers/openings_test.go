@@ -36,7 +36,7 @@ func TestGitHubOpenings(t *testing.T) {
 			pull := r.spec.ID == domain.PullOpenedSource
 			path, other := "issues", `{"id":4,"number":4,"pull_request":{}}`
 			if pull {
-				path, other = "pulls", `{"id":4,"number":4,"labels":[]}`
+				path, other = "pulls", `{"id":4,"number":4,"url":"https://api.github.com/repos/org/repo/issues/4","labels":[]}`
 			}
 			require.Equal(t, "/repos/org/repo/"+path, req.URL.Path)
 			q := req.URL.Query()
@@ -176,4 +176,49 @@ func TestOpeningPaginationCountsExcludedRowsAndFreezesFirstObservation(t *testin
 	require.NoError(t, err)
 	require.False(t, end.More)
 	require.Empty(t, end.Events)
+}
+
+func TestMalformedPullOpeningRetainsCursor(t *testing.T) {
+	ctx := t.Context()
+	_, readers := fixture(t, actionsConfig)
+	r := readers[2]
+	st := sqlitetest.MustOpen(t)
+	now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	r.clock = func() time.Time { return now }
+	body := "[]"
+	r.transport = transport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/user" {
+			return response(200, `{"id":42}`), nil
+		}
+		require.Equal(t, "/repos/org/repo/pulls", req.URL.Path)
+		return response(200, body), nil
+	})
+	svc := automation.New(automation.Deps{Store: journal{st}, Agents: journal{st}, Clock: r.clock, Readers: []automation.EventReader{r}})
+	a, err := svc.Create(ctx, automation.CreateInput{Target: domain.AutomationStandalone, RequestID: "pulls", Kind: domain.KindWorker,
+		Harness: domain.HarnessCodex, ApprovalMode: domain.PermissionModeDefault, DisplayName: "Pulls", Prompt: "triage", AccountID: "agent-login",
+		Trigger: &domain.AutomationTrigger{Kind: "event", Source: r.spec.ID, Scope: r.spec.Scope, Permission: r.spec.Permission, Match: "all"}})
+	require.NoError(t, err)
+	tick := func() domain.SourcePosition {
+		require.NoError(t, svc.Tick(ctx, now))
+		pos, ok, err := st.AutomationSourcePosition(ctx, r.spec.Stream())
+		require.NoError(t, err)
+		require.True(t, ok)
+		now = *pos.NextPollAt
+		return pos
+	}
+	before := tick()
+	const start = `[{"id":5,"number":5,"created_at":"2026-03-01T00:00:30Z","labels":[],"draft":false`
+	for i, base := range []string{"", `,"base":null`, `,"base":{}`} {
+		body = start + base + "}]"
+		failed := tick()
+		require.Equal(t, before.Cursor, failed.Cursor)
+		require.EqualValues(t, i+1, failed.Failures)
+	}
+	body = start + `,"base":{"ref":"main"}}]`
+	require.Zero(t, tick().Failures)
+	checks, _, err := svc.Checks(ctx, a.ID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, checks, 1)
+	require.Equal(t, "matched", checks[0].Reason)
+	require.Equal(t, "main", *checks[0].Event.Fields["baseBranch"].Text)
 }

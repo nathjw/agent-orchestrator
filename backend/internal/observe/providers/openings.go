@@ -79,6 +79,7 @@ type opening struct {
 	ID          int64          `json:"id"`
 	Number      int64          `json:"number"`
 	Created     time.Time      `json:"created_at"`
+	URL         string         `json:"url"`
 	PullRequest *struct{}      `json:"pull_request"`
 	Labels      []openingLabel `json:"labels"`
 	User        struct {
@@ -115,7 +116,13 @@ func (a githubOpening) readPage(ctx context.Context, r *Reader, c cursor, page, 
 			out.more = false
 			continue
 		}
-		if a.pull != (row.PullRequest != nil || row.Base.Ref != "") {
+		// Missing base data alone does not identify an issue. Fail a
+		// malformed pull page before the cursor can advance past it.
+		pull := row.PullRequest != nil || row.Draft != nil || row.Base.Ref != ""
+		if !a.pull && pull {
+			continue
+		}
+		if a.pull && !pull && strings.EqualFold(row.URL, fmt.Sprintf("https://api.github.com/repos/%s/issues/%d", r.spec.Resource, row.Number)) {
 			continue
 		}
 		if row.ID <= 0 || row.Number <= 0 || row.Created.IsZero() || a.pull && row.Base.Ref == "" {
