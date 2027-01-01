@@ -104,6 +104,8 @@ type CreateInput struct {
 // Supplying either schedule source replaces the schedule atomically.
 type UpdateInput struct {
 	Trigger                     *domain.AutomationTrigger `json:",omitempty"`
+	Target                      *string                   `json:",omitempty"`
+	ProjectID                   *string                   `json:",omitempty"`
 	CheckpointName              *string                   `json:",omitempty"`
 	ConfirmCheckpointGeneration *int64                    `json:",omitempty"`
 
@@ -331,6 +333,17 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	if input.CheckpointName != nil {
 		rec.CheckpointName = *input.CheckpointName
 	}
+	if input.Target != nil || input.ProjectID != nil {
+		if !domain.RestrictedAutomation(rec.Target) || input.Target == nil ||
+			!(*input.Target == domain.AutomationStandalone && input.ProjectID == nil ||
+				*input.Target == domain.AutomationWorktree && input.ProjectID != nil && *input.ProjectID != "") {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Choose No repository or a registered project", nil)
+		}
+		rec.Target, rec.ProjectID = *input.Target, ""
+		if input.ProjectID != nil {
+			rec.ProjectID = domain.ProjectID(*input.ProjectID)
+		}
+	}
 	if input.ApprovalMode != nil {
 		rec.ApprovalMode = *input.ApprovalMode
 	}
@@ -539,7 +552,9 @@ func (s *Service) Preview(ctx context.Context, input PreviewInput) (PreviewResul
 			rec.CheckpointName = *input.CheckpointName
 		}
 		result.WorkerInstructions = WorkerInstructions + checkpointInstructions(rec.CheckpointName)
-		if input.AutomationID == "" {
+		switching := domain.RestrictedAutomation(rec.Target) && domain.RestrictedAutomation(input.Target) &&
+			(input.Target != rec.Target || input.ProjectID != "")
+		if input.AutomationID == "" || switching {
 			rec.Target, rec.ProjectID = input.Target, input.ProjectID
 		} else if input.Target != "" && input.Target != rec.Target || input.ProjectID != "" && input.ProjectID != rec.ProjectID {
 			return PreviewResult{}, apierr.Invalid("INVALID_AUTOMATION_TARGET", "Cannot change the automation target", nil)

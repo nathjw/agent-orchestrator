@@ -48,8 +48,15 @@ func TestAutomationWorktreeHTTP(t *testing.T) {
 	var caps AutomationCapabilitiesResponse
 	call("GET", "/capabilities", "", 200, &caps)
 	require.True(t, caps.Worktree)
+	require.True(t, caps.WorkspaceUpdates)
+	require.Contains(t, caps.WorkspaceProjects, "p")
 	call("POST", "", body, 403, nil)
 	call("POST", "/preview", "{"+fields+"}", 403, nil)
+	missingRemote := t.TempDir()
+	require.NoError(t, exec.CommandContext(ctx, "git", "init", missingRemote).Run())
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "local", Path: missingRemote, RegisteredAt: now,
+		Config: domain.ProjectConfig{DefaultBranch: "origin/main"}}))
+	call("POST", "/preview", "{"+strings.Replace(fields, `"projectId":"p"`, `"projectId":"local"`, 1)+"}", 400, nil)
 	var prev PreviewAutomationResponse
 	call("POST", "/preview", "{"+fields+"}", 200, &prev)
 	require.Equal(t, automation.WorkerInstructions, prev.WorkerInstructions)
@@ -65,10 +72,23 @@ func TestAutomationWorktreeHTTP(t *testing.T) {
 	call("POST", "/preview", `{"automationId":"`+id+`"}`, 200, &inherited)
 	require.Equal(t, automation.WorkerInstructions, inherited.WorkerInstructions)
 	require.Equal(t, prev.Repositories, inherited.Repositories)
+	call("POST", "/preview", `{"automationId":"`+id+`","target":"worktree"}`, 200, &inherited)
 	call("POST", "/preview", `{"automationId":"`+id+`","projectId":"other"}`, 400, nil)
 	call("DELETE", path, "", 409, nil)
 	now = created.Automation.NextRunAt
 	require.NoError(t, svc.Reconcile(ctx))
+	// The due run keeps its old project even if the edit wins before claim.
+	const detach = `{"requestId":"detach","expectedRevision":1,"target":"standalone"}`
+	var changed AutomationEnvelope
+	call("POST", "/preview", `{"automationId":"`+id+`","target":"standalone"}`, 200, &inherited)
+	call("PATCH", path, detach, 403, nil)
+	call("PATCH", path, detach, 200, &changed)
+	require.Empty(t, changed.Automation.ProjectID)
+	require.Equal(t, "standalone", changed.Automation.Target)
+	require.Equal(t, "test", changed.Automation.AccountID)
+	require.Equal(t, "default", changed.Automation.ApprovalMode)
+	call("PATCH", path, `{"requestId":"bad","expectedRevision":2,"target":"project","projectId":"p"}`, 400, nil)
+	call("PATCH", path, `{"requestId":"missing","expectedRevision":2,"target":"worktree","projectId":"missing"}`, 400, nil)
 	run, found, err := st.ClaimNextAutomationRun(ctx, now, now.Add(time.Minute))
 	require.NoError(t, err)
 	require.True(t, found)
@@ -92,4 +112,12 @@ func TestAutomationWorktreeHTTP(t *testing.T) {
 	call("GET", path+"/runs/"+string(run.ID), "", 200, &detail)
 	require.Equal(t, history.Runs[0], detail.Run)
 	require.Contains(t, detail.Brief, pin.SHA)
+	require.Equal(t, "p", detail.Settings.ProjectID)
+	call("POST", "/preview", `{"automationId":"`+id+`","target":"worktree","projectId":"p"}`, 200, &inherited)
+	require.Equal(t, prev.Repositories, inherited.Repositories)
+	call("PATCH", path, `{"requestId":"attach","expectedRevision":2,"target":"worktree","projectId":"p"}`, 200, &changed)
+	require.Equal(t, "p", changed.Automation.ProjectID)
+	require.Equal(t, int64(3), changed.Automation.Revision)
+	call("PATCH", path, detach, 200, &changed)
+	require.Equal(t, int64(2), changed.Automation.Revision)
 }

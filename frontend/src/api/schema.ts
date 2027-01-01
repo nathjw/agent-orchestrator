@@ -840,7 +840,7 @@ export interface paths {
         delete: operations["deleteAutomation"];
         options?: never;
         head?: never;
-        /** Update a recurring automation */
+        /** Update a recurring automation and its future workspace */
         patch: operations["updateAutomation"];
         trace?: never;
     };
@@ -6842,6 +6842,8 @@ export interface components {
             /** @description Select explicitly. Codex default means Full access. An empty list means this agent cannot run unattended. */
             approvalModes: string[];
             harness: string;
+            /** @description Ephemeral launch memory review key for this agent and workspace. */
+            memoryKey?: string;
             memoryScope?: string;
             memoryStatus: string;
             unavailable?: string;
@@ -6874,6 +6876,12 @@ export interface components {
             standalone: boolean;
             timezoneFormat: string;
             versions: boolean;
+            /** @description Active repository and workspace IDs with display names. Preview validates the selected remote branches. */
+            workspaceProjects?: {
+                [key: string]: string;
+            };
+            /** @description Can switch a scheduled Chat worker between standalone and worktree on a new revision. */
+            workspaceUpdates?: boolean;
             /** @description Use target worktree with a projectId and a scheduled Chat agent. Each run fetches the configured default branch for the root and every registered child. Local changes are discarded. */
             worktree: boolean;
         };
@@ -11839,10 +11847,17 @@ export interface components {
             memoryScope?: null | string;
             mode?: null | string;
             model?: null | string;
+            /** @description Required with worktree. Omit with standalone. */
+            projectId?: null | string;
             prompt?: null | string;
             /** @description Required for standalone and worktree writes. Replay the same request with this ID to recover its original response. */
             requestId?: string;
             rrule?: null | string;
+            /**
+             * @description Change the workspace for future runs only.
+             * @enum {null|string}
+             */
+            target?: "standalone" | "worktree" | null;
             timezone?: null | string;
             /** @description Event subscriptions require the catalog permission for the source scope and exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription. */
             trigger?: components["schemas"]["AutomationTrigger"];

@@ -29,6 +29,7 @@ SET event_trigger=sqlc.arg(event_trigger), checkpoint_name=sqlc.arg(checkpoint_n
     checkpoint_files=CASE WHEN checkpoint_name<>sqlc.arg(checkpoint_name) THEN '[]' ELSE checkpoint_files END,
     checkpoint_generation=checkpoint_generation+sqlc.arg(fence_checkpoint),
     checkpoint_since=CASE WHEN sqlc.arg(fence_checkpoint)=1 THEN revision+1 ELSE checkpoint_since END,
+    target=sqlc.arg(target), project_id=sqlc.narg(project_id),
     approval_mode=sqlc.arg(approval_mode), use_memories=sqlc.arg(use_memories), memory_scope=sqlc.arg(memory_scope),
     account_id = sqlc.arg(account_id), display_name = sqlc.arg(display_name), prompt = sqlc.arg(prompt),
     kind = sqlc.arg(kind), harness = sqlc.arg(harness), model = sqlc.arg(model),
@@ -52,11 +53,11 @@ ORDER BY revision DESC LIMIT sqlc.arg(page_limit);
 -- history stays unversioned even after they run.
 SELECT v.* FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
-LEFT JOIN projects p ON p.id = a.project_id
 JOIN automation_versions v ON v.automation_id = a.id AND v.revision = COALESCE(r.revision, 1)
+LEFT JOIN projects p ON p.id = v.project_id
 WHERE r.id = ? AND r.status = 'spawning' AND a.archived_at IS NULL
   AND (a.enabled OR r.source<>'scheduled') AND NOT r.stop_requested AND NOT r.held
-  AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL);
+  AND (v.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL);
 
 -- name: DeleteAutomation :execrows
 DELETE FROM automations WHERE id = ? AND target='project';
@@ -130,8 +131,8 @@ ORDER BY r.automation_id;
 -- name: GetNextClaimableAutomationRun :one
 SELECT r.* FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
-LEFT JOIN projects p ON p.id = a.project_id
-WHERE r.status = 'pending' AND NOT r.held AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
+LEFT JOIN projects p ON p.id = CASE WHEN r.worktree_project_id<>'' THEN r.worktree_project_id ELSE a.project_id END
+WHERE r.status = 'pending' AND NOT r.held AND (r.standalone OR p.id IS NOT NULL AND p.archived_at IS NULL)
   AND a.archived_at IS NULL AND (a.enabled OR r.source<>'scheduled') AND NOT r.stop_requested
   AND NOT EXISTS (
       SELECT 1 FROM automation_runs active
@@ -276,9 +277,11 @@ RETURNING *;
 
 -- name: ReleaseHeldAutomation :one
 UPDATE automation_runs SET held=FALSE, hold_on_release=FALSE, released_from=COALESCE(released_from,revision), revision=sqlc.arg(current_revision),
+    standalone=(SELECT target='standalone' FROM automations WHERE id=automation_runs.automation_id),
+    worktree_project_id=(SELECT CASE WHEN target='worktree' THEN project_id ELSE '' END FROM automations WHERE id=automation_runs.automation_id),
     retry_context=sqlc.arg(retry_context),
     stage='released', updated_at=sqlc.arg(updated_at)
-WHERE id=sqlc.arg(id) AND held AND status='pending'
+WHERE automation_runs.id=sqlc.arg(id) AND held AND status='pending'
 RETURNING *;
 
 -- name: SkipHeldAutomation :one

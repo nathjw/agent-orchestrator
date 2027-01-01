@@ -218,6 +218,7 @@ func changedFields(a domain.Automation, v domain.AutomationVersion) []string {
 		name    string
 		changed bool
 	}{
+		{"target", a.Target != v.Target}, {"projectId", a.ProjectID != v.ProjectID},
 		{"checkpointName", a.CheckpointName != v.CheckpointName}, {"displayName", a.DisplayName != v.DisplayName}, {"prompt", a.Prompt != v.Prompt}, {"kind", a.Kind != v.Kind},
 		{"harness", a.Harness != v.Harness}, {"model", a.Model != v.Model}, {"mode", a.Mode != v.Mode}, {"effort", a.Effort != v.Effort},
 		{"approvalMode", a.ApprovalMode != v.ApprovalMode}, {"useMemories", a.UseMemories != v.UseMemories}, {"memoryScope", a.MemoryScope != v.MemoryScope},

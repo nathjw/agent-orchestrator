@@ -107,9 +107,13 @@ func updateAutomation(ctx context.Context, q *gen.Queries, rec domain.Automation
 	if expectedNext != nil {
 		newNext = timePtrToNullTime(&rec.NextRunAt)
 	}
+	if rec.Target == "" {
+		rec.Target = domain.AutomationProject
+	}
 	row, err := q.UpdateAutomation(ctx, gen.UpdateAutomationParams{
 		EventTrigger:   encodeTrigger(rec.Trigger),
 		CheckpointName: rec.CheckpointName, CheckpointGeneration: rec.CheckpointGeneration, FenceCheckpoint: boolInt(rec.FenceCheckpoint),
+		Target: rec.Target, ProjectID: optionalProjectID(rec.ProjectID),
 		AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 		DisplayName: rec.DisplayName, Prompt: rec.Prompt, UseCase: rec.UseCase,
 		Kind: rec.Kind, Harness: rec.Harness, Model: rec.Model, Mode: rec.Mode, Effort: rec.Effort,

@@ -375,3 +375,17 @@ func TestAutomationTaskCompletionUpgradeDirectSpawn(t *testing.T) {
 	forkCount(t, db, "SELECT count(*) FROM automation_session_origins WHERE session_id IN ('pending','delivered','workflow','native')", 4)
 	forkCount(t, db, "SELECT count(*) FROM automation_session_origins WHERE session_id IN ('unrelated','mismatch')", 0)
 }
+
+func TestAutomationWorkspaceUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20270101032324051))
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO automations(id,target,display_name,prompt,kind,harness,rrule_text,timezone,next_run_at,created_at,updated_at)
+ VALUES('digest','standalone','Daily','review','worker','codex','FREQ=DAILY','UTC',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	require.NoError(t, migrate(db))
+	_, err := db.Exec(`UPDATE automations SET target='worktree', project_id='p'`)
+	require.ErrorContains(t, err, "invalid automation target")
+	forkExec(t, db, `UPDATE automations SET target='worktree', project_id='p', revision=2`)
+	forkCount(t, db, "SELECT count(*) FROM automation_versions WHERE revision=1 AND target='standalone' AND project_id=''", 1)
+	forkCount(t, db, "SELECT count(*) FROM automation_versions WHERE revision=2 AND target='worktree' AND project_id='p'", 1)
+}
