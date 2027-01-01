@@ -904,7 +904,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Clear the selected file and fence in-flight updates */
+        /** Clear the selected conversation and file and fence in-flight updates */
         post: operations["resetAutomationCheckpoint"];
         delete?: never;
         options?: never;
@@ -6841,6 +6841,9 @@ export interface components {
         AutomationAgentResponse: {
             /** @description Select explicitly. Codex default means Full access. An empty list means this agent cannot run unattended. */
             approvalModes: string[];
+            continuationUnavailable?: string;
+            /** @description Supports verified conversation-only forks. Codex requires a signed-in ChatGPT login. Provider context limits apply. */
+            continueConversation?: boolean;
             harness: string;
             /** @description Ephemeral launch memory review key for this agent and workspace. */
             memoryKey?: string;
@@ -6902,6 +6905,8 @@ export interface components {
             version: number;
         };
         AutomationCheckpointResponse: {
+            conversationInput?: components["schemas"]["AutomationConversationCheckpointRef"];
+            conversationOutput?: components["schemas"]["AutomationConversationCheckpointRef"];
             /**
              * Format: int64
              * @description Generation consumed by the run, or the current generation on a definition.
@@ -6910,7 +6915,7 @@ export interface components {
             /** @description Selected versions available at claim. */
             inputs?: components["schemas"]["AutomationCheckpointRef"][];
             name: string;
-            /** @description Registered candidates. Only a saved result replaced the selected file. */
+            /** @description Registered file candidates. Identical bytes retain the prior version even when a new conversation is saved. */
             outputs?: components["schemas"]["AutomationCheckpointRef"][];
             /** @enum {string} */
             status: "empty" | "ready" | "missing" | "saved" | "unchanged" | "failed" | "superseded";
@@ -6939,6 +6944,16 @@ export interface components {
             automation?: components["schemas"]["AutomationResponse"];
             /** @description Selected or newly queued occurrence. Only a terminal status confirms a stop. */
             run?: components["schemas"]["AutomationRunResponse"];
+        };
+        AutomationConversationCheckpointRef: {
+            accountId: string;
+            driver: string;
+            model: string;
+            providerTurnId: string;
+            runId: string;
+            sessionId: string;
+            turnCount: number;
+            turnId: string;
         };
         AutomationCronCapabilities: {
             dayOfMonth: string;
@@ -6971,8 +6986,10 @@ export interface components {
              * @description Current checkpoint generation. Defaults to zero.
              */
             checkpointGeneration?: number;
-            /** @description Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection. */
+            /** @description Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection. */
             checkpointName?: string;
+            /** @description Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history. */
+            continueConversation?: boolean;
             /** Format: date-time */
             createdAt: string;
             displayName: string;
@@ -7131,8 +7148,10 @@ export interface components {
             /** @description Explicit unattended policy from agents. Codex default grants Full access. */
             approvalMode?: string;
             automationId: string;
-            /** @description Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection. */
+            /** @description Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection. */
             checkpointName?: string;
+            /** @description Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history. */
+            continueConversation?: boolean;
             displayName: string;
             effort?: string;
             enabled: boolean;
@@ -8735,8 +8754,10 @@ export interface components {
             accountId?: string;
             /** @description Explicit unattended policy from agents. Codex default grants Full access. */
             approvalMode?: string;
-            /** @description Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection. */
+            /** @description Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection. */
             checkpointName?: string;
+            /** @description Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history. */
+            continueConversation?: boolean;
             cron?: string;
             displayName: string;
             effort?: string;
@@ -9975,8 +9996,10 @@ export interface components {
             approvalMode?: null | string;
             /** @description Inherit omitted schedule fields and the stored anchor for an existing definition. */
             automationId?: string;
-            /** @description Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection. */
+            /** @description Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection. */
             checkpointName?: null | string;
+            /** @description Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history. */
+            continueConversation?: null | boolean;
             /** @description Defaults to five future instants. */
             count?: null | number;
             cron?: null | string;
@@ -11830,10 +11853,12 @@ export interface components {
             accountId?: null | string;
             /** @description Explicit unattended policy from agents. Codex default grants Full access. */
             approvalMode?: null | string;
-            /** @description Optional text filename retained between fresh Chat runs. Empty disables checkpoints. Changing the name clears the current selection. */
+            /** @description Optional text filename retained between Chat runs. Empty disables file retention. Changing the name clears the file selection. */
             checkpointName?: null | string;
             /** @description Required to change checkpoint policy or change the task or recipient of retained state. Copy the current generation. */
             confirmCheckpointGeneration?: null | number;
+            /** @description Fork the last successful Chat turn in a new workspace. Provider context limits apply. Turning off memories stops fresh injection and cannot erase retained history. */
+            continueConversation?: null | boolean;
             cron?: null | string;
             displayName?: null | string;
             effort?: null | string;

@@ -49,6 +49,7 @@ type SpawnConfig struct {
 	IssueID      domain.IssueID
 	// AutomationInvocation fences the scheduler-owned lifecycle, independently of the agent.
 	AutomationInvocation  bool
+	ContinueConversation  bool
 	AutomationMemoryScope string
 	AutoMergeOverride     *bool
 	// AutomationRunID makes one scheduled occurrence idempotent across daemon

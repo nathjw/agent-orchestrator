@@ -1,0 +1,63 @@
+package chat
+
+import (
+	"context"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+type conversationCheckpointStore interface {
+	AutomationConversation(context.Context, domain.AutomationRunID, domain.SessionID, domain.AgentHarness, string) (*domain.ConversationSource, string, error)
+	BindAutomationConversation(context.Context, domain.AutomationRunID, domain.SessionID, domain.ConversationBinding) error
+}
+
+func checkpointCapable(driver ports.ChatDriver, caps ports.ChatCapabilities) bool {
+	_, ok := driver.(ports.ChatIsolatedForker)
+	return ok && caps.Has(ports.ChatCapabilityConversationCheckpoint) && caps.Has(ports.ChatCapabilityFork)
+}
+
+// Keep first-controller admission and the new session's settings. Never use
+// Resume, a current-context fallback, a workspace copy or an AO handoff note.
+func (s *Service) startCheckpoint(ctx context.Context, driver ports.ChatDriver, rec domain.SessionRecord, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	st, ok := s.store.(conversationCheckpointStore)
+	if !ok {
+		return nil, ports.ErrChatCapabilityUnavailable
+	}
+	run := *rec.AutomationRunID
+	src, account, err := st.AutomationConversation(ctx, run, rec.ID, rec.Harness, cfg.Model)
+	if err != nil {
+		return nil, err
+	}
+	cfg.VerifyCheckpoint = true
+	cfg.Source = src
+	var conv ports.ChatConversation
+	if src == nil {
+		conv, err = driver.Start(ctx, cfg)
+	} else {
+		anchor := src.ProviderTurnID
+		if rec.Harness == domain.HarnessCodex {
+			anchor = codexNativeTurnID(anchor)
+		}
+		conv, err = driver.(ports.ChatIsolatedForker).ForkIntoHost(ctx, src.ProviderConversationID, anchor, cfg)
+	}
+	if err != nil {
+		return nil, err
+	}
+	identity, ok := conv.(ports.ChatCheckpointIdentity)
+	b := domain.ConversationBinding{ProviderConversationID: conv.ProviderConversationID(), AccountID: account}
+	if ok {
+		b.Identity, b.Model = identity.CheckpointIdentity()
+	}
+	if !checkpointCapable(driver, conv.Capabilities()) || conversationReconnectedLive(conv) || b.ProviderConversationID == "" || b.Identity == "" || b.Model == "" ||
+		cfg.Model != "" && cfg.Model != b.Model || src != nil && (b.ProviderConversationID == src.ProviderConversationID || b.Identity != src.Identity || b.Model != src.Model) {
+		err = domain.ErrCheckpointMissing
+	} else {
+		err = st.BindAutomationConversation(ctx, run, rec.ID, b)
+	}
+	if err != nil {
+		_ = cleanupUnpublishedConversation(conv, true)
+		return nil, err
+	}
+	return conv, nil
+}

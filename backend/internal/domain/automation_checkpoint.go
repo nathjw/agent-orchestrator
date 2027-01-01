@@ -12,16 +12,18 @@ const MaxCheckpointBytes = 256 << 10
 
 // ErrCheckpointMissing means the selected pin is absent or failed verification.
 // Storage and cancellation errors are returned separately so claims can retry.
-var ErrCheckpointMissing = errors.New("checkpoint file missing or invalid")
+var ErrCheckpointMissing = errors.New("checkpoint missing or invalid")
 
-// A run consumes the files selected at claim. Outputs identify the exact
-// registrations, including candidates that never became the current head.
+// A claim selects conversation and file inputs independently. Outputs are
+// candidates until the run and its generation commit together.
 type CheckpointManifest struct {
-	Name       string          `json:"name"`
-	Generation int64           `json:"generation"`
-	Status     string          `json:"status"`
-	Inputs     []CheckpointRef `json:"inputs,omitempty"`
-	Outputs    []CheckpointRef `json:"outputs,omitempty"`
+	ConversationInput  *ConversationCheckpointRef `json:"conversationInput,omitempty"`
+	ConversationOutput *ConversationCheckpointRef `json:"conversationOutput,omitempty"`
+	Name               string                     `json:"name"`
+	Generation         int64                      `json:"generation"`
+	Status             string                     `json:"status"`
+	Inputs             []CheckpointRef            `json:"inputs,omitempty"`
+	Outputs            []CheckpointRef            `json:"outputs,omitempty"`
 }
 
 type CheckpointRef struct {
@@ -42,4 +44,30 @@ type CheckpointPin struct {
 func (r CheckpointRef) Matches(data []byte) bool {
 	return len(data) > 0 && len(data) <= MaxCheckpointBytes && int64(len(data)) == r.Size &&
 		utf8.Valid(data) && !bytes.ContainsRune(data, 0) && fmt.Sprintf("%x", sha256.Sum256(data)) == r.SHA256
+}
+
+// ConversationCheckpointRef names the single committed turn. Native thread handles
+// and login evidence stay private to storage and the provider launch.
+type ConversationCheckpointRef struct {
+	ProviderTurnID string          `json:"providerTurnId"`
+	TurnCount      int             `json:"turnCount"`
+	RunID          AutomationRunID `json:"runId"`
+	SessionID      SessionID       `json:"sessionId"`
+	TurnID         string          `json:"turnId"`
+	Driver         AgentHarness    `json:"driver"`
+	AccountID      string          `json:"accountId"`
+	Model          string          `json:"model"`
+}
+
+type ConversationBinding struct {
+	ProviderConversationID string
+	AccountID              string
+	Identity               string
+	Model                  string
+}
+
+type ConversationSource struct {
+	TurnCount int
+	ConversationBinding
+	ProviderTurnID string
 }

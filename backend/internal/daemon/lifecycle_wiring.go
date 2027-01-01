@@ -881,8 +881,8 @@ func (c chatLauncher) SupportsChat(harness domain.AgentHarness) bool {
 	return c.svc.SupportsChat(harness)
 }
 
-func (c chatLauncher) UnattendedPermissionModes(ctx context.Context, h domain.AgentHarness) ([]ports.PermissionMode, error) {
-	return c.svc.UnattendedPermissionModes(ctx, h)
+func (c chatLauncher) UnattendedCapabilities(ctx context.Context, h domain.AgentHarness) ([]ports.PermissionMode, bool, error) {
+	return c.svc.UnattendedCapabilities(ctx, h)
 }
 
 func (c chatLauncher) PermissionModes(ctx context.Context, harness domain.AgentHarness) ([]ports.PermissionMode, error) {

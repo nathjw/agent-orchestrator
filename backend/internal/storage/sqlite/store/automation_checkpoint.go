@@ -13,16 +13,23 @@ import (
 )
 
 func checkpointHead(a gen.Automation) *domain.CheckpointManifest {
-	if a.CheckpointName == "" {
+	if a.CheckpointName == "" && !a.ContinueConversation {
 		return nil
 	}
 	m := &domain.CheckpointManifest{Name: a.CheckpointName, Generation: a.CheckpointGeneration, Status: "empty"}
-	if !sessionartifacts.ValidCheckpointName(m.Name) || json.Unmarshal([]byte(a.CheckpointFiles), &m.Inputs) != nil || m.Inputs == nil || len(m.Inputs) > 1 {
+	if m.Name != "" && !sessionartifacts.ValidCheckpointName(m.Name) || json.Unmarshal([]byte(a.CheckpointFiles), &m.Inputs) != nil || m.Inputs == nil || len(m.Inputs) > 1 {
 		m.Status = "missing"
 	} else if len(m.Inputs) == 1 {
 		m.Status = "ready"
-		if m.Inputs[0].Name != m.Name {
+		if m.Name == "" || m.Inputs[0].Name != m.Name {
 			m.Status = "missing"
+		}
+	}
+	if a.CheckpointConversation != "" && m.Status != "missing" {
+		if !a.ContinueConversation || json.Unmarshal([]byte(a.CheckpointConversation), &m.ConversationInput) != nil || m.ConversationInput == nil {
+			m.Status = "missing"
+		} else {
+			m.Status = "ready"
 		}
 	}
 	return m
@@ -44,7 +51,7 @@ func bindCheckpoint(ctx context.Context, q *gen.Queries, r *gen.AutomationRun) e
 		return nil
 	}
 	v, err := q.GetRunVersion(ctx, r.ID)
-	if err != nil || v.CheckpointName == "" {
+	if err != nil || v.CheckpointName == "" && !v.ContinueConversation {
 		return err
 	}
 	a, err := q.GetAutomation(ctx, r.AutomationID)
@@ -52,10 +59,17 @@ func bindCheckpoint(ctx context.Context, q *gen.Queries, r *gen.AutomationRun) e
 		return err
 	}
 	m := checkpointHead(a)
-	if m == nil || m.Name != v.CheckpointName || v.Revision < a.CheckpointSince {
+	if m == nil || m.Name != v.CheckpointName || v.ContinueConversation != a.ContinueConversation || v.Revision < a.CheckpointSince {
 		m = &domain.CheckpointManifest{Name: v.CheckpointName, Generation: a.CheckpointGeneration, Status: "superseded"}
 	}
-	if m.Status == "ready" {
+	if m.Status == "ready" && m.ConversationInput != nil {
+		if _, err := conversationSource(ctx, q, a.ID, *m.ConversationInput); errors.Is(err, domain.ErrCheckpointMissing) {
+			m.Status = "missing"
+		} else if err != nil {
+			return err
+		}
+	}
+	if m.Status == "ready" && len(m.Inputs) > 0 {
 		if _, err := readCheckpoint(ctx, q, a.ID, m.Inputs[0]); errors.Is(err, domain.ErrCheckpointMissing) {
 			m.Status = "missing"
 		} else if err != nil {
@@ -138,7 +152,9 @@ func publishCheckpoint(ctx context.Context, q *gen.Queries, r gen.AutomationRun,
 		turn.ID != r.ID || turn.TurnID == "" || turn.TurnID != r.ChatTurnID ||
 		turn.Outcome != "completed" || turn.Answer == "" || turn.SessionID == "" ||
 		(r.SessionID != nil && turn.SessionID != *r.SessionID) ||
-		!sessionartifacts.ValidCheckpointName(m.Name) || len(m.Outputs) > 1 || len(m.Inputs) > 1 {
+		len(m.Outputs) > 1 || len(m.Inputs) > 1 ||
+		m.Name != "" && !sessionartifacts.ValidCheckpointName(m.Name) ||
+		m.Name == "" && (len(m.Inputs) > 0 || len(m.Outputs) > 0) {
 		return domain.ErrAutomationChanged
 	}
 	files := m.Inputs
@@ -163,7 +179,28 @@ func publishCheckpoint(ctx context.Context, q *gen.Queries, r gen.AutomationRun,
 	if err != nil {
 		return err
 	}
-	_, err = q.AdvanceAutomationCheckpoint(ctx, gen.AdvanceAutomationCheckpointParams{ID: r.AutomationID, CheckpointGeneration: m.Generation, CheckpointName: m.Name, CheckpointFiles: string(data)})
+	v, err := q.GetRunVersion(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	var conversation string
+	if v.ContinueConversation {
+		if string(turn.EffectiveApprovalMode) != v.ApprovalMode {
+			return domain.ErrAutomationChanged
+		}
+		ref, _, err := settledConversation(ctx, q, r)
+		if err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(ref)
+		if err != nil {
+			return err
+		}
+		conversation = string(encoded)
+		m.ConversationOutput = &ref
+		m.Status = "saved"
+	}
+	_, err = q.AdvanceAutomationCheckpoint(ctx, gen.AdvanceAutomationCheckpointParams{CheckpointConversation: conversation, ID: r.AutomationID, CheckpointGeneration: m.Generation, CheckpointName: m.Name, CheckpointFiles: string(data)})
 	if errors.Is(err, sql.ErrNoRows) && !retry {
 		m.Status = "superseded"
 		return nil

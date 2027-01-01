@@ -2456,7 +2456,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Clear the selected file and fence in-flight updates
+      summary: Clear the selected conversation and file and fence in-flight updates
       tags:
       - automations
   /api/v1/automations/{automationId}/restore:
@@ -21720,6 +21720,12 @@ components:
           items:
             type: string
           type: array
+        continuationUnavailable:
+          type: string
+        continueConversation:
+          description: Supports verified conversation-only forks. Codex requires a
+            signed-in ChatGPT login. Provider context limits apply.
+          type: boolean
         harness:
           type: string
         memoryKey:
@@ -21865,6 +21871,10 @@ components:
       type: object
     AutomationCheckpointResponse:
       properties:
+        conversationInput:
+          $ref: '#/components/schemas/AutomationConversationCheckpointRef'
+        conversationOutput:
+          $ref: '#/components/schemas/AutomationConversationCheckpointRef'
         generation:
           description: Generation consumed by the run, or the current generation on
             a definition.
@@ -21878,8 +21888,8 @@ components:
         name:
           type: string
         outputs:
-          description: Registered candidates. Only a saved result replaced the selected
-            file.
+          description: Registered file candidates. Identical bytes retain the prior
+            version even when a new conversation is saved.
           items:
             $ref: '#/components/schemas/AutomationCheckpointRef'
           type: array
@@ -21949,6 +21959,34 @@ components:
           $ref: '#/components/schemas/AutomationRunResponse'
           description: Selected or newly queued occurrence. Only a terminal status
             confirms a stop.
+      type: object
+    AutomationConversationCheckpointRef:
+      properties:
+        accountId:
+          type: string
+        driver:
+          type: string
+        model:
+          type: string
+        providerTurnId:
+          type: string
+        runId:
+          type: string
+        sessionId:
+          type: string
+        turnCount:
+          type: integer
+        turnId:
+          type: string
+      required:
+      - providerTurnId
+      - turnCount
+      - runId
+      - sessionId
+      - turnId
+      - driver
+      - accountId
+      - model
       type: object
     AutomationCronCapabilities:
       properties:
@@ -22022,9 +22060,14 @@ components:
           format: int64
           type: integer
         checkpointName:
-          description: Optional text filename retained between fresh Chat runs. Empty
-            disables checkpoints. Changing the name clears the current selection.
+          description: Optional text filename retained between Chat runs. Empty disables
+            file retention. Changing the name clears the file selection.
           type: string
+        continueConversation:
+          description: Fork the last successful Chat turn in a new workspace. Provider
+            context limits apply. Turning off memories stops fresh injection and cannot
+            erase retained history.
+          type: boolean
         createdAt:
           format: date-time
           type: string
@@ -22421,9 +22464,14 @@ components:
         automationId:
           type: string
         checkpointName:
-          description: Optional text filename retained between fresh Chat runs. Empty
-            disables checkpoints. Changing the name clears the current selection.
+          description: Optional text filename retained between Chat runs. Empty disables
+            file retention. Changing the name clears the file selection.
           type: string
+        continueConversation:
+          description: Fork the last successful Chat turn in a new workspace. Provider
+            context limits apply. Turning off memories stops fresh injection and cannot
+            erase retained history.
+          type: boolean
         displayName:
           type: string
         effort:
@@ -26647,9 +26695,14 @@ components:
             Full access.
           type: string
         checkpointName:
-          description: Optional text filename retained between fresh Chat runs. Empty
-            disables checkpoints. Changing the name clears the current selection.
+          description: Optional text filename retained between Chat runs. Empty disables
+            file retention. Changing the name clears the file selection.
           type: string
+        continueConversation:
+          description: Fork the last successful Chat turn in a new workspace. Provider
+            context limits apply. Turning off memories stops fresh injection and cannot
+            erase retained history.
+          type: boolean
         cron:
           type: string
         displayName:
@@ -29850,11 +29903,18 @@ components:
             existing definition.
           type: string
         checkpointName:
-          description: Optional text filename retained between fresh Chat runs. Empty
-            disables checkpoints. Changing the name clears the current selection.
+          description: Optional text filename retained between Chat runs. Empty disables
+            file retention. Changing the name clears the file selection.
           type:
           - "null"
           - string
+        continueConversation:
+          description: Fork the last successful Chat turn in a new workspace. Provider
+            context limits apply. Turning off memories stops fresh injection and cannot
+            erase retained history.
+          type:
+          - "null"
+          - boolean
         count:
           description: Defaults to five future instants.
           maximum: 16
@@ -34586,8 +34646,8 @@ components:
           - "null"
           - string
         checkpointName:
-          description: Optional text filename retained between fresh Chat runs. Empty
-            disables checkpoints. Changing the name clears the current selection.
+          description: Optional text filename retained between Chat runs. Empty disables
+            file retention. Changing the name clears the file selection.
           type:
           - "null"
           - string
@@ -34598,6 +34658,13 @@ components:
           type:
           - "null"
           - integer
+        continueConversation:
+          description: Fork the last successful Chat turn in a new workspace. Provider
+            context limits apply. Turning off memories stops fresh injection and cannot
+            erase retained history.
+          type:
+          - "null"
+          - boolean
         cron:
           type:
           - "null"

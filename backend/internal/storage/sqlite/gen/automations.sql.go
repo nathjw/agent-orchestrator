@@ -15,21 +15,23 @@ import (
 )
 
 const advanceAutomationCheckpoint = `-- name: AdvanceAutomationCheckpoint :one
-UPDATE automations SET checkpoint_files=?, checkpoint_generation=checkpoint_generation+1
-WHERE id=? AND checkpoint_generation=? AND checkpoint_name=? AND checkpoint_name<>''
-RETURNING id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, project_id, account_id, target, archived_at, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, checkpoint_generation, checkpoint_since, checkpoint_files
+UPDATE automations SET checkpoint_files=?, checkpoint_conversation=?, checkpoint_generation=checkpoint_generation+1
+WHERE id=? AND checkpoint_generation=? AND checkpoint_name=? AND (checkpoint_name<>'' OR continue_conversation)
+RETURNING id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, project_id, account_id, target, archived_at, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, checkpoint_generation, checkpoint_since, checkpoint_files, continue_conversation, checkpoint_conversation
 `
 
 type AdvanceAutomationCheckpointParams struct {
-	CheckpointFiles      string
-	ID                   domain.AutomationID
-	CheckpointGeneration int64
-	CheckpointName       string
+	CheckpointFiles        string
+	CheckpointConversation string
+	ID                     domain.AutomationID
+	CheckpointGeneration   int64
+	CheckpointName         string
 }
 
 func (q *Queries) AdvanceAutomationCheckpoint(ctx context.Context, arg AdvanceAutomationCheckpointParams) (Automation, error) {
 	row := q.db.QueryRowContext(ctx, advanceAutomationCheckpoint,
 		arg.CheckpointFiles,
+		arg.CheckpointConversation,
 		arg.ID,
 		arg.CheckpointGeneration,
 		arg.CheckpointName,
@@ -66,6 +68,8 @@ func (q *Queries) AdvanceAutomationCheckpoint(ctx context.Context, arg AdvanceAu
 		&i.CheckpointGeneration,
 		&i.CheckpointSince,
 		&i.CheckpointFiles,
+		&i.ContinueConversation,
+		&i.CheckpointConversation,
 	)
 	return i, err
 }
@@ -102,7 +106,7 @@ func (q *Queries) AdvanceAutomationSchedule(ctx context.Context, arg AdvanceAuto
 const archiveAutomation = `-- name: ArchiveAutomation :one
 UPDATE automations SET archived_at=?1, enabled=FALSE, revision=revision+1, updated_at=?2
 WHERE id=?3 AND revision=?4 AND (archived_at IS NULL) <> (?1 IS NULL)
-RETURNING id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, project_id, account_id, target, archived_at, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, checkpoint_generation, checkpoint_since, checkpoint_files
+RETURNING id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, project_id, account_id, target, archived_at, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, checkpoint_generation, checkpoint_since, checkpoint_files, continue_conversation, checkpoint_conversation
 `
 
 type ArchiveAutomationParams struct {
@@ -151,12 +155,34 @@ func (q *Queries) ArchiveAutomation(ctx context.Context, arg ArchiveAutomationPa
 		&i.CheckpointGeneration,
 		&i.CheckpointSince,
 		&i.CheckpointFiles,
+		&i.ContinueConversation,
+		&i.CheckpointConversation,
 	)
 	return i, err
 }
 
+const automationCheckpointTurn = `-- name: AutomationCheckpointTurn :one
+SELECT t.provider_turn_id FROM conversation_turns t
+JOIN conversations c ON c.id=t.conversation_id AND c.active_branch_id=t.branch_id
+JOIN sessions s ON s.id=c.current_session_id AND t.handled_by_session_id=s.id
+JOIN automation_runs r ON r.id=s.automation_run_id AND r.session_id=s.id AND r.chat_turn_id=t.id
+WHERE r.id=? AND s.automation_invocation AND s.is_terminated AND s.automation_launch_completed
+    AND c.compacted_at IS NULL AND t.state='completed' AND t.rolled_back_at IS NULL AND t.handled_by_review_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM conversation_activities a WHERE a.conversation_id=c.id
+        AND a.kind IN ('approval','user_input') AND a.status='pending')
+    AND NOT EXISTS (SELECT 1 FROM conversation_turns other WHERE other.conversation_id=c.id AND other.id<>t.id)
+`
+
+// One assigned, successfully settled Chat turn in the stopped worker.
+func (q *Queries) AutomationCheckpointTurn(ctx context.Context, id domain.AutomationRunID) (string, error) {
+	row := q.db.QueryRowContext(ctx, automationCheckpointTurn, id)
+	var provider_turn_id string
+	err := row.Scan(&provider_turn_id)
+	return provider_turn_id, err
+}
+
 const automationFeed = `-- name: AutomationFeed :many
-SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint FROM automation_runs
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding FROM automation_runs
 WHERE sequence < ?1
 ORDER BY sequence DESC LIMIT ?2
 `
@@ -207,6 +233,7 @@ func (q *Queries) AutomationFeed(ctx context.Context, arg AutomationFeedParams) 
 			&i.ChatTurnID,
 			&i.EventInput,
 			&i.Checkpoint,
+			&i.ConversationBinding,
 		); err != nil {
 			return nil, err
 		}
@@ -237,9 +264,35 @@ func (q *Queries) AutomationOwnsSession(ctx context.Context, id domain.SessionID
 	return exists, err
 }
 
+const bindAutomationConversation = `-- name: BindAutomationConversation :execrows
+UPDATE automation_runs SET conversation_binding=?
+WHERE automation_runs.id=? AND status='spawning' AND NOT stop_requested AND conversation_binding=''
+    AND EXISTS (SELECT 1 FROM automations a WHERE a.id=automation_runs.automation_id
+        AND a.continue_conversation AND a.checkpoint_generation=json_extract(automation_runs.checkpoint,'$.generation'))
+    AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=?3
+        AND s.automation_run_id=automation_runs.id AND s.automation_invocation AND NOT s.is_terminated)
+`
+
+type BindAutomationConversationParams struct {
+	ConversationBinding string
+	ID                  domain.AutomationRunID
+	OwnerID             domain.SessionID
+}
+
+func (q *Queries) BindAutomationConversation(ctx context.Context, arg BindAutomationConversationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, bindAutomationConversation, arg.ConversationBinding, arg.ID, arg.OwnerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const bindAutomationTurn = `-- name: BindAutomationTurn :execrows
 UPDATE automation_runs SET chat_turn_id=?1
 WHERE automation_runs.id=?2 AND status='spawning' AND chat_turn_id='' AND NOT stop_requested
+AND (checkpoint='' OR EXISTS (SELECT 1 FROM automations a
+    WHERE a.id=automation_runs.automation_id AND a.checkpoint_generation=json_extract(automation_runs.checkpoint,'$.generation')
+        AND (NOT a.continue_conversation OR automation_runs.conversation_binding<>'')))
 AND EXISTS (SELECT 1 FROM conversation_turns t WHERE t.id=?1
     AND t.handled_by_session_id=?3 AND t.handled_by_review_id IS NULL)
 AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=?3
@@ -268,7 +321,7 @@ WHERE automation_runs.id=? AND attempt_count=? AND stop_requested AND status IN 
         AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.automation_run_id=automation_runs.id))
     OR (NOT standalone AND worktree_project_id='' AND EXISTS (SELECT 1 FROM sessions s
         WHERE s.id=automation_runs.session_id AND s.automation_run_id=automation_runs.id AND s.is_terminated)))
-RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding
 `
 
 type CancelAutomationRunParams struct {
@@ -318,6 +371,7 @@ func (q *Queries) CancelAutomationRun(ctx context.Context, arg CancelAutomationR
 		&i.ChatTurnID,
 		&i.EventInput,
 		&i.Checkpoint,
+		&i.ConversationBinding,
 	)
 	return i, err
 }
@@ -486,7 +540,7 @@ func (q *Queries) FailAutomationRun(ctx context.Context, arg FailAutomationRunPa
 }
 
 const getAutomation = `-- name: GetAutomation :one
-SELECT id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, project_id, account_id, target, archived_at, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, checkpoint_generation, checkpoint_since, checkpoint_files FROM automations
+SELECT id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, project_id, account_id, target, archived_at, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, checkpoint_generation, checkpoint_since, checkpoint_files, continue_conversation, checkpoint_conversation FROM automations
 WHERE id = ?
 `
 
@@ -524,6 +578,8 @@ func (q *Queries) GetAutomation(ctx context.Context, id domain.AutomationID) (Au
 		&i.CheckpointGeneration,
 		&i.CheckpointSince,
 		&i.CheckpointFiles,
+		&i.ContinueConversation,
+		&i.CheckpointConversation,
 	)
 	return i, err
 }
@@ -552,7 +608,7 @@ func (q *Queries) GetAutomationCheckpointFile(ctx context.Context, arg GetAutoma
 }
 
 const getAutomationDispatch = `-- name: GetAutomationDispatch :one
-SELECT v.automation_id, v.revision, v.project_id, v.display_name, v.prompt, v.kind, v.harness, v.model, v.mode, v.effort, v.template_id, v.use_case, v.rrule_text, v.timezone, v.enabled, v.saved_at, v.account_id, v.target, v.approval_mode, v.use_memories, v.memory_scope, v.event_trigger, v.checkpoint_name FROM automation_runs r
+SELECT v.automation_id, v.revision, v.project_id, v.display_name, v.prompt, v.kind, v.harness, v.model, v.mode, v.effort, v.template_id, v.use_case, v.rrule_text, v.timezone, v.enabled, v.saved_at, v.account_id, v.target, v.approval_mode, v.use_memories, v.memory_scope, v.event_trigger, v.checkpoint_name, v.continue_conversation FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
 JOIN automation_versions v ON v.automation_id = a.id AND v.revision = COALESCE(r.revision, 1)
 LEFT JOIN projects p ON p.id = v.project_id
@@ -590,6 +646,7 @@ func (q *Queries) GetAutomationDispatch(ctx context.Context, id domain.Automatio
 		&i.MemoryScope,
 		&i.EventTrigger,
 		&i.CheckpointName,
+		&i.ContinueConversation,
 	)
 	return i, err
 }
@@ -606,7 +663,7 @@ func (q *Queries) GetAutomationReceipt(ctx context.Context, requestID string) (A
 }
 
 const getAutomationRun = `-- name: GetAutomationRun :one
-SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint FROM automation_runs
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding FROM automation_runs
 WHERE id = ?
 `
 
@@ -645,12 +702,13 @@ func (q *Queries) GetAutomationRun(ctx context.Context, id domain.AutomationRunI
 		&i.ChatTurnID,
 		&i.EventInput,
 		&i.Checkpoint,
+		&i.ConversationBinding,
 	)
 	return i, err
 }
 
 const getAutomationRunByOccurrence = `-- name: GetAutomationRunByOccurrence :one
-SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint FROM automation_runs
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding FROM automation_runs
 WHERE automation_id = ? AND scheduled_for = ? AND source='scheduled' AND event_input=''
 `
 
@@ -694,12 +752,13 @@ func (q *Queries) GetAutomationRunByOccurrence(ctx context.Context, arg GetAutom
 		&i.ChatTurnID,
 		&i.EventInput,
 		&i.Checkpoint,
+		&i.ConversationBinding,
 	)
 	return i, err
 }
 
 const getNextClaimableAutomationRun = `-- name: GetNextClaimableAutomationRun :one
-SELECT r.sequence, r.id, r.automation_id, r.scheduled_for, r.session_id, r.status, r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at, r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision, r.standalone, r.held, r.turn_result, r.stage, r.worktree_project_id, r.repository_pins, r.source, r.request_id, r.retry_of, r.retry_context, r.released_from, r.stop_requested, r.hold_on_release, r.chat_turn_id, r.event_input, r.checkpoint FROM automation_runs r
+SELECT r.sequence, r.id, r.automation_id, r.scheduled_for, r.session_id, r.status, r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at, r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision, r.standalone, r.held, r.turn_result, r.stage, r.worktree_project_id, r.repository_pins, r.source, r.request_id, r.retry_of, r.retry_context, r.released_from, r.stop_requested, r.hold_on_release, r.chat_turn_id, r.event_input, r.checkpoint, r.conversation_binding FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
 LEFT JOIN projects p ON p.id = CASE WHEN r.worktree_project_id<>'' THEN r.worktree_project_id ELSE a.project_id END
 WHERE r.status = 'pending' AND NOT r.held AND (r.standalone OR p.id IS NOT NULL AND p.archived_at IS NULL)
@@ -748,12 +807,13 @@ func (q *Queries) GetNextClaimableAutomationRun(ctx context.Context) (Automation
 		&i.ChatTurnID,
 		&i.EventInput,
 		&i.Checkpoint,
+		&i.ConversationBinding,
 	)
 	return i, err
 }
 
 const getRunVersion = `-- name: GetRunVersion :one
-SELECT v.automation_id, v.revision, v.project_id, v.display_name, v.prompt, v.kind, v.harness, v.model, v.mode, v.effort, v.template_id, v.use_case, v.rrule_text, v.timezone, v.enabled, v.saved_at, v.account_id, v.target, v.approval_mode, v.use_memories, v.memory_scope, v.event_trigger, v.checkpoint_name FROM automation_versions v JOIN automation_runs r
+SELECT v.automation_id, v.revision, v.project_id, v.display_name, v.prompt, v.kind, v.harness, v.model, v.mode, v.effort, v.template_id, v.use_case, v.rrule_text, v.timezone, v.enabled, v.saved_at, v.account_id, v.target, v.approval_mode, v.use_memories, v.memory_scope, v.event_trigger, v.checkpoint_name, v.continue_conversation FROM automation_versions v JOIN automation_runs r
 ON v.automation_id=r.automation_id AND v.revision=r.revision WHERE r.id=?
 `
 
@@ -784,6 +844,7 @@ func (q *Queries) GetRunVersion(ctx context.Context, id domain.AutomationRunID) 
 		&i.MemoryScope,
 		&i.EventTrigger,
 		&i.CheckpointName,
+		&i.ContinueConversation,
 	)
 	return i, err
 }
@@ -838,36 +899,37 @@ func (q *Queries) HasPendingAutomationRetry(ctx context.Context, id domain.Autom
 const insertAutomation = `-- name: InsertAutomation :exec
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, account_id, target, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, account_id, target, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, continue_conversation
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertAutomationParams struct {
-	ID             domain.AutomationID
-	ProjectID      *domain.ProjectID
-	DisplayName    string
-	Prompt         string
-	Kind           domain.SessionKind
-	Harness        domain.AgentHarness
-	RruleText      string
-	Timezone       string
-	Enabled        bool
-	NextRunAt      time.Time
-	LastRunAt      sql.NullTime
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	Model          string
-	Mode           string
-	Effort         string
-	TemplateID     string
-	UseCase        string
-	AccountID      string
-	Target         string
-	ApprovalMode   string
-	UseMemories    bool
-	MemoryScope    string
-	EventTrigger   string
-	CheckpointName string
+	ID                   domain.AutomationID
+	ProjectID            *domain.ProjectID
+	DisplayName          string
+	Prompt               string
+	Kind                 domain.SessionKind
+	Harness              domain.AgentHarness
+	RruleText            string
+	Timezone             string
+	Enabled              bool
+	NextRunAt            time.Time
+	LastRunAt            sql.NullTime
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	Model                string
+	Mode                 string
+	Effort               string
+	TemplateID           string
+	UseCase              string
+	AccountID            string
+	Target               string
+	ApprovalMode         string
+	UseMemories          bool
+	MemoryScope          string
+	EventTrigger         string
+	CheckpointName       string
+	ContinueConversation bool
 }
 
 func (q *Queries) InsertAutomation(ctx context.Context, arg InsertAutomationParams) error {
@@ -897,6 +959,7 @@ func (q *Queries) InsertAutomation(ctx context.Context, arg InsertAutomationPara
 		arg.MemoryScope,
 		arg.EventTrigger,
 		arg.CheckpointName,
+		arg.ContinueConversation,
 	)
 	return err
 }
@@ -992,7 +1055,7 @@ func (q *Queries) InsertAutomationRun(ctx context.Context, arg InsertAutomationR
 }
 
 const listActiveAutomationRuns = `-- name: ListActiveAutomationRuns :many
-SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint FROM automation_runs
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding FROM automation_runs
 WHERE status IN ('spawning', 'running')
 ORDER BY scheduled_for, id
 `
@@ -1038,6 +1101,7 @@ func (q *Queries) ListActiveAutomationRuns(ctx context.Context) ([]AutomationRun
 			&i.ChatTurnID,
 			&i.EventInput,
 			&i.Checkpoint,
+			&i.ConversationBinding,
 		); err != nil {
 			return nil, err
 		}
@@ -1053,7 +1117,7 @@ func (q *Queries) ListActiveAutomationRuns(ctx context.Context) ([]AutomationRun
 }
 
 const listAutomationRuns = `-- name: ListAutomationRuns :many
-SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint FROM automation_runs
+SELECT sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding FROM automation_runs
 WHERE automation_id = ?1
   AND (?2 = '' OR status = ?2)
 ORDER BY scheduled_for DESC, sequence DESC
@@ -1113,6 +1177,7 @@ func (q *Queries) ListAutomationRuns(ctx context.Context, arg ListAutomationRuns
 			&i.ChatTurnID,
 			&i.EventInput,
 			&i.Checkpoint,
+			&i.ConversationBinding,
 		); err != nil {
 			return nil, err
 		}
@@ -1128,7 +1193,7 @@ func (q *Queries) ListAutomationRuns(ctx context.Context, arg ListAutomationRuns
 }
 
 const listAutomationVersions = `-- name: ListAutomationVersions :many
-SELECT automation_id, revision, project_id, display_name, prompt, kind, harness, model, mode, effort, template_id, use_case, rrule_text, timezone, enabled, saved_at, account_id, target, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name FROM automation_versions
+SELECT automation_id, revision, project_id, display_name, prompt, kind, harness, model, mode, effort, template_id, use_case, rrule_text, timezone, enabled, saved_at, account_id, target, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, continue_conversation FROM automation_versions
 WHERE automation_id = ?1 AND (revision < ?2 OR ?2 = 0)
 ORDER BY revision DESC LIMIT ?3
 `
@@ -1172,6 +1237,7 @@ func (q *Queries) ListAutomationVersions(ctx context.Context, arg ListAutomation
 			&i.MemoryScope,
 			&i.EventTrigger,
 			&i.CheckpointName,
+			&i.ContinueConversation,
 		); err != nil {
 			return nil, err
 		}
@@ -1187,7 +1253,7 @@ func (q *Queries) ListAutomationVersions(ctx context.Context, arg ListAutomation
 }
 
 const listAutomations = `-- name: ListAutomations :many
-SELECT id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, project_id, account_id, target, archived_at, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, checkpoint_generation, checkpoint_since, checkpoint_files FROM automations
+SELECT id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, project_id, account_id, target, archived_at, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, checkpoint_generation, checkpoint_since, checkpoint_files, continue_conversation, checkpoint_conversation FROM automations
 WHERE (?1 AND archived_at IS NOT NULL OR NOT ?1 AND archived_at IS NULL)
   AND (?2 IS NULL OR project_id = ?2)
   AND (?3 < 0 OR enabled = ?3)
@@ -1249,6 +1315,8 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 			&i.CheckpointGeneration,
 			&i.CheckpointSince,
 			&i.CheckpointFiles,
+			&i.ContinueConversation,
+			&i.CheckpointConversation,
 		); err != nil {
 			return nil, err
 		}
@@ -1264,7 +1332,7 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 }
 
 const listDueAutomations = `-- name: ListDueAutomations :many
-SELECT id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, project_id, account_id, target, archived_at, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, checkpoint_generation, checkpoint_since, checkpoint_files FROM automations
+SELECT id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, project_id, account_id, target, archived_at, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, checkpoint_generation, checkpoint_since, checkpoint_files, continue_conversation, checkpoint_conversation FROM automations
 WHERE event_trigger='' AND enabled = 1 AND next_run_at <= ?
   AND (target='standalone' OR EXISTS (SELECT 1 FROM projects p WHERE p.id = automations.project_id AND p.archived_at IS NULL))
 ORDER BY next_run_at, id
@@ -1316,6 +1384,8 @@ func (q *Queries) ListDueAutomations(ctx context.Context, arg ListDueAutomations
 			&i.CheckpointGeneration,
 			&i.CheckpointSince,
 			&i.CheckpointFiles,
+			&i.ContinueConversation,
+			&i.CheckpointConversation,
 		); err != nil {
 			return nil, err
 		}
@@ -1331,7 +1401,7 @@ func (q *Queries) ListDueAutomations(ctx context.Context, arg ListDueAutomations
 }
 
 const listLatestAutomationRuns = `-- name: ListLatestAutomationRuns :many
-SELECT r.sequence, r.id, r.automation_id, r.scheduled_for, r.session_id, r.status, r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at, r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision, r.standalone, r.held, r.turn_result, r.stage, r.worktree_project_id, r.repository_pins, r.source, r.request_id, r.retry_of, r.retry_context, r.released_from, r.stop_requested, r.hold_on_release, r.chat_turn_id, r.event_input, r.checkpoint FROM automation_runs r
+SELECT r.sequence, r.id, r.automation_id, r.scheduled_for, r.session_id, r.status, r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at, r.finished_at, r.error_message, r.created_at, r.updated_at, r.revision, r.standalone, r.held, r.turn_result, r.stage, r.worktree_project_id, r.repository_pins, r.source, r.request_id, r.retry_of, r.retry_context, r.released_from, r.stop_requested, r.hold_on_release, r.chat_turn_id, r.event_input, r.checkpoint, r.conversation_binding FROM automation_runs r
 WHERE r.automation_id IN (/*SLICE:automation_ids*/?)
   AND r.id = (
       SELECT newest.id
@@ -1394,6 +1464,7 @@ func (q *Queries) ListLatestAutomationRuns(ctx context.Context, automationIds []
 			&i.ChatTurnID,
 			&i.EventInput,
 			&i.Checkpoint,
+			&i.ConversationBinding,
 		); err != nil {
 			return nil, err
 		}
@@ -1474,7 +1545,7 @@ FROM automations a
 WHERE a.id=?8 AND a.revision=?9 AND a.archived_at IS NULL
     AND (a.target='standalone' OR EXISTS (SELECT 1 FROM projects p WHERE p.id=a.project_id AND p.archived_at IS NULL))
 ON CONFLICT(retry_of) DO NOTHING
-RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding
 `
 
 type QueueAutomationRequestParams struct {
@@ -1534,6 +1605,7 @@ func (q *Queries) QueueAutomationRequest(ctx context.Context, arg QueueAutomatio
 		&i.ChatTurnID,
 		&i.EventInput,
 		&i.Checkpoint,
+		&i.ConversationBinding,
 	)
 	return i, err
 }
@@ -1669,7 +1741,7 @@ UPDATE automation_runs SET held=FALSE, hold_on_release=FALSE, released_from=COAL
     retry_context=?2,
     stage='released', updated_at=?3
 WHERE automation_runs.id=?4 AND held AND status='pending'
-RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding
 `
 
 type ReleaseHeldAutomationParams struct {
@@ -1719,6 +1791,7 @@ func (q *Queries) ReleaseHeldAutomation(ctx context.Context, arg ReleaseHeldAuto
 		&i.ChatTurnID,
 		&i.EventInput,
 		&i.Checkpoint,
+		&i.ConversationBinding,
 	)
 	return i, err
 }
@@ -1732,7 +1805,7 @@ WHERE automation_runs.id=?2 AND attempt_count=?3
         SELECT 1 FROM sessions s WHERE s.id=automation_runs.session_id
             AND s.automation_run_id=automation_runs.id AND NOT s.is_terminated))
     AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.automation_run_id=automation_runs.id AND s.is_terminated)
-RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding
 `
 
 type RequestAutomationStopParams struct {
@@ -1778,6 +1851,7 @@ func (q *Queries) RequestAutomationStop(ctx context.Context, arg RequestAutomati
 		&i.ChatTurnID,
 		&i.EventInput,
 		&i.Checkpoint,
+		&i.ConversationBinding,
 	)
 	return i, err
 }
@@ -1787,7 +1861,7 @@ UPDATE automation_runs SET status='completed', stage='completed', error_message=
 WHERE automation_runs.id=? AND status='failed' AND stage='checkpoint-finalize' AND NOT stop_requested
     AND NOT EXISTS (SELECT 1 FROM automation_runs other WHERE other.automation_id=automation_runs.automation_id
         AND other.status IN ('spawning','running'))
-RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding
 `
 
 type RetryCheckpointFinalizationParams struct {
@@ -1831,6 +1905,7 @@ func (q *Queries) RetryCheckpointFinalization(ctx context.Context, arg RetryChec
 		&i.ChatTurnID,
 		&i.EventInput,
 		&i.Checkpoint,
+		&i.ConversationBinding,
 	)
 	return i, err
 }
@@ -1877,7 +1952,7 @@ func (q *Queries) SettleDeletedAutomationLaunch(ctx context.Context, arg SettleD
 const skipHeldAutomation = `-- name: SkipHeldAutomation :one
 UPDATE automation_runs SET held=FALSE, status='skipped', stage='skipped', error_message=?, finished_at=?, updated_at=?
 WHERE id=? AND held AND status='pending'
-RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint
+RETURNING sequence, id, automation_id, scheduled_for, session_id, status, attempt_count, claimed_at, lease_expires_at, started_at, finished_at, error_message, created_at, updated_at, revision, standalone, held, turn_result, stage, worktree_project_id, repository_pins, source, request_id, retry_of, retry_context, released_from, stop_requested, hold_on_release, chat_turn_id, event_input, checkpoint, conversation_binding
 `
 
 type SkipHeldAutomationParams struct {
@@ -1927,6 +2002,7 @@ func (q *Queries) SkipHeldAutomation(ctx context.Context, arg SkipHeldAutomation
 		&i.ChatTurnID,
 		&i.EventInput,
 		&i.Checkpoint,
+		&i.ConversationBinding,
 	)
 	return i, err
 }
@@ -1955,31 +2031,35 @@ func (q *Queries) UncertainAutomationStop(ctx context.Context, arg UncertainAuto
 
 const updateAutomation = `-- name: UpdateAutomation :one
 UPDATE automations
-SET event_trigger=?1, checkpoint_name=?2,
-    checkpoint_files=CASE WHEN checkpoint_name<>?2
-        OR target<>?3 OR project_id IS NOT ?4 THEN '[]' ELSE checkpoint_files END,
-    checkpoint_generation=checkpoint_generation+?5,
-    checkpoint_since=CASE WHEN ?5=1 THEN revision+1 ELSE checkpoint_since END,
-    target=?3, project_id=?4,
-    approval_mode=?6, use_memories=?7, memory_scope=?8,
-    account_id = ?9, display_name = ?10, prompt = ?11,
-    kind = ?12, harness = ?13, model = ?14,
-    mode = ?15, effort = ?16, rrule_text = ?17,
-    timezone = ?18, enabled = ?19, updated_at = ?20, use_case = ?21, revision = revision + 1,
-    next_run_at = COALESCE(?22, next_run_at)
-WHERE automations.id = ?23 AND automations.revision = ?24 AND archived_at IS NULL
-  AND checkpoint_generation=?25
-  AND (automations.enabled OR NOT ?19 OR NOT EXISTS (
+SET continue_conversation=?1,
+    checkpoint_conversation=CASE WHEN ?1
+        AND target=?2 AND project_id IS ?3 THEN checkpoint_conversation ELSE '' END,
+    event_trigger=?4, checkpoint_name=?5,
+    checkpoint_files=CASE WHEN checkpoint_name<>?5
+        OR target<>?2 OR project_id IS NOT ?3 THEN '[]' ELSE checkpoint_files END,
+    checkpoint_generation=checkpoint_generation+?6,
+    checkpoint_since=CASE WHEN ?6=1 THEN revision+1 ELSE checkpoint_since END,
+    target=?2, project_id=?3,
+    approval_mode=?7, use_memories=?8, memory_scope=?9,
+    account_id = ?10, display_name = ?11, prompt = ?12,
+    kind = ?13, harness = ?14, model = ?15,
+    mode = ?16, effort = ?17, rrule_text = ?18,
+    timezone = ?19, enabled = ?20, updated_at = ?21, use_case = ?22, revision = revision + 1,
+    next_run_at = COALESCE(?23, next_run_at)
+WHERE automations.id = ?24 AND automations.revision = ?25 AND archived_at IS NULL
+  AND checkpoint_generation=?26
+  AND (automations.enabled OR NOT ?20 OR NOT EXISTS (
       SELECT 1 FROM automation_runs r WHERE r.automation_id=automations.id AND r.held))
-  AND (next_run_at = ?26 OR ?26 IS NULL)
-RETURNING id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, project_id, account_id, target, archived_at, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, checkpoint_generation, checkpoint_since, checkpoint_files
+  AND (next_run_at = ?27 OR ?27 IS NULL)
+RETURNING id, display_name, prompt, kind, harness, rrule_text, timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, revision, project_id, account_id, target, archived_at, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name, checkpoint_generation, checkpoint_since, checkpoint_files, continue_conversation, checkpoint_conversation
 `
 
 type UpdateAutomationParams struct {
-	EventTrigger         string
-	CheckpointName       string
+	ContinueConversation bool
 	Target               string
 	ProjectID            *domain.ProjectID
+	EventTrigger         string
+	CheckpointName       string
 	FenceCheckpoint      int64
 	ApprovalMode         string
 	UseMemories          bool
@@ -2006,10 +2086,11 @@ type UpdateAutomationParams struct {
 
 func (q *Queries) UpdateAutomation(ctx context.Context, arg UpdateAutomationParams) (Automation, error) {
 	row := q.db.QueryRowContext(ctx, updateAutomation,
-		arg.EventTrigger,
-		arg.CheckpointName,
+		arg.ContinueConversation,
 		arg.Target,
 		arg.ProjectID,
+		arg.EventTrigger,
+		arg.CheckpointName,
 		arg.FenceCheckpoint,
 		arg.ApprovalMode,
 		arg.UseMemories,
@@ -2065,6 +2146,8 @@ func (q *Queries) UpdateAutomation(ctx context.Context, arg UpdateAutomationPara
 		&i.CheckpointGeneration,
 		&i.CheckpointSince,
 		&i.CheckpointFiles,
+		&i.ContinueConversation,
+		&i.CheckpointConversation,
 	)
 	return i, err
 }

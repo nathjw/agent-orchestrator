@@ -16,7 +16,7 @@ import (
 var ErrAutomationUnavailable = errors.New("scheduled Chat unavailable")
 
 type unattendedCatalog interface {
-	UnattendedPermissionModes(context.Context, domain.AgentHarness) ([]ports.PermissionMode, error)
+	UnattendedCapabilities(context.Context, domain.AgentHarness) ([]ports.PermissionMode, bool, error)
 }
 
 type automationClaims interface {
@@ -40,9 +40,13 @@ func (m *Manager) AutomationAgent(ctx context.Context, id domain.ProjectID, h do
 	}
 	memory := m.LaunchMemories(ctx, project, h)
 	a.MemoryStatus, a.MemoryScope, a.MemoryKey = memory.Status, memory.Source, memory.Key
-	modes, err := catalog.UnattendedPermissionModes(ctx, h)
+	modes, continuation, err := catalog.UnattendedCapabilities(ctx, h)
 	if err != nil {
 		return a
+	}
+	a.ContinueConversation = continuation
+	if !continuation {
+		a.ContinuationUnavailable = "This Chat driver cannot verify an exact settled turn in a new workspace with fresh permissions. Start fresh or keep only a file."
 	}
 	for _, mode := range modes {
 		if ports.UnattendedPermission(h, mode) {
@@ -61,6 +65,9 @@ func (m *Manager) ValidateAutomationAgent(ctx context.Context, a domain.Automati
 	choices := m.AutomationAgent(ctx, a.ProjectID, a.Harness)
 	if choices.Unavailable != "" {
 		return apierr.Invalid("AUTOMATION_AGENT_UNAVAILABLE", choices.Unavailable, nil)
+	}
+	if a.ContinueConversation && !choices.ContinueConversation {
+		return apierr.Invalid("CONTINUATION_UNAVAILABLE", choices.ContinuationUnavailable, nil)
 	}
 	if !slices.Contains(choices.ApprovalModes, a.ApprovalMode) {
 		return apierr.Invalid("INVALID_AUTOMATION_APPROVAL", "The selected unattended approval policy is unavailable", nil)
@@ -84,6 +91,20 @@ func (m *Manager) ValidateAutomationAgent(ctx context.Context, a domain.Automati
 	resolved, err := m.resolveAgentConfig(ctx, cfg, project.Config)
 	if err != nil || validateSpawnModel(a.Harness, resolved.Model) != nil || resolved.Permissions != a.ApprovalMode {
 		return apierr.Invalid("INVALID_AUTOMATION_SETTINGS", "Review the selected model, effort and approval policy", nil)
+	}
+	if a.ContinueConversation && a.CheckpointHead != nil && a.CheckpointHead.ConversationInput != nil {
+		ref := a.CheckpointHead.ConversationInput
+		account := a.AccountID
+		if account == "" && m.agentAccounts != nil {
+			if defaults, ok := m.agentAccounts.(interface {
+				NewSessionAccountID(context.Context, domain.AgentHarness) (string, error)
+			}); ok {
+				account, err = defaults.NewSessionAccountID(ctx, a.Harness)
+			}
+		}
+		if err != nil || ref.Driver != a.Harness || account != ref.AccountID || resolved.Model != "" && resolved.Model != ref.Model {
+			return apierr.Conflict("CONVERSATION_INCOMPATIBLE", "The retained conversation requires the same agent, login and model. Reset the checkpoint or turn off continuation for file-only runs.", nil)
+		}
 	}
 	if err := m.preflightChat(ctx, a.Harness, a.ApprovalMode, m.chatPreflightEnv(cfg, project.Config.Env)); err != nil {
 		return apierr.Invalid("AUTOMATION_AGENT_UNAVAILABLE", "Chat preflight failed for the selected agent and policy", nil)
@@ -141,7 +162,7 @@ func (m *Manager) prepareCheckpoint(ctx context.Context, rec domain.SessionRecor
 	if err != nil || !found {
 		return domain.ErrSessionChanged
 	}
-	if run.Checkpoint == nil || len(run.Checkpoint.Inputs) == 0 {
+	if run.Checkpoint == nil {
 		return nil
 	}
 	reader, ok := m.store.(interface {
@@ -155,8 +176,11 @@ func (m *Manager) prepareCheckpoint(ctx context.Context, rec domain.SessionRecor
 	// the old version if the operator has already withdrawn it.
 	a, found, err := reader.GetAutomation(ctx, run.AutomationID)
 	if err != nil || !found || a.CheckpointHead == nil || a.CheckpointGeneration != run.Checkpoint.Generation ||
-		a.CheckpointHead.Status != "ready" || !slices.Equal(a.CheckpointHead.Inputs, run.Checkpoint.Inputs) {
+		a.CheckpointHead.Status != run.Checkpoint.Status || a.CheckpointHead.Name != run.Checkpoint.Name || !slices.Equal(a.CheckpointHead.Inputs, run.Checkpoint.Inputs) || !reflect.DeepEqual(a.CheckpointHead.ConversationInput, run.Checkpoint.ConversationInput) {
 		return domain.ErrSessionChanged
+	}
+	if len(run.Checkpoint.Inputs) == 0 {
+		return nil
 	}
 	ref := run.Checkpoint.Inputs[0]
 	data, err := reader.ReadCheckpoint(ctx, run.AutomationID, ref)

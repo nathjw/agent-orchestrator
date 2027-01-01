@@ -968,7 +968,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			MCPServers:             cfg.MCPServers,
 		})
 	} else {
-		conv, err = driver.Start(ctx, ports.ChatStartConfig{
+		start := ports.ChatStartConfig{
 			CheckLaunchApproval:   cfg.CheckLaunchApproval,
 			ProviderIDsScoped:     providerBoundaryID != "" || activeBranch.ProviderIDsScoped,
 			SessionID:             hostID,
@@ -984,7 +984,15 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			ProviderScopeID:       providerScopeID,
 			AdditionalDirectories: cfg.AdditionalDirectories,
 			MCPServers:            cfg.MCPServers,
-		})
+		}
+		if cfg.ContinueConversation {
+			if !cfg.AutomationInvocation || !firstController || !checkpointCapable(driver, caps) {
+				return nil, ports.ErrChatCapabilityUnavailable
+			}
+			conv, err = s.startCheckpoint(ctx, driver, sessionRecord, start)
+		} else {
+			conv, err = driver.Start(ctx, start)
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -2775,17 +2783,20 @@ func (s *Service) PreflightChat(
 // chat in: the ones its capabilities admit (Pi cannot ask, so only bypass) and
 // its agent accepts. It starts nothing.
 func (s *Service) PermissionModes(ctx context.Context, harness domain.AgentHarness) ([]ports.PermissionMode, error) {
-	return s.permissionModes(ctx, harness, false)
+	modes, _, err := s.permissionModes(ctx, harness, false)
+	return modes, err
 }
 
-func (s *Service) UnattendedPermissionModes(ctx context.Context, harness domain.AgentHarness) ([]ports.PermissionMode, error) {
+// UnattendedCapabilities checks both permitted modes and verified conversation
+// transfer in one fresh probe of the configured driver.
+func (s *Service) UnattendedCapabilities(ctx context.Context, harness domain.AgentHarness) ([]ports.PermissionMode, bool, error) {
 	return s.permissionModes(ctx, harness, true)
 }
 
-func (s *Service) permissionModes(ctx context.Context, harness domain.AgentHarness, unattended bool) ([]ports.PermissionMode, error) {
+func (s *Service) permissionModes(ctx context.Context, harness domain.AgentHarness, unattended bool) ([]ports.PermissionMode, bool, error) {
 	driver, err := s.drivers.Driver(harness)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s has no chat driver", ports.ErrChatUnsupported, harness)
+		return nil, false, fmt.Errorf("%w: %s has no chat driver", ports.ErrChatUnsupported, harness)
 	}
 	// A saved schedule can outlive a CLI replacement or policy change.
 	// Re-probe without changing the interactive catalog's cache lifetime.
@@ -2796,7 +2807,7 @@ func (s *Service) permissionModes(ctx context.Context, harness domain.AgentHarne
 		caps, err = s.driverCapabilities(ctx, harness, driver)
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	checker, _ := driver.(ports.ChatPermissionModeChecker)
 	var modes []ports.PermissionMode
@@ -2808,7 +2819,7 @@ func (s *Service) permissionModes(ctx context.Context, harness domain.AgentHarne
 			modes = append(modes, mode)
 		}
 	}
-	return modes, nil
+	return modes, checkpointCapable(driver, caps), nil
 }
 
 // chatAdmissionError keeps preflight and controller admission on the same

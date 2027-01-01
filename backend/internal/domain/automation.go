@@ -32,6 +32,7 @@ const (
 // Automation is the durable user-authored recurring definition. RRuleText is
 // canonical; Timezone preserves the wall-clock intent used to advance it.
 type Automation struct {
+	ContinueConversation bool                `json:"continueConversation,omitempty"`
 	CheckpointName       string              `json:"checkpointName,omitempty"`
 	CheckpointGeneration int64               `json:"checkpointGeneration,omitempty"`
 	CheckpointHead       *CheckpointManifest `json:"checkpointHead,omitempty"`
@@ -163,7 +164,8 @@ type AutomationRunPage struct {
 
 // AutomationVersion contains only user configuration, independent of scheduler progress.
 type AutomationVersion struct {
-	CheckpointName string `json:"checkpointName,omitempty"`
+	ContinueConversation bool   `json:"continueConversation,omitempty"`
+	CheckpointName       string `json:"checkpointName,omitempty"`
 
 	Trigger      *AutomationTrigger `json:"trigger,omitempty"`
 	ApprovalMode PermissionMode     `json:"approvalMode,omitempty"`
@@ -204,6 +206,8 @@ const (
 
 // AutomationAgent describes host-specific Chat capabilities, independent of login.
 type AutomationAgent struct {
+	ContinueConversation                 bool
+	ContinuationUnavailable              string
 	Harness                              AgentHarness
 	ApprovalModes                        []PermissionMode
 	Unavailable                          string

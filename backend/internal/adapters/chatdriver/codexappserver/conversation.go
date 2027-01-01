@@ -49,6 +49,7 @@ type conversation struct {
 	proc *process
 	log  *slog.Logger
 
+	checkpointLogin  string
 	threadID         string
 	historyParentID  string
 	providerScopeID  string

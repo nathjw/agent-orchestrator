@@ -1,0 +1,90 @@
+package codexappserver
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// Reduced from a 0.180.0 app-server recording with an isolated home and
+// local Responses fixture. Only account/read simulates a subscription.
+func TestConversationCheckpointProtocol(t *testing.T) {
+	const login = `{"account":{"type":"chatgpt","email":"work@example.test","planType":"plus"},"requiresOpenaiAuth":true}`
+	const turn = `{"id":"turn-1","items":[{"type":"userMessage","id":"1","content":[{"type":"text","text":"remember saffron","text_elements":[]}]},{"type":"agentMessage","id":"msg_1","text":"saffron"}],"itemsView":"full","status":"completed","error":null}`
+	const read = `{"thread":{"id":"source","status":{"type":"notLoaded"},"turns":[` + turn + `]}}`
+	const opened = `{"modelProvider":"openai","model":"gpt-test","cwd":%s,"approvalPolicy":"never","approvalsReviewer":"user","sandbox":{"type":"dangerFullAccess"},"thread":{"id":"%s","status":{"type":"idle"},"forkedFromId":%s,"turns":[%s]}}`
+	d, srv := newTestDriver(t)
+	cfg := ports.ChatStartConfig{WorkspacePath: t.TempDir(), CheckLaunchApproval: true, VerifyCheckpoint: true, Model: "gpt-test", Permissions: domain.PermissionModeDefault}
+	srv.reply("account/read", login)
+	srv.reply("thread/start", fmt.Sprintf(opened, quotedPath(cfg.WorkspacePath), "source", "null", ""))
+	conv, err := d.Start(t.Context(), cfg)
+	require.NoError(t, err)
+	fingerprint, model := conv.(ports.ChatCheckpointIdentity).CheckpointIdentity()
+	require.NotEmpty(t, fingerprint)
+	require.NotContains(t, fingerprint, "@")
+	require.NoError(t, conv.Close())
+	cfg.WorkspacePath = t.TempDir()
+	cfg.SystemPrompt = "current instructions"
+	cfg.Source = &domain.ConversationSource{TurnCount: 1, ConversationBinding: domain.ConversationBinding{ProviderConversationID: "source", Identity: fingerprint, Model: model}, ProviderTurnID: "turn-1"}
+	fork := fmt.Sprintf(opened, quotedPath(cfg.WorkspacePath), "child", `"source"`, turn)
+	for _, tc := range []struct{ name, account, history, child string }{
+		{"exact", login, read, fork},
+		{"login changed", strings.ReplaceAll(login, "work@", "other@"), read, fork},
+		{"missing source", login, "", fork},
+		{"pending permission", login, strings.ReplaceAll(read, `"notLoaded"`, `"active","activeFlags":["waitingOnApproval"]`), fork},
+		{"incomplete", login, strings.ReplaceAll(read, "completed", "inProgress"), fork},
+		{"summary", login, strings.ReplaceAll(read, "full", "summary"), fork},
+		{"wrong anchor", login, strings.ReplaceAll(read, "turn-1", "later"), fork},
+		{"truncated", login, read, strings.ReplaceAll(fork, "saffron", "")},
+		{"same thread", login, read, strings.ReplaceAll(fork, "child", "source")},
+		{"provider changed", login, read, strings.ReplaceAll(fork, "openai", "other")},
+		{"wrong model", login, read, strings.ReplaceAll(fork, "gpt-test", "other")},
+		{"interactive", login, read, strings.ReplaceAll(fork, "never", "on-request")},
+		{"old override", login, read, strings.ReplaceAll(fork, `"approvalsReviewer":"user"`, `"approvalsReviewer":"auto_review"`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.reply("account/read", tc.account)
+			if tc.history == "" {
+				srv.replyError("thread/read", -32600, "thread missing")
+			} else {
+				srv.reply("thread/read", tc.history)
+			}
+			srv.reply("thread/fork", tc.child)
+			child, err := d.ForkIntoHost(t.Context(), "source", "turn-1", cfg)
+			require.False(t, srv.sentMethod("thread/start") || srv.sentMethod("thread/resume") || srv.sentMethod("turn/start"))
+			if tc.name != "exact" {
+				require.Error(t, err)
+				require.Nil(t, child)
+				if tc.account != login {
+					require.False(t, srv.sentMethod("thread/read"))
+				}
+				if tc.history != read || tc.account != login {
+					require.False(t, srv.sentMethod("thread/fork"))
+				}
+				return
+			}
+			require.NoError(t, err)
+			defer child.Close()
+			var params map[string]any
+			require.NoError(t, json.Unmarshal(srv.awaitFrame(func(f frame) bool { return f.Method == "thread/fork" }).Params, &params))
+			require.Equal(t, "turn-1", params["lastTurnId"])
+			require.Equal(t, "source", params["threadId"])
+			require.Equal(t, cfg.WorkspacePath, params["cwd"])
+			require.Equal(t, "current instructions", params["developerInstructions"])
+			require.Equal(t, "never", params["approvalPolicy"])
+			require.Equal(t, "danger-full-access", params["sandbox"])
+			require.Equal(t, "user", params["approvalsReviewer"])
+			require.NotContains(t, params, "excludeTurns")
+			require.Equal(t, "child", child.ProviderConversationID())
+		})
+	}
+}
+
+func quotedPath(path string) string { b, _ := json.Marshal(path); return string(b) }
