@@ -176,3 +176,23 @@ it("keeps merge permissions and branch filters separate from the task and timer 
 	expect(buildTrigger(event, { ...entry, source: { ...entry.source, permission: "automation.task-completions.read" } })).toBeUndefined();
 	expect(buildTrigger({ ...event, source: "ao.task.completed" }, entry)).toBeUndefined();
 });
+
+it.each([false, true])("round trips GitHub opening filters only with the selected source and permission (PR %s)", pull => {
+	const scope = "b".repeat(64);
+	const entry: EventEntry = { health: { gaps: 0, more: false }, source: {
+		scope, resource: "org/app", id: pull ? "github.pull_request.opened" : "github.issue.opened",
+		permission: pull ? "automation.github-pulls.read" : "automation.github-issues.read",
+		fields: [{ name: pull ? "draft" : "label", type: pull ? "boolean" : "text", operators: ["equals"] }],
+	} };
+	const trigger = buildTrigger({ scope, match: "all", github: { connection: scope, repository: scope,
+		opening: pull ? "github.pull_request.opened" : "github.issue.opened" },
+		rules: [{ field: pull ? "draft" : "label", operator: "equals", input: pull ? "false" : "bug" }] }, entry)!;
+	expect(trigger.filters?.[0].value).toEqual(pull ? { boolean: false } : { text: "bug" });
+	const saved = { ...row, trigger, rrule: "", timezone: "", nextRunAt: "" };
+	expect(editable(saved, c, [entry])).toBe(true);
+	expect(editable(saved, c, [])).toBe(false);
+	const draft = initialDraft(c, saved, [entry]).event!;
+	expect(buildTrigger(draft, entry)).toEqual(trigger);
+	expect(buildTrigger(draft, { ...entry, source: { ...entry.source, permission: "automation.github-actions.read" } })).toBeUndefined();
+	expect(buildTrigger({ ...draft, rules: [{ field: pull ? "label" : "baseBranch", operator: "equals", input: "bad" }] }, entry)).toBeUndefined();
+});

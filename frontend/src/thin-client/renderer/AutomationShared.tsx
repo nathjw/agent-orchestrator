@@ -1,5 +1,5 @@
 import { linearRule, linearSource } from "../../../../packages/product-ui/src/linear-source";
-import { workflowSource, workflowTitle } from "../../../../packages/product-ui/src/workflow-source";
+import { openingFor, workflowSource, workflowTitle } from "../../../../packages/product-ui/src/workflow-source";
 import { AlertTriangle, LoaderCircle, Server } from "../../renderer/components/app-icons";
 import { Button } from "../../renderer/components/ui/button";
 import { Skeleton } from "../../renderer/components/ui/skeleton";
@@ -23,6 +23,8 @@ export function time(value: string, zone: string, exact = false) {
 
 export function eventSummary(trigger: NonNullable<Automation["trigger"]>) {
 	if (trigger.source === linearSource) return "Linear · " + linearRule(trigger);
+	const opening = openingFor(trigger.source);
+	if (opening) return opening.title;
 	if (trigger.source === workflowSource) return workflowTitle + " · " + trigger.scope?.split(".")[1];
 	return [trigger.source, trigger.scope].filter(Boolean).join(" · ");
 }

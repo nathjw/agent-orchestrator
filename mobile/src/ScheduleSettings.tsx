@@ -1,3 +1,4 @@
+import { openingFor } from "../../packages/product-ui/src/workflow-source";
 import { cleanRun, compactHelp, conversationPolicy, conversationSupport, type ConversationProblem, memoryHistory, nextConversation, type Conversation } from "../../packages/product-ui/src/schedule-conversation";
 import { DraftSettings, type useDraftAccess } from "./AutomationDrafts";
 import { draftMode, draftPermission } from "../../packages/product-ui/src/schedule-drafts";
@@ -227,8 +228,8 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 				{ field: "Approval policy", detail: agent.policy.summary, icon: ShieldCheck },
 				{ field: "Use memories", detail: join(draft.profile.useMemories ? "On" : "Off", agent.memory.note), icon: Layers },
 			] },
-		{ name: triggers ? "Trigger" : "Schedule", summary: event?.linear !== undefined ? "Linear · Label added" : event?.github ? "Workflow completed" : event ? eventName(event.source) : timingLabel(draft.timing),
-			detail: join(triggers && "Trigger", event?.linear !== undefined ? triggers?.linear.summary || "Choose label" : event?.github ? triggers?.picker.selected?.label || "Choose workflow" : event ? scopeName(event.scope) || (event.source === "ao.pr.merged" ? "Choose a repository" : "Choose source project") : draft.timing.timezone, !draft.enabled && "Paused"),
+		{ name: triggers ? "Trigger" : "Schedule", summary: event?.linear !== undefined ? "Linear · Label added" : event?.github ? openingFor(event.github.opening)?.title ?? "Workflow completed" : event ? eventName(event.source) : timingLabel(draft.timing),
+			detail: join(triggers && "Trigger", event?.linear !== undefined ? triggers?.linear.summary || "Choose label" : event?.github ? triggers?.picker.selected?.label || (event.github.opening ? "Choose repository" : "Choose workflow") : event ? scopeName(event.scope) || (event.source === "ao.pr.merged" ? "Choose a repository" : "Choose source project") : draft.timing.timezone, !draft.enabled && "Paused"),
 			fields: triggers ? <TriggerSettings {...triggers} draft={draft} issue={settings.issue} change={settings.change}>{timing}</TriggerSettings> : timing },
 		{ name: "Workspace", summary: draft.projectId === null ? "Choose project" : draft.projectId || "No repository",
 			detail: draft.projectId === null ? "Select a workspace" : join(draft.projectId ? "Private checkout" : "Temporary folder", conversation.title),

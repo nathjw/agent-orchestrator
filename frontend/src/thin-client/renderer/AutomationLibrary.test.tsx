@@ -3953,3 +3953,54 @@ it("reports only the last Linear source poll when resuming without another check
 	await screen.findByText("Last source poll succeeded");
 	expect(screen.queryByText("Listening")).toBeNull();
 });
+
+it("switches GitHub opening kinds at a verified repository without carrying filters or reading workflows", async () => {
+	const sources: Entry[] = [githubRoot, ...[false, true].map((pull): Entry => ({
+		health: workflowHealth,
+		source: { id: pull ? "github.pull_request.opened" : "github.issue.opened", scope: rootScope, resource: "org/app",
+			permission: pull ? "automation.github-pulls.read" : "automation.github-issues.read",
+			fields: [...(pull ? ["baseBranch", "draft"] : ["label"]), "authorType", "kind", "action"].map(name =>
+				({ name, type: name === "draft" ? "boolean" : "text", operators: ["equals", "differs"] })),
+			examples: [false, true].map((draft, i) => ({ id: (42 + i) + "/opened", occurredAt: morning.createdAt,
+				fields: { kind: { text: pull ? "pull_request" : "issue" }, number: { integer: 42 + i },
+					...(pull ? { draft: { boolean: draft }, baseBranch: { text: "main" } } : { label: { text: "bug" } }) } })),
+		},
+	}))];
+	const reads: string[] = [];
+	const { user, writes } = await authoring(undefined, capabilities, (url, request) => {
+		if (url.pathname.endsWith("/sources")) return json({ sources });
+		if (url.pathname.endsWith("/workflows")) void request.clone().json().then(body => reads.push(body.kind));
+		return githubDiscovery(url, request);
+	});
+	await user.click(button("New automation"));
+	input("Name", "Review openings");
+	input("Instructions", "Review new items.");
+	await screen.findByRole("button", { name: "Trigger" });
+	await choose(user, "Trigger", "GitHub · Issue opened");
+	await screen.findByRole("button", { name: "Repository" });
+	await choose(user, "Repository", "org/app");
+	await user.click(button("Add filter"));
+	expect(button("Field")).toHaveTextContent("Label");
+	input("Value", "bug");
+	await user.click(button("Field"));
+	expect(screen.queryByRole("menuitem", { name: "Base branch" })).toBeNull();
+	expect(screen.queryByRole("menuitem", { name: "State" })).toBeNull();
+	await user.keyboard("{Escape}");
+	await choose(user, "Trigger", "GitHub · PR opened");
+	await user.click(await screen.findByRole("button", { name: "Add filter" }));
+	expect(button("Field")).toHaveTextContent("Base branch");
+	expect(screen.queryByDisplayValue("bug")).toBeNull();
+	expect(screen.queryByRole("button", { name: "Workflow" })).toBeNull();
+	await user.click(button("Field"));
+	expect(screen.queryByRole("menuitem", { name: "Label" })).toBeNull();
+	await user.click(screen.getByRole("menuitem", { name: "State" }));
+	await choose(user, "Value", "Ready");
+	await user.click(button("Test filters"));
+	await within(screen.getByRole("dialog")).findByText("PR #42 · main");
+	await user.keyboard("{Escape}");
+	await waitFor(() => expect(button("Test filters")).toHaveFocus());
+	await user.click(button("Create automation"));
+	await waitFor(() => expect(writes[0]).toMatchObject({ trigger: { source: "github.pull_request.opened", scope: rootScope,
+		permission: "automation.github-pulls.read", match: "all", filters: [{ field: "draft", operator: "equals", value: { boolean: false } }] } }));
+	expect(reads).toEqual(["repositories", "repositories"]);
+});

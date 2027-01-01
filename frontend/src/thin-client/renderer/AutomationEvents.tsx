@@ -1,6 +1,7 @@
 import { linearCadence, linearExample, linearGuidance, linearPermission, linearRule, linearSamples, linearSource, linearTitle, priorities } from "../../../../packages/product-ui/src/linear-source";
 import { LinearPicker, type LinearPickerState } from "../../../../packages/product-ui/src/LinearPicker";
-import { guidance, workflowTitle, workflowPermission, workflowSource, conclusions, attemptTitle, attemptReference } from "../../../../packages/product-ui/src/workflow-source";
+import { openingFacts, openingFor, openingValues, openingValue, openingReference, openingTitle, guidance, workflowTitle, workflowPermission, workflowSource, conclusions, attemptTitle, attemptReference } from "../../../../packages/product-ui/src/workflow-source";
+import { ProductExternalLink } from "../../renderer/components/ProductExternalLink";
 import { WorkflowPicker, type Picker } from "../../../../packages/product-ui/src/WorkflowPicker";
 import { mergeSource, mergeLabel, mergeHint, mergeSample } from "../../../../packages/product-ui/src/automation-merge";
 import { useId, useRef, useState } from "react";
@@ -41,18 +42,22 @@ export function TriggerFields({ draft, change, entries, caps, source, picker, li
 	const tasks = entries.filter(e => e.source.id === taskCompletion);
 	return <>
 		<div className={field}>Trigger
-			<SettingsOptionMenu aria-label="Trigger" triggerClassName={control} value={draft.event ? github ? "github" : sub.source : "timer"}
+			<SettingsOptionMenu aria-label="Trigger" triggerClassName={control} value={draft.event ? github ? github.opening ?? "github" : sub.source : "timer"}
 				options={[{ value: "timer", label: "Schedule" }, { value: taskCompletion, label: "AO · Task completed", disabled: !tasks.length },
 					...(merge || entries.some(e => e.source.id === mergeSource) ? [{ value: mergeSource, label: mergeLabel }] : []),
 					...(linear.workspaces.length || isLinear ? [{ value: linearSource, label: linearTitle }] : []),
-					...(picker.connections.length || github ? [{ value: "github", label: workflowTitle }] : [])]}
+					...(picker.connections.length || github ? [{ value: "github", label: workflowTitle }] : []),
+					...picker.available.map(({ source, title }) => ({ value: source, label: title }))]}
 				onChange={kind => {
 					if (kind === "timer") change({ event: false });
 					else if (kind === linearSource) change({ event: true, subscription: isLinear ? sub : { ...empty, source: linearSource, permission: linearPermission,
 						linear: linear.workspaces.length === 1 ? linear.workspaces[0].value : "" } });
-					else if (kind === "github") change({ event: true, subscription: github ? sub : { ...empty, source: workflowSource, permission: workflowPermission,
-						github: { connection: picker.connections.length === 1 ? picker.connections[0].value : "", repository: "" } } });
-					else change({ event: true, subscription: kind === sub.source ? sub : { ...empty, source: kind } });
+					else if (kind === "github" || openingFor(kind)) {
+						const opening = openingFor(kind);
+						const next = picker.selectKind(kind, github);
+						change({ event: true, subscription: github && github.opening === opening?.source ? sub : { ...empty,
+							source: opening?.source ?? workflowSource, scope: next.repository, permission: opening?.permission ?? workflowPermission, github: next } });
+					} else change({ event: true, subscription: kind === sub.source ? sub : { ...empty, source: kind } });
 				}} />
 		</div>
 		{draft.event && isLinear && <LinearPicker picker={linear}
@@ -93,6 +98,7 @@ export function TriggerFields({ draft, change, entries, caps, source, picker, li
 					const spec = choices.find(f => f.name === rule.field);
 					const patch = (changes: Partial<typeof rule>) => update({ rules: rules.map((r, index) => index === i ? { ...r, ...changes } : r) });
 					const invalid = !predicate(rule, source);
+					const options = openingValues(rule.field);
 					return <fieldset key={i} className="min-w-0 space-y-2">
 						<legend className="sr-only">Filter {i + 1}</legend>
 						<div className="grid gap-2 @lg:grid-cols-3">
@@ -108,9 +114,9 @@ export function TriggerFields({ draft, change, entries, caps, source, picker, li
 									placeholder={rule.operator} onChange={operator => patch({ operator })}
 									options={spec ? operators(spec).map(value => ({ value, label: conditions[value] })) : []} />
 							</div>
-							{spec?.type === "boolean" || rule.field === "conclusion" ? <div className={field}>Value
+							{options || spec?.type === "boolean" || rule.field === "conclusion" ? <div className={field}>Value
 								<SettingsOptionMenu aria-label="Value" value={rule.input} triggerClassName={control} placeholder="Choose a value"
-									options={(rule.field === "conclusion" ? [...new Set([...conclusions, rule.input].filter(Boolean))] : ["true", "false"]).map(value => ({ value, label: value }))} onChange={input => patch({ input })} />
+									options={options?.map(([value, label]) => ({ value, label })) ?? (rule.field === "conclusion" ? [...new Set([...conclusions, rule.input].filter(Boolean))] : ["true", "false"]).map(value => ({ value, label: value }))} onChange={input => patch({ input })} />
 							</div> : <label className={field}>Value
 								<Input className={control} value={rule.input} aria-invalid={invalid} list={rule.field === "taskType" ? types : undefined} spellCheck={false}
 									placeholder={spec?.type === "integer" ? "Whole number" : rule.field === "taskType" ? "implementation" : "Enter a value"}
@@ -144,15 +150,15 @@ export function EventCard({ trigger, enabled, status, workflow, resource, linear
 			<details className="text-xs select-text"><summary className="cursor-pointer">Exact rule</summary>{linearRule(trigger)}</details>
 			<p className="text-xs text-muted-foreground">{linearCadence}</p>
 		</> : <>
-		<h3 className="text-xl font-semibold">{trigger.source === workflowSource ? "When a workflow finishes" : trigger.source === mergeSource ? "When AO merges a PR" : "When a task completes"}</h3>
-		{trigger.source === workflowSource ? <p className="text-xs text-muted-foreground">
+		<h3 className="text-xl font-semibold">{openingFor(trigger.source)?.title ?? (trigger.source === workflowSource ? "When a workflow finishes" : trigger.source === mergeSource ? "When AO merges a PR" : "When a task completes")}</h3>
+		{openingFor(trigger.source) ? <p className="text-xs text-muted-foreground">{resource}{enabled && " · About every minute"}</p> : trigger.source === workflowSource ? <p className="text-xs text-muted-foreground">
 			GitHub · {resource && resource + " · "}{workflow || "Workflow " + trigger.scope?.split(".")[1]}{enabled && " · About every minute"}
 		</p> :
 		<p className="text-xs text-muted-foreground">Source · {scopeLabel(trigger.scope)}{enabled && " · Every 15 seconds by default"}</p>}
 		{!!trigger.filters?.length && <div className="space-y-1 text-xs">
 			<p className="font-medium">{trigger.match === "any" ? "Match any" : "Match all"}</p>
 			{trigger.filters.map(({ field, operator, value }, i) =>
-				<p key={i} className="select-text whitespace-pre-wrap">{fieldLabel(field)} {conditions[operator]?.toLowerCase() ?? operator} {String(value.text ?? value.integer ?? value.boolean)}</p>)}
+				<p key={i} className="select-text whitespace-pre-wrap">{fieldLabel(field)} {conditions[operator]?.toLowerCase() ?? operator} {openingValue(field, String(value.text ?? value.integer ?? value.boolean))}</p>)}
 		</div>}
 		</>}
 		<p className="border-t pt-2 text-xs text-muted-foreground">Read-only source · Polling only</p>
@@ -170,7 +176,7 @@ export function PollStatus({ entry, item, stale }: { entry?: Entry; item: Automa
 			<p>Last check · {health.checkedAt ? time(health.checkedAt, zone, true) : "Pending"}</p>
 			{!paused && !stale && <p>Next check · {health.nextPollAt ? time(health.nextPollAt, zone, true) : "Time unavailable"}</p>}
 			{(stale || health.failure) && health.succeededAt && <p>Last verified · {time(health.succeededAt, zone, true)}</p>}
-			{entry.source.id === linearSource ? linearGuidance(health) && <p className="text-warning">{linearGuidance(health)}</p> : entry.source.workflowId ? guidance(health) && <p className="text-warning">{guidance(health)}</p>
+			{entry.source.id === linearSource ? linearGuidance(health) && <p className="text-warning">{linearGuidance(health)}</p> : entry.source.resource ? guidance(health, entry.source.id) && <p className="text-warning">{guidance(health, entry.source.id)}</p>
 				: health.failure && <p className="text-warning">Check failed · {health.failure}</p>}
 			{health.resyncRequired && <p className="text-warning">Review resync in Event sources.</p>}
 			{health.more && <p>More events pending.</p>}
@@ -181,18 +187,21 @@ export function PollStatus({ entry, item, stale }: { entry?: Entry; item: Automa
 
 export function Evidence({ sample, names = [], compact }: { sample: Sample; names?: string[]; compact?: boolean }) {
 	const reference = attemptReference(sample);
+	const opening = openingReference(sample);
 	const keys = new Set([...names, ...Object.keys(sample.fields ?? {}).filter(name =>
 		(!compact || ["conclusion", "branch", "event", "taskType", "outcome", "automationOrigin", "completionReason"].includes(name)))]);
 	keys.delete("runLink");
+	keys.delete("link");
 	return <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs select-text">
 		{Array.from(keys, name => {
 			const v = sample.fields?.[name];
 			const value = v?.text ?? v?.boolean ?? v?.integer;
 			return <div key={name} className="contents">
 				<dt className="text-muted-foreground">{fieldLabel(name)}</dt>
-				<dd className="whitespace-pre-wrap">{value == null ? "Missing" : value === "" ? "Empty" : String(value)}</dd>
+				<dd className="whitespace-pre-wrap">{value == null ? "Missing" : value === "" ? "Empty" : openingValue(name, String(value))}</dd>
 			</div>;
 		})}
+		{!compact && opening && <><dt>GitHub</dt><dd><ProductExternalLink className="text-primary underline" href={opening}>{opening}</ProductExternalLink></dd></>}
 		{!compact && reference && <><dt>GitHub attempt</dt><dd>{reference}</dd></>}
 	</dl>;
 }
@@ -231,9 +240,10 @@ export function EventTest({ test, source, trigger }: { test: ReturnType<typeof u
 						return <div key={i} className="flex gap-2 py-3">
 							<Icon className={matched ? "size-4 shrink-0 text-success" : "size-4 shrink-0 text-muted-foreground"} />
 							<div className="min-w-0 flex-1 space-y-1">
-								<strong>{linear ? sample.fields?.issueKey.text + " · " + priorities[sample.fields?.priority.integer!] : source.id === mergeSource ? mergeSample(sample) : attemptTitle(sample) || sample.fields?.taskId?.text || sample.id}</strong>
+								<strong>{linear ? sample.fields?.issueKey.text + " · " + priorities[sample.fields?.priority.integer!] : source.id === mergeSource ? mergeSample(sample) : openingTitle(sample) || attemptTitle(sample) || sample.fields?.taskId?.text || sample.id}</strong>
 								<p>{matched ? "Would run" : "Skipped"} · {linear ? linearExample(reason, sample, i) : source.id === mergeSource && (matched || reason === "filter") ? "Target " + sample.fields?.targetBranch?.text : reasonText(reason, sample)}</p>
-								{!linear && source.id !== mergeSource && <Evidence compact sample={sample} names={[...source.required ?? [], ...trigger.filters ?? []].map(p => p.field)} />}
+								{openingFor(source.id) ? <p className="text-xs text-muted-foreground">{openingFacts(sample)}</p> :
+									!linear && source.id !== mergeSource && <Evidence compact sample={sample} names={[...source.required ?? [], ...trigger.filters ?? []].map(p => p.field)} />}
 							</div>
 						</div>;
 					})}</div>

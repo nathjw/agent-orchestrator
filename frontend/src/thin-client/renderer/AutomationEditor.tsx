@@ -112,14 +112,14 @@ export function AutomationEditor({ host, caps, checkingCapabilities, recheckCapa
 	const isLinear = event && sub?.linear !== undefined;
 	const linear = useLinearPicker(online ? JSON.stringify([host.hostId, host.url, host.revision]) : "", entries,
 		isLinear && !pausing ? sub : undefined, (body, signal) => discoverLinear(host, body, signal), !toggle);
-	const entry = isLinear ? linear.ready ? selectedLinear(entries, sub.scope) : undefined : github ? picker.selected && selectedWorkflow(entries, sub.scope)
+	const entry = isLinear ? linear.ready ? selectedLinear(entries, sub.scope) : undefined : github && !picker.selected ? undefined : github && !github.opening ? selectedWorkflow(entries, sub.scope)
 		: entries.find(e => e.source.id === sub?.source && e.source.scope === sub?.scope);
 	// A paused stream retains its last poll error until someone subscribes again.
 	const sourceAvailable = entry && !entry.health.resyncRequired;
 	const trigger = event && sourceAvailable ? triggerFor(draft.subscription, entry.source) : undefined;
 	const lostSource = !toggle && edit.initial.event && !supportedSource(base?.trigger, entries);
 	const eventProblem = lostSource ? "Saved event source unavailable. Your edits have been kept."
-		: !event ? undefined : isLinear && !linear.ready ? "Choose a verified Linear team, label and filters." : github && !picker.selected ? "Choose a verified workflow." : !draft.subscription?.scope ? sub?.source === mergeSource ? "Choose a repository." : "Choose a source project."
+		: !event ? undefined : isLinear && !linear.ready ? "Choose a verified Linear team, label and filters." : github && !picker.selected ? github.opening ? "Choose a verified repository." : "Choose a verified workflow." : !draft.subscription?.scope ? sub?.source === mergeSource ? "Choose a repository." : "Choose a source project."
 		: !sourceAvailable ? "Source unavailable. Check the connection and try again."
 		: !trigger ? "Finish the filter to see matching examples." : undefined;
 	const selection = useAutomationAgent(host, pausing ? undefined : caps, draft, edit.selecting, edit.logins);

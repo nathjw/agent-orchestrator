@@ -1,7 +1,7 @@
 import { linearFirstScan, linearSource } from "../../packages/product-ui/src/linear-source";
 import { useLinearPicker } from "../../packages/product-ui/src/LinearPicker";
 import { useWorkflowPicker } from "../../packages/product-ui/src/WorkflowPicker";
-import { workflowSource } from "../../packages/product-ui/src/workflow-source";
+import { openingFor, workflowSource } from "../../packages/product-ui/src/workflow-source";
 import { conversationChanges, conversationError, conversationIssue, conversationLabel, conversationPolicy, conversationProblem } from "../../packages/product-ui/src/schedule-conversation";
 import { recheckGrant, useDraftAccess } from "./AutomationDrafts";
 import { downstream, pendingHelp, pendingEffect, pickupWarning, planningSettings, pendingDestination, pendingLimits, revokePending, pendingSupported, sameGrant, draftPermission, grantFields, matchesGrantReceipt, pausedLane } from "../../packages/product-ui/src/schedule-drafts";
@@ -195,7 +195,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 		async (body, signal) => (await client!.read("discoverAutomationLinear", { body }, signal)).body, true);
 	const needsLinear = event?.linear !== undefined && !pending && !linear.ready;
 	const needsWorkflow = event?.github && !pending && !picker.selected;
-	const entry = needsWorkflow || needsLinear ? undefined : sourceFor(entries, event?.scope, event?.linear !== undefined ? linearSource : event?.github ? workflowSource : event?.source);
+	const entry = needsWorkflow || needsLinear ? undefined : sourceFor(entries, event?.scope, event?.linear !== undefined ? linearSource : event?.github ? event.github.opening ?? workflowSource : event?.source);
 	const trigger = event && buildTrigger(event, entry);
 	const triggers = entries?.length || event ? { picker, linear, client, sources: entries ?? [], automationId: target?.automationId } : undefined;
 	const access = useDraftAccess(client, c, projectId, draft.draftGrant);
@@ -204,7 +204,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 	const pendingScope = renew ? JSON.stringify([client?.scope, client?.continuity, agent.current?.resolved, agent.current?.device,
 		agent.memory.key, draft, title, prompt]) : undefined;
 	const grantChange = grantFields(draft.draftGrant, row?.draftGrant, switched, renew);
-	const invalid = (!pending && access.issue) || chatProblem?.message || fileError || (event ? needsLinear ? "Choose a verified Linear team, label and filters." : needsWorkflow ? "Choose a verified workflow." : !event.scope ? event.source === "ao.pr.merged" ? "Choose a repository." : "Choose a source project." : !entry ? "Source unavailable. Refresh host support." :
+	const invalid = (!pending && access.issue) || chatProblem?.message || fileError || (event ? needsLinear ? "Choose a verified Linear team, label and filters." : needsWorkflow ? event.github?.opening ? "Choose a verified repository." : "Choose a verified workflow." : !event.scope ? event.source === "ao.pr.merged" ? "Choose a repository." : "Choose a source project." : !entry ? "Source unavailable. Refresh host support." :
 		!trigger ? "Choose a valid value for each filter or remove it." : undefined : c && scheduleIssue(c, timing));
 	const changed = changes(draft);
 	const fields: PreviewFields | undefined = !event && supported && agent.valid && !invalid && !conflict && !pending ?
@@ -355,7 +355,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 		progress={saving ? "Saving…" : !agent.valid && !agent.issue ? "Checking available agents…" : fields && !preview && !problem ? "Checking schedule…" : undefined}
 		heading={<WorkTitle scope={scope} mode="queue" placeholder="Name your automation" title={title} rename={rename} />}
 		brief={<DraftField scope={scope} label="Instructions" placeholder="What should the agent do each time?" showLabel readOnly={disabled} />} attachments={null}
-		settingsSummary={join(projectId === null ? "Choose project" : project || "No repository", agent.name, effortLabel(profile.effort), event?.linear !== undefined ? "Label added" : event?.github ? "Workflow completed" : event ? eventName(event.source) : timingLabel(timing))}
+		settingsSummary={join(projectId === null ? "Choose project" : project || "No repository", agent.name, effortLabel(profile.effort), event?.linear !== undefined ? "Label added" : event?.github ? openingFor(event.github.opening)?.title ?? "Workflow completed" : event ? eventName(event.source) : timingLabel(timing))}
 		summaryFooter={<button className="ghost" disabled={!canPreview || !prompt.trim() || disabled} onClick={() => show("brief")}><FileText />Preview full brief</button>}
 		settingsFooter={!base && <div className="setting-group automation-pause">
 			<SettingSwitch label="Keep paused" enabled={!draft.enabled} disabled={disabled}

@@ -3,7 +3,7 @@ import { useLinearPicker } from "../../../../packages/product-ui/src/LinearPicke
 import { connectedHost } from "../../renderer/lib/host-clients";
 import { workflowLabel } from "../../../../packages/product-ui/src/WorkflowPicker";
 import { EventSources } from "../../../../packages/product-ui/src/EventSources";
-import { healthLabel, workflowSource } from "../../../../packages/product-ui/src/workflow-source";
+import { healthLabel, openingFor, workflowSource } from "../../../../packages/product-ui/src/workflow-source";
 import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
 import { Checks } from "./AutomationChecks";
 import { EventCard, SavedEventTest, PollStatus } from "./AutomationEvents";
@@ -323,7 +323,7 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 						{sources.error && <ReadError error={sources.error} cached={!!sources.data} retry={() => void sources.refetch()} />}
 						{sources.data && <EventSources owner={connectedHost(host.hostId)} key={JSON.stringify([host.hostId, host.url, host.revision, connected])}
 							entries={sources.data} items={query.data ?? []} current={connected && !sources.error && !query.error && !!query.data}
-							refresh={() => void sources.refetch()} check={(scope, gaps, linear) => checkEventSource(host, scope, gaps, linear)}
+							refresh={() => void sources.refetch()} check={(source, scope, gaps) => checkEventSource(host, source, scope, gaps)}
 							consumer={item => <Button key={item.id} variant="quiet" data-row={"list-" + item.id} onClick={() => select(item.id, false)}>
 								{item.displayName} · {status(item)}<ChevronRight /></Button>}
 							button={(label, click, disabled) => <Button variant="quiet" disabled={disabled} onClick={click}>{label}</Button>}
@@ -364,8 +364,8 @@ function ScheduleRow({ item, project, active, onClick }: {
 }) {
 	const event = item.trigger?.kind === "event" ? item.trigger : undefined;
 	const Icon = !item.enabled ? Pause : event ? Zap : CalendarClock;
-	const summary = event?.source === linearSource ? linearTitle : event?.source === workflowSource ? "GitHub · Workflow completed" : eventTrigger(event) ? "Event trigger · " + event?.scope : event ? eventSummary(event)
-		: timerTrigger(item.trigger) ? schedule(item.rrule) : "Unknown trigger";
+	const summary = openingFor(event?.source)?.title ?? (event?.source === linearSource ? linearTitle : event?.source === workflowSource ? "GitHub · Workflow completed" : eventTrigger(event) ? "Event trigger · " + event?.scope : event ? eventSummary(event)
+		: timerTrigger(item.trigger) ? schedule(item.rrule) : "Unknown trigger");
 	return <Pressable data-row={(project ? "list-" : "rail-") + item.id} className={cn(rowClass, active && "bg-interactive-active")}
 		aria-current={active ? "page" : undefined} onClick={onClick}>
 		<Icon className="size-4 shrink-0 text-muted-foreground" />
@@ -437,7 +437,7 @@ function Detail({
 	const card = knownEvent && event && <EventCard linearSummary={linear.summary} workflow={workflowLabel(connectedHost(host.hostId), event.scope)}
 		resource={entry?.source.resource} trigger={event} enabled={item.enabled && !item.archivedAt}
 		status={item.archivedAt || !item.enabled ? "Paused" : checking ? "Checking source…" : stale || unavailableLinear ? "Source unavailable" :
-			isLinear && entry ? linearPollStatus(entry.health) : entry?.source.workflowId ? healthLabel(entry.health) : "Listening"} />;
+			isLinear && entry ? linearPollStatus(entry.health) : entry?.source.resource ? healthLabel(entry.health, entry.source.id) : "Listening"} />;
 	const eventTools = knownEvent && event && <>
 		{checking ? <Loading label="source" /> : <PollStatus item={item} entry={entry} stale={stale} />}
 		{isLinear && <>

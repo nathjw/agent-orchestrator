@@ -150,6 +150,38 @@ class OperationTest {
         assertThrows(Exception::class.java) { call("previewAutomationEvents", preview + ("trigger" to trigger + ("scope" to "$root.1"))) }
     }
 
+    @Test fun openingTriggersRequireTheMatchingPermissionRepositoryAndFields() {
+        fun call(name: String, body: Map<*, *>) = Operation.from(url, name, mapOf("body" to body))
+        val scope = "a".repeat(64)
+        for (pr in listOf(true, false)) {
+            val source = mapOf("source" to if (pr) "github.pull_request.opened" else "github.issue.opened", "scope" to scope)
+            val permission = if (pr) "automation.github-pulls.read" else "automation.github-issues.read"
+            val field = if (pr) "draft" else "label"
+            val value = if (pr) mapOf("boolean" to false) else mapOf("text" to "bug")
+            val rule = mapOf("field" to field, "operator" to "equals", "value" to value)
+            val trigger = source + mapOf("kind" to "event", "permission" to permission, "match" to "all", "filters" to listOf(rule))
+            val fields = mapOf(field to value, "number" to mapOf("integer" to 42.0), "action" to mapOf("text" to "opened"))
+            val sample = mapOf("id" to "1/opened", "occurredAt" to "2026-12-10T10:00:00Z", "fields" to fields)
+            val preview = mapOf("trigger" to trigger, "samples" to listOf(sample))
+            assertTrue(call("previewAutomationEvents", preview).jsonRead)
+            assertTrue(call("testAutomationSource", source).jsonRead)
+            assertFalse(call("resyncAutomationSource", source + ("expectedGaps" to 1.0)).jsonRead)
+            val create = mapOf("kind" to "worker", "target" to "standalone", "trigger" to trigger, "enabled" to true,
+                "prompt" to "Triage", "displayName" to "Opening", "requestId" to "a", "harness" to "codex", "approvalMode" to "default",
+                "useMemories" to false, "memoryScope" to "")
+            assertFalse(call("createAutomation", create).jsonRead)
+            for (bad in listOf("scope" to "$scope.1", "permission" to "automation.github-actions.read",
+                "filters" to listOf(rule + ("field" to if (pr) "label" else "baseBranch")),
+                "filters" to listOf(rule + ("value" to mapOf("integer" to 1.0))))) {
+                assertThrows(Exception::class.java) { call("createAutomation", create + ("trigger" to trigger + bad)) }
+            }
+            for (bad in listOf("link", "body", "title", "branch", "url")) {
+                val unsafe = sample + ("fields" to fields + (bad to mapOf("text" to "untrusted")))
+                assertThrows(Exception::class.java) { call("previewAutomationEvents", preview + ("samples" to listOf(unsafe))) }
+            }
+        }
+    }
+
     @Test fun taskCompletionPreviewAndWritesAreScopedAndTyped() {
         val rule = mapOf("field" to "epoch", "operator" to "differs", "value" to mapOf("integer" to 2.0))
         val trigger = mapOf("kind" to "event", "source" to "ao.task.completed", "scope" to "lab", "match" to "any",

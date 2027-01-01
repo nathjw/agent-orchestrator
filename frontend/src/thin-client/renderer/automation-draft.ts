@@ -1,6 +1,6 @@
 import { mergeLabel, mergeSource } from "../../../../packages/product-ui/src/automation-merge";
 import { linearTitle } from "../../../../packages/product-ui/src/linear-source";
-import { workflowTitle } from "../../../../packages/product-ui/src/workflow-source";
+import { openingFor, workflowTitle } from "../../../../packages/product-ui/src/workflow-source";
 import { subscription, eventTrigger, timerTrigger, type Subscription, type Trigger } from "./automation-events";
 import { conversationChanges, conversationPolicy, type Conversation } from "../../../../packages/product-ui/src/schedule-conversation";
 import { draftPermission, grantFields, pendingSupported, sameGrant } from "../../../../packages/product-ui/src/schedule-drafts";
@@ -235,7 +235,7 @@ export function changes(edit: Editing, grant = edit.draft.draftGrant) {
 export function describe(draft: Draft) {
 	if (draft.event) {
 		const sub = draft.subscription;
-		return [sub?.linear !== undefined ? linearTitle : sub?.github ? workflowTitle : sub?.source === mergeSource ? mergeLabel : "AO · Task completed", sub?.github ? sub.scope.split(".")[1] : sub?.scope || "Choose source", sub?.rules.length && "Match " + sub.match,
+		return [sub?.linear !== undefined ? linearTitle : sub?.github ? openingFor(sub.github.opening)?.title ?? workflowTitle : sub?.source === mergeSource ? mergeLabel : "AO · Task completed", sub?.github ? sub.scope.split(".")[1] : sub?.scope || "Choose source", sub?.rules.length && "Match " + sub.match,
 			...sub?.rules.map(r => [r.field, r.operator, r.input].join(" ")) ?? []].filter(Boolean).join(" · ");
 	}
 	if (draft.repeat === "Interval") return `Every ${draft.minutes} minutes`;
