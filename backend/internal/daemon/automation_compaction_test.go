@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
+
+func (c *scheduledConversation) PreservesProviderOnClose() bool { return c.driver.recovery != nil }
 
 func (c *scheduledConversation) Compact(context.Context) (ports.ChatCompactionResult, error) {
 	return ports.ChatCompactionResult{}, c.driver.compact(c)
@@ -87,7 +90,11 @@ func TestAutomationCompactionPolicy(t *testing.T) {
 }
 
 func TestAutomationCompaction(t *testing.T) {
-	for _, scenario := range []string{"stop", "worker failed", "late", "restart", "unknown restart", "persistence", "rejected", "failed turn", "wrong thread", "timeout", "unregistered", "approval"} {
+	for _, scenario := range []string{
+		"stop", "worker failed", "late", "restart", "unknown restart", "running restart",
+		"mismatched running restart", "incomplete restart", "invalid restart", "wrong id restart", "rerouted restart",
+		"persistence", "rejected", "failed turn", "wrong thread", "timeout", "unregistered", "approval",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			root, mem := t.TempDir(), t.TempDir()
@@ -114,10 +121,20 @@ func TestAutomationCompaction(t *testing.T) {
 					}
 					d.recovery = func(id domain.SessionID, src domain.ConversationSource) (string, error) {
 						probes++
-						require.Equal(t, "unknown restart", scenario)
+						require.Contains(t, scenario, "restart")
 						require.Equal(t, provider.cfg.SessionID, id)
 						require.Equal(t, provider.ProviderConversationID(), src.ProviderConversationID)
 						require.Equal(t, "opening", src.ProviderTurnID)
+						switch scenario {
+						case "invalid restart":
+							return "", domain.ErrCheckpointMissing
+						case "incomplete restart":
+							return "", ports.ErrChatHistoryUnsettled
+						case "wrong id restart", "mismatched running restart":
+							return "different", nil
+						case "rerouted restart":
+							return "", domain.ErrCheckpointRerouted
+						}
 						return "compact", nil
 					}
 				})
@@ -191,12 +208,13 @@ func TestAutomationCompaction(t *testing.T) {
 			route := base + "/runs/" + string(candidate.ID)
 			restart := func() {
 				t.Helper()
-				require.NoError(t, host.sessions.runtime.Stop(ctx, launch.cfg.SessionID))
+				host.sessions.runtime.StopAll(ctx)
 				host.close()
 				st, err = sqlite.OpenPreMigrated(root)
 				require.NoError(t, err)
 				host = start()
 			}
+			const scopedTurn = "codex:3:xyzcompact"
 			if scenario != "rejected" {
 				require.Equal(t, "compacting", op.Status)
 				require.Equal(t, "compacting", candidate.Stage)
@@ -227,6 +245,18 @@ func TestAutomationCompaction(t *testing.T) {
 					c, err := st.ConversationForSession(ctx, launch.cfg.SessionID)
 					require.NoError(t, err)
 					thread := provider.ProviderConversationID()
+					if strings.HasSuffix(scenario, "running restart") {
+						provider.events <- ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderConversationID: thread, ProviderTurnID: scopedTurn}
+						require.Eventually(t, func() bool {
+							turn, err := st.TurnByProviderID(ctx, c.ID, scopedTurn)
+							return err == nil && turn.State == domain.TurnStateRunning
+						}, 3*time.Second, time.Millisecond)
+						restart()
+						turn, err := st.TurnByProviderID(ctx, c.ID, scopedTurn)
+						require.NoError(t, err)
+						require.Equal(t, domain.TurnStateRunning, turn.State)
+						break
+					}
 					provider.events <- ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderConversationID: thread, ProviderTurnID: "compact"}
 					marker := thread
 					if scenario == "wrong thread" {
@@ -248,7 +278,7 @@ func TestAutomationCompaction(t *testing.T) {
 						turn, err := st.TurnByProviderID(ctx, c.ID, "compact")
 						return err == nil && turn.State == state
 					}, 3*time.Second, time.Millisecond)
-					if scenario == "restart" {
+					if strings.HasSuffix(scenario, "restart") {
 						restart()
 					}
 					if scenario == "wrong thread" {
@@ -267,6 +297,23 @@ func TestAutomationCompaction(t *testing.T) {
 					require.NoError(t, host.svc.Reconcile(ctx))
 				}
 			}
+			if scenario == "incomplete restart" {
+				require.Equal(t, prior.CheckpointHead, get().CheckpointHead)
+				require.Equal(t, "compacting", get().LatestRun.Checkpoint.Compaction.Status)
+				now = now.Add(6 * time.Minute)
+				require.NoError(t, host.svc.Reconcile(ctx))
+				require.Equal(t, 2, probes)
+			} else if strings.HasSuffix(scenario, "restart") {
+				require.NoError(t, host.svc.Reconcile(ctx))
+				require.Equal(t, 1, probes)
+			}
+			if scenario == "running restart" {
+				c, err := st.ConversationForSession(ctx, launch.cfg.SessionID)
+				require.NoError(t, err)
+				turn, err := st.TurnByProviderID(ctx, c.ID, scopedTurn)
+				require.NoError(t, err)
+				require.Equal(t, domain.TurnStateCompleted, turn.State)
+			}
 			var detail controllers.AutomationRunDetailResponse
 			scheduleRequest(t, host.router, "GET", route, "", 200, &detail)
 			require.True(t, detail.Settings.CompactAfterSuccess)
@@ -278,7 +325,8 @@ func TestAutomationCompaction(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "unchanged", string(data))
 			switch scenario {
-			case "rejected", "failed turn", "wrong thread", "timeout", "unregistered", "approval":
+			case "mismatched running restart", "incomplete restart", "invalid restart", "wrong id restart", "rerouted restart",
+				"rejected", "failed turn", "wrong thread", "timeout", "unregistered", "approval":
 				require.Equal(t, "failed", detail.Run.Status)
 				require.Equal(t, prior.CheckpointHead, current.CheckpointHead)
 				if scenario == "unregistered" {
@@ -287,8 +335,6 @@ func TestAutomationCompaction(t *testing.T) {
 					require.Equal(t, "failed", detail.Run.Checkpoint.Compaction.Status)
 				}
 				return
-			case "unknown restart":
-				require.Equal(t, 1, probes)
 			}
 			require.Equal(t, "compacted", detail.Run.Checkpoint.Compaction.Status)
 			require.EqualValues(t, 2, current.CheckpointGeneration)

@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
@@ -306,6 +308,56 @@ func TestShutdownReleasesHostBeforeFreshReplacement(t *testing.T) {
 	defer func() { _ = next.Stdin.Close() }()
 	if next.Reconnected || requestProviderPID(t, next, 1, "pid") == oldPID {
 		t.Fatal("fresh replacement reconnected to the retired provider")
+	}
+}
+
+func TestCompactionRerouteSurvivesDetachedReplay(t *testing.T) {
+	h := &host{raw: true, threadOpenRequest: "1"}
+	h.cond = sync.NewCond(&h.mu)
+	emit := func(frame string) {
+		t.Helper()
+		if err := h.forwardProvider(bytes.NewBufferString(frame + "\n")); !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+	}
+	emit(`{"id":1,"result":{"thread":{"id":"source"},"model":"atlas"}}`)
+	emit(`{"method":"model/rerouted","params":{"threadId":"child","toModel":"other"}}`)
+	if h.codexDefaults == nil || h.codexDefaults.Rerouted {
+		t.Fatal("unrelated thread changed candidate")
+	}
+	emit(`{"method":"model/rerouted","params":{"threadId":"source","toModel":"other"}}`)
+	emit(`{"method":"model/rerouted","params":{"threadId":"source","toModel":"atlas"}}`)
+	for probe := range 2 {
+		client, server := net.Pipe()
+		done := make(chan struct{})
+		go func() { defer close(done); h.handle(server) }()
+		if err := client.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.NewEncoder(client).Encode(hello{Version: ProtocolVersion, Action: "attach"}); err != nil {
+			t.Fatal(err)
+		}
+		var reply helloResponse
+		decoder := json.NewDecoder(client)
+		if err := decoder.Decode(&reply); err != nil {
+			t.Fatal(err)
+		}
+		if reply.CodexDefaults == nil || !reply.CodexDefaults.Rerouted {
+			t.Fatalf("probe %d lost reroute", probe)
+		}
+		if probe == 0 {
+			for range 4 {
+				var frame json.RawMessage
+				if err := decoder.Decode(&frame); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		_ = client.Close()
+		<-done
+		if len(h.detached) != 0 {
+			t.Fatal("attachment did not consume replay")
+		}
 	}
 }
 

@@ -26,19 +26,17 @@ func compactionTurn(ctx context.Context, q *gen.Queries, r gen.AutomationRun, e 
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (t.HasMessages || t.ProviderTurnID == e.ProviderTurnID) {
 		return t, domain.ErrCheckpointMissing
 	}
-	if err == nil {
-		v, readErr := q.GetRunVersion(ctx, r.ID)
-		if readErr != nil {
-			return t, readErr
-		}
-		if v.Harness == string(domain.HarnessCodex) {
-			t.ProviderTurnID = domain.CodexNativeTurnID(t.ProviderTurnID)
-		}
-	}
 	return t, err
 }
 
-func verifyCompaction(ctx context.Context, q *gen.Queries, r gen.AutomationRun, e gen.AutomationCheckpointTurnRow, op *domain.CheckpointCompaction) error {
+func nativeCompactionID(driver domain.AgentHarness, id string) string {
+	if driver == domain.HarnessCodex {
+		return domain.CodexNativeTurnID(id)
+	}
+	return id
+}
+
+func verifyCompaction(ctx context.Context, q *gen.Queries, r gen.AutomationRun, e gen.AutomationCheckpointTurnRow, driver domain.AgentHarness, op *domain.CheckpointCompaction) error {
 	// A detached host can finish without delivering any local turn events.
 	if op.Recovered && e.ExtraTurns == 0 {
 		return nil
@@ -47,7 +45,7 @@ func verifyCompaction(ctx context.Context, q *gen.Queries, r gen.AutomationRun, 
 	if err != nil {
 		return err
 	}
-	if t.ProviderTurnID != op.ProviderTurnID {
+	if nativeCompactionID(driver, t.ProviderTurnID) != op.ProviderTurnID {
 		return domain.ErrCheckpointMissing
 	}
 	if op.Recovered && (t.State == domain.TurnStateRecovered || t.State == domain.TurnStateInterrupted || t.State == domain.TurnStateCompleted) {
@@ -110,7 +108,7 @@ func (s *Store) AdvanceAutomationCompaction(ctx context.Context, run domain.Auto
 		if err != nil {
 			return err
 		}
-		_, src, err := candidateConversation(ctx, q, r, e)
+		ref, src, err := candidateConversation(ctx, q, r, e)
 		if errors.Is(err, domain.ErrCheckpointMissing) {
 			return save("failed")
 		}
@@ -140,10 +138,31 @@ func (s *Store) AdvanceAutomationCompaction(ctx context.Context, run domain.Auto
 				return domain.ErrAutomationChanged
 			}
 			op.ProviderTurnID, op.Recovered = result.ProviderTurnID, result.Recovered
-			if !op.Recovered {
-				if err := verifyCompaction(ctx, q, r, e, op); err != nil {
+			if op.Recovered && e.ExtraTurns != 0 {
+				// A restart can split the local turn projection. Only a native
+				// receipt for that exact turn may settle the scoped row.
+				t, err := compactionTurn(ctx, q, r, e)
+				if errors.Is(err, domain.ErrCheckpointMissing) || err == nil && nativeCompactionID(ref.Driver, t.ProviderTurnID) != op.ProviderTurnID {
+					return save("failed")
+				}
+				if err != nil {
 					return err
 				}
+				if t.State == domain.TurnStateRunning {
+					txCtx := context.WithValue(ctx, conversationProjectionTxKey{}, q)
+					if err := s.SettleTurn(txCtx, e.ConversationID, t.ProviderTurnID, domain.TurnStateCompleted, "", now); err != nil {
+						return err
+					}
+					if err := s.MarkCompacted(txCtx, e.ConversationID, now); err != nil {
+						return err
+					}
+				}
+			}
+			if err := verifyCompaction(ctx, q, r, e, ref.Driver, op); err != nil {
+				if errors.Is(err, domain.ErrCheckpointMissing) {
+					return save("failed")
+				}
+				return err
 			}
 			return save("compacted")
 		}
@@ -156,7 +175,7 @@ func (s *Store) AdvanceAutomationCompaction(ctx context.Context, run domain.Auto
 				return err
 			}
 			if t.State == domain.TurnStateCompleted && t.Marked && e.CompactedAt.Valid {
-				target.CompletedTurnID = t.ProviderTurnID
+				target.CompletedTurnID = nativeCompactionID(ref.Driver, t.ProviderTurnID)
 			}
 			if t.State == domain.TurnStateFailed || t.State == domain.TurnStateCancelled {
 				return save("failed")

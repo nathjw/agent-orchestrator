@@ -116,7 +116,7 @@ func settledConversation(ctx context.Context, q *gen.Queries, r gen.AutomationRu
 	if op.Status != "compacted" || op.OperationID != compactionID(r, evidence) || op.ProviderTurnID == "" {
 		return ref, src, domain.ErrCheckpointMissing
 	}
-	if err := verifyCompaction(ctx, q, r, evidence, op); err != nil {
+	if err := verifyCompaction(ctx, q, r, evidence, ref.Driver, op); err != nil {
 		return ref, src, err
 	}
 	src.HistoryDigest = domain.ExtendCheckpointCompaction(src.HistoryDigest, op.ProviderTurnID)

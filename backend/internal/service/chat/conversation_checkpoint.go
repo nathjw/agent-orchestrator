@@ -115,9 +115,8 @@ func (s *Service) AutomationCompaction(ctx context.Context, rec domain.SessionRe
 			}
 			return target.CompletedTurnID, nil
 		}
-		if target.CompletedTurnID != "" {
-			return target.CompletedTurnID, nil
-		}
+		// Local events identify the expected turn, but do not attest to
+		// the login or the full native history inherited by the next fork.
 		driver, err := s.drivers.Driver(rec.Harness)
 		if err != nil {
 			return "", err

@@ -147,6 +147,9 @@ type CodexDefaults struct {
 	ThreadID string `json:"threadId"`
 	Model    string `json:"model"`
 	Effort   string `json:"effort"`
+	// Replay frames are consumed by the first reconnect. Keep disqualifying
+	// evidence for later probes even if that attachment dies before saving it.
+	Rerouted bool `json:"rerouted,omitempty"`
 }
 
 // Transport is one authenticated attachment to a persistent provider host.
@@ -1093,6 +1096,9 @@ func (h *host) forwardProvider(stdout io.Reader) error {
 			if h.threadOpenRequest != "" {
 				h.observeThreadOpenLocked(frame)
 			}
+			if h.codexDefaults != nil && bytes.Contains(frame, []byte("model/rerouted")) {
+				h.observeRerouteLocked(frame)
+			}
 			retainedByACP := false
 			if h.acp != nil {
 				var relayErr error
@@ -1117,6 +1123,20 @@ func (h *host) forwardProvider(stdout io.Reader) error {
 		if err != nil {
 			return err
 		}
+	}
+}
+
+func (h *host) observeRerouteLocked(frame []byte) {
+	var event struct {
+		Method string
+		Params struct{ ThreadID, ToModel string }
+	}
+	if json.Unmarshal(frame, &event) != nil || event.Method != "model/rerouted" {
+		return
+	}
+	d := h.codexDefaults
+	if (event.Params.ThreadID == "" || event.Params.ThreadID == d.ThreadID) && event.Params.ToModel != d.Model {
+		d.Rerouted = true
 	}
 }
 

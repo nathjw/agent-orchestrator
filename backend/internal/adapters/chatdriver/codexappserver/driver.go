@@ -644,44 +644,12 @@ func (d *Driver) connectSession(
 			}, nil
 		}
 	}
-	transport, err := d.connectHost(ctx, hostConfig)
+	proc, err := d.connectProcess(ctx, hostConfig)
 	if err != nil {
-		if errors.Is(err, persistenthost.ErrNotRunning) {
-			return nil, false, ports.ErrChatHostNotRunning
-		}
-		if errors.Is(err, persistenthost.ErrOwnershipInconclusive) ||
-			errors.Is(err, persistenthost.ErrAttached) ||
-			errors.Is(err, persistenthost.ErrIncompatible) ||
-			errors.Is(err, persistenthost.ErrUnauthorized) {
-			return nil, false, fmt.Errorf("%w: persistent host: %w", ports.ErrChatRecoveryInconclusive, err)
-		}
-		return nil, false, fmt.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, err)
-	}
-	proc := &process{
-		hostIdentity:   transport.HostIdentity,
-		threadDefaults: transport.CodexDefaults,
-		stdin:          transport.Stdin,
-		stdout:         transport.Stdout,
-		reconnected:    transport.Reconnected,
-		nextRequestID:  transport.NextRequestID,
-		stop:           transport.Stdin.Close,
-		terminate: func() error {
-			_ = transport.Stdin.Close()
-			// As for ACP hosts: the host's own shutdown can take about 6 s.
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if transport.HostIdentity != "" {
-				err := persistenthost.ShutdownOwned(shutdownCtx, dataDir, string(sessionID), transport.HostIdentity)
-				if errors.Is(err, persistenthost.ErrHostChanged) {
-					return ports.ErrChatProviderHostChanged
-				}
-				return err
-			}
-			return persistenthost.Shutdown(shutdownCtx, dataDir, string(sessionID))
-		},
+		return nil, false, err
 	}
 	conv := newConversation(proc, d.log, providerScopeID)
-	if transport.Reconnected {
+	if proc.reconnected {
 		// A daemon stopped mid-initialize leaves a host whose app-server never
 		// was, failing every call "Not initialized". An initialized one refuses
 		// a second initialize and keeps its state.
@@ -701,6 +669,47 @@ func (d *Driver) connectSession(
 		return nil, false, err
 	}
 	return conv, false, nil
+}
+
+func (d *Driver) connectProcess(ctx context.Context, hostConfig persistenthost.Config) (*process, error) {
+	transport, err := d.connectHost(ctx, hostConfig)
+	if err != nil {
+		if errors.Is(err, persistenthost.ErrNotRunning) {
+			return nil, ports.ErrChatHostNotRunning
+		}
+		if errors.Is(err, persistenthost.ErrOwnershipInconclusive) ||
+			errors.Is(err, persistenthost.ErrAttached) ||
+			errors.Is(err, persistenthost.ErrIncompatible) ||
+			errors.Is(err, persistenthost.ErrUnauthorized) {
+			return nil, fmt.Errorf("%w: persistent host: %w", ports.ErrChatRecoveryInconclusive, err)
+		}
+		return nil, fmt.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, err)
+	}
+	dataDir, sessionID := hostConfig.DataDir, hostConfig.SessionID
+	proc := &process{
+		hostIdentity:   transport.HostIdentity,
+		threadDefaults: transport.CodexDefaults,
+		stdin:          transport.Stdin,
+		stdout:         transport.Stdout,
+		reconnected:    transport.Reconnected,
+		nextRequestID:  transport.NextRequestID,
+		stop:           transport.Stdin.Close,
+		terminate: func() error {
+			_ = transport.Stdin.Close()
+			// As for ACP hosts: the host's own shutdown can take about 6 s.
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if transport.HostIdentity != "" {
+				err := persistenthost.ShutdownOwned(shutdownCtx, dataDir, sessionID, transport.HostIdentity)
+				if errors.Is(err, persistenthost.ErrHostChanged) {
+					return ports.ErrChatProviderHostChanged
+				}
+				return err
+			}
+			return persistenthost.Shutdown(shutdownCtx, dataDir, sessionID)
+		},
+	}
+	return proc, nil
 }
 
 func (d *Driver) initialize(ctx context.Context, conv *conversation) error {

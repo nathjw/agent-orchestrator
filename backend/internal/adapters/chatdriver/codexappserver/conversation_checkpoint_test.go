@@ -1,13 +1,17 @@
 package codexappserver
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -151,6 +155,87 @@ func TestConversationCheckpointCompaction(t *testing.T) {
 	source := domain.ConversationSource{
 		ConversationBinding: domain.ConversationBinding{ProviderConversationID: "source", Identity: domain.CheckpointLoginFingerprint("work@example.test"), Model: "gpt-test"},
 		TurnCount:           1, ProviderTurnID: "codex:3:xyzwork", HistoryDigest: domain.ExtendCheckpointHistory("", "task", domain.CheckpointDigest("answer")),
+	}
+	for _, tc := range []struct {
+		name, response string
+		rerouted       bool
+		want           error
+	}{
+		{"detached exact", read, false, nil},
+		{"detached altered history", strings.Replace(read, "answer", "altered", 1), false, domain.ErrCheckpointMissing},
+		{"detached partial history", strings.Replace(read, ","+compact, "", 1), false, ports.ErrChatHistoryUnsettled},
+		{"detached prior reroute", read, true, domain.ErrCheckpointRerouted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.replyError("initialize", -32600, "Already initialized")
+			srv.reply("account/read", login)
+			srv.reply("thread/read", tc.response)
+			proc, err := d.spawn(t.Context(), "", t.TempDir(), nil)
+			require.NoError(t, err)
+			defer proc.stdin.Close()
+			d.persistent = true
+			d.connectHost = func(_ context.Context, cfg persistenthost.Config) (*persistenthost.Transport, error) {
+				require.True(t, cfg.ReconnectOnly)
+				require.Equal(t, "original", cfg.SessionID)
+				return &persistenthost.Transport{
+					Stdin: struct {
+						io.Writer
+						io.Closer
+					}{proc.stdin, srv.toClient}, Stdout: proc.stdout, Reconnected: true,
+					CodexDefaults: &persistenthost.CodexDefaults{ThreadID: "source", Model: "gpt-test", Rerouted: tc.rerouted},
+				}, nil
+			}
+			id, err := d.RecoverCompaction(t.Context(), "original", t.TempDir(), t.TempDir(), source)
+			require.ErrorIs(t, err, tc.want)
+			if tc.want == nil {
+				require.Equal(t, "compact", id)
+			} else {
+				require.Empty(t, id)
+			}
+			require.False(t, srv.sentMethod("turn/start") || srv.sentMethod("thread/resume") || srv.sentMethod("thread/compact/start"))
+		})
+	}
+	for _, tc := range []struct {
+		name, thread     string
+		handshakeFailure bool
+		want             error
+	}{
+		{"other thread", "child", false, nil},
+		{"candidate rerouted", "source", false, domain.ErrCheckpointRerouted},
+		{"reroute before handshake failure", "source", true, domain.ErrCheckpointRerouted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.reply("account/read", login)
+			srv.reply("thread/read", read)
+			if tc.handshakeFailure {
+				srv.replyError("initialize", -32600, "unavailable")
+			} else {
+				srv.replyError("initialize", -32600, "Already initialized")
+			}
+			proc, err := d.spawn(t.Context(), "", t.TempDir(), nil)
+			require.NoError(t, err)
+			defer proc.stdin.Close()
+			proc.reconnected = true
+			c := d.compactionProbe(proc)
+			srv.push(`{"method":"turn/started","params":{}}`)
+			srv.push(fmt.Sprintf(`{"method":"model/rerouted","params":{"threadId":%q,"turnId":"compact","fromModel":"gpt-test","toModel":"other"}}`, tc.thread))
+			srv.push(`{"method":"turn/completed","params":{}}`)
+			id, err := c.recoverCompaction(t.Context(), source)
+			require.ErrorIs(t, err, tc.want)
+			if tc.want != nil {
+				require.Empty(t, id)
+			} else {
+				require.Equal(t, "compact", id)
+			}
+			select {
+			case _, open := <-c.conn.notifs():
+				require.False(t, open, "recovery left unread replay frames")
+			case <-time.After(time.Second):
+				t.Fatal("notification relay did not exit")
+			}
+		})
 	}
 	for _, tc := range []struct{ name, response string }{
 		{"exact", read},
