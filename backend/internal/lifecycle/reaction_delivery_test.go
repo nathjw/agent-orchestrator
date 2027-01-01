@@ -35,7 +35,11 @@ func (m *Manager) exerciseReactions(ctx context.Context, id domain.SessionID, o 
 	if err != nil {
 		return err
 	}
-	for _, n := range PlanReactions(gate, facts) {
+	state, err := m.recordedReactions(ctx, o.URL)
+	if err != nil {
+		return err
+	}
+	for _, n := range PlanReactions(gate, facts, state.Seen) {
 		if n.Urgent && episode.Version > 0 {
 			n.Signature = conflictReceipt(n.Signature, episode)
 		}

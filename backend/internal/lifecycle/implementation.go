@@ -28,7 +28,7 @@ func reactionFact(head, episode flow.Subject, n Reaction) flow.Fact {
 // overlaps an outstanding delivery. A later snapshot can then select the
 // full new batch, or suppress it if the accepted items already cover it.
 func boundReactions(gate ReactionGate, facts ReactionFacts, state reactionPayload) []Reaction {
-	nudges := PlanReactions(gate, facts)
+	nudges := PlanReactions(gate, facts, state.Seen)
 	for i, n := range nudges {
 		if len(n.FeedbackItems) == 0 {
 			continue

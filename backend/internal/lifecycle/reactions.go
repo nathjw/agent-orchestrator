@@ -171,7 +171,7 @@ func (m *Manager) collectReactions(ctx context.Context, id domain.SessionID, o p
 
 // PlanReactions keeps CI, complete feedback and urgent conflict independent,
 // in delivery order. A policy or stack lookup failure disables only that input.
-func PlanReactions(gate ReactionGate, f ReactionFacts) []Reaction {
+func PlanReactions(gate ReactionGate, f ReactionFacts, seen map[string]string) []Reaction {
 	if !gate.Deliver {
 		return nil
 	}
@@ -179,7 +179,8 @@ func PlanReactions(gate ReactionGate, f ReactionFacts) []Reaction {
 	ident := prIdentity(o)
 	var nudges []Reaction
 	if gate.CheckCI && f.InjectCI {
-		checks := failedPRChecks(o.Checks)
+		key := "ci:" + o.URL
+		checks, sig := ciFailureUpdates(failedPRChecks(o.Checks), seen[key])
 		if len(checks) > 0 {
 			msg := formatCIFailureMessage(checks)
 			if ident != "your PR" {
@@ -188,7 +189,7 @@ func PlanReactions(gate ReactionGate, f ReactionFacts) []Reaction {
 			if o.URL != "" {
 				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 			}
-			nudges = append(nudges, Reaction{Key: "ci:" + o.URL, Signature: ciFailureSignature(checks), Message: msg, MaxAttempts: 0})
+			nudges = append(nudges, Reaction{Key: key, Signature: sig, Message: msg, MaxAttempts: 0})
 		}
 	}
 	if f.FeedbackReady {
@@ -486,10 +487,12 @@ func scmToPRObservation(o ports.SCMObservation) ports.PRObservation {
 			status = domain.PRCheckFailed
 		}
 		logTail := ch.LogTail
-		if logTail == "" {
+		// The combined tail is attributable only when a single job failed.
+		if logTail == "" && len(o.CI.FailedChecks) == 1 {
 			logTail = o.CI.FailureLogTail
 		}
 		pr.Checks = append(pr.Checks, ports.PRCheckObservation{
+			ProviderID: ch.ProviderID,
 			Name:       ch.Name,
 			CommitHash: checkCommit,
 			Status:     status,
@@ -653,26 +656,6 @@ func failedPRChecks(checks []ports.PRCheckObservation) []ports.PRCheckObservatio
 		}
 	}
 	return failed
-}
-
-func ciFailureSignature(checks []ports.PRCheckObservation) string {
-	parts := make([]string, 0, len(checks))
-	hasCancellation := false
-	for _, ch := range checks {
-		status, tail := string(ch.Status), ch.LogTail
-		if ch.Conclusion == "cancelled" {
-			// A cancelled job may have no logs. Changes in log availability
-			// should not wake the lead again for the same cancellation.
-			status, tail = ch.Conclusion, ""
-			hasCancellation = true
-		}
-		parts = append(parts, strings.Join([]string{ch.Name, ch.CommitHash, status, ch.URL, tail}, "\x00"))
-	}
-	if hasCancellation {
-		// Stored checks can replay in a different order from GitHub's response.
-		sort.Strings(parts)
-	}
-	return strings.Join(parts, "\x01")
 }
 
 func formatCIFailureMessage(checks []ports.PRCheckObservation) string {
