@@ -32,8 +32,13 @@ const linearIssuesQuery = `query LinearIssues($label: String!, $filter: IssueFil
         pageInfo { hasNextPage endCursor }
     }
 }`
-const linearHistoryQuery = `query LinearHistory($label: String!, $issue: String!, $changes: Int!, $history: String!) {` + linearIdentity + `
-    issue(id: $issue) {` + linearIssueFields + `}
+
+// issue(id:) fails the query if access to that issue disappears. An exact
+// ID filter can return an empty list alongside the verified workspace and label.
+const linearHistoryQuery = `query LinearHistory($label: String!, $issue: ID!, $changes: Int!, $history: String!) {` + linearIdentity + `
+    issues(first: 1, filter: {id: {eq: $issue}}, includeArchived: true) {
+        nodes {` + linearIssueFields + `}
+    }
 }`
 
 type linearIssue struct {
@@ -111,18 +116,23 @@ func (r *Reader) pollLinear(ctx context.Context, raw string, limit int) (domain.
 	}
 	pos.Pages++
 	if pos.Issue != "" {
-		if data.Issue.ID != pos.Issue {
+		nodes := data.Issues.Nodes
+		if nodes == nil || len(nodes) > 1 {
+			return empty, errRead
+		}
+		if len(nodes) == 1 && nodes[0].ID != pos.Issue {
 			return empty, errExpired
 		}
-		if !data.Issue.UpdatedAt.Equal(pos.Updated) {
-			// Never stitch together histories from different teams or versions.
+		if len(nodes) == 0 || !nodes[0].UpdatedAt.Equal(pos.Updated) {
+			// The issue disappeared or changed. Its outer cursor may now be
+			// invalid, so replay the frozen sweep with journal deduplication.
 			if pos.Restarts >= 3 {
 				return empty, errExpired
 			}
 			pos = linearPosition{High: pos.High, Through: pos.Through, Pages: pos.Pages, Restarts: pos.Restarts + 1}
 			page.More = true
 		} else {
-			if err := pos.collect(data.Issue, label.ID, owner, token, size, &page); err != nil {
+			if err := pos.collect(nodes[0], label.ID, owner, token, size, &page); err != nil {
 				return empty, err
 			}
 			page.More = pos.History != "" || pos.After != ""

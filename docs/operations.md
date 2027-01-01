@@ -151,7 +151,10 @@ updated since ten minutes before the last completed cutoff, including
 archived issues and issues that have lost the label. It follows Linear's
 [cursor pagination](https://linear.app/developers/pagination) on issues and
 each issue's newest-first history. A pending history page and outer issue
-position survive a restart. Only a complete sweep advances the cutoff.
+position survive a restart. If the issue disappears or changes during
+history pagination, the daemon retries the same sweep from its beginning
+up to three times before requiring resync. Only a complete sweep advances
+the cutoff.
 
 The [Linear schema](https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql)
 exposes `Issue.history` with `IssueHistory.id`, `createdAt` and
@@ -173,6 +176,8 @@ and credential changes during a read leave the page uncommitted. Replace a
 revoked key for the same access scope as above. Use a fresh credential name
 for a different account or team grant. All Linear reads share the host
 budget and [provider cooldowns](https://linear.app/developers/rate-limiting).
+The daemon honors `Retry-After` first. When falling back to quota resets,
+it ignores windows that report remaining capacity.
 For expired or stalled cursors, repeated changes during a history scan, or
 a sweep over 200 pages, follow the resync procedure above.
 

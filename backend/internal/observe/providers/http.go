@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -57,16 +56,12 @@ func (b *budget) backoff(ctx context.Context, resp *http.Response, now time.Time
 	if date, err := http.ParseTime(resp.Header.Get("Retry-After")); err == nil && date.After(until) {
 		until = date
 	}
-	if hints.ResetAt.After(until) && hints.ResetAt.Year() <= 9999 {
-		until = hints.ResetAt
-	}
 	if b.host == (linearAPI{}).host() {
-		for _, key := range []string{"Requests", "Endpoint-Requests", "Complexity"} {
-			reset, _ := strconv.ParseInt(resp.Header.Get("X-RateLimit-"+key+"-Reset"), 10, 64)
-			if t := time.UnixMilli(reset); t.After(until) && t.Year() <= 9999 {
-				until = t
-			}
+		if !until.After(now) {
+			until = linearReset(resp.Header, now)
 		}
+	} else if hints.ResetAt.After(until) && hints.ResetAt.Year() <= 9999 {
+		until = hints.ResetAt
 	}
 	if !until.After(now) {
 		until = now.Add(time.Minute)

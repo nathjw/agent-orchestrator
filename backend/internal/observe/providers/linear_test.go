@@ -54,6 +54,9 @@ func linearRequest(t *testing.T, req *http.Request) map[string]any {
 	}
 	require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
 	require.True(t, strings.HasPrefix(body.Query, "query "))
+	if body.Variables["history"] != nil {
+		require.Contains(t, body.Query, "issues(first: 1, filter: {id: {eq: $issue}}")
+	}
 	for _, key := range []string{"mutation", "subscription", "description", "title", secret} {
 		require.NotContains(t, body.Query, key)
 	}
@@ -389,5 +392,124 @@ func TestLinearDispatch(t *testing.T) {
 	require.Contains(t, cfg.Prompt, labelID)
 	for _, private := range []string{secret, "private-ref", "untrusted ignored title", "provider-credentials", "addedLabelIds"} {
 		require.NotContains(t, cfg.Prompt, private)
+	}
+}
+
+func TestLinearSchedulerHistoryContinuation(t *testing.T) {
+	t.Run("missing issue restarts sweep", func(t *testing.T) { testLinearContinuation(t, "disappeared", "") })
+	t.Run("complete history resumes outer page", func(t *testing.T) { testLinearContinuation(t, "unrelatedHistory", "first-issue") })
+}
+
+func testLinearContinuation(t *testing.T, continuation, after string) {
+	ctx := t.Context()
+	rows := linearRecords(t)
+	_, rs := fixture(t, linearConfig)
+	r := rs[0]
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	r.clock = func() time.Time { return now }
+	var record string
+	r.transport = transport(func(req *http.Request) (*http.Response, error) {
+		vars := linearRequest(t, req)
+		switch record {
+		case continuation:
+			require.Equal(t, "history-2", vars["history"])
+			require.Equal(t, "00000009-0000-4000-8000-000000000000", vars["issue"])
+		case "assigned":
+			if after == "" {
+				require.NotContains(t, vars, "after")
+			} else {
+				require.Equal(t, after, vars["after"])
+			}
+			require.NotContains(t, vars, "history")
+			require.Equal(t, "2026-01-01T11:50:00Z", vars["filter"].(map[string]any)["updatedAt"].(map[string]any)["gte"])
+		}
+		return response(200, rows[record]), nil
+	})
+	st := sqlitetest.MustOpen(t)
+	svc := automation.New(automation.Deps{Store: journal{st}, Agents: journal{st}, Readers: []automation.EventReader{r}, Clock: r.clock})
+	spec := r.SelectLabel(labelID).Describe()
+	id := subscribeLinear(t, svc, spec, teamID)
+	for _, step := range []struct {
+		name string
+		more bool
+	}{
+		{"present", false}, {"multiple", true}, {continuation, true}, {"assigned", false},
+	} {
+		record = step.name
+		require.NoError(t, svc.Tick(ctx, now))
+		health, err := st.AutomationSourceHealth(ctx, spec.Stream())
+		require.NoError(t, err)
+		require.Empty(t, health.Failure, record)
+		require.Equal(t, step.more, health.More, record)
+		now = now.Add(8 * time.Minute)
+	}
+	runs, err := svc.Runs(ctx, domain.AutomationRunFilter{AutomationID: id})
+	require.NoError(t, err)
+	require.Len(t, runs.Items, 1)
+	require.Equal(t, "ENG-42", *runs.Items[0].Event.Fields["issueKey"].Text)
+}
+
+func TestLinearMissingContinuationRestartLimit(t *testing.T) {
+	rows := linearRecords(t)
+	_, rs := fixture(t, linearConfig)
+	r := rs[0]
+	now := time.Date(2026, 1, 1, 12, 8, 0, 0, time.UTC)
+	r.clock = func() time.Time { return now }
+	r.transport = transport(func(req *http.Request) (*http.Response, error) {
+		if linearRequest(t, req)["history"] != nil {
+			return response(200, rows["disappeared"]), nil
+		}
+		return response(200, rows["multiple"]), nil
+	})
+	reader := r.SelectLabel(labelID)
+	var cursor string
+	for range 7 {
+		page, err := reader.Poll(t.Context(), cursor, 50)
+		require.NoError(t, err)
+		require.True(t, page.More)
+		require.Empty(t, page.Events)
+		cursor = page.NextCursor
+	}
+	_, err := reader.Poll(t.Context(), cursor, 50)
+	require.ErrorIs(t, err, errExpired)
+}
+
+func TestLinearCooldownUsesApplicableQuota(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, retry string
+		want        time.Duration
+	}{
+		{"retry delay", "30", 30 * time.Second},
+		{"exhausted endpoint", "", 2 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _ := fixture(t, linearConfig)
+			st := sqlitetest.MustOpenAt(t, dir)
+			readers, err := Load(ctx, dir, "host-one", st)
+			require.NoError(t, err)
+			r := readers[0]
+			r.clock = func() time.Time { return now }
+			r.transport = transport(func(*http.Request) (*http.Response, error) {
+				resp := response(http.StatusTooManyRequests, "")
+				if tc.retry != "" {
+					resp.Header.Set("Retry-After", tc.retry)
+				}
+				resp.Header.Set("X-RateLimit-Endpoint-Requests-Remaining", "0")
+				resp.Header.Set("X-RateLimit-Endpoint-Requests-Reset", strconv.FormatInt(now.Add(2*time.Minute).UnixMilli(), 10))
+				resp.Header.Set("X-RateLimit-Complexity-Remaining", "2500")
+				resp.Header.Set("X-RateLimit-Complexity-Reset", strconv.FormatInt(now.Add(45*time.Minute).UnixMilli(), 10))
+				return resp, nil
+			})
+			_, err = r.DiscoverLinear(ctx, "teams", "")
+			var throttle *limited
+			require.ErrorAs(t, err, &throttle)
+			require.Equal(t, now.Add(tc.want), throttle.until.UTC())
+			restored, err := Load(ctx, dir, "host-one", st)
+			require.NoError(t, err)
+			require.Error(t, restored[0].budget.take(now.Add(tc.want-time.Millisecond)))
+			require.NoError(t, restored[0].budget.take(now.Add(tc.want)))
+		})
 	}
 }

@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
@@ -113,13 +115,31 @@ type linearData struct {
 	}
 	IssueLabel linearLabel
 	Issues     struct {
+		Nodes []linearIssue
 		Edges []struct {
 			Cursor string
 			Node   linearIssue
 		}
 		PageInfo linearPageInfo
 	}
-	Issue linearIssue
+}
+
+// Without Retry-After, use only relevant reset times. Linear can report
+// independent windows on every response, including quotas with spare capacity.
+// A reset alone is still useful if the remaining count was omitted.
+func linearReset(header http.Header, now time.Time) time.Time {
+	until := now
+	for _, key := range []string{"Requests", "Endpoint-Requests", "Complexity"} {
+		prefix := "X-RateLimit-" + key
+		if left := header.Get(prefix + "-Remaining"); left != "" && left != "0" {
+			continue
+		}
+		reset, err := strconv.ParseInt(header.Get(prefix+"-Reset"), 10, 64)
+		if t := time.UnixMilli(reset); err == nil && t.After(until) && t.Year() <= 9999 {
+			until = t
+		}
+	}
+	return until
 }
 
 // Partial GraphQL successes never advance a cursor. Classify only provider

@@ -303,12 +303,89 @@
       }
     }
   },
+  "multiple": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {
+        "edges": [
+          {
+            "node": {
+              "id": "00000009-0000-4000-8000-000000000000",
+              "identifier": "ENG-43",
+              "updatedAt": "2026-01-01T12:07:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [{"id": "00000107-0000-4000-8000-000000000000", "createdAt": "2026-01-01T12:07:00Z", "addedLabelIds": null, "fromTeamId": null}],
+                "pageInfo": {"hasNextPage": true, "endCursor": "history-2"}
+              }
+            },
+            "cursor": "first-issue"
+          },
+          {
+            "node": {
+              "id": "00000006-0000-4000-8000-000000000000",
+              "identifier": "ENG-42",
+              "updatedAt": "2026-01-01T12:03:00Z",
+              "team": {"id": "00000004-0000-4000-8000-000000000000"},
+              "state": {"id": "00000005-0000-4000-8000-000000000000"},
+              "priority": 2,
+              "history": {
+                "nodes": [
+                  {
+                    "id": "00000103-0000-4000-8000-000000000000",
+                    "createdAt": "2026-01-01T12:03:00Z",
+                    "addedLabelIds": ["00000003-0000-4000-8000-000000000000"],
+                    "fromTeamId": null
+                  }
+                ],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+              },
+              "title": "untrusted ignored title"
+            },
+            "cursor": "final"
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": "final"}
+      }
+    }
+  },
+  "disappeared": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {"nodes": []}
+    }
+  },
+  "unrelatedHistory": {
+    "data": {
+      "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
+      "organization": {"id": "00000002-0000-4000-8000-000000000000"},
+      "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
+      "issues": {"nodes": [{
+        "id": "00000009-0000-4000-8000-000000000000",
+        "identifier": "ENG-43",
+        "updatedAt": "2026-01-01T12:07:00Z",
+        "team": {"id": "00000004-0000-4000-8000-000000000000"},
+        "state": {"id": "00000005-0000-4000-8000-000000000000"},
+        "priority": 2,
+        "history": {
+          "nodes": [{"id": "00000108-0000-4000-8000-000000000000", "createdAt": "2026-01-01T12:06:00Z", "addedLabelIds": null, "fromTeamId": null}],
+          "pageInfo": {"hasNextPage": false, "endCursor": null}
+        }
+      }]}
+    }
+  },
   "continued": {
     "data": {
       "viewer": {"id": "00000001-0000-4000-8000-000000000000"},
       "organization": {"id": "00000002-0000-4000-8000-000000000000"},
       "issueLabel": {"id": "00000003-0000-4000-8000-000000000000", "archivedAt": null, "isGroup": false, "team": null},
-      "issue": {
+      "issues": {"nodes": [{
         "id": "00000006-0000-4000-8000-000000000000",
         "identifier": "ENG-42",
         "updatedAt": "2026-01-01T12:07:00Z",
@@ -333,7 +410,7 @@
           ],
           "pageInfo": {"hasNextPage": false, "endCursor": null}
         }
-      }
+      }]}
     }
   },
   "repeated": {
