@@ -36,19 +36,13 @@ func startAutomations(ctx context.Context, store *sqlite.Store, sessions *sessio
 }
 
 func providerReaders(ctx context.Context, store *sqlite.Store, dir, hostID string, log *slog.Logger) []automationsvc.EventReader {
-	installed, err := providers.Load(dir, hostID)
+	installed, err := providers.Load(ctx, dir, hostID, store)
 	if err != nil {
-		log.Warn("automation provider readers disabled: invalid host configuration")
+		log.Warn("automation provider readers disabled: invalid host configuration or unavailable cooldown store")
 		return nil
 	}
 	readers := make([]automationsvc.EventReader, 0, len(installed))
 	for _, reader := range installed {
-		health, err := store.AutomationSourceHealth(ctx, reader.Describe().Stream())
-		if err != nil {
-			log.Warn("automation provider readers disabled: source health unavailable")
-			return nil
-		}
-		reader.RestoreBackoff(health)
 		readers = append(readers, reader)
 	}
 	return readers

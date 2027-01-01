@@ -29,9 +29,21 @@ FROM automation_subscriptions b JOIN automations a ON a.id=b.automation_id
 WHERE b.stream=sqlc.arg(stream) AND (b.start_after=0 OR b.start_after<CAST(sqlc.arg(source_sequence) AS INTEGER))
 ORDER BY a.id;
 
+-- name: StartAutomationBaseline :exec
+UPDATE automation_subscriptions SET baseline_started=TRUE WHERE stream=? AND baseline;
+
 -- name: FinishAutomationBaseline :exec
-UPDATE automation_subscriptions SET baseline=FALSE
-WHERE stream=? AND baseline;
+UPDATE automation_subscriptions SET baseline=FALSE, baseline_started=FALSE
+WHERE stream=sqlc.arg(stream) AND baseline
+AND (baseline_started OR CAST(sqlc.arg(single_page) AS INTEGER)=1);
+
+-- name: ProviderCooldown :one
+SELECT until_ms FROM provider_cooldowns WHERE host=?;
+
+-- name: ExtendProviderCooldown :exec
+INSERT INTO provider_cooldowns(host,until_ms) VALUES(?,?)
+ON CONFLICT(host) DO UPDATE SET until_ms=excluded.until_ms
+WHERE excluded.until_ms>provider_cooldowns.until_ms;
 
 -- name: PendingAutomationChecks :many
 SELECT c.*, e.payload, a.enabled, a.revision AS current_revision, v.event_trigger,
@@ -87,7 +99,7 @@ UPDATE automation_sources SET cursor='',generation=generation+1,more=FALSE,
 WHERE stream=? AND gaps=? AND resync_required;
 
 -- name: RestartAutomationBaseline :exec
-UPDATE automation_subscriptions SET baseline=TRUE WHERE stream=?;
+UPDATE automation_subscriptions SET baseline=TRUE, baseline_started=FALSE WHERE stream=?;
 
 -- name: AutomationHistoryBoundary :one
 -- Only evict events outside the reader's replay window. Protect obligations

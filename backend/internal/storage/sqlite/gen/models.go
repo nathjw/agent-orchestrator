@@ -262,11 +262,12 @@ type AutomationSource struct {
 }
 
 type AutomationSubscription struct {
-	AutomationID string
-	Stream       string
-	Baseline     bool
-	Checkpoint   int64
-	StartAfter   int64
+	AutomationID    string
+	Stream          string
+	Baseline        bool
+	Checkpoint      int64
+	StartAfter      int64
+	BaselineStarted bool
 }
 
 type AutomationVersion struct {
@@ -913,6 +914,11 @@ type ProjectWorkQueue struct {
 	Error          string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+}
+
+type ProviderCooldown struct {
+	Host    string
+	UntilMs int64
 }
 
 type RemovedWorkflowGraph struct {

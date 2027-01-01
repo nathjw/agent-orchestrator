@@ -27,11 +27,12 @@ import (
 type adapter interface {
 	host() string
 	authorize(*http.Request, string)
+	secondaryLimit([]byte) bool
 	accountPath() string
 	resource(string) (string, bool)
 	describe() domain.EventSource
 	pagePath(resource string, since time.Time, page, limit int) string
-	decode([]byte, int) ([]domain.SourceEvent, bool, error)
+	decode([]byte, int) (decodedPage, error)
 }
 
 var installed = map[string]adapter{
@@ -51,9 +52,15 @@ var (
 	reference = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
 )
 
+// CooldownStore retains only per-endpoint deadlines shared by polls and probes.
+type CooldownStore interface {
+	ProviderCooldown(context.Context, string) (time.Time, error)
+	ExtendProviderCooldown(context.Context, string, time.Time) error
+}
+
 // Load deduplicates identical bindings and lists only explicitly allowed
 // resources. Startup performs no credential lookup and no network I/O.
-func Load(dir, hostID string) ([]*Reader, error) {
+func Load(ctx context.Context, dir, hostID string, store CooldownStore) ([]*Reader, error) {
 	file, err := os.Open(filepath.Join(dir, "provider-readers.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -94,13 +101,21 @@ func Load(dir, hostID string) ([]*Reader, error) {
 			continue
 		}
 		seen[spec.Stream()] = true
-		if hosts[a.host()] == nil {
-			hosts[a.host()] = &budget{}
+		host := a.host()
+		if hosts[host] == nil {
+			shared := &budget{host: host, store: store}
+			if store != nil {
+				shared.blocked, err = store.ProviderCooldown(ctx, host)
+				if err != nil {
+					return nil, errors.New("provider cooldown unavailable")
+				}
+			}
+			hosts[host] = shared
 		}
 		filename := b.Provider + "-" + account + "-" + b.Credential + ".token"
 		readers = append(readers, &Reader{spec: spec, account: b.Account, adapter: a,
 			tokens: tokenFile(filepath.Join(dir, "provider-credentials", filename)),
-			budget: hosts[a.host()], clock: time.Now})
+			budget: hosts[host], clock: time.Now})
 	}
 	return readers, nil
 }

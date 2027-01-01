@@ -25,6 +25,8 @@ func (*limited) Error() string { return "rate_limited" }
 
 // One budget per endpoint host, shared across accounts, resources and probes.
 type budget struct {
+	host           string
+	store          CooldownStore
 	mu             sync.Mutex
 	reset, blocked time.Time
 	left           int
@@ -47,7 +49,7 @@ func (b *budget) take(now time.Time) error {
 	return nil
 }
 
-func (b *budget) backoff(resp *http.Response, now time.Time) error {
+func (b *budget) backoff(ctx context.Context, resp *http.Response, now time.Time) error {
 	hints := httpkit.BuildRateLimitError(resp, "", nil)
 	until := now.Add(hints.RetryAfter)
 	if date, err := http.ParseTime(resp.Header.Get("Retry-After")); err == nil && date.After(until) {
@@ -59,7 +61,17 @@ func (b *budget) backoff(resp *http.Response, now time.Time) error {
 	if !until.After(now) {
 		until = now.Add(time.Minute)
 	}
-	return &limited{b.blockUntil(until)}
+	until = b.blockUntil(until)
+	if b.store != nil {
+		// The provider has already imposed the deadline even if the operator
+		// canceled a probe. Persist it without saving any probe result.
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		if err := b.store.ExtendProviderCooldown(saveCtx, b.host, until); err != nil {
+			return errRead
+		}
+	}
+	return &limited{until}
 }
 
 func (b *budget) blockUntil(until time.Time) time.Time {
@@ -99,15 +111,23 @@ func (r *Reader) get(ctx context.Context, path, token string) (responsePage, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 500 && resp.Header.Get("Retry-After") != "" {
-		return responsePage{}, r.budget.backoff(resp, r.clock())
+		return responsePage{}, r.budget.backoff(ctx, resp, r.clock())
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusTooManyRequests:
-		return responsePage{}, r.budget.backoff(resp, r.clock())
+		return responsePage{}, r.budget.backoff(ctx, resp, r.clock())
 	case http.StatusForbidden:
 		if resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("RateLimit-Remaining") == "0" {
-			return responsePage{}, r.budget.backoff(resp, r.clock())
+			return responsePage{}, r.budget.backoff(ctx, resp, r.clock())
+		}
+		// Classification only. Never return provider diagnostics to callers.
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+		if err != nil {
+			return responsePage{}, errRead
+		}
+		if r.adapter.secondaryLimit(data) {
+			return responsePage{}, r.budget.backoff(ctx, resp, r.clock())
 		}
 		return responsePage{}, errRevoked
 	case http.StatusUnauthorized, http.StatusNotFound:

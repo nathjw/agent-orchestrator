@@ -96,8 +96,15 @@ func (s *Store) CommitAutomationPage(ctx context.Context, src domain.EventSource
 				return err
 			}
 		}
+		// Freeze baseline membership in the same transaction as page one.
+		// A subscriber joining later must wait for the next complete scan.
+		if page.More && !pos.More {
+			return q.StartAutomationBaseline(ctx, src.Stream())
+		}
 		if !page.More {
-			return q.FinishAutomationBaseline(ctx, src.Stream())
+			return q.FinishAutomationBaseline(ctx, gen.FinishAutomationBaselineParams{
+				Stream: src.Stream(), SinglePage: boolInt(!pos.More),
+			})
 		}
 		return nil
 	})
@@ -239,7 +246,9 @@ func trimReaderHistory(ctx context.Context, q *gen.Queries, stream string, since
 	}
 	if !since.IsZero() {
 		latest, err := time.Parse(time.RFC3339Nano, b.Latest)
-		if err != nil || !latest.Before(since) {
+		// RFC3339 strings with and without fractions sort differently
+		// within a second. Conservatively retain that whole second.
+		if err != nil || !latest.Before(since.Truncate(time.Second)) {
 			return q.ExpireAutomationHistory(ctx, stream)
 		}
 	}
@@ -266,5 +275,26 @@ func (s *Store) ResyncAutomationSource(ctx context.Context, stream string, gaps 
 			return err
 		}
 		return trimReaderHistory(ctx, q, stream, time.Time{})
+	})
+}
+
+// ProviderCooldown restores a provider deadline independently of subscriptions.
+func (s *Store) ProviderCooldown(ctx context.Context, host string) (time.Time, error) {
+	ms, err := s.qr.ProviderCooldown(ctx, host)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return time.UnixMilli(ms).UTC(), err
+}
+
+// ExtendProviderCooldown never shortens a concurrent rate limit. Round up so
+// a restored deadline is at least as long as the server requested.
+func (s *Store) ExtendProviderCooldown(ctx context.Context, host string, until time.Time) error {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer s.writeMu.Unlock()
+	return s.qw.ExtendProviderCooldown(ctx, gen.ExtendProviderCooldownParams{
+		Host: host, UntilMs: until.Add(time.Millisecond - time.Nanosecond).UnixMilli(),
 	})
 }

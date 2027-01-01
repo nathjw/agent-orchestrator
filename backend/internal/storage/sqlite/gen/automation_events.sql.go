@@ -234,13 +234,35 @@ func (q *Queries) ExpireAutomationHistory(ctx context.Context, stream string) er
 	return err
 }
 
-const finishAutomationBaseline = `-- name: FinishAutomationBaseline :exec
-UPDATE automation_subscriptions SET baseline=FALSE
-WHERE stream=? AND baseline
+const extendProviderCooldown = `-- name: ExtendProviderCooldown :exec
+INSERT INTO provider_cooldowns(host,until_ms) VALUES(?,?)
+ON CONFLICT(host) DO UPDATE SET until_ms=excluded.until_ms
+WHERE excluded.until_ms>provider_cooldowns.until_ms
 `
 
-func (q *Queries) FinishAutomationBaseline(ctx context.Context, stream string) error {
-	_, err := q.db.ExecContext(ctx, finishAutomationBaseline, stream)
+type ExtendProviderCooldownParams struct {
+	Host    string
+	UntilMs int64
+}
+
+func (q *Queries) ExtendProviderCooldown(ctx context.Context, arg ExtendProviderCooldownParams) error {
+	_, err := q.db.ExecContext(ctx, extendProviderCooldown, arg.Host, arg.UntilMs)
+	return err
+}
+
+const finishAutomationBaseline = `-- name: FinishAutomationBaseline :exec
+UPDATE automation_subscriptions SET baseline=FALSE, baseline_started=FALSE
+WHERE stream=?1 AND baseline
+AND (baseline_started OR CAST(?2 AS INTEGER)=1)
+`
+
+type FinishAutomationBaselineParams struct {
+	Stream     string
+	SinglePage int64
+}
+
+func (q *Queries) FinishAutomationBaseline(ctx context.Context, arg FinishAutomationBaselineParams) error {
+	_, err := q.db.ExecContext(ctx, finishAutomationBaseline, arg.Stream, arg.SinglePage)
 	return err
 }
 
@@ -435,6 +457,17 @@ func (q *Queries) PendingAutomationChecks(ctx context.Context, arg PendingAutoma
 	return items, nil
 }
 
+const providerCooldown = `-- name: ProviderCooldown :one
+SELECT until_ms FROM provider_cooldowns WHERE host=?
+`
+
+func (q *Queries) ProviderCooldown(ctx context.Context, host string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, providerCooldown, host)
+	var until_ms int64
+	err := row.Scan(&until_ms)
+	return until_ms, err
+}
+
 const queueAutomationEvent = `-- name: QueueAutomationEvent :execrows
 INSERT INTO automation_runs(id, automation_id, scheduled_for, status, created_at, updated_at,
     revision, standalone, worktree_project_id, event_input)
@@ -469,7 +502,7 @@ func (q *Queries) QueueAutomationEvent(ctx context.Context, arg QueueAutomationE
 }
 
 const restartAutomationBaseline = `-- name: RestartAutomationBaseline :exec
-UPDATE automation_subscriptions SET baseline=TRUE WHERE stream=?
+UPDATE automation_subscriptions SET baseline=TRUE, baseline_started=FALSE WHERE stream=?
 `
 
 func (q *Queries) RestartAutomationBaseline(ctx context.Context, stream string) error {
@@ -494,6 +527,15 @@ func (q *Queries) ResyncAutomationSource(ctx context.Context, arg ResyncAutomati
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const startAutomationBaseline = `-- name: StartAutomationBaseline :exec
+UPDATE automation_subscriptions SET baseline_started=TRUE WHERE stream=? AND baseline
+`
+
+func (q *Queries) StartAutomationBaseline(ctx context.Context, stream string) error {
+	_, err := q.db.ExecContext(ctx, startAutomationBaseline, stream)
+	return err
 }
 
 const subscribeAutomationEvent = `-- name: SubscribeAutomationEvent :exec

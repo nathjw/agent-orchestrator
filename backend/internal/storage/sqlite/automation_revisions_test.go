@@ -397,3 +397,19 @@ func TestAutomationProviderReaderUpgrade(t *testing.T) {
 	require.NoError(t, migrate(db))
 	forkCount(t, db, "SELECT count(*) FROM automation_sources WHERE cursor='12' AND gaps=1 AND next_poll_at IS NULL AND NOT resync_required AND failures=0", 1)
 }
+
+func TestAutomationProviderSweepUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20270101035231897))
+	forkExec(t, db, "INSERT INTO automation_sources(stream,cursor,more) VALUES('fixture@team','in-progress',TRUE)")
+	require.NoError(t, migrate(db))
+	forkCount(t, db, "SELECT count(*) FROM automation_sources WHERE cursor='in-progress' AND more", 1)
+	forkCount(t, db, "SELECT count(*) FROM provider_cooldowns", 0)
+	q := gen.New(db)
+	for _, ms := range []int64{100, 200, 50} {
+		require.NoError(t, q.ExtendProviderCooldown(t.Context(), gen.ExtendProviderCooldownParams{Host: "fixture", UntilMs: ms}))
+	}
+	ms, err := q.ProviderCooldown(t.Context(), "fixture")
+	require.NoError(t, err)
+	require.EqualValues(t, 200, ms)
+}

@@ -61,18 +61,22 @@ host, account, credential name or resource has an independent stream.
   open flag, along with the event identity and update time.
 - Send `source` and `scope` to `POST /api/v1/automations/sources/test` to
   check access. This consumes the shared host request budget without
-  changing the cursor, saved health or run queue.
+  changing the cursor, saved health or run queue. A provider rate limit
+  pauses reads for that endpoint across resources and daemon restarts.
 - Enabled subscriptions share a scan approximately once a minute. The first
-  scan establishes a baseline. Subsequent scans overlap by ten minutes for
-  late updates. The provider exposes current issue state, so intermediate
-  edits between scans and updates delayed beyond the overlap can be missed.
+  complete scan after each subscription establishes its baseline. The
+  daemon rechecks the previous page before accepting a continuation. If
+  rows moved, it retries from the original lower bound up to three times.
+  Subsequent scans overlap by ten minutes for late updates. The provider
+  exposes current issue state, so intermediate edits between scans and
+  updates delayed beyond the overlap can be missed.
 - If `resyncRequired` is true, review the gap before sending `source`, `scope`
   and the displayed gap count as `expectedGaps` to
   `POST /api/v1/automations/sources/resync`. This starts a new baseline for
   **all subscribers** to that stream. It cannot recover missed events.
-  A cursor older than seven days, a scan exceeding 200 pages or a full
-  10,000-event journal that still needs its oldest identities can require
-  this action.
+  Repeated page shifts, a cursor older than seven days, a scan exceeding
+  200 pages or a full 10,000-event journal that still needs its oldest
+  identities can require this action.
 
 ## Managing daemon updates
 

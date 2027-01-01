@@ -31,7 +31,7 @@ func fixture(t *testing.T, entries ...string) (string, []*Reader) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "provider-readers.json"), []byte("["+strings.Join(entries, ",")+"]"), 0600))
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "provider-credentials"), 0700))
-	readers, err := Load(dir, "host-one")
+	readers, err := Load(t.Context(), dir, "host-one", nil)
 	require.NoError(t, err)
 	for _, r := range readers {
 		require.NoError(t, os.WriteFile(string(r.tokens.(tokenFile)), []byte(secret), 0600))
@@ -42,7 +42,7 @@ func fixture(t *testing.T, entries ...string) (string, []*Reader) {
 func TestRegistryIsolation(t *testing.T) {
 	dir, readers := fixture(t, config, strings.Replace(config, "Org/Repo", "org/repo", 1), strings.Replace(config, "42", "43", 1), strings.Replace(config, "private-ref", "other", 1), strings.Replace(config, "Repo", "other", 1), strings.Replace(config, "github", "gitlab", 1))
 	require.Len(t, readers, 5)
-	other, err := Load(dir, "host-two")
+	other, err := Load(t.Context(), dir, "host-two", nil)
 	require.NoError(t, err)
 	seen := map[string]bool{}
 	for i, r := range readers {
@@ -59,7 +59,7 @@ func TestRegistryIsolation(t *testing.T) {
 	require.NotSame(t, readers[0].budget, readers[4].budget)
 	for _, invalid := range []string{"../repo", "org/..", "https://host/repo", "org/repo?script=x", "org/%2e%2e", "org/@evil"} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "provider-readers.json"), []byte("["+strings.Replace(config, "Org/Repo", invalid, 1)+"]"), 0600))
-		_, err = Load(dir, "host-one")
+		_, err = Load(t.Context(), dir, "host-one", nil)
 		require.ErrorIs(t, err, errConfig)
 	}
 }
@@ -185,18 +185,107 @@ func TestGitLabScopedRead(t *testing.T) {
 	require.EqualValues(t, 7, *page.Events[0].Fields["number"].Integer)
 }
 
-func TestRestartRestoresSiblingBackoffAndRejectsInvalidPosition(t *testing.T) {
-	_, readers := fixture(t, config, strings.Replace(config, "Repo", "other", 1))
-	until := time.Now().Add(time.Minute)
-	readers[0].RestoreBackoff(domain.SourceHealth{Failure: "rate_limited", NextPollAt: &until})
-	r := readers[1]
+func TestInvalidPositionRequiresResync(t *testing.T) {
+	_, readers := fixture(t, config)
+	r := readers[0]
 	r.transport = transport(func(*http.Request) (*http.Response, error) { t.Fatal("unexpected request"); return nil, nil })
-	_, err := r.Poll(t.Context(), "", 50)
-	var limit *limited
-	require.ErrorAs(t, err, &limit)
-	require.Equal(t, until, limit.until)
 	for _, raw := range []string{"{}", "null", "invalid"} {
-		_, err = r.Poll(t.Context(), raw, 50)
+		_, err := r.Poll(t.Context(), raw, 50)
 		require.ErrorIs(t, err, errExpired)
+	}
+}
+
+func TestSecondaryRateLimitBlocksSibling(t *testing.T) {
+	_, readers := fixture(t, config, strings.Replace(config, "Repo", "other", 1))
+	now := time.Unix(1700000000, 0).UTC()
+	calls := 0
+	for _, r := range readers {
+		r.clock = func() time.Time { return now }
+		r.transport = transport(func(*http.Request) (*http.Response, error) {
+			calls++
+			res := response(403, `{"message":"You have exceeded a secondary rate limit `+secret+`"}`)
+			res.Header.Set("X-RateLimit-Remaining", "12")
+			return res, nil
+		})
+		page, err := r.Poll(t.Context(), "", 50)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), secret)
+		next, code, _ := r.Schedule(domain.SourcePosition{}, page, err, now)
+		require.Equal(t, "rate_limited", code)
+		require.False(t, next.Before(now.Add(time.Minute)))
+	}
+	require.Equal(t, 1, calls)
+}
+
+func TestShrinkingPageDoesNotAdvancePastSkippedUpdate(t *testing.T) {
+	_, readers := fixture(t, config)
+	r := readers[0]
+	base := time.Unix(1700000000, 0).UTC()
+	now := base
+	r.clock = func() time.Time { return now }
+	var rows []string
+	r.transport = transport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/user" {
+			return response(200, `{"id":42}`), nil
+		}
+		require.Equal(t, base.Add(-overlap).Format(time.RFC3339), req.URL.Query().Get("since"))
+		start := 0
+		if req.URL.Query().Get("page") == "2" {
+			start = 50
+		}
+		return response(200, "["+strings.Join(rows[start:min(start+50, len(rows))], ",")+"]"), nil
+	})
+	poll := func(raw string) domain.EventPage {
+		p, err := r.Poll(t.Context(), raw, 50)
+		require.NoError(t, err)
+		return p
+	}
+	p := poll("")
+	now = now.Add(time.Hour)
+	for i := 1; i <= 51; i++ {
+		rows = append(rows, fmt.Sprintf(`{"id":%d,"number":%d,"state":"open","updated_at":%q}`, i, i, base.Add(time.Duration(52-i)*time.Second).Format(time.RFC3339)))
+	}
+	p = poll(p.NextCursor)
+	require.True(t, p.More)
+	rows = rows[1:]
+	p = poll(p.NextCursor)
+	require.True(t, p.More, "a shifted page must restart the sweep")
+	p = poll(p.NextCursor)
+	require.Len(t, p.Events, 50)
+	require.EqualValues(t, 51, *p.Events[49].Fields["number"].Integer)
+	p = poll(p.NextCursor)
+	require.False(t, p.More)
+}
+
+func TestRepeatedShiftsRequireResync(t *testing.T) {
+	_, readers := fixture(t, config)
+	r := readers[0]
+	id := 0
+	r.transport = transport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/user" {
+			return response(200, `{"id":42}`), nil
+		}
+		if req.URL.Query().Get("page") == "2" {
+			return response(200, "[]"), nil
+		}
+		id++
+		return response(200, fmt.Sprintf(`[{"id":%d,"pull_request":{}}]`, id)), nil
+	})
+	raw := ""
+	for i := range 4 {
+		first, err := r.Poll(t.Context(), raw, 1)
+		require.NoError(t, err)
+		require.True(t, first.More)
+		next, err := r.Poll(t.Context(), first.NextCursor, 1)
+		if i == 3 {
+			require.ErrorIs(t, err, errExpired)
+			_, code, gap := r.Schedule(domain.SourcePosition{}, next, err, time.Now())
+			require.True(t, gap)
+			require.Equal(t, "history_expired", code)
+			return
+		}
+		require.NoError(t, err)
+		require.True(t, next.More)
+		raw = next.NextCursor
 	}
 }
