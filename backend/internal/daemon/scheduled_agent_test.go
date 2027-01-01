@@ -696,6 +696,8 @@ func TestAutomationInteractionCaptureRetry(t *testing.T) {
 	require.Equal(t, domain.AutomationRunFailed, detail.Run.Status)
 	require.Equal(t, domain.AutomationInteractionFailure, detail.Turn.Error)
 	require.Empty(t, detail.Turn.Answer)
+	require.NotEmpty(t, rows[0].Metadata.Prompt)
+	require.Equal(t, rows[0].Metadata.Prompt, detail.Turn.Brief)
 	require.EqualValues(t, 2, faults.calls.Load())
 }
 

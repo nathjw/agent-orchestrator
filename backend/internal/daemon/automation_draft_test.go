@@ -35,12 +35,12 @@ func TestAutomationDraftWorker(t *testing.T) {
 			if scenario == "worktree" {
 				worktreeRemote(t, checkout)
 				input.Target = domain.AutomationWorktree
-				input.ProjectID = "p"
+				input.ProjectID = "app.api"
 			}
-			require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", RegisteredAt: now, Path: checkout, Config: domain.ProjectConfig{DefaultBranch: "main", Env: map[string]string{"PROJECT_SECRET": "private"}, AgentRules: "project guidance", WorkQueueDefaults: &domain.WorkQueueSettings{AutoReview: true, AutoMerge: true}}}))
-			require.NoError(t, st.EnsureWorkQueue(ctx, "p", "approved", now))
+			require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "app.api", RegisteredAt: now, Path: checkout, Config: domain.ProjectConfig{DefaultBranch: "main", Env: map[string]string{"PROJECT_SECRET": "private"}, AgentRules: "project guidance", WorkQueueDefaults: &domain.WorkQueueSettings{AutoReview: true, AutoMerge: true}}}))
+			require.NoError(t, st.EnsureWorkQueue(ctx, "app.api", "approved", now))
 			if scenario != "no grant" {
-				input.DraftGrant = &domain.AutomationDraftGrant{HostID: "host", ProjectID: "p", LaneID: "approved", MaxDrafts: 2, ExpiresAt: now.Add(time.Hour), Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "reviewed", Permissions: domain.PermissionModeDefault}}}
+				input.DraftGrant = &domain.AutomationDraftGrant{HostID: "host", ProjectID: "app.api", LaneID: "approved", MaxDrafts: 2, ExpiresAt: now.Add(time.Hour), Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "reviewed", Permissions: domain.PermissionModeDefault}}}
 			}
 			if scenario == "expired" {
 				now = now.Add(-time.Hour)
@@ -88,8 +88,12 @@ func TestAutomationDraftWorker(t *testing.T) {
 				require.NotContains(t, c.SystemPrompt, "project guidance")
 				require.NotContains(t, c.SystemPrompt, checkout)
 			}
+			running, err := svc.Detail(ctx, a.ID, *rec.AutomationRunID)
+			require.NoError(t, err)
+			require.Equal(t, input.DraftGrant, running.Version.DraftGrant)
+			require.Equal(t, rec.Metadata.Prompt, running.Brief)
 			offered := scenario != "no grant" && scenario != "expired"
-			require.Equal(t, offered, strings.Contains(rec.Metadata.Prompt, "ao work-queue raise --project p --lane approved"))
+			require.Equal(t, offered, strings.Contains(rec.Metadata.Prompt, "ao work-queue raise --project app.api --lane approved"))
 			require.Equal(t, offered, c.Env[agentcli.EnvAutomationQueue] == "draft")
 			if scenario == "stale" {
 				prompt := "another task"
@@ -111,16 +115,16 @@ func TestAutomationDraftWorker(t *testing.T) {
 				require.Equal(t, status, resp.StatusCode, "%s %s", path, data)
 				require.NotContains(t, string(data), "private")
 			}
-			const base = "projects/p/work-queue"
+			const base = "projects/app.api/work-queue"
 			const body = `{"clientRequestId":"proposal","title":"Proposal","description":"Brief","laneId":"approved"}`
-			call("GET", "projects/p", "", 403)
+			call("GET", "projects/app.api", "", 403)
 			call("GET", base, "", 403)
 			call("PUT", base+"/drafts/item", `{"revision":1,"transition":"mark-pending"}`, 403)
 			call("DELETE", base+"/drafts/item?revision=1", "", 403)
 			call("POST", base+"/start", "{}", 403)
 			call("POST", base+"/lanes/approved/resume", "{}", 403)
 			call("POST", "work-queue/items/item/launch", "{}", 403)
-			call("POST", base+"/raise?projectId=p", body, 403)
+			call("POST", base+"/raise?projectId=app.api", body, 403)
 			call("POST", base+"/raise", strings.Replace(body, "}", `,"workflowRef":"ao.implementation@1"}`, 1), 403)
 			call("POST", base+"/raise", strings.Replace(body, "}", `,"dependencyIds":["other"]}`, 1), 403)
 			if offered && scenario != "stale" {

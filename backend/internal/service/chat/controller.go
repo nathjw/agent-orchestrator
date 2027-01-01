@@ -4755,7 +4755,7 @@ func (c *Controller) rejectScheduledInteraction(ctx context.Context, event ports
 		CaptureAutomationTurn(context.Context, domain.AutomationTurn) error
 	})
 	turn := domain.AutomationTurn{ID: *rec.AutomationRunID, SessionID: rec.ID, StartedAt: rec.CreatedAt,
-		FinishedAt: c.now(), Outcome: "failed", Error: domain.AutomationInteractionFailure, EffectiveApprovalMode: rec.Metadata.Permissions}
+		FinishedAt: c.now(), Outcome: "failed", Error: domain.AutomationInteractionFailure, Brief: rec.Metadata.Prompt, EffectiveApprovalMode: rec.Metadata.Permissions}
 	var err error = domain.ErrSessionChanged
 	if ok {
 		err = st.CaptureAutomationTurn(ctx, turn)
