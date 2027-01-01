@@ -3,6 +3,7 @@ package automation
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -35,8 +36,9 @@ type Store interface {
 
 // Deps are the automation service's injectable dependencies.
 type Deps struct {
-	Agents AgentSettings
-	Store  Store
+	Readers []EventReader
+	Agents  AgentSettings
+	Store   Store
 	// Spawner is the existing daemon session service; automations do not add a
 	// second launch path.
 	Spawner SessionSpawner
@@ -46,6 +48,7 @@ type Deps struct {
 
 // Service owns automation validation and scheduling behavior.
 type Service struct {
+	sources         map[string]registeredSource
 	stopping        sync.Map
 	projectLaunches sync.Map // AutomationRunID to completion channel for synchronous project dispatch
 	agents          AgentSettings
@@ -64,11 +67,12 @@ func New(deps Deps) *Service {
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
-	return &Service{agents: deps.Agents, store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
+	return &Service{sources: registerSources(deps.Readers), agents: deps.Agents, store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
 type CreateInput struct {
+	Trigger      *domain.AutomationTrigger `json:",omitempty"`
 	ApprovalMode domain.PermissionMode
 	UseMemories  bool
 	MemoryScope  string
@@ -94,6 +98,7 @@ type CreateInput struct {
 // UpdateInput distinguishes omitted fields from explicit false/empty values.
 // Supplying either schedule source replaces the schedule atomically.
 type UpdateInput struct {
+	Trigger          *domain.AutomationTrigger `json:",omitempty"`
 	ApprovalMode     *domain.PermissionMode
 	UseMemories      *bool
 	MemoryScope      *string
@@ -167,18 +172,24 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HARNESS", "Unknown automation harness", nil)
 	}
 	now := s.clock().UTC()
-	schedule, err := CanonicalizeSchedule(ScheduleInput{
-		RRule: input.RRule, Cron: input.Cron, Timezone: input.Timezone,
-	}, now)
+	trigger, err := s.validateTrigger(input.Trigger, input.Target, input.RRule != "" || input.Cron != "" || input.Timezone != "")
 	if err != nil {
-		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", err.Error(), nil)
+		return domain.Automation{}, err
+	}
+	var schedule Schedule
+	if trigger == nil {
+		schedule, err = CanonicalizeSchedule(ScheduleInput{RRule: input.RRule, Cron: input.Cron, Timezone: input.Timezone}, now)
+		if err != nil {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", err.Error(), nil)
+		}
 	}
 	enabled := true
 	if input.Enabled != nil {
 		enabled = *input.Enabled
 	}
 	rec := domain.Automation{
-		Target: input.Target, AccountID: input.AccountID, ApprovalMode: input.ApprovalMode, UseMemories: input.UseMemories, MemoryScope: input.MemoryScope,
+		Trigger: trigger,
+		Target:  input.Target, AccountID: input.AccountID, ApprovalMode: input.ApprovalMode, UseMemories: input.UseMemories, MemoryScope: input.MemoryScope,
 		ID:          domain.AutomationID("automation-" + s.newID()),
 		ProjectID:   input.ProjectID,
 		DisplayName: displayName,
@@ -370,7 +381,25 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	}
 	var expectedNext *time.Time
 	resume := rec.Enabled && !original.Enabled
-	if input.RRule != nil || input.Cron != nil || input.Timezone != nil || resume {
+	timerFields := input.RRule != nil || input.Cron != nil || input.Timezone != nil
+	if input.Trigger != nil || rec.Trigger != nil && (timerFields || resume) {
+		t := input.Trigger
+		if t == nil {
+			t = rec.Trigger
+		}
+		rec.Trigger, err = s.validateTrigger(t, rec.Target, timerFields)
+		if err != nil {
+			return domain.Automation{}, err
+		}
+		if reflect.DeepEqual(original.Trigger, rec.Trigger) {
+			rec.Trigger = original.Trigger
+		}
+		if rec.Trigger != nil && original.Trigger == nil {
+			rec.RRuleText, rec.Timezone, rec.NextRunAt = "", "", time.Time{}
+			expectedNext = &original.NextRunAt
+		}
+	}
+	if rec.Trigger == nil && (timerFields || resume || original.Trigger != nil) {
 		schedule, err := scheduleForEdit(original, input.RRule, input.Cron, input.Timezone, now)
 		if err != nil {
 			return domain.Automation{}, err

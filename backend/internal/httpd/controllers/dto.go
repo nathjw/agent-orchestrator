@@ -2638,27 +2638,28 @@ type PreviewAutomationResponse struct {
 
 // AutomationVersionResponse is one saved configuration without mutable scheduler state.
 type AutomationVersionResponse struct {
-	ApprovalMode string    `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
-	UseMemories  bool      `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
-	MemoryScope  string    `json:"memoryScope,omitempty" description:"Reviewed host or project source when AO memories are enabled."`
-	Target       string    `json:"target,omitempty" enum:"project,standalone,worktree"`
-	AccountID    string    `json:"accountId,omitempty"`
-	AutomationID string    `json:"automationId"`
-	Revision     int64     `json:"revision"`
-	ProjectID    string    `json:"projectId"`
-	DisplayName  string    `json:"displayName"`
-	Prompt       string    `json:"prompt"`
-	Kind         string    `json:"kind" enum:"worker,orchestrator"`
-	Harness      string    `json:"harness,omitempty"`
-	Model        string    `json:"model,omitempty"`
-	Mode         string    `json:"mode,omitempty"`
-	Effort       string    `json:"effort,omitempty"`
-	TemplateID   string    `json:"templateId"`
-	UseCase      string    `json:"useCase"`
-	RRule        string    `json:"rrule"`
-	Timezone     string    `json:"timezone"`
-	Enabled      bool      `json:"enabled"`
-	SavedAt      time.Time `json:"savedAt"`
+	Trigger      *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
+	ApprovalMode string                    `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
+	UseMemories  bool                      `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
+	MemoryScope  string                    `json:"memoryScope,omitempty" description:"Reviewed host or project source when AO memories are enabled."`
+	Target       string                    `json:"target,omitempty" enum:"project,standalone,worktree"`
+	AccountID    string                    `json:"accountId,omitempty"`
+	AutomationID string                    `json:"automationId"`
+	Revision     int64                     `json:"revision"`
+	ProjectID    string                    `json:"projectId"`
+	DisplayName  string                    `json:"displayName"`
+	Prompt       string                    `json:"prompt"`
+	Kind         string                    `json:"kind" enum:"worker,orchestrator"`
+	Harness      string                    `json:"harness,omitempty"`
+	Model        string                    `json:"model,omitempty"`
+	Mode         string                    `json:"mode,omitempty"`
+	Effort       string                    `json:"effort,omitempty"`
+	TemplateID   string                    `json:"templateId"`
+	UseCase      string                    `json:"useCase"`
+	RRule        string                    `json:"rrule"`
+	Timezone     string                    `json:"timezone"`
+	Enabled      bool                      `json:"enabled"`
+	SavedAt      time.Time                 `json:"savedAt"`
 }
 
 // ListAutomationVersionsResponse returns newest revisions first.
@@ -2689,53 +2690,55 @@ type ListAutomationRunsQuery struct {
 
 // CreateAutomationRequest is the body accepted when creating an automation.
 type CreateAutomationRequest struct {
-	ApprovalMode string `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
-	UseMemories  bool   `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
-	MemoryScope  string `json:"memoryScope,omitempty" description:"Reviewed host or project source when AO memories are enabled."`
-	Target       string `json:"target,omitempty" enum:"project,standalone,worktree"`
-	AccountID    string `json:"accountId,omitempty"`
-	RequestID    string `json:"requestId,omitempty" maxLength:"128" description:"Required for standalone and worktree writes. Replay the same request with this ID to recover its original response."`
-	ProjectID    string `json:"projectId,omitempty" description:"Required for project and worktree targets. Omit for standalone."`
-	DisplayName  string `json:"displayName"`
-	Prompt       string `json:"prompt"`
-	UseCase      string `json:"useCase,omitempty" enum:"pr_review,issue_triage,repo_digest,ci_triage,release_notes,security_audit,dependency_maintenance,docs_maintenance,other,unknown"`
-	TemplateID   string `json:"templateId,omitempty" enum:"custom,daily_pr_review_v1,daily_issue_triage_v1,weekly_release_notes_v1"`
-	Kind         string `json:"kind" enum:"worker,orchestrator"`
-	Harness      string `json:"harness,omitempty"`
-	RRule        string `json:"rrule,omitempty"`
-	Cron         string `json:"cron,omitempty"`
-	Timezone     string `json:"timezone"`
-	Enabled      *bool  `json:"enabled,omitempty"`
-	Model        string `json:"model,omitempty"`
-	Mode         string `json:"mode,omitempty"`
-	Effort       string `json:"effort,omitempty"`
+	Trigger      *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
+	ApprovalMode string                    `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
+	UseMemories  bool                      `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
+	MemoryScope  string                    `json:"memoryScope,omitempty" description:"Reviewed host or project source when AO memories are enabled."`
+	Target       string                    `json:"target,omitempty" enum:"project,standalone,worktree"`
+	AccountID    string                    `json:"accountId,omitempty"`
+	RequestID    string                    `json:"requestId,omitempty" maxLength:"128" description:"Required for standalone and worktree writes. Replay the same request with this ID to recover its original response."`
+	ProjectID    string                    `json:"projectId,omitempty" description:"Required for project and worktree targets. Omit for standalone."`
+	DisplayName  string                    `json:"displayName"`
+	Prompt       string                    `json:"prompt"`
+	UseCase      string                    `json:"useCase,omitempty" enum:"pr_review,issue_triage,repo_digest,ci_triage,release_notes,security_audit,dependency_maintenance,docs_maintenance,other,unknown"`
+	TemplateID   string                    `json:"templateId,omitempty" enum:"custom,daily_pr_review_v1,daily_issue_triage_v1,weekly_release_notes_v1"`
+	Kind         string                    `json:"kind" enum:"worker,orchestrator"`
+	Harness      string                    `json:"harness,omitempty"`
+	RRule        string                    `json:"rrule,omitempty"`
+	Cron         string                    `json:"cron,omitempty"`
+	Timezone     string                    `json:"timezone,omitempty" description:"Required for timers."`
+	Enabled      *bool                     `json:"enabled,omitempty"`
+	Model        string                    `json:"model,omitempty"`
+	Mode         string                    `json:"mode,omitempty"`
+	Effort       string                    `json:"effort,omitempty"`
 }
 
 // UpdateAutomationRequest is the partial body accepted when updating an automation.
 type UpdateAutomationRequest struct {
-	ApprovalMode     *string `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
-	UseMemories      *bool   `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
-	MemoryScope      *string `json:"memoryScope,omitempty" description:"Reviewed host or project source when AO memories are enabled."`
-	RequestID        string  `json:"requestId,omitempty" maxLength:"128" description:"Required for standalone and worktree writes. Replay the same request with this ID to recover its original response."`
-	AccountID        *string `json:"accountId,omitempty"`
-	ExpectedRevision *int64  `json:"expectedRevision,omitempty" minimum:"1" description:"Reject a stale save with HTTP 409. Omit for legacy clients."`
-	DisplayName      *string `json:"displayName,omitempty"`
-	Prompt           *string `json:"prompt,omitempty"`
-	UseCase          *string `json:"useCase,omitempty" enum:"pr_review,issue_triage,repo_digest,ci_triage,release_notes,security_audit,dependency_maintenance,docs_maintenance,other,unknown"`
-	Kind             *string `json:"kind,omitempty" enum:"worker,orchestrator"`
-	Harness          *string `json:"harness,omitempty"`
-	RRule            *string `json:"rrule,omitempty"`
-	Cron             *string `json:"cron,omitempty"`
-	Timezone         *string `json:"timezone,omitempty"`
-	Enabled          *bool   `json:"enabled,omitempty"`
-	Model            *string `json:"model,omitempty"`
-	Mode             *string `json:"mode,omitempty"`
-	Effort           *string `json:"effort,omitempty"`
+	Trigger          *domain.AutomationTrigger `json:"trigger,omitempty" description:"Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
+	ApprovalMode     *string                   `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
+	UseMemories      *bool                     `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
+	MemoryScope      *string                   `json:"memoryScope,omitempty" description:"Reviewed host or project source when AO memories are enabled."`
+	RequestID        string                    `json:"requestId,omitempty" maxLength:"128" description:"Required for standalone and worktree writes. Replay the same request with this ID to recover its original response."`
+	AccountID        *string                   `json:"accountId,omitempty"`
+	ExpectedRevision *int64                    `json:"expectedRevision,omitempty" minimum:"1" description:"Reject a stale save with HTTP 409. Omit for legacy clients."`
+	DisplayName      *string                   `json:"displayName,omitempty"`
+	Prompt           *string                   `json:"prompt,omitempty"`
+	UseCase          *string                   `json:"useCase,omitempty" enum:"pr_review,issue_triage,repo_digest,ci_triage,release_notes,security_audit,dependency_maintenance,docs_maintenance,other,unknown"`
+	Kind             *string                   `json:"kind,omitempty" enum:"worker,orchestrator"`
+	Harness          *string                   `json:"harness,omitempty"`
+	RRule            *string                   `json:"rrule,omitempty"`
+	Cron             *string                   `json:"cron,omitempty"`
+	Timezone         *string                   `json:"timezone,omitempty"`
+	Enabled          *bool                     `json:"enabled,omitempty"`
+	Model            *string                   `json:"model,omitempty"`
+	Mode             *string                   `json:"mode,omitempty"`
+	Effort           *string                   `json:"effort,omitempty"`
 }
 
 // AutomationRunSummaryResponse is the latest-run projection attached to a definition.
 type AutomationRunSummaryResponse struct {
-	Source        string     `json:"source,omitempty" enum:"scheduled,manual,retry"`
+	Source        string     `json:"source,omitempty" enum:"scheduled,manual,retry,event"`
 	AttemptCount  int64      `json:"attemptCount,omitempty"`
 	StopRequested bool       `json:"stopRequested,omitempty"`
 	Held          bool       `json:"held,omitempty" description:"Resolve by release or skip before resuming."`
@@ -2752,6 +2755,7 @@ type AutomationRunSummaryResponse struct {
 
 // AutomationResponse is the API representation of an automation definition.
 type AutomationResponse struct {
+	Trigger      *domain.AutomationTrigger     `json:"trigger,omitempty" description:"Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription."`
 	ApprovalMode string                        `json:"approvalMode,omitempty" description:"Explicit unattended policy from agents. Codex default grants Full access."`
 	UseMemories  bool                          `json:"useMemories,omitempty" description:"Opt into AO memories. Off by default."`
 	MemoryScope  string                        `json:"memoryScope,omitempty" description:"Reviewed host or project source when AO memories are enabled."`
@@ -2818,7 +2822,7 @@ type AutomationRetryResponse struct {
 
 // AutomationRunResponse is the API representation of one occurrence.
 type AutomationRunResponse struct {
-	Source         string                         `json:"source,omitempty" enum:"scheduled,manual,retry"`
+	Source         string                         `json:"source,omitempty" enum:"scheduled,manual,retry,event"`
 	RequestID      string                         `json:"requestId,omitempty"`
 	RetryOf        string                         `json:"retryOf,omitempty"`
 	RetryContext   *AutomationRetryResponse       `json:"retryContext,omitempty"`
@@ -5336,4 +5340,27 @@ type InboxResponse struct {
 	ActivitySnapshot string                   `json:"activitySnapshot,omitempty" description:"Database epoch and committed Activity revision for this project, including unloaded pages."`
 	Entries          []workflowsvc.InboxEntry `json:"entries"`
 	HasMore          bool                     `json:"hasMore"`
+}
+
+// AutomationSourcesResponse lists the event sources registered on this host.
+type AutomationSourcesResponse struct {
+	Sources []domain.EventCatalogEntry `json:"sources"`
+}
+
+// PreviewEventsRequest carries user-supplied examples only.
+type PreviewEventsRequest struct {
+	Trigger      domain.AutomationTrigger `json:"trigger"`
+	AutomationID domain.AutomationID      `json:"automationId,omitempty" description:"Include this definition in origin loop detection."`
+	Samples      []domain.SourceEvent     `json:"samples"`
+}
+
+// PreviewEventsResponse returns one decision per sample in input order.
+type PreviewEventsResponse struct {
+	Decisions []domain.EventDecision `json:"decisions"`
+}
+
+// AutomationChecksResponse pages through committed event decisions.
+type AutomationChecksResponse struct {
+	Checks     []domain.EventCheck `json:"checks"`
+	NextCursor string              `json:"nextCursor,omitempty"`
 }

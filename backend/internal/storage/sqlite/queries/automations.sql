@@ -1,8 +1,8 @@
 -- name: InsertAutomation :exec
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, account_id, target, approval_mode, use_memories, memory_scope
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, account_id, target, approval_mode, use_memories, memory_scope, event_trigger
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetAutomation :one
 SELECT * FROM automations
@@ -25,7 +25,7 @@ WHERE (sqlc.arg(archived) AND archived_at IS NOT NULL OR NOT sqlc.arg(archived) 
 
 -- name: UpdateAutomation :one
 UPDATE automations
-SET approval_mode=sqlc.arg(approval_mode), use_memories=sqlc.arg(use_memories), memory_scope=sqlc.arg(memory_scope),
+SET event_trigger=sqlc.arg(event_trigger), approval_mode=sqlc.arg(approval_mode), use_memories=sqlc.arg(use_memories), memory_scope=sqlc.arg(memory_scope),
     account_id = sqlc.arg(account_id), display_name = sqlc.arg(display_name), prompt = sqlc.arg(prompt),
     kind = sqlc.arg(kind), harness = sqlc.arg(harness), model = sqlc.arg(model),
     mode = sqlc.arg(mode), effort = sqlc.arg(effort), rrule_text = sqlc.arg(rrule_text),
@@ -59,12 +59,12 @@ DELETE FROM automations WHERE id = ? AND target='project';
 -- name: AdvanceAutomationSchedule :execrows
 UPDATE automations
 SET last_run_at = ?, next_run_at = ?
-WHERE automations.id = ? AND revision = ? AND enabled = 1 AND next_run_at = sqlc.arg(expected_next)
+WHERE automations.id = ? AND revision = ? AND event_trigger='' AND enabled = 1 AND next_run_at = sqlc.arg(expected_next)
   AND (target='standalone' OR EXISTS (SELECT 1 FROM projects p WHERE p.id = automations.project_id AND p.archived_at IS NULL));
 
 -- name: ListDueAutomations :many
 SELECT * FROM automations
-WHERE enabled = 1 AND next_run_at <= ?
+WHERE event_trigger='' AND enabled = 1 AND next_run_at <= ?
   AND (target='standalone' OR EXISTS (SELECT 1 FROM projects p WHERE p.id = automations.project_id AND p.archived_at IS NULL))
 ORDER BY next_run_at, id
 LIMIT ?;
@@ -82,7 +82,7 @@ INSERT INTO automation_runs (
           (SELECT revision FROM automations WHERE id = sqlc.arg(automation_id)),
           (SELECT target='standalone' FROM automations WHERE id = sqlc.arg(automation_id)),
           (SELECT CASE WHEN target='worktree' THEN project_id ELSE '' END FROM automations WHERE id=sqlc.arg(automation_id)))
-ON CONFLICT (automation_id, scheduled_for) WHERE source='scheduled' DO NOTHING;
+ON CONFLICT (automation_id, scheduled_for) WHERE source='scheduled' AND event_input='' DO NOTHING;
 
 -- name: GetAutomationRun :one
 SELECT * FROM automation_runs
@@ -95,7 +95,7 @@ ORDER BY scheduled_for, id;
 
 -- name: GetAutomationRunByOccurrence :one
 SELECT * FROM automation_runs
-WHERE automation_id = ? AND scheduled_for = ? AND source='scheduled';
+WHERE automation_id = ? AND scheduled_for = ? AND source='scheduled' AND event_input='';
 
 -- name: ListAutomationRuns :many
 SELECT * FROM automation_runs
@@ -248,10 +248,10 @@ RETURNING *;
 
 -- name: QueueAutomationRequest :one
 INSERT INTO automation_runs (id, automation_id, scheduled_for, status, created_at, updated_at,
-    revision, standalone, worktree_project_id, source, request_id, retry_of, retry_context)
+    revision, standalone, worktree_project_id, source, request_id, retry_of, retry_context, event_input)
 SELECT sqlc.arg(run_id), a.id, sqlc.arg(now), 'pending', sqlc.arg(now), sqlc.arg(now),
     a.revision, a.target='standalone', CASE WHEN a.target='worktree' THEN a.project_id ELSE '' END,
-    sqlc.arg(source), sqlc.arg(request_id), sqlc.narg(retry_of), sqlc.arg(retry_context)
+    sqlc.arg(source), sqlc.arg(request_id), sqlc.narg(retry_of), sqlc.arg(retry_context), sqlc.arg(event_input)
 FROM automations a
 WHERE a.id=sqlc.arg(automation_id) AND a.revision=sqlc.arg(revision) AND a.archived_at IS NULL
     AND (a.target='standalone' OR EXISTS (SELECT 1 FROM projects p WHERE p.id=a.project_id AND p.archived_at IS NULL))

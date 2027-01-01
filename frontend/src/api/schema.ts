@@ -861,6 +861,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/automations/{automationId}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read event decisions and skip reasons newest first */
+        get: operations["listAutomationChecks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/automations/{automationId}/restore": {
         parameters: {
             query?: never;
@@ -1031,6 +1048,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/automations/events/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Evaluate supplied samples without polling, saving or dispatching */
+        post: operations["previewAutomationEvents"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/automations/preview": {
         parameters: {
             query?: never;
@@ -1057,6 +1091,23 @@ export interface paths {
         };
         /** Page through host runs newest insertion first using an exclusive cursor */
         get: operations["listHostAutomationRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List registered event sources, scopes, fields, required predicates and health */
+        get: operations["listAutomationSources"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6770,6 +6821,10 @@ export interface components {
             /** @description Use target worktree with a projectId and a scheduled Chat agent. Each run fetches the configured default branch for the root and every registered child. Local changes are discarded. */
             worktree: boolean;
         };
+        AutomationChecksResponse: {
+            checks: components["schemas"]["EventCheck"][];
+            nextCursor?: string;
+        };
         AutomationControlRequest: {
             /** @description Required for stop, retry, release and skip. Copy the selected run's attemptCount. */
             expectedAttempt?: null | number;
@@ -6842,6 +6897,8 @@ export interface components {
             /** @enum {string} */
             templateId: "custom" | "daily_pr_review_v1" | "daily_issue_triage_v1" | "weekly_release_notes_v1";
             timezone: string;
+            /** @description Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription. */
+            trigger?: components["schemas"]["AutomationTrigger"];
             /** Format: date-time */
             updatedAt: string;
             /** @enum {string} */
@@ -6899,7 +6956,7 @@ export interface components {
             scheduledFor: string;
             sessionId?: string;
             /** @enum {string} */
-            source?: "scheduled" | "manual" | "retry";
+            source?: "scheduled" | "manual" | "retry" | "event";
             stage?: string;
             /** Format: date-time */
             startedAt?: null | string;
@@ -6924,13 +6981,25 @@ export interface components {
             scheduledFor: string;
             sessionId?: string;
             /** @enum {string} */
-            source?: "scheduled" | "manual" | "retry";
+            source?: "scheduled" | "manual" | "retry" | "event";
             stage?: string;
             /** Format: date-time */
             startedAt?: null | string;
             /** @enum {string} */
             status: "pending" | "spawning" | "running" | "completed" | "failed" | "cancelled" | "skipped";
             stopRequested?: boolean;
+        };
+        AutomationSourcesResponse: {
+            sources: components["schemas"]["EventCatalogEntry"][];
+        };
+        AutomationTrigger: {
+            filters?: components["schemas"]["EventPredicate"][];
+            /** @enum {string} */
+            kind: "timer" | "event";
+            /** @enum {string} */
+            match?: "all" | "any";
+            scope?: string;
+            source?: string;
         };
         AutomationTurnResponse: {
             /** @description At most 16 KiB of the assigned turn's final answer. */
@@ -6975,6 +7044,8 @@ export interface components {
             target?: "project" | "standalone" | "worktree";
             templateId: string;
             timezone: string;
+            /** @description Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription. */
+            trigger?: components["schemas"]["AutomationTrigger"];
             useCase: string;
             /** @description Opt into AO memories. Off by default. */
             useMemories?: boolean;
@@ -8575,7 +8646,10 @@ export interface components {
             target?: "project" | "standalone" | "worktree";
             /** @enum {string} */
             templateId?: "custom" | "daily_pr_review_v1" | "daily_issue_triage_v1" | "weekly_release_notes_v1";
-            timezone: string;
+            /** @description Required for timers. */
+            timezone?: string;
+            /** @description Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription. */
+            trigger?: components["schemas"]["AutomationTrigger"];
             /** @enum {string} */
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown";
             /** @description Opt into AO memories. Off by default. */
@@ -8992,6 +9066,49 @@ export interface components {
             providerAttribution: "observed" | "inferred" | "mixed";
             /** Format: int64 */
             totalNanos: number;
+        };
+        EventCatalogEntry: {
+            health: components["schemas"]["SourceHealth"];
+            source: components["schemas"]["EventSource"];
+        };
+        EventCheck: {
+            /** Format: date-time */
+            checkedAt: string;
+            eventId: string;
+            reason: string;
+            /** Format: int64 */
+            revision: number;
+            runId?: string;
+            /** Format: int64 */
+            sequence: number;
+            stream: string;
+        };
+        EventDecision: {
+            matched: boolean;
+            reason: string;
+        };
+        EventField: {
+            name: string;
+            operators: string[];
+            /** @enum {string} */
+            type: "text" | "integer" | "boolean";
+        };
+        EventPredicate: {
+            field: string;
+            /** @enum {string} */
+            operator: "equals" | "differs" | "contains";
+            value: components["schemas"]["EventValue"];
+        };
+        EventSource: {
+            fields: components["schemas"]["EventField"][];
+            id: string;
+            required?: components["schemas"]["EventPredicate"][];
+            scope: string;
+        };
+        EventValue: {
+            boolean?: null | boolean;
+            integer?: null | number;
+            text?: null | string;
         };
         ExitAgentResponse: {
             ok: boolean;
@@ -9767,6 +9884,15 @@ export interface components {
             timezone: string;
             /** @description Scheduling instructions supplied alongside the normal Chat instructions. */
             workerInstructions?: string;
+        };
+        PreviewEventsRequest: {
+            /** @description Include this definition in origin loop detection. */
+            automationId?: string;
+            samples: components["schemas"]["SourceEvent"][];
+            trigger: components["schemas"]["AutomationTrigger"];
+        };
+        PreviewEventsResponse: {
+            decisions: components["schemas"]["EventDecision"][];
         };
         PrewarmChatAgentResponse: {
             /** @description Agent adapter identifier whose Chat check was started. */
@@ -11057,6 +11183,25 @@ export interface components {
             state: string;
             text: string;
         };
+        SourceEvent: {
+            fields: {
+                [key: string]: components["schemas"]["EventValue"];
+            } | null;
+            id: string;
+            /** Format: date-time */
+            occurredAt: string;
+            origin?: string[];
+        };
+        SourceHealth: {
+            /** Format: date-time */
+            checkedAt?: null | string;
+            failure?: string;
+            /** Format: int64 */
+            gaps: number;
+            more: boolean;
+            /** Format: date-time */
+            succeededAt?: null | string;
+        };
         SpawnOrchestratorRequest: {
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
@@ -11583,6 +11728,8 @@ export interface components {
             requestId?: string;
             rrule?: null | string;
             timezone?: null | string;
+            /** @description Event subscriptions exclude timer fields. Timer is the default. Use kind timer and a schedule to replace an event subscription. */
+            trigger?: components["schemas"]["AutomationTrigger"];
             /** @enum {null|string} */
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown" | null;
             /** @description Opt into AO memories. Off by default. */
@@ -15925,6 +16072,77 @@ export interface operations {
             };
         };
     };
+    listAutomationChecks: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Automation identifier. */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationChecksResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     restoreAutomation: {
         parameters: {
             query?: never;
@@ -16667,6 +16885,75 @@ export interface operations {
             };
         };
     };
+    previewAutomationEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewEventsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewEventsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     previewAutomation: {
         parameters: {
             query?: never;
@@ -16755,6 +17042,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListAutomationRunsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listAutomationSources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationSourcesResponse"];
                 };
             };
             /** @description Bad Request */

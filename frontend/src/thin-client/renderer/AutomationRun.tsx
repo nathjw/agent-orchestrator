@@ -19,7 +19,7 @@ import { cn } from "../../renderer/lib/utils";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { useArchivedProjects } from "./Archive";
 import { runDetailOptions, terminal, type Automation, type HistoryRun, type Run, type RunDetail } from "./automation-queries";
-import { Loading, ReadError, rowClass, schedule, time, timestamp } from "./AutomationShared";
+import { eventSummary, Loading, ReadError, rowClass, schedule, time, timestamp } from "./AutomationShared";
 import { memoryLabel, policyLabel } from "./automation-draft";
 import { SavedSettings } from "./AutomationVersions";
 import { InspectionMarkdown } from "./inspection-content";
@@ -131,8 +131,8 @@ function Timeline({ run, detail }: { run: HistoryRun; detail?: RunDetail }) {
 		<h2 className="font-semibold">What happened</h2>
 		<ol className="space-y-4 text-xs text-muted-foreground [&_li]:flex [&_li]:gap-2 [&_strong]:block [&_strong]:text-sm [&_strong]:text-foreground [&_svg]:size-4 [&_svg]:shrink-0">
 			<li><CalendarClock /><div>
-				<strong>Scheduled · {when(run.scheduledFor)}</strong>
-				{settings ? <>{schedule(settings.rrule)} · {settings.timezone} · v{settings.revision}</> : <>Original schedule unavailable{run.revision && " · v" + run.revision}</>}
+				<strong>{run.source === "event" ? "Event matched" : "Scheduled"} · {when(run.scheduledFor)}</strong>
+				{settings ? <>{settings.trigger?.kind === "event" ? eventSummary(settings.trigger) : `${schedule(settings.rrule)} · ${settings.timezone}`} · v{settings.revision}</> : <>Original schedule unavailable{run.revision && " · v" + run.revision}</>}
 			</div></li>
 			<li><History /><div>
 				<strong>Attempts · {run.attemptCount ?? "Unavailable"}</strong>

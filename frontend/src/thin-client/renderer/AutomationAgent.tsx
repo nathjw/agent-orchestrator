@@ -14,6 +14,7 @@ import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { memoryLabel, policies, policyLabel, type Agent } from "./automation-draft";
 import { control, field } from "./AutomationSchedule";
 import { SessionApprovalPicker } from "./SessionInterfacePicker";
+import type { Automation } from "./automation-queries";
 import type { useAutomationAgent } from "./useAutomationAgent";
 
 export function AgentFields({ hostId, projectId, agent, selection, change, switchAgent, disabled }: {
@@ -91,11 +92,12 @@ export function AgentFields({ hostId, projectId, agent, selection, change, switc
 }
 
 export function AgentSummary({ agent, account, projectId, instructions }: {
-	agent: Partial<Agent> & { prompt: string };
+	agent: Partial<Agent> & Pick<Automation, "prompt" | "trigger">;
 	account?: string;
 	projectId?: string;
 	instructions?: string;
 }) {
+	const event = agent.trigger?.kind === "event" ? agent.trigger : undefined;
 	const identity = <div className="space-y-3">
 		<div className="flex gap-2"><Bot /><div>
 			<strong>{agent.harness ? agentLabel(agent.harness) : "Choose an agent"} · {account || agent.accountId || "Default login"}</strong>
@@ -118,12 +120,13 @@ export function AgentSummary({ agent, account, projectId, instructions }: {
 			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
 				<DialogTitle className={settingsDialogHeaderClass}>Agent brief</DialogTitle>
 				<div className={settingsDialogBodyClass + " [overflow-wrap:anywhere]"}>
-					<DialogDescription>Each run receives your instructions and its schedule details.</DialogDescription>
+					<DialogDescription>{event ? "Each matching event starts a run with your instructions." : "Each run receives your instructions and its schedule details."}</DialogDescription>
 					{identity}
 					<strong>Your instructions</strong>
 					<p className="select-text whitespace-pre-wrap [overflow-wrap:anywhere]">{agent.prompt.trim()}</p>
 					<strong className="border-t pt-4">Added by AO</strong>
-					<p>AO supplies the run ID, automation ID, saved revision, scheduled instant and time zone as untrusted data.</p>
+					{event ? <p>AO supplies the run ID, automation ID, saved revision and matching event from {event.source} as untrusted data.</p>
+						: <p>AO supplies the run ID, automation ID, saved revision, scheduled instant and time zone as untrusted data.</p>}
 					<p>{instructions || "Use permitted Chat tools. Register deliverables as AO artifacts. AO keeps the answer, conversation and registered artifacts. Local changes are discarded. Work items, automatic publishing, Auto Review and Auto Merge are off."}</p>
 				</div>
 				<div className={settingsDialogFooterClass}><DialogClose asChild><Button>Done</Button></DialogClose></div>

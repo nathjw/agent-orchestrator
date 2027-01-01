@@ -96,6 +96,7 @@ func applyRunControl(ctx context.Context, q *gen.Queries, req domain.AutomationR
 			if next.RetryContext == nil || (run.Status != domain.AutomationRunFailed && run.Status != domain.AutomationRunCancelled) {
 				return run, domain.ErrAutomationChanged
 			}
+			args.EventInput = run.EventInput
 			args.Source, args.RetryOf, args.RetryContext = "retry", nullableString(string(run.ID)), retryContext
 		}
 		return q.QueueAutomationRequest(ctx, args)

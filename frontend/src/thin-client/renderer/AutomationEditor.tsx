@@ -9,11 +9,12 @@ import { Input } from "../../renderer/components/ui/input";
 import { Switch } from "../../renderer/components/ui/switch";
 import { useBackNavigation } from "../../renderer/lib/back-navigation";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
+import { eventSummary } from "./AutomationShared";
 import { useAutomationAgent } from "./useAutomationAgent";
 import { AgentFields, AgentSummary } from "./AutomationAgent";
 import { control, field, multiline, ScheduleFields, Upcoming } from "./AutomationSchedule";
 import {
-	changes, describe, editable, memoryLabel, policyLabel, mutation, previewInput, rebase, scheduleError, startEditing, supported,
+	canToggle, changes, describe, editable, memoryLabel, policyLabel, mutation, previewInput, rebase, scheduleError, startEditing, supported,
 	type Draft, type Editing,
 } from "./automation-draft";
 import {
@@ -73,6 +74,7 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 	const available = online && supported(caps) && (base?.target !== "worktree" || !!caps?.worktree);
 	const options = caps ?? edit.capabilities;
 	const pausing = toggle && !draft.enabled;
+	const event = toggle && base?.trigger?.kind === "event" ? base.trigger : undefined;
 	const selection = useAutomationAgent(host, pausing ? undefined : caps, draft, edit.selecting, edit.logins);
 	// Only an existing default binding for this agent can follow a new
 	// named login. A fresh CLI choice must not silently switch billing.
@@ -85,15 +87,15 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 			initial: draft.harness ? edit.initial : { ...edit.initial, ...initial } });
 	}, [edit, draft, initial, checkingCapabilities, pending, setEdit]);
 	const stale = conflict || !!(base && current.data && current.data.revision !== base.revision);
-	const invalid = caps && scheduleError(draft, caps);
+	const invalid = caps && !event && scheduleError(draft, caps);
 	const preview = useAutomationPreview(host,
-		available && !pausing && !pending && !stale && !invalid && !loginChanged && selection.valid && caps ? previewInput(edit, caps) : undefined, base);
+		available && !event && !pausing && !pending && !stale && !invalid && !loginChanged && selection.valid && caps ? previewInput(edit, caps) : undefined, base);
 	const result = preview.isEnabled && !preview.error ? preview.data : undefined;
 	const bytes = new TextEncoder().encode(draft.prompt.trim()).length;
 	const validName = !!draft.displayName.trim() && [...draft.displayName.trim()].length <= 120;
 	const validFields = !preview.isFetching && validName && bytes > 0 && bytes <= 4096 && !!result;
-	const validBase = !base || (!!current.data && !current.error && editable(current.data) && summary.length > 0);
-	const ready = available && (pausing || (!loginChanged && !checkingCapabilities && selection.ready)) && (!!pending || (!stale && validBase && (pausing || validFields)));
+	const validBase = !base || (!!current.data && !current.error && (toggle ? canToggle(current.data) : editable(current.data)) && summary.length > 0);
+	const ready = available && (pausing || (!loginChanged && !checkingCapabilities && selection.ready)) && (!!pending || (!stale && validBase && (pausing || !!event || validFields)));
 	const change = (patch: Partial<Draft>) => {
 		if (sending.current || pending) return;
 		setError("");
@@ -168,10 +170,11 @@ export function AutomationEditor({ host, caps, checkingCapabilities, edit, setEd
 	if (toggle && base) return <>
 		<ConfirmDialog open title={pausing ? "Pause this automation?" : "Resume this automation?"}
 			description={pausing ? "No new runs will start automatically. The current run can finish. Pending runs will be held."
+				: event ? "Only new matching events will start runs. Release or skip held runs before resuming."
 				: "Only future runs will start. Release or skip held runs before resuming."}
 			busy={busy} confirmDisabled={!ready} confirmLabel={action} onConfirm={submit} onOpenChange={open => { if (!open) leave(); }}>
 			<strong>{base.displayName}</strong>
-			<p>{describe(draft)} · {draft.timezone}</p>
+			<p>{event ? eventSummary(event) : `${describe(draft)} · ${draft.timezone}`}</p>
 			{feedback}
 			{!pausing && <p>{policyLabel(draft.harness, draft.approvalMode)} · {memoryLabel(draft)} · {selection.accountLabel}</p>}
 			{result && <Upcoming preview={result} />}

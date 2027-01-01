@@ -1,0 +1,123 @@
+package domain
+
+import "time"
+
+// AutomationTrigger selects either the definition's existing timer fields or
+// an event subscription. Omitted triggers on legacy requests mean timer.
+type AutomationTrigger struct {
+	Kind    string           `json:"kind" enum:"timer,event"`
+	Source  string           `json:"source,omitempty"`
+	Scope   string           `json:"scope,omitempty"`
+	Match   string           `json:"match,omitempty" enum:"all,any"`
+	Filters []EventPredicate `json:"filters,omitempty"`
+}
+
+// EventValue has exactly one populated member. No string coercion or
+// floating point round trip of provider identifiers.
+type EventValue struct {
+	Text    *string `json:"text,omitempty"`
+	Integer *int64  `json:"integer,omitempty"`
+	Boolean *bool   `json:"boolean,omitempty"`
+}
+
+// EventPredicate compares one declared field with a literal of the same type.
+type EventPredicate struct {
+	Field    string     `json:"field"`
+	Operator string     `json:"operator" enum:"equals,differs,contains"`
+	Value    EventValue `json:"value"`
+}
+
+// EventField lists only operators the reader supports for this field.
+type EventField struct {
+	Name      string   `json:"name"`
+	Type      string   `json:"type" enum:"text,integer,boolean"`
+	Operators []string `json:"operators"`
+}
+
+// EventSource describes one host-registered stream. Required predicates always apply.
+type EventSource struct {
+	ID       string           `json:"id"`
+	Scope    string           `json:"scope"`
+	Fields   []EventField     `json:"fields"`
+	Required []EventPredicate `json:"required,omitempty"`
+}
+
+// Stream identifies the cursor and deduplication namespace. Neither part may contain @.
+func (s EventSource) Stream() string { return s.ID + "@" + s.Scope }
+
+// SourceEvent contains only safe, public data. Identity is stable across
+// overlapping pages even for late arrivals or corrected event timestamps.
+type SourceEvent struct {
+	ID         string                `json:"id"`
+	OccurredAt time.Time             `json:"occurredAt"`
+	Fields     map[string]EventValue `json:"fields"`
+	Origin     []AutomationID        `json:"origin,omitempty"`
+}
+
+// AutomationEvent binds public input to its verified source and scope.
+type AutomationEvent struct {
+	Source string `json:"source"`
+	Scope  string `json:"scope"`
+	SourceEvent
+}
+
+// EventPage advances the opaque cursor even when all observations overlap.
+// More delays the end of a baseline. Gap reports a loss of coverage.
+type EventPage struct {
+	Events     []SourceEvent
+	NextCursor string
+	More, Gap  bool
+}
+
+// SourceHealth exposes durable read outcomes without provider diagnostics or cursors.
+type SourceHealth struct {
+	CheckedAt   *time.Time `json:"checkedAt,omitempty"`
+	SucceededAt *time.Time `json:"succeededAt,omitempty"`
+	Failure     string     `json:"failure,omitempty"`
+	Gaps        int64      `json:"gaps"`
+	More        bool       `json:"more"`
+}
+
+// EventCatalogEntry combines a reader declaration with its last known health.
+type EventCatalogEntry struct {
+	Source EventSource  `json:"source"`
+	Health SourceHealth `json:"health"`
+}
+
+// SourcePosition is host-private, including in errors and diagnostics.
+type SourcePosition struct {
+	Generation int64
+	Cursor     string
+}
+
+// EventCheck records a committed match or the reason an event was skipped.
+type EventCheck struct {
+	Sequence  int64           `json:"sequence"`
+	Revision  int64           `json:"revision"`
+	Stream    string          `json:"stream"`
+	EventID   string          `json:"eventId"`
+	Reason    string          `json:"reason"`
+	RunID     AutomationRunID `json:"runId,omitempty"`
+	CheckedAt time.Time       `json:"checkedAt"`
+}
+
+// EventDecision reports the result for a preview sample.
+type EventDecision struct {
+	Reason  string `json:"reason"`
+	Matched bool   `json:"matched"`
+}
+
+// EventMatcher evaluates normalized data only. It runs inside the check
+// transaction, without reader I/O or session launch.
+type EventMatcher func(AutomationID, AutomationTrigger, AutomationEvent) (reason string, runID AutomationRunID)
+
+// AutomationRunCreation is the public metadata retained until the run
+// reader advances. It survives the removal of both run and definition.
+type AutomationRunCreation struct {
+	Sequence     int64
+	ID           AutomationRunID
+	AutomationID AutomationID
+	Source       string
+	Origin       []AutomationID
+	CreatedAt    time.Time
+}

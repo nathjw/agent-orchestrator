@@ -15,7 +15,7 @@ import (
 // cadence-only observer. Reconciliation is best effort so one malformed legacy
 // row cannot prevent daemon readiness.
 func startAutomations(ctx context.Context, store *sqlite.Store, sessions *sessionsvc.Service, cfg automationobserver.Config, gate *dispatch.Gate, agents automationsvc.AgentSettings) (*automationsvc.Service, <-chan struct{}) {
-	service := automationsvc.New(automationsvc.Deps{Store: store, Spawner: sessions, Agents: agents, Clock: cfg.Clock})
+	service := automationsvc.New(automationsvc.Deps{Readers: []automationsvc.EventReader{automationobserver.RunEvents{Store: store}}, Store: store, Spawner: sessions, Agents: agents, Clock: cfg.Clock})
 	service.DispatchGate = gate
 	if err := service.Reconcile(ctx); err != nil {
 		cfg.Logger.Warn("automation startup reconciliation completed with errors", "err", err)

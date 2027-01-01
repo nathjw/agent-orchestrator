@@ -79,6 +79,10 @@ func (s *Service) Tick(ctx context.Context, at time.Time) error {
 		}
 	}
 
+	if err := s.collectEvents(ctx, now); err != nil {
+		problems = append(problems, err)
+	}
+
 	// Claim the batch before launching anything. Each spawning claim blocks its
 	// siblings, which guarantees at most one dispatch per definition this poll.
 	claims := make([]domain.AutomationRun, 0)
@@ -105,7 +109,7 @@ func (s *Service) Tick(ctx context.Context, at time.Time) error {
 }
 
 func (s *Service) materializeDefinition(ctx context.Context, store schedulerStore, definition domain.Automation, now time.Time) error {
-	if !definition.Enabled || definition.NextRunAt.After(now) {
+	if definition.Trigger != nil || !definition.Enabled || definition.NextRunAt.After(now) {
 		return nil
 	}
 	occurrence := definition.NextRunAt.UTC()

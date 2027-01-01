@@ -25,7 +25,7 @@ import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import {
 	MissingAutomation, runDetailOptions, terminal, UnsupportedRead, useAutomation, useAutomationCapabilities, useAutomationPreview, useAutomationRejected, useAutomationRuns, useAutomations, type Automation, type Capabilities, type HistoryRun, type Run,
 } from "./automation-queries";
-import { editable, previewInput, startEditing, supported, type Editing } from "./automation-draft";
+import { canToggle, editable, previewInput, startEditing, supported, type Editing } from "./automation-draft";
 import { AutomationEditor } from "./AutomationEditor";
 import { useAutomationAgent } from "./useAutomationAgent";
 import { AgentSummary } from "./AutomationAgent";
@@ -33,7 +33,7 @@ import { Upcoming, WeekStrip } from "./AutomationSchedule";
 import { launchFailed, LinkedSession, outcome, RunButton, RunRecord } from "./AutomationRun";
 import { Versions } from "./AutomationVersions";
 import { RemoteHomeContext } from "./RemoteHome";
-import { emptyClass, Filters, Loading, ReadError, rowClass, schedule, time, timestamp } from "./AutomationShared";
+import { emptyClass, eventFilters, eventSummary, Filters, Loading, ReadError, rowClass, schedule, time, timestamp } from "./AutomationShared";
 
 const status = (item: Automation) => item.enabled ? "Active" : "Paused";
 const result = (run: Run) => run.held ? "Held" : run.status === "completed" ? "Completed · Session ended"
@@ -288,13 +288,14 @@ function Library({ host, initial: saved, save, project, reconnect, openSession }
 function ScheduleRow({ item, project, active, onClick }: {
 	item: Automation; project?: string; active?: boolean; onClick: () => void;
 }) {
-	const Icon = item.enabled ? CalendarClock : Pause;
+	const event = item.trigger?.kind === "event" ? item.trigger : undefined;
+	const Icon = !item.enabled ? Pause : event ? Zap : CalendarClock;
 	return <Pressable data-row={(project ? "list-" : "rail-") + item.id} className={cn(rowClass, active && "bg-interactive-active")}
 		aria-current={active ? "page" : undefined} onClick={onClick}>
 		<Icon className="size-4 shrink-0 text-muted-foreground" />
 		<span className="min-w-0 flex-1">
 			<span className="block truncate font-medium">{item.displayName}</span>
-			<span className="block truncate text-xs text-muted-foreground">{project && project + " · "}{schedule(item.rrule)}</span>
+			<span className="block truncate text-xs text-muted-foreground">{project && project + " · "}{event ? eventSummary(event) : schedule(item.rrule)}</span>
 		</span>
 		{project && <span className="text-xs text-muted-foreground">{status(item)}</span>}
 	</Pressable>;
@@ -327,7 +328,8 @@ function Detail({
 	const query = useAutomation(host, id);
 	const connected = host.status === "connected";
 	const item = fallback && query.data && fallback.revision > query.data.revision ? fallback : query.data ?? fallback;
-	const scheduled = !!item && editable(item);
+	const scheduled = !!item && canToggle(item);
+	const event = item?.trigger?.kind === "event" ? item.trigger : undefined;
 	const selection = useAutomationAgent(host, scheduled ? caps : undefined, item);
 	if (connected && query.error && (!item || query.error instanceof UnsupportedRead || query.error instanceof MissingAutomation)) {
 		return <ReadError error={query.error} retry={() => void query.refetch()} />;
@@ -352,7 +354,7 @@ function Detail({
 			{scheduled && <>
 				<Button variant="secondary" disabled={!canEdit || (!item.enabled && !selection.ready)}
 					onClick={() => openEditor(item, true)}>{item.enabled ? "Pause" : "Resume"}</Button>
-				<Button data-edit variant="secondary" disabled={!canEdit} onClick={() => openEditor(item)}><Pencil />Edit</Button>
+				{editable(item) && <Button data-edit variant="secondary" disabled={!canEdit} onClick={() => openEditor(item)}><Pencil />Edit</Button>}
 			</>}
 		</div>
 		{scheduled && canEdit && unavailable && <p className="text-warning">{unavailable} <Button variant="quiet" onClick={() => { selection.refresh(); void selection.refreshCapabilities(); }}>Refresh settings</Button></p>}
@@ -370,14 +372,22 @@ function Detail({
 			</TabsContent> : <div className="grid gap-6 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
 				<div className="min-w-0">
 					<TabsContent value="Overview" className="space-y-4">
-						<div className="space-y-2 rounded-xl border bg-muted/50 p-4">
+						{event ? <div className="space-y-2 rounded-xl border bg-muted/50 p-4">
+							<span className="flex items-center gap-2"><Zap className="size-4" />Event source</span>
+							<p className="select-text text-xl font-semibold">{event.source}</p>
+							<p className="text-xs text-muted-foreground">Scope · {event.scope}</p>
+							{!!event.filters?.length && <div className="border-t pt-2">
+								<p className="text-xs text-muted-foreground">{event.match === "any" ? "Match any filter" : "Match all filters"}</p>
+								{eventFilters(event).map((filter, i) => <p className="select-text whitespace-pre-wrap" key={i}>{filter}</p>)}
+							</div>}
+						</div> : <div className="space-y-2 rounded-xl border bg-muted/50 p-4">
 							<span className="flex items-center gap-2">{item.enabled ? <><CalendarClock className="size-4" />Next run</> : <><Pause className="size-4" />Paused</>}</span>
 							<p className="text-xl font-semibold">{item.enabled
 								? <time dateTime={item.nextRunAt} title={item.nextRunAt}>{time(item.nextRunAt, item.timezone, scheduled)}</time>
 								: "No upcoming runs"}</p>
 							<p className="text-xs text-muted-foreground">{item.timezone}</p>
 							{scheduled && item.enabled && caps && canEdit && selection.valid && <SavedPreview host={host} item={item} caps={caps} />}
-						</div>
+						</div>}
 						{caps?.runDetail || scheduled || target
 							? <OverviewRuns {...runProps} target={target} runsReady={runsReady} seekHistory={seekHistory} loadingCaps={loadingCaps} />
 							: <><h2 className="font-semibold">Latest run</h2>
@@ -398,12 +408,12 @@ function Detail({
 							<p className="text-xs text-muted-foreground">{item.kind === "worker" ? "Project worker" : "Orchestrator"}</p>
 						</div>
 					</div>}
-					<div className="flex items-start gap-2"><CalendarClock className="size-4 shrink-0" />
+					{!event && <div className="flex items-start gap-2"><CalendarClock className="size-4 shrink-0" />
 						<div>
 							<p className="select-text whitespace-pre-wrap">{schedule(item.rrule)}</p>
 							<p className="text-xs text-muted-foreground">{item.timezone}</p>
 						</div>
-					</div>
+					</div>}
 				</aside>
 			</div>}
 		</Tabs>

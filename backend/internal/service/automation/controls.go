@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"time"
 
@@ -214,7 +215,7 @@ func changedFields(a domain.Automation, v domain.AutomationVersion) []string {
 		{"harness", a.Harness != v.Harness}, {"model", a.Model != v.Model}, {"mode", a.Mode != v.Mode}, {"effort", a.Effort != v.Effort},
 		{"approvalMode", a.ApprovalMode != v.ApprovalMode}, {"useMemories", a.UseMemories != v.UseMemories}, {"memoryScope", a.MemoryScope != v.MemoryScope},
 		{"accountId", a.AccountID != v.AccountID}, {"useCase", a.UseCase != v.UseCase}, {"rrule", a.RRuleText != v.RRuleText},
-		{"timezone", a.Timezone != v.Timezone}, {"enabled", a.Enabled != v.Enabled},
+		{"trigger", !reflect.DeepEqual(a.Trigger, v.Trigger)}, {"timezone", a.Timezone != v.Timezone}, {"enabled", a.Enabled != v.Enabled},
 	} {
 		if field.changed {
 			changed = append(changed, field.name)

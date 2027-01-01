@@ -127,6 +127,18 @@ type Automation struct {
 	ApprovalMode string
 	UseMemories  bool
 	MemoryScope  string
+	EventTrigger string
+}
+
+type AutomationCheck struct {
+	Seq          int64
+	AutomationID string
+	Revision     int64
+	EventSeq     int64
+	Reason       string
+	RunID        string
+	CheckedAt    time.Time
+	Baseline     bool
 }
 
 type AutomationConfig struct {
@@ -151,6 +163,14 @@ type AutomationConfig struct {
 	ApprovalMode string
 	UseMemories  bool
 	MemoryScope  string
+	EventTrigger string
+}
+
+type AutomationEvent struct {
+	Seq      int64
+	Stream   string
+	Identity string
+	Payload  string
 }
 
 type AutomationRequest struct {
@@ -189,6 +209,34 @@ type AutomationRun struct {
 	StopRequested     bool
 	HoldOnRelease     bool
 	ChatTurnID        string
+	EventInput        string
+}
+
+type AutomationRunCreation struct {
+	Sequence     int64
+	ID           string
+	AutomationID string
+	Source       string
+	Origin       string
+	CreatedAt    time.Time
+}
+
+type AutomationSource struct {
+	Stream      string
+	Generation  int64
+	Cursor      string
+	CheckedAt   sql.NullTime
+	SucceededAt sql.NullTime
+	Failure     string
+	Gaps        int64
+	More        bool
+}
+
+type AutomationSubscription struct {
+	AutomationID string
+	Stream       string
+	Baseline     bool
+	Checkpoint   int64
 }
 
 type AutomationVersion struct {
@@ -213,6 +261,7 @@ type AutomationVersion struct {
 	ApprovalMode string
 	UseMemories  bool
 	MemoryScope  string
+	EventTrigger string
 }
 
 type AwakeState struct {
