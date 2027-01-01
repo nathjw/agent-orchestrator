@@ -28,9 +28,13 @@ type adapter interface {
 	host() string
 	authorize(*http.Request, string)
 	secondaryLimit([]byte) bool
-	accountPath() string
 	resource(string) (string, bool)
 	describe(resource string) domain.EventSource
+}
+
+type offsetAdapter interface {
+	adapter
+	accountPath() string
 	readPage(ctx context.Context, r *Reader, c cursor, page, limit int, token string) (decodedPage, error)
 }
 
@@ -38,13 +42,14 @@ var installed = map[string]adapter{
 	"github":         githubIssues{},
 	"github-actions": githubActions{},
 	"gitlab":         gitlabIssues{},
+	"linear":         linearAPI{},
 }
 
 type binding struct {
-	Provider   string `json:"provider"`
-	Account    int64  `json:"account"`
-	Credential string `json:"credential"`
-	Resource   string `json:"resource"`
+	Provider   string          `json:"provider"`
+	Account    json.RawMessage `json:"account"`
+	Credential string          `json:"credential"`
+	Resource   string          `json:"resource"`
 }
 
 var (
@@ -86,14 +91,25 @@ func Load(ctx context.Context, dir, hostID string, store CooldownStore) ([]*Read
 	var readers []*Reader
 	for _, b := range entries {
 		a, ok := installed[b.Provider]
-		if !ok || b.Account <= 0 || !reference.MatchString(b.Credential) {
+		if !ok || !reference.MatchString(b.Credential) {
 			return nil, errConfig
 		}
 		resource, ok := a.resource(b.Resource)
 		if !ok {
 			return nil, errConfig
 		}
-		account := strconv.FormatInt(b.Account, 10)
+		var account string
+		if b.Provider == "linear" {
+			if json.Unmarshal(b.Account, &account) != nil || !domain.ValidLinearID(account) {
+				return nil, errConfig
+			}
+		} else {
+			var id int64
+			if json.Unmarshal(b.Account, &id) != nil || id <= 0 {
+				return nil, errConfig
+			}
+			account = strconv.FormatInt(id, 10)
+		}
 		sum := sha256.Sum256([]byte(strings.Join([]string{hostID, a.host(), b.Provider, account, b.Credential, resource}, "\x00")))
 		spec := a.describe(resource)
 		spec.Scope = hex.EncodeToString(sum[:])
@@ -120,7 +136,7 @@ func Load(ctx context.Context, dir, hostID string, store CooldownStore) ([]*Read
 			}
 			repositories[filename][resource] = spec.Scope
 		}
-		readers = append(readers, &Reader{spec: spec, account: b.Account, adapter: a, repositories: repositories[filename],
+		readers = append(readers, &Reader{spec: spec, account: account, adapter: a, repositories: repositories[filename],
 			tokens: tokenFile(filepath.Join(dir, "provider-credentials", filename)),
 			budget: hosts[host], clock: time.Now})
 	}

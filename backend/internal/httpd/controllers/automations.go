@@ -19,6 +19,7 @@ import (
 
 // AutomationService defines the automation operations exposed over HTTP.
 type AutomationService interface {
+	DiscoverLinear(context.Context, string, string, string) (domain.LinearDiscovery, error)
 	DiscoverWorkflows(context.Context, string, string, int) (domain.WorkflowDiscovery, error)
 	TestSource(context.Context, string, string) (domain.SourceHealth, error)
 	ResyncSource(context.Context, string, string, int64) (domain.SourceHealth, error)
@@ -48,6 +49,7 @@ func (c *AutomationsController) Register(r chi.Router) {
 	r.Get("/automations/{automationId}/checkpoint/{name}", c.checkpoint)
 	r.Get("/automations/runs", c.feed)
 	r.Get("/automations/sources", c.sources)
+	r.Post("/automations/sources/linear", c.linear)
 	r.Post("/automations/sources/workflows", c.workflows)
 	r.Post("/automations/sources/test", c.sourceAction(false))
 	r.Post("/automations/sources/resync", c.sourceAction(true))
@@ -543,6 +545,27 @@ func (c *AutomationsController) sources(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, AutomationSourcesResponse{Sources: sources})
+}
+
+func (c *AutomationsController) linear(w http.ResponseWriter, r *http.Request) {
+	if !allowLaunchControl(w, r) {
+		return
+	}
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+		return
+	}
+	var req DiscoverLinearRequest
+	if !validAutomationBody(w, r, &req) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	result, err := c.Svc.DiscoverLinear(r.Context(), req.Scope, req.Kind, req.After)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
 }
 
 func (c *AutomationsController) workflows(w http.ResponseWriter, r *http.Request) {
