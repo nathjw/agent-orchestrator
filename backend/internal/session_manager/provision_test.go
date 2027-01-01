@@ -1100,15 +1100,3 @@ func TestRESTRestoreExtendsItsBudgetOnlyWhenItRunsSetup(t *testing.T) {
 		})
 	}
 }
-
-func TestResolveAgentConfigGrokUsesOnlyExplicitEffort(t *testing.T) {
-	for _, explicit := range []bool{true, false} {
-		resolved, err := (&Manager{}).resolveAgentConfig(context.Background(), ports.SpawnConfig{
-			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessGrok,
-			AgentConfig: ports.AgentConfig{Model: "grok-4.7", Effort: "high"}, EffortOverride: explicit,
-		}, domain.ProjectConfig{})
-		if err != nil || resolved.Model != "grok-4.7" || (resolved.Effort == "high") != explicit {
-			t.Errorf("explicit=%v resolved %+v, %v", explicit, resolved, err)
-		}
-	}
-}

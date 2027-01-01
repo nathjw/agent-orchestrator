@@ -457,3 +457,29 @@ func TestToolPrecedence_GrokPromptCorrelatesSoleInflightTool(t *testing.T) {
 		})
 	}
 }
+
+// A second prompt must not inherit the first prompt's tool: that tool's result
+// says nothing about the dialog now on screen.
+func TestToolPrecedence_GrokSecondPromptDropsEarlierCandidate(t *testing.T) {
+	m, st, _ := newManager()
+	seedSignaled(st, "mer-1", domain.ActivityActive)
+	rec := st.sessions["mer-1"]
+	rec.Harness = domain.HarnessGrok
+	st.sessions["mer-1"] = rec
+	for _, s := range []ports.ActivitySignal{
+		sig(domain.ActivityActive, "pre-tool-use", "run_terminal_command", "call-a"),
+		sig(domain.ActivityBlocked, "notification", "", ""),
+		sig(domain.ActivityActive, "pre-tool-use", "run_terminal_command", "call-b"),
+		sig(domain.ActivityBlocked, "notification", "", ""),
+		sig(domain.ActivityActive, "post-tool-use", "run_terminal_command", "call-a"),
+	} {
+		mustApply(t, m, "mer-1", s)
+	}
+	if got := stateOf(st, "mer-1"); got != domain.ActivityBlocked {
+		t.Fatalf("state after the first tool finished = %q, want blocked on the second prompt", got)
+	}
+	mustApply(t, m, "mer-1", sig(domain.ActivityIdle, "stop", "", ""))
+	if got := stateOf(st, "mer-1"); got != domain.ActivityIdle {
+		t.Fatalf("state after the turn = %q, want idle", got)
+	}
+}

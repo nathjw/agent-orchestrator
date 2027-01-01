@@ -1352,11 +1352,15 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 				f.blockedCandidate = useID
 			}
 		}
-		if harness == domain.HarnessGrok && s.ToolUseID == "" && s.ToolName == "" && len(f.inflight) == 1 {
+		if harness == domain.HarnessGrok && s.ToolUseID == "" && s.ToolName == "" {
 			// Grok's prompt notification names no tool, but it always follows the
 			// blocked tool's pre-tool-use. A sole in-flight tool is that tool.
-			for useID := range f.inflight {
-				f.blockedCandidate = useID
+			// Each notification is a new prompt, so an earlier tool never carries over.
+			f.blockedCandidate = ""
+			if len(f.inflight) == 1 {
+				for useID := range f.inflight {
+					f.blockedCandidate = useID
+				}
 			}
 		}
 		return s

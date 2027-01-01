@@ -95,10 +95,13 @@ func ensureGrokFolderTrusted(trustPath, workspacePath string, now time.Time) err
 		return nil // Leave a trust file AO cannot round-trip untouched; Grok owns the fallback dialog.
 	}
 
+	if grokFolderDeclined(existing, folder) {
+		return nil
+	}
+
 	var block bytes.Buffer
 	for _, f := range folders {
 		if grokFolderKnown(existing, f) {
-			// Any recorded decision, including a user's "no", is left alone.
 			continue
 		}
 		key, ok := grokTOMLKey(f)
@@ -161,6 +164,27 @@ func grokFolderKnown(folders map[string]any, folder string) bool {
 		}
 	}
 	return false
+}
+
+// grokFolderDeclined reports a recorded decision other than "trusted" for the
+// folder, under any path that leads to it. It covers every spelling, because
+// Grok may look up a different one from the one the user declined.
+func grokFolderDeclined(folders map[string]any, folder string) bool {
+	target := resolvedGrokFolder(folder)
+	for key, value := range folders {
+		record, _ := value.(map[string]any)
+		if trusted, _ := record["trusted"].(bool); !trusted && sameGrokFolder(resolvedGrokFolder(key), target) {
+			return true
+		}
+	}
+	return false
+}
+
+func resolvedGrokFolder(folder string) string {
+	if resolved, err := filepath.EvalSymlinks(folder); err == nil {
+		return resolved
+	}
+	return folder
 }
 
 func sameGrokFolder(a, b string) bool {

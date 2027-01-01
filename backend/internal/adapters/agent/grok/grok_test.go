@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -426,5 +427,61 @@ func TestStandingInstructionsOverTheArgumentLimitAreRefused(t *testing.T) {
 	}
 	if err := plugin.ValidatePromptTransport(context.Background(), cfg, domain.SessionModeChat); err != nil {
 		t.Errorf("Chat preflight = %v", err)
+	}
+}
+
+// An npm-installed Grok is a `#!/usr/bin/env node` script, and the daemon PATH
+// may have no Node. AO finds one for the launch from the binary it runs.
+func TestPromptFileLaunchKeepsNodeShimRunnable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("npm env-node launcher is Unix-specific")
+	}
+	home, dir := t.TempDir(), t.TempDir()
+	nodeDir := filepath.Join(home, ".nvm", "versions", "node", "v22.11.0", "bin")
+	binary, file := filepath.Join(dir, "bin", "grok"), filepath.Join(dir, "system.md")
+	for path, body := range map[string]string{
+		filepath.Join(nodeDir, "node"): "#!/bin/sh\necho node ran \"$1\"\n",
+		binary:                         "#!/usr/bin/env node\n",
+		file:                           "standing instructions\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o700); err != nil { //nolint:gosec // test executables
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	plugin := &Plugin{resolvedBinary: binary}
+	launch, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{SystemPromptFile: file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore, _, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{
+		SystemPromptFile: file, Session: ports.SessionRef{Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "native-1"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The daemon PATH: a private directory with only the tools the launcher uses.
+	tools := t.TempDir()
+	for _, tool := range []string{"cat", "env", "sh"} {
+		path, err := exec.LookPath(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(tools, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, argv := range map[string][]string{"launch": launch, "restore": restore} {
+		env := map[string]string{"PATH": tools}
+		noNode := func(string) (string, error) { return "", exec.ErrNotFound }
+		agentlaunch.AugmentRuntimePATHForLaunchBinary(context.Background(), env, argv, noNode, "")
+		cmd := exec.Command(argv[0], argv[1:]...) //nolint:forbidigo,gosec // runs the generated launcher
+		cmd.Env = []string{"PATH=" + env["PATH"]}
+		if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "node ran "+binary {
+			t.Errorf("%s with PATH %q = %q, %v", name, env["PATH"], out, err)
+		}
 	}
 }

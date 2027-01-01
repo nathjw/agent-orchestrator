@@ -248,3 +248,40 @@ func TestPreLaunchNeverTrustsHome(t *testing.T) {
 		t.Fatalf("home was trusted: %v", err)
 	}
 }
+
+// A "no" recorded under one spelling of the path covers every other.
+func TestPreLaunchKeepsDeclinedFolderDeclinedThroughSymlinks(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual := filepath.Join(root, "data", "repo")
+	if err := os.MkdirAll(actual, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []string{"code", "other"} {
+		if err := os.Symlink(filepath.Join(root, "data"), filepath.Join(root, link)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	linked, other := filepath.Join(root, "code", "repo"), filepath.Join(root, "other", "repo")
+	for _, tc := range []struct{ name, declined, workspace string }{
+		{"declined real path", actual, linked},
+		{"declined link", linked, actual},
+		{"declined another link", other, linked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grokHome := t.TempDir()
+			key, _ := grokTOMLKey(tc.declined)
+			existing := "[folders." + key + "]\ntrusted = false\n"
+			path := filepath.Join(grokHome, grokTrustedFoldersFile)
+			if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			preLaunchGrok(t, grokHome, tc.workspace)
+			if got, err := os.ReadFile(path); err != nil || string(got) != existing {
+				t.Fatalf("trust file changed to:\n%s\n%v", got, err)
+			}
+		})
+	}
+}

@@ -30,6 +30,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -266,13 +267,9 @@ func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
 // maxRulesBytes is the Linux limit on one argument, including its NUL.
 const maxRulesBytes = 128 * 1024
 
-// rulesFromFile appends the prompt file's text as --rules, which accepts
-// inline text only, then becomes Grok. tmux refuses launch commands over
-// 16 KiB, and AO's standing instructions are often longer.
-const rulesFromFile = `rules=$(cat "$1") || exit 1; shift; exec "$@" --rules "$rules"`
-
-// withRules adds AO's standing instructions to a Grok command, reading them
-// from AO's prompt file at launch where a POSIX shell is available.
+// withRules adds AO's standing instructions to a Grok command. --rules accepts
+// inline text only, so AO's prompt file is read at launch where a POSIX shell
+// is available.
 func withRules(cmd []string, inline, file string) ([]string, error) {
 	if file != "" {
 		info, err := os.Stat(file)
@@ -280,7 +277,7 @@ func withRules(cmd []string, inline, file string) ([]string, error) {
 			return nil, rulesTooLong(info.Size())
 		}
 		if err == nil && runtime.GOOS != "windows" {
-			return append([]string{"/bin/sh", "-c", rulesFromFile, "grok", file}, cmd...), nil
+			return agentlaunch.WithPromptFile(cmd, "--rules", file), nil
 		}
 		if inline == "" {
 			data, err := os.ReadFile(file) //nolint:gosec // path is AO-owned launch config
