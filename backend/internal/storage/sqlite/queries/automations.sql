@@ -251,6 +251,17 @@ UPDATE automations SET archived_at=sqlc.narg(archived_at), enabled=FALSE, revisi
 WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND (archived_at IS NULL) <> (sqlc.narg(archived_at) IS NULL)
 RETURNING *;
 
+-- name: HasCompletedAutomationAncestor :one
+-- A retry may have been finalized while its cancelled descendants still
+-- refer to the same failed original trigger.
+WITH RECURSIVE ancestors(id, retry_of, status) AS (
+    SELECT p.id, p.retry_of, p.status FROM automation_runs r
+    JOIN automation_runs p ON p.id=r.retry_of WHERE r.id=sqlc.arg(id)
+    UNION
+    SELECT p.id, p.retry_of, p.status FROM ancestors JOIN automation_runs p ON p.id=ancestors.retry_of
+)
+SELECT EXISTS (SELECT 1 FROM ancestors WHERE status='completed');
+
 -- name: QueueAutomationRequest :one
 INSERT INTO automation_runs (id, automation_id, scheduled_for, status, created_at, updated_at,
     revision, standalone, worktree_project_id, source, request_id, retry_of, retry_context, event_input)

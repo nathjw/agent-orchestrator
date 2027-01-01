@@ -356,15 +356,28 @@ func TestAutomationCheckpointAfterTurn(t *testing.T) {
 
 func TestAutomationCheckpointRetryConflict(t *testing.T) {
 	for _, tc := range []struct {
-		chained, held bool
+		name                        string
+		chained, held, intermediate bool
 	}{
-		{}, {held: true}, {chained: true}, {chained: true, held: true},
+		{name: "direct"},
+		{name: "held", held: true},
+		{name: "chained", chained: true},
+		{name: "chained-held", chained: true, held: true},
+		{name: "finalized-intermediate", chained: true, intermediate: true},
 	} {
-		t.Run(fmt.Sprintf("chained=%t/held=%t", tc.chained, tc.held), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			host := completedCheckpointTurn(t, true)
 			ctx := t.Context()
 			failCheckpointCommit(t, ctx, host.root, host.svc)
 			base := "automations/" + string(host.run.AutomationID)
+			trigger := host.run.ID
+			if tc.intermediate {
+				// Finalize a retry while its original trigger stays failed.
+				scheduleRequest(t, host.router, "POST", base+"/runs/"+string(trigger)+"/retry", `{"requestId":"first-retry","expectedRevision":1,"expectedAttempt":1}`, 200, nil)
+				host.completeTurn(t, host.run.ScheduledFor, true)
+				require.Equal(t, trigger, host.run.RetryOf)
+				failCheckpointCommit(t, ctx, host.root, host.svc)
+			}
 			route := base + "/runs/" + string(host.run.ID)
 			var queued controllers.AutomationControlResponse
 			scheduleRequest(t, host.router, "POST", route+"/retry", `{"requestId":"rerun","expectedRevision":1,"expectedAttempt":1}`, 200, &queued)
@@ -391,7 +404,7 @@ func TestAutomationCheckpointRetryConflict(t *testing.T) {
 			require.Equal(t, domain.AutomationRunPending, pending.Status)
 			require.Equal(t, parent, pending.RetryOf)
 			require.NotNil(t, pending.RetryContext)
-			require.Equal(t, host.run.ID, pending.RetryContext.OriginalRunID)
+			require.Equal(t, trigger, pending.RetryContext.OriginalRunID)
 			body := fmt.Sprintf(`{"requestId":"finish","expectedRevision":%d,"expectedAttempt":1,"expectedGeneration":0}`, revision)
 			scheduleRequest(t, host.router, "POST", route+"/retry-finalization", body, 409, nil)
 			original, err := host.svc.Detail(ctx, host.run.AutomationID, host.run.ID)
@@ -415,6 +428,16 @@ func TestAutomationCheckpointRetryConflict(t *testing.T) {
 			require.NoError(t, err)
 			require.EqualValues(t, 1, current.CheckpointGeneration)
 			require.Equal(t, host.run.Checkpoint.Outputs, current.CheckpointHead.Inputs)
+
+			// A delayed retry of the cancelled descendant must not replay
+			// the trigger after finalization wins the transaction.
+			filter := domain.AutomationRunFilter{AutomationID: host.run.AutomationID}
+			before, err := host.svc.Runs(ctx, filter)
+			require.NoError(t, err)
+			scheduleRequest(t, host.router, "POST", base+"/runs/"+queued.Run.ID+"/retry", `{"requestId":"delayed","expectedRevision":1,"expectedAttempt":0}`, 409, nil)
+			after, err := host.svc.Runs(ctx, filter)
+			require.NoError(t, err)
+			require.Equal(t, before.Total, after.Total)
 			require.Empty(t, host.calls)
 		})
 	}
@@ -490,6 +513,14 @@ func completedCheckpointTurn(t *testing.T, save bool) checkpointTurn {
 	a, err := host.svc.Create(ctx, input)
 	require.NoError(t, err)
 	now = a.NextRunAt
+	turn := checkpointTurn{checkpointRuntime: host, store: st, root: root}
+	turn.completeTurn(t, now, save)
+	return turn
+}
+
+func (host *checkpointTurn) completeTurn(t *testing.T, now time.Time, save bool) {
+	t.Helper()
+	ctx := t.Context()
 	require.NoError(t, host.svc.Tick(ctx, now))
 	var launch checkpointLaunch
 	select {
@@ -503,9 +534,9 @@ func completedCheckpointTurn(t *testing.T, save bool) checkpointTurn {
 		registerCheckpointArtifact(t, ctx, launch.cfg, rec.Metadata.ArtifactDir, "cursor.txt", "state", 200)
 	}
 	host.answers <- "done"
-	waitTurn(t, st, rec.ID)
-	run, ok, err := st.GetAutomationRun(ctx, *rec.AutomationRunID)
+	waitTurn(t, host.store, rec.ID)
+	run, ok, err := host.store.GetAutomationRun(ctx, *rec.AutomationRunID)
 	require.NoError(t, err)
 	require.True(t, ok)
-	return checkpointTurn{checkpointRuntime: host, store: st, root: root, run: run, config: launch.cfg}
+	host.run, host.config = run, launch.cfg
 }

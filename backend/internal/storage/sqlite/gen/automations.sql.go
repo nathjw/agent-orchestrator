@@ -788,6 +788,25 @@ func (q *Queries) GetRunVersion(ctx context.Context, id domain.AutomationRunID) 
 	return i, err
 }
 
+const hasCompletedAutomationAncestor = `-- name: HasCompletedAutomationAncestor :one
+WITH RECURSIVE ancestors(id, retry_of, status) AS (
+    SELECT p.id, p.retry_of, p.status FROM automation_runs r
+    JOIN automation_runs p ON p.id=r.retry_of WHERE r.id=?1
+    UNION
+    SELECT p.id, p.retry_of, p.status FROM ancestors JOIN automation_runs p ON p.id=ancestors.retry_of
+)
+SELECT EXISTS (SELECT 1 FROM ancestors WHERE status='completed')
+`
+
+// A retry may have been finalized while its cancelled descendants still
+// refer to the same failed original trigger.
+func (q *Queries) HasCompletedAutomationAncestor(ctx context.Context, id domain.AutomationRunID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasCompletedAutomationAncestor, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const hasHeldAutomationRuns = `-- name: HasHeldAutomationRuns :one
 SELECT EXISTS(SELECT 1 FROM automation_runs WHERE automation_id=? AND held)
 `
