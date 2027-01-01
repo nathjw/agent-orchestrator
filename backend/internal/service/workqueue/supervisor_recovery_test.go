@@ -236,3 +236,33 @@ func TestTerminalSupervisorResumeProtocolGrace(t *testing.T) {
 		})
 	}
 }
+
+func TestSettlementChecksAllPendingSupervisors(t *testing.T) {
+	_, st, rt, _, _, item := attentionDeliveryFixture(t)
+	retireSupervisor(t, st, item.OrchestratorID)
+	next := createSupervisor(t, st, item.ProjectID)
+	followup := func(caller domain.SessionID, suffix string) domain.CoordinationWork {
+		id := "queue-followup-" + item.ID + "-" + suffix
+		return domain.CoordinationWork{
+			ID: id, CallerSessionID: caller, TargetSessionID: item.LeadSessionID, Operation: "send",
+			Phase: "finished", Outcome: "completed", WakeState: "pending",
+			MessageMetadata: queueMessageMetadata(item, domain.MessageIntentWorkflowFollowup, id),
+		}
+	}
+	requests := []domain.CoordinationWork{followup(item.OrchestratorID, "first"), followup(next, "second")}
+	work, err := rt.checkOwnedWork(t.Context(), item, requests)
+	require.NoError(t, err)
+	require.Equal(t, "wake_pending", work.Requests.Reason)
+	require.Equal(t, requests[1].ID, work.Requests.Evidence)
+
+	retireSupervisor(t, st, next)
+	work, err = rt.checkOwnedWork(t.Context(), item, requests)
+	require.NoError(t, err)
+	require.True(t, work.Settlement().OK())
+	require.Len(t, work.Members, 1)
+	require.Equal(t, item.LeadSessionID, work.Members[0].ID)
+
+	requests[1].Outcome = "delivery_unknown"
+	_, err = rt.checkOwnedWork(t.Context(), item, requests)
+	require.ErrorContains(t, err, requests[1].ID)
+}

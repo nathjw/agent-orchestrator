@@ -23,12 +23,12 @@ type taskOperationAuthority struct {
 }
 
 func (s *Store) taskRoot(ctx context.Context, id domain.SessionID) (domain.SessionID, error) {
-	row, err := s.qr.GetSession(ctx, id)
+	parent, err := s.preparedReads.GetSessionTaskParent(ctx, id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	if err == nil && row.TaskParentID.Valid {
-		return domain.SessionID(row.TaskParentID.String), nil
+	if err == nil && parent.Valid {
+		return domain.SessionID(parent.String), nil
 	}
 	return id, nil
 }
@@ -139,7 +139,7 @@ func (s *Store) AcquireTaskObservation(ctx context.Context, id domain.SessionID,
 	if err != nil {
 		return nil, nil, err
 	}
-	row, err := s.qr.GetSession(scoped, id)
+	row, err := s.preparedReads.GetSession(scoped, id)
 	if err == nil {
 		if domain.NormalizeSessionMode(row.SessionMode) == domain.SessionModeChat {
 			if generation == "" || row.ControllerGeneration != generation {

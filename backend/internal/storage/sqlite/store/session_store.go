@@ -1523,7 +1523,7 @@ func (s *Store) ListInheritedQueueReviewers(ctx context.Context, ids []domain.Se
 
 // GetSession returns the full record for a session, or ok=false if absent.
 func (s *Store) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
-	row, err := s.qr.GetSession(ctx, id)
+	row, err := s.preparedReads.GetSession(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.SessionRecord{}, false, nil
 	}

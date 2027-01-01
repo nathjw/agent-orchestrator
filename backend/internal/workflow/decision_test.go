@@ -38,32 +38,32 @@ func TestRetiredSupervisorCallbackSettlement(t *testing.T) {
 	const id = "queue-followup-item-0123456789abcdef01234567"
 	for _, tc := range []struct {
 		name   string
-		change func(*domain.CoordinationWork, *domain.SessionRecord)
+		change func(*domain.CoordinationWork, *SettlementSession)
 		want   State
 	}{
-		{"retired replacement", func(*domain.CoordinationWork, *domain.SessionRecord) {}, Ready},
-		{"steer", func(w *domain.CoordinationWork, _ *domain.SessionRecord) { w.Operation = "steer" }, Ready},
-		{"stopped only", func(_ *domain.CoordinationWork, s *domain.SessionRecord) { s.IsTerminated = false }, Blocked},
-		{"other project", func(_ *domain.CoordinationWork, s *domain.SessionRecord) { s.ProjectID = "foreign" }, Blocked},
-		{"other caller", func(_ *domain.CoordinationWork, s *domain.SessionRecord) { s.Kind = domain.KindWorker }, Blocked},
-		{"other target", func(w *domain.CoordinationWork, _ *domain.SessionRecord) { w.TargetSessionID = "other" }, Blocked},
-		{"unrelated message", func(w *domain.CoordinationWork, _ *domain.SessionRecord) {
+		{"retired replacement", func(*domain.CoordinationWork, *SettlementSession) {}, Ready},
+		{"steer", func(w *domain.CoordinationWork, _ *SettlementSession) { w.Operation = "steer" }, Ready},
+		{"stopped only", func(_ *domain.CoordinationWork, s *SettlementSession) { s.IsTerminated = false }, Blocked},
+		{"other project", func(_ *domain.CoordinationWork, s *SettlementSession) { s.ProjectID = "foreign" }, Blocked},
+		{"other caller", func(_ *domain.CoordinationWork, s *SettlementSession) { s.Kind = domain.KindWorker }, Blocked},
+		{"other target", func(w *domain.CoordinationWork, _ *SettlementSession) { w.TargetSessionID = "other" }, Blocked},
+		{"unrelated message", func(w *domain.CoordinationWork, _ *SettlementSession) {
 			w.MessageMetadata.SourceKind = domain.MessageSourceAgent
 		}, Blocked},
-		{"unfinished", func(w *domain.CoordinationWork, _ *domain.SessionRecord) { w.Phase = "running" }, Blocked},
-		{"failure awaiting human intervention", func(w *domain.CoordinationWork, _ *domain.SessionRecord) { w.Outcome = "failed" }, Blocked},
-		{"dispatching", func(w *domain.CoordinationWork, _ *domain.SessionRecord) { w.WakeState = "dispatching" }, Blocked},
-		{"uncertain callback", func(w *domain.CoordinationWork, _ *domain.SessionRecord) { w.WakeState = "delivery_unknown" }, Unknown},
-		{"uncertain input", func(w *domain.CoordinationWork, _ *domain.SessionRecord) { w.Outcome = "delivery_unknown" }, Unknown},
+		{"unfinished", func(w *domain.CoordinationWork, _ *SettlementSession) { w.Phase = "running" }, Blocked},
+		{"failure awaiting human intervention", func(w *domain.CoordinationWork, _ *SettlementSession) { w.Outcome = "failed" }, Blocked},
+		{"dispatching", func(w *domain.CoordinationWork, _ *SettlementSession) { w.WakeState = "dispatching" }, Blocked},
+		{"uncertain callback", func(w *domain.CoordinationWork, _ *SettlementSession) { w.WakeState = "delivery_unknown" }, Unknown},
+		{"uncertain input", func(w *domain.CoordinationWork, _ *SettlementSession) { w.Outcome = "delivery_unknown" }, Unknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			caller := domain.SessionRecord{ID: "replacement", ProjectID: item.ProjectID, Kind: domain.KindOrchestrator,
-				IsTerminated: true, Activity: domain.Activity{State: domain.ActivityExited}}
+			caller := SettlementSession{ID: "replacement", ProjectID: item.ProjectID, Kind: domain.KindOrchestrator,
+				IsTerminated: true, Activity: domain.ActivityExited}
 			w := domain.CoordinationWork{ID: id, CallerSessionID: caller.ID, TargetSessionID: item.LeadSessionID, Operation: "send",
 				Phase: "finished", Outcome: "completed", WakeState: "pending",
 				MessageMetadata: &domain.MessageMetadata{RequestID: id, WorkItemID: item.ID, SourceKind: domain.MessageSourceQueue, Intent: domain.MessageIntentWorkflowFollowup}}
 			tc.change(&w, &caller)
-			if got := RequestSettlement(item, []domain.CoordinationWork{w}, []domain.SessionRecord{caller}); got.State != tc.want {
+			if got := RequestSettlement(item, []domain.CoordinationWork{w}, []SettlementSession{caller}); got.State != tc.want {
 				t.Fatalf("got %+v, want %s", got, tc.want)
 			}
 		})

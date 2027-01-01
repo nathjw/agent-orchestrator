@@ -321,6 +321,25 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)) AS INTEGER) AS task_cost_limit_reached
 FROM sessions WHERE sessions.project_id IS ? ORDER BY num;
 
+-- name: GetSessionTaskParent :one
+SELECT task_parent_id FROM sessions WHERE id = ?;
+
+-- name: ListWorkSettlementSessions :many
+-- Read members and pending callback callers in one snapshot. Use rowids
+-- so the project filter cannot turn this into a project-wide index walk.
+SELECT s.id, s.project_id, s.kind, s.task_parent_id, s.is_terminated,
+       s.activity_state, s.conversation_checkpoint_unsettled,
+       s.task_agent_locked, s.task_agent_archived, s.session_mode
+FROM sessions s NOT INDEXED
+WHERE s.project_id IS sqlc.arg(project_id) AND s.rowid IN (
+    SELECT lead.rowid FROM sessions lead WHERE lead.id = sqlc.arg(lead_id)
+    UNION ALL
+    SELECT child.rowid FROM sessions child WHERE child.task_parent_id = sqlc.arg(lead_id)
+    UNION ALL
+    SELECT caller.rowid FROM sessions caller WHERE caller.id IN (SELECT value FROM json_each(CAST(sqlc.arg(caller_ids) AS TEXT)))
+)
+ORDER BY s.num;
+
 -- name: ListTaskAgentSessions :many
 SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessions.kind, sessions.harness,
     sessions.activity_state, sessions.activity_last_at, sessions.is_terminated, sessions.branch, sessions.workspace_path,

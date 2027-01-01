@@ -8,6 +8,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 type mergeCallbackStore struct {
@@ -20,6 +21,10 @@ func (s *mergeCallbackStore) ListTaskAutoMergeWork(ctx context.Context, id domai
 }
 func (s *mergeCallbackStore) ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error) {
 	return s.db.ListSessions(ctx, project)
+}
+
+func (s *mergeCallbackStore) ListWorkSettlementSessions(ctx context.Context, project domain.ProjectID, lead domain.SessionID, callers []domain.SessionID) ([]workflow.SettlementSession, error) {
+	return s.db.ListWorkSettlementSessions(ctx, project, lead, callers)
 }
 
 func TestDirectAutoMergeRetiredChildCallback(t *testing.T) {

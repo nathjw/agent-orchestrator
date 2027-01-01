@@ -636,6 +636,17 @@ func (q *Queries) GetSessionNumFloor(ctx context.Context, idPrefix string) (int6
 	return max_num, err
 }
 
+const getSessionTaskParent = `-- name: GetSessionTaskParent :one
+SELECT task_parent_id FROM sessions WHERE id = ?
+`
+
+func (q *Queries) GetSessionTaskParent(ctx context.Context, id domain.SessionID) (sql.NullString, error) {
+	row := q.db.QueryRowContext(ctx, getSessionTaskParent, id)
+	var task_parent_id sql.NullString
+	err := row.Scan(&task_parent_id)
+	return task_parent_id, err
+}
+
 const insertSession = `-- name: InsertSession :exec
 INSERT INTO sessions (
     use_memories, task_type, id, project_id, num, issue_id, kind, harness, reviewer_harness, reviewer_agent_config, auto_review_enabled, display_name,
@@ -1715,6 +1726,76 @@ func (q *Queries) ListTurnFailureCandidates(ctx context.Context, harness domain.
 			&i.Revision,
 			&i.RuntimeLaunchID,
 			&i.NativeTranscriptPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkSettlementSessions = `-- name: ListWorkSettlementSessions :many
+SELECT s.id, s.project_id, s.kind, s.task_parent_id, s.is_terminated,
+       s.activity_state, s.conversation_checkpoint_unsettled,
+       s.task_agent_locked, s.task_agent_archived, s.session_mode
+FROM sessions s NOT INDEXED
+WHERE s.project_id IS ?1 AND s.rowid IN (
+    SELECT lead.rowid FROM sessions lead WHERE lead.id = ?2
+    UNION ALL
+    SELECT child.rowid FROM sessions child WHERE child.task_parent_id = ?2
+    UNION ALL
+    SELECT caller.rowid FROM sessions caller WHERE caller.id IN (SELECT value FROM json_each(CAST(?3 AS TEXT)))
+)
+ORDER BY s.num
+`
+
+type ListWorkSettlementSessionsParams struct {
+	ProjectID *domain.ProjectID
+	LeadID    domain.SessionID
+	CallerIds string
+}
+
+type ListWorkSettlementSessionsRow struct {
+	ID                              domain.SessionID
+	ProjectID                       *domain.ProjectID
+	Kind                            domain.SessionKind
+	TaskParentID                    sql.NullString
+	IsTerminated                    bool
+	ActivityState                   domain.ActivityState
+	ConversationCheckpointUnsettled bool
+	TaskAgentLocked                 bool
+	TaskAgentArchived               bool
+	SessionMode                     domain.SessionMode
+}
+
+// Read members and pending callback callers in one snapshot. Use rowids
+// so the project filter cannot turn this into a project-wide index walk.
+func (q *Queries) ListWorkSettlementSessions(ctx context.Context, arg ListWorkSettlementSessionsParams) ([]ListWorkSettlementSessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkSettlementSessions, arg.ProjectID, arg.LeadID, arg.CallerIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWorkSettlementSessionsRow{}
+	for rows.Next() {
+		var i ListWorkSettlementSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Kind,
+			&i.TaskParentID,
+			&i.IsTerminated,
+			&i.ActivityState,
+			&i.ConversationCheckpointUnsettled,
+			&i.TaskAgentLocked,
+			&i.TaskAgentArchived,
+			&i.SessionMode,
 		); err != nil {
 			return nil, err
 		}

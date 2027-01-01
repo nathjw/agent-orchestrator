@@ -12,6 +12,7 @@ import (
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 type readySessions struct {
@@ -50,6 +51,17 @@ func (s readyStore) ListWorkQueueOwnedRequests(context.Context, string) ([]domai
 }
 func (s readyStore) ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error) {
 	return s.agents, nil
+}
+func (s readyStore) ListWorkSettlementSessions(context.Context, domain.ProjectID, domain.SessionID, []domain.SessionID) ([]workflow.SettlementSession, error) {
+	var rows []workflow.SettlementSession
+	for _, r := range s.agents {
+		rows = append(rows, workflow.SettlementSession{
+			ID: r.ID, ProjectID: r.ProjectID, Kind: r.Kind, TaskParentID: r.TaskParentID, IsTerminated: r.IsTerminated,
+			TaskAgentLocked: r.TaskAgentLocked, TaskAgentArchived: r.TaskAgentArchived, Mode: r.Mode,
+			Activity: r.Activity.State, Checkpoint: r.Metadata.ConversationCheckpointUnsettled,
+		})
+	}
+	return rows, nil
 }
 func (s readyStore) ListCurrentHeadReviewRunsForSession(context.Context, domain.SessionID) ([]domain.CurrentHeadReviewRun, error) {
 	return s.reviews, nil
