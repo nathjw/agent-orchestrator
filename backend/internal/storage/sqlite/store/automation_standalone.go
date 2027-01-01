@@ -64,6 +64,9 @@ func (s *Store) SaveAutomationWithReceipt(ctx context.Context, req domain.Automa
 			}
 			saved, ok = rec, true
 			saved.Revision = 1
+			if saved.CheckpointName != "" {
+				saved.CheckpointHead = &domain.CheckpointManifest{Name: saved.CheckpointName, Status: "empty"}
+			}
 		case unchanged:
 			row, err := q.GetAutomation(ctx, rec.ID)
 			if err != nil || row.Revision != rec.Revision {
@@ -104,8 +107,13 @@ func (s *Store) CaptureAutomationTurn(ctx context.Context, turn domain.Automatio
 		if err != nil {
 			return err
 		}
+		turn.Artifacts = nil
+		checkpoint := automationRunFromGen(run).Checkpoint
 		for _, row := range rows {
 			a := row.SessionArtifact
+			if checkpoint != nil && (a.Path == checkpoint.Name || len(checkpoint.Outputs) > 0 && a.ID == checkpoint.Outputs[0].ArtifactID) {
+				continue
+			}
 			if a.RegisteredAt.Valid {
 				turn.Artifacts = append(turn.Artifacts, domain.AutomationArtifact{ID: a.ID, Path: a.Path})
 			}
@@ -125,7 +133,32 @@ func (s *Store) CaptureAutomationTurn(ctx context.Context, turn domain.Automatio
 func (s *Store) RecordAutomationStage(ctx context.Context, run domain.AutomationRun, stage, message string, final domain.AutomationRunStatus, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, err := s.qw.RecordAutomationStage(ctx, gen.RecordAutomationStageParams{ID: run.ID, AttemptCount: run.AttemptCount, Stage: stage, ErrorMessage: nullableString(message), UpdatedAt: now, FinalStatus: final})
+	args := gen.RecordAutomationStageParams{ID: run.ID, AttemptCount: run.AttemptCount, Stage: stage, ErrorMessage: nullableString(message), UpdatedAt: now, FinalStatus: final}
+	if run.Checkpoint != nil && final != "" {
+		return s.inTx(ctx, "settle automation checkpoint", func(q *gen.Queries) error {
+			n, err := q.RecordAutomationStage(ctx, args)
+			if err != nil || n == 0 {
+				return err
+			}
+			row, err := q.GetAutomationRun(ctx, run.ID)
+			if err != nil {
+				return err
+			}
+			m := automationRunFromGen(row).Checkpoint
+			if m == nil {
+				return domain.ErrAutomationChanged
+			}
+			if final == domain.AutomationRunCompleted {
+				if err := publishCheckpoint(ctx, q, row, m, false); err != nil {
+					return err
+				}
+			} else if m.Status != "missing" && m.Status != "superseded" {
+				m.Status = "failed"
+			}
+			return saveManifest(ctx, q, row.ID, m)
+		})
+	}
+	_, err := s.qw.RecordAutomationStage(ctx, args)
 	return err
 }
 func (s *Store) RecoverInvocationClaim(ctx context.Context, run domain.AutomationRun, now time.Time) error {

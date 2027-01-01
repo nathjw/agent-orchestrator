@@ -177,8 +177,9 @@ type FileIdentity struct {
 // SessionArtifactRegistration is a validated deliverable and the file observed
 // at its path, so registration can recognize a rename before the first scan.
 type SessionArtifactRegistration struct {
-	Path string
-	File FileIdentity
+	Checkpoint *CheckpointPin
+	Path       string
+	File       FileIdentity
 }
 
 // SameFile reports whether f and other name the same file, and both are

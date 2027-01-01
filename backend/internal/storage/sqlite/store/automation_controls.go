@@ -46,7 +46,17 @@ func (s *Store) ApplyAutomationControl(ctx context.Context, req domain.Automatio
 		if a.Revision != cmd.ExpectedRevision || a.ArchivedAt.Valid && cmd.Action != domain.AutomationRestore && cmd.Action != domain.AutomationStop {
 			return domain.ErrAutomationChanged
 		}
-		if cmd.Action == domain.AutomationArchive || cmd.Action == domain.AutomationRestore {
+		if cmd.Action == domain.AutomationResetCheckpoint {
+			if cmd.ExpectedGeneration == nil {
+				return domain.ErrAutomationChanged
+			}
+			row, err := q.AdvanceAutomationCheckpoint(ctx, gen.AdvanceAutomationCheckpointParams{ID: a.ID, CheckpointGeneration: *cmd.ExpectedGeneration, CheckpointName: a.CheckpointName, CheckpointFiles: "[]"})
+			if err != nil {
+				return err
+			}
+			saved := automationFromGen(row)
+			res.Automation = &saved
+		} else if cmd.Action == domain.AutomationArchive || cmd.Action == domain.AutomationRestore {
 			row, err := q.ArchiveAutomation(ctx, gen.ArchiveAutomationParams{ID: a.ID, Revision: a.Revision, UpdatedAt: now, ArchivedAt: sql.NullTime{Time: now, Valid: cmd.Action == domain.AutomationArchive}})
 			if err != nil {
 				return err
@@ -90,6 +100,8 @@ func applyRunControl(ctx context.Context, q *gen.Queries, req domain.AutomationR
 		retryContext = string(data)
 	}
 	switch cmd.Action {
+	case domain.AutomationRetryFinalization:
+		return retryCheckpoint(ctx, q, run, cmd, now)
 	case domain.AutomationRunNow, domain.AutomationRetryRun:
 		args := gen.QueueAutomationRequestParams{AutomationID: cmd.AutomationID, Revision: cmd.ExpectedRevision, RunID: next.ID, Now: now, RequestID: nullableString(req.ID), Source: "manual"}
 		if cmd.Action == domain.AutomationRetryRun {

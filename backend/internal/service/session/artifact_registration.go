@@ -36,12 +36,40 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, re
 		return ArtifactRegistration{}, automationForbidden()
 	}
 	dir := cmp.Or(rec.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, id))
+	var checkpoint string
+	if rec.AutomationInvocation && rec.AutomationRunID != nil {
+		st, ok := s.store.(interface {
+			GetAutomationRun(context.Context, domain.AutomationRunID) (domain.AutomationRun, bool, error)
+		})
+		if !ok {
+			return ArtifactRegistration{}, automationForbidden()
+		}
+		run, found, err := st.GetAutomationRun(ctx, *rec.AutomationRunID)
+		if err != nil || !found {
+			return ArtifactRegistration{}, automationForbidden()
+		}
+		if run.Checkpoint != nil {
+			checkpoint = run.Checkpoint.Name
+		}
+	}
 	paths := make([]string, 0, len(references))
 	registrations := make([]domain.SessionArtifactRegistration, 0, len(references))
 	for _, reference := range references {
 		registration, err := sessionartifacts.Registrable(dir, reference)
 		if err != nil {
 			return ArtifactRegistration{}, registrationError(reference, err)
+		}
+		if checkpoint != "" && registration.Path == checkpoint {
+			versions, ok := s.artifactTracker.(interface {
+				PinCheckpoint(context.Context, domain.SessionRecord, string) (*domain.CheckpointPin, error)
+			})
+			if !ok || reference != checkpoint || !workerArtifactOwner(ctx, rec) {
+				return ArtifactRegistration{}, automationForbidden()
+			}
+			registration.Checkpoint, err = versions.PinCheckpoint(ctx, rec, checkpoint)
+			if err != nil {
+				return ArtifactRegistration{}, apierr.Invalid("INVALID_CHECKPOINT_OUTPUT", "Cannot verify the checkpoint file. Use the approved name and a regular, nonempty UTF-8 file up to 256 KiB.", nil)
+			}
 		}
 		paths = append(paths, registration.Path)
 		registrations = append(registrations, registration)

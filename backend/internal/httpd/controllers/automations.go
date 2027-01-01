@@ -22,6 +22,7 @@ type AutomationService interface {
 	EventCatalog(context.Context) ([]domain.EventCatalogEntry, error)
 	PreviewEvents(domain.AutomationTrigger, domain.AutomationID, []domain.SourceEvent) ([]domain.EventDecision, error)
 	Checks(context.Context, domain.AutomationID, int64, int64) ([]domain.EventCheck, int64, error)
+	PreviewCheckpoint(context.Context, domain.AutomationID, string) (*domain.CheckpointManifest, string, error)
 	Control(context.Context, string, domain.AutomationControl) (domain.AutomationControlResult, error)
 	Feed(context.Context, int64, int64) ([]domain.AutomationRun, int64, error)
 	Detail(context.Context, domain.AutomationID, domain.AutomationRunID) (automationsvc.RunDetail, error)
@@ -41,14 +42,15 @@ type AutomationsController struct{ Svc AutomationService }
 // Register mounts the automation API routes on r.
 func (c *AutomationsController) Register(r chi.Router) {
 	r.Get("/automations", c.list)
+	r.Get("/automations/{automationId}/checkpoint/{name}", c.checkpoint)
 	r.Get("/automations/runs", c.feed)
 	r.Get("/automations/sources", c.sources)
 	r.Post("/automations/events/preview", c.previewEvents)
 	r.Get("/automations/{automationId}/checks", c.checks)
-	for _, action := range []string{domain.AutomationRunNow, domain.AutomationArchive, domain.AutomationRestore} {
+	for _, action := range []string{domain.AutomationResetCheckpoint, domain.AutomationRunNow, domain.AutomationArchive, domain.AutomationRestore} {
 		r.Post("/automations/{automationId}/"+action, c.control(action))
 	}
-	for _, action := range []string{domain.AutomationStop, domain.AutomationRetryRun, domain.AutomationRelease, domain.AutomationSkip} {
+	for _, action := range []string{domain.AutomationRetryFinalization, domain.AutomationStop, domain.AutomationRetryRun, domain.AutomationRelease, domain.AutomationSkip} {
 		r.Post("/automations/{automationId}/runs/{runId}/"+action, c.control(action))
 	}
 	r.Get("/automations/capabilities", c.capabilities)
@@ -80,7 +82,8 @@ func (c *AutomationsController) capabilities(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, AutomationCapabilitiesResponse{
-		RunControls: launchOperator(r), Worktree: true, Standalone: true, Agents: agents, RunDetail: true,
+		CheckpointMaxBytes: domain.MaxCheckpointBytes,
+		RunControls:        launchOperator(r), Worktree: true, Standalone: true, Agents: agents, RunDetail: true,
 		Kinds:              []string{string(domain.KindWorker), string(domain.KindOrchestrator)},
 		ConditionalUpdates: true, Versions: true, Preview: true, MaxPreviewCount: automationsvc.MaxPreviewCount,
 		MinimumIntervalSeconds: 60, TimezoneFormat: "IANA", RRuleInterval: true, FiniteRules: false,
@@ -109,8 +112,9 @@ func (c *AutomationsController) preview(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	result, err := c.Svc.Preview(r.Context(), automationsvc.PreviewInput{
-		ProjectID: domain.ProjectID(req.ProjectID),
-		Target:    req.Target, AccountID: req.AccountID, ApprovalMode: (*domain.PermissionMode)(req.ApprovalMode),
+		CheckpointName: req.CheckpointName,
+		ProjectID:      domain.ProjectID(req.ProjectID),
+		Target:         req.Target, AccountID: req.AccountID, ApprovalMode: (*domain.PermissionMode)(req.ApprovalMode),
 		UseMemories: req.UseMemories, MemoryScope: req.MemoryScope, Harness: (*domain.AgentHarness)(req.Harness),
 		Model: req.Model, Effort: req.Effort, AutomationID: domain.AutomationID(req.AutomationID), RRule: req.RRule, Cron: req.Cron,
 		Timezone: req.Timezone, Count: req.Count,
@@ -166,7 +170,8 @@ func (c *AutomationsController) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, err := c.Svc.Create(r.Context(), automationsvc.CreateInput{Trigger: req.Trigger,
-		Target: req.Target, RequestID: req.RequestID, AccountID: req.AccountID, ApprovalMode: domain.PermissionMode(req.ApprovalMode), UseMemories: req.UseMemories, MemoryScope: req.MemoryScope,
+		CheckpointName: req.CheckpointName,
+		Target:         req.Target, RequestID: req.RequestID, AccountID: req.AccountID, ApprovalMode: domain.PermissionMode(req.ApprovalMode), UseMemories: req.UseMemories, MemoryScope: req.MemoryScope,
 		ProjectID: domain.ProjectID(req.ProjectID), DisplayName: req.DisplayName, Prompt: req.Prompt, TemplateID: req.TemplateID, UseCase: req.UseCase,
 		Kind: domain.SessionKind(req.Kind), Harness: domain.AgentHarness(req.Harness), RRule: req.RRule,
 		Cron: req.Cron, Timezone: req.Timezone, Enabled: req.Enabled,
@@ -252,10 +257,11 @@ func (c *AutomationsController) update(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if (req.Trigger != nil || req.Enabled != nil || req.RequestID != "" || req.AccountID != nil || req.ApprovalMode != nil || req.UseMemories != nil || req.MemoryScope != nil) && !allowLaunchControl(w, r) {
+	if (req.Trigger != nil || req.CheckpointName != nil || req.ConfirmCheckpointGeneration != nil || req.Enabled != nil || req.RequestID != "" || req.AccountID != nil || req.ApprovalMode != nil || req.UseMemories != nil || req.MemoryScope != nil) && !allowLaunchControl(w, r) {
 		return
 	}
 	input := automationsvc.UpdateInput{Trigger: req.Trigger,
+		CheckpointName: req.CheckpointName, ConfirmCheckpointGeneration: req.ConfirmCheckpointGeneration,
 		RequestID: req.RequestID, AccountID: req.AccountID, ApprovalMode: (*domain.PermissionMode)(req.ApprovalMode), UseMemories: req.UseMemories, MemoryScope: req.MemoryScope,
 		ExpectedRevision: req.ExpectedRevision, UseCase: req.UseCase, Model: req.Model,
 		Mode: req.Mode, Effort: req.Effort, DisplayName: req.DisplayName,
@@ -323,6 +329,7 @@ func automationResponse(rec domain.Automation) AutomationResponse {
 		latest = &response
 	}
 	return AutomationResponse{Trigger: rec.Trigger,
+		CheckpointName: rec.CheckpointName, CheckpointGeneration: rec.CheckpointGeneration, Checkpoint: (*AutomationCheckpointResponse)(rec.CheckpointHead),
 		ArchivedAt: rec.ArchivedAt, Target: rec.Target, AccountID: rec.AccountID, ApprovalMode: string(rec.ApprovalMode), UseMemories: rec.UseMemories, MemoryScope: rec.MemoryScope,
 		Revision: rec.Revision, ID: string(rec.ID), ProjectID: string(rec.ProjectID),
 		DisplayName: rec.DisplayName, Prompt: rec.Prompt, TemplateID: rec.TemplateID,
@@ -335,7 +342,8 @@ func automationResponse(rec domain.Automation) AutomationResponse {
 }
 func automationRunSummaryResponse(run domain.AutomationRun) AutomationRunSummaryResponse {
 	response := AutomationRunSummaryResponse{
-		Source: run.Source, StopRequested: run.StopRequested, AttemptCount: run.AttemptCount,
+		Checkpoint: (*AutomationCheckpointResponse)(run.Checkpoint),
+		Source:     run.Source, StopRequested: run.StopRequested, AttemptCount: run.AttemptCount,
 		Held: run.Held, Stage: run.Stage, Revision: run.Revision, ID: string(run.ID), Status: string(run.Status),
 		ScheduledFor: run.ScheduledFor, ErrorMessage: run.ErrorMessage, StartedAt: run.StartedAt,
 		FinishedAt: run.FinishedAt,
@@ -347,7 +355,8 @@ func automationRunSummaryResponse(run domain.AutomationRun) AutomationRunSummary
 }
 func automationRunResponse(run domain.AutomationRun) AutomationRunResponse {
 	response := AutomationRunResponse{
-		Source: run.Source, RequestID: run.RequestID, RetryOf: string(run.RetryOf), ReleasedFrom: run.ReleasedFrom, StopRequested: run.StopRequested,
+		Checkpoint: (*AutomationCheckpointResponse)(run.Checkpoint),
+		Source:     run.Source, RequestID: run.RequestID, RetryOf: string(run.RetryOf), ReleasedFrom: run.ReleasedFrom, StopRequested: run.StopRequested,
 		Repositories: automationRepositories(run.Repositories),
 		Held:         run.Held, Stage: run.Stage, Revision: run.Revision, ID: string(run.ID), AutomationID: string(run.AutomationID),
 		ScheduledFor: run.ScheduledFor, Status: string(run.Status), AttemptCount: run.AttemptCount,
@@ -396,7 +405,8 @@ func encodeAutomationCursor(offset int64) string {
 
 func automationVersionResponse(v domain.AutomationVersion) AutomationVersionResponse {
 	return AutomationVersionResponse{Trigger: v.Trigger,
-		Target: v.Target, AccountID: v.AccountID, ApprovalMode: string(v.ApprovalMode), UseMemories: v.UseMemories, MemoryScope: v.MemoryScope,
+		CheckpointName: v.CheckpointName,
+		Target:         v.Target, AccountID: v.AccountID, ApprovalMode: string(v.ApprovalMode), UseMemories: v.UseMemories, MemoryScope: v.MemoryScope,
 		AutomationID: string(v.AutomationID), Revision: v.Revision, ProjectID: string(v.ProjectID), DisplayName: v.DisplayName, Prompt: v.Prompt,
 		Kind: string(v.Kind), Harness: string(v.Harness), Model: v.Model, Mode: v.Mode, Effort: v.Effort,
 		TemplateID: v.TemplateID, UseCase: v.UseCase, RRule: v.RRuleText, Timezone: v.Timezone, Enabled: v.Enabled, SavedAt: v.SavedAt,
@@ -454,7 +464,7 @@ func (c *AutomationsController) control(action string) http.HandlerFunc {
 		}
 		res, err := c.Svc.Control(r.Context(), req.RequestID, domain.AutomationControl{
 			Action: action, AutomationID: domain.AutomationID(chi.URLParam(r, "automationId")), RunID: domain.AutomationRunID(chi.URLParam(r, "runId")),
-			ExpectedRevision: req.ExpectedRevision, ExpectedAttempt: req.ExpectedAttempt, Reason: req.Reason,
+			ExpectedRevision: req.ExpectedRevision, ExpectedGeneration: req.ExpectedGeneration, ExpectedAttempt: req.ExpectedAttempt, Reason: req.Reason,
 		})
 		if err != nil {
 			envelope.WriteError(w, r, err)
@@ -561,4 +571,21 @@ func (c *AutomationsController) checks(w http.ResponseWriter, r *http.Request) {
 		res.NextCursor = encodeAutomationCursor(next)
 	}
 	envelope.WriteJSON(w, http.StatusOK, res)
+}
+
+func (c *AutomationsController) checkpoint(w http.ResponseWriter, r *http.Request) {
+	if !allowLaunchControl(w, r) {
+		return
+	}
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+		return
+	}
+	m, text, err := c.Svc.PreviewCheckpoint(r.Context(), domain.AutomationID(chi.URLParam(r, "automationId")), chi.URLParam(r, "name"))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	envelope.WriteJSON(w, http.StatusOK, AutomationCheckpointPreviewResponse{Checkpoint: AutomationCheckpointResponse(*m), Text: text})
 }

@@ -1,8 +1,8 @@
 -- name: InsertAutomation :exec
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, account_id, target, approval_mode, use_memories, memory_scope, event_trigger
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case, account_id, target, approval_mode, use_memories, memory_scope, event_trigger, checkpoint_name
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetAutomation :one
 SELECT * FROM automations
@@ -25,13 +25,18 @@ WHERE (sqlc.arg(archived) AND archived_at IS NOT NULL OR NOT sqlc.arg(archived) 
 
 -- name: UpdateAutomation :one
 UPDATE automations
-SET event_trigger=sqlc.arg(event_trigger), approval_mode=sqlc.arg(approval_mode), use_memories=sqlc.arg(use_memories), memory_scope=sqlc.arg(memory_scope),
+SET event_trigger=sqlc.arg(event_trigger), checkpoint_name=sqlc.arg(checkpoint_name),
+    checkpoint_files=CASE WHEN checkpoint_name<>sqlc.arg(checkpoint_name) THEN '[]' ELSE checkpoint_files END,
+    checkpoint_generation=checkpoint_generation+sqlc.arg(fence_checkpoint),
+    checkpoint_since=CASE WHEN sqlc.arg(fence_checkpoint)=1 THEN revision+1 ELSE checkpoint_since END,
+    approval_mode=sqlc.arg(approval_mode), use_memories=sqlc.arg(use_memories), memory_scope=sqlc.arg(memory_scope),
     account_id = sqlc.arg(account_id), display_name = sqlc.arg(display_name), prompt = sqlc.arg(prompt),
     kind = sqlc.arg(kind), harness = sqlc.arg(harness), model = sqlc.arg(model),
     mode = sqlc.arg(mode), effort = sqlc.arg(effort), rrule_text = sqlc.arg(rrule_text),
     timezone = sqlc.arg(timezone), enabled = sqlc.arg(enabled), updated_at = sqlc.arg(updated_at), use_case = sqlc.arg(use_case), revision = revision + 1,
     next_run_at = COALESCE(sqlc.narg(new_next), next_run_at)
 WHERE automations.id = sqlc.arg(id) AND automations.revision = sqlc.arg(revision) AND archived_at IS NULL
+  AND checkpoint_generation=sqlc.arg(checkpoint_generation)
   AND (automations.enabled OR NOT sqlc.arg(enabled) OR NOT EXISTS (
       SELECT 1 FROM automation_runs r WHERE r.automation_id=automations.id AND r.held))
   AND (next_run_at = sqlc.narg(expected_next) OR sqlc.narg(expected_next) IS NULL)
@@ -138,7 +143,7 @@ LIMIT 1;
 
 -- name: ClaimAutomationRun :execrows
 UPDATE automation_runs
-SET status = 'spawning', attempt_count = attempt_count + 1,
+SET checkpoint='', status = 'spawning', attempt_count = attempt_count + 1,
     claimed_at = ?, lease_expires_at = ?, error_message = NULL, updated_at = ?
 WHERE automation_runs.id = ? AND automation_runs.status = 'pending' AND NOT held
   AND NOT EXISTS (
@@ -315,3 +320,36 @@ AND EXISTS (SELECT 1 FROM conversation_turns t WHERE t.id=sqlc.arg(turn_id)
     AND t.handled_by_session_id=sqlc.arg(owner_id) AND t.handled_by_review_id IS NULL)
 AND EXISTS (SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(owner_id)
     AND s.automation_run_id=automation_runs.id AND s.automation_invocation AND NOT s.is_terminated);
+
+-- name: SetAutomationCheckpoint :exec
+UPDATE automation_runs SET checkpoint=? WHERE id=?;
+
+-- name: AdvanceAutomationCheckpoint :one
+UPDATE automations SET checkpoint_files=?, checkpoint_generation=checkpoint_generation+1
+WHERE id=? AND checkpoint_generation=? AND checkpoint_name=? AND checkpoint_name<>''
+RETURNING *;
+
+-- name: InsertAutomationCheckpointFile :exec
+INSERT INTO automation_checkpoint_files(run_id,name,ref,content) VALUES(?,?,?,?);
+
+-- name: GetAutomationCheckpointFile :one
+SELECT f.* FROM automation_checkpoint_files f JOIN automation_runs r ON r.id=f.run_id
+WHERE r.automation_id=? AND f.run_id=? AND f.name=?;
+
+-- name: RegisteredCheckpointArtifact :one
+SELECT a.id FROM session_artifacts a
+JOIN sessions s ON a.session_id=s.id
+JOIN automation_runs r ON s.automation_run_id=r.id
+JOIN session_artifact_versions v ON v.session_id=s.id AND v.path=a.path
+WHERE a.session_id=? AND a.path=? AND a.registered_at IS NOT NULL
+    AND v.version=? AND v.sha256=? AND v.size=?
+    AND r.id=? AND s.automation_invocation AND NOT s.is_terminated
+    AND r.chat_turn_id<>'' AND r.turn_result='' AND NOT r.stop_requested
+    AND r.status IN ('spawning','running') AND (r.session_id IS NULL OR r.session_id=s.id);
+
+-- name: RetryCheckpointFinalization :one
+UPDATE automation_runs SET status='completed', stage='completed', error_message=NULL, checkpoint=?, updated_at=?
+WHERE automation_runs.id=? AND status='failed' AND stage='checkpoint-finalize' AND NOT stop_requested
+    AND NOT EXISTS (SELECT 1 FROM automation_runs other WHERE other.automation_id=automation_runs.automation_id
+        AND other.status IN ('spawning','running'))
+RETURNING *;
