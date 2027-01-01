@@ -13,6 +13,9 @@ const TaskCompletionSource = "ao.task.completed"
 // WorkflowRunSource identifies GitHub Actions workflow completions.
 const WorkflowRunSource = "github.workflow.completed"
 
+const IssueOpenedSource = "github.issue.opened"
+const PullOpenedSource = "github.pull_request.opened"
+
 // LinearLabelSource identifies additions recorded in Linear issue history.
 const LinearLabelSource = "linear.issue.label.added"
 

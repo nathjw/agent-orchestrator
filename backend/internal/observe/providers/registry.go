@@ -136,9 +136,18 @@ func Load(ctx context.Context, dir, hostID string, store CooldownStore) ([]*Read
 			}
 			repositories[filename][resource] = spec.Scope
 		}
-		readers = append(readers, &Reader{spec: spec, account: account, adapter: a, repositories: repositories[filename],
+		root := &Reader{spec: spec, account: account, adapter: a, repositories: repositories[filename],
 			tokens: tokenFile(filepath.Join(dir, "provider-credentials", filename)),
-			budget: hosts[host], clock: time.Now})
+			budget: hosts[host], clock: time.Now}
+		readers = append(readers, root)
+		if spec.DiscoverWorkflows {
+			for _, opening := range []githubOpening{{}, {pull: true}} {
+				child := *root
+				child.adapter, child.spec = opening, opening.describe(resource)
+				child.spec.Resource, child.spec.Scope = resource, spec.Scope
+				readers = append(readers, &child)
+			}
+		}
 	}
 	return readers, nil
 }

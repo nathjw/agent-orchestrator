@@ -28,7 +28,7 @@ Forward only the authenticated port. Never expose the primary API.
 
 ## Outbound automation readers
 
-The daemon can watch GitHub Actions completions and issue updates on
+The daemon can watch Actions completions, new issues, new pull requests and issue updates on
 github.com, issue updates on gitlab.com and label additions in Linear
 with both clients closed.
 This is opt-in and independent of tracker intake. In the daemon data
@@ -180,6 +180,36 @@ The daemon honors `Retry-After` first. When falling back to quota resets,
 it ignores windows that report remaining capacity.
 For expired or stalled cursors, repeated changes during a history scan, or
 a sweep over 200 pages, follow the resync procedure above.
+
+### GitHub issue and pull request openings
+
+Use the [GitHub connection below](#github-actions-completions) for the allowed
+repository. Grant **Metadata read** and **Issues read** or **Pull requests read**
+for the kinds you need. Actions access is only needed for workflow events.
+These read-only triggers are independent of tracker intake.
+
+In **Automations → Trigger**, select **GitHub · Issue opened** or
+**GitHub · PR opened**, then choose the repository. **Test filters** uses
+examples. **Checks** shows each decision with its original GitHub reference.
+The first sweep establishes a baseline and skips existing items.
+
+| Source | Read permission | Filters |
+| --- | --- | --- |
+| `github.issue.opened` | `automation.github-issues.read` | `label`, `authorType` |
+| `github.pull_request.opened` | `automation.github-pulls.read` | `baseBranch`, `draft`, `authorType` |
+
+Use the repository scope from `GET /api/v1/automations/sources`. Label equality
+matches a whole name among the observed labels, with case preserved. The
+normalized text contains one name per line. Ready means `draft=false`.
+Author category is the GitHub account type when available. Missing or
+unsafe metadata cannot satisfy a filter, including a negative comparison.
+
+The host reads all states in creation order, including items closed between
+polls. Filters see the metadata at **first observation**, which may differ
+from the instant of creation. Edits, label changes, reopening, draft changes
+and merges never produce another opening. Deduplication uses the resource ID
+within each repository and kind. Deleted items and openings first visible
+outside the ten-minute overlap can be missed. Titles and bodies are excluded.
 
 ### GitHub Actions completions
 

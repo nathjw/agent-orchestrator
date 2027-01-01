@@ -216,7 +216,8 @@ func (s *Store) ListAutomationChecks(ctx context.Context, id domain.AutomationID
 		var evidence *domain.SourceEvent
 		source, _, _ := strings.Cut(r.Stream, "@")
 		switch source {
-		case domain.AOMergeSource, domain.TaskCompletionSource, domain.WorkflowRunSource, domain.LinearLabelSource:
+		case domain.AOMergeSource, domain.TaskCompletionSource, domain.WorkflowRunSource, domain.LinearLabelSource,
+			domain.IssueOpenedSource, domain.PullOpenedSource:
 			if json.Unmarshal([]byte(r.Payload), &event) == nil {
 				evidence = &event.SourceEvent
 			}
