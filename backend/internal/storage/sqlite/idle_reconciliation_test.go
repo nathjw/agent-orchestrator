@@ -301,7 +301,10 @@ func TestIdleReconciliationIndexesUpgradeAndRollback(t *testing.T) {
 		if strings.Contains(line, "SCAN w") && !strings.Contains(line, "COVERING INDEX coordination_work_queue_failures") {
 			t.Errorf("historical request scan: %s", line)
 		}
-		if strings.Contains(line, "SEARCH s ") && strings.Contains(line, "idx_sessions_project") && !strings.Contains(line, "rowid=?") {
+		// Even a covering index such as inbox_activity can scan the whole
+		// project for every completed item. All three family lookups know
+		// the exact rowids of the lead and its children.
+		if strings.HasPrefix(line, "SCAN s ") || (strings.HasPrefix(line, "SEARCH s ") && !strings.Contains(line, "rowid=?")) {
 			t.Errorf("project-wide session scan: %s", line)
 		}
 		if strings.HasPrefix(line, "SCAN i ") {

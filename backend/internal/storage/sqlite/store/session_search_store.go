@@ -1387,14 +1387,9 @@ func pathsFromFileChangeDetail(detail string) []string {
 	}
 }
 
-// SessionSearchConversationStamps returns one cheap aggregate per conversation:
-// row counts, the highest sequence in each timeline table, and the newest row
-// time.
-//
-// The sweep uses this to decide whether a conversation needs reading at all. It
-// is a single grouped query over two indexed tables rather than a per-conversation
-// read of every message and activity, which is what keeps an idle sweep cheap as
-// the archive grows.
+// SessionSearchConversationStamps checks the archive for changes before
+// loading transcript bodies. The order indexes cover counts and sequences.
+// The stamp indexes cover revision sums and full-precision update times.
 func (s *Store) SessionSearchConversationStamps(ctx context.Context) (map[string]domain.SessionSearchConversationStamp, error) {
 	stamps := map[string]domain.SessionSearchConversationStamp{}
 	rows, err := s.searchReader().QueryContext(ctx, `

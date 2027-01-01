@@ -83,7 +83,7 @@ func TestForEachNativePlanAppliesInOrder(t *testing.T) {
 		}
 	}
 	var seen []string
-	svc.forEachNativePlan(context.Background(), targets, func(plan nativePlan) bool {
+	svc.newNativePlanner().forEachNativePlan(context.Background(), targets, func(plan nativePlan) bool {
 		if plan.outcome != nativeUnsupported {
 			t.Fatalf("outcome = %v, want unsupported", plan.outcome)
 		}
@@ -99,7 +99,7 @@ func TestForEachNativePlanAppliesInOrder(t *testing.T) {
 		}
 	}
 	applied := 0
-	svc.forEachNativePlan(context.Background(), targets, func(nativePlan) bool {
+	svc.newNativePlanner().forEachNativePlan(context.Background(), targets, func(nativePlan) bool {
 		applied++
 		return applied < 5
 	})

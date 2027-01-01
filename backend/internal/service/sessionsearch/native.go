@@ -126,10 +126,21 @@ type nativePlan struct {
 	now        time.Time
 }
 
+// One planner spans all workers and pages of a single backfill or sweep.
+// Most passes resolve every path from recorded sources and never need a glob.
+type nativePlanner struct {
+	*Service
+	codexFiles func() (*codexTranscriptIndex, error)
+}
+
+func (s *Service) newNativePlanner() *nativePlanner {
+	return &nativePlanner{Service: s, codexFiles: sync.OnceValues(s.roots.indexCodexTranscripts)}
+}
+
 // planNativeSessionSafely plans one source, turning a panic while parsing its
 // provider-owned file into that source's failure: one malformed transcript
 // must not stop the daemon, and the index is derived data that can wait.
-func (s *Service) planNativeSessionSafely(ctx context.Context, target domain.SessionSearchTarget) (plan nativePlan) {
+func (s *nativePlanner) planNativeSessionSafely(ctx context.Context, target domain.SessionSearchTarget) (plan nativePlan) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			plan = nativePlan{
@@ -150,7 +161,7 @@ func (s *Service) planNativeSessionSafely(ctx context.Context, target domain.Ses
 // offset. A file whose identity or size went backwards was rewritten or
 // truncated, so the source restarts from zero instead of reading from a stale
 // offset.
-func (s *Service) planNativeSession(ctx context.Context, target domain.SessionSearchTarget) nativePlan {
+func (s *nativePlanner) planNativeSession(ctx context.Context, target domain.SessionSearchTarget) nativePlan {
 	plan := nativePlan{target: target, sourceKey: NativeSourceKey(target.Harness, string(target.ID))}
 	// OpenCode keeps its history in its own database rather than a transcript,
 	// so it is read through its own path.
@@ -182,9 +193,8 @@ func (s *Service) planNativeSession(ctx context.Context, target domain.SessionSe
 			return plan
 		}
 	}
-	// Reuse the recorded path when it still exists. Resolving from scratch globs
-	// the provider's whole transcript tree, and doing that per session on every
-	// 30-second sweep is the single most expensive thing an idle sweep can do.
+	// Prefer recorded paths so a pass with no unresolved transcripts
+	// never needs to enumerate provider directories.
 	path := ""
 	// The transcript the provider last reported is the session's current one,
 	// even when an older one is still on disk: a continuation keeps the AO
@@ -369,7 +379,7 @@ const (
 // forEachNativePlan prepares targets in parallel and calls apply with each
 // plan in the targets' order, on the calling goroutine. It stops early when
 // ctx is done or apply returns false.
-func (s *Service) forEachNativePlan(ctx context.Context, targets []domain.SessionSearchTarget, apply func(nativePlan) bool) {
+func (s *nativePlanner) forEachNativePlan(ctx context.Context, targets []domain.SessionSearchTarget, apply func(nativePlan) bool) {
 	if len(targets) == 0 {
 		return
 	}
@@ -498,7 +508,7 @@ func (s *Service) transcriptRootsFor(harness domain.AgentHarness) []string {
 // locateTranscript resolves the provider transcript for a session, preferring
 // the durable path AO recorded and falling back to the provider's own naming
 // convention. Any resolved path must stay inside the configured root.
-func (s *Service) locateTranscript(target domain.SessionSearchTarget) (string, error) {
+func (s *nativePlanner) locateTranscript(target domain.SessionSearchTarget) (string, error) {
 	if target.Harness != domain.HarnessClaudeCode && target.Harness != domain.HarnessCodex {
 		return "", nil
 	}
@@ -605,50 +615,6 @@ func claudeProjectKey(workspacePath string) string {
 		}
 	}
 	return key.String()
-}
-
-// locateCodexTranscript finds ~/.codex/sessions/**/rollout-*-<native-id>.jsonl
-// (or the archived equivalent). Codex's id is the rollout file's suffix.
-func (s *Service) locateCodexTranscript(nativeID string) (string, error) {
-	if nativeID == "" {
-		return "", nil
-	}
-	roots := []string{strings.TrimSpace(s.roots.CodexSessions), strings.TrimSpace(s.roots.CodexArchived)}
-	var candidates []string
-	for _, root := range roots {
-		if root == "" {
-			continue
-		}
-		pattern := filepath.Join(root, "*", "*", "*", "*"+nativeID+"*.jsonl")
-		matches, err := filepath.Glob(pattern)
-		if err != nil {
-			return "", err
-		}
-		candidates = append(candidates, matches...)
-	}
-	sort.Strings(candidates)
-	for _, candidate := range candidates {
-		root := ""
-		for _, configured := range roots {
-			if configured != "" && strings.HasPrefix(candidate, configured+string(filepath.Separator)) {
-				root = configured
-				break
-			}
-		}
-		if root == "" {
-			continue
-		}
-		safe, ok := withinRoot(root, candidate)
-		if !ok {
-			continue
-		}
-		info, statErr := os.Stat(safe)
-		if statErr != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		return safe, nil
-	}
-	return "", nil
 }
 
 // withinRoot refuses a path that escapes the provider root, including through a
