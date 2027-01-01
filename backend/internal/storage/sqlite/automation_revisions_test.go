@@ -392,7 +392,7 @@ func TestAutomationWorkspaceUpgrade(t *testing.T) {
 
 func TestAutomationProviderReaderUpgrade(t *testing.T) {
 	db := openForkBaselineTestDB(t)
-	require.NoError(t, goose.UpTo(db, "migrations", 20270101032324051))
+	require.NoError(t, goose.UpTo(db, "migrations", 20270101035326360))
 	forkExec(t, db, "INSERT INTO automation_sources(stream,cursor,gaps) VALUES('ao.run.created@host','12',1)")
 	require.NoError(t, migrate(db))
 	forkCount(t, db, "SELECT count(*) FROM automation_sources WHERE cursor='12' AND gaps=1 AND next_poll_at IS NULL AND NOT resync_required AND failures=0", 1)
@@ -400,7 +400,7 @@ func TestAutomationProviderReaderUpgrade(t *testing.T) {
 
 func TestAutomationProviderSweepUpgrade(t *testing.T) {
 	db := openForkBaselineTestDB(t)
-	require.NoError(t, goose.UpTo(db, "migrations", 20270101035231897))
+	require.NoError(t, goose.UpTo(db, "migrations", 20270101042423731))
 	forkExec(t, db, "INSERT INTO automation_sources(stream,cursor,more) VALUES('fixture@team','in-progress',TRUE)")
 	require.NoError(t, migrate(db))
 	forkCount(t, db, "SELECT count(*) FROM automation_sources WHERE cursor='in-progress' AND more", 1)
