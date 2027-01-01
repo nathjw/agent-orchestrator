@@ -119,9 +119,8 @@ func (s *Store) CommitAutomationPage(ctx context.Context, src domain.EventSource
 			if err != nil {
 				return err
 			}
-			if insert.ReleaseAt != "" {
-				continue
-			}
+			// Pin the revision even for deferred checks. Release updates
+			// baseline coverage and adds subscribers who joined later.
 			if err = subscribe(seq, e.Sequence); err != nil {
 				return err
 			}

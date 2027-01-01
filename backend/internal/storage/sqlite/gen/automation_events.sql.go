@@ -18,7 +18,7 @@ SELECT s.stream, s.generation, s.cursor, s.checked_at, s.succeeded_at, s.failure
     SELECT 1 FROM automation_subscriptions b WHERE b.stream=s.stream
 ) AND NOT EXISTS (
     SELECT 1 FROM automation_checks c JOIN automation_events e ON e.seq=c.event_seq
-    WHERE c.reason='' AND e.stream=s.stream
+    WHERE c.reason='' AND e.release_at='' AND e.stream=s.stream
 )
 `
 
@@ -187,7 +187,8 @@ func (q *Queries) AutomationSourceProjects(ctx context.Context) ([]domain.Projec
 }
 
 const checkpointAutomation = `-- name: CheckpointAutomation :exec
-UPDATE automation_subscriptions SET checkpoint=? WHERE automation_id=?
+UPDATE automation_subscriptions SET checkpoint=?1
+WHERE automation_id=?2 AND checkpoint<?1
 `
 
 type CheckpointAutomationParams struct {
@@ -195,6 +196,7 @@ type CheckpointAutomationParams struct {
 	AutomationID string
 }
 
+// A deferred check can finish after a later sequence.
 func (q *Queries) CheckpointAutomation(ctx context.Context, arg CheckpointAutomationParams) error {
 	_, err := q.db.ExecContext(ctx, checkpointAutomation, arg.Checkpoint, arg.AutomationID)
 	return err
@@ -400,7 +402,7 @@ SELECT c.seq, c.automation_id, c.revision, c.event_seq, c.reason, c.run_id, c.ch
 FROM automation_checks c JOIN automations a ON a.id=c.automation_id
 JOIN automation_versions v ON v.automation_id=c.automation_id AND v.revision=c.revision
 JOIN automation_events e ON e.seq=c.event_seq LEFT JOIN projects p ON p.id=a.project_id
-WHERE c.reason='' AND NOT (e.stream GLOB 'ao.task.completed@*' AND a.enabled AND a.revision=c.revision
+WHERE c.reason='' AND e.release_at='' AND NOT (e.stream GLOB 'ao.task.completed@*' AND a.enabled AND a.revision=c.revision
     AND (a.target='standalone' OR p.id IS NOT NULL AND p.archived_at IS NULL)
     AND (SELECT COUNT(*) FROM automation_runs r WHERE r.automation_id=a.id AND r.status='pending' AND r.event_input<>'') >= CAST(?1 AS INTEGER))
 ORDER BY c.seq LIMIT ?2
@@ -588,6 +590,8 @@ SELECT a.id, a.revision, ?1, b.baseline, ?2
 FROM automation_subscriptions b JOIN automations a ON a.id=b.automation_id
 WHERE b.stream=?3 AND (b.start_after=0 OR b.start_after<CAST(?4 AS INTEGER))
 ORDER BY a.id
+ON CONFLICT(automation_id,event_seq) DO UPDATE SET baseline=excluded.baseline
+WHERE automation_checks.reason=''
 `
 
 type SubscribeAutomationEventParams struct {
@@ -597,6 +601,7 @@ type SubscribeAutomationEventParams struct {
 	SourceSequence int64
 }
 
+// On release refresh baseline coverage, preserving the observed revision.
 func (q *Queries) SubscribeAutomationEvent(ctx context.Context, arg SubscribeAutomationEventParams) error {
 	_, err := q.db.ExecContext(ctx, subscribeAutomationEvent,
 		arg.EventSeq,

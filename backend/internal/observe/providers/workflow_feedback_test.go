@@ -112,6 +112,7 @@ func TestWorkflowSplitKeepsObservedAttempt(t *testing.T) {
 func TestWorkflowAfterCutoffSurvivesRerun(t *testing.T) {
 	f := newWorkflowFixture(t)
 	active := f.subscribe("active", "conclusion", "equals", "failure")
+	edited := f.subscribe("edited", "conclusion", "equals", "failure")
 	f.now = f.now.Add(-2 * time.Minute)
 	f.tick(emptyRuns)
 	a := f.subscribe("initial", "conclusion", "equals", "failure")
@@ -119,22 +120,40 @@ func TestWorkflowAfterCutoffSurvivesRerun(t *testing.T) {
 	f.tick(first)
 	b := f.subscribe("joining", "conclusion", "equals", "failure")
 	f.tick(`{"total_count":26,"workflow_runs":[`+failedRun+`]}`, first)
-	for _, sub := range []domain.Automation{active, a, b} {
+	for _, sub := range []domain.Automation{active, edited, a, b} {
 		checks, _, err := f.svc.Checks(t.Context(), sub.ID, 0, 10)
 		require.NoError(t, err)
 		require.Empty(t, checks)
 	}
+	updated, err := f.svc.Update(t.Context(), edited.ID, automation.UpdateInput{
+		RequestID: "edit", ExpectedRevision: &edited.Revision, Prompt: new("updated"),
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, updated.Revision)
+	late := f.subscribe("after-observation", "conclusion", "equals", "failure")
 	f.restart()
 	f.tick(rerunPage)
 	f.tick(rerunPage)
 	require.Equal(t, []string{"121/1"}, f.runs(a))
 	require.Equal(t, []string{"121/1"}, f.runs(active))
-	require.Empty(t, f.runs(b))
-	checks, _, err := f.svc.Checks(t.Context(), b.ID, 0, 10)
+	require.Empty(t, f.runs(edited))
+	checks, _, err := f.svc.Checks(t.Context(), edited.ID, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, checks, 2)
-	for _, check := range checks {
-		require.Equal(t, "baseline", check.Reason)
+	require.Equal(t, "121/2", checks[0].EventID)
+	require.Equal(t, updated.Revision, checks[0].Revision)
+	require.Equal(t, "121/1", checks[1].EventID)
+	require.Equal(t, edited.Revision, checks[1].Revision)
+	require.Equal(t, "edited", checks[1].Reason)
+	require.Empty(t, checks[1].RunID)
+	for _, sub := range []domain.Automation{b, late} {
+		require.Empty(t, f.runs(sub))
+		checks, _, err := f.svc.Checks(t.Context(), sub.ID, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, checks, 2)
+		for _, check := range checks {
+			require.Equal(t, "baseline", check.Reason)
+		}
 	}
 }
 

@@ -154,6 +154,9 @@ The reader splits creation intervals at GitHub’s
 The daemon records attempts returned by a split search and by page
 rechecks. Completions newer than a sweep’s cutoff stay in the journal
 until a later sweep covers them, even if a rerun replaces the attempt.
+The journal records the subscription revision when it first sees the
+attempt. Editing an active subscription before release produces an
+`edited` decision and no run. New subscribers get their own baseline.
 A saturated second requires resync. Scans share the GitHub host budget of
 60 requests per minute and can take multiple ticks. A busy workflow can
 exceed the journal limit above. The provider lists the latest attempt of
