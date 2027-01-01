@@ -127,6 +127,9 @@ func validPredicates(spec domain.EventSource, filters []domain.EventPredicate) b
 	}
 	for _, p := range filters {
 		f := field(spec, p.Field)
+		if spec.ID == domain.IssueOpenedSource && p.Field == "label" && (p.Value.Text == nil || *p.Value.Text == "" || strings.ContainsAny(*p.Value.Text, "\r\n")) {
+			return false
+		}
 		if spec.ID == domain.LinearLabelSource {
 			switch p.Field {
 			case "teamId", "statusId", "labelId", "issueId":
@@ -206,7 +209,7 @@ func validEvent(spec domain.EventSource, e domain.SourceEvent) bool {
 	return err == nil && len(data) <= 16<<10
 }
 
-func predicate(p domain.EventPredicate, e domain.SourceEvent) bool {
+func predicate(source string, p domain.EventPredicate, e domain.SourceEvent) bool {
 	v, ok := e.Fields[p.Field]
 	if !ok || valueType(v) != valueType(p.Value) {
 		return false
@@ -217,7 +220,9 @@ func predicate(p domain.EventPredicate, e domain.SourceEvent) bool {
 		if p.Operator == "contains" {
 			return strings.Contains(*v.Text, *p.Value.Text)
 		}
-		if (p.Field == "branch" || p.Field == "targetBranch") && e.BranchDigest != "" {
+		if source == domain.IssueOpenedSource && p.Field == "label" {
+			equal = slices.Contains(strings.Split(*v.Text, "\n"), *p.Value.Text)
+		} else if (p.Field == "branch" || p.Field == "targetBranch") && e.BranchDigest != "" {
 			equal = domain.WorkflowBranchDigest(*p.Value.Text) == e.BranchDigest
 		} else {
 			equal = *v.Text == *p.Value.Text
@@ -246,7 +251,7 @@ func decide(spec domain.EventSource, t domain.AutomationTrigger, id domain.Autom
 		}
 	}
 	for _, p := range spec.Required {
-		if !predicate(p, e) {
+		if !predicate(spec.ID, p, e) {
 			return domain.EventDecision{Reason: "required"}
 		}
 	}
@@ -256,7 +261,7 @@ func decide(spec domain.EventSource, t domain.AutomationTrigger, id domain.Autom
 	matched := domain.EventDecision{Matched: true, Reason: "matched"}
 	skipped := domain.EventDecision{Reason: "filter"}
 	for _, p := range t.Filters {
-		pass := predicate(p, e)
+		pass := predicate(spec.ID, p, e)
 		if t.Match == "all" && !pass {
 			return skipped
 		}

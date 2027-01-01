@@ -1,4 +1,4 @@
-import { buildTrigger, removeRule } from "./automationEvents";
+import { buildTrigger, removeRule, triggerLabel } from "./automationEvents";
 import type { EventEntry } from "./client";
 import { expect, it } from "vitest";
 import { scheduleReview } from "../../packages/product-ui/src/schedule-workspace";
@@ -175,4 +175,36 @@ it("keeps merge permissions and branch filters separate from the task and timer 
 		filters: [{ field: "targetBranch", operator: "equals", value: { text: "main" } }] });
 	expect(buildTrigger(event, { ...entry, source: { ...entry.source, permission: "automation.task-completions.read" } })).toBeUndefined();
 	expect(buildTrigger({ ...event, source: "ao.task.completed" }, entry)).toBeUndefined();
+});
+
+it.each([false, true])("round trips GitHub opening filters only with the selected source and permission (PR %s)", pull => {
+	const scope = "b".repeat(64);
+	const entry: EventEntry = { health: { gaps: 0, more: false }, source: {
+		scope, resource: "org/app", id: pull ? "github.pull_request.opened" : "github.issue.opened",
+		permission: pull ? "automation.github-pulls.read" : "automation.github-issues.read",
+		fields: [{ name: pull ? "draft" : "label", type: pull ? "boolean" : "text", operators: ["equals"] }],
+	} };
+	const trigger = buildTrigger({ scope, match: "all", github: { connection: scope, repository: scope,
+		opening: pull ? "github.pull_request.opened" : "github.issue.opened" },
+		rules: [{ field: pull ? "draft" : "label", operator: "equals", input: pull ? "false" : "bug" }] }, entry)!;
+	expect(trigger.filters?.[0].value).toEqual(pull ? { boolean: false } : { text: "bug" });
+	const saved = { ...row, trigger, rrule: "", timezone: "", nextRunAt: "" };
+	expect(editable(saved, c, [entry])).toBe(true);
+	expect(editable(saved, c, [])).toBe(false);
+	const draft = initialDraft(c, saved, [entry]).event!;
+	expect(buildTrigger(draft, entry)).toEqual(trigger);
+	expect(buildTrigger(draft, { ...entry, source: { ...entry.source, permission: "automation.github-actions.read" } })).toBeUndefined();
+	expect(buildTrigger({ ...draft, rules: [{ field: pull ? "label" : "baseBranch", operator: "equals", input: "bad" }] }, entry)).toBeUndefined();
+});
+
+it("identifies GitHub opening repositories in comparisons even when only saved scopes remain", () => {
+	const entries: EventEntry[] = ["org/app", "org/web"].map((resource, i) => ({
+		health: { gaps: 0, more: false },
+		source: { id: "github.pull_request.opened", scope: (i ? "b" : "a").repeat(64), resource,
+			permission: "automation.github-pulls.read", fields: [{ name: "draft", type: "boolean", operators: ["equals"] }] },
+	}));
+	const triggers = entries.map(({ source }) => ({ kind: "event" as const, source: source.id, scope: source.scope, match: "all" as const,
+		permission: source.permission, filters: [{ field: "draft", operator: "equals" as const, value: { boolean: false } }] }));
+	expect(triggerLabel(triggers[0])).not.toBe(triggerLabel(triggers[1]));
+	for (const [i, t] of triggers.entries()) expect(triggerLabel(t, undefined, entries)).toContain(entries[i].source.resource);
 });

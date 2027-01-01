@@ -89,7 +89,11 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 			c.Workflow.Start, c.Workflow.End = c.Workflow.Since, c.Through
 		}
 		since = c.Workflow.Since
-		// A boundary recheck can reveal another completed attempt. Leave
+	}
+	_, opening := api.(githubOpening)
+	preserveObservations := c.Workflow != nil || opening
+	if preserveObservations {
+		// A boundary recheck can reveal a first observation. Leave
 		// room for both responses within the scheduler's event limit.
 		limit = max(1, limit/2)
 	}
@@ -105,10 +109,12 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 		return domain.EventPage{}, err
 	}
 	page := domain.EventPage{FrozenCutoff: true, More: currentPage.more, RetainSince: since}
-	if c.Workflow != nil {
+	if preserveObservations {
 		page.DeliverThrough = c.Through
 		page.Events = currentPage.events
-		c.Workflow.track(currentPage.pending)
+		if c.Workflow != nil {
+			c.Workflow.track(currentPage.pending)
+		}
 	}
 	// Offset pagination has no snapshot. Check the preceding page *after*
 	// fetching this one, so a deletion that moved a row across the boundary
@@ -120,9 +126,11 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 			return domain.EventPage{}, err
 		}
 		shifted = previous.fingerprint != c.Previous
-		if c.Workflow != nil {
+		if preserveObservations {
 			page.Events = append(page.Events, previous.events...)
-			c.Workflow.track(previous.pending)
+			if c.Workflow != nil {
+				c.Workflow.track(previous.pending)
+			}
 		}
 	}
 	if err := r.checkCredential(ctx, token); err != nil {
@@ -146,7 +154,7 @@ func (r *Reader) Poll(ctx context.Context, raw string, limit int) (domain.EventP
 		c.Restarts++
 		page.More = true
 	} else {
-		if c.Workflow == nil {
+		if !preserveObservations {
 			for _, event := range currentPage.events {
 				if !event.OccurredAt.Before(since) && !event.OccurredAt.After(c.Through) {
 					page.Events = append(page.Events, event)

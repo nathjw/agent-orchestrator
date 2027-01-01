@@ -1,7 +1,7 @@
 import { mergeLabel, mergeSource } from "../../../../packages/product-ui/src/automation-merge";
 import { linearTitle } from "../../../../packages/product-ui/src/linear-source";
-import { workflowTitle } from "../../../../packages/product-ui/src/workflow-source";
-import { subscription, eventTrigger, timerTrigger, type Subscription, type Trigger } from "./automation-events";
+import { openingFor, openingRepository, workflowTitle } from "../../../../packages/product-ui/src/workflow-source";
+import { subscription, eventTrigger, timerTrigger, type Entry, type Subscription, type Trigger } from "./automation-events";
 import { conversationChanges, conversationPolicy, type Conversation } from "../../../../packages/product-ui/src/schedule-conversation";
 import { draftPermission, grantFields, pendingSupported, sameGrant } from "../../../../packages/product-ui/src/schedule-drafts";
 import { projectChoices, workspaceFields, type Workspace } from "../../../../packages/product-ui/src/schedule-workspace";
@@ -207,7 +207,7 @@ export function previewInput(edit: Editing, caps: Capabilities): PreviewInput {
 }
 
 const fields = { displayName: "Name", prompt: "Instructions", timezone: "Time zone", enabled: "Status" };
-export function changes(edit: Editing, grant = edit.draft.draftGrant) {
+export function changes(edit: Editing, grant = edit.draft.draftGrant, entries?: Entry[]) {
 	const { draft, initial } = edit;
 	const show = (value: string | boolean) => typeof value === "boolean" ? value ? "Active" : "Paused" : value;
 	const lines: string[] = [];
@@ -227,15 +227,18 @@ export function changes(edit: Editing, grant = edit.draft.draftGrant) {
 	if (draft.approvalMode !== initial.approvalMode || draft.harness !== initial.harness)
 		lines.push(`Approval policy · ${policyLabel(initial.harness, initial.approvalMode)} → ${policyLabel(draft.harness, draft.approvalMode)}`);
 	if (memoryLabel(draft) !== memoryLabel(initial)) lines.push(`Memories · ${memoryLabel(initial)} → ${memoryLabel(draft)}`);
-	if (eventChanged(edit) || draft.event !== initial.event) lines.push(`Trigger · ${describe(initial)} → ${describe(draft)}`);
+	if (eventChanged(edit) || draft.event !== initial.event) lines.push(`Trigger · ${describe(initial, entries)} → ${describe(draft, entries)}`);
 	else if (ruleChanged(edit)) lines.push(`Schedule · ${describe(initial)} → ${describe(draft)}`);
 	return lines;
 }
 
-export function describe(draft: Draft) {
+export function describe(draft: Draft, entries?: Entry[]) {
 	if (draft.event) {
 		const sub = draft.subscription;
-		return [sub?.linear !== undefined ? linearTitle : sub?.github ? workflowTitle : sub?.source === mergeSource ? mergeLabel : "AO · Task completed", sub?.github ? sub.scope.split(".")[1] : sub?.scope || "Choose source", sub?.rules.length && "Match " + sub.match,
+		const opening = openingFor(sub?.github?.opening);
+		const scope = opening ? openingRepository(opening.source, sub?.scope, entries)
+			: sub?.github ? sub.scope.split(".")[1] : sub?.scope || "Choose source";
+		return [opening?.title ?? (sub?.linear !== undefined ? linearTitle : sub?.github ? workflowTitle : sub?.source === mergeSource ? mergeLabel : "AO · Task completed"), scope, sub?.rules.length && "Match " + sub.match,
 			...sub?.rules.map(r => [r.field, r.operator, r.input].join(" ")) ?? []].filter(Boolean).join(" · ");
 	}
 	if (draft.repeat === "Interval") return `Every ${draft.minutes} minutes`;

@@ -2,7 +2,7 @@ import { useLinearPicker } from "../../packages/product-ui/src/LinearPicker";
 import { linearSource } from "../../packages/product-ui/src/linear-source";
 import { EventSources } from "../../packages/product-ui/src/EventSources";
 import { mergeSource } from "../../packages/product-ui/src/automation-merge";
-import { workflowSource } from "../../packages/product-ui/src/workflow-source";
+import { openingFor, workflowSource } from "../../packages/product-ui/src/workflow-source";
 import { cleanRun, conversationIssue, nextConversation } from "../../packages/product-ui/src/schedule-conversation";
 import { draftPermission } from "../../packages/product-ui/src/schedule-drafts";
 import { eventDraft, checksPage, completion, knownEventTrigger, sourceFor, supportedTrigger, timer, triggerLabel } from "./automationEvents";
@@ -79,9 +79,9 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 					{author.sources.value && <EventSources owner={client} key={JSON.stringify([client?.scope, client?.continuity])}
 						entries={author.sources.value} items={query.value?.rows ?? []} refresh={refresh}
 						current={author.sources.verified && query.verified && !query.value?.cursor && author.ready}
-						check={async (scope, expectedGaps, linear) => {
+						check={async (source, scope, expectedGaps) => {
 							if (!client) throw new Error();
-							const body = { source: linear ? linearSource : workflowSource, scope } as const;
+							const body = { source, scope };
 							if (expectedGaps === undefined) return (await client.read("testAutomationSource", { body })).body;
 							const guard = client.guard("", []);
 							try {
@@ -126,7 +126,7 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 					return !!group.length && <Fragment key={String(enabled)}>
 						<h3>{archived ? "Archived" : enabled ? "Active" : "Paused"}</h3>
 						<div className="schedule-rows">{group.map(row => {
-							const label = timer(row.trigger) ? scheduleLabel(row.rrule) : triggerLabel(row.trigger, client);
+							const label = timer(row.trigger) ? scheduleLabel(row.rrule) : triggerLabel(row.trigger, client, author.entries);
 							const selected = nav.automation;
 							return <button className="task-row" key={row.id} data-anchor={row.id} data-created={row.createdAt}
 								aria-pressed={selected?.automationId === row.id && selected.createdAt === row.createdAt}
@@ -214,7 +214,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	}, [query.verified, definition, target, nav]);
 	const event = definition && !timer(definition.trigger) ? definition.trigger : undefined;
 	const author = useAuthoring(client, target, !!event);
-	const showChecks = event?.kind === "event" && (event.source === linearSource || event.source === completion || event.source === mergeSource || event.source === workflowSource);
+	const showChecks = event?.kind === "event" && (event.source === linearSource || event.source === completion || event.source === mergeSource || event.source === workflowSource || !!openingFor(event.source));
 	const source = showChecks ? sourceFor(author.sources.value, event.scope, event.source) : undefined;
 	const isLinear = event?.source === linearSource;
 	const linear = useLinearPicker(client && query.verified ? JSON.stringify([client.scope, client.continuity, definition?.revision]) : "",
@@ -379,7 +379,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 				</> : versions ? <>
 					<ReadStatus query={saved} name="version history" client={client} />
 					{saved.verified && !saved.value?.rows.length && <p>No saved versions available.</p>}
-					{!!saved.value?.rows.length && <VersionList rows={saved.value.rows} current={definition} host={host.label}
+					{!!saved.value?.rows.length && <VersionList entries={author.entries} rows={saved.value.rows} current={definition} host={host.label}
 						more={saved.value.cursor ? saved.more : undefined} disabled={!saved.verified || !!saved.loading} />}
 				</> : runs ? <>
 					<div className="review-tabs" role="group" aria-label="Run status">

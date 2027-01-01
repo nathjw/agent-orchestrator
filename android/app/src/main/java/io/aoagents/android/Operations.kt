@@ -148,6 +148,8 @@ private fun linearValue(field: Any?, input: Any?, sample: Boolean): Map<*, *> {
 }
 
 private const val workflowSource = "github.workflow.completed"
+private const val issueSource = "github.issue.opened"
+private const val pullSource = "github.pull_request.opened"
 private val repositoryScope = Regex("[a-f0-9]{64}")
 private val workflowScope = Regex("[a-f0-9]{64}[.][1-9][0-9]{0,18}")
 
@@ -165,7 +167,8 @@ private const val mergeSource = "ao.pr.merged"
 private val mergeScope = Regex("[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9_.-]+){2,}")
 private val mergeFields = setOf("targetBranch", "repository", "prNumber", "mergeCommit", "prLink",
     "title", "action", "stackLayer", "attribution", "automationOrigin")
-private fun eventValue(source: Any?, field: Any?, input: Any?): Map<*, *> {
+
+private fun localEventValue(source: Any?, field: Any?, input: Any?): Map<*, *> {
     val value = input as? Map<*, *> ?: fail(Status.CANCELLED)
     require(value.size == 1)
     if (source == mergeSource) require(field in mergeFields)
@@ -181,24 +184,46 @@ private fun eventValue(source: Any?, field: Any?, input: Any?): Map<*, *> {
     return value
 }
 
+private fun eventValue(source: Any?, field: Any?, input: Any?, sample: Boolean): Map<*, *> {
+    if (source == workflowSource) return workflowValue(field, input, sample)
+    if (source == "ao.task.completed" || source == mergeSource) return localEventValue(source, field, input)
+    require(source == issueSource || source == pullSource)
+    val value = input as? Map<*, *> ?: fail(Status.CANCELLED)
+    require(value.size == 1)
+    when {
+        sample && field == "number" -> return mapOf("integer" to value.positive("integer"))
+        source == pullSource && field == "draft" -> require(value["boolean"] is Boolean)
+        field == "authorType" || source == issueSource && field == "label" ||
+            source == pullSource && field == "baseBranch" || sample && field in setOf("kind", "action") -> {
+            val text = value.text("text")
+            require(text.toByteArray().size in 1..4096 && (sample || text.none { it.isISOControl() }))
+        }
+        else -> fail(Status.CANCELLED)
+    }
+    return value
+}
+
 private fun eventTrigger(input: Any?): Map<*, *> {
     val trigger = input as? Map<*, *> ?: fail(Status.CANCELLED)
     val keys = setOf("kind", "source", "permission", "scope", "match")
     require(trigger.keys == keys || trigger.keys == keys + "filters")
     require(trigger["kind"] == "event")
-    val github = trigger["source"] == workflowSource
-    val linear = trigger["source"] == linearSource
-    if (linear) {
-        require(trigger["permission"] == "automation.linear.read" && linearScope.matches(trigger.text("scope")) && trigger["match"] == "all")
-    } else if (github) {
-        require(trigger["permission"] == "automation.github-actions.read" && workflowScope.matches(trigger.text("scope")))
-    } else if (trigger["source"] == mergeSource) {
-        require(trigger["permission"] == "automation.pr-merges.read")
-        val scope = trigger.text("scope")
-        require(scope.length <= 128 && mergeScope.matches(scope) && scope.split('/').none { it == "." || it == ".." })
-    } else {
-        require(trigger["source"] == "ao.task.completed" && trigger["permission"] == "automation.task-completions.read")
-        trigger.identifier("scope")
+    val source = trigger["source"]
+    val scope = trigger.text("scope")
+    when (source) {
+        linearSource -> require(trigger["permission"] == "automation.linear.read" && linearScope.matches(scope) && trigger["match"] == "all")
+        workflowSource -> require(trigger["permission"] == "automation.github-actions.read" && workflowScope.matches(scope))
+        issueSource -> require(trigger["permission"] == "automation.github-issues.read" && repositoryScope.matches(scope))
+        pullSource -> require(trigger["permission"] == "automation.github-pulls.read" && repositoryScope.matches(scope))
+        mergeSource -> {
+            require(trigger["permission"] == "automation.pr-merges.read")
+            require(scope.length <= 128 && mergeScope.matches(scope) && scope.split('/').none { it == "." || it == ".." })
+        }
+        "ao.task.completed" -> {
+            require(trigger["permission"] == "automation.task-completions.read")
+            trigger.identifier("scope")
+        }
+        else -> fail(Status.CANCELLED)
     }
     val filters = if ("filters" in trigger) trigger["filters"] as? List<*> ?: fail(Status.CANCELLED) else emptyList<Any>()
     require(filters.size <= 32 && (trigger["match"] == "all" || trigger["match"] == "any" && filters.isNotEmpty()))
@@ -208,10 +233,10 @@ private fun eventTrigger(input: Any?): Map<*, *> {
         val rule = it as? Map<*, *> ?: fail(Status.CANCELLED)
         require(rule.keys == setOf("field", "operator", "value"))
         require(rule["operator"] == "equals" || rule["operator"] == "differs")
-        val value = if (linear) {
+        val value = if (source == linearSource) {
             require(rule["operator"] == "equals" && linearFields.add(rule["field"]))
             linearValue(rule["field"], rule["value"], false)
-        } else if (github) workflowValue(rule["field"], rule["value"], false) else eventValue(trigger["source"], rule["field"], rule["value"])
+        } else eventValue(source, rule["field"], rule["value"], false)
         rule + ("value" to value)
     })
 }
@@ -236,10 +261,11 @@ private fun eventPreview(body: Map<*, *>): String {
         val fields = sample["fields"] as? Map<*, *> ?: fail(Status.CANCELLED)
         val values = fields.mapValues { (key, value) ->
             if (trigger["source"] == linearSource) linearValue(key, value, true)
-            else if (trigger["source"] == workflowSource) workflowValue(key, value, true) else eventValue(trigger["source"], key, value)
+            else eventValue(trigger["source"], key, value, true)
         }
+        if (trigger["source"] in setOf(workflowSource, issueSource, pullSource)) require("origin" !in sample)
         if (trigger["source"] == workflowSource) {
-            require("origin" !in sample && values["workflowId"]?.get("text") == trigger.text("scope").substringAfter('.'))
+            require(values["workflowId"]?.get("text") == trigger.text("scope").substringAfter('.'))
         }
         if (trigger["source"] == mergeSource) require(values["repository"]?.get("text") == trigger["scope"])
         if (trigger["source"] == linearSource) {
@@ -919,6 +945,7 @@ internal class Operation private constructor(
                     val selected = when (body["source"]) {
                         workflowSource -> workflowScope.matches(scope)
                         linearSource -> linearScope.matches(scope)
+                        issueSource, pullSource -> repositoryScope.matches(scope)
                         else -> fail(Status.CANCELLED)
                     }
                     if (name == "testAutomationSource") {

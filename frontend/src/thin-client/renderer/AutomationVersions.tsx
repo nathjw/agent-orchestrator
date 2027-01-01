@@ -11,6 +11,7 @@ import { cn } from "../../renderer/lib/utils";
 import { useAutomationVersions, type Automation, type Version } from "./automation-queries";
 import { agentLabel } from "../../renderer/lib/agent-options";
 import { policyLabel } from "./automation-draft";
+import type { Entry } from "./automation-events";
 import { eventFilters, eventSummary, Loading, ReadError, rowClass, time } from "./AutomationShared";
 
 const fields = {
@@ -24,15 +25,15 @@ const fields = {
 type Field = keyof typeof fields;
 const keys = Object.keys(fields) as Field[];
 
-function value(version: Version, field: Field, run?: DraftRun) {
+function value(version: Version, field: Field, entries?: Entry[], run?: DraftRun) {
 	if (field === "draftGrant") return run ? runDraftPermission(version, run) : draftPermission(version.draftGrant);
 	if (field === "trigger") {
 		const trigger = version.trigger;
 		if (!trigger || trigger.kind === "timer") return "Timer";
 		if (trigger.kind !== "event") return JSON.stringify(trigger);
 		const filters = eventFilters(trigger);
-		if (!filters.length) return eventSummary(trigger);
-		return [eventSummary(trigger), trigger.match === "any" ? "Match any filter" : "Match all filters", ...filters].join("\n");
+		if (!filters.length) return eventSummary(trigger, entries);
+		return [eventSummary(trigger, entries), trigger.match === "any" ? "Match any filter" : "Match all filters", ...filters].join("\n");
 	}
 	if (field === "enabled") return version.enabled ? "Active" : "Paused";
 	if (field === "target" && version.target === "standalone") return "No repository";
@@ -49,7 +50,7 @@ function value(version: Version, field: Field, run?: DraftRun) {
 	return version[field] || "Unavailable";
 }
 
-export function SavedSettings({ version, run }: { version: Version; run?: DraftRun }) {
+export function SavedSettings({ version, entries, run }: { version: Version; entries?: Entry[]; run?: DraftRun }) {
 	const visible = keys.filter(key => {
 		if (key === "prompt" || (key === "projectId" && version.target === "standalone") || (key === "mode" && !version.mode)) return false;
 		return version.trigger && version.trigger.kind !== "timer" ? key !== "rrule" && key !== "timezone" : key !== "trigger";
@@ -57,12 +58,12 @@ export function SavedSettings({ version, run }: { version: Version; run?: DraftR
 	return <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
 		{visible.map(field => <div key={field} className="contents">
 			<dt className="text-muted-foreground">{fields[field]}</dt>
-			<dd className="min-w-0 select-text whitespace-pre-wrap">{value(version, field, run)}</dd>
+			<dd className="min-w-0 select-text whitespace-pre-wrap">{value(version, field, entries, run)}</dd>
 		</div>)}
 	</dl>;
 }
 
-function VersionRow({ version, previous, current }: { version: Version; previous?: Version; current: boolean }) {
+function VersionRow({ version, previous, current, entries }: { entries?: Entry[]; version: Version; previous?: Version; current: boolean }) {
 	const changes = keys.filter(key => {
 		if (!previous) return false;
 		if (key === "draftGrant") return !sameGrant(previous.draftGrant, version.draftGrant);
@@ -95,11 +96,11 @@ function VersionRow({ version, previous, current }: { version: Version; previous
 					<p className="select-text whitespace-pre-wrap">{version.prompt}</p>
 				</section> : <section key={key}>
 					<strong>{fields[key]}</strong>
-					<p className="select-text whitespace-pre-wrap">{value(previous, key)} → {value(version, key)}</p>
+					<p className="select-text whitespace-pre-wrap">{value(previous, key, entries)} → {value(version, key, entries)}</p>
 				</section>)}
 				<details open={!previous} className="space-y-3 border-t pt-3">
 					<summary className="cursor-pointer font-medium">Saved settings · v{version.revision}</summary>
-					<SavedSettings version={version} />
+					<SavedSettings version={version} entries={entries} />
 					{!changes.includes("prompt") && <>
 						<strong>Instructions</strong>
 						<p className="select-text whitespace-pre-wrap">{version.prompt}</p>
@@ -111,7 +112,7 @@ function VersionRow({ version, previous, current }: { version: Version; previous
 	</Dialog>;
 }
 
-export function Versions({ host, item }: { host: RemoteHost; item: Automation }) {
+export function Versions({ host, item, entries }: { host: RemoteHost; item: Automation; entries?: Entry[] }) {
 	const query = useAutomationVersions(host, item.id);
 	const versions = query.data?.pages.flatMap(page => page.versions) ?? [];
 	const online = host.status === "connected";
@@ -119,7 +120,7 @@ export function Versions({ host, item }: { host: RemoteHost; item: Automation })
 		<p>Each run keeps its original settings. Changes apply to future triggers.</p>
 		{query.isPending && (online ? <Loading label="versions" /> : <p>Reconnect to see versions.</p>)}
 		{query.data && !versions.length && <p>No versions recorded.</p>}
-		<div className="divide-y">{versions.map((version, i) => <VersionRow key={version.revision}
+		<div className="divide-y">{versions.map((version, i) => <VersionRow key={version.revision} entries={entries}
 			version={version} current={item.revision === version.revision}
 			previous={versions[i + 1]?.revision === version.revision - 1 ? versions[i + 1] : undefined} />)}</div>
 		{online && query.error && <ReadError error={query.error} cached={!!query.data}

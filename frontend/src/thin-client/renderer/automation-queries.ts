@@ -1,5 +1,5 @@
-import { linearEntry, linearSource } from "../../../../packages/product-ui/src/linear-source";
-import { workflowEntry, workflowSource } from "../../../../packages/product-ui/src/workflow-source";
+import { linearEntry } from "../../../../packages/product-ui/src/linear-source";
+import { openingEntry, workflowEntry } from "../../../../packages/product-ui/src/workflow-source";
 import { mergePermission, mergeSource, repositoryScope } from "../../../../packages/product-ui/src/automation-merge";
 import { sameTrigger, taskCompletion } from "./automation-events";
 import { conversationError, conversationSource, type ConversationProblem } from "../../../../packages/product-ui/src/schedule-conversation";
@@ -385,7 +385,7 @@ export function useEventSources(host: RemoteHost, enabled: boolean) {
 			const { sources } = read(host, await clientForHost(host.hostId).GET("/api/v1/automations/sources", { signal }));
 			if (!Array.isArray(sources)) throw new UnsupportedRead("Event sources unavailable.");
 			return sources.filter(({ source, health }) => source?.permission && source.scope && health && Array.isArray(source.fields) &&
-				(source.id === taskCompletion || source.id === mergeSource && source.permission === mergePermission && repositoryScope(source.scope) || linearEntry({ source, health }) || workflowEntry({ source, health })));
+				(source.id === taskCompletion || source.id === mergeSource && source.permission === mergePermission && repositoryScope(source.scope) || linearEntry({ source, health }) || openingEntry({ source, health }) || workflowEntry({ source, health })));
 		},
 	});
 }
@@ -482,11 +482,11 @@ export async function discoverWorkflows(host: RemoteHost, body: components["sche
 	return read(host, await clientForHost(host.hostId).POST("/api/v1/automations/sources/workflows", { body, signal }));
 }
 
-export async function checkEventSource(host: RemoteHost, scope: string, expectedGaps?: number, linear = false) {
+export async function checkEventSource(host: RemoteHost, source: string, scope: string, expectedGaps?: number) {
 	if (!currentConnection(host)) throw new Error("Host connection changed.");
 	const client = clientForHost(host.hostId);
 	const signal = AbortSignal.timeout(30_000);
-	const body = { source: linear ? linearSource : workflowSource, scope };
+	const body = { source, scope };
 	return expectedGaps === undefined
 		? read(host, await client.POST("/api/v1/automations/sources/test", { body, signal }))
 		: read(host, await client.POST("/api/v1/automations/sources/resync", { body: { ...body, expectedGaps }, signal }));

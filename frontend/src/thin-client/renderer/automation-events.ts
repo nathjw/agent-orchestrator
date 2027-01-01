@@ -1,5 +1,5 @@
 import { knownLinear, linearSource, selectedLinear } from "../../../../packages/product-ui/src/linear-source";
-import { workflowSource, workflowFields, savedWorkflow, selectedWorkflow, type WorkflowSelection } from "../../../../packages/product-ui/src/workflow-source";
+import { openingFor, openingLabels, openingReason, workflowSource, workflowFields, savedWorkflow, selectedWorkflow, type WorkflowSelection } from "../../../../packages/product-ui/src/workflow-source";
 import { mergeFields, mergeReason, mergeSource } from "../../../../packages/product-ui/src/automation-merge";
 import type { components } from "../../api/schema";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
@@ -14,9 +14,9 @@ type Field = components["schemas"]["EventField"];
 
 export const taskCompletion = "ao.task.completed";
 export const conditions = { equals: "Is", differs: "Is not", contains: "Contains" };
-export const fieldLabel = (name: string) => mergeFields[name] ?? name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/^./, c => c.toUpperCase()).replace(/ id$/, " ID");
+export const fieldLabel = (name: string) => openingLabels[name] ?? mergeFields[name] ?? name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/^./, c => c.toUpperCase()).replace(/ id$/, " ID");
 export const scopeLabel = (scope?: string) => scope === STANDALONE_WORKSPACE_ID ? "Standalone tasks" : scope;
-export const eventTrigger = (trigger?: Trigger) => trigger?.kind === "event" && (trigger.source === linearSource || trigger.source === taskCompletion || trigger.source === mergeSource || trigger.source === workflowSource);
+export const eventTrigger = (trigger?: Trigger) => trigger?.kind === "event" && (trigger.source === linearSource || trigger.source === taskCompletion || trigger.source === mergeSource || trigger.source === workflowSource || !!openingFor(trigger.source));
 export const timerTrigger = (trigger?: Trigger) => !trigger || trigger.kind === "timer";
 
 export function operators(field: Field) {
@@ -25,6 +25,8 @@ export function operators(field: Field) {
 }
 
 export function fields(source: Source) {
+	const opening = openingFor(source.id);
+	if (opening) return source.fields.filter(f => opening.fields.some(name => name === f.name) && f.type === (f.name === "draft" ? "boolean" : "text") && operators(f).length);
 	return source.fields.filter(field => (source.id !== workflowSource || workflowFields.includes(field.name) && field.type === "text") && ["text", "boolean", "integer"].includes(field.type) && operators(field).length);
 }
 
@@ -36,7 +38,7 @@ export type Subscription = { source: string; linear?: string; github?: WorkflowS
 export function subscription(trigger: Trigger): Subscription {
 	return {
 		...(trigger.source === linearSource && trigger.scope && { linear: trigger.scope.split(".")[0] }),
-		...(trigger.source === workflowSource && trigger.scope && { github: savedWorkflow(trigger.scope) }),
+		...((trigger.source === workflowSource || openingFor(trigger.source)) && trigger.scope && { github: savedWorkflow(trigger.scope, openingFor(trigger.source)?.source) }),
 		source: trigger.source ?? "", scope: trigger.scope ?? "", permission: trigger.permission ?? "", match: trigger.match ?? "all",
 		rules: trigger.filters?.map(({ field, operator, value }) => ({
 			field, operator, input: String(value.text ?? value.integer ?? value.boolean ?? ""),
@@ -92,6 +94,8 @@ export function supportedSource(trigger?: Trigger, entries?: Entry[]) {
 export function reasonText(reason: string, sample?: Sample) {
 	const merge = mergeReason(sample);
 	if (merge) return merge;
+	const opening = openingReason(reason, sample);
+	if (opening) return opening;
 	switch (reason) {
 		case "matched": return "Conditions met";
 		case "required": return ["cancelled", "canceled"].includes(sample?.fields?.outcome?.text ?? "") ? "Task was cancelled" : "Required conditions failed";

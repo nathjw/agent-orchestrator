@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Folder, Bot, CalendarClock, ChevronDown, GitBranch, History, Layers, ShieldCheck } from "lucide-react";
 import { approvalCopyFor, approvalOrder } from "../../packages/product-ui/src/approval";
 import type { ScheduledAgent } from "./scheduledAgent";
-import type { Automation, AutomationVersion, ScheduleSelection } from "./client";
+import type { EventEntry, Automation, AutomationVersion, ScheduleSelection } from "./client";
 import { scheduleClock, scheduleLabel } from "./automationModel";
 import { Choice } from "./Choice";
 import { Sheet } from "./Surface";
@@ -52,9 +52,9 @@ export function LaunchFacts({ row, effective, agent }: { row: Launch; effective?
 	</>;
 }
 
-function display(key: Field, row: AutomationVersion) {
+function display(key: Field, row: AutomationVersion, entries?: EventEntry[]) {
 	if (key === "draftGrant") return draftPermission(row.draftGrant);
-	if (key === "trigger") return triggerLabel(row.trigger);
+	if (key === "trigger") return triggerLabel(row.trigger, undefined, entries);
 	const value = row[key];
 	if (key === "approvalMode") return policyLabel(row);
 	if (key === "continueConversation") return row.continueConversation ? "Continue" : "New conversation";
@@ -85,7 +85,8 @@ function changedField(key: Field, from: AutomationVersion, to: AutomationVersion
 	return key === "draftGrant" ? !sameGrant(from.draftGrant, to.draftGrant) : JSON.stringify(from[key]) !== JSON.stringify(to[key]);
 }
 
-function Compare({ versions, first, close, host }: {
+function Compare({ versions, first, close, host, entries }: {
+	entries?: EventEntry[];
 	versions: AutomationVersion[]; first: AutomationVersion; close: () => void; host: string;
 }) {
 	const previous = versions.find(row => row.revision === first.revision - 1);
@@ -105,17 +106,18 @@ function Compare({ versions, first, close, host }: {
 			{to && <><strong>New instructions</strong><div className="schedule-prompt">{to.prompt}</div></>}
 		</div> : <div className="schedule-change" key={key}>
 			<strong>{settings[key]}</strong>
-			<div className="schedule-prompt">{display(key, from)}{to && <> → {display(key, to)}</>}</div>
+			<div className="schedule-prompt">{display(key, from, entries)}{to && <> → {display(key, to, entries)}</>}</div>
 		</div>)}
 		<small>Past runs keep their original settings.</small>
 	</Sheet>;
 }
 
-export function VersionList({ rows, current, more, disabled, host }: {
+export function VersionList({ rows, current, more, disabled, host, entries }: {
+	entries?: EventEntry[];
 	rows: AutomationVersion[]; current: Automation; more?: () => void; disabled: boolean; host: string;
 }) {
 	// Keep both sides frozen while the host publishes newer versions.
-	const [comparison, compare] = useState<{ first: AutomationVersion; versions: AutomationVersion[] }>();
+	const [comparison, compare] = useState<{ first: AutomationVersion; versions: AutomationVersion[]; entries?: EventEntry[] }>();
 	return <>
 		<p>Each run keeps its original settings. Choose a version to inspect or compare.</p>
 		<div className="schedule-rows">{rows.map((row, i) => {
@@ -123,7 +125,7 @@ export function VersionList({ rows, current, more, disabled, host }: {
 			const summary = previous && previous.revision === row.revision - 1 ?
 				fields.filter(key => changedField(key, previous, row)).map(key => settings[key]).join(", ") : undefined;
 			return <button className="task-row" data-anchor={"version-" + row.revision} data-created={row.savedAt}
-				key={row.revision} onClick={() => compare({ first: row, versions: rows })}>
+				key={row.revision} onClick={() => compare({ first: row, versions: rows, entries })}>
 				{row.revision === current.revision ? <GitBranch /> : <History />}
 				<span><strong>Version {row.revision}</strong>
 					<small>{join(row.revision === 1 ? "Created" : summary, row.approvalMode && policyLabel(row),

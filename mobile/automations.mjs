@@ -355,6 +355,7 @@ export async function checkAutomations({ page, button, before, capture, back, un
 	await page.locator(".drawer .sheet-content").evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
 	if (process.argv.includes("--proposals")) return checkProposals({ page, button, back, shot, unfold, before });
 	if (process.argv.includes("--linear-events")) return checkLinearEvents({ page, button, back, shot, before, unfold });
+	if (process.argv.includes("--github-openings")) return checkOpenings({ page, button, back, shot, unfold });
 	if (process.argv.includes("--github-events")) return checkWorkflowEvents({ page, button, back, shot, before, unfold });
 	if (process.argv.includes("--events")) {
 		await button("Automations").tap();
@@ -2286,4 +2287,133 @@ async function checkLinearEvents({ page, button, back, shot, before, unfold }) {
 	await shot("linear-access");
 	assert.equal(await page.evaluate(() => window.scheduleWrites.length), 2);
 	console.log("Linear scope changes, duplicate names, filters, stale status, baseline, linked run and split access warning passed");
+}
+
+async function checkOpenings({ page, button, back, shot, unfold }) {
+	await page.evaluate(() => {
+		const at = "2026-12-16T22:28:50Z";
+		const scope = "a".repeat(64);
+		const resource = "tools/app";
+		const health = { succeededAt: at, checkedAt: at, gaps: 0, more: false };
+		const fields = names => names.map(name => ({ name, type: name === "draft" ? "boolean" : "text", operators: ["equals", "differs"] }));
+		const github = { source: { id: "github.workflow.completed", permission: "automation.github-actions.read",
+			resource, scope, discoverWorkflows: true, fields: fields(["conclusion"]) }, health };
+		const source = pull => ({ health, source: { scope, resource,
+			id: pull ? "github.pull_request.opened" : "github.issue.opened",
+			permission: pull ? "automation.github-pulls.read" : "automation.github-issues.read",
+			fields: fields([...(pull ? ["baseBranch", "draft"] : ["label"]), "authorType", "kind", "action"]),
+			examples: [435, 434, 433].map((n, i) => ({ id: n + "/opened", occurredAt: at, fields: {
+				number: { integer: n }, authorType: { text: "User" }, kind: { text: pull || i === 1 ? "pull_request" : "issue" },
+				action: { text: !pull && i === 2 ? "edited" : "opened" },
+				...(pull ? { baseBranch: { text: i === 2 ? "release" : "main" }, draft: { boolean: i === 1 },
+					link: { text: "https://github.com/tools/app/pull/" + n } } : { label: { text: "bug" } }),
+			} })),
+		} });
+		const pr = source(true);
+		const other = "b".repeat(64);
+		const unused = source(false);
+		window.taskSources = [github, unused, pr, { health, source: { ...pr.source, resource: "tools/web", scope: other } }];
+		window.inspection = true;
+		const previous = window.automationReply;
+		window.automationReply = (op, args, reply) => {
+			const ok = body => { reply({ status: 200, body }); return true; };
+			if (op === "discoverAutomationWorkflows" && args.body.kind === "repositories")
+				return ok({ health, repositories: [{ id: "42", name: resource, scope }] });
+			if (op === "previewAutomationEvents") {
+				window.previewed = args.body;
+				return ok({ decisions: args.body.samples.map((_, i) => ({ matched: !i, reason: !i ? "matched" :
+					args.body.trigger.source === pr.source.id ? "filter" : "required" })) });
+			}
+			if (op === "listAutomationVersions") {
+				const saved = JSON.parse(sessionStorage.schedules).find(row => row.id === args.automationId);
+				return ok({ versions: [scope, other].map((scope, i) => ({
+					...saved, automationId: saved.id, revision: 2 - i, savedAt: at, trigger: { ...saved.trigger, scope },
+				})) });
+			}
+			if (op === "resyncAutomationSource") {
+				window.resynced = args.body;
+				unused.health = { ...health, gaps: 3 };
+				return ok(unused.health);
+			}
+			if (op === "listAutomationChecks") return ok({ checks: pr.source.examples.map((event, i) => ({
+				sequence: 3 - i, revision: 1, event, eventId: event.id, stream: pr.source.id + "@" + scope,
+				checkedAt: at, reason: i ? "filter" : "matched",
+			})) });
+			return previous(op, args, reply);
+		};
+	});
+	await button("Automations").tap();
+	await button("New automation").tap();
+	await page.getByRole("textbox", { name: "Title", exact: true }).fill("Review openings");
+	await page.getByRole("textbox", { name: "Instructions", exact: true }).fill("Review the opening.");
+	await button(/^Weekdays/).tap();
+	const combo = name => page.getByRole("combobox", { name, exact: true });
+	const fields = () => combo("Field").locator("option").allTextContents();
+	await combo("Trigger").selectOption("github.issue.opened");
+	await combo("Repository").selectOption("a".repeat(64));
+	await button("Add filter").tap();
+	assert.deepEqual(await fields(), ["Label", "Author category"]);
+	await page.getByRole("textbox", { name: "Value" }).fill("bug");
+	await combo("Trigger").evaluate(e => e.parentElement.scrollIntoView({ block: "start" }));
+	await shot("issue-opened");
+	await button("Test filters").tap();
+	await page.getByText("Skipped · User · Pull request").waitFor();
+	await page.getByText("Skipped · User · Existing item edited").waitFor();
+	await shot("opening-preview");
+	await back();
+	await combo("Trigger").selectOption("github.pull_request.opened");
+	await button("Add filter").tap();
+	assert.deepEqual(await fields(), ["Base branch", "State", "Author category"]);
+	assert.equal(await combo("Workflow").count(), 0);
+	await page.getByRole("textbox", { name: "Value" }).fill("main");
+	await button("Add filter").tap();
+	await combo("Field").last().selectOption("draft");
+	await combo("Value").selectOption("false");
+	await combo("Value").evaluate(e => e.scrollIntoView({ block: "end" }));
+	await shot("pr-opened");
+	await button("Test filters").tap();
+	await page.getByText("PR #435 · main").waitFor();
+	assert.equal(await page.evaluate(() => "link" in window.previewed.samples[0].fields), false);
+	await back();
+	await button("Close Trigger").tap();
+	await button("Create automation").tap();
+	await button("Checks").tap();
+	await page.getByText("https://github.com/tools/app/pull/435").waitFor();
+	assert.equal(await page.locator(".event-check a").count(), 0);
+	assert.deepEqual(await page.evaluate(() => window.scheduleWrites[0].trigger.filters), [
+		{ field: "baseBranch", operator: "equals", value: { text: "main" } },
+		{ field: "draft", operator: "equals", value: { boolean: false } },
+	]);
+	await shot("opening-checks");
+	await button("Menu").tap();
+	await button("Settings").tap();
+	await page.getByText("Light", { exact: true }).tap();
+	await back();
+	await page.getByText("PR #434 · main").waitFor();
+	await shot("opening-light");
+	await button("Versions").tap();
+	await button(/Version 1/).tap();
+	await page.getByText(/tools\/web.*→.*tools\/app/).waitFor();
+	await shot("opening-versions");
+	await back();
+	await button("Checks").tap();
+	await back();
+	await page.evaluate(() => {
+		window.taskSources[1].health = { more: false, gaps: 3, resyncRequired: true };
+		window.ordered("");
+	});
+	await button("Event sources").tap();
+	await button("Review resync").tap();
+	await page.getByText(/0 automations affected/).waitFor();
+	await shot("opening-gap");
+	await button("Resume from now").tap();
+	await page.getByText("GitHub · Issue opened · tools/app").waitFor({ state: "hidden" });
+	assert.deepEqual(await page.evaluate(() => window.resynced), {
+		source: "github.issue.opened", scope: "a".repeat(64), expectedGaps: 3,
+	});
+	await unfold();
+	await button(/Review openings/).tap();
+	await button("Checks").tap();
+	await page.getByText("PR #434 · main").waitFor();
+	console.log("Issue and PR switch, preview, Back, typed save, Checks and split view passed");
 }

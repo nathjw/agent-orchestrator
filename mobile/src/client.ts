@@ -53,10 +53,12 @@ export type EventEntry = Schema["EventCatalogEntry"];
 export type EventCheck = Schema["EventCheck"];
 export type EventSample = Schema["SourceEvent"];
 export type EventRule = Schema["EventPredicate"];
+type Opening = Pick<import("../../packages/product-ui/src/workflow-source").Opening, "source" | "permission">;
+type GitHubSource = "github.workflow.completed" | Opening["source"];
 export type EventTrigger = {
 	kind: "event";
 	scope: string; match: "all" | "any"; filters?: EventRule[];
-} & ({ source: "ao.task.completed"; permission: "automation.task-completions.read" } |
+} & (Opening | { source: "ao.task.completed"; permission: "automation.task-completions.read" } |
 	{ source: "ao.pr.merged"; permission: "automation.pr-merges.read" } |
 	{ source: "linear.issue.label.added"; permission: "automation.linear.read" } |
 	{ source: "github.workflow.completed"; permission: "automation.github-actions.read" });
@@ -262,7 +264,7 @@ interface Reads {
 	listAutomationSources: Record<string, never>;
 	discoverAutomationLinear: { body: Schema["DiscoverLinearRequest"] };
 	discoverAutomationWorkflows: { body: Schema["DiscoverWorkflowsRequest"] };
-	testAutomationSource: { body: { source: "github.workflow.completed" | "linear.issue.label.added"; scope: string } };
+	testAutomationSource: { body: { source: GitHubSource | "linear.issue.label.added"; scope: string } };
 	previewAutomationEvents: { body: { trigger: EventTrigger; samples: EventSample[]; automationId?: string } };
 	listAutomationChecks: Path<"listAutomationChecks"> & AutomationPage;
 	listAutomations: AutomationPage & ({ projectId?: string } | { archived: true });
@@ -293,7 +295,7 @@ type Controls = { [K in DefinitionAction | RunAction]: Path<K> & {
 		(K extends RunAction ? { expectedAttempt: number } : unknown) & (K extends "skipAutomationRun" ? { reason: string } : unknown)
 } };
 type Mutations = Controls & {
-	resyncAutomationSource: { body: { source: "github.workflow.completed" | "linear.issue.label.added"; scope: string; expectedGaps: number } };
+	resyncAutomationSource: { body: { source: GitHubSource | "linear.issue.label.added"; scope: string; expectedGaps: number } };
 	createAutomation: { body: NewAutomation };
 	updateAutomation: Path<"updateAutomation"> & { body: AutomationPatch };
 } & Writes & FileWrites & TaskWrites & QueueWrites & { requestDaemonUpdate: UpdateDecision };

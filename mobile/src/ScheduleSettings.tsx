@@ -1,3 +1,4 @@
+import { openingFor } from "../../packages/product-ui/src/workflow-source";
 import { cleanRun, compactHelp, conversationPolicy, conversationSupport, type ConversationProblem, memoryHistory, nextConversation, type Conversation } from "../../packages/product-ui/src/schedule-conversation";
 import { DraftSettings, type useDraftAccess } from "./AutomationDrafts";
 import { draftMode, draftPermission } from "../../packages/product-ui/src/schedule-drafts";
@@ -8,7 +9,7 @@ import { eventName, scopeName, triggerLabel } from "./automationEvents";
 import { conversationSummary, disposable, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
 import { useMemo } from "react";
 import { CalendarClock, Clock, Layers, ShieldCheck } from "lucide-react";
-import type { Automation, AutomationRun, AutomationCapabilities, AutomationPreview, ScheduleSelection } from "./client";
+import type { EventEntry, Automation, AutomationRun, AutomationCapabilities, AutomationPreview, ScheduleSelection } from "./client";
 import { Choice, ProviderFields } from "./WorkFields";
 import { LaunchApproval } from "./LaunchApproval";
 import { MemorySwitch } from "./LaunchMemories";
@@ -227,8 +228,8 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 				{ field: "Approval policy", detail: agent.policy.summary, icon: ShieldCheck },
 				{ field: "Use memories", detail: join(draft.profile.useMemories ? "On" : "Off", agent.memory.note), icon: Layers },
 			] },
-		{ name: triggers ? "Trigger" : "Schedule", summary: event?.linear !== undefined ? "Linear · Label added" : event?.github ? "Workflow completed" : event ? eventName(event.source) : timingLabel(draft.timing),
-			detail: join(triggers && "Trigger", event?.linear !== undefined ? triggers?.linear.summary || "Choose label" : event?.github ? triggers?.picker.selected?.label || "Choose workflow" : event ? scopeName(event.scope) || (event.source === "ao.pr.merged" ? "Choose a repository" : "Choose source project") : draft.timing.timezone, !draft.enabled && "Paused"),
+		{ name: triggers ? "Trigger" : "Schedule", summary: event?.linear !== undefined ? "Linear · Label added" : event?.github ? openingFor(event.github.opening)?.title ?? "Workflow completed" : event ? eventName(event.source) : timingLabel(draft.timing),
+			detail: join(triggers && "Trigger", event?.linear !== undefined ? triggers?.linear.summary || "Choose label" : event?.github ? triggers?.picker.selected?.label || (event.github.opening ? "Choose repository" : "Choose workflow") : event ? scopeName(event.scope) || (event.source === "ao.pr.merged" ? "Choose a repository" : "Choose source project") : draft.timing.timezone, !draft.enabled && "Paused"),
 			fields: triggers ? <TriggerSettings {...triggers} draft={draft} issue={settings.issue} change={settings.change}>{timing}</TriggerSettings> : timing },
 		{ name: "Workspace", summary: draft.projectId === null ? "Choose project" : draft.projectId || "No repository",
 			detail: draft.projectId === null ? "Select a workspace" : join(draft.projectId ? "Private checkout" : "Temporary folder", conversation.title),
@@ -241,8 +242,9 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 	];
 }
 
-export function AgentBrief({ draftGrant, policy, source, savedFile, prompt, trigger, preview, enabled, close, profile, agent, project, schedule }: {
+export function AgentBrief({ entries, draftGrant, policy, source, savedFile, prompt, trigger, preview, enabled, close, profile, agent, project, schedule }: {
 	schedule?: Automation;
+	entries?: EventEntry[];
 	draftGrant?: Automation["draftGrant"];
 	source?: AutomationRun; policy?: Conversation; savedFile?: string | null;
 	project: string;
@@ -253,7 +255,7 @@ export function AgentBrief({ draftGrant, policy, source, savedFile, prompt, trig
 	const conversation = conversationSummary(selected, switched);
 	const file = savedFile === undefined ? schedule?.checkpointName : savedFile;
 	return <Sheet title="Agent brief" close={close} actions={<button onClick={close}>Done</button>}>
-		{preview ? <span className="automation-instant"><CalendarClock />{join(!enabled && "Paused · Schedule while active", scheduleClock(preview.timezone)(preview.nextRuns[0]), preview.timezone)}</span> : <strong>{triggerLabel(trigger)}</strong>}
+		{preview ? <span className="automation-instant"><CalendarClock />{join(!enabled && "Paused · Schedule while active", scheduleClock(preview.timezone)(preview.nextRuns[0]), preview.timezone)}</span> : <strong>{triggerLabel(trigger, undefined, entries)}</strong>}
 		<dl className="review-facts"><LaunchFacts row={profile} agent={agent} /></dl>
 		<strong>{project || "No repository"}</strong>
 		<Checkouts project={project} rows={preview?.repositories} />
