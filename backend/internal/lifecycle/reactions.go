@@ -180,7 +180,7 @@ func PlanReactions(gate ReactionGate, f ReactionFacts, seen map[string]string) [
 	var nudges []Reaction
 	if gate.CheckCI && f.InjectCI {
 		key := "ci:" + o.URL
-		checks, sig := ciFailureUpdates(failedPRChecks(o.Checks), seen[key])
+		checks, sig := ciFailureUpdates(failedPRChecks(o.Checks), key, seen)
 		if len(checks) > 0 {
 			msg := formatCIFailureMessage(checks)
 			if ident != "your PR" {
@@ -922,6 +922,14 @@ func (m *Manager) sendOnceWithReceipt(ctx context.Context, id domain.SessionID, 
 		}
 		delete(feedback.Pending, key)
 		m.react.feedbackStates[prURL] = feedback
+	}
+	if key == "ci:"+prURL && strings.Contains(m.react.seen[key], "\x00") {
+		// The new signature now includes provider IDs.
+		for k := range m.react.seen {
+			if strings.HasPrefix(k, key+":job:") {
+				delete(m.react.seen, k)
+			}
+		}
 	}
 	m.react.seen[key] = sig
 	// The live host inspects an outstanding send before it dispatches

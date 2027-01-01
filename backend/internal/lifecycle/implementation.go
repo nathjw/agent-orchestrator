@@ -100,12 +100,16 @@ func (m *Manager) SCMFacts(ctx context.Context, id domain.SessionID, o ports.SCM
 	if err != nil {
 		return subjects, nil, err
 	}
-	nudges := boundReactions(gate, facts, state)
 	// A check rerun and a review edit are independent even on one SHA.
 	// Only complete reads can replace a revision. While a source is partial,
 	// keep its previous obligation but make it unavailable for dispatch.
 	ciKnown := ci == nil && !o.CI.Partial && (o.CI.HeadSHA == "" || o.CI.HeadSHA == head.Identity) &&
 		(pr.CI == domain.CIPassing || pr.CI == domain.CIPending || pr.CI == domain.CIFailing && gate.CheckCI && len(pr.Checks) > 0)
+	if ciKnown && gate.CheckCI && facts.InjectCI {
+		ci = m.bindLegacyCIJobs(ctx, pr, state)
+		ciKnown = ci == nil
+	}
+	nudges := boundReactions(gate, facts, state)
 	feedbackKnown := feedback == nil && facts.FeedbackReady && !o.Review.Partial && !tracked.ReviewPartial
 	if o.Review.Partial && feedback == nil {
 		feedback = domain.ErrReviewFeedbackSnapshotPending

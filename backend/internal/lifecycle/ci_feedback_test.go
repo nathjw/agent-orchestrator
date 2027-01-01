@@ -1,6 +1,8 @@
 package lifecycle
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -78,16 +80,89 @@ func TestCIFailurePreservesEarlierReceipts(t *testing.T) {
 		{Name: "test", CommitHash: "a", Status: domain.PRCheckFailed, URL: "test-url"},
 		{Name: "build", CommitHash: "a", Status: domain.PRCheckFailed, ProviderID: "1", URL: "run"},
 	}
-	if _, sig := ciFailureUpdates(checks, old); sig != old {
+	if _, sig := ciFailureUpdates(checks, "ci:url", map[string]string{"ci:url": old}); sig != old {
 		t.Fatalf("upgrade would resend failure: %s", sig)
 	}
 	checks[0].LogTail = "new"
-	updates, sig := ciFailureUpdates(checks, old)
+	updates, sig := ciFailureUpdates(checks, "ci:url", map[string]string{"ci:url": old})
 	if sig == old || len(updates) != 1 || updates[0].Name != "test" {
 		t.Fatalf("wrong updates after upgrade: %+v", updates)
 	}
 	checks[1].LogTail = "boom"
-	if _, next := ciFailureUpdates(checks, sig); next != sig {
+	if _, next := ciFailureUpdates(checks, "ci:url", map[string]string{"ci:url": sig}); next != sig {
 		t.Fatalf("lost prior diagnostic: %s", next)
+	}
+}
+
+func TestLegacyCIReplayBindsFirstJobWithoutAcknowledgingNewEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, tail string
+	}{
+		{"rerun without logs", "2", ""},
+		{"rerun with identical logs", "2", "boom"},
+		{"changed diagnostic", "1", "changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, msg := newManager()
+			rec := working("lead")
+			st.sessions[rec.ID] = rec
+			st.prs[rec.ID] = []domain.PullRequest{{URL: "url", SessionID: rec.ID, HeadSHA: "A", CI: domain.CIFailing, Mergeability: domain.MergeUnknown, Review: domain.ReviewNone}}
+			const original = "build\x00A\x00failed\x00run\x00boom"
+			payload, err := json.Marshal(reactionPayload{Seen: map[string]string{"ci:url": original}, WorkflowReceipt: "pending", Attempts: map[string]int{"ci:url": 1}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.signatures = map[string]string{"url": string(payload)}
+			o := ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: "url", HeadSHA: "A"}, CI: ports.SCMCIObservation{Summary: string(domain.CIFailing), FailedChecks: []ports.SCMCheckObservation{{Name: "build", URL: "run", ProviderID: "1", LogTail: "boom"}}}}
+			observe := func() []workflow.Fact {
+				t.Helper()
+				_, facts, err := m.SCMFacts(t.Context(), rec.ID, o, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return facts
+			}
+			// Failed persistence must not leave an in-memory binding or accept a send.
+			st.signatureWriteErr = errors.New("store unavailable")
+			if _, facts, err := m.SCMFacts(t.Context(), rec.ID, o, nil); !errors.Is(err, st.signatureWriteErr) || len(facts) != 0 {
+				t.Fatalf("failed binding was accepted: %v %v", facts, err)
+			}
+			st.signatureWriteErr = nil
+			if facts := observe(); len(facts) != 0 {
+				t.Fatalf("replayed old job: %v", facts)
+			}
+			if facts := observe(); len(facts) != 0 || st.signatureWrites != 1 {
+				t.Fatalf("replay rewrote binding: %v writes=%d", facts, st.signatureWrites)
+			}
+			m = New(st, msg)
+			o.CI.FailedChecks[0].ProviderID = tc.id
+			o.CI.FailedChecks[0].LogTail = tc.tail
+			facts := observe()
+			if len(facts) != 1 || facts[0].Name != "ao.ciFailure" {
+				t.Fatalf("lost new failure: %v", facts)
+			}
+			old := reactionFact(workflow.HeadSubject(nil, "url", "A"), workflow.Subject{}, Reaction{Key: "ci:url", Signature: original})
+			state, err := m.recordedReactions(t.Context(), "url")
+			if err != nil || state.WorkflowReceipt != "pending" || state.Attempts["ci:url"] != 1 || !m.ReactionAccepted(t.Context(), rec.ID, old) || m.ReactionAccepted(t.Context(), rec.ID, facts[0]) {
+				t.Fatalf("delivery state changed before send: %+v %v", state, err)
+			}
+			if err := m.SendReaction(t.Context(), rec.ID, o, facts[0]); err != nil {
+				t.Fatal(err)
+			}
+			state, err = m.recordedReactions(t.Context(), "url")
+			if err != nil || len(state.Seen) != 1 || state.Attempts["ci:url"] != 2 {
+				t.Fatalf("legacy binding survived delivery: %+v %v", state, err)
+			}
+			if len(msg.msgs) != 1 || !m.ReactionAccepted(t.Context(), rec.ID, facts[0]) || len(observe()) != 0 {
+				t.Fatalf("new failure was not delivered once: %v", msg.msgs)
+			}
+			if tc.id != "1" {
+				o.CI.FailedChecks[0].ProviderID = "1"
+				o.CI.FailedChecks[0].LogTail = "boom"
+				if facts := observe(); len(facts) != 0 {
+					t.Fatalf("lost delivered job during upgrade: %v", facts)
+				}
+			}
+		})
 	}
 }
