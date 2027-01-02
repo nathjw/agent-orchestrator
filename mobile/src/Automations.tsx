@@ -1,6 +1,7 @@
 import { useLinearPicker } from "../../packages/product-ui/src/LinearPicker";
 import { linearSource } from "../../packages/product-ui/src/linear-source";
 import { AutomationSources } from "./AutomationLibrary";
+import { checkpointActions } from "../../packages/product-ui/src/automation-control";
 import { mergeSource } from "../../packages/product-ui/src/automation-merge";
 import { openingFor, workflowSource } from "../../packages/product-ui/src/workflow-source";
 import { conversationIssue } from "../../packages/product-ui/src/schedule-conversation";
@@ -145,8 +146,9 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	// artifact already carries its original session instance and file ID.
 	const evidence = useEvidence(scope, client, true);
 	const listWork = overview && detailed && !!latest;
+	const checkRecovery = overview && !!latest && controllable && support.context && (definition.checkpointName || definition.continueConversation);
 	const checkHeld = !!controls && detailed && !definition?.enabled && !!latest && !child;
-	const history = useAutomationPages(!target.run && (checkHeld || runs || listWork || context) && query.verified ? client : undefined,
+	const history = useAutomationPages(!target.run && (checkHeld || runs || listWork || checkRecovery || context) && query.verified ? client : undefined,
 		historyScope, (api, signal, cursor) => historyPage(api, signal, cursor, target.automationId));
 	const versionScope = { ...scope, form: "automation-versions" };
 	const pastRules = checks && support?.versions && decisions.value?.rows.some(r =>
@@ -154,6 +156,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const saved = useAutomationPages(!target.run && (versions && support?.versions || pastRules) && query.verified && author.catalog.verified ? client : undefined,
 		versionScope, (api, signal, cursor) => versionPage(api, signal, cursor, target));
 	const loaded = history.value?.rows ?? [];
+	const recoverable = checkRecovery && history.verified && loaded.some(run => checkpointActions(definition, run).includes("retry-finalization"));
 	const work = (listWork || checkHeld) && loaded.length ? loaded : latest ? [latest] : [];
 	const running = work.filter(active);
 	const held = work.filter(row => row.held);
@@ -335,7 +338,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 					{!event && !controls && standalone && (!definition.enabled || latest?.held) &&
 						<p>Earlier held matches stay held on resume. Only future matches can start.</p>}
 					{!event && standalone && author.c && !canEdit && <small>Read-only on this phone. The saved settings are unsupported.</small>}
-					{listWork && <ReadStatus query={history} name="run history" client={client} />}
+					{(listWork || checkRecovery) && <ReadStatus query={history} name="run history" client={client} />}
 					{!!held.length && listWork && <div className="automation-warning">
 						<strong>{held.length} held {held.length === 1 ? "run" : "runs"}</strong><p>Release or skip each held run before resuming.</p>
 						<div className="schedule-rows">{held.map(runRow)}</div>
@@ -354,7 +357,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 								action={() => { choose("Queued"); changeTab("Runs"); }} />}
 						</div>
 					</>}
-					{showContext && last && saveFailed(last) && <div className="automation-warning"><strong>Work finished · Save failed</strong>
+					{recoverable && <div className="automation-warning"><strong>Work finished · Save failed</strong>
 						<SettingRow icon={History} title="Review save" action={subpage("context")} note="Recover context without repeating the run." /></div>}
 					<div className="automation-line"><strong>{listWork ? "Last finished" : "Latest run"}</strong>
 						<button className="ghost" onClick={allRuns}><History />All activity</button></div>

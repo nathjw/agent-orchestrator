@@ -124,7 +124,7 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 	</div>;
 	const { summary, retry } = useRunResults(client, undefined, rows.flatMap(({ latestRun: r, id }) =>
 		r && (r.status === "completed" || r.status === "failed") ? [{ ...r, automationId: id }] : []),
-		!!support?.runDetail && !feed && !sources && !archived && !nav.automation && !author.visible && query.verified && author.catalog.verified);
+		!!support?.runDetail && !feed && !sources && !archived && nav.listVisible && !author.visible && query.verified && author.catalog.verified);
 	if (sources) return <>{tabs}<AutomationSources {...{ host, client, project, nav, author, reconnect }} /></>;
 	if (feed) return <>{tabs}<HostRuns {...{ host, client, project, nav }} detailed={!!support?.runDetail} definitions={query.value?.rows} /></>;
 	const start = () => author.start(undefined, filter);
@@ -202,10 +202,11 @@ function HostRuns({ host, client, project, nav, definitions, detailed }: Context
 	const [filter, choose] = useView(scope, "status", "All");
 	const query = useAutomationPages(client, scope, hostHistory);
 	const loaded = query.value?.rows ?? [];
-	const { summary, retry } = useRunResults(client, undefined, loaded, detailed && query.verified && !nav.automation);
+	const readOutcomes = !!client && detailed && query.verified && nav.listVisible;
+	const { summary, retry } = useRunResults(client, undefined, loaded, readOutcomes);
 	const result = (run: AutomationRun) => resultLabel(run, summary(run)?.outcome);
 	const rows = loaded.filter(run => matchesRun(run, result(run), filter));
-	const checking = detailed && query.verified && loaded.some(run => !summary(run));
+	const checking = readOutcomes && loaded.some(run => !summary(run));
 	const pending = useRef<AbortController | null>(null);
 	const [error, report] = useState("");
 	useLayoutEffect(() => () => pending.current?.abort(), [client]);

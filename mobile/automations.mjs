@@ -1215,14 +1215,20 @@ async function checkControls({ page, button, shot, before, back }) {
 		definition.checkpointGeneration = 7;
 		definition.checkpoint = { name: "", status: "missing", generation: 7, conversationInput: { runId: "manual" } };
 		history.splice(0, 3);
-		history.unshift({ ...history[2], id: "manual", revision: 2, status: "completed", errorMessage: "",
+		history.unshift({ ...history[2], id: "manual", source: "manual", revision: 2, status: "completed", errorMessage: "",
+			scheduledFor: "2026-12-15T22:35:00Z", finishedAt: "2026-12-15T22:36:00Z",
 			checkpoint: { generation: 6, name: "", status: "saved" } },
 			{ ...history[2], id: "released", revision: 2, stage: "checkpoint-finalize", errorMessage: "Save failed",
+				source: "scheduled", releasedFrom: 1, finishedAt: "2026-12-15T22:38:00Z",
 				checkpoint: { generation: 7, name: "", status: "failed" } });
 		definition.latestRun = history[0];
 		window.ordered("");
 	});
 	await page.getByText(/verify retained context.*Launch is blocked/).waitFor();
+	await page.getByText(/released could not save the conversation/).waitFor();
+	await back();
+	await button("Overview").tap();
+	await button(/^Review save/).tap();
 	await page.getByText(/released could not save the conversation/).waitFor();
 	await page.evaluate(() => {
 		window.controls.definition.checkpoint.status = "ready";

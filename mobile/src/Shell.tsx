@@ -30,6 +30,7 @@ export type Route = { page: Destination; sourceMenu?: boolean; sourceAnchor?: st
 	automation?: Extract<Detail, { kind: "automation" }>; compare?: boolean; reply?: boolean };
 export interface Navigation {
 	route: Route;
+	listVisible: boolean;
 	automation?: Extract<Detail, { kind: "automation" }>;
 	foldedReply?: boolean;
 	deleted?: boolean;
@@ -209,7 +210,9 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 		const timer = setTimeout(() => announce(undefined), 5000);
 		return () => clearTimeout(timer);
 	}, [notice, visible]);
+	const showList = !detail || (dual && !compare && !preview);
 	const navigation: Navigation = {
+		listVisible: showList && !chooser,
 		automation,
 		deleted,
 		removed: item => {
@@ -323,7 +326,6 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 	const showSide = foldedReply || !!preview && (dual || primaryChat && !compactReply) || compare && (dual || editing);
 	const showDetail = !!detail && (!showSide || dual);
 	const feedback = detail?.kind === "task" && <div className="task-feedback" ref={setFeedbackTarget} />;
-	const showList = !detail || (dual && !compare && !preview);
 	const previous = useRef(route);
 	// A split-view list can remain mounted through a navigation.
 	useLayoutEffect(() => {

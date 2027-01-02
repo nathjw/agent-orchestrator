@@ -51,7 +51,7 @@ export function useAuthoring(client?: PairedClient, target?: Schedule, eventDeta
 			rename(row?.displayName ?? "");
 			write({ ...prompt, text: row?.prompt ?? "" });
 		}
-		setSection(initialSection);
+		setSection(draft?.pending ? undefined : initialSection);
 		show(true);
 	}
 	function clear() {
@@ -158,6 +158,7 @@ export function AutomationEditor({ author, draft: stored, host, row, current, sa
 		save(next);
 	}
 	function change(next: ScheduleDraft) {
+		if (pending || lock.current) return;
 		if (next.projectId !== draft.projectId) next = { ...next, draftGrant: undefined };
 		const p = next.profile;
 		const review = { ...reviewed };

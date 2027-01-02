@@ -45,9 +45,13 @@ export function validDefinition(row: Automation) {
 }
 
 function validVersion(row: AutomationVersion, target: { automationId: string; projectId?: string }) {
-	return row && row.automationId === target.automationId && (row.target === "worktree" ? !!row.projectId && row.kind === "worker" :
-		row.target === "standalone" ? row.projectId === "" && row.kind === "worker" : target.projectId === undefined && !row.target || row.projectId === target.projectId) &&
-		Number.isSafeInteger(row.revision) && row.revision > 0 && date(row.savedAt) && validSettings(row);
+	if (!row || row.automationId !== target.automationId || !Number.isSafeInteger(row.revision) ||
+		row.revision <= 0 || !date(row.savedAt) || !validSettings(row)) return false;
+	// Scheduled workers can change workspaces. Project and legacy versions stay bound to their owner.
+	if (row.target === "worktree") return !!row.projectId && row.kind === "worker";
+	if (row.target === "standalone") return row.projectId === "" && row.kind === "worker";
+	return (!row.target || row.target === "project" && !!row.projectId) &&
+		(target.projectId === undefined || row.projectId === target.projectId);
 }
 
 const malformed = (operation: string) => new HostError(operation, 0, undefined, undefined, "MALFORMED");

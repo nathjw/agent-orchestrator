@@ -101,3 +101,16 @@ it("validates the owner of every cross-project run and its frozen settings", asy
 		await expect(readRun(api({ ...detail, ...patch }), signal, owner, run)).rejects.toMatchObject({ failure: "MALFORMED" });
 	}
 });
+
+it("accepts project run summaries across the host while enforcing any supplied owner", async () => {
+	const owner = { automationId: run.automationId };
+	const version = { ...settings, target: "project", projectId: "lab-0" };
+	const detail = { run, settings: version, turn };
+	expect(await readRun(api(detail), signal, owner, run)).toEqual(detail);
+	expect(await readRun(api(detail), signal, { ...owner, projectId: version.projectId }, run)).toEqual(detail);
+	await expect(readRun(api(detail), signal, { ...owner, projectId: "lab-1" }, run)).rejects.toMatchObject({ failure: "MALFORMED" });
+	for (const projectId of ["", "../other"]) {
+		await expect(readRun(api({ ...detail, settings: { ...version, projectId } }), signal, owner, run))
+			.rejects.toMatchObject({ failure: "MALFORMED" });
+	}
+});
