@@ -29,6 +29,10 @@ internal fun providerPage(url: String): Boolean {
     return Regex("https://(github[.]com/$part/$part/pull|gitlab[.]com/$part(/$part)+/-/merge_requests)/[1-9][0-9]*").matches(url)
 }
 
+// The only address a device code opens. It never comes from the frame or the host.
+internal const val CODEX_DEVICE_PAGE = "https://auth.openai.com/codex/device"
+private val deviceCode = Regex("[A-Z0-9]{4}-[A-Z0-9]{4,5}")
+
 // The trusted frame has one foreground subscription and four short operations.
 // All ownership changes and deliveries happen on the Activity thread.
 internal class DataChannel(
@@ -37,6 +41,7 @@ internal class DataChannel(
     private val files: Documents? = null,
     private val previews: Previews? = null,
     private val viewer: HtmlViewer? = null,
+    private val copy: (String) -> Unit = {},
     private val browse: (String) -> Boolean = { false },
 ) : AutoCloseable {
     private val workers = ThreadPoolExecutor(5, 5, 30, TimeUnit.SECONDS, ArrayBlockingQueue(5))
@@ -111,6 +116,14 @@ internal class DataChannel(
         if (name == "openPullRequest") {
             val url = args["url"] as? String ?: return reject()
             if (args.size != 1 || !providerPage(url) || url.contains(host.token) || !browse(url)) return reject()
+            reply(json.toJson(envelope + mapOf("status" to 200, "body" to emptyMap<String, Any>())))
+            return
+        }
+        if (name == "openCodexDevicePage") {
+            val code = args["code"] as? String ?: return reject()
+            if (args.size != 1 || !deviceCode.matches(code)) return reject()
+            copy(code)
+            if (!browse(CODEX_DEVICE_PAGE)) return reject()
             reply(json.toJson(envelope + mapOf("status" to 200, "body" to emptyMap<String, Any>())))
             return
         }

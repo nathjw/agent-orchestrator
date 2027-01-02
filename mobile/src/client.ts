@@ -222,6 +222,8 @@ interface Reads {
 	getAgentReadiness: Record<string, never>;
 	ensureAgentReadiness: Required<Pick<Schema["EnsureAgentReadinessRequest"], "agentIds">>;
 	listAgentAccounts: Record<string, never> | { refresh: true };
+	getAgentUILogin: { agent: "codex"; operationId: string };
+	probeAgent: { agent: "codex" };
 	listChatPermissionModes: { agents: LaunchBody["harness"] };
 	getAgentModels: Path<"getAgentModels">;
 	getWorkflowCatalogue: Path<"getWorkflowCatalogue">;
@@ -298,9 +300,12 @@ type Mutations = Controls & {
 	resyncAutomationSource: { body: { source: GitHubSource | "linear.issue.label.added"; scope: string; expectedGaps: number } };
 	createAutomation: { body: NewAutomation };
 	updateAutomation: Path<"updateAutomation"> & { body: AutomationPatch };
-} & Writes & FileWrites & TaskWrites & QueueWrites & { requestDaemonUpdate: UpdateDecision };
-type Args = Reads & Mutations & { events: Record<string, never>; openPullRequest: { url: string } };
-type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openPullRequest" ? Record<string, never> :
+} & Writes & FileWrites & TaskWrites & QueueWrites & { requestDaemonUpdate: UpdateDecision } & {
+	startAgentUILogin: { agent: "codex"; method: "device_code" };
+	cancelAgentUILogin: { agent: "codex"; operationId: string };
+};
+type Args = Reads & Mutations & { events: Record<string, never>; openPullRequest: { url: string }; openCodexDevicePage: { code: string } };
+type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openPullRequest" | "openCodexDevicePage" ? Record<string, never> :
 	K extends "setProjectPermissions" | "forgetProjectPermissions" ? Record<string, never> :
 	K extends "resumeMember" | "resumeOrchestrator" ? Output<"resumeAgent"> :
 	K extends "spawnStandalone" ? Output<"spawnSession"> :
@@ -470,6 +475,10 @@ export class PairedClient {
 	openPullRequest(url: string) {
 		return this.call("openPullRequest", { url });
 	}
+	/** Copies the code on the phone, then opens OpenAI's fixed device page in the browser. */
+	openCodexDevicePage(code: string) {
+		return this.call("openCodexDevicePage", { code });
+	}
 	stream(consume: (frame: Frame) => void) {
 		return this.call("events", {}, undefined, { consume });
 	}
@@ -495,7 +504,7 @@ export class PairedClient {
 			if (payload.length > 262144) return reject(new HostError(op, 413));
 			const download = ["previewVersion", "downloadConversationImage", "downloadWorkQueueAttachment"].includes(op);
 			const preview = download || ["previewLocal", "previewMember", "previewText", "pdfPage", "imageRegion"].includes(op);
-			const jsonRead = !checked && !consume && !preview && op !== "openPullRequest" && op !== "openHtmlArtifact";
+			const jsonRead = !checked && !consume && !preview && op !== "openPullRequest" && op !== "openCodexDevicePage" && op !== "openHtmlArtifact";
 			const chunks: string[] = [];
 			let timer: ReturnType<typeof setTimeout>;
 			const finish = () => {

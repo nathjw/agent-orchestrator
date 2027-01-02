@@ -120,7 +120,8 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 			!(active && reviewers.some(r => r.harness === id));
 		if (a?.installation.state !== "installed") issues.push("Install or check " + id + " in Desktop → Host settings → Harnesses.");
 		else if (!selectedLogin && a.effectiveReadiness !== "ready" && a.authentication.state !== "configured")
-			issues.push("Verify sign-in for " + id + " in Desktop → Host settings → Harnesses.");
+			issues.push(id === "codex" ? "Sign in to Codex under Settings → Codex sign-in." :
+				"Verify sign-in for " + id + " in Desktop → Host settings → Harnesses.");
 		return [id, a?.effectiveReadiness, a?.authentication.state, a?.authentication.account?.email, a?.authentication.account?.organization];
 	});
 	const policy = queue ? undefined : launchPolicy(worker, s.approval, await readLaunchModes(api, worker, signal), defaults.config.permissions ?? "");

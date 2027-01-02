@@ -336,6 +336,15 @@ class MainActivity : Activity() {
             }.also { hosts = it }
     }
 
+    private fun copyDeviceCode(code: String) {
+        val clip = android.content.ClipData.newPlainText("Codex sign-in code", code)
+        // Hides the code from the system clipboard preview. Older versions ignore it.
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+        getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+    }
+
     private fun downloadResult(status: String, name: String) {
         val message = when (status) {
             "SAVED" -> "Saved $name"
@@ -406,7 +415,7 @@ class MainActivity : Activity() {
                 docs.retain(null)
                 registry(applicationContext).revoke(it)
                 runOnUiThread { viewer?.discard(); save?.cancel() }
-            }, docs, previews, html) { url ->
+            }, docs, previews, html, ::copyDeviceCode) { url ->
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
                     true

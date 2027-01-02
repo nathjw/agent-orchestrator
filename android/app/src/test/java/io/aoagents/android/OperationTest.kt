@@ -708,6 +708,52 @@ class OperationTest {
         }
     }
 
+    @Test fun codexSignInAcceptsOnlyDeviceCodesAndOneLoginOperation() {
+        val start = """{"agent":"codex","method":"device_code"}"""
+        val one = """{"agent":"codex","operationId":"0b4c2c3e-login"}"""
+        val started = operation("startAgentUILogin", start)
+        assertEquals("/api/v1/agents/codex/auth/operations", started.url.encodedPath)
+        assertEquals("""{"method":"device_code"}""", started.post)
+        assertFalse(started.jsonRead)
+        for ((name, remove) in listOf("getAgentUILogin" to false, "cancelAgentUILogin" to true)) {
+            val op = operation(name, one)
+            assertEquals("/api/v1/agents/codex/auth/operations/0b4c2c3e-login", op.url.encodedPath)
+            assertEquals(remove, op.delete)
+            assertEquals(!remove, op.jsonRead)
+            assertNull(op.post)
+            for (bad in listOf(one.replace("codex", "claude-code"), one.replace("0b4c", "../0b4c"), start,
+                one.replace("}", ""","code":"x"}"""))) assertThrows(Exception::class.java) { operation(name, bad) }
+        }
+        for (bad in listOf(start.replace("codex", "claude-code"), start.replace("device_code", "api_key"),
+            start.replace("device_code", "browser"), start.replace("}", ""","secret":"x"}"""), """{"agent":"codex"}"""))
+            assertThrows(Exception::class.java) { operation("startAgentUILogin", bad) }
+        val probe = operation("probeAgent", """{"agent":"codex"}""")
+        assertEquals("/api/v1/agents/codex/probe", probe.url.encodedPath)
+        assertTrue(probe.jsonRead)
+        assertThrows(Exception::class.java) { operation("probeAgent", """{"agent":"grok"}""") }
+    }
+
+    @Test fun deviceCodeOpensOnlyTheFixedCodexPage() {
+        val host = Host("a".repeat(36), "Lab", "https://example.invalid", "id", "private-token", Status.ONLINE)
+        val pages = mutableListOf<String>()
+        val copied = mutableListOf<String>()
+        DataChannel({ it() }, {}, copy = { copied.add(it) }, browse = { pages.add(it) }).use { channel ->
+            channel.bind(host)
+            fun open(args: String, main: Boolean = true): String {
+                var result = ""
+                channel.receive(ORIGIN, main, """{"v":1,"id":"1","handle":"${host.handle}","generation":"${channel.generation}","op":"openCodexDevicePage","args":$args}""") { result = it }
+                return result
+            }
+            assertEquals("", open("""{"code":"ABCD-12345"}""", false))
+            for (bad in listOf("{}", """{"code":"abcd-12345"}""", """{"code":"ABCD-123456"}""", """{"code":"private-token"}""",
+                """{"code":"ABCD-12345","url":"https://example.invalid"}""")) assertTrue(open(bad).contains("CANCELLED"))
+            assertTrue(pages.isEmpty() && copied.isEmpty())
+            assertTrue(open("""{"code":"ABCD-12345"}""").contains("200"))
+            assertEquals(listOf("https://auth.openai.com/codex/device"), pages)
+            assertEquals(listOf("ABCD-12345"), copied)
+        }
+    }
+
     @Test fun workflowOperationsBindOriginalEvidenceAndIsolateReceiptChecks() {
         val hash = "a".repeat(64)
         val pins = """"sessionId":"lead","run":"run-1","revision":4,"key":"$hash","evidence":"$hash","requestId":"once""""
