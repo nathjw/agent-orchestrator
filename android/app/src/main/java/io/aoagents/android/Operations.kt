@@ -812,6 +812,24 @@ internal class Operation private constructor(
                     require(ids.size in 1..chatAgents.size && ids.distinct() == ids && ids.all { it in chatAgents })
                     Operation(route("agents/readiness/ensure"), json.toJson(args + ("purpose" to "launch")), readOnlyPost = true)
                 }
+                // Only Codex device codes. Credentials and other login methods
+                // never cross the bridge.
+                "startAgentUILogin" -> {
+                    fields("agent", "method")
+                    require(args["agent"] == "codex" && args["method"] == "device_code")
+                    Operation(route("agents/codex/auth/operations"), json.toJson(mapOf("method" to "device_code")))
+                }
+                "getAgentUILogin", "cancelAgentUILogin" -> {
+                    fields("agent", "operationId")
+                    require(args["agent"] == "codex")
+                    Operation(route("agents/codex/auth/operations/${args.identifier("operationId")}"),
+                        delete = name == "cancelAgentUILogin")
+                }
+                "probeAgent" -> {
+                    fields("agent")
+                    require(args["agent"] == "codex")
+                    Operation(route("agents/codex/probe"), "", readOnlyPost = true)
+                }
                 "listChatPermissionModes" -> {
                     fields("agents")
                     val agent = args.text("agents")

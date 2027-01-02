@@ -348,6 +348,11 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		{http.MethodPut, "/api/v1/agents/accounts/sessions/ao-1"},
 		{http.MethodPost, "/api/v1/agents/accounts/acct-1/default"},
 		{http.MethodDelete, "/api/v1/agents/accounts/acct-1"},
+		// Codex device sign-in from a paired phone.
+		{http.MethodPost, "/api/v1/agents/codex/auth/operations"},
+		{http.MethodGet, "/api/v1/agents/codex/auth/operations/login-1"},
+		{http.MethodDelete, "/api/v1/agents/codex/auth/operations/login-1"},
+		{http.MethodPost, "/api/v1/agents/codex/probe"},
 	} {
 		req, _ := http.NewRequest(tc.method, fmt.Sprintf("http://127.0.0.1:%d%s", port, tc.path), nil)
 		req.Header.Set("Authorization", "Bearer secret12")

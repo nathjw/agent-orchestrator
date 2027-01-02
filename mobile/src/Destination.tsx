@@ -1,3 +1,4 @@
+import { CodexLoginEntry } from "./CodexLogin";
 import { DaemonUpdateEntry } from "./DaemonUpdates";
 import { AutomationDetail } from "./Automations";
 import { AgentActions } from "./AgentActions";
@@ -535,6 +536,7 @@ export function Settings({ host, project, manage }: Context & { manage: () => vo
 				<ChevronIcon direction="right" />
 			</button>
 			<DaemonUpdateEntry manage={manage} />
+			<CodexLoginEntry />
 			<h3>About</h3>
 			<div className="task-row"><img alt="" width="48" height="48" src={logo} /><span>Agent Orchestrator<small>Android {version ?? "development build"}</small>
 				{commit && <small>Source commit <code>{commit}</code></small>}</span>

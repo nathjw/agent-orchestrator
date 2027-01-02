@@ -1,4 +1,5 @@
 import { DaemonUpdateEntry, UpdateProvider } from "./DaemonUpdates";
+import { CodexLoginProvider } from "./CodexLogin";
 import { DownloadProvider } from "./Download";
 import { Startup } from "./Startup";
 import { PlusIcon } from "../../packages/product-ui/src/icons";
@@ -461,6 +462,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 			preserveAppearance={draftsUnavailable && selected?.status !== "REVOKED"}
 			port={port} initial={snapshot.workspace} onOpenError={() => unavailable(true)}>
 			<DownloadProvider key={selected?.status === "REVOKED" ? "" : active} client={feed.client}>
+			<CodexLoginProvider host={selected?.label ?? ""} client={feed.client}>
 			<UpdateProvider host={selected && { ...selected, status: feed.accessLost ? "DENIED" : disconnected?.status ?? selected.status }}
 				client={showing ? undefined : feed.client} retryBlocked={feed.retryBlocked} reconnect={refreshActive}>
 			{starting ? <Startup stage={feed.client ? "Loading projects…" : "Checking host…"} /> :
@@ -484,6 +486,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 				</Confirmation>}
 			</Frame>}
 			</UpdateProvider>
+			</CodexLoginProvider>
 			</DownloadProvider>
 		</Workspace>
 	</Connections.Provider>;

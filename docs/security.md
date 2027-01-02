@@ -155,6 +155,13 @@ delivery, including large statuses. The force token and unresolved decision
 exist only in memory on the phone. Reconnection can read status but cannot
 replay a decision. A retry needs another explicit review.
 
+For Codex sign-in the frame can start, read or cancel a device code login
+and ask the host to check the result. Kotlin fixes the harness and method, so
+API keys, access tokens and other login methods cannot cross the bridge. To
+open the browser the frame supplies only the code. Kotlin checks its format,
+copies it as sensitive clipboard content and opens a fixed OpenAI address. The
+code stays in memory on the phone and the credential stays on the host.
+
 Requests are limited to 262,144 UTF-16 units and change frames to 64 KiB.
 For JSON reads, 512 KiB decompressed and 1,100,000 encoded UTF-16 units are
 inline targets. Queue lists, PR and review lists, reviewer conversations,
