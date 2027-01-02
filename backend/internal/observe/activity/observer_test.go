@@ -19,7 +19,7 @@ type fakeSessions struct {
 	err  error
 }
 
-func (f fakeSessions) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
+func (f fakeSessions) ListRuntimeObserverSessions(context.Context) ([]domain.SessionRecord, error) {
 	return f.rows, f.err
 }
 

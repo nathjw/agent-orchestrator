@@ -163,7 +163,7 @@ func TestCollectorCodexBudgetResumePreservesPartialMarker(t *testing.T) {
 	childPath := filepath.Join(fixture.root, "active", "rollout-child.jsonl")
 	writeUsageFixture(t, childPath, codexSessionMetaFixture(t, testCodexChildID, testCodexRootID))
 	setCodexDiscoveredChildren(t, fixture.store, onlyBudgetSource(t, fixture), testCodexChildID)
-	mustNoError(t, fixture.collector.registerDiscoveredCodexChildren(ctx, fixture.binding, fixture.now))
+	mustNoError(t, fixture.collector.discovery().registerDiscoveredCodexChildren(ctx, fixture.binding, fixture.now))
 	if _, err := fixture.store.UpdateUsageBindingState(
 		ctx,
 		fixture.binding.ID,

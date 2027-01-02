@@ -1388,15 +1388,15 @@ func pathsFromFileChangeDetail(detail string) []string {
 }
 
 // SessionSearchConversationStamps checks the archive for changes before
-// loading transcript bodies. The order indexes cover counts and sequences.
-// The stamp indexes cover revision sums and full-precision update times.
+// loading transcript bodies. Triggers maintain counts and revision sums.
+// Indexed maximum lookups avoid scanning unchanged transcripts.
 func (s *Store) SessionSearchConversationStamps(ctx context.Context) (map[string]domain.SessionSearchConversationStamp, error) {
 	stamps := map[string]domain.SessionSearchConversationStamp{}
 	rows, err := s.searchReader().QueryContext(ctx, `
 SELECT c.id,
-       (SELECT COUNT(*) FROM conversation_messages m WHERE m.conversation_id = c.id),
+       totals.message_count,
        COALESCE((SELECT MAX(m.sequence) FROM conversation_messages m WHERE m.conversation_id = c.id), 0),
-       (SELECT COUNT(*) FROM conversation_activities a WHERE a.conversation_id = c.id),
+       totals.activity_count,
        COALESCE((SELECT MAX(a.sequence) FROM conversation_activities a WHERE a.conversation_id = c.id), 0),
        COALESCE((
            SELECT `+latestChangeMillisSQL+`
@@ -1414,11 +1414,12 @@ SELECT c.id,
        -- Every write to a row bumps its revision, and the newest update time is
        -- kept at full precision: the millisecond column above rounds to whole
        -- seconds, so an edit in the same second as the last pass went unseen.
-       (SELECT COALESCE(SUM(m.revision), 0) || ':' || COALESCE(MAX(m.updated_at), '')
-        FROM conversation_messages m WHERE m.conversation_id = c.id) || char(31) ||
-       (SELECT COALESCE(SUM(a.revision), 0) || ':' || COALESCE(MAX(a.updated_at), '')
-        FROM conversation_activities a WHERE a.conversation_id = c.id)
+       totals.message_revisions || ':' ||
+       COALESCE((SELECT MAX(m.updated_at) FROM conversation_messages m WHERE m.conversation_id = c.id), '') || char(31) ||
+       totals.activity_revisions || ':' ||
+       COALESCE((SELECT MAX(a.updated_at) FROM conversation_activities a WHERE a.conversation_id = c.id), '')
 FROM conversations c
+JOIN search_conversation_totals totals ON totals.conversation_id = c.id
 LEFT JOIN review r ON r.id = c.current_review_id
 LEFT JOIN sessions s ON s.id = COALESCE(c.current_session_id, r.session_id)
 WHERE c.current_session_id IS NOT NULL OR c.current_review_id IS NOT NULL`)

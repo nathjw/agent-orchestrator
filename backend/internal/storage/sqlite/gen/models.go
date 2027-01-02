@@ -1151,6 +1151,14 @@ type ReviewUsageBinding struct {
 	Cursor   int64
 }
 
+type SearchConversationTotal struct {
+	ConversationID    string
+	MessageCount      int64
+	MessageRevisions  int64
+	ActivityCount     int64
+	ActivityRevisions int64
+}
+
 type Session struct {
 	ID                               domain.SessionID
 	ProjectID                        *domain.ProjectID

@@ -125,7 +125,7 @@ const grokSnapshotIdentity = "grok-usage-snapshot"
 
 type collectorStore interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
-	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
+	ListNonTerminatedSessions(context.Context) ([]domain.SessionRecord, error)
 	UpsertUsageBinding(context.Context, domain.UsageBindingRecord) (domain.UsageBindingRecord, error)
 	GetUsageBinding(context.Context, domain.SessionID, domain.AgentHarness, string) (domain.UsageBindingRecord, bool, error)
 	ListUsageBindingsForSession(context.Context, domain.SessionID) ([]domain.UsageBindingRecord, error)
@@ -300,7 +300,7 @@ func (c *Collector) reactivateSessionLocked(
 			return err
 		}
 	} else if nativeID != "" && nativeUsageIDPattern.MatchString(nativeID) {
-		if err := c.backfillSession(ctx, session, nativeID); err != nil {
+		if err := c.discovery().backfillSession(ctx, session, nativeID); err != nil {
 			return err
 		}
 	} else if family, ok := nativeSessionForHarness(session.Harness); ok {
@@ -345,7 +345,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 	}
 	if signal.NativeSessionID != "" && mainPath == "" &&
 		(session.Harness != domain.HarnessClaudeCode || finalizing && !existsForDiscovery) {
-		mainPath, err = c.discoverPath(ctx, session.Harness, signal.NativeSessionID)
+		mainPath, err = c.discovery().discoverPath(ctx, session.Harness, signal.NativeSessionID)
 		if err != nil {
 			return err
 		}
@@ -629,11 +629,12 @@ func (c *Collector) BackfillActive(ctx context.Context) error {
 	}
 	defer c.mu.Release(1)
 
-	sessions, err := c.store.ListAllSessions(ctx)
+	sessions, err := c.store.ListNonTerminatedSessions(ctx)
 	if err != nil {
 		return err
 	}
 	var errs []error
+	pass := c.discovery()
 	piBackfilled := make(map[domain.AgentHarness]bool)
 	for _, session := range sessions {
 		if session.IsTerminated || !SupportedHarness(session.Harness) {
@@ -652,7 +653,7 @@ func (c *Collector) BackfillActive(ctx context.Context) error {
 		if nativeID == "" || !nativeUsageIDPattern.MatchString(nativeID) {
 			continue
 		}
-		if err := c.backfillSession(ctx, session, nativeID); err != nil {
+		if err := pass.backfillSession(ctx, session, nativeID); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -681,7 +682,7 @@ func (c *Collector) backfillNativeSessionPaths(
 ) error {
 	if sessions == nil {
 		var err error
-		sessions, err = c.store.ListAllSessions(ctx)
+		sessions, err = c.store.ListNonTerminatedSessions(ctx)
 		if err != nil {
 			return err
 		}
@@ -717,7 +718,7 @@ func (c *Collector) backfillNativeSessionPaths(
 	return errors.Join(errs...)
 }
 
-func (c *Collector) backfillSession(ctx context.Context, session domain.SessionRecord, nativeID string) error {
+func (c *discoveryPass) backfillSession(ctx context.Context, session domain.SessionRecord, nativeID string) error {
 	now := c.now().UTC()
 	existing, exists, err := c.store.GetUsageBinding(ctx, session.ID, session.Harness, nativeID)
 	if err != nil {
@@ -760,7 +761,10 @@ func (c *Collector) backfillSession(ctx context.Context, session domain.SessionR
 		state = domain.UsageBindingActive
 	}
 	lastErrorCode := ""
-	if path == "" {
+	// A live rollout may have appeared after another session listed the
+	// directory. Keep discovery pending while we only have its archive.
+	if path == "" || (session.Harness == domain.HarnessCodex && state == domain.UsageBindingActive &&
+		!pathWithinRoot(ctx, path, c.roots.CodexSessions)) {
 		lastErrorCode = domain.UsageErrorSourceDiscoveryPending
 	}
 	binding, err := c.store.UpsertUsageBinding(ctx, domain.UsageBindingRecord{
@@ -816,7 +820,7 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 	defer c.mu.Release(1)
 
 	var errs []error
-	sessions, err := c.store.ListAllSessions(ctx)
+	sessions, err := c.store.ListNonTerminatedSessions(ctx)
 	if err != nil {
 		errs = append(errs, err)
 	} else {
@@ -865,8 +869,9 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 	if limit > 0 && int64(len(bindings)) == limit {
 		c.discoveryAfterID = bindings[len(bindings)-1].ID
 	}
+	pass := c.discovery()
 	for _, binding := range bindings {
-		if err := c.reconcileBinding(ctx, binding, now); err != nil {
+		if err := pass.reconcileBinding(ctx, binding, now); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -968,7 +973,7 @@ func (c *Collector) reconcileNativeSessionPath(
 		return ctx.Err()
 	}
 	if sessions == nil {
-		sessions, err = c.store.ListAllSessions(ctx)
+		sessions, err = c.store.ListNonTerminatedSessions(ctx)
 		if err != nil {
 			return err
 		}
@@ -1130,7 +1135,7 @@ func codexParserAttribution(raw string) (string, string, bool) {
 	return state.Codex.NativeSessionID, state.Codex.DirectParentID, true
 }
 
-func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBindingRecord, now time.Time) error {
+func (c *discoveryPass) reconcileBinding(ctx context.Context, binding domain.UsageBindingRecord, now time.Time) error {
 	session, ok, err := c.store.GetSession(ctx, binding.SessionID)
 	if err != nil || !ok {
 		return err
@@ -1795,7 +1800,7 @@ func discoverClaudeSubagentPaths(ctx context.Context, mainPath string) ([]string
 	return result, nil
 }
 
-func (c *Collector) registerDiscoveredCodexChildren(
+func (c *discoveryPass) registerDiscoveredCodexChildren(
 	ctx context.Context,
 	binding domain.UsageBindingRecord,
 	now time.Time,
@@ -1812,7 +1817,7 @@ func (c *Collector) registerDiscoveredCodexChildren(
 	)
 }
 
-func (c *Collector) registerDiscoveredCodexChildrenWithInventory(
+func (c *discoveryPass) registerDiscoveredCodexChildrenWithInventory(
 	ctx context.Context,
 	binding domain.UsageBindingRecord,
 	now time.Time,
@@ -2154,7 +2159,7 @@ func pathWithinRoot(ctx context.Context, path, root string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarness, nativeID string) (string, error) {
+func (c *discoveryPass) discoverPath(ctx context.Context, harness domain.AgentHarness, nativeID string) (string, error) {
 	if !nativeUsageIDPattern.MatchString(nativeID) {
 		return "", nil
 	}
@@ -2344,47 +2349,6 @@ func newestNativeSessionPaths(ctx context.Context, family nativeSessionHarness, 
 		result = append(result, candidate.path)
 	}
 	return result, nil
-}
-
-func (c *Collector) discoverCodexPath(ctx context.Context, nativeID, parentID string) (string, error) {
-	if !nativeUsageIDPattern.MatchString(nativeID) {
-		return "", nil
-	}
-	patterns := []string{
-		filepath.Join(c.roots.CodexSessions, "*", "*", "*", "*"+nativeID+"*.jsonl"),
-		filepath.Join(c.roots.CodexArchived, "*"+nativeID+"*.jsonl"),
-	}
-	type candidate struct {
-		path string
-		mod  time.Time
-	}
-	var matches []candidate
-	for _, pattern := range patterns {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		paths, _ := filepath.Glob(pattern)
-		if len(paths) > 128 {
-			paths = paths[:128]
-		}
-		for _, path := range paths {
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
-			resolved, _, _, err := c.validateSourcePath(ctx, domain.HarnessCodex, path)
-			if err != nil || !codexSessionMetaMatches(resolved, nativeID, parentID) {
-				continue
-			}
-			if info, err := os.Stat(resolved); err == nil {
-				matches = append(matches, candidate{path: resolved, mod: info.ModTime()})
-			}
-		}
-	}
-	sort.Slice(matches, func(i, j int) bool { return matches[i].mod.After(matches[j].mod) })
-	if len(matches) == 0 {
-		return "", nil
-	}
-	return matches[0].path, nil
 }
 
 func codexSessionMetaMatches(path, nativeID, parentID string) bool {
