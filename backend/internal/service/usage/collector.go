@@ -125,7 +125,7 @@ const grokSnapshotIdentity = "grok-usage-snapshot"
 
 type collectorStore interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
-	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
+	ListNonTerminatedSessions(context.Context) ([]domain.SessionRecord, error)
 	UpsertUsageBinding(context.Context, domain.UsageBindingRecord) (domain.UsageBindingRecord, error)
 	GetUsageBinding(context.Context, domain.SessionID, domain.AgentHarness, string) (domain.UsageBindingRecord, bool, error)
 	ListUsageBindingsForSession(context.Context, domain.SessionID) ([]domain.UsageBindingRecord, error)
@@ -629,7 +629,7 @@ func (c *Collector) BackfillActive(ctx context.Context) error {
 	}
 	defer c.mu.Release(1)
 
-	sessions, err := c.store.ListAllSessions(ctx)
+	sessions, err := c.store.ListNonTerminatedSessions(ctx)
 	if err != nil {
 		return err
 	}
@@ -681,7 +681,7 @@ func (c *Collector) backfillNativeSessionPaths(
 ) error {
 	if sessions == nil {
 		var err error
-		sessions, err = c.store.ListAllSessions(ctx)
+		sessions, err = c.store.ListNonTerminatedSessions(ctx)
 		if err != nil {
 			return err
 		}
@@ -816,7 +816,7 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 	defer c.mu.Release(1)
 
 	var errs []error
-	sessions, err := c.store.ListAllSessions(ctx)
+	sessions, err := c.store.ListNonTerminatedSessions(ctx)
 	if err != nil {
 		errs = append(errs, err)
 	} else {
@@ -968,7 +968,7 @@ func (c *Collector) reconcileNativeSessionPath(
 		return ctx.Err()
 	}
 	if sessions == nil {
-		sessions, err = c.store.ListAllSessions(ctx)
+		sessions, err = c.store.ListNonTerminatedSessions(ctx)
 		if err != nil {
 			return err
 		}

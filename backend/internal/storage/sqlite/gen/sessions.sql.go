@@ -846,7 +846,9 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
     CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)) AS INTEGER) AS task_cost_limit_reached
-FROM sessions ORDER BY project_id, num
+FROM sessions
+WHERE CAST(?1 AS BOOLEAN) OR sessions.is_terminated = FALSE
+ORDER BY project_id, num
 `
 
 type ListAllSessionsRow struct {
@@ -941,8 +943,8 @@ type ListAllSessionsRow struct {
 	TaskCostLimitReached             int64
 }
 
-func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listAllSessions)
+func (q *Queries) ListAllSessions(ctx context.Context, includeTerminated bool) ([]ListAllSessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAllSessions, includeTerminated)
 	if err != nil {
 		return nil, err
 	}
@@ -1131,6 +1133,61 @@ func (q *Queries) ListReleasedArchivedSessions(ctx context.Context) ([]ListRelea
 	for rows.Next() {
 		var i ListReleasedArchivedSessionsRow
 		if err := rows.Scan(&i.ID, &i.TerminatedAt, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRuntimeObserverSessions = `-- name: ListRuntimeObserverSessions :many
+SELECT id, harness, session_mode, activity_state, activity_last_at, revision,
+       runtime_handle_id, runtime_launch_id, runtime_released_launch_id
+FROM sessions
+WHERE is_terminated = FALSE AND (session_mode <> 'chat' OR runtime_handle_id <> '')
+ORDER BY project_id, num
+`
+
+type ListRuntimeObserverSessionsRow struct {
+	ID                      domain.SessionID
+	Harness                 domain.AgentHarness
+	SessionMode             domain.SessionMode
+	ActivityState           domain.ActivityState
+	ActivityLastAt          time.Time
+	Revision                int64
+	RuntimeHandleID         string
+	RuntimeLaunchID         string
+	RuntimeReleasedLaunchID string
+}
+
+// Keep terminals missing handles for the reaper diagnostic. Activity
+// detection also checks sessions that still have a handle during handoff.
+func (q *Queries) ListRuntimeObserverSessions(ctx context.Context) ([]ListRuntimeObserverSessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRuntimeObserverSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRuntimeObserverSessionsRow{}
+	for rows.Next() {
+		var i ListRuntimeObserverSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Harness,
+			&i.SessionMode,
+			&i.ActivityState,
+			&i.ActivityLastAt,
+			&i.Revision,
+			&i.RuntimeHandleID,
+			&i.RuntimeLaunchID,
+			&i.RuntimeReleasedLaunchID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

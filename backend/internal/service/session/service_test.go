@@ -439,6 +439,11 @@ func (f *fakeStore) ListAllSessions(_ context.Context) ([]domain.SessionRecord, 
 	return out, nil
 }
 
+func (f *fakeStore) ListNonTerminatedSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	rows, err := f.ListAllSessions(ctx)
+	return slices.DeleteFunc(rows, func(row domain.SessionRecord) bool { return row.IsTerminated }), err
+}
+
 func (f *fakeStore) RenameSession(_ context.Context, id domain.SessionID, displayName string, updatedAt time.Time) (bool, error) {
 	r, ok := f.sessions[id]
 	if !ok {

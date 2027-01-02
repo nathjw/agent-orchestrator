@@ -414,7 +414,7 @@ func (s *Store) SetSessionBranchNaming(ctx context.Context, id domain.SessionID,
 
 // ClearSessionBranchNaming ends every branch naming a restart interrupted.
 func (s *Store) ClearSessionBranchNaming(ctx context.Context) error {
-	rows, err := s.qr.ListAllSessions(ctx)
+	rows, err := s.qr.ListAllSessions(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -1611,11 +1611,43 @@ func (s *Store) ListTaskAgentSessions(ctx context.Context, parent domain.Session
 
 // ListAllSessions returns every session across all projects.
 func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error) {
-	rows, err := s.qr.ListAllSessions(ctx)
+	rows, err := s.qr.ListAllSessions(ctx, true)
 	if err != nil {
 		return nil, fmt.Errorf("list all sessions: %w", err)
 	}
 	return mapListAllSessionsRows(rows), nil
+}
+
+// ListNonTerminatedSessions filters terminated rows before decoding sessions.
+// Exited sessions remain eligible for observation until explicitly terminated.
+func (s *Store) ListNonTerminatedSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	rows, err := s.preparedReads.ListAllSessions(ctx, false)
+	if err != nil {
+		return nil, fmt.Errorf("list non-terminated sessions: %w", err)
+	}
+	return mapListAllSessionsRows(rows), nil
+}
+
+// ListRuntimeObserverSessions returns only the facts used to probe runtimes
+// and reconcile terminal activity. These partial records are read-only.
+func (s *Store) ListRuntimeObserverSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	rows, err := s.preparedReads.ListRuntimeObserverSessions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list runtime observer sessions: %w", err)
+	}
+	out := make([]domain.SessionRecord, len(rows))
+	for i, row := range rows {
+		out[i] = domain.SessionRecord{
+			ID: row.ID, Harness: row.Harness, Mode: domain.NormalizeSessionMode(row.SessionMode),
+			Revision: row.Revision,
+			Activity: domain.Activity{State: row.ActivityState, LastActivityAt: row.ActivityLastAt},
+			Metadata: domain.SessionMetadata{
+				RuntimeHandleID: row.RuntimeHandleID, RuntimeLaunchID: row.RuntimeLaunchID,
+				RuntimeReleasedLaunchID: row.RuntimeReleasedLaunchID,
+			},
+		}
+	}
+	return out, nil
 }
 
 // ListChatHibernationCandidates avoids decoding inactive sessions and activity JSON.

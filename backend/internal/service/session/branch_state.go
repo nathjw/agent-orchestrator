@@ -36,7 +36,7 @@ func (s *Service) ReconcileBranchStates(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	recs, err := s.store.ListAllSessions(ctx)
+	recs, err := s.store.ListNonTerminatedSessions(ctx)
 	if err != nil {
 		return err
 	}
