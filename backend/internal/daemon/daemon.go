@@ -1224,7 +1224,9 @@ func Run(version, commit string) (retErr error) {
 	var updateDone chan struct{}
 	var startupReconcileDone <-chan struct{}
 	var usageLimitResumeDone <-chan struct{}
+	var heapProfilesDone <-chan struct{}
 	runErr := srv.RunWithReady(ctx, func() {
+		heapProfilesDone = startHeapProfiles(ctx, cfg.DataDir, os.Getenv("AO_HEAP_PROFILE_INTERVAL"), log)
 		// Agent-readiness warming is advisory and idempotent, and request paths
 		// lazily Ensure on demand. Kick it here, after the listener is live, so its
 		// bounded subprocess probes no longer contend with the synchronous
@@ -1379,6 +1381,9 @@ func Run(version, commit string) (retErr error) {
 	// stop only cancels workers; deferred stopSignals keeps a second automatic
 	// SIGTERM from terminating the process while installer restoration runs.
 	stop()
+	if heapProfilesDone != nil {
+		<-heapProfilesDone
+	}
 	if updateDone != nil {
 		<-updateDone
 	}

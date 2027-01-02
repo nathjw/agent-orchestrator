@@ -26,6 +26,38 @@ If switching from a LAN listener, run `~/.ao/local-host/ao remote-host disable` 
 
 Forward only the authenticated port. Never expose the primary API.
 
+## Profile daemon heap growth
+
+Go heap profiling is off by default. To diagnose memory growth, run
+`systemctl --user edit ao-host.service` and add this override.
+
+```ini
+[Service]
+Environment=AO_HEAP_PROFILE_INTERVAL=5m
+```
+
+Restart the service when idle. Use a Go duration of at least one minute.
+An invalid interval leaves profiling off and logs a warning. Each snapshot
+forces garbage collection, which can briefly slow the daemon.
+
+The first successful capture after one interval becomes `baseline.pprof`.
+Later captures rotate through `heap-1.pprof` to `heap-5.pprof`. These files
+live in `$AO_DATA_DIR/heap-profiles` and can contain internal paths and stack
+traces. Keep them private. Profiling opens no HTTP endpoint.
+
+On a standard Linux installation, compare the first two captures with Go
+installed. For a longer comparison, substitute a newer file from the same
+daemon run. Use modification times to distinguish files left from earlier runs.
+
+```sh
+cd ~/.ao/local-host/data/heap-profiles
+ls -lt *.pprof
+go tool pprof -top -inuse_space -base baseline.pprof heap-1.pprof
+```
+
+To stop profiling, remove the interval override and restart when idle.
+Existing profiles remain on disk until replaced or removed.
+
 ## Outbound automation readers
 
 The daemon can watch Actions completions, new issues, new pull requests and issue updates on
