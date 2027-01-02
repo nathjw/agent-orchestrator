@@ -1169,6 +1169,56 @@ func TestCollectorReconcilesCodexSourceCreatedAfterDaemonStart(t *testing.T) {
 	}
 }
 
+func TestCollectorBackfillRediscoversLiveCodexRolloutAfterSharedListing(t *testing.T) {
+	ctx := t.Context()
+	store := collectorTestStore(t)
+	a := collectorTestSession(t, store, domain.HarnessCodex, "native-a", false)
+	b := collectorTestSession(t, store, domain.HarnessCodex, "native-b", false)
+	roots := SourceRoots{CodexSessions: t.TempDir(), CodexArchived: t.TempDir()}
+	dated := filepath.Join(roots.CodexSessions, "2026", "12", "12")
+	archive := filepath.Join(roots.CodexArchived, "rollout-native-b.jsonl")
+	live := filepath.Join(dated, filepath.Base(archive))
+	writeUsageFixture(t, filepath.Join(dated, "rollout-native-a.jsonl"), codexSessionMetaFixture(t, "native-a", ""))
+	writeUsageFixture(t, archive, codexSessionMetaFixture(t, "native-b", ""))
+	old := time.Unix(1000, 0)
+	mustNoError(t, os.Chtimes(archive, old, old))
+
+	collector := NewCollector(store, roots, nil)
+	pass := collector.discovery()
+	mustNoError(t, pass.backfillSession(ctx, a, "native-a"))
+	// The shared listing predates B's live rollout and contains only its archive.
+	writeUsageFixture(t, live, codexSessionMetaFixture(t, "native-b", ""))
+	mustNoError(t, pass.backfillSession(ctx, b, "native-b"))
+	binding, ok, err := store.GetUsageBinding(ctx, b.ID, b.Harness, "native-b")
+	mustNoError(t, err)
+	if !ok || binding.State != domain.UsageBindingActive || binding.LastErrorCode != domain.UsageErrorSourceDiscoveryPending {
+		t.Errorf("expected pending discovery for B, got %+v", binding)
+	}
+	sources, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+	mustNoError(t, err)
+	if len(sources) != 1 || sources[0].ArtifactPath != canonicalUsagePath(t, archive) {
+		t.Fatalf("expected B's archive on the first pass, got %+v", sources)
+	}
+
+	mustNoError(t, collector.ReconcileSources(ctx, 8))
+	watchable, err := store.ListWatchableUsageSources(ctx)
+	mustNoError(t, err)
+	var paths []string
+	for _, source := range watchable {
+		if source.BindingID == binding.ID {
+			paths = append(paths, source.ArtifactPath)
+		}
+	}
+	if len(paths) != 1 || paths[0] != canonicalUsagePath(t, live) {
+		t.Errorf("expected only B's live rollout after reconciliation, got %v", paths)
+	}
+	pending, err := store.ListUsageDiscoveryBindings(ctx, 0, 8)
+	mustNoError(t, err)
+	if len(pending) != 0 {
+		t.Fatalf("discovery still pending after both live rollouts were found: %+v", pending)
+	}
+}
+
 func TestCollectorDiscoversFinalizingCodexSourceAndArchivedRelocation(t *testing.T) {
 	store := collectorTestStore(t)
 	session := collectorTestSessionWithActivity(t, store, domain.HarnessCodex, "native-exit", false, domain.ActivityExited)

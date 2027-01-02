@@ -761,7 +761,10 @@ func (c *discoveryPass) backfillSession(ctx context.Context, session domain.Sess
 		state = domain.UsageBindingActive
 	}
 	lastErrorCode := ""
-	if path == "" {
+	// A live rollout may have appeared after another session listed the
+	// directory. Keep discovery pending while we only have its archive.
+	if path == "" || (session.Harness == domain.HarnessCodex && state == domain.UsageBindingActive &&
+		!pathWithinRoot(ctx, path, c.roots.CodexSessions)) {
 		lastErrorCode = domain.UsageErrorSourceDiscoveryPending
 	}
 	binding, err := c.store.UpsertUsageBinding(ctx, domain.UsageBindingRecord{
