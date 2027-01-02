@@ -1642,7 +1642,7 @@ func TestCollectorIgnoresChildrenFromSupersededCodexGeneration(t *testing.T) {
 	}
 
 	collector := NewCollector(store, SourceRoots{CodexSessions: root}, nil)
-	mustNoError(t, collector.registerDiscoveredCodexChildren(context.Background(), binding, now), "register children")
+	mustNoError(t, collector.discovery().registerDiscoveredCodexChildren(context.Background(), binding, now), "register children")
 	sources, err := store.ListUsageSourcesForBinding(context.Background(), binding.ID)
 	mustNoError(t, err)
 	for _, source := range sources {
@@ -1830,7 +1830,7 @@ func TestDiscoverCodexPathRequiresConfiguredRoots(t *testing.T) {
 	writeUsageFixture(t, path, codexSessionMetaFixture(t, nativeID, ""))
 
 	collector := NewCollector(collectorTestStore(t), SourceRoots{}, nil)
-	got, err := collector.discoverCodexPath(context.Background(), nativeID, "")
+	got, err := collector.discovery().discoverCodexPath(context.Background(), nativeID, "")
 	mustNoError(t, err)
 	if got != "" {
 		t.Fatalf("unconfigured Codex roots discovered %q", got)
@@ -1879,7 +1879,7 @@ func TestDiscoverClaudePathRejectsGlobMetadata(t *testing.T) {
 	writeUsageFixture(t, filepath.Join(root, "project", "native-session.jsonl"), "{}\n")
 	collector := NewCollector(collectorTestStore(t), SourceRoots{ClaudeProjects: root}, nil)
 
-	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "*")
+	path, err := collector.discovery().discoverPath(context.Background(), domain.HarnessClaudeCode, "*")
 	mustNoError(t, err)
 	if path != "" {
 		t.Fatalf("invalid Claude native ID discovered %q", path)
