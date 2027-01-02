@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { PairedClient } from "./client";
-import { hostHistory, readAutomation, readRun, runResult, versionPage, type Schedule } from "./automationModel";
+import { hostHistory, lastFinishedRun, readAutomation, readRun, runResult, versionPage, type Schedule } from "./automationModel";
 import { capabilities } from "./schedule";
 
 const at = "2026-12-16T22:30:00Z";
@@ -34,6 +34,24 @@ it("requires an assigned result for success and separates cancelled turns from f
 	expect(runResult({ ...run, status: "failed", sessionId: undefined, stage: "spawn" })).toBe("Failed");
 	expect(runResult({ ...run, status: "running", stage: "cleanup" }, "completed")).toBe("Running");
 	expect(runResult({ ...run, status: "pending", held: true })).toBe("Held");
+});
+
+it("selects the last finished run across loaded history without changing schedule order", () => {
+	const manual = { ...run, id: "manual", scheduledFor: "2026-12-16T22:35:00Z", finishedAt: "2026-12-16T22:36:00Z" };
+	const released = { ...run, id: "released", status: "failed" as const, finishedAt: "2026-12-17T08:38:00+10:00" };
+	const active = { ...run, id: "active", status: "running" as const, scheduledFor: "2026-12-16T22:39:00Z" };
+	const history = [active, manual, released];
+	expect(lastFinishedRun(history)).toBe(released);
+	expect(history).toEqual([active, manual, released]);
+	expect(lastFinishedRun([active])).toBeUndefined();
+});
+
+it("uses scheduled time for a last finished run missing its finish time and keeps ties stable", () => {
+	const earlier = { ...run, id: "older", scheduledFor: "2026-12-16T22:25:00Z" };
+	expect(lastFinishedRun([run, earlier])).toBe(run);
+	expect(lastFinishedRun([run, { ...earlier, finishedAt: at }])).toBe(run);
+	const later = { ...earlier, finishedAt: "2026-12-16T22:31:00Z" };
+	expect(lastFinishedRun([run, later])).toBe(later);
 });
 
 it("keeps legacy settings absent and accepts the session assigned after dispatch", async () => {

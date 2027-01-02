@@ -3545,6 +3545,27 @@ it.each([
 	expect(!!screen.queryByRole("button", { name: /^Review save/ })).toBe(recoverable);
 });
 
+it.each([["Completed", "All"], ["Manual", "Manual"], ["Outcome unknown", "Outcome unknown"]])(
+	"restores the host-wide Runs filter %s as %s", async (savedFilter, selected) => {
+		const key = JSON.stringify([project.id, null, null, "automation/feed", null, "status"]);
+		const initial = JSON.stringify({ v: 1, handle: "Home", draftSchema: 2, entries: [[key, savedFilter]] });
+		const { view, respond } = paired("Home", false, initial, "g", true);
+		const run = { ...occurrence, source: "manual", attemptCount: 1 };
+		render(view());
+		fireEvent.click(button(/Atlas/));
+		menu("Automations");
+		await respond("getAutomationCapabilities", { runControls: true, runDetail: true });
+		await respond("listAutomations", { automations: [schedule] });
+		fireEvent.click(button("Runs"));
+		await respond("listHostAutomationRuns", { runs: [run] });
+		await respond("getAutomationRun", { run });
+		expect(button(/Morning survey.*Outcome unknown/)).toBeVisible();
+		fireEvent.click(button(selected === "All" ? "All runs" : selected));
+		const sheet = within(screen.getByRole("dialog", { name: "Filter runs" }));
+		expect(sheet.getByRole("button", { name: selected, pressed: true })).toBeVisible();
+	},
+);
+
 it("resolves new Library and Runs outcomes while an automation is open beside the list", async () => {
 	const width = window.innerWidth;
 	try {

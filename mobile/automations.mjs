@@ -134,6 +134,9 @@ export function automationHost() {
 				body = { run, settings: original ? previous : { ...definition, automationId: definition.id, revision: run.revision, savedAt: definition.createdAt },
 					turn: original ? { id: run.id, turnId: "assigned", sessionId: run.sessionId, startedAt: run.scheduledFor,
 						finishedAt: run.scheduledFor, outcome: "failed", truncated: false, error: run.errorMessage, artifacts: [], effectiveApprovalMode: "default" } : undefined };
+				const report = window.controls.reports?.[run.id];
+				if (report) body.turn = { id: run.id, sessionId: run.sessionId, startedAt: run.startedAt, finishedAt: run.finishedAt,
+					outcome: "completed", truncated: false, artifacts: [report] };
 			}
 			if (op === "previewAutomation") body = { timezone: definition.timezone, rrule: definition.rrule,
 				anchor: definition.createdAt, nextRuns: [definition.nextRunAt], workerInstructions: "Save reports as AO artifacts." };
@@ -1216,11 +1219,15 @@ async function checkControls({ page, button, shot, before, back }) {
 		definition.checkpoint = { name: "", status: "missing", generation: 7, conversationInput: { runId: "manual" } };
 		history.splice(0, 3);
 		history.unshift({ ...history[2], id: "manual", source: "manual", revision: 2, status: "completed", errorMessage: "",
-			scheduledFor: "2026-12-15T22:35:00Z", finishedAt: "2026-12-15T22:36:00Z",
+			scheduledFor: "2026-12-15T22:35:00Z", startedAt: "2026-12-15T22:35:01Z", finishedAt: "2026-12-15T22:36:00Z",
 			checkpoint: { generation: 6, name: "", status: "saved" } },
 			{ ...history[2], id: "released", revision: 2, stage: "checkpoint-finalize", errorMessage: "Save failed",
-				source: "scheduled", releasedFrom: 1, finishedAt: "2026-12-15T22:38:00Z",
+				source: "scheduled", releasedFrom: 1, startedAt: "2026-12-15T22:37:00Z", finishedAt: "2026-12-15T22:38:00Z",
 				checkpoint: { generation: 7, name: "", status: "failed" } });
+		window.controls.reports = {
+			manual: { id: "earlier", path: "Manual report.md" },
+			released: { id: "output", path: "Field report.md" },
+		};
 		definition.latestRun = history[0];
 		window.ordered("");
 	});
@@ -1228,6 +1235,12 @@ async function checkControls({ page, button, shot, before, back }) {
 	await page.getByText(/released could not save the conversation/).waitFor();
 	await back();
 	await button("Overview").tap();
+	await page.getByText("Last finished", { exact: true }).waitFor();
+	assert.equal(await button(/Work finished · Save failed/).getAttribute("data-anchor"), "released");
+	assert.equal(await button(/Manual report.md/).count(), 0);
+	await button(/Field report.md/).tap();
+	await page.getByText(/Revision 3 · Northern track/).waitFor();
+	await back();
 	await button(/^Review save/).tap();
 	await page.getByText(/released could not save the conversation/).waitFor();
 	await page.evaluate(() => {

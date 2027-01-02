@@ -11,10 +11,10 @@ import { CheckRows, EventStatus } from "./AutomationChecks";
 import { conversationSummary, setupFailure, workspaceFields } from "../../packages/product-ui/src/schedule-workspace";
 import { useLayoutEffect, useState } from "react";
 import { Bot, ChevronDown, ChevronRight, FileText, Folder, GitBranch, History, Layers, ListChecks, PencilLine, Radio, Settings2 } from "lucide-react";
-import { compactTime, matchesRun, resultLabel, RunFilter, RunRow, SettingRow, StatusLine, triggerIcon } from "./AutomationRows";
+import { compactTime, matchesRun, resolveRunFilter, resultLabel, RunFilter, RunRow, SettingRow, StatusLine, triggerIcon } from "./AutomationRows";
 import { policyLabel } from "./AutomationVersions";
 import { AutomationControls } from "./AutomationControls";
-import { bridgeIdentifier, useConversationSource, historyPage, readAutomation, scheduleClock, scheduleLabel, useAutomationPages, useRunResults, versionPage, terminalRun, type Schedule } from "./automationModel";
+import { bridgeIdentifier, useConversationSource, historyPage, readAutomation, scheduleClock, scheduleLabel, useAutomationPages, useRunResults, versionPage, lastFinishedRun, type Schedule } from "./automationModel";
 import { type Automation, type AutomationRun, type EventEntry, type PairedClient } from "./client";
 import { useLive } from "./discovery";
 import type { Host } from "./hosts";
@@ -161,7 +161,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 	const running = work.filter(active);
 	const held = work.filter(row => row.held);
 	const waiting = work.filter(queued);
-	const finished = work.find(terminalRun);
+	const finished = lastFinishedRun(work);
 	const highlighted = listWork ? [...running, ...(finished ? [finished] : [])] : work;
 	const last = listWork ? finished : latest;
 	const canRead = !!inspect && !target.run && (overview || runs && history.verified);
@@ -173,7 +173,7 @@ export function AutomationDetail({ target, project, projectLabel, host, client, 
 		? (canRead ? "Checking outcome" : "Outcome unavailable") : resultLabel(row, summary(row)?.outcome);
 	const filters = detailed ? ["All", "Succeeded", "Failed", "Cancelled", "Outcome unknown", "Skipped", "Running", "Starting", "Queued", "Held"] :
 		["All", "Completed", "Failed", "Cancelled", "Skipped", "Running", "Starting", "Queued", "Held"];
-	const filter = filters.includes(chosen) || ["Schedule", "Manual", "Retry", "Event"].includes(chosen) ? chosen : "All";
+	const filter = resolveRunFilter(chosen, filters);
 	const rows = loaded.filter(row => matchesRun(row, detailed ? result(row) : row.status === "completed" ? "Completed" : resultLabel(row), filter));
 	const current = runs ? rows.find(row => row.id === selected?.row.id) : latest;
 	const ready = query.verified && (!runs || history.verified);

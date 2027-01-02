@@ -65,13 +65,18 @@ export function resultLabel(row: AutomationRun, outcome?: Outcome) {
 	return result === "Completed" ? "Outcome unknown" : result;
 }
 
+const origins = ["Manual", "Retry", "Event", "Schedule"];
+
+export function resolveRunFilter(saved: string, options: string[]) {
+	return options.includes(saved) || origins.includes(saved) ? saved : "All";
+}
+
 export function matchesRun(row: AutomationRun, result: string, filter: string) {
 	return filter === "All" || filter === "Failed" && saveFailed(row) || result === filter || runOrigin(row) === filter;
 }
 
 export function RunFilter({ value, options, choose }: { value: string; options: string[]; choose: (value: string) => void }) {
 	const [open, show] = useState(false);
-	const origins = ["Manual", "Retry", "Event", "Schedule"];
 	const choices = (group: string[]) => group.map(item => <button key={item} className="ghost" aria-pressed={value === item}
 		onClick={() => { choose(item); show(false); }}>{item}{item === value && <Check />}</button>);
 	return <div className="automation-filters">

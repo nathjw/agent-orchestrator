@@ -143,6 +143,21 @@ export function terminalRun(row: AutomationRun) {
 	return ["completed", "failed", "cancelled", "skipped"].includes(row.status);
 }
 
+// History is ordered by schedule. A released occurrence can finish after a newer manual run.
+export function lastFinishedRun(rows: AutomationRun[]) {
+	let last: AutomationRun | undefined;
+	let latest = -Infinity;
+	for (const row of rows) {
+		if (!terminalRun(row)) continue;
+		const time = Date.parse(row.finishedAt ?? row.scheduledFor);
+		if (time > latest) {
+			latest = time;
+			last = row;
+		}
+	}
+	return last;
+}
+
 export function runResult(row: AutomationRun, outcome?: Outcome) {
 	if (saveFailed(row)) return saveFailureLabel;
 	if (row.status === "skipped") return "Skipped";

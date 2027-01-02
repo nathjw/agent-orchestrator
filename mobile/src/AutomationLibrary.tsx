@@ -4,7 +4,7 @@ import { EventSources } from "../../packages/product-ui/src/EventSources";
 import { AutomationEditor, useAuthoring } from "./AutomationEditor";
 import { sourceFor, supportedTrigger, timer, triggerLabel, triggerSummary } from "./automationEvents";
 import { bridgeIdentifier, definitions, hostHistory, validDefinition, scheduleLabel, useAutomationPages, useRunResults } from "./automationModel";
-import { compactTime, matchesRun, resultLabel, RunFilter, RunRow, SettingRow, StatusLine, triggerIcon } from "./AutomationRows";
+import { compactTime, matchesRun, resolveRunFilter, resultLabel, RunFilter, RunRow, SettingRow, StatusLine, triggerIcon } from "./AutomationRows";
 import { ReadStatus } from "./AutomationRun";
 import type { Automation, AutomationRun, PairedClient } from "./client";
 import type { Navigation } from "./Shell";
@@ -199,7 +199,9 @@ export function AutomationList({ project, host, client, names, nav, reconnect }:
 
 function HostRuns({ host, client, project, nav, definitions, detailed }: Context & { detailed: boolean; definitions?: Automation[] }) {
 	const scope = { project, form: "automation/feed" };
-	const [filter, choose] = useView(scope, "status", "All");
+	const [chosen, choose] = useView(scope, "status", "All");
+	const filters = ["All", ...(detailed ? ["Succeeded"] : []), "Failed", "Running", "Starting", "Queued", "Held", "Cancelled", "Skipped", "Outcome unknown"];
+	const filter = resolveRunFilter(chosen, filters);
 	const query = useAutomationPages(client, scope, hostHistory);
 	const loaded = query.value?.rows ?? [];
 	const readOutcomes = !!client && detailed && query.verified && nav.listVisible;
@@ -234,7 +236,7 @@ function HostRuns({ host, client, project, nav, definitions, detailed }: Context
 		<ScreenHeader title="Automations" notice={host.label} action={{ label: "Refresh runs", icon: <RefreshCw />, run: refresh, disabled: !client }} />
 		<ReadingPane key={filter} label="All runs" scope={{ ...scope, agent: filter }} refresh={refresh}>
 			<section className="schedules">
-				<RunFilter value={filter} choose={choose} options={["All", ...(detailed ? ["Succeeded"] : []), "Failed", "Running", "Starting", "Queued", "Held", "Cancelled", "Skipped", "Outcome unknown"]} />
+				<RunFilter value={filter} choose={choose} options={filters} />
 				<ReadStatus query={query} name="all runs" client={client} />
 				{error && <p role="alert">{error}</p>}
 				{checking && <small role="status">Checking run outcomes…</small>}
