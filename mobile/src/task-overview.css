@@ -1,0 +1,123 @@
+/* The app bar and the rail are outside the reading region. Sheets must not
+   have size-container ancestors on Android WebView. */
+.panes:has(.primary > .task-rail) { position: relative; --rail: clamp(64px, 4rem, 86px); }
+.primary:has(> .task-rail) { padding-inline-start: var(--rail); }
+.task-rail {
+	position: absolute; inset: 0 auto 0 0; width: var(--rail); padding: 8px 2px; display: flex;
+	flex-direction: column; gap: 3px; background: var(--sidebar); overflow-y: auto; scrollbar-width: none;
+	border-inline-end: 1px solid var(--border);
+}
+.task-rail .ghost {
+	display: flex; flex-direction: column; flex: none; gap: 2px; width: 100%; padding: 0;
+	min-height: 55px; font-size: min(.706rem, 15px); font-weight: 500; color: var(--muted-foreground);
+	letter-spacing: -.015em; outline-offset: -2px;
+}
+.task-rail .ghost span { display: grid; place-items: center; width: 44px; height: 28px; border-radius: 1rem; }
+.task-rail svg { width: 19px; height: 19px; }
+.task-rail [aria-current] { color: var(--blue); font-weight: 600; }
+.task-rail [aria-current] span { background: var(--selected); }
+@media (max-height: 360px) {
+	.task-rail { padding-block: 2px; gap: 0; }
+	.task-rail .ghost { min-height: 48px; }
+}
+
+.task-placeholder { display: grid; gap: 12px; padding: var(--pad); }
+.task-placeholder i { height: .75rem; width: 56%; border-radius: .5rem; background: var(--card); }
+.task-placeholder i:nth-child(2) { width: 84%; }
+.task-placeholder i:last-child { height: 7rem; width: 100%; margin-top: .75rem; border-radius: 1rem; }
+header:has(.task-caption .header-progress)::after {
+	content: ""; position: absolute; bottom: -1px; left: 0; width: 100%; height: 2px; background: var(--blue);
+}
+@media (prefers-reduced-motion: no-preference) {
+	header:has(.task-caption .header-progress)::after { width: 32%; animation: task-wait 1.6s ease-in-out infinite alternate; }
+}
+@keyframes task-wait { to { transform: translateX(212.5%); } }
+
+.task-overview, .overview-main, .overview-side { display: grid; align-content: start; gap: .875rem; }
+.task-overview { font-size: .9375rem; }
+.task-overview h3 { font-size: 1rem; margin: 0; color: inherit; font-weight: 600; }
+.overview-side { gap: .625rem; }
+.overview-side > h3 { margin-top: .5rem; }
+.overview-side > h3:first-child { margin-top: 0; }
+.task-outcome { display: flex; align-items: center; gap: .8125rem; padding-block: .375rem; }
+.task-outcome > span {
+	display: grid; place-items: center; height: 46px; width: 46px; flex: none; border-radius: .9375rem;
+	color: var(--blue); background: var(--selected);
+}
+.task-outcome.attention { color: var(--amber); }
+.task-outcome.merged > span, .task-outcome.attention > span { color: inherit; background: color-mix(in srgb, currentColor 12%, transparent); }
+.task-outcome > span svg { width: 25px; height: 25px; }
+.task-outcome h2 { color: inherit; margin: 0; font-size: 1.25rem; font-weight: 620; letter-spacing: -.025em; }
+.task-outcome small { display: block; margin-top: .125rem; font-size: .85rem; }
+.task-overview .overview-card, .overview-main .run-heading, .overview-main .run-gate {
+	border-radius: 1rem; background: var(--card);
+}
+.overview-main .run-heading, .overview-main .run-gate { padding: .875rem; }
+.overview-main .run-heading h2 { font-size: 1.125rem; }
+.overview-main .run-heading p { margin-top: .25rem; font-size: .875rem; color: var(--foreground); }
+.overview-main .run-gate { border: none; }
+.overview-main .run-choices button { background: var(--background); }
+.overview-main .run-choices [aria-pressed=true] { background: var(--selected); }
+.overview-main .run-gate textarea { background: var(--background); }
+div.overview-card > * + * { border-top: 1px solid var(--border); }
+.overview-card .action-row, .overview-card.action-row, .run-view .overview-workflow > summary {
+	display: flex; align-items: center; min-height: 51px; gap: .75rem; font-weight: 500;
+	padding: .625rem .8125rem; outline-offset: -2px;
+}
+.overview-card .action-row { border-radius: 0; }
+.overview-card.action-row svg:first-child, .overview-card .action-row svg:first-child, .overview-workflow > summary > svg:first-child { color: var(--blue); }
+.overview-card .action-row > span, .overview-workflow > summary > span {
+	flex: 1; display: flex; gap: .25rem .625rem; flex-wrap: wrap; align-items: center; justify-content: space-between;
+}
+.overview-workflow > summary svg { width: 1.125rem; }
+.overview-workflow > summary > svg:last-child { width: 1rem; color: var(--muted-foreground); }
+.overview-workflow > .run-info { margin-inline: .8125rem; }
+.overview-workflow > .run-info[open] { padding-bottom: .625rem; }
+.overview-card small { font-size: .8125rem; font-weight: 400; }
+.comparison-card > button.ghost {
+	width: 100%; display: grid; justify-content: stretch; text-align: start; color: inherit; gap: .375rem;
+	padding: .875rem; font-size: 1.0625rem; letter-spacing: -.022em; outline-offset: -2px;
+}
+.comparison-card > button > span {
+	display: flex; align-items: center; gap: .625rem; font-size: .9rem; font-weight: 450;
+	margin-bottom: .25rem; color: var(--muted-foreground); letter-spacing: normal;
+}
+.comparison-card > button > span svg:last-child { margin-left: auto; }
+.comparison-card > button > small { letter-spacing: normal; }
+.comparison-card .counts { margin-left: .625rem; white-space: nowrap; }
+.comparison-card > div { display: flex; }
+.comparison-card svg { width: 1.125rem; height: 1.125rem; }
+.comparison-card > div button { flex: 1; padding: .5rem .25rem; font-size: .875rem; font-weight: 550; gap: .375rem; border-radius: 0; }
+.comparison-card > div button + button { border-inline-start: 1px solid var(--border); }
+
+.activity-heading { display: flex; align-items: center; justify-content: space-between; }
+.activity-heading .inline-action { padding-inline: .5rem 0; font-size: .875rem; font-weight: 540; }
+.run-timeline details { position: relative; }
+.run-timeline details:not(:last-child)::before {
+	position: absolute; content: ""; left: 13px; top: 36px; bottom: -10px; width: 1px; background: var(--border);
+}
+.run-view .run-timeline summary {
+	display: flex; align-items: center; position: relative; gap: .625rem; min-height: 54px;
+	padding-block: .375rem; font-size: .915rem; font-weight: 500;
+}
+.run-timeline summary > span:nth-child(2) { flex: 1; }
+.run-timeline .event-icon {
+	display: grid; place-items: center; width: 27px; height: 27px; flex: none; align-self: start;
+	margin-top: .375rem; color: var(--blue); background: var(--background);
+}
+.run-timeline .done { color: var(--green); }
+.run-timeline .merged { color: var(--color-status-merged); }
+.run-timeline :is(.attention,.blocked,.failed) { color: var(--amber); }
+.run-timeline svg { width: 1.125rem; height: 1.125rem; }
+.run-timeline summary > svg { width: 1rem; color: var(--muted-foreground); }
+.run-timeline small, .run-timeline time { display: block; font-size: .78rem; font-weight: 400; color: var(--muted-foreground); }
+.run-timeline time { max-width: 32%; font-variant-numeric: tabular-nums; }
+.run-timeline details[open] > summary > svg, .overview-workflow[open] > summary > svg:last-child { transform: rotate(90deg); }
+.event-receipt { margin: .25rem 0 .5rem 2.25rem; padding: .625rem; border-radius: .75rem; background: var(--card); }
+.event-receipt section { gap: .375rem; }
+.event-receipt p { font-size: .875rem; }
+@media (min-width: 40rem) {
+	.panes:not(.dual) .primary:has(> .task-rail) .task-overview { grid-template-columns: minmax(0,1.17fr) minmax(0,1fr); gap: 1.375rem; }
+	.primary:has(> .task-rail) .overview-side { padding-left: 1.125rem; border-left: 1px solid var(--border); }
+	.primary:has(> .task-rail) .overview-side .overview-card small { width: 100%; }
+}

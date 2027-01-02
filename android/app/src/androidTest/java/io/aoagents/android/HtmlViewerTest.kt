@@ -267,7 +267,7 @@ class HtmlViewerTest {
         text("Task files")
         device.waitForIdle()
         check(device.wait(Until.hasObject(By.text("Download Design.bin").enabled(true)), 15000))
-        text("Design.bin ·").click()
+        openAfterPicker(activity, "Design.bin ·")
         text("Preview unavailable")
         choose("Design.bin", "Download")
         device.setOrientationLeft()
@@ -341,12 +341,27 @@ class HtmlViewerTest {
         }, 30000))
     }
 
+    // DocumentsUI can leave stale accessibility bounds on the WebView. Check
+    // the visible target and open it in the same document as the archive rows.
+    private fun openAfterPicker(activity: android.app.Activity, label: String) {
+        val web = requireNotNull(visibleBrowser(activity.window.decorView))
+        val button = """document.querySelector('button[aria-label^="$label"]:enabled')"""
+        waitForWeb(web, """(() => {
+            const row = $button
+            if (!row || document.querySelector('.download-notice')) return false
+            const r = row.getBoundingClientRect()
+            return r.height >= 48 && r.width >= 48 &&
+                row.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        })()""")
+        test.runOnMainSync { web.evaluateJavascript("$button.click()", null) }
+    }
+
     private fun savePromptFiles(activity: android.app.Activity, choose: (String) -> Unit, confirm: () -> Unit) {
         text("Brief.bin").click()
         choose("Brief.bin")
         confirm()
         text("Saved Brief.bin")
-        text("Open Map.webp").click()
+        openAfterPicker(activity, "Open Map.webp")
         text("render the preview")
         choose("Map.webp")
         confirm()
@@ -380,6 +395,8 @@ class HtmlViewerTest {
         val web = requireNotNull(visibleBrowser(activity.window.decorView))
         text("Choose view · Survey creek crossings").click()
         text("Changes").click()
+        waitForWeb(web, "document.querySelector('.changed-row')?.offsetHeight >= 48")
+        test.runOnMainSync { web.evaluateJavascript("document.querySelector('.changed-row').click()", null) }
         for ((version, name) in listOf("working file" to "Trail.txt", "base version" to "Base.png")) {
             // Check the rendered controls in the same WebView across picker returns.
             val download = """document.querySelector('button[aria-label="Download · Trail.txt"]:enabled')"""
@@ -546,8 +563,7 @@ class HtmlViewerTest {
         check(device.wait(Until.gone(editor), 10000))
         device.waitForIdle()
         text("Survey creek crossings").click()
-        text("Choose view · Survey creek crossings").click()
-        checkNotNull(device.wait(Until.findObject(By.text("Results")), 10000)).click()
+        text("Open Results view").click()
         open()
         val backIcon = icon("Back")
         device.pressKeyCode(android.view.KeyEvent.KEYCODE_TAB)

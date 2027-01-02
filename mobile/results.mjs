@@ -1,6 +1,6 @@
 import { actionLayout } from "./action-layout.mjs";
 import { archiveHost } from "./archive.mjs";
-import { drawer, reach, settle } from "./screen-space.mjs";
+import { drawer, reach, settle, selectTaskView } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import { tapDuringRefresh } from "./refresh.mjs";
 import { checkDisclosure, reviewLayout } from "./review-layout.mjs";
@@ -459,8 +459,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await changed.waitFor();
 		assert.match(await page.getByLabel(/Reference · select/).inputValue(), /report-2 .*9/);
 		await unavailable(accept);
-		await button(/^Choose view/).click();
-		await button("Results").click();
+		await selectTaskView(button, "Results");
 		assert.equal(await changed.count(), 0);
 		await menuAction(accept);
 		await page.getByText(/Task revision 10$/).waitFor();
@@ -479,8 +478,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await page.evaluate(text => window.resultLab.response = text, response);
 	await button(/Compare tile providers/).tap();
 	if (before && !await accept.count()) {
-		await button(/^Choose view/).click();
-		await button("Results").click();
+		await selectTaskView(button, "Results");
 	}
 	await evidence.waitFor();
 	await page.getByText(/Regional pack/).first().waitFor();

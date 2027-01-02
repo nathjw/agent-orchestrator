@@ -7,13 +7,27 @@ export async function settle(page) {
 	});
 }
 
+export async function selectTaskView(button, tab) {
+	const rail = button("Open " + tab + " view");
+	const title = button(/^Choose view/);
+	await rail.or(title).first().waitFor();
+	if (await rail.isVisible()) return rail.tap();
+	await title.tap();
+	await button(tab).tap();
+}
+
 export async function checkHeaderProgress(page, label) {
 	const status = page.getByRole("status").filter({ hasText: label });
 	await status.waitFor();
 	const layout = await status.evaluate(el => {
 		const bar = el.closest("header, .bar").getBoundingClientRect();
-		const icon = el.querySelector(".chat-lattice").getBoundingClientRect();
 		const text = el.lastElementChild.getBoundingClientRect();
+		if (el.closest(".task-caption")) {
+			const line = getComputedStyle(el.closest("header"), "::after");
+			return { offset: 0, fits: !el.querySelector(".chat-lattice") && line.height === "2px" &&
+				text.top >= bar.top && text.bottom <= bar.bottom && text.width > 0 };
+		}
+		const icon = el.querySelector(".chat-lattice").getBoundingClientRect();
 		return { offset: Math.abs(icon.y + icon.height / 2 - text.y - text.height / 2),
 			fits: icon.top >= bar.top && icon.bottom <= bar.bottom && icon.right < text.left && text.width > 0 };
 	});
@@ -160,7 +174,12 @@ export async function measure(label, locator, before = false, marker) {
 		if (min) assert.ok(m.visible >= height * min);
 		if (label === "Chat") assert.equal(m.y, m.header);
 		if (label === "Completed") assert.equal(m.y, m.header);
-		if (["Chat", "Completed", "Reconnecting"].includes(label)) assert.equal(m.width, width);
+		if (["Chat", "Completed", "Reconnecting"].includes(label)) {
+			const rail = await locator.page().evaluate(() => document.querySelector(".task-rail")?.offsetWidth ?? 0);
+			assert.ok(rail <= 64);
+			assert.equal(m.left, rail);
+			assert.equal(m.width, width - rail);
+		}
 	}
 	return { header: m.header, y: m.y, width: m.width, visible: m.visible, font: m.font,
 		obstructions: m.overlaps, minHeight: min && Math.ceil(min * height), maxY: max };

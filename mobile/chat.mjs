@@ -1,4 +1,4 @@
-import { drawer } from "./screen-space.mjs";
+import { drawer, selectTaskView } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 import { coordinateTap, dispatchTouch, observeControl } from "./refresh.mjs";
 import { checkChatEdge, checkJump, reach, settle } from "./screen-space.mjs";
@@ -634,12 +634,11 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await pane.locator('[data-anchor="m48"]').waitFor();
 	assert.deepEqual(await editor.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [false, 4, 10]);
 	assert.deepEqual(await anchor(), position);
-	await button(/^Choose view/).tap();
-	await button("Details").tap();
+	await button("More").tap();
+	await button("Task details").tap();
 	await page.getByText("Technical details").click();
 	await page.getByText("Interface").waitFor();
-	await button(/^Choose view/).tap();
-	await button("Chat").tap();
+	await selectTaskView(button, "Chat");
 	await pane.locator('[data-anchor="m48"]').waitFor();
 	assert.deepEqual(await anchor(), position);
 	assert.equal(await editor.inputValue(), "Use the bridge and keep the ford marked closed.");

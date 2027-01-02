@@ -14,12 +14,13 @@ import type { Host } from "./hosts";
 
 const destinations = ["Tasks", "Inbox", "Queue", "Automations"] as const;
 type Destination = typeof destinations[number];
-export type TaskTab = "Team" | "Details" | "Chat" | "Run" | "Changes" | "Results";
+export type TaskTab = "Overview" | "Team" | "Details" | "Chat" | "Run" | "Changes" | "Results";
 export type Detail =
 	| { kind: "automation"; view?: "context" | "versions"; check?: { sequence: number; checkedAt: string }; automationId: string; projectId: string; createdAt: string;
 		run?: { id: string; scheduledFor: string; sessionId?: string; revision?: number | null } }
 	| { kind: "task"; instance: string; agent: string; tab: TaskTab; orchestrator?: true; version?: string;
-		evidence?: string; gateRevision?: number; result?: { id: string; revision: number }; pr?: { url: string; number: number; checks: boolean };
+		evidence?: string; gateRevision?: number; result?: { id: string; revision: number }; pr?: { url: string; number: number; checks: boolean; files?: boolean };
+		journal?: "Activity" | "Agents";
 		request?: { kind: "user_input" | "approval"; key: string };
 		sessionId: string; reviewer?: string; agentInstance?: string; conversationId?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
 	| { kind: "item"; item: string; revision: string; createdAt?: string; edit?: boolean; fromCreation?: boolean }
@@ -31,6 +32,8 @@ export type Route = { page: Destination; sourceMenu?: boolean; sourceAnchor?: st
 export interface Navigation {
 	route: Route;
 	listVisible: boolean;
+	divided?: boolean;
+	fileBack?: React.RefObject<(() => void) | null>;
 	automation?: Extract<Detail, { kind: "automation" }>;
 	foldedReply?: boolean;
 	deleted?: boolean;
@@ -120,6 +123,7 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 	const size = useWindow();
 	const [editing, setEditing] = useView(scope, "editing", false);
 	const trigger = useRef<HTMLElement | null>(null);
+	const fileBack = useRef<(() => void) | null>(null);
 	const [pane, setPane] = useState<HTMLDivElement | null>(null);
 	const [feedbackTarget, setFeedbackTarget] = useState<HTMLDivElement | null>(null);
 	const [preview, showPreview] = useState<() => void>();
@@ -178,6 +182,7 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 			if (!compactReply) preview();
 			return true;
 		}
+		if (fileBack.current) { fileBack.current(); return true; }
 		if (compare) { setEditing(false); save([...before, { ...route, compare: false }]); }
 		else if (before.length) {
 			pendingReturn.current = before.at(-1);
@@ -213,6 +218,7 @@ export function Shell({ tools, chooser, host, client, project, screens, switchCo
 	const showList = !detail || (dual && !compare && !preview);
 	const navigation: Navigation = {
 		listVisible: showList && !chooser,
+		divided: dual, fileBack,
 		automation,
 		deleted,
 		removed: item => {

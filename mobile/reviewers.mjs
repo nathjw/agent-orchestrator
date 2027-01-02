@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { checkDisclosure } from "./review-layout.mjs";
-import { checkDialogAncestors, reach, settle } from "./screen-space.mjs";
+import { checkDialogAncestors, reach, settle, selectTaskView } from "./screen-space.mjs";
 
 const review = `**Boundary case covered.** Trails exactly at the distance limit stay in the results.
 
@@ -174,8 +174,7 @@ export async function checkReviewers({ page, button, before, back, capture }) {
 		runs.push({ ...runs[1], id: "cancelled", status: "cancelled", reviewId: "abandoned",
 			body: "", batchId: "", verdict: "", githubReviewId: "", createdAt: "2026-11-03T08:00:00Z" });
 	}, review);
-	await button(/^Choose view/).click();
-	await button("Changes").click();
+	await selectTaskView(button, "Changes");
 	await button("Reviews").click();
 	await page.getByText(/Boundary case covered/).waitFor();
 	await record("15-reviews");
@@ -310,8 +309,7 @@ export async function checkReviewers({ page, button, before, back, capture }) {
 		});
 		await page.getByText("Workflow evidence", { exact: true }).waitFor();
 		assert.equal(await button(/Workflow evidence/).count(), 0);
-		await button(/^Choose view/).click();
-		await button("Team").click();
+		await selectTaskView(button, "Team");
 		await copy.click();
 		assert.equal(await page.getByLabel("Select to copy").inputValue(), "Keep the southern tracks");
 		await button("Discard phone copy").click();
@@ -330,8 +328,7 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 	async function open() {
 		await button(/River Atlas/).click();
 		await button(/Trail search filters/).click();
-		await button(/^Choose view/).click();
-		await button("Team").click();
+		await selectTaskView(button, "Team");
 	}
 	if (mode === "--team") await page.evaluate(() => {
 		window.dedicated = true;
@@ -392,8 +389,7 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 		assert.equal(await editor.inputValue(), "Draft pinned to round two");
 		await back();
 		await primary.waitFor();
-		await button(/^Choose view/).click();
-		await button("Changes").click();
+		await selectTaskView(button, "Changes");
 		await button("Reviews").click();
 		const old = button("Codex Primary Changes requested");
 		const selected = button("Codex Primary Approved");

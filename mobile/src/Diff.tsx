@@ -1,4 +1,4 @@
-import { Download as DownloadIcon } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download as DownloadIcon } from "lucide-react";
 import { Downloads } from "./Download";
 import { Sheet } from "./Surface";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -10,18 +10,18 @@ import { instance, taskRoute } from "./discovery";
 import type { Navigation } from "./Shell";
 import { ReadingPane, useAppendDraft, useView, type Scope } from "./Workspace";
 
-export function Pages({ page, pages, select }: { page: number; pages: number; select: (page: number) => void }) {
+export function Pages({ page, pages, select, noun }: { page: number; pages: number; select: (page: number) => void; noun?: string }) {
 	if (pages < 2) return null;
 	return <div className="change-tools">
-		<button className="ghost" disabled={!page} onClick={() => select(page - 1)}>Previous</button>
-		<label>Page <input aria-label="Page number" type="number" min="1" max={pages} key={page} defaultValue={page + 1}
+		<button className="ghost" aria-label={noun && "Previous " + noun} disabled={!page} onClick={() => select(page - 1)}>{noun ? <ChevronLeft /> : "Previous"}</button>
+		<label>{!noun && "Page "}<input aria-label={noun ? "Page of " + noun : "Page number"} type="number" min="1" max={pages} key={page} defaultValue={page + 1}
 			onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
 			onBlur={e => {
 				const n = e.target.valueAsNumber;
 				if (Number.isInteger(n) && n > 0 && n <= pages) select(n - 1);
 				else e.target.value = String(page + 1);
 			}} /> of {pages}</label>
-		<button className="ghost" disabled={page + 1 >= pages} onClick={() => select(page + 1)}>Next</button>
+		<button className="ghost" aria-label={noun && "Next " + noun} disabled={page + 1 >= pages} onClick={() => select(page + 1)}>{noun ? <ChevronRight /> : "Next"}</button>
 	</div>;
 }
 
@@ -55,7 +55,7 @@ function DownloadChange({ downloads, refresh }: { downloads: ChangeSource[]; ref
 		<button className="ghost download-change" disabled={!start} aria-label={label + " · " + title}
 			aria-haspopup={downloads.length > 1 ? "dialog" : undefined} onPointerDown={e => e.preventDefault()}
 			onClick={() => downloads.length > 1 ? choose(downloads) : start?.(first, refresh)}>
-			<DownloadIcon aria-hidden />{label}</button>
+			<DownloadIcon aria-hidden /></button>
 		{choices.length > 0 && <Sheet small title={title} subtitle={"prNumber" in first ? "PR #" + first.prNumber : "Workspace"}
 			close={() => choose([])}>
 			{choices.map(item => <button className="ghost change-version" key={item.side} disabled={!start}
@@ -70,7 +70,8 @@ function DownloadChange({ downloads, refresh }: { downloads: ChangeSource[]; ref
 	</>;
 }
 
-export function Diff({ file, source, revision, scope, client, lead, nav, downloads, refresh }: {
+export function Diff({ file, source, revision, scope, client, lead, nav, downloads, refresh, wrap, navigation }: {
+	wrap?: boolean; navigation?: React.ReactNode;
 	file: FileDetail; source: Source; revision: Revision; scope: Scope; client?: PairedClient; lead: Session;
 	nav: Navigation; downloads: ChangeSource[]; refresh: () => void;
 }) {
@@ -113,6 +114,7 @@ export function Diff({ file, source, revision, scope, client, lead, nav, downloa
 	}
 	const download = downloads.length > 0 && <DownloadChange key={file.fileFingerprint} downloads={downloads} refresh={refresh} />;
 	const actions = <div className="change-tools diff-actions">
+		{navigation}
 		{picked && <button className="ghost" onClick={() => { window.getSelection()?.removeAllRanges(); remember(undefined); }}>Clear selection</button>}
 		{canReply(lead) ? <button className="ghost quote-diff" disabled={busy || !client} onPointerDown={e => e.preventDefault()} onClick={quote}>
 			<MessageSquareIcon />{picked ? "Quote selection in Chat" : pages > 1 ? "Quote page in Chat" : "Quote diff in Chat"}</button> :
@@ -128,7 +130,7 @@ export function Diff({ file, source, revision, scope, client, lead, nav, downloa
 			!rows.length ? <p>{file.status === "renamed" ? "Rename without text changes." : "No text hunks available."}</p> : <>
 				<Pages page={page} pages={pages} select={select} />
 				<ReadingPane label="Unified diff" scope={anchor} ordered>
-					<div className="patch" ref={code}>{rows.map((row, i) => {
+					<div className={"patch" + (wrap ? " wrapped" : "")} ref={code}>{rows.map((row, i) => {
 						const selected = picked && i >= picked.first && i <= picked.last;
 						return <div key={i} className={row.kind + (selected ? " picked" : "")} data-anchor={String(i)}>
 							{row.kind !== "hunk" && <span className="gutter" role="img" aria-label={
@@ -137,11 +139,11 @@ export function Diff({ file, source, revision, scope, client, lead, nav, downloa
 							<span data-line={i}>{lineText(row)}</span>
 						</div>;
 					})}</div>
-					{!picked && actions}
+					<small>{file.path} · {short(revision.head || file.fileFingerprint)}</small>
 				</ReadingPane>
 				{error && <p role="alert">{error}</p>}
-				{picked && actions}
+				{actions}
 			</>}
-		{(binary || !rows.length) && download && <div className="change-tools diff-actions">{download}</div>}
+		{(binary || !rows.length) && <div className="change-tools diff-actions">{navigation}{download}</div>}
 	</>;
 }

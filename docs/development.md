@@ -653,7 +653,24 @@ paging, then follow one draft through Chat, Queue review and back. The same
 check covers task and Inbox paging and a list update between touch down and
 release. With `--baseline` it captures the original dropped history tap.
 
-For an Implementation task, open **More → Task settings** or **Details → Task controls → Task settings**.
+#### Android task views
+
+Use the task title on a phone and the narrow left rail on an unfolded
+display. The title picker returns when a list, companion or hinge divides
+the display. The menu at top left still opens the workspace. Available
+views depend on the task and agent. **Overview** brings together the
+outcome, tracked PR, recent activity and links to the lead and usage.
+Use **More → Task details** to inspect costs, limits and technical details.
+A completed task with a merged PR opens on Overview. Pending decisions and
+deliveries keep their direct routes.
+
+Initial reads within the task share one delayed header indicator. Fast
+responses skip it. Refresh keeps the last content visible. Assignment and
+check rows use static status icons so each list can show many active rows.
+Use the **Team** and **Changes** browser journeys to hold concurrent reads,
+check the header and exercise fold and Back behavior.
+
+For an Implementation task, open **More → Task settings** or **Task details → Task controls → Task settings**.
 Open the lead to change Auto Review. Additional agents can still access Auto Merge PRs, which covers the lead’s
 current and future tracked PRs. A queue-owned policy links to its work item
 when available. After a conflict or lost reply, check the refreshed settings
@@ -803,10 +820,10 @@ daemon without the endpoint needs an update for Inbox discovery.
 #### Android workflow runs
 
 Open **Inbox → Needs you** to check the selected project for
-current decisions and receipt checks. **Run** follows the host inspection.
-Tap the task title for **Activity** in journal order or **Agents** for
-recorded assignments and turns. **Follow current work** returns to the live
-controls. Tap the pinned file or draft comparison to read it on a narrow
+current decisions and receipt checks. **Overview** follows the host inspection.
+Choose **Activity → View all** for the full journal or **Team → Workflow
+assignments** for recorded turns. **Follow current work** returns to the live
+controls. Expand **Workflow** on Overview for events, decisions and files. Tap the pinned file or draft comparison to read it on a narrow
 display. On a wide display the comparison opens beside the decision.
 Use the evidence selector for changes, the current file or the previous
 file. Expand either side, or choose **More → Beside chat**.
@@ -1158,9 +1175,15 @@ The two-client handler test substitutes the provider and its receipt store.
 
 Open **Changes** on an implementation task. The comparison selector switches
 between the workspace and tracked PRs and shows the stack in merge order.
-The file selector searches both sides of renames. File lists and unified
-patches page locally within the host response limits. **Full screen** uses
-the same reading anchor. **Beside chat** replaces the task list on wide
+Use the adjacent information button for revisions, merge status and the
+provider link. **Files**, **Checks** and **Reviews** stay visible for a PR.
+Checks on a closed or merged PR show the last observed snapshot.
+
+On a phone, **Files** starts with a searchable list. Open a file to inspect
+its patch and use Back to return to the list. An unfolded window can show
+the list and patch together. Search matches both sides of renames. Lists
+and patches page locally within the host response limits. Toggle **Wrap
+lines** for long lines. **Full screen** uses the same reading anchor. **Beside chat** replaces the task list on wide
 windows. Select text in a patch to quote it, or quote the visible page.
 Review the resulting lead draft in Chat before sending it.
 

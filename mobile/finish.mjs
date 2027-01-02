@@ -197,8 +197,8 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 				options.restore === "open" && !options.running && !options.change && !options.badEpoch ? ["restore", "resumeAgent"] : ["restore"]);
 		}
 		await start("completed");
-		await button(/^Choose view/).tap();
-		await button("Details").tap();
+		await button("More").tap();
+		await button("Task details").tap();
 		await choose("Resume task");
 		await button("Resume task").tap();
 		await field.or(page.getByText(/Task revision, team/)).waitFor();
@@ -445,8 +445,8 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 	await choose("Mark complete");
 	await record("light");
 	await back();
-	await button(/^Choose view/).tap();
-	await button("Details").tap();
+	await button("More").tap();
+	await button("Task details").tap();
 	await choose("Archive task");
 	await heading("Stop and archive task?").waitFor();
 	await page.evaluate(() => window.holdNext("getTaskWorkflow"));

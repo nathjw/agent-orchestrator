@@ -1,11 +1,11 @@
 import { BusyIcon } from "./BusyIcon";
-import { Archive, Bell, Check, CircleCheck, CirclePause, FileDiff, FileText, FolderOpen, Inbox, Info, ListChecks, ListOrdered, MessageCircle, Users, Workflow, type LucideIcon } from "lucide-react";
+import { Archive, Bell, Check, CircleCheck, CirclePause, FileDiff, FileText, FolderOpen, Inbox, Info, LayoutDashboard, ListChecks, ListOrdered, MessageCircle, Users, Workflow, type LucideIcon } from "lucide-react";
 import { Children, createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { formatTokenCount } from "../../packages/product-ui/src/formatting";
 import type { Conversation } from "./client";
-import { HeaderProgress, useDelayedNotice } from "./Status";
+import { HeaderProgress, TaskProgress, useDelayedNotice } from "./Status";
 import { Sheet } from "./Surface";
 import { useView, type Scope } from "./Workspace";
 import type { Host } from "./hosts";
@@ -110,6 +110,7 @@ export function ChatContext({ usage, progress }: Pick<Conversation, "usage"> & {
 }
 
 const viewIcons: Record<string, LucideIcon> = {
+	Overview: LayoutDashboard,
 	Chat: MessageCircle, Run: Workflow, Changes: FileDiff, Results: FolderOpen, Team: Users, Details: Info,
 	All: ListChecks, "On hold": CirclePause, Archived: Archive, "Needs you": Bell, Current: ListOrdered, Files: FileText, Inbox,
 };
@@ -156,14 +157,16 @@ function SearchField({ scope, label, value, change, close, exclusive }: Search &
 	</>;
 }
 
-export function ScreenHeader({ title, state, info, search, action, children, compact, notice, indicator, progress }: {
-	title: string; state?: string; notice?: string; progress?: string; indicator?: ReactNode; compact?: boolean; info?: ReactNode; search?: Search;
+export function ScreenHeader({ title, state, info, search, action, children, compact, notice, indicator, progress, picker = true }: {
+	title: string; state?: string; picker?: boolean; notice?: string; progress?: string; indicator?: ReactNode; compact?: boolean; info?: ReactNode; search?: Search;
 	action?: { label: string; icon?: ReactNode; disabled?: boolean; run: () => void };
 	children?: ReactNode;
 }) {
 	const slots = useContext(SlotsContext);
 	const { phase, editor } = useContext(Connection);
-	const busy = useDelayedNotice(slots && !editor ? connectionProgress(phase, progress ?? slots.chatProgress) : undefined);
+	const taskProgress = useContext(TaskProgress);
+	const captionClass = taskProgress === null ? "context" : "context task-caption";
+	const busy = useDelayedNotice(slots && !editor ? connectionProgress(phase, progress ?? slots.chatProgress ?? taskProgress ?? undefined) : undefined);
 	if (!slots) return null;
 	const { project, host, width, choose } = slots;
 	const status = busy || (phase === "stale" ? "Last known data · Drafts only" :
@@ -177,11 +180,13 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 		<CircleCheck /><span>{slots.success}</span>
 	</small>;
 	const heading = <strong role="heading" aria-level={1}>{title}</strong>;
-	const inline = busy && children && !indicator;
+	// A selector opened on the cover stays operable while unfolding.
+	const dropdown = children && (picker || slots.views);
+	const inline = busy && dropdown && !indicator;
 	const caption = <span>{inline || occupied && success ? <span className="connection-title">
 		{heading}{inline && <ChevronIcon direction="down" />}{occupied && success}
 	</span> : heading}
-		{(notice || status) ? <small>{busy ? <HeaderProgress label={busy} /> : status || notice}</small> : !occupied && success}</span>;
+		{(notice || status) ? <small>{busy ? <HeaderProgress label={busy} line={taskProgress !== null} /> : status || notice}</small> : !occupied && success}</span>;
 	return <>
 		{createPortal(search && slots.searching ?
 			<>
@@ -189,14 +194,14 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 				{success}
 				<SearchField {...search} close={() => slots.search(false)} />
 			</> : <>
-				{children ? <button className="context" aria-label={["Choose view", title, ...subtitle].join(" · ")}
+				{dropdown ? <button className={captionClass} aria-label={["Choose view", title, ...subtitle].join(" · ")}
 					aria-haspopup="dialog" aria-expanded={!!slots.views} onClick={event => {
 						event.currentTarget.focus({ preventScroll: true });
 						choose("Views");
 					}}>{indicator ? <span className="indicated-title">
 						<span>{caption}<ChevronIcon direction="down" /></span>{indicator}
 					</span> : <>{caption}{!inline && <ChevronIcon direction="down" />}</>}
-				</button> : <div className="context">{caption}</div>}
+				</button> : <div className={captionClass} aria-description={state}>{caption}</div>}
 				{search && <button className="ghost" aria-label="Search" onClick={() => slots.search(true)}>
 					<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none">
 						<circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />

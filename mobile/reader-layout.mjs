@@ -33,12 +33,19 @@ export async function readerLayout({ page, before, capture }, name, region) {
 		await capture([phase, name, width].join("-"));
 		if (!before) {
 			assert.ok(report.visible && !report.overflow);
-			assert.equal(report.width, width);
+			const rail = await page.evaluate(() => document.querySelector(".task-rail")?.offsetWidth ?? 0);
+			assert.ok(rail <= 64);
+			if (name === "patch" && width === 692) {
+				assert.equal(rail, 64);
+				const list = await page.getByRole("region", { name: "Changed files" }).boundingBox();
+				assert.ok(Math.abs(report.width + list.width + rail - width) <= 1);
+				assert.ok(report.width >= width / 2);
+			} else assert.equal(report.width, width);
 			if (name === "patch") {
-				// The comparison, PR tabs and file now each have a full touch row.
-				assert.ok(report.first <= 222 && report.height >= height - 222);
+				// The pinned controls leave space for the patch at both phone widths.
+				assert.ok(report.first <= 222 && report.height >= height - 276);
 				assert.equal(await page.locator(".change-context .review-tabs button").count(), 3);
-				assert.ok(await page.locator(".change-file").getByText(/File list truncated/).isVisible());
+				assert.ok(await page.locator(".change-file").getByText(/Partial list/).isVisible());
 			}
 			else assert.ok(report.height >= height - 56);
 		}

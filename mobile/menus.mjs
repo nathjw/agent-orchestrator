@@ -237,11 +237,16 @@ export async function checkMenus({ page, button, before, capture, back }) {
 		await settle(page);
 		const top = await chat.evaluate(el => el.scrollTop);
 		await panel("Menu", "task", "outside");
-		await panel("Views", "task", "Escape");
+		if (!before && size[0] === 692) {
+			assert.equal(await title.count(), 0);
+			assert.equal(await button("Open Chat view").getAttribute("aria-current"), "page");
+			assert.ok(await button("Open Team view").getAttribute("aria-description"));
+		} else await panel("Views", "task", "Escape");
 		await panel("More", "task", size[0] === 351 ? "Close" : "outside");
 		assert.equal(await chat.evaluate(el => el.scrollTop), top);
 	}
 	if (!before) {
+		await resize(351, 758);
 		await openPanel("Views");
 		await resize(920, 780, 1, book);
 		await checkTitleMenu(page, "Chat");

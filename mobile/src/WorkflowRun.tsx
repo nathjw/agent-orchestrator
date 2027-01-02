@@ -1,10 +1,11 @@
-import { BusyIcon } from "./BusyIcon";
+import { TaskOverview } from "./TaskOverview";
+import { useLocalClock } from "./ChatTime";
 import { ActionRow } from "./ActionRow";
-import { ChevronRight, ChevronUp, FilePenLine, Circle, CircleAlert, CircleCheck, FolderOpen, GitFork } from "lucide-react";
+import { ChevronRight, ChevronUp, FilePenLine, Circle, CircleAlert, CircleCheck, FolderOpen, GitFork, Clock, GitMerge, Workflow } from "lucide-react";
 import { WorkflowSummary } from "./WorkflowSummary";
 import { implementationRef, implementationLabel } from "../../packages/product-ui/src/workflow-default";
 import { Reference } from "./Reference";
-import { HeaderOptions, Views } from "./Header";
+import { HeaderOptions } from "./Header";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BotIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import { stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
@@ -88,43 +89,38 @@ function Sequence({ view, parent = "" }: { view: RunView; parent?: string }) {
 	return <>{children.map(render)}</>;
 }
 
-// The graph describes all possible paths. Keep the recorded work separate
-// so unselected branches and conditional handlers don't look like progress.
-function Progress({ view }: { view: RunView }) {
-	const cards = view.steps.filter(card => !card.step?.decision && !card.step?.control).slice(-4);
-	if (!cards.length) return null;
-	return <div className="sequence" role="list" aria-label="Recent progress">
-		{cards.map(card => {
-			const Icon = card.tone === "done" || card.tone === "merged" ? CircleCheck :
-				card.tone === "active" ? BusyIcon : ["failed", "attention", "blocked"].includes(card.tone) ? CircleAlert : Circle;
-			return <div key={card.id} role="listitem">
-				<Icon className={card.tone} />
-				<span>{card.title}<small>{card.text}</small></span>
-			</div>;
-		})}
-	</div>;
-}
-
-function History({ view, tab, scope, ...props }: Props & { view: RunView; tab: string; scope: Scope }) {
-	const [open, select] = useView<string[]>(scope, "expanded", []);
+function History({ view, tab, scope, recent, ...props }: Props & {
+	view: RunView; tab: string; scope: Scope; recent?: boolean;
+}) {
+	const clock = useLocalClock();
+	const [open, select, latest] = useView<string[]>(scope, "expanded", []);
 	const entries = tab === "Activity" ? view.activity : view.steps.filter(c => c.step?.agentSession || c.step?.kind === "agent")
 		.map(card => ({ card, id: card.id, at: card.at, title: card.title, text: card.text, revision: card.step!.revision }));
 	return <>
-		{tab === "Agents" && <ActionRow icon={<BotIcon />} onClick={() => props.nav.open(taskRoute(props.lead, { tab: "Team" }))}>
+		{tab === "Agents" && <ActionRow icon={<BotIcon />} onClick={() => props.nav.back()}>
 			Team and reports</ActionRow>}
 		{!entries.length && <p>{tab === "Agents" ? "No assignments recorded." : "No recorded activity."}</p>}
-		{entries.map(({ card, id, at, title, text, revision }) => <details key={id} data-anchor={id} className="run-node"
-			open={open.includes(id)} onToggle={e => {
-				if (e.currentTarget.open !== open.includes(id)) select(e.currentTarget.open ? [...open, id] : open.filter(i => i !== id));
+		<div className="run-timeline">{(recent ? entries.slice(-3) : entries).map(({ card, id, at, title, text, revision }) => {
+			const tone = card?.tone;
+			const Icon = tone === "merged" ? GitMerge : tone === "done" ? CircleCheck :
+				tone === "active" ? Clock : tone === "failed" || tone === "blocked" || tone === "attention" ? CircleAlert :
+				card?.step?.agentSession ? BotIcon : Circle;
+			return <details key={id} data-anchor={id} open={open.includes(id)} onToggle={event => {
+				const values = latest();
+				if (event.currentTarget.open !== values.includes(id))
+					select(event.currentTarget.open ? [...values, id] : values.filter(value => value !== id));
 			}}>
-			<summary>{title}<small>{text} · r{revision}{at ? " · " + new Date(at).toLocaleString() : ""}</small></summary>
-			{open.includes(id) && card && <RecordDetails card={card} {...props} />}
-		</details>)}
+				<summary><span className={"event-icon " + tone}><Icon /></span>
+					<span>{title}{text !== title && <small>{text}</small>}</span>
+					{at != null && Number.isFinite(at) && <time>{clock.clock.format(at)}</time>}<ChevronRight /></summary>
+				{open.includes(id) && <div className="event-receipt">
+					<small>Revision {revision}{at != null && Number.isFinite(at) && " · " + clock.full.format(at)}</small>
+					{card && <RecordDetails card={card} {...props} />}
+				</div>}
+			</details>;
+		})}</div>
 	</>;
 }
-
-const tabs = ["Current", "Activity", "Agents"] as const;
-type Tab = typeof tabs[number];
 
 function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }: Props & { inspection: Inspection; refresh: () => void; afterAttempt: () => void; decisionStale: boolean }) {
 	const { lead, client, nav, host, target } = props;
@@ -132,7 +128,7 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 	const project = lead.projectId ?? "";
 	const base = { project, instance: instance(lead), form: "run" };
 	const scope = { ...base, version: JSON.stringify([run.run, run.epoch, run.snapshot, ...(target.evidence ? [target.stepId, target.evidence] : [])]) };
-	const [tab, select] = useView<Tab>(scope, "tab", "Current");
+	const tab = target.journal ?? "Current";
 	const [side, show] = useView(scope, "beside", "auto");
 	const [submitting, lock] = useState<string>();
 	const [notice, setNotice] = useState<{ text: string; key?: string; revision?: number }>();
@@ -212,7 +208,11 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 	const currentScope = { ...scope, form: "run/Current", version: actions.length ?
 		JSON.stringify([scope.version, actions[0].step!.key, actions[0].step!.revision, actions[0].step!.evidence]) : scope.version };
 	const [, clearAnchor] = useView(currentScope, "anchor", undefined);
-	const follow = () => { clearAnchor(undefined); select("Current"); };
+	const follow = () => {
+		clearAnchor(undefined);
+		if (tab === "Activity") nav.back();
+		else nav.replace(taskRoute(lead, { tab: "Overview" }));
+	};
 	const match = (c: Card) => (!target.stepId || c.step?.effectKey === target.stepId) &&
 		(!target.version || [c.step?.candidate, c.step?.previous, c.step?.plan].some(d => d?.version === target.version));
 	const linkedRun = !target.runId || target.runId === run.run;
@@ -220,19 +220,17 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 	if (pinned) return <ReadingPane scope={{ ...scope, form: "pinned", version: JSON.stringify(target) }} label="Workflow reference" refresh={refresh} refreshLabel="run">
 		<section className="run-view">{linkedRun && !target.stepId && !target.version ? heading : linked ? <><strong>{linked.title} · {linked.text}</strong><RecordDetails card={linked} {...props} /></> :
 			<Reference host={host} project={project} target={target} reason="Check this reference in Activity or on Desktop." />}
-			<button onClick={() => { follow(); nav.replace(taskRoute(lead, { tab: "Run" })); }}>Follow current work</button>
+			<button onClick={() => { clearAnchor(undefined); nav.replace(taskRoute(lead, { tab: "Overview" })); }}>Follow current work</button>
 		</section>
 	</ReadingPane>;
 	return <>
-		{!nav.foldedReply && <Views label="Run view" tabs={tabs} current={tab} select={select} />}
 		{slot && tab === "Current" && lead.mode === "chat" && !nav.foldedReply && <HeaderOptions more>
 			<button className="ghost" onClick={() => show(chat ? "auto" : "chat")}>
 				<MessageSquareIcon />{chat ? "Close chat" : "Beside chat"}</button>
 		</HeaderOptions>}
 		<ReadingPane scope={tab === "Current" ? currentScope : { ...scope, form: "run/" + tab }} label="Workflow run" refresh={refresh} refreshLabel="run">
 			<section className="run-view">
-				{tab !== "Current" ? <button className="ghost" onClick={follow}>Follow current work · {headline.title}</button> :
-					!deciding && heading}
+				{tab !== "Current" && <button className="ghost" onClick={follow}>Follow current work · {headline.title}</button>}
 				{target.evidence && !actions.length && <div className="run-card">
 					<p role="status">This decision is no longer available. Check the recorded outcome or current work.</p>
 					<Reference host={host} project={project} target={target} />
@@ -241,7 +239,32 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 				{message && <p role="status">{message}</p>}
 				{historyOnly && <p role="alert">History only · The pinned workflow map is unavailable or incomplete. Review on Desktop.</p>}
 				{tab !== "Current" && loadHistory}
-				{tab !== "Current" ? <History {...props} scope={{ ...scope, form: tab }} tab={tab} view={view} /> : <>
+				{tab !== "Current" ? <History {...props} scope={{ ...scope, form: tab }} tab={tab} view={view} /> :
+					<TaskOverview {...{ lead, nav, client }} heading={deciding ? null : heading} workflow={
+						<details className="overview-workflow">
+							<summary><Workflow /><span>Workflow<small>{run.workflowRef === implementationRef ? implementationLabel : run.workflowRef}</small></span><ChevronRight /></summary>
+							{!historyOnly && <details className="run-info">
+								<summary><GitFork />Events<small>{view.definitions.size}</small><ChevronRight /></summary>
+								<Sequence view={view} />
+							</details>}
+							<details className="run-info"><summary><FolderOpen />Run details and files<ChevronRight /></summary>
+								<p>Run {run.run} · Revision {run.revision} · Cycle {run.epoch}</p>
+								<p>Snapshot {run.snapshot}</p>
+								{run.selection?.map((s, i) => <p key={i}>{s}</p>)}
+								{view.steps.filter(c => c.step?.decision).map(c =>
+									<details key={c.id} className="run-node">
+										<summary>Answered · {c.step!.decision!.choice} · r{c.step!.revision}</summary>
+										<RecordDetails card={c} {...props} />
+									</details>)}
+								<WorkflowFiles row={lead} run={history.run} />
+							</details>
+						</details>
+					} activity={<div>
+						<div className="activity-heading"><h3>Activity</h3>
+							<button className="inline-action" onClick={() => nav.open({ ...target, tab: "Run", journal: "Activity" })}>View all</button>
+						</div>
+						<History {...props} recent scope={{ ...scope, form: "Activity" }} tab="Activity" view={view} />
+					</div>}>
 					{actions.map(({ step: s }) => {
 						const step = s!;
 						const id = gateId(run, step);
@@ -265,10 +288,12 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 						</section>;
 					})}
 					{deciding && current.queue.map(q => <p key={q}>{q}</p>)}
-					{loadHistory}
 					<OldNotes scope={base} inspection={{ task, run: history.run }} active={eligible.map(c => gateId(run, c.step!))} />
 					{!historyOnly && current.actions.length > eligible.length && <p role="alert">A current request cannot be verified on this phone. Review on Desktop.</p>}
-					{!actions.length && current.current?.step && <RecordDetails card={current.current} {...props} />}
+					{!actions.length && current.current?.step && <details className="run-info">
+						<summary>Current step details<ChevronRight /></summary>
+						<RecordDetails card={current.current} {...props} />
+					</details>}
 					{run.blockers?.map((b, i) => <p key={i}>{b}</p>)}
 					{run.problems?.map((p, i) => <p key={i}>{p.reason}</p>)}
 					{run.exit?.outcome === "insufficient" && <>
@@ -278,25 +303,7 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 					</>}
 					{task.outputReady && lead.taskType === "planning" &&
 						<button onClick={() => nav.open(taskRoute(lead, { tab: "Results" }))}>Open Planning results</button>}
-					{view.steps.filter(c => c.step?.decision).map(c =>
-						<details key={c.id} className="run-node" data-anchor={c.id}>
-							<summary>Answered · {c.step!.decision!.choice} · r{c.step!.revision}</summary>
-							<RecordDetails card={c} {...props} />
-						</details>)}
-					{!historyOnly && <Progress view={view} />}
-					<h3>Workflow</h3>
-					{!historyOnly && <details className="run-info">
-						<summary><GitFork />Events<small>{view.definitions.size}</small><ChevronRight /></summary>
-						<Sequence view={view} />
-					</details>}
-					<details className="run-info"><summary><FolderOpen />Run details and files<ChevronRight /></summary>
-						{deciding && <p>{run.workflowRef === implementationRef ? implementationLabel : run.workflowRef}</p>}
-						<p>Run {run.run} · Revision {run.revision} · Cycle {run.epoch}</p>
-						<p>Snapshot {run.snapshot}</p>
-						{run.selection?.map((s, i) => <p key={i}>{s}</p>)}
-						<WorkflowFiles row={lead} run={history.run} />
-					</details>
-				</>}
+					</TaskOverview>}
 			</section>
 		</ReadingPane>
 		{chat && !pinned && tab === "Current" && <CompanionChat pane={pane || null} lead={lead} client={client}
@@ -305,7 +312,7 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 }
 
 export function WorkflowRun({ refreshTask, readTask, ...props }: Props & { refreshTask: () => void; readTask: () => unknown }) {
-	const { lead, client } = props;
+	const { lead, client, nav } = props;
 	const query = useTaskRead(client, lead.projectId ?? "", instance(lead), (api, signal) => inspect(api, lead, signal));
 	const task = query.value?.task;
 	const run = query.value?.run;
@@ -319,6 +326,9 @@ export function WorkflowRun({ refreshTask, readTask, ...props }: Props & { refre
 		const timer = setTimeout(query.refreshIfIdle, 5000);
 		return () => clearTimeout(timer);
 	}, [query.synced, query.loading, query.error, client, run]);
+	// Avoid mounting a second overview (and fetching its PRs twice) while
+	// the first inspection is still deciding which view owns the task.
+	if (client && !query.synced && !query.error) return <QueryState pane query={query} name="the workflow run" />;
 	return <>
 		<QueryState query={query} name="the workflow run" />
 		{run && task ? <RunArtifacts.Provider value={{ handle: props.host.handle, open: file => {
@@ -330,12 +340,12 @@ export function WorkflowRun({ refreshTask, readTask, ...props }: Props & { refre
 			{viewer}
 		</RunArtifacts.Provider> :
 			<ReadingPane scope={{ project: lead.projectId ?? "", instance: instance(lead), form: "no-run" }} label="Workflow run" refresh={refresh} refreshLabel="run">
-			<section><strong>{lead.workflowRef === implementationRef ? implementationLabel : lead.workflowRef}</strong>
+			<section className="run-view"><TaskOverview {...{ lead, client, nav }}>
 				{!checking && (task ? <WorkflowSummary task={task} /> :
 					<p>{query.error ? "Inspect this run on Desktop." : "No run available yet."}</p>)}
 				{!checking && (props.target.runId || props.target.stepId || props.target.version) &&
 					<Reference host={props.host} project={lead.projectId ?? ""} target={props.target} />}
 				{query.error && <button disabled={!client || checking} onClick={refresh}>Retry run</button>}
-			</section></ReadingPane>}
+			</TaskOverview></section></ReadingPane>}
 	</>;
 }

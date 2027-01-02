@@ -1,4 +1,4 @@
-import { drawer, measure, settle } from "./screen-space.mjs";
+import { checkHeaderProgress, drawer, measure, selectTaskView, settle } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import { coordinateTap, observeControl, tapDuringRefresh } from "./refresh.mjs";
 import assert from "node:assert/strict";
@@ -154,14 +154,29 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	await message.fill("Keep this lead draft");
 	await record("conversation", [...sizes, [692, 457]]);
 	await metrics(false);
+	await page.setViewportSize({ width: 351, height: 758 });
 	await views.tap();
 	const chooser = page.getByRole("dialog", { name: "Views" });
 	assert.equal(await chooser.getByText(/Survey creek crossings|Linux lab|Verified/).count(), 0);
 	assert.equal(await button("Summary").count(), 0);
 	assert.equal(await button("Chat").getAttribute("aria-pressed"), "true");
 	await record("views");
-	if (!before) await page.evaluate(() => { window.failReports = true; });
+	if (!before) await page.evaluate(() => {
+		window.failReports = true;
+		window.holdNext("listCoordinationWork");
+		window.holdNext("listReports");
+	});
 	await button("Team").tap();
+	if (!before) {
+		await page.waitForFunction(() => window.held.has("listCoordinationWork") && window.held.has("listReports"));
+		await checkHeaderProgress(page, /Loading (assigned turns|reports)/);
+		assert.equal(await page.locator(".header-progress, .primary .chat-lattice").count(), 1);
+		await capture("team-loading");
+		await page.evaluate(() => window.held.get("listCoordinationWork")());
+		await checkHeaderProgress(page, "Loading reports");
+		await page.evaluate(() => window.held.get("listReports")());
+		await page.locator(".header-progress").waitFor({ state: "hidden" });
+	}
 	await page.getByText(before ? /survey · finished · completed/ : "Response finished").waitFor();
 	if (!before) {
 		const error = page.getByText("Couldn’t load reports.");
@@ -185,8 +200,8 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 		assert.equal(await page.locator(".chat-context").innerText(), "28k / 128k");
 	}
 	await page.evaluate(() => { window.locked = true; });
-	await views.tap();
-	await button("Details").tap();
+	await button(before ? /^Choose view/ : "More").tap();
+	await button(before ? "Details" : "Task details").tap();
 	await page.getByText("Agent locked", { exact: true }).waitFor();
 	await button("More").click();
 	await button("Copy task reference").waitFor();
@@ -225,6 +240,7 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	});
 	await pull(page, "conversation");
 	await page.getByRole("heading", { name: /autumn field trip/ }).waitFor();
+	await page.setViewportSize({ width: 320, height: 680 });
 	await views.tap();
 	assert.equal(await chooser.getByText(/autumn field trip/).count(), 0);
 	await record("long-title", [[320, 680]]);
@@ -239,8 +255,8 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 		await back();
 	}
 	await message.fill("");
-	await views.tap();
-	await button("Details").tap();
+	await button(before ? /^Choose view/ : "More").tap();
+	await button(before ? "Details" : "Task details").tap();
 	await page.getByText("Technical details").click();
 	await page.getByText("Interface").waitFor();
 	await record("summary");
@@ -266,8 +282,7 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 async function finishedTurns({ page, button, back, before, capture, metrics }) {
 	await page.evaluate(() => window.finishedTurns = true);
 	await button(/Survey creek/).tap();
-	await button(/^Choose view/).tap();
-	await button("Team").tap();
+	await selectTaskView(button, "Team");
 	const team = page.locator(".team-list");
 	await team.getByText("Mapped").waitFor();
 	const turn = button("View turn · Check trail");
@@ -301,9 +316,8 @@ async function finishedTurns({ page, button, back, before, capture, metrics }) {
 		await page.evaluate(() => window.followUp = true);
 		await back();
 		await team.getByText("In progress").waitFor();
-		const dots = team.locator(".chat-lattice-dot");
-		assert.equal(await dots.count(), 16);
-		assert.ok(await dots.evaluateAll(nodes => nodes.every(dot => getComputedStyle(dot).animationName === "none")));
+		assert.equal(await team.locator(".chat-lattice").count(), 0);
+		assert.ok(await team.getByText("In progress").locator("svg").isVisible());
 		assert.equal(await turn.count(), 0);
 		const history = button("Earlier assignments · 1 · Check trail");
 		const earlier = button("View turn · Check trail · Earlier assignment 1");
@@ -408,8 +422,7 @@ export async function checkTeam(context) {
 	await button("Review answer").press("Enter");
 	await button("Send answer").press("Enter");
 	await page.getByText(/Question · Resolved/).waitFor();
-	await button(/^Choose view/).click();
-	await button("Team").click();
+	await selectTaskView(button, "Team");
 	await page.getByText("Reports · 2").click();
 	await page.getByText("Checked the northern approach.").waitFor();
 	for (const text of ["Survey log", "survey.md", "Crossings", "https://example.invalid/pull/8"])
@@ -455,8 +468,7 @@ export async function checkTeam(context) {
 	await back();
 	assert.equal(await message.inputValue(), "Keep this lead draft");
 	await checkLead();
-	await button(/^Choose view/).click();
-	await button("Team").click();
+	await selectTaskView(button, "Team");
 	await button(/Review permission · Check trail markers/).click();
 	assert.equal(await message.evaluate(el => el === document.activeElement), false);
 	assert.equal(await page.locator(".chat-context").innerText(), "6k / 128k");
@@ -517,8 +529,7 @@ export async function checkTeam(context) {
 	await button(/Model & effort.*Atlas.*Automatic/).waitFor();
 	await button(/Approval policy.*Approve for me/).waitFor();
 	await back();
-	await button(/^Choose view/).click();
-	await button("Team").click();
+	await selectTaskView(button, "Team");
 	await page.locator(".team-member").filter({ hasText: "Survey log" }).getByRole("button", { name: /Open conversation/ }).tap();
 	assert.equal(await message.inputValue(), "Agent draft");
 	assert.match(await button(/^Choose view/).getAttribute("aria-label"), /Chat · Child · field/);
@@ -561,8 +572,8 @@ export async function checkTeam(context) {
 	assert.equal(await message.inputValue(), "Keep this lead draft");
 	await checkLead();
 	await page.evaluate(() => { window.overBudget = true; });
-	await button(/^Choose view/).click();
-	await button("Details").click();
+	await button("More").click();
+	await button("Task details").click();
 	await page.getByText(/Group budget stop/).waitFor();
 	await page.getByText(/3 of 4 tasks reporting/).waitFor();
 	await page.getByText("$4.52 USD").waitFor();

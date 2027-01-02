@@ -1,5 +1,5 @@
 import { CircleAlert, type LucideIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { BusyIcon } from "./BusyIcon";
 
 // Quick reads should neither move the controls nor announce a transient state.
@@ -25,9 +25,33 @@ export function DelayedNotice({ children }: { children: ReactNode }) {
 	return useDelayedVisibility(true) ? children : null;
 }
 
-export function HeaderProgress({ label }: { label: string }) {
+// Each reader owns its lifetime. The header owns the single delayed indicator,
+// including hand-offs from task discovery to the selected pane's reads.
+const RegisterRead = createContext<((label: string) => () => void) | undefined>(undefined);
+export const TaskProgress = createContext<string | undefined | null>(null);
+
+export function TaskReads({ children }: { children: ReactNode }) {
+	const [reads, set] = useState<{ label: string }[]>([]);
+	const register = useCallback((label: string) => {
+		const read = { label };
+		set(all => [...all, read]);
+		return () => set(all => all.filter(entry => entry !== read));
+	}, []);
+	return <RegisterRead.Provider value={register}>
+		<TaskProgress.Provider value={reads[0]?.label}>{children}</TaskProgress.Provider>
+	</RegisterRead.Provider>;
+}
+
+export function QueryProgress({ label, pane }: { label: string; pane?: boolean }) {
+	const register = useContext(RegisterRead);
+	useLayoutEffect(() => register?.(label), [register, label]);
+	if (!register) return <ReadState label={label} pane={pane} />;
+	return pane ? <div className="task-placeholder" aria-hidden="true"><i /><i /><i /></div> : null;
+}
+
+export function HeaderProgress({ label, line }: { label: string; line?: boolean }) {
 	return <span className="header-progress" role="status" aria-atomic="true">
-		<BusyIcon className="connection-spinner" /><span>{label}</span>
+		{!line && <BusyIcon className="connection-spinner" />}<span>{label}</span>
 	</span>;
 }
 

@@ -38,7 +38,7 @@ export async function checkDisclosure({ page, capture, kind, name, text, block, 
 		await page.setViewportSize({ width, height: viewportHeight });
 		await settle(page);
 		const box = await block.boundingBox();
-		const lines = width === 692 ? await checkTextFit(preview, 624) : 2;
+		const lines = width === 692 ? await checkTextFit(preview, kind === "review" ? 280 : 560) : 2;
 		const end = await context.boundingBox();
 		console.log(kind, { width, height: box.height, lines, visibleThrough: end.y + end.height });
 		assert.ok(Math.abs(box.height - height + (2 - lines) * 20) < 3);

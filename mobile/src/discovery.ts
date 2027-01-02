@@ -65,7 +65,9 @@ export function taskRoute(lead: Session, target: TaskTarget = {}, child?: Sessio
 }
 
 export function listRoute(row: Session, decision: boolean, delivered: boolean) {
-	return taskRoute(row, decision ? { tab: "Run" } : delivered ? { tab: "Results" } : undefined);
+	const merged = row.kind === "worker" && row.projectId && !row.taskParentId && !archived(row) &&
+		row.taskLifecycle === "completed" && row.prs.some(pr => pr.state === "merged");
+	return taskRoute(row, decision ? { tab: "Run" } : delivered ? { tab: "Results" } : merged ? { tab: "Overview" } : undefined);
 }
 
 // A restored or external link can outlive its destination. Never discard
@@ -74,7 +76,7 @@ export function supportsTarget(target: Task, row: Session) {
 	const { tab, runId, stepId, version, evidence, gateRevision, result, pr } = target;
 	if (target.reviewer !== undefined && (!target.reviewer || row.taskParentId || target.conversationId || target.turnId || target.messageId)) return false;
 	if (hasChatPin(target) && tab !== "Chat") return false;
-	if ((runId || stepId || version || evidence || gateRevision) && tab !== "Run") return false;
+	if ((runId || stepId || version || evidence || gateRevision || target.journal) && tab !== "Run") return false;
 	if ((evidence || gateRevision) && !(runId && stepId && evidence && gateRevision && !version)) return false;
 	if (result && (tab !== "Results" || row.taskType !== "planning" && row.taskType !== "implementation" || row.taskParentId)) return false;
 	return !pr || tab === "Changes";

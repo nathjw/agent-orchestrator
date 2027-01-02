@@ -1,6 +1,6 @@
 import { readerDownloads } from "./reader-downloads.mjs";
 import { checkArchive } from "./archive.mjs";
-import { drawer, reach } from "./screen-space.mjs";
+import { drawer, reach, selectTaskView } from "./screen-space.mjs";
 import { readerLayout } from "./reader-layout.mjs";
 import assert from "node:assert/strict";
 
@@ -247,8 +247,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	if (!before) await checkArchive({ page, button, back, metrics, capture });
 	await markdownPane({ page, button, before, capture, back, metrics });
 	if (!before) await longDocument({ page, button, back, metrics });
-	await button(/^Choose view/).click();
-	await button("Results").click();
+	await selectTaskView(button, "Results");
 	await page.getByText(/Field report.md/).waitFor();
 	if (!before) await checkWindowRetention({ page, button, back, metrics });
 	if (before) {
@@ -396,8 +395,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await button("Close Map.pdf").click();
 	await button(/Map.pdf/).waitFor();
 	await page.reload();
-	await button(/^Choose view/).click();
-	await button("Chat").click();
+	await selectTaskView(button, "Chat");
 	const editor = page.getByRole("textbox", { name: /^Message / });
 	// Home alone starts at the last visual line when the reply wraps.
 	await page.setViewportSize({ width: 320, height: 758 });
@@ -504,8 +502,7 @@ export async function checkHtml({ page, button, back, capture, before }) {
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await button(/River Atlas/).press("Enter");
 	await button(/Survey creek/).tap();
-	await button(/^Choose view/).tap();
-	await button("Results").tap();
+	await selectTaskView(button, "Results");
 	const report = button(before ? /Crossings.HTM.*Saved versions/ : /Crossings.HTM.*Preview HTML/);
 	await report.waitFor();
 	if (!before) {
@@ -568,8 +565,7 @@ export async function checkHtml({ page, button, back, capture, before }) {
 export async function checkDownloads({ page, button, before, capture }) {
 	await button(/River Atlas/).click();
 	await button(/Survey creek/).click();
-	await button(/^Choose view/).click();
-	await button("Results").click();
+	await selectTaskView(button, "Results");
 	await page.getByText("Design.bin").waitFor();
 	for (const [theme, scale] of [["dark", 1], ["light", 1], ["dark", 1.5]]) {
 		for (const [width, height] of [[351, 758], [692, 716]]) {

@@ -26,7 +26,7 @@ import { ArtifactLinks, artifactReference, PromptRefresh, type ReportLink, useEv
 import type { FileEntry } from "./files";
 import { ApprovalMenu } from "./ApprovalPolicy";
 import { ModelEffortMenu } from "./ModelEffort";
-import { ReadState } from "./Status";
+import { QueryProgress, ReadState } from "./Status";
 import { ChatContext, Connection, HeaderOptions, HeaderScope } from "./Header";
 import { Companion, type Navigation } from "./Shell";
 import { Confirmation, PortalSheets, Sheet } from "./Surface";
@@ -641,7 +641,7 @@ export function Chat(props: Props) {
 		<Pull name="conversation" read={read} />
 	</div>;
 	return <div className="chat">
-		{connecting && emptyPage ? <ReadState pane label="Connecting…" /> :
+		{connecting && emptyPage ? <QueryProgress pane label="Connecting…" /> :
 			limited ? <p role="status">Latest messages unverified. Retry before sending or responding.</p> :
 			absent ? <p role="status">No saved conversation for this review.</p> : terminal ?
 			<p role="status">Terminal only · Use Desktop to inspect this reviewer.</p> :

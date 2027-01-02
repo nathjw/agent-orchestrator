@@ -51,8 +51,8 @@ export async function checkDetails({ page, button, before, capture, back, metric
 			await button("General Chat").click();
 		}
 		await button(title).click();
-		await button(/^Choose view/).click();
-		await button("Details").click();
+		await button(name === "task" && !before ? "More" : /^Choose view/).click();
+		await button(name === "task" && !before ? "Task details" : "Details").click();
 		await pane.getByText(/\$3.24 USD/).waitFor();
 		await settle(page);
 		await shot(name + "-closed");

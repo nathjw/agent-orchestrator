@@ -58,3 +58,9 @@ export function useWindow() {
 	}, []);
 	return size;
 }
+
+// A list, a companion or a physical hinge already divides the usable width.
+export function useWideTask(divided = false) {
+	const size = useWindow();
+	return !divided && !size.separated && size.width >= Math.max(640, 580 * size.scale);
+}

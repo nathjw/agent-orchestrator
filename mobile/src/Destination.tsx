@@ -44,7 +44,9 @@ import { entryKey, type InboxQuery } from "./inboxModel";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { HeaderOptions, ScreenHeader, Views, connection, useChatMenu } from "./Header";
-import { ReadState, useDelayedNotice } from "./Status";
+import { QueryProgress, TaskReads, useDelayedNotice } from "./Status";
+import { useWideTask } from "./window";
+import { TaskOverview, TaskRail } from "./TaskOverview";
 import { TaskFeedback, type Detail, type Navigation, type TaskTab } from "./Shell";
 import { QueryState, TaskStatus } from "./TaskList";
 import { itemScope, ReadingPane, useAppearance, useView, type Scope } from "./Workspace";
@@ -344,10 +346,11 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 		selectFile(next.pinned ? undefined : next);
 		selectDelivery(next.pinned ? next : undefined);
 	}
+	const wide = useWideTask(nav.divided);
 	if (!row) return <ReadingPane scope={scope} label="Task details" refreshLabel={results ? "results" : "details"}
 		refresh={() => Promise.all([query.refreshIfIdle(), results && history.refreshIfIdle(), queue?.query.refreshIfIdle()])}>
-		<ScreenHeader title={target.agent} state={target.tab} />
-		{client && !query.error ? <ReadState pane label={target.tab === "Chat" ? "Connecting…" : "Loading task…"} /> : <>
+		<ScreenHeader compact title={target.agent} state={target.tab} />
+		{client && !query.error ? <QueryProgress pane label={target.tab === "Chat" ? "Connecting…" : "Loading task…"} /> : <>
 			<Reference {...context} target={target} reason={query.error?.status === 404 ?
 				"This task or agent is no longer available here. Go back to choose another." :
 				"Can’t open this task. Check access on the selected host."} />
@@ -360,18 +363,24 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 	const planReader = !row.taskParentId && (implementation || row.taskType === "planning" && row.kind === "worker");
 	const unknownHistory = planReader && !row.artifactFiles?.length && !history.verified;
 	const tabs: TaskTab[] = [];
+	const taskView = !!project && lead.kind === "worker" && !row.taskParentId;
+	const rail = taskView && wide && !reviewerRoute && !nav.foldedReply;
+	if (taskView) tabs.push("Overview");
 	if (row.mode === "chat" || reviewerRoute) tabs.push("Chat");
-	if (lead.workflowRef) tabs.push("Run");
+	if (lead.workflowRef && !taskView) tabs.push("Run");
 	if (lead.prs.length || lead.branchState || lead.kind === "worker" && lead.taskType === "implementation") tabs.push("Changes");
 	if (row.artifactFiles?.length || planReader && (results || hasHistory || unknownHistory ||
 		row.taskType === "planning" && (task?.planningResults?.length || task?.outputReady))) tabs.push("Results");
 	if (lead.kind === "worker") tabs.push("Team");
-	tabs.push("Details");
+	if (!taskView) tabs.push("Details");
 	const heading = nav.foldedReply && target.tab !== "Results" || target.tab === "Team" ? lead : row;
-	const fullView = supportsTarget(target, row) && tabs.includes(target.tab) &&
+	const available = tabs.includes(target.tab) || target.tab === "Details" || target.tab === "Run" && !!lead.workflowRef;
+	const fullView = supportsTarget(target, row) && available &&
 		!(row.taskParentId && (target.tab === "Changes" || target.tab === "Run"));
 	const status = presentation(heading);
 	const current = nav.foldedReply ? "Chat" : target.tab;
+	const selectedTab = taskView && (current === "Run" || current === "Details") ?
+		target.journal === "Agents" ? "Team" : "Overview" : current;
 	const recipient = row.taskParentId ? "Child · " + row.id : agent(row);
 	const finished = current === "Chat" && row === lead && (archived(row) || row.taskLifecycle === "completed") &&
 		restriction(row) === status.label;
@@ -383,14 +392,16 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 		Results: unknownHistory ? !client ? "Offline" : history.error ? "Retry plan history" : historyProgress : undefined,
 	};
 	function select(tab: TaskTab) {
-		if (nav.foldedReply && tab === target.tab) { nav.back(); return; }
+		if (nav.foldedReply && (tab === target.tab || tab === "Overview" && target.tab === "Run")) { nav.back(); return; }
+		if (target.journal && tab === selectedTab) { nav.back(); return; }
+		if (tab === "Overview" && current === "Run" && !target.journal && !target.stepId && !target.runId && !target.version) return;
 		if (tab === "Results" && history.error) history.refresh();
 		// Only a deliberate selection can release a deep link.
 		const chatPin = hasChatPin(target);
 		if (tab === current && (reviewerRoute || nav.foldedReply || fullView && !target.result && !chatPin)) return;
 		const pinned = target.pr || target.result || target.runId || target.stepId || target.version;
 		const leadView = row?.taskParentId && (tab === "Run" || tab === "Changes");
-		const keepSource = chatPin || leadView || tab === "Team" || tab === "Details" ||
+		const keepSource = chatPin || leadView || tab === "Team" || tab === "Details" || tab === "Overview" ||
 			tab === "Changes" && target.tab === "Chat" || pinned && tab !== target.tab;
 		const go = keepSource ? nav.open : nav.replace;
 		go(taskRoute(lead, { tab }, row?.taskParentId && !leadView ? row : undefined));
@@ -399,6 +410,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 		(project || row.mode === "chat") && (project ? "Rename task" : "Rename chat");
 	const configure = !reviewerRoute && hasTaskSettings({ lead, row }) ? () => showSettings({ owner, reply }) : undefined;
 	const details = fullView && target.tab === "Details";
+	const overview = fullView && target.tab === "Overview";
 	// On Team the selected child's row owns both menus and one request receipt.
 	const headerAgent = target.tab === "Team" && row.taskParentId ? row : undefined;
 	const controls = !reviewerRoute && lead.kind === "worker" && !row.taskParentId && <TaskControls key={target.instance}
@@ -406,20 +418,23 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 		finish={fullView && !target.orchestrator ? { project, agents, unavailable, nav, related, results, refresh: query.afterAttempt } : undefined} />;
 	const recovery = <Reference {...context} target={target} />;
 	return <>
-		<ScreenHeader compact title={reviewerRoute ? reviewer ? reviewer.name + " · Reviewer" : "Reviewer" : title(heading)}
+		<ScreenHeader compact picker={!rail} title={reviewerRoute ? reviewer ? reviewer.name + " · Reviewer" : "Reviewer" : title(heading)}
 			notice={!reviewerRoute && finished ? status.label + " · Read-only" :
-				heading.kind === "orchestrator" ? context.projectLabel : current === "Team" ? "Team" : undefined}
+				heading.kind === "orchestrator" ? context.projectLabel : taskView && !reviewerRoute ?
+					(target.journal ?? (current === "Run" ? "Overview" : current)) + " · " + status.label : current === "Team" ? "Team" : undefined}
 			state={reviewerRoute ? "Reviewer chat" : state.join(" · ")}>
-			<Views label="Task view" tabs={tabs} current={current} select={select} descriptions={descriptions}>
+			<Views label="Task view" tabs={tabs} current={selectedTab} select={select} descriptions={descriptions}>
 				{(row.taskParentId || reviewerRoute) && <button className="ghost" onClick={() => nav.replace(taskRoute(lead))}>
 					<Users />Return to lead<small>{title(lead)}</small></button>}
 			</Views>
 			<HeaderOptions more section="settings">
+				{taskView && !details && !reviewerRoute && <button className="ghost" onClick={() => select("Details")}><Activity />Task details</button>}
 				{renameLabel && <button className="ghost" onClick={() => rename(true)}><Pencil />{renameLabel}</button>}
 				{configure && <button className="ghost" onClick={configure}><Settings2 />Task settings</button>}
 				{!reviewerRoute && change.action}
 			</HeaderOptions>
 		</ScreenHeader>
+		{rail && <TaskRail tabs={tabs} current={selectedTab} select={select} descriptions={descriptions} />}
 		{!details && controls}
 		{!reviewerRoute && fullView && !headerAgent && <AgentActions key={owner} {...context} lead={lead} row={row} nav={nav}
 			stale={!query.verified || !!transition || !!related && related.state !== "completed"} />}
@@ -452,7 +467,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 		</PortalSheets.Provider> : fullView && target.tab === "Changes" ? <>
 			<QueryState query={query} name="task details" />
 			<Changes recovery={recovery} key={key} lead={row} client={client} nav={nav} handle={host.handle} stale={!query.verified} refreshTask={query.refreshIfIdle} />
-		</> : fullView && target.tab === "Run" ? <>
+		</> : fullView && (target.tab === "Run" || overview && lead.workflowRef) ? <>
 			<QueryState query={query} name="task details" />
 			<WorkflowRun key={key} lead={row} agents={agents} nav={nav} host={host} client={client}
 				target={target} readTask={query.refreshIfIdle} refreshTask={query.refresh} taskVerified={query.verified} />
@@ -464,8 +479,9 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 				messageId={target.messageId} turnId={target.turnId} requestKind={target.request?.kind} withdrawn={withdrawn} />
 		</PortalSheets.Provider> : <ReadingPane scope={scope} label="Task details" refreshLabel={results ? "results" : "details"}
 		refresh={() => Promise.all([query.refreshIfIdle(), results && history.refreshIfIdle(), queue?.query.refreshIfIdle()])}>
-			<section className={target.tab === "Team" ? "summary team-list" : details ? "summary session-facts" : "summary"}>
+			<section className={target.tab === "Team" ? "summary team-list" : details ? "summary session-facts" : overview ? "run-view" : "summary"}>
 				<QueryState query={query} name="task details" />
+				{overview && <TaskOverview {...{ lead, client, nav }} />}
 				{details && <>
 					<TaskFacts row={row} />
 					{row.mode !== "chat" && <p>Use Desktop to interact with the terminal.</p>}
@@ -496,9 +512,9 @@ export function Destination({ target, nav, manage, inbox, ...context }: Context 
 }) {
 	if (target.kind === "automation") return <AutomationDetail key={JSON.stringify(target)} {...context} target={target} nav={nav} />;
 	if (target.kind === "newChat") return context.project === "" ? <NewChat host={context.host} client={context.client} nav={nav} /> : null;
-	if (target.kind === "task") return <TaskDetail key={JSON.stringify([context.host.handle, context.project, target.instance, target.agent, target.agentInstance])}
+	if (target.kind === "task") return <TaskReads key={JSON.stringify([context.host.handle, context.project, target.instance, target.agent, target.agentInstance])}><TaskDetail
 		inbox={inbox}
-		{...context} target={target} nav={nav} />;
+		{...context} target={target} nav={nav} /></TaskReads>;
 	if (target.kind === "brief") {
 		const project = context.project;
 		if (target.lane === undefined) return <NewTask key={target.origin} {...context} nav={nav} origin={target.origin} />;

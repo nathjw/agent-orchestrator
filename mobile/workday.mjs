@@ -181,8 +181,11 @@ async function journey(ref) {
 	await click("Review answer");
 	await click("Send answer");
 	await content("Question · Resolved");
-	await click("Choose view");
-	await click("Run");
+	if (expanded) await click("Overview", ".task-rail button");
+	else {
+		await click("Choose view");
+		await click("Overview");
+	}
 	await wait("one gate", () => document.querySelector('header button[aria-description^="Inbox · 1 open"]'));
 	if (!expanded) await click("Draft 1 → 2");
 	await fill('[aria-label="Compare pinned drafts"]', "Previous");
@@ -196,8 +199,9 @@ async function journey(ref) {
 	await click("Confirm decision");
 	await wait("resolved", () => document.querySelector('header button[aria-description^="Inbox · 0 open"]'));
 	await content("Decision recorded");
-	await click("Choose view");
-	await click("Changes", '[aria-label="Task view"] button');
+	if (!document.querySelector(".task-rail")) await click("Choose view");
+	await click("Changes", '.task-rail button, [aria-label="Task view"] button');
+	if (!expanded) await click("filter.ts", ".changed-row");
 	await content("maxDistance");
 	if (expanded) {
 		await click("More");

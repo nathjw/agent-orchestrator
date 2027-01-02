@@ -842,7 +842,7 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 }
 .projects > h3 { margin: .75rem 0 .375rem; }
 .summary > h3:first-child, .preferences > h3:first-child { margin-top: 0; }
-.projects .row-panel, .preferences .task-row, .theme-options, .sequence {
+.projects .row-panel, .preferences .task-row, .theme-options {
 	border-radius: .9375rem; background: var(--card); padding-inline: .875rem;
 }
 .projects .row-panel .task-row { border-bottom: 1px solid var(--border); border-radius: 0; }
@@ -916,7 +916,6 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 .preferences .task-row, .preferences .theme-options { border: 1px solid var(--border); }
 .preferences .setting-switch { font-size: .9375rem; }
 .preferences code { font: inherit; overflow-wrap: anywhere; }
-.sequence { padding-block: .5rem; }
 
 .evidence-text { user-select: text; }
 .excerpt {

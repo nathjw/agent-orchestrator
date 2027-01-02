@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chart } from "./image-detail.mjs";
-import { reach } from "./screen-space.mjs";
+import { reach, selectTaskView } from "./screen-space.mjs";
 
 // Exercise the production menus with the same paired fixture on both bundles.
 // The Android journey separately checks the provider's actual bytes.
@@ -53,8 +53,7 @@ export async function readerDownloads({ page, button, before, capture, back, met
 			await back();
 			await back();
 			await back();
-			await button(/^Choose view/).tap();
-			await button("Results").tap();
+			await selectTaskView(button, "Results");
 			for (const [path, state] of [["Stations.gif", "03-image"], ["Readings.ts", "04-text"], ["Checks.pdf", "05-pdf"], ["Survey.bin", "06-binary"]]) {
 				await button(new RegExp("^" + path + " ·")).tap();
 				const binary = path.endsWith(".bin"), image = path.endsWith(".gif"), pdf = path.endsWith(".pdf");
@@ -122,8 +121,7 @@ export async function readerDownloads({ page, button, before, capture, back, met
 				if (pdf) await button("Previous").tap();
 				await button("Close " + path).tap();
 			}
-			await button(/^Choose view/).tap();
-			await button("Chat").tap();
+			await selectTaskView(button, "Chat");
 		}
 	}
 	await page.unroute(preview);

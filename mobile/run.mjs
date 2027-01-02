@@ -162,7 +162,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await button("Needs you").click();
 	await page.waitForFunction(() => window.runLab.indexReads > 0);
 	await page.getByText(before ? "No matching tasks." : "Some task statuses are unconfirmed.").waitFor();
-	assert.equal(await button(/Review in Run/).count(), 0);
+	assert.equal(await button(before ? /Review in Run/ : /Review decision/).count(), 0);
 	assert.equal(await page.getByText("You’re all caught up").count(), 0);
 	// Let attention finish against the checking row before the same refresh returns the ready row.
 	await page.evaluate(() => { Object.assign(window.runLab, { checking: false, delayList: true, indexReads: 0 }); });
@@ -170,7 +170,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await page.waitForFunction(() => window.runLab.indexReads > 0 && !!window.runLab.finishList);
 	assert.equal(await page.evaluate(() => window.runLab.reads), 0);
 	await page.evaluate(() => { window.runLab.delayList = false; window.runLab.finishList(); });
-	await button(/Review in Run/).press("Enter");
+	await button(before ? /Review in Run/ : /Review decision/).press("Enter");
 	await choose("revise").click();
 	await notes.fill(draft);
 	if (!before) {
@@ -195,7 +195,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 		assert.equal(await page.evaluate(() => window.calls.includes("previewVersion")), false);
 		await page.evaluate(() => { delete window.runLab.run.steps.find(s => s.control).presented; });
 		await pull(page, "run");
-		await button(/chart.html/).waitFor({ state: "hidden" });
+		await page.locator(".run-gate").getByRole("button", { name: /chart.html/ }).waitFor({ state: "hidden" });
 	}
 	const question = page.getByText("Is this specification ready to use?", { exact: true }).first();
 	await details.evaluate(el => { el.scrollTop = 0; });
@@ -381,7 +381,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 			await button(/^Choose view/).click();
 			assert.equal(await button("Chat").getAttribute("aria-pressed"), "true");
 			assert.equal(await page.getByRole("group", { name: "Run view" }).count(), 0);
-			await button("Run").click();
+			await button("Overview").click();
 		}
 		assert.equal(await notes.inputValue(), draft);
 		await open.click();
@@ -449,14 +449,16 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await notes.waitFor();
 	assert.deepEqual(await notes.evaluate(el => [el.value, el.selectionStart, el.selectionEnd, el === document.activeElement]), [draft, 4, 10, true]);
 	await button(/^Choose view/).click();
-	await button("Agents").click();
+	await button("Team").click();
+	await button("Workflow assignments").click();
 	await details.locator("summary").first().click();
 	await button(/^Assigned turn/).first().press("Enter");
 	await page.getByText(/Assigned turn .*completed/).waitFor();
 	await page.getByRole("region", { name: "Conversation" }).getByText("Check how storage limits affect saved maps.").waitFor();
 	await back();
-	await button(/^Choose view/).click();
-	await button("Activity").click();
+	await back();
+	await back();
+	await button("View all").click();
 	await details.locator("summary").first().click();
 	await pull(page, "run");
 	await button(/Follow current work/).click();

@@ -1469,9 +1469,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
             raise RuntimeError("Missing authenticated bodyless compact")
         find("accepted command", lambda n: field(n) and n["text"] != "/compact", visible=("8,000 of 128,000",))
         capture_command("accepted")
-        tap(text("Choose view · Survey creek crossings · Chat"))
-        # WebView can expose aria-pressed choices as toggle buttons.
-        tap(find("Details", lambda n: "Details" in (n["text"], n["content-desc"])))
+        tap(control("More", visible=("Choose view · Survey creek crossings · Chat",)))
+        tap(text("Task details"))
         tap(text("Technical details"))
         text("Interface")
         key("BACK")

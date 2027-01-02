@@ -180,7 +180,7 @@ it("isolates colliding projects and tasks, late replies, restored filters and re
 	await b.respond("listTaskAgents", { agents: [] });
 	await a.respond("getSession", { session: task });
 	expect(screen.queryByText("Site plan")).toBeNull();
-	choose("Details");
+	more("Task details");
 	expect(screen.queryByLabelText(/Reference/)).toBeNull();
 	more("Copy task reference");
 	expect(screen.getByLabelText(/Reference/)).toHaveValue("Office / https://example.invalid / same / same-1 / Details / " + instance(task));
@@ -524,7 +524,9 @@ it.each(["Tasks", "General Chat"])("opens every row of oversized legacy %s pages
 		expect(calls.findLast(c => c.op === "getSession")?.args.sessionId).toBe(lead.id);
 		await transfer("getSession", { session: lead })();
 		await respond("listTaskAgents", { agents: [] });
-		expect(button(new RegExp("^Choose view · " + lead.displayName + " · Chat"))).toBeVisible();
+		expect(screen.getByRole("heading", { name: lead.displayName, level: 1 })).toBeVisible();
+		if (general) expect(button(new RegExp("^Choose view · " + lead.displayName + " · Chat"))).toBeVisible();
+		else expect(button("Open Chat view")).toHaveAttribute("aria-current", "page");
 		back();
 		expect(button(new RegExp("^" + lead.displayName))).toHaveFocus();
 	}
@@ -794,6 +796,14 @@ it.each([
 	expect(taskRoute(row)).toMatchObject({ tab, agent: task.id, instance: instance(task) });
 });
 
+it("opens completed merges on Overview without overriding a decision or delivery", () => {
+	const lead = { ...task, taskLifecycle: "completed", prs: [{ number: 34, url: "https://example.invalid/pull/34", state: "merged" }] } as Session;
+	expect(listRoute(lead, false, false).tab).toBe("Overview");
+	expect(listRoute(lead, true, false).tab).toBe("Run");
+	expect(listRoute(lead, false, true).tab).toBe("Results");
+	expect(listRoute({ ...lead, isTerminated: true }, false, false).tab).toBe("Chat");
+});
+
 it.each([
 	[true, true, "Run"], [true, false, "Run"], [false, true, "Results"], [false, false, "Chat"],
 ] as const)("routes decision=%s delivery=%s to %s", (decision, delivered, tab) => {
@@ -849,7 +859,7 @@ it("separates PR states and task and group limits, keeping stop instructions out
 	fireEvent.click(button(/Site plan/));
 	await respond("getSession", { session: lead });
 	await respond("listTaskAgents", { agents: [] });
-	choose("Details");
+	more("Task details");
 	await respond("getSession", { session: lead });
 	await respond("getTaskWorkflow", { task: { taskId: lead.id, lifecycle: "open", epoch: 1, revision: 2 } });
 	await respond("getTaskCostLimit", { taskId: lead.id, revision: 2, reportedCostUsd: 0, maxCostUsd: 0,
@@ -892,7 +902,7 @@ async function openAgent() {
 	fireEvent.click(button(/Site plan/));
 	await respond("getSession", { session: task });
 	await respond("listTaskAgents", { agents: [child] });
-	choose("Details");
+	more("Task details");
 	expect(button("Technical details")).toHaveAttribute("aria-expanded", "false");
 	expect(screen.queryByRole("button", { name: /Research agent/ })).toBeNull();
 	fireEvent.click(button("Technical details"));
@@ -914,9 +924,8 @@ it("opens terminal history with Desktop guidance and no chat or automatic refere
 	await respond("listTaskAgents", { agents: [] });
 	expect(screen.getByText(/Use Desktop to interact/)).toBeVisible();
 	expect(screen.queryByLabelText(/Reference/)).toBeNull();
-	header(/^Choose view/);
-	expect(button("Details")).toHaveAttribute("aria-pressed", "true");
-	expect(screen.queryByRole("button", { name: "Chat" })).toBeNull();
+	expect(button("Open Overview view")).toHaveAttribute("aria-current", "page");
+	expect(screen.queryByRole("button", { name: "Open Chat view" })).toBeNull();
 	expect(calls.some(c => c.op === "getSessionConversation")).toBe(false);
 });
 
@@ -1008,7 +1017,8 @@ it.each([true, false])("resolves a queue link first from Chat and checks the ses
 	fireEvent.click(button(/Site plan/));
 	await respond("getSession", { session: lead });
 	await respond("listTaskAgents", { agents: [] });
-	expect(button(/^Choose view · Site plan · Chat/)).toBeVisible();
+	expect(screen.getByRole("heading", { name: "Site plan", level: 1 })).toBeVisible();
+	expect(button("Open Chat view")).toHaveAttribute("aria-current", "page");
 	await respond("getSessionConversation", { sessionId: lead.id, mode: "chat", conversationId: "initial", controller: "ready",
 		messages: [], turns: [], activities: [], settings: {}, hasMoreBefore: false });
 	expect(calls.some(c => c.op === "getProjectWorkQueue")).toBe(false);
@@ -1964,7 +1974,7 @@ it("refreshes both titles by instance when rename creates a duplicate", async ()
 	const renamed = { ...task, displayName: "Second plan" };
 	await respond("getSession", { session: renamed });
 	await respond("listTaskAgents", { agents: [] });
-	expect(button(/Choose view · Second plan/)).toBeVisible();
+	expect(screen.getByRole("heading", { name: "Second plan", level: 1 })).toBeVisible();
 	await act(async () => vi.advanceTimersByTimeAsync(600));
 	await respond("listSessions", { sessions: [renamed, second] });
 	back();
@@ -2005,7 +2015,8 @@ it.each(["task", "chat"])("renames a completed %s from a message deep link witho
 	await respond("renameSession", { ok: true, sessionId: lead.id, displayName: "New title" });
 	await respond("getSession", { session: { ...lead, displayName: "New title" } });
 	await respond("listTaskAgents", { agents: [] });
-	expect(button(/Choose view · New title.*Read-only/)).toBeVisible();
+	expect(screen.getByRole("heading", { name: "New title", level: 1 })).toBeVisible();
+	expect(screen.getByText(/Completed · Read-only/)).toBeVisible();
 	expect(screen.getByText("Still here")).toBeVisible();
 	expect(screen.queryByLabelText(/^Message /)).toBeNull();
 	expect(calls.some(c => /resume|Command|spawn|sendSession/i.test(c.op))).toBe(false);
@@ -2394,7 +2405,7 @@ it("shows real assignment states, reasons and only the available chat links", as
 		"Blocked", "Queued", "Starting", "In progress", "Response failed", "Response interrupted",
 		"Response cancelled", "Response status unknown", "Response status unknown", "Response finished",
 	]);
-	expect(container.querySelectorAll(".turn-line .chat-lattice-dot")).toHaveLength(32);
+	expect(container.querySelectorAll(".turn-line .chat-lattice")).toHaveLength(0);
 	expect(screen.queryByRole("button", { name: /View turn/ })).toBeNull();
 });
 
@@ -2471,7 +2482,7 @@ it("keeps a bookmarked task behind the project chooser and returns focus to Menu
 	fireEvent.click(button(/Site plan/));
 	await home.respond("getSession", { session: task });
 	await home.respond("listTaskAgents", { agents: [] });
-	choose("Details");
+	more("Task details");
 	menu(/Switch project or host/);
 	expect(button(/Atlas · same/)).toHaveAttribute("aria-pressed", "true");
 	header("Search");
@@ -3145,7 +3156,7 @@ it.each([
 	fireEvent.click(button(/Site plan/));
 	await respond("getSession", { session: lead });
 	await respond("listTaskAgents", { agents: [] });
-	choose("Details");
+	more("Task details");
 	await respond("getSession", { session: lead });
 	await respond("getTaskCostLimit", { taskId: lead.id, revision: 0, reached: false, stopPending: false });
 	await respond("getTaskWorkflow", { task: { taskId: lead.id, revision: 8, epoch: 1, lifecycle: "open" } });

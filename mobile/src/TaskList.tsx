@@ -1,4 +1,4 @@
-import { ReadState } from "./Status";
+import { QueryProgress, ReadState } from "./Status";
 import { BusyIcon } from "./BusyIcon";
 import { Fragment, useEffect, useState } from "react";
 import { Archive, ChevronDown, ChevronUp, CircleAlert, CircleCheck, CirclePause, CirclePlay, CircleX, Clock, FileText,
@@ -29,7 +29,7 @@ export function QueryState({ query, name, pane }: { query: Query<unknown>; name:
 		error.failure === "LIMIT" ? "This response is too large for the phone." :
 		error.status === 403 ? "Access denied." : "Couldn’t load " + name + "."}
 		{synced && " Last synced " + new Date(synced).toLocaleString()}</p>;
-	return !synced && loading ? <ReadState pane={pane} label={"Loading " + name + "…"} /> : null;
+	return !synced && loading ? <QueryProgress pane={pane} label={"Loading " + name + "…"} /> : null;
 }
 
 export function TaskStatus({ row }: { row: Session }) {
@@ -319,7 +319,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 				const bucket = section(row);
 				const start = grouped && (!index || section(visible[index - 1].row) !== bucket);
 				const unread = !!baseline && Date.parse(row.updatedAt) > (read[readKey(row)] ?? baseline);
-				const action = entry && (decision(entry) ? "Review in Run" : labels[entry.kind]);
+				const action = entry && (decision(entry) ? "Review decision" : labels[entry.kind]);
 				const name = title(row);
 				const { label } = status;
 				const group = row.taskGroupId && !filters.group && names?.get(row.taskGroupId);

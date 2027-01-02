@@ -135,9 +135,9 @@ export async function checkActivity({ page, button, before, capture, back }) {
 			if (before) continue;
 			if (state === "views") {
 				const box = await menu.locator(".sheet-content").boundingBox();
-				assert.deepEqual(box, { x: 10, y: 56, width: Math.min(width - 20, 352), height: 254 });
+				assert.deepEqual(box, { x: 10, y: 56, width: Math.min(width - 20, 352), height: 206 });
 				const rows = menu.locator(".panel-list button");
-				assert.deepEqual(await rows.allTextContents(), ["Chat", "Run", "Changes", "Team1", "Details"]);
+				assert.deepEqual(await rows.allTextContents(), ["Overview", "Chat", "Changes", "Team1"]);
 				await reach(...await rows.all());
 				continue;
 			}
@@ -149,7 +149,7 @@ export async function checkActivity({ page, button, before, capture, back }) {
 			assert.equal(composer.y - reading.y - reading.height, active ? 29 : 0);
 			if (active) {
 				const bounds = await icon.boundingBox();
-				assert.ok(Math.abs(bounds.x + bounds.width / 2 - (width === 351 ? 25 : 30)) < 1);
+				assert.ok(Math.abs(bounds.x + bounds.width / 2 - (width === 351 ? 25 : 64 + 30)) < 1);
 				assert.equal((await line.boundingBox()).y + 29, composer.y);
 			}
 		}
@@ -247,17 +247,18 @@ export async function checkActivity({ page, button, before, capture, back }) {
 	await choose("finished");
 	await page.getByText("16k / 128k").waitFor();
 	await record("finished");
+	await size(...sizes[0]);
 	await views.tap();
 	await menu.waitFor();
 	await record("views");
 	if (before) return;
 	await size(740, 716, 1, { vertical: true, start: 331, end: 360 });
 	assert.equal((await menu.locator(".sheet-content").boundingBox()).x, 370);
-	await reach(button("Details"));
+	await reach(button(/^Team/));
 	await capture("views-hinge");
 	await size(351, 252, 1.4);
-	await button("Details").scrollIntoViewIfNeeded();
-	await reach(button("Details"));
+	await button(/^Team/).scrollIntoViewIfNeeded();
+	await reach(button(/^Team/));
 	await capture("views-short");
 	await back();
 	assert.ok(await views.evaluate(el => document.activeElement === el));
@@ -270,8 +271,10 @@ export async function checkActivity({ page, button, before, capture, back }) {
 	await page.getByText("Conversation compacted").waitFor();
 	assert.deepEqual(await page.locator("html").evaluate(el => [el.dataset.theme, el.dataset.density]), ["light", "normal"]);
 	await record("finished", "light");
+	await size(...sizes[0]);
 	await views.tap();
 	await record("views", "light");
+	await size(...sizes[0]);
 	await page.touchscreen.tap(20, 24);
 	await menu.waitFor({ state: "hidden" });
 	assert.ok(await views.evaluate(el => document.activeElement === el));
@@ -437,7 +440,7 @@ async function checkRequests({ page, button, before, capture, back, size, sizes,
 				const box = await line.boundingBox();
 				assert.equal(box.height, scene === "unknown" ? 29 : 48);
 				assert.equal(box.y + box.height, (await page.locator(".reply").boundingBox()).y);
-				assert.equal((await line.locator("svg").first().boundingBox()).x, width === 351 ? 17 : 22);
+				assert.equal((await line.locator("svg").first().boundingBox()).x, width === 351 ? 17 : 64 + 22);
 				if (scene === "unknown") {
 					assert.equal(await cue.count(), 0);
 					assert.equal(await line.locator("svg").count(), 1);

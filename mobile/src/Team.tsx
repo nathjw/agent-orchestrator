@@ -1,6 +1,5 @@
 import { useLayoutEffect } from "react";
 import { ActionRow } from "./ActionRow";
-import { BusyIcon } from "./BusyIcon";
 import { EvidenceText } from "./EvidenceText";
 import { AgentActions } from "./AgentActions";
 import { ArtifactLinks, artifactRows, useEvidence } from "./Evidence";
@@ -39,8 +38,8 @@ function responseStatus({ outcome, phase, blockedReason }: Assignment) {
 	if (!outcome) {
 		switch (phase) {
 			case "pending": case "queued": return { label: "Queued", Icon: Clock };
-			case "dispatching": return { label: "Starting", Icon: BusyIcon };
-			case "running": case "active": return { label: "In progress", Icon: BusyIcon };
+			case "dispatching": return { label: "Starting", Icon: Clock };
+			case "running": case "active": return { label: "In progress", Icon: Clock };
 		}
 	}
 	return { label: "Response status unknown", Icon: CircleHelp };
@@ -216,6 +215,8 @@ export function Team({ agents, reviews, ...props }: Props & { agents: Session[];
 		{!!reviews?.value?.unmatched.length && <><h3>Reviewers · Round unavailable</h3>
 			<div className="review-panel">{reviews.value.unmatched.map(row)}</div></>}
 		{reviews?.verified && !reviews.value?.count && <small>No recorded reviewers.</small>}
+		{lead.workflowRef && <ActionRow icon={<History />} onClick={() =>
+			props.nav.open(taskRoute(lead, { tab: "Run", journal: "Agents" }))}>Workflow assignments</ActionRow>}
 		{viewer}
 	</>;
 }

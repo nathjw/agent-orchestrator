@@ -29,16 +29,10 @@
 }
 .run-gate textarea { scroll-margin-block: .375rem 3.75rem; }
 
-.sequence > div, .run-info > summary {
+.run-info > summary {
 	display: flex; gap: .75rem; align-items: center; font-weight: 500; padding-block: .75rem;
 }
-.sequence > div { align-items: start; }
-.sequence small { display: block; font-weight: 400; margin-top: .25rem; }
-.sequence svg, .run-info > summary svg { flex: none; width: 1.125rem; height: 1.125rem; color: var(--muted-foreground); }
-.sequence .done { color: var(--green); }
-.sequence .active { color: var(--blue); }
-.sequence .merged { color: var(--color-status-merged); }
-.sequence :is(.attention, .blocked, .failed) { color: var(--amber); }
+.run-info > summary svg { flex: none; width: 1.125rem; height: 1.125rem; color: var(--muted-foreground); }
 .run-info > summary > small, .run-info > summary > svg:nth-child(2) { margin-inline-start: auto; }
 .run-info > summary svg:last-child { width: 1rem; }
 .run-info[open] > summary svg:last-child { transform: rotate(90deg); }

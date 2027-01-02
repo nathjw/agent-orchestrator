@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { coordinateTap, observeControl } from "./refresh.mjs";
-import { checkHeaderProgress, settle } from "./screen-space.mjs";
+import { checkHeaderProgress, settle, selectTaskView } from "./screen-space.mjs";
 
 export function settingsHost() {
 	const hosts = {};
@@ -85,7 +85,7 @@ export async function checkSettings({ page, button, before, capture, metrics, ba
 		for (const [name, enabled] of [["Auto Review", r], ["Auto Merge PRs", m]])
 			await page.getByRole("switch", { name, checked: enabled }).waitFor();
 	};
-	const select = async tab => { await button(/^Choose view/).tap(); await button(tab).tap(); };
+	const select = tab => selectTaskView(button, tab);
 	const record = async name => {
 		for (const [width, height] of [[351, 758], [692, 716]]) {
 			await page.setViewportSize({ width, height });
@@ -134,7 +134,8 @@ export async function checkSettings({ page, button, before, capture, metrics, ba
 			["Keep this draft", 2, 7, true]);
 		assert.equal(await anchor(), top);
 	}
-	await select("Details");
+	await button(before ? /^Choose view/ : "More").tap();
+	await button(before ? "Details" : "Task details").tap();
 	await button("More").tap();
 	await button("Put on hold").waitFor();
 	await back();

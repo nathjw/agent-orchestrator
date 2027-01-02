@@ -1,6 +1,5 @@
-import { drawer } from "./screen-space.mjs";
 import { pull, touchDriver } from "./pull.mjs";
-import { checkJump, reach, settle } from "./screen-space.mjs";
+import { checkHeaderProgress, checkJump, drawer, reach, settle } from "./screen-space.mjs";
 import { readerLayout } from "./reader-layout.mjs";
 import assert from "node:assert/strict";
 
@@ -31,9 +30,12 @@ export function changesHost(sessionId = "river-199") {
 		({ name: ["Unit tests", "Layout", "Integration", "Accessibility", "Documentation", "Preview"][i], status }));
 	const question = "How does the filter handle an empty list?";
 	const commentUrl = url + "34#discussion_r1";
-	const prs = [34, 35].map((number, i) => ({
+	const merged = !!sessionStorage.merged;
+	const prs = (merged ? [34] : [34, 35]).map((number, i) => ({
 		url: url + number, number, title: i ? "Route labels" : "Trail search filters", provider: "github", repo: "example/atlas",
-		headSha: head, state: "open", sourceBranch: i ? "route-labels" : "trail-filters", targetBranch: i ? "trail-filters" : "main",
+		headSha: head, state: merged ? "merged" : "open", createdAt: at, stateChangedAt: merged ? "2026-11-03T08:00:00Z" : undefined,
+		changedFiles: files.length, additions: 1500004, deletions: 3,
+		sourceBranch: i ? "route-labels" : "trail-filters", targetBranch: i ? "trail-filters" : "main",
 		ci: { state: "failing", checks }, ciObservedAt: at, reviewObservedAt: at, mergeability: { state: "blocked", reasons: [] },
 		review: { decision: "approved", unresolvedThreadCount: 1, unresolvedBy: [{ reviewerId: "Ari", count: 2, links: [
 			{ url: commentUrl, file: "src/trails/filter.ts", line: 27, body: question },
@@ -61,8 +63,8 @@ export function changesHost(sessionId = "river-199") {
 		sessionStorage.setItem("observed", JSON.stringify(window.observed));
 		const task = tasks.find(t => t.id === sessionId);
 		Object.assign(task, { autoReviewEnabled: !sessionStorage.reviewOff, status: "idle", activity: { state: "idle" }, branch: "trail-filters",
-			taskLifecycle: "open", taskGroupId: undefined, interactionState: window.readOnly ? "blocked" : "available",
-			displayName: "Trail search filters", prs: prs.map(p => ({ number: p.number, url: p.url, state: "open", ci: "failing", review: "approved" })) });
+			taskLifecycle: merged ? "completed" : "open", taskGroupId: undefined, interactionState: window.readOnly ? "blocked" : "available",
+			displayName: "Trail search filters", prs: prs.map(p => ({ number: p.number, url: p.url, state: p.state, ci: "failing", review: "approved" })) });
 		const manifest = { sessionId, files, summary: { files: files.length, additions: 1500004, deletions: 3 }, truncated: true };
 		let body;
 		if (op === "listSessionPRs" && window.offlineProvider) {
@@ -129,8 +131,11 @@ export function changesHost(sessionId = "river-199") {
 export async function checkChanges({ page, button, before, capture, back, cover, unfold, metrics }) {
 	const editor = page.getByRole("textbox", { name: /^Message / });
 	const diff = page.getByRole("region", { name: "Unified diff" });
+	const download = button("Download · filter.ts");
 	const choose = button(/Choose changed file/);
-	const source = button(/Choose comparison and inspect PR details/);
+	const source = button(/Choose comparison/);
+	const firstFile = page.locator(".changed-row").first();
+	const fileReads = () => page.evaluate(() => window.observed.filter(op => op === "getSessionWorkspaceFile").length);
 	await button(/River Atlas/).press("Enter");
 	if (!before) {
 		await drawer(button);
@@ -146,7 +151,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		await page.getByRole("switch", { name: "Auto Review", checked: false }).waitFor();
 		assert.deepEqual(await page.evaluate(() => window.reviewWrite), { sessionId: "river-199", enabled: false });
 		await back();
-		await source.tap();
+		await button("Comparison details").tap();
 		await page.getByText("Auto Review · Off").waitFor();
 		await back();
 		await button("More").tap();
@@ -160,9 +165,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		await button("Reviews").click();
 		await page.reload();
 		await button(/Choose comparison.*#35 · Route labels/).waitFor();
-		await source.click();
 		assert.equal(await button("Reviews").getAttribute("aria-pressed"), "true");
-		await back();
 		await back();
 		await checks.click();
 		await source.waitFor();
@@ -182,16 +185,78 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		await back();
 		await drawer(button);
 		await button("Tasks").click();
-		await page.evaluate(() => sessionStorage.removeItem("advanced"));
+		await page.evaluate(() => { sessionStorage.removeItem("advanced"); sessionStorage.merged = "yes"; });
+		await page.reload();
+		const completed = button(/Trail search filters/);
+		await completed.waitFor();
+		await page.evaluate(() => window.holdNext("listSessionPRs"));
+		await completed.tap();
+		await checkHeaderProgress(page, "Loading pull request");
+		await capture("loading-overview");
+		assert.equal(await page.locator(".header-progress, .primary .chat-lattice").count(), 1);
+		await page.evaluate(() => window.held.get("listSessionPRs")());
+		await page.getByRole("heading", { name: "PR #34 merged" }).waitFor();
+		await page.getByText(/Into main/).waitFor();
+		assert.equal(await page.locator(".run-timeline details").count(), 3);
+		await settle(page);
+		await capture("completed-phone");
+		await unfold();
+		await button("Open Overview view").waitFor();
+		await capture("completed-wide");
+		await button("View changed files for PR #34").tap();
+		await diff.waitFor();
+		assert.equal(await button("Files").getAttribute("aria-pressed"), "true");
+		await button("Checks").tap();
+		await page.getByText(/Recorded snapshot · PR merged/).waitFor();
+		await page.getByText(/In progress at last update/).waitFor();
+		await capture("completed-checks");
+		await back();
+		await cover();
+		await back();
+		await page.evaluate(() => sessionStorage.removeItem("merged"));
 		await page.reload();
 	}
 	await button(/Trail search filters/).press("Enter");
 	await page.getByRole("region", { name: "Conversation" }).getByText(/Both filters are in place/).waitFor();
 	await editor.fill("Please check the limit.");
+	if (!before) {
+		await button(/^Choose view/).tap();
+		await button("Overview").tap();
+		await button("View changed files for PR #34").waitFor();
+		await settle(page);
+		assert.equal(await page.locator(".task-rail").count(), 0);
+		await capture("task-overview-phone");
+		await unfold();
+		await button("Open Overview view").waitFor();
+		assert.equal(await button(/^Choose view/).count(), 0);
+		await capture("task-overview-wide");
+		await button("Checks").tap();
+		await page.getByText("in progress").waitFor();
+		assert.match(await source.getAttribute("aria-label"), /#34/);
+		await back();
+		await button("View changed files for PR #34").waitFor();
+		await cover();
+		await back();
+		assert.equal(await editor.inputValue(), "Please check the limit.");
+	}
 	await button(/^Choose view/).click();
+	const priorReads = !before && await fileReads();
 	await button("Changes").click();
+	if (!before) {
+		await firstFile.waitFor();
+		assert.equal(await diff.count(), 0);
+		assert.equal(await fileReads(), priorReads);
+		await capture("file-list");
+		await firstFile.tap();
+		await diff.waitFor();
+		await button("Next file").tap();
+		await page.getByText(/Binary image/).waitFor();
+		await button("Previous file").tap();
+		await download.waitFor();
+		await back();
+		await firstFile.tap();
+	}
 	await diff.waitFor();
-	const download = button("Download · filter.ts");
 	const lastSave = () => page.evaluate(() => window.saves.at(-1));
 	const cancelSave = () => page.evaluate(() => window.saved("CANCELLED"));
 	async function versions(pr) {
@@ -225,10 +290,11 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await versions(true);
 	await source.click();
 	await button(/Task workspace/).click();
+	if (!before) await firstFile.tap();
 	await diff.waitFor();
 	await versions(false);
 	await source.click();
-	await button(/#34 · Trail search filters/).click();
+	await button(before ? /#34 · Trail search filters/ : /PR #34/).click();
 	await diff.waitFor();
 	assert.equal(await lastSave(), undefined);
 	if (!before) {
@@ -309,7 +375,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		await back();
 		await choose.click();
 		await page.getByRole("searchbox", { name: "Find changed file" }).waitFor();
-		await back();
+		await firstFile.tap();
 		await unfold();
 		await editor.waitFor();
 	} else await back();
@@ -373,6 +439,8 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await cover();
 	await page.waitForFunction(() => !document.querySelector(".dual"));
 	await back();
+	await firstFile.waitFor();
+	await back();
 	await editor.waitFor();
 	assert.equal(await diff.isVisible(), false);
 	assert.equal(await editor.inputValue(), "Please check the limit.");
@@ -380,6 +448,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button(/^Choose view/).click();
 	await button("Changes").click();
 	await unfold();
+	await firstFile.tap();
 	await diff.waitFor();
 	await button("Checks").press("Enter");
 	await page.getByText("in progress").waitFor();
@@ -397,7 +466,6 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await page.getByText("AO review · needs review").waitFor();
 	await page.getByText(/legacy.ts 4 · Keep older trails searchable/).waitFor();
 	assert.equal(await page.getByText(/How does the filter handle an empty list/).count(), 1);
-	await source.click();
 	await button("Files").click();
 	await source.click();
 	await capture("changes-stack");
@@ -405,7 +473,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button(/Choose comparison.*#35 · Route labels/).waitFor();
 	await source.click();
 	await button(/1. #34/).click();
-	await source.click();
+	await button("Comparison details").click();
 	await button(/Open #34 outside/).click();
 	assert.deepEqual(await page.evaluate(() => window.pageArgs), { url: "https://github.com/example/atlas/pull/34" });
 	await back();
@@ -421,14 +489,13 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await choose.click();
 	await button(/old.ts/).click();
 	await diff.getByText("old", { exact: true }).waitFor();
-	await button("More").click();
+	await button("Wrap lines").click();
 	await button("Full screen").click();
 	await button("Download base version · old.ts").click();
 	assert.equal((await lastSave()).side, "before");
 	await page.locator("dialog .download-notice").waitFor();
 	await cancelSave();
 	const patch = diff.locator(".patch");
-	const fileReads = () => page.evaluate(() => window.observed.filter(op => op === "getSessionWorkspaceFile").length);
 	const loaded = await fileReads();
 	const touch = await touchDriver(page);
 	const { x, y } = await diff.boundingBox();
@@ -454,7 +521,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	assert.equal(await fileReads(), loaded + 1);
 	await back();
 	await choose.click();
-	await button("Next").click();
+	await button("Next files").click();
 	await button(/src\/area40.ts/).waitFor();
 	await page.getByRole("searchbox", { name: "Find changed file" }).fill("path40.ts");
 	await button(/src\/area40.ts/).click();
@@ -471,7 +538,6 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	assert.equal(await diff.evaluate(el => el.scrollTop), offset);
 	await button("Next").click();
 	await diff.getByText("Route 120", { exact: true }).waitFor();
-	await button("More").click();
 	await button("Full screen").click();
 	await diff.evaluate(el => new Promise(resolve => {
 		el.addEventListener("scroll", () => resolve(), { once: true });
@@ -485,11 +551,8 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await diff.waitFor();
 	assert.equal(await anchor(), saved);
 	await back();
-	await button("More").click();
 	await button("Full screen").waitFor();
-	await back();
 	await button("Reviews").click();
-	await source.click();
 	await button("Files").click();
 	await diff.waitFor();
 	assert.equal(await anchor(), saved);
@@ -541,7 +604,6 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button(/Load 7e9812ef/).click();
 	await diff.getByText("new revision").waitFor();
 	await page.evaluate(() => { window.aoWindow = { scale: 1.5, ime: false }; window.dispatchEvent(new Event("ao-window")); });
-	await button("More").click();
 	await button("Full screen").press("Enter");
 	await diff.waitFor();
 	assert.ok(await diff.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
@@ -552,6 +614,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await page.keyboard.press("Escape");
 	await source.click();
 	await button(/Task workspace/).click();
+	if (!await diff.isVisible()) await firstFile.tap();
 	await diff.waitFor();
 	await download.tap();
 	await button(/Download working file/).tap();

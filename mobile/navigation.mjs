@@ -148,7 +148,7 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 		assert.equal(await input.inputValue(), "Use the footbridge.!");
 		await resize(351, 758);
 		await button(/^Choose view/).click();
-		await button("Details").waitFor();
+		await button("Overview").waitFor();
 		await screenshot("views");
 		await page.keyboard.press("Escape");
 		assert.ok(await button(/^Choose view/).evaluate(el => el === document.activeElement));

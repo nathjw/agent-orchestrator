@@ -1,12 +1,11 @@
 import { useRefreshRead } from "./Pull";
 import { useMemo } from "react";
-import { CheckStateIcon } from "../../packages/product-ui/src/icons";
+import { ChevronRight, CircleCheck, CircleDashed, CircleMinus, CircleX, Clock, Send, ShieldCheck } from "lucide-react";
 import { projectRun } from "../../frontend/src/renderer/lib/workflow-run";
 import { confirmed } from "../../frontend/src/renderer/lib/workflow-activity";
 import { checkRows, short, unthreadedFindings, type PR, type Review } from "./changeModel";
 import type { PairedClient, Session } from "./client";
 import { instance, useLive } from "./discovery";
-import { ChevronRight, Send } from "lucide-react";
 import { EvidenceText } from "./EvidenceText";
 import { ReviewDisclosure, ReviewerRow } from "./ReviewerRows";
 import { useReviews } from "./reviewers";
@@ -17,18 +16,38 @@ import { QueryState } from "./TaskList";
 const words = (state = "unavailable") => state.replaceAll("_", " ");
 const observed = (date?: string) => date && Date.parse(date) > 0 ? new Date(date).toLocaleString() : "time unavailable";
 
+const checkGroups = [
+	["failed", "Failed", CircleX], ["in_progress", "In progress", Clock], ["queued", "Queued", Clock],
+	["cancelled", "Cancelled", CircleMinus], ["unknown", "Unknown", CircleDashed],
+	["passed", "Passed", CircleCheck], ["skipped", "Skipped", CircleMinus],
+] as const;
+
 export function Checks({ pr }: { pr: PR }) {
 	const checks = checkRows(pr);
-	return <>
-		<strong>CI · {pr.ci?.state ?? "unknown"} · {checks.filter(c => c.status === "passed").length} of {checks.length} passed</strong>
-		<small>Observed {observed(pr.ciObservedAt)}</small>
+	const passed = checks.filter(c => c.status === "passed").length;
+	const settled = pr.state === "merged" || pr.state === "closed";
+	const first = checkGroups.find(([key]) => checks.some(c => c.status === key))?.[0];
+	return <div className="check-summary">
+		<h2>{!checks.length ? "CI · " + words(pr.ci?.state) :
+			passed === checks.length && pr.ci?.state === "passing" ? "All " + passed + " checks passed" : passed + " of " + checks.length + " passed"}</h2>
+		{!!checks.length && <div className="check-track" aria-hidden="true">
+			{checkGroups.map(([key]) => {
+				const count = checks.filter(c => c.status === key).length;
+				return count > 0 && <i key={key} className={key} style={{ flex: count }} />;
+			})}
+		</div>}
+		<small>{settled ? "Recorded snapshot · PR " + pr.state + ". " : ""}Observed {observed(pr.ciObservedAt)}
+			{!!checks.length && " · CI " + words(pr.ci?.state)}</small>
 		{!checks.length && <p>No individual check results available.</p>}
-		{checks.map(({ name, status }, i) => <div key={i} className={"check-row " + status} data-anchor={name + i}>
-			<CheckStateIcon state={status === "in_progress" ? "running" : status === "queued" || status === "unknown" ? "pending" :
-				status === "cancelled" ? "failed" : status} />
-			<span>{name}</span><small>{words(status)}</small>
-		</div>)}
-	</>;
+		{checkGroups.map(([key, label, Icon]) => {
+			const rows = checks.filter(c => c.status === key);
+			return !!rows.length && <details key={key} data-anchor={key} open={key === first}>
+				<summary><Icon className={key} />{label}{settled && (key === "in_progress" || key === "queued") && " at last update"}
+					<small>{rows.length}</small><ChevronRight /></summary>
+				{rows.map(({ name }, i) => <div className="check-row" key={i} data-anchor={key + i}>{name}</div>)}
+			</details>;
+		})}
+	</div>;
 }
 
 function Publication({ run, number }: { run: Review; number: number }) {
@@ -62,15 +81,18 @@ export function Reviews({ lead, client, url, head, pr, epoch, nav }: {
 	const review = pr?.review;
 	const threads = pr?.threads ?? [];
 	return <>
-		{view && <div className="vote" data-anchor="workflow">
-			<strong className={view.headline.tone === "merged" ? "merged" : ""}>Task · {view.headline.title}</strong>
-			<p>{view.headline.reason} {view.actions.length > 0 && "Check Run for pending decisions."}</p>
+		<div className="ao-reviews">
+		<h3>AO reviews</h3>
+		{view && <details className="vote" data-anchor="workflow">
+			<summary className={view.headline.tone === "merged" ? "merged" : ""}>Task · {view.headline.title}</summary>
+			<p>{view.headline.reason} {view.actions.length > 0 && "Check Overview for pending decisions."}</p>
 			{view.queue.map(label => <small key={label}>{label}</small>)}
 			{selected?.feedback?.step && confirmed(selected.feedback.step) &&
 				<small>Workflow feedback delivered for {short(head)}. Delivery can combine multiple reviews.</small>}
-		</div>}
+		</details>}
 		<QueryState query={query} name="review rounds" />
-		{query.value && !reports.length && <p>No recorded review rounds for this PR.</p>}
+		{query.error && <button className="inline-action" disabled={!client || query.loading} onClick={query.refresh}>Retry review rounds</button>}
+		{query.value && !reports.length && <div className="review-empty"><ShieldCheck />No recorded review rounds for this PR.</div>}
 		{reports.map(({ primary, members, number }) => {
 			const panel = [...view?.panels.values() ?? []].find(p => p.split.review?.id === primary.id &&
 				p.split.review.pr === url && p.split.review.head === primary.targetSha);
@@ -112,14 +134,19 @@ export function Reviews({ lead, client, url, head, pr, epoch, nav }: {
 		{query.value?.unmatched.filter(m => m.run?.prUrl === url).map(member =>
 			<div className="review-panel" key={member.pin}><small>Round unverified</small>
 				<ReviewerRow {...{ member, nav, lead, client }} findings /></div>)}
-		{!review && <p>Provider findings unavailable for this revision.</p>}
 		<QueryState query={workflow} name="workflow reports" />
-		{run?.truncated && <p>Partial panel history. Open Run for earlier activity.</p>}
+		{run?.truncated && <p>Partial panel history. Open Overview for earlier activity.</p>}
+		</div>
+		<div className="provider-reviews">
+		<h3>{pr?.provider === "github" ? "GitHub" : pr?.provider === "gitlab" ? "GitLab" : "Provider"}</h3>
+		{!review && <p>Provider findings unavailable for this revision.</p>}
 		{review && <>
+			<div className="review-panel provider-summary">
 			<strong>Provider · {words(review.decision).replace(/^./, letter => letter.toUpperCase())}</strong>
 			<span>{review.unresolvedThreadCount == null ? "Unresolved human threads · Unknown" :
 				review.unresolvedThreadCount + " unresolved human " + (review.unresolvedThreadCount === 1 ? "thread" : "threads")}</span>
 			<small>Observed {observed(pr.reviewObservedAt)}</small>
+			</div>
 			{threads.map(t => <section className="round" key={t.id} data-anchor={t.id}>
 				<strong>{t.resolved ? "Resolved" : "Unresolved"} · {t.path} {t.line}</strong>
 				{t.comments?.map(c => <div className="vote" key={c.id}><small>{c.author}</small><p>{c.body}</p></div>)}
@@ -132,5 +159,6 @@ export function Reviews({ lead, client, url, head, pr, epoch, nav }: {
 				<strong>{r.reviewerId} · {words(r.verdict)}</strong><p>{r.body}</p>
 			</div>)}
 		</>}
+		</div>
 	</>;
 }

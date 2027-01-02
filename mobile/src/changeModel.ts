@@ -1,6 +1,16 @@
 import type { components, operations } from "../../frontend/src/api/schema";
 import { unifiedRows, type DiffRow } from "../../packages/shared/files/diff-parser";
 import { HostError, type PairedClient, type Session } from "./client";
+import { instance, useLive } from "./discovery";
+
+export function usePullRequests(client: PairedClient | undefined, lead: Session, epoch = 0) {
+	return useLive(client, lead.projectId ?? "", instance(lead), async (api, signal) => {
+		const { body } = await api.read("listSessionPRs", { sessionId: lead.id }, signal);
+		if (body.sessionId !== lead.id || !Array.isArray(body.prs) || body.prs.some(p => !p?.url || !Number.isSafeInteger(p.number)))
+			throw new HostError("listSessionPRs");
+		return body;
+	}, { epoch });
+}
 
 const commit = /^[a-f0-9]{40}([a-f0-9]{24})?$/;
 type Schema = components["schemas"];
