@@ -32,6 +32,7 @@ type Store struct {
 	qw                    *gen.Queries // bound to the single writer connection
 	qr                    *gen.Queries // bound to the reader pool
 	preparedReads         *gen.Queries
+	preparedSearch        *preparedReader
 	writeMu               *contextMutex
 	taskMutations         *taskmutation.Gate
 	// The session search index lives in its own file, search.db
@@ -53,6 +54,7 @@ type Store struct {
 func (s *Store) SetSearchIndex(writer, readers *sql.DB, reset func(context.Context) error) {
 	s.searchDB = writer
 	s.searchReadDB = readers
+	s.preparedSearch = &preparedReader{DB: s.searchReader()}
 	s.searchReset = reset
 }
 
@@ -192,13 +194,14 @@ func (s *Store) conversationReader(ctx context.Context) *gen.Queries {
 // NewStore wraps an opened writer + reader *sql.DB (see Open) as a Store.
 func NewStore(writeDB, readDB *sql.DB) *Store {
 	return &Store{
-		writeDB:       writeDB,
-		readDB:        readDB,
-		qw:            gen.New(writeDB),
-		qr:            gen.New(readDB),
-		preparedReads: gen.New(&preparedReader{DB: readDB}),
-		writeMu:       newContextMutex(),
-		taskMutations: &taskmutation.Gate{},
+		writeDB:        writeDB,
+		readDB:         readDB,
+		qw:             gen.New(writeDB),
+		qr:             gen.New(readDB),
+		preparedReads:  gen.New(&preparedReader{DB: readDB}),
+		preparedSearch: &preparedReader{DB: readDB},
+		writeMu:        newContextMutex(),
+		taskMutations:  &taskmutation.Gate{},
 	}
 }
 

@@ -3,7 +3,7 @@ package domain
 import (
 	"fmt"
 	"hash/fnv"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -199,6 +199,8 @@ type SessionSearchTarget struct {
 // the name is what a person sees in the sidebar and therefore what a title match
 // must rank against, and the harness is what the harness: operator filters on.
 type SessionSearchConversation struct {
+	// IndexedStamp is empty unless the source's last indexing pass succeeded.
+	IndexedStamp   string
 	ID             string
 	SessionID      SessionID
 	ProjectID      ProjectID
@@ -1065,28 +1067,34 @@ func quoteFTS(term string) string {
 // matches. The expansion is bounded: only the first maxIdentifiers identifiers
 // are split, which keeps a 64 KiB command output from tripling the index.
 func SessionSearchSplitIdentifiers(body string, maxIdentifiers int) string {
-	if body == "" {
-		return ""
+	if maxIdentifiers <= 0 {
+		return body
 	}
 	var builder strings.Builder
-	builder.Grow(len(body) + len(body)/2)
-	builder.WriteString(body)
+	var scratch [8]string
 	added := 0
-	for _, field := range strings.Fields(body) {
-		if added >= maxIdentifiers {
-			break
-		}
-		parts := identifierParts(field)
+	for field := range strings.FieldsSeq(body) {
+		parts := identifierParts(scratch[:0], field)
 		if len(parts) < 2 {
 			continue
 		}
 		if added == 0 {
 			// Everything after the marker is for the index, not for reading.
+			builder.Grow(len(body) + len(body)/2)
+			builder.WriteString(body)
 			builder.WriteString("\n" + SessionSearchExpansionMarker)
 		}
-		builder.WriteByte(' ')
-		builder.WriteString(strings.Join(parts, " "))
+		for _, part := range parts {
+			builder.WriteByte(' ')
+			builder.WriteString(part)
+		}
 		added++
+		if added >= maxIdentifiers {
+			break
+		}
+	}
+	if added == 0 {
+		return body
 	}
 	return builder.String()
 }
@@ -1146,39 +1154,29 @@ func camelCaseParts(chunk string) []string {
 
 // identifierParts splits one token on path separators, underscores, hyphens,
 // dots, and camel-case boundaries. It returns nil when there is nothing to add.
-func identifierParts(token string) []string {
+func identifierParts(parts []string, token string) []string {
 	trimmed := strings.Trim(token, `"'`+"`"+`()[]{}<>,;:!?`)
 	if trimmed == "" {
 		return nil
 	}
-	separated := strings.FieldsFunc(trimmed, func(r rune) bool {
+	for chunk := range strings.FieldsFuncSeq(trimmed, func(r rune) bool {
 		switch r {
 		case '/', '\\', '_', '-', '.', '@', '#', '$', '=', '+', '*', '&', '|', '~':
 			return true
 		}
 		return false
-	})
-	parts := make([]string, 0, len(separated)+2)
-	for _, chunk := range separated {
-		if chunk == "" {
-			continue
-		}
-		parts = append(parts, strings.ToLower(chunk))
+	}) {
+		parts = append(parts, chunk)
 		parts = append(parts, camelCaseParts(chunk)...)
 	}
 	if len(parts) < 2 {
 		return nil
 	}
-	sort.SliceStable(parts, func(left, right int) bool { return parts[left] < parts[right] })
-	// De-duplicate while keeping the sorted order deterministic.
-	unique := parts[:0]
-	for _, part := range parts {
-		if len(unique) > 0 && unique[len(unique)-1] == part {
-			continue
-		}
-		unique = append(unique, part)
+	for i, part := range parts {
+		parts[i] = strings.ToLower(part)
 	}
-	return unique
+	slices.Sort(parts)
+	return slices.Compact(parts)
 }
 
 // SessionSearchResumeCommand is the shell command that reopens a session from a

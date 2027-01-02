@@ -389,7 +389,10 @@ func (s *nativePlanner) forEachNativePlan(ctx context.Context, targets []domain.
 		cancel()
 		wg.Wait()
 	}()
-	plans := make([]chan nativePlan, len(targets))
+	// The dispatcher cannot issue index i+nativePrepareAhead until the
+	// consumer receives i and releases its token. Reuse that slot instead
+	// of allocating a buffered plan for every historical session.
+	plans := make([]chan nativePlan, min(len(targets), nativePrepareAhead))
 	for index := range plans {
 		plans[index] = make(chan nativePlan, 1)
 	}
@@ -417,14 +420,14 @@ func (s *nativePlanner) forEachNativePlan(ctx context.Context, targets []domain.
 		go func() {
 			defer wg.Done()
 			for index := range work {
-				plans[index] <- s.planNativeSessionSafely(ctx, targets[index])
+				plans[index%len(plans)] <- s.planNativeSessionSafely(ctx, targets[index])
 			}
 		}()
 	}
 	for index := range targets {
 		var plan nativePlan
 		select {
-		case plan = <-plans[index]:
+		case plan = <-plans[index%len(plans)]:
 		case <-ctx.Done():
 			return
 		}
