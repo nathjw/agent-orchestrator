@@ -4576,6 +4576,115 @@ paths:
       summary: Resolve a session workspace for the loopback desktop supervisor
       tags:
       - sessions
+  /api/v1/dev/heap-profile:
+    delete:
+      operationId: stopHeapProfile
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeapProfileStatus'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Stop a CLI heap capture and keep its files
+      tags:
+      - system
+    get:
+      operationId: getHeapProfileStatus
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeapProfileStatus'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Read local heap capture progress
+      tags:
+      - system
+    post:
+      operationId: startHeapProfile
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeapProfileStatus'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Capture a private heap baseline and five one-minute follow-ups
+      tags:
+      - system
   /api/v1/endpoints:
     get:
       operationId: getEndpoints
@@ -28632,6 +28741,32 @@ components:
             type: string
           maxItems: 20000
           type: array
+      type: object
+    HeapProfileStatus:
+      properties:
+        interval:
+          type: string
+        latest:
+          description: Filename of the last successful capture in heap-profiles
+          type: string
+        samples:
+          type: integer
+        source:
+          enum:
+          - cli
+          - environment
+          type: string
+        state:
+          enum:
+          - idle
+          - running
+          - stopped
+          - complete
+          - failed
+          type: string
+      required:
+      - state
+      - samples
       type: object
     IdentityResponse:
       properties:

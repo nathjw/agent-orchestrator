@@ -30,6 +30,7 @@ type APIDeps struct {
 	Workflows    *workflowsvc.Coordinator
 	DispatchGate *dispatch.Gate
 	DaemonUpdate *daemonupdate.Service
+	HeapProfiles controllers.HeapProfileService
 	// SessionForks serves the experimental fork routes. Nil refuses them.
 	SessionForks       controllers.SessionForkService
 	Awake              controllers.AwakeService
@@ -356,6 +357,7 @@ func (a *API) Register(root chi.Router) {
 			a.system.Register(r)
 			a.identity.Register(r)
 			controllers.DaemonUpdateController{HostID: a.deps.HostID, Service: a.deps.DaemonUpdate}.Register(r)
+			controllers.HeapProfileController{Service: a.deps.HeapProfiles, Local: localControlRequest}.Register(r)
 			(&controllers.GuidesController{}).Register(r)
 			a.endpoints.Register(r)
 			a.systemInstall.Register(r)

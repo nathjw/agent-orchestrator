@@ -820,6 +820,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersMobileStatusResponse":             "MobileStatusResponse",
 	"MobilebridgeEndpoint":                        "MobileEndpoint",
 	"ControllersGuideSummary":                     "GuideSummary",
+	"ControllersHeapProfileStatus":                "HeapProfileStatus",
 	"ControllersGuideListResponse":                "GuideListResponse",
 	"ControllersGuideResponse":                    "GuideResponse",
 	"ControllersGuideTopicParam":                  "GuideTopicParam",
@@ -1002,6 +1003,7 @@ func operations() []operation {
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, identityOperations()...)
 	ops = append(ops, daemonUpdateOperations()...)
+	ops = append(ops, heapProfileOperations()...)
 	ops = append(ops, guideOperations()...)
 	ops = append(ops, endpointsOperations()...)
 	ops = append(ops, linkPreviewOperations()...)
@@ -4520,6 +4522,21 @@ func cooperativePauseOperations() []operation {
 		result = append(result, operation{method: http.MethodPost, path: "/api/v1/work-pauses/{pauseId}/" + action, id: action + "CooperativePause", tag: "coordination", summary: action + " a correlated checkpoint pause", pathParams: []any{controllers.CooperativePauseIDParam{}}, reqBody: controllers.CooperativePauseAction{}, resps: responses})
 	}
 	return result
+}
+
+func heapProfileOperations() []operation {
+	const path = "/api/v1/dev/heap-profile"
+	responses := []respUnit{
+		{http.StatusOK, controllers.HeapProfileStatus{}},
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusForbidden, envelope.APIError{}},
+		{http.StatusServiceUnavailable, envelope.APIError{}},
+	}
+	return []operation{
+		{method: http.MethodGet, path: path, id: "getHeapProfileStatus", tag: "system", summary: "Read local heap capture progress", resps: responses},
+		{method: http.MethodPost, path: path, id: "startHeapProfile", tag: "system", summary: "Capture a private heap baseline and five one-minute follow-ups", resps: append(responses, respUnit{http.StatusConflict, envelope.APIError{}}, respUnit{http.StatusTooManyRequests, envelope.APIError{}})},
+		{method: http.MethodDelete, path: path, id: "stopHeapProfile", tag: "system", summary: "Stop a CLI heap capture and keep its files", resps: append(responses, respUnit{http.StatusConflict, envelope.APIError{}})},
+	}
 }
 
 func guideOperations() []operation {

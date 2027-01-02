@@ -1102,7 +1102,10 @@ func Run(version, commit string) (retErr error) {
 	// the session's own must not replace its activity or transcript.
 	activity.chat, activity.jobs, activity.runtime = chatSvc, systemInstall, runtimeAdapter
 	activity.auth = agentAuthSvc
+	heapProfiles := newHeapProfiler(cfg.DataDir, os.Getenv("AO_HEAP_PROFILE_INTERVAL"), log)
+	defer heapProfiles.close()
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
+		HeapProfiles:        heapProfiles,
 		Workflows:           live.Coordinator,
 		DaemonUpdate:        updates,
 		DispatchGate:        gate,
@@ -1379,6 +1382,7 @@ func Run(version, commit string) (retErr error) {
 	// stop only cancels workers; deferred stopSignals keeps a second automatic
 	// SIGTERM from terminating the process while installer restoration runs.
 	stop()
+	heapProfiles.close()
 	if updateDone != nil {
 		<-updateDone
 	}

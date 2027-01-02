@@ -67,6 +67,7 @@ func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag
 // pulls endpoint using state=open and sort=updated
 func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, updatedAfter time.Time) ([]ports.SCMPRObservation, error) {
 	const perPage = 100
+	path := repoPath(repo.Owner, repo.Name, "pulls")
 	out := []ports.SCMPRObservation{}
 	for page := 1; ; page++ {
 		q := url.Values{}
@@ -75,10 +76,16 @@ func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, update
 		q.Set("direction", "desc")
 		q.Set("per_page", strconv.Itoa(perPage))
 		q.Set("page", strconv.Itoa(page))
-		if !updatedAfter.IsZero() {
+		var resp RESTResponse
+		var err error
+		if updatedAfter.IsZero() {
+			resp, err = p.client.doREST(ctx, http.MethodGet, path, q, nil)
+		} else {
+			// The cursor advances after each successful listing. Caching each
+			// page under a one-use URL would retain entire past listings.
 			q.Set("since", updatedAfter.UTC().Format(time.RFC3339Nano))
+			resp, err = p.client.doRESTWithETag(ctx, path, q, "")
 		}
-		resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "pulls"), q, nil)
 		if err != nil {
 			return nil, err
 		}

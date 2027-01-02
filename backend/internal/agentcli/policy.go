@@ -104,6 +104,15 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 		}
 	}
 	switch parts[0] {
+	case "dev":
+		// Only active project leads and orchestrators may request a bounded
+		// local capture. No profile reads or other developer routes.
+		if in.Path == "/api/v1/dev/heap-profile" && len(in.Body) == 0 &&
+			p.ProjectID != "" && actor.TaskParentID == "" && (actor.Kind == domain.KindWorker || actor.Kind == domain.KindOrchestrator) &&
+			!actor.IsTerminated && actor.Activity.State != domain.ActivityExited && !actor.ExecutionBlocked() && !actor.WorkQueueCancelled &&
+			(in.Method == http.MethodPost || in.Method == http.MethodGet || in.Method == http.MethodDelete) {
+			return nil
+		}
 	case "guides":
 		if in.Method == http.MethodGet && (len(parts) == 1 || len(parts) == 2) {
 			return nil // static allowlisted documentation, no session or filesystem data
