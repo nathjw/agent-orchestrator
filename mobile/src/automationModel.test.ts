@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { PairedClient } from "./client";
-import { readAutomation, readRun, runResult, versionPage, type Schedule } from "./automationModel";
+import { hostHistory, readAutomation, readRun, runResult, versionPage, type Schedule } from "./automationModel";
 import { capabilities } from "./schedule";
 
 const at = "2026-12-16T22:30:00Z";
@@ -85,5 +85,19 @@ it("reconciles workspace changes only for the same scheduled worker instance", a
 	for (const patch of [{ createdAt: "2026-12-17T22:30:00Z" }, { id: "other" }, { kind: "orchestrator" },
 		{ target: "project" }, { target: "standalone" }, { revision: 0 }]) {
 		await expect(readAutomation(api({ automation: { ...moved, ...patch } }), signal, target)).rejects.toMatchObject({ failure: "MALFORMED" });
+	}
+});
+
+it("validates the owner of every cross-project run and its frozen settings", async () => {
+	const other = { ...run, automationId: "digest" };
+	const page = api({ runs: [run, other], nextCursor: "Mg" });
+	expect(await hostHistory(page, signal, "")).toEqual({ rows: [run, other], cursor: "Mg" });
+	await expect(hostHistory(api({ runs: [run, { ...other, automationId: "../other" }] }), signal, ""))
+		.rejects.toMatchObject({ failure: "MALFORMED" });
+	const owner = { automationId: run.automationId };
+	const detail = { run, settings: { ...settings, projectId: "lab-0", target: "worktree" }, turn };
+	expect(await readRun(api(detail), signal, owner, run)).toEqual(detail);
+	for (const patch of [{ run: other }, { settings: { ...settings, automationId: other.automationId } }, { settings: { ...settings, target: "unknown" } }]) {
+		await expect(readRun(api({ ...detail, ...patch }), signal, owner, run)).rejects.toMatchObject({ failure: "MALFORMED" });
 	}
 });

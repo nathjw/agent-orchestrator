@@ -1,14 +1,15 @@
-import { openingFor } from "../../packages/product-ui/src/workflow-source";
+import { openingFor, workflowSource } from "../../packages/product-ui/src/workflow-source";
 import { cleanRun, compactHelp, conversationPolicy, conversationSupport, type ConversationProblem, memoryHistory, nextConversation, type Conversation } from "../../packages/product-ui/src/schedule-conversation";
 import { DraftSettings, type useDraftAccess } from "./AutomationDrafts";
 import { draftMode, draftPermission } from "../../packages/product-ui/src/schedule-drafts";
 import { fileIssue, filePolicy, nextFile, reportsPolicy, supportsFile, unsupportedFile } from "../../packages/product-ui/src/schedule-file";
 import { SettingSwitch } from "./SettingSwitch";
+import { triggerIcon } from "./AutomationRows";
 import { TriggerSettings, type TriggerOptions } from "./TriggerSettings";
-import { eventName, scopeName, triggerLabel } from "./automationEvents";
+import { completion, eventName, scopeName, triggerLabel } from "./automationEvents";
 import { conversationSummary, disposable, projectChoices, repositoryLabel, validRepositories, type Repository } from "../../packages/product-ui/src/schedule-workspace";
 import { useMemo } from "react";
-import { CalendarClock, Clock, Layers, ShieldCheck } from "lucide-react";
+import { CalendarClock, Clock, FolderGit2, History } from "lucide-react";
 import type { EventEntry, Automation, AutomationRun, AutomationCapabilities, AutomationPreview, ScheduleSelection } from "./client";
 import { Choice, ProviderFields } from "./WorkFields";
 import { LaunchApproval } from "./LaunchApproval";
@@ -117,7 +118,7 @@ function ScheduleSettings({ c, draft, change, preview, issue, retry }: Settings)
 export function Checkouts({ project, rows, pinned }: { project: string; rows?: Repository[]; pinned?: boolean }) {
 	if (!validRepositories(rows)) return null;
 	return <div className="schedule-checkouts">
-		<strong>{pinned ? "Pinned base commits" : "Fresh checkouts · Fetched at launch"}</strong>
+		{!pinned && <strong>Fresh checkouts · Fetched at launch</strong>}
 		{rows.map(r => <div key={r.relativePath}>
 			<strong>{repositoryLabel(r, project)}</strong>
 			<small>{r.remote}/{r.branch}</small>
@@ -222,23 +223,27 @@ export function scheduleSections(settings: Settings): SettingSection[] {
 	const event = activeEvent(draft);
 	const file = draft.savedFile === undefined ? schedule?.checkpointName : draft.savedFile;
 	const conversation = conversationSummary(conversationPolicy(draft, schedule), draft.projectId !== (schedule?.projectId ?? ""));
+	const label = event?.linear !== undefined ? "Linear · Label added" : event?.github ?
+		openingFor(event.github.opening)?.title ?? "Workflow completed" : event ? eventName(event.source) : timingLabel(draft.timing);
+	const scope = event?.linear !== undefined ? triggers?.linear.summary || "Choose label" : event?.github ?
+		triggers?.picker.selected?.label || (event.github.opening ? "Choose repository" : "Choose workflow") :
+		event ? scopeName(event.scope) || (event.source === "ao.pr.merged" ? "Choose a repository" : "Choose source project") : draft.timing.timezone;
 	return [
-		{ name: "Agent", summary: agent.recipient, detail: agent.modelLabel, fields: <AgentSettings {...settings} />,
-			shortcuts: [
-				{ field: "Approval policy", detail: agent.policy.summary, icon: ShieldCheck },
-				{ field: "Use memories", detail: join(draft.profile.useMemories ? "On" : "Off", agent.memory.note), icon: Layers },
-			] },
-		{ name: triggers ? "Trigger" : "Schedule", summary: event?.linear !== undefined ? "Linear · Label added" : event?.github ? openingFor(event.github.opening)?.title ?? "Workflow completed" : event ? eventName(event.source) : timingLabel(draft.timing),
-			detail: join(triggers && "Trigger", event?.linear !== undefined ? triggers?.linear.summary || "Choose label" : event?.github ? triggers?.picker.selected?.label || (event.github.opening ? "Choose repository" : "Choose workflow") : event ? scopeName(event.scope) || (event.source === "ao.pr.merged" ? "Choose a repository" : "Choose source project") : draft.timing.timezone, !draft.enabled && "Paused"),
-			fields: triggers ? <TriggerSettings {...triggers} draft={draft} issue={settings.issue} change={settings.change}>{timing}</TriggerSettings> : timing },
-		{ name: "Workspace", summary: draft.projectId === null ? "Choose project" : draft.projectId || "No repository",
-			detail: draft.projectId === null ? "Select a workspace" : join(draft.projectId ? "Private checkout" : "Temporary folder", conversation.title),
+		{ name: triggers ? "Trigger" : "Schedule", summary: "Trigger", icon: triggerIcon(event?.github ? event.github.opening ?? workflowSource : event ? event.source ?? completion : undefined),
+			detail: join(label, scope, !draft.enabled && "Paused"),
+			fields: timing, page: triggers ? close => <TriggerSettings {...triggers} close={close} draft={draft}
+				issue={settings.issue} change={settings.change}>{timing}</TriggerSettings> : undefined },
+		{ name: "Workspace", summary: "Workspace", icon: FolderGit2,
+			detail: draft.projectId === null ? "Choose project" : join(draft.projectId || "No repository", draft.projectId ? "Private checkout" : "Temporary folder"),
 			fields: <WorkspaceSettings {...settings} /> },
+		{ name: "Agent", summary: "Agent & permissions", detail: join(agent.recipient, agent.modelLabel, agent.policy.summary),
+			fields: <AgentSettings {...settings} /> },
+		{ name: "Run context", summary: "Run context", icon: History, detail: join(conversation.title, file), fields: open => <ContextSettings {...settings} choose={() => open("Agent")} /> },
 		...(!unknownPendingGrant(draft) && (c.draftGrantHostId || draft.draftGrant) ? [{ name: "Work items" as const, summary: "Work items",
 			detail: draftGrant ? join(draftMode(draftGrant), draftGrant.projectId, draftGrant.laneId) : "Off",
 			fields: <DraftSettings c={c} owner={draft.projectId === undefined ? "" : draft.projectId} agent={agent} access={access}
 				refresh={settings.refresh} grant={draftGrant} change={draftGrant => settings.change({ ...draft, draftGrant })} /> }] : []),
-		{ name: "Run context", summary: "Run context", detail: join(conversation.title, file || "No saved file"), fields: open => <ContextSettings {...settings} choose={() => open("Agent")} /> },
+
 	];
 }
 
@@ -254,7 +259,7 @@ export function AgentBrief({ entries, draftGrant, policy, source, savedFile, pro
 	const switched = !!schedule && schedule.projectId !== project;
 	const conversation = conversationSummary(selected, switched);
 	const file = savedFile === undefined ? schedule?.checkpointName : savedFile;
-	return <Sheet title="Agent brief" close={close} actions={<button onClick={close}>Done</button>}>
+	return <Sheet back title="Agent brief" close={close} actions={<button onClick={close}>Done</button>}>
 		{preview ? <span className="automation-instant"><CalendarClock />{join(!enabled && "Paused · Schedule while active", scheduleClock(preview.timezone)(preview.nextRuns[0]), preview.timezone)}</span> : <strong>{triggerLabel(trigger, undefined, entries)}</strong>}
 		<dl className="review-facts"><LaunchFacts row={profile} agent={agent} /></dl>
 		<strong>{project || "No repository"}</strong>

@@ -553,30 +553,42 @@ Run `go test ./internal/daemon ./internal/cli ./internal/httpd/controllers
 ./internal/storage/sqlite -run 'AutomationCheckpoint|AutomationSignedArtifactCommands'`
 from `backend` for the isolated scheduler, CLI, HTTP and migration checks.
 
-#### Android standalone automations
+#### Android automations
 
-Open **Schedule** for the host preview and **Keep paused**.
-The tick and Back return to the phone draft. **More → Preview full brief**
-shows the task and the host’s instructions. Resume schedules future matches
-and leaves held matches alone.
+Open **Automations → Library** to find a schedule or event trigger. Use the
+project and state filters to narrow the list. Hosts with run controls offer
+**Archived** under State and a host-wide **Runs** tab. **Sources** shows
+connection health, affected automations and recovery actions.
+
+**Overview** shows the next start or listening state, work in progress and
+the latest finished result. **Activity** filters loaded runs by outcome or
+origin. For event triggers, **Checks** shows matched and skipped events with
+their recorded rules. **Setup** opens individual settings, **Run context**
+and **Version history**. More holds Pause, Resume and Archive. Review held
+runs before resuming and release or skip each one on hosts with run controls.
+
+Choose **New automation → Trigger** to configure a schedule or event.
+**Test filters** evaluates sample events without starting work. **Done**
+returns to the draft. **Review** shows future run settings and the option
+to start a new automation paused. Pause or resume an existing automation
+separately. The host rechecks settings before saving.
 
 The encrypted draft retains the original revision and, during an uncertain
 save, the request ID and previewed rule. Check the list before using **Retry
 save**. Only this explicit action can repeat that request. A rule left alone
 is omitted on PATCH so the daemon retains its anchor, including on zone edits.
 
-On hosts offering run detail, **Runs** filters loaded pages by outcome.
 A completed session alone leaves the outcome unknown. Turn receipts can
 identify cancellation even when the run status says failed. Open a run to
 read its frozen brief, timeline, diagnostics and saved answer. Artifacts
 link to the original session by file ID. The receipt has no content version,
 so the file reader shows saved versions and pins the selected bytes.
-**Versions** compares saved revisions independently of editing support.
+Version history compares saved revisions independently of editing support.
 
 Run `node mobile/discovery.mjs --automations` after building the mobile bundle.
 For the paired WebView, set `AO_ANDROID_FIXTURE` as above and run
 `bash android/emulator-smoke.sh automations android/gradlew -p android assembleDebug`.
-The disposable emulator checks the keyboard, settings tick, cold start,
+The disposable emulator checks the keyboard, settings, review, cold start,
 Android Back, version history, run inspection, explicit policy confirmation
 and creation through the authenticated secondary.
 

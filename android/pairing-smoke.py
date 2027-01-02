@@ -683,15 +683,17 @@ def secondary(emulator):
         def check_automations():
             destination("Automations")
             tap(text("Survey"))
-            tap(text("Versions", visible=("Next run",)))
+            tap(text("Setup", visible=("Overview",)))
+            tap(text("Version history"))
             tap(text("Version 1"))
             control("Done", visible=("Schedule state",))
             key("BACK")
-            tap(text("Runs"))
-            tap(text("UTC", visible=("Failed",)))
-            text("What happened", visible=("No answer recorded", "Run survey-run"))
             key("BACK")
-            text("Runs", visible=("Failed",))
+            tap(text("Activity", visible=("Overview",)))
+            tap(text("Failed", visible=("All runs",)))
+            text("What happened", visible=("No answer recorded", "Run details"))
+            key("BACK")
+            text("All runs", visible=("Failed",))
             key("BACK")
             tap(control("New automation"))
             field = lambda n: n["class"] == "android.widget.EditText"
@@ -700,42 +702,46 @@ def secondary(emulator):
             adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
             tap(find("instructions", field, index=1))
             type_value("Summarise")
-            find("draft under IME", field, text="Summarise", index=1, visible=("Create automation",))
+            find("draft under IME", field, text="Summarise", index=1, visible=("Review",))
             tap(control("Settings"))
+            tap(text("Agent & permissions"))
             tap(find("scheduled policy", lambda n: n["class"] == "android.widget.Button" and
                      has_text(n, "Approval policy") and has_text(n, "Future runs"), visible=("Account", "Model")))
             tap(find("Full access radio", lambda n: n["class"] == "android.widget.RadioButton" and
                      has_text(n, "Full access")))
             tap(control("Use full access"))
-            tap(control("Close Automation settings", visible=("Full access",)))
+            tap(control("Done", visible=("Full access",)))
             find("draft after tick", field, text="Summarise", index=1)
             find("ready before restart", lambda n: n["class"] == "android.widget.Button" and
-                 "Create automation" in (n["text"], n["content-desc"]) and n["enabled"] == "true")
+                 "Review" in (n["text"], n["content-desc"]) and n["enabled"] == "true")
             adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
             adb("shell", "am", "start", "-W", "-S", "-n", component)
             # Cold starts deliberately land in Tasks. Return through the host drawer.
             destination("Automations", visible=("Tasks",))
             find("recovered instructions", field, text="Summarise", index=1)
             # WebView can restore focus to the prompt while the IME closes.
-            # Either the folded Settings button or the Agent summary opens the same sheet.
-            tap(find("agent settings", lambda n: n["class"] == "android.widget.Button" and
-                     (has_text(n, "Codex") or "Settings" in (n["text"], n["content-desc"]))))
-            control("Close Automation settings", visible=("Account", "Model", "Full access"))
+            settings = find("agent settings", lambda n: n["class"] == "android.widget.Button" and
+                            (has_text(n, "Agent & permissions") or "Settings" in (n["text"], n["content-desc"])))
+            tap(settings)
+            if "Settings" in (settings["text"], settings["content-desc"]):
+                tap(text("Agent & permissions"))
+            control("Done", visible=("Account", "Model", "Full access"))
             key("BACK")
             find("draft after Back", field, text="Summarise", index=1)
             # A device login can change while the client is closed. The
             # recovered draft must wait for a new confirmation.
             find("blocked until login confirmed", lambda n: n["class"] == "android.widget.Button" and
-                 has_text(n, "Create automation") and n["enabled"] == "false", visible=("Confirm login",))
+                 has_text(n, "Review") and n["enabled"] == "false", visible=("Confirm login",))
             tap(find("confirm device login", lambda n: n["class"] == "android.widget.Button" and
                      has_text(n, "Confirm login") and has_text(n, "work@example.test")))
-            tap(find("create automation", lambda n: n["class"] == "android.widget.Button" and
-                     "Create automation" in (n["text"], n["content-desc"]) and n["enabled"] == "true"))
-            text("Next run", visible=("Digest", "Pause"))
+            tap(find("review automation", lambda n: n["class"] == "android.widget.Button" and
+                     "Review" in (n["text"], n["content-desc"]) and n["enabled"] == "true"))
+            tap(control("Create automation", visible=("Start paused", "Full access", "Summarise")))
+            text("Next ·", visible=("Digest", "Active"))
             saved, = (item for item in api(desktop, "automations")["automations"] if item.get("target") == "standalone")
             assert saved["prompt"] == "Summarise" and saved["enabled"] and not saved["projectId"]
             assert saved["harness"] == "codex" and saved["approvalMode"] == "default"
-            print("Android version history, run details, standalone schedule, IME, Settings tick, recovery, Back and paired create passed")
+            print("Android version history, run details, standalone schedule, IME, settings, recovery, Back, review and paired create passed")
 
         def check_updates():
             destination("Settings")

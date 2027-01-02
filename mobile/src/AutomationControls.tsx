@@ -19,6 +19,8 @@ import { capabilities, selectionOf } from "./schedule";
 import type { ScheduledAgent } from "./scheduledAgent";
 import type { Navigation } from "./Shell";
 import { Sheet } from "./Surface";
+import { Archive, ArchiveRestore, Play } from "lucide-react";
+import { HeaderOptions } from "./Header";
 import { useView } from "./Workspace";
 
 function sendControl(api: PairedClient, d: Decision, guard: WriteGuard, signal: AbortSignal) {
@@ -48,8 +50,8 @@ async function checkControl(client: PairedClient, target: Schedule, d: Decision,
 	return { run: body.run };
 }
 
-export function AutomationControls({ caps, client, row, target, nav, agent, detail, regular, detailed, contextSupport, context, checkpointRun, host, edit, current, sourceUnavailable }: {
-	caps?: AutomationCapabilities; sourceUnavailable: boolean;
+export function AutomationControls({ menuOnly, caps, client, row, target, nav, agent, detail, regular, detailed, contextSupport, context, checkpointRun, host, edit, current, sourceUnavailable }: {
+	menuOnly?: boolean; caps?: AutomationCapabilities; sourceUnavailable: boolean;
 	client?: PairedClient; row: Automation; target: Schedule; nav: Navigation; agent: ScheduledAgent;
 	regular: boolean; detailed: boolean; contextSupport: boolean; context?: boolean; checkpointRun?: AutomationDetailRecord["run"]; detail?: AutomationDetailRecord; host: string; edit?: () => void; current: boolean;
 }) {
@@ -170,19 +172,27 @@ export function AutomationControls({ caps, client, row, target, nav, agent, deta
 		retry(false);
 		show({ source, request, identity: identity(request.action) });
 	}
+	function command(a: Action) {
+		const menu = a === "archive";
+		return <button key={a} className={menu ? "ghost danger" : launches(a) || a === "restore" ? undefined : "secondary"}
+			disabled={!enabled || launches(a) && !agent.valid}
+			onClick={e => open(e.currentTarget, decision(a, row, run))}>
+			{menu ? <Archive /> : a === "run-now" ? <Play /> : a === "restore" && <ArchiveRestore />}{actionLabels[a]}
+		</button>;
+	}
+	const visible = actions.filter(a => a !== "archive");
 	const status = run?.stopRequested && !["failed", "cancelled", "completed"].includes(run.status);
 	return <>
 		{status && <>
 			<p role="status">Stop requested. Waiting for the host to verify the outcome.</p>
 			{!pending && <button className="ghost" onClick={() => client?.invalidate()}>Check status</button>}
 		</>}
-		{(pending || !!actions.length) && <div className="invocation-actions">
+		{!pending && actions.includes("archive") && <HeaderOptions more>{command("archive")}</HeaderOptions>}
+		{!menuOnly && (pending || !!visible.length) && <div className="invocation-actions">
 			{pending ? <button className="secondary" onClick={e => open(e.currentTarget, pending)}>Check status</button> :
-				actions.map(a => <button key={a} className={launches(a) ? undefined : "secondary"}
-					disabled={!enabled || launches(a) && !agent.valid}
-					onClick={e => open(e.currentTarget, decision(a, row, run))}>{actionLabels[a]}</button>)}
+				visible.map(command)}
 		</div>}
-		{review && action && request && <Sheet title={checking && !busy ? "Checking the host" : actionLabels[action]}
+		{review && action && request && <Sheet back title={checking && !busy ? "Checking the host" : actionLabels[action]}
 			subtitle={host} close={close} dismissDisabled={busy} returnFocus={review.source}
 			actions={<><button className="secondary" disabled={busy} onClick={close}>{checking ? "Close" : "Cancel"}</button>
 				<button disabled={busy || !(checking ? canCheck : ready)} onClick={() => void submit(checking)}>
@@ -196,6 +206,10 @@ export function AutomationControls({ caps, client, row, target, nav, agent, deta
 				{error && !busy && (outdated ? <button className="secondary" onClick={() => { save(undefined); show(undefined); }}>Dismiss outdated request</button> :
 					!stale && <button className="secondary" onClick={() => { report(""); retry(true); }}>Review same request</button>)}
 			</> : <>
+				{action === "run-now" && event ?
+					<small>{!row.enabled ? "Polling stays paused." : row.trigger?.source === linearSource ?
+						"This run leaves polling unchanged." : "Listening stays on."} If another run is busy, this one waits.</small> :
+					<p className="hint">{effects(action, row)}</p>}
 				{redeliver && <p>Sending the same request ID will recover the original receipt or apply the action once if it never reached the host.</p>}
 				{action === "stop" && run?.sessionId && <p>Linked session · {run.sessionId}</p>}
 				{action === "retry" && detail && (original && original.settings ? <AttemptReview previous={detail} original={original} current={{ ...row, draftGrant }} />
@@ -206,13 +220,8 @@ export function AutomationControls({ caps, client, row, target, nav, agent, deta
 						<p className="hint">Run once with the saved instructions. No task event is attached. The poll position and future matches stay unchanged.</p>
 					</>}
 					<strong>Run settings</strong>
-					<p className="schedule-prompt">{row.prompt}</p>
 					<dl className="review-facts"><LaunchFacts row={row} agent={agent} effective={agent.policy.effective} /></dl>
 					<strong>{row.projectId ? "Project · " + row.projectId : "No repository · New temporary folder"}</strong>
-					<Checkouts project={row.projectId} rows={preview.value?.repositories} />
-					<p>Saved file · {nextFile(row)}</p>
-					<small>{reportsPolicy}</small>
-					<p><strong>{conversation.title}</strong> · {conversation.detail} {nextConversation(row, row.latestRun)}</p>
 					{permission.manual && row.draftGrant && <PendingSwitch
 						saved={row.draftGrant} on={!!draftGrant?.markPending} disabled={!!pending || busy || !!access.issue} change={setPending} />}
 					{permission.unavailable && <p role="alert">{pendingUnavailable}</p>}
@@ -220,13 +229,17 @@ export function AutomationControls({ caps, client, row, target, nav, agent, deta
 					{access.issue && <p role="alert">{access.issue}</p>}
 					{access.paused && <p className="hint">{pausedLane}</p>}
 					<p>Automatic publishing, Auto Review and Auto Merge off. {disposable}</p>
-					{instructions && <details><summary>Added by AO</summary>{instructions}</details>}
+					<details className="automation-expand">
+						<summary>Review full settings</summary>
+						<p className="schedule-prompt">{row.prompt}</p>
+						<Checkouts project={row.projectId} rows={preview.value?.repositories} />
+						<p>Saved file · {nextFile(row)}</p>
+						<small>{reportsPolicy}</small>
+						<p><strong>{conversation.title}</strong> · {conversation.detail} {nextConversation(row, row.latestRun)}</p>
+						{instructions && <><strong>Added by AO</strong><p className="schedule-prompt">{instructions}</p></>}
+					</details>
 					{(agent.issue || preview.error) && <p role="alert">{agent.issue || preview.error?.body?.message || "Couldn’t verify settings."}</p>}
 				</>}
-				{action === "run-now" && event ?
-					<small>{!row.enabled ? "Polling stays paused." : row.trigger?.source === linearSource ?
-						"This run leaves polling unchanged." : "Listening stays on."} If another run is busy, this one waits.</small> :
-					<p className="hint">{effects(action, row)}</p>}
 				{stale && <p role="alert">{changed}</p>}
 				{edit && (agent.issue || error) && <button className="ghost" onClick={() => { close(); edit(); }}>Edit definition</button>}
 			</>}

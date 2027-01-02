@@ -91,12 +91,17 @@ function Compare({ versions, first, close, host, entries }: {
 }) {
 	const previous = versions.find(row => row.revision === first.revision - 1);
 	const [other, choose] = useState(String((previous ?? versions.find(row => row !== first))?.revision ?? ""));
-	const second = versions.find(row => String(row.revision) === other);
+	const [settingsOnly, setSettingsOnly] = useState(false);
+	const second = !settingsOnly && other ? versions.find(row => String(row.revision) === other) : undefined;
 	const [from, to] = second && second.revision < first.revision ? [second, first] : [first, second];
 	const changed = fields.filter(key => !to || changedField(key, from, to));
-	return <Sheet title={"Version " + from.revision + (to ? " → " + to.revision : "")} subtitle={host} close={close}
+	return <Sheet back title={"Version " + from.revision + (to ? " → " + to.revision : "")} subtitle={host} close={close}
 		actions={<button onClick={close}>Done</button>}>
-		{versions.length > 1 && <Choice label={"Compare version " + first.revision + " with"} value={other} change={choose}
+		{versions.length > 1 && <div className="automation-segments">
+			<button aria-pressed={!settingsOnly && !!other} onClick={() => { setSettingsOnly(false); if (!other) choose(String(versions.find(v => v !== first)?.revision)); }}>Changes</button>
+			<button aria-pressed={settingsOnly || !other} onClick={() => setSettingsOnly(true)}>Saved settings</button>
+		</div>}
+		{versions.length > 1 && !settingsOnly && <Choice label={"Compare version " + first.revision + " with"} value={other} change={choose}
 			rows={[["", "Show saved settings"], ...versions.filter(row => row !== first)
 				.map((row): [string, string] => [String(row.revision), "Version " + row.revision])]} />}
 		{!changed.length && <p>No settings changed.</p>}

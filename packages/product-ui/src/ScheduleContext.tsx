@@ -38,9 +38,9 @@ export function FileEvidence({ run, name, reader = pinLabel }: { run: Run; name?
 	</>;
 }
 
-export function ScheduleContext<T extends Run>({ item, rows, reader, view, retry, reset, limit, receipt }: {
+export function ScheduleContext<T extends Run>({ item, rows, reader, view, retry, reset, limit, receipt, recoveryFirst }: {
 	item: Parameters<typeof selectedFile>[0] & Conversation & { checkpoint?: ConversationManifest }; rows: T[]; reader: FileReader; view: (run: T) => ReactNode;
-	receipt?: Run | null; retry: (run: T) => ReactNode; reset?: ReactNode; limit?: number;
+	recoveryFirst?: boolean; receipt?: Run | null; retry: (run: T) => ReactNode; reset?: ReactNode; limit?: number;
 }) {
 	const name = item.checkpointName;
 	const pin = selectedFile(item);
@@ -65,7 +65,14 @@ export function ScheduleContext<T extends Run>({ item, rows, reader, view, retry
 		if (row.status === "failed" || row.status === "cancelled") last ??= row;
 	}
 	if (!last && latest?.checkpoint?.generation === generation - 1) last = latest;
+	const result = failed ? <>
+		<strong role="alert">{saveFailureLabel}</strong>
+		<p>Run {failed.id} could not save {name || "the conversation"}. Retry saving without repeating the agent’s work or compaction.</p>
+		{failed.checkpoint?.compaction?.status === "compacted" && <p>{compactionResult(failed)}</p>}
+		{retry(failed)}
+	</> : last && last.stage === "checkpoint-compaction" ? <p role="alert">{compactionResult(last)}</p> : last && name && last.id !== pin?.runId && <p>Run {last.id} · {fileResult(last)}</p>;
 	return <>
+		{recoveryFirst && result}
 		<strong>What carries over</strong>
 		{compacting && <p role="status">Run {compacting.id} · {compactionResult(compacting)}</p>}
 		{conversation && <p>{conversation}</p>}
@@ -76,12 +83,7 @@ export function ScheduleContext<T extends Run>({ item, rows, reader, view, retry
 		{source && view(source)}
 		{latest && <p>Latest successful run · {latest.id}</p>}
 		{latest && latest !== source && view(latest)}
-		{failed ? <>
-			<strong role="alert">{saveFailureLabel}</strong>
-			<p>Run {failed.id} could not save {name || "the conversation"}. Retry saving without repeating the agent’s work or compaction.</p>
-			{failed.checkpoint?.compaction?.status === "compacted" && <p>{compactionResult(failed)}</p>}
-			{retry(failed)}
-		</> : last && last.stage === "checkpoint-compaction" ? <p role="alert">{compactionResult(last)}</p> : last && name && last.id !== pin?.runId && <p>Run {last.id} · {fileResult(last)}</p>}
+		{!recoveryFirst && result}
 		{reset}
 		{limit && name && <p>{filePolicy(name, limit)}</p>}
 		<p>{reportsPolicy}</p>

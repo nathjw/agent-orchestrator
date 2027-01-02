@@ -1,5 +1,5 @@
 import { Connection, connectionProgress } from "./Header";
-import { type LucideIcon, Bot, CalendarClock, Monitor, Expand, Layers, ListChecks, SlidersHorizontal, UserRoundCheck, Workflow } from "lucide-react";
+import { Bot, CalendarClock, Monitor, Expand, Layers, ListChecks, SlidersHorizontal, UserRoundCheck, Workflow } from "lucide-react";
 import { Pull } from "./Pull";
 import { DelayedNotice, TaskWarning } from "./Status";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -10,12 +10,13 @@ import type { FieldIssue } from "./workSettings";
 import "./brief-editor.css";
 
 export interface SettingSection {
+	icon?: typeof Bot;
 	name: NonNullable<FieldIssue["section"]>;
 	summary: string;
 	detail: ReactNode;
 	fields: ReactNode | ((open: (name: SettingSection["name"]) => void) => ReactNode);
 	inline?: ReactNode;
-	shortcuts?: { field: string; detail: string; icon: LucideIcon }[];
+	page?: (close: () => void) => ReactNode;
 }
 
 const sectionIcons = { "Work items": ListChecks, "Run context": Layers, Trigger: CalendarClock, Schedule: CalendarClock, Workspace: Monitor, Lane: Layers, Task: Workflow, Agent: Bot, Prerequisites: ListChecks, Reviewers: UserRoundCheck };
@@ -33,8 +34,7 @@ interface Props {
 	sections: SettingSection[];
 	settingsSummary?: string;
 	settingsTitle?: string;
-	settingsFooter?: ReactNode;
-	summaryFooter?: ReactNode;
+	initialSection?: SettingSection["name"];
 	taskType?: string;
 	issue?: FieldIssue;
 	notices: ReactNode;
@@ -47,7 +47,7 @@ interface Props {
 
 // Keep the writing controls in place. Only the summaries participate in
 // the adaptive split. A single modal owns the actual settings at every size.
-export function BriefEditor({ refresh, title, subtitle, progress, label, close, heading, brief, attachments, sections, settingsSummary, settingsTitle, settingsFooter, summaryFooter, taskType, issue,
+export function BriefEditor({ refresh, title, subtitle, progress, label, close, heading, brief, attachments, sections, settingsSummary, settingsTitle, initialSection, taskType, issue,
 	notices, actions, more, disabled, edited, children }: Props) {
 	const size = useWindow();
 	// The editor is modal. Give its header and body ownership of connection
@@ -60,6 +60,11 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 	const [focused, focus] = useState(false);
 	const [menu, show] = useState(false);
 	const [settings, configure] = useState<SettingSection["name"] | "">();
+	// The draft store can mount the editor before React commits the selected row.
+	useLayoutEffect(() => configure(initialSection), [initialSection]);
+	const section = settingsTitle && settings ? sections.find(s => s.name === settings ||
+		(s.name === "Trigger" || s.name === "Schedule") && (settings === "Trigger" || settings === "Schedule")) : undefined;
+	const closeSetting = () => configure(undefined);
 	const requested = useRef<FieldIssue>(undefined);
 	const pane = useRef<HTMLDivElement>(null);
 	const fields = useRef<HTMLDivElement>(null);
@@ -87,19 +92,19 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 		if (wasOpen.current && settings === undefined && document.activeElement === document.body)
 			opener.current?.focus();
 		wasOpen.current = settings !== undefined;
-		if (!settings || !fields.current) return;
-		const section = fields.current;
+		if (!settings || !fields.current || section && !requested.current) return;
+		const area = fields.current;
 		const problem = requested.current ?? issue;
 		requested.current = undefined;
 		const target = settings === problem?.section && problem?.field ?
-			Array.from(section.querySelectorAll<HTMLElement>("[data-anchor]")).find(el => el.dataset.anchor === problem.field) : undefined;
+			Array.from(area.querySelectorAll<HTMLElement>("[data-anchor]")).find(el => el.dataset.anchor === problem.field) : undefined;
 		const input = target?.querySelector<HTMLElement>("input:enabled, select:enabled, button:enabled") ??
-			section.querySelector<HTMLElement>("select:enabled, input:enabled, button:enabled, [tabindex]");
+			area.querySelector<HTMLElement>("select:enabled, input:enabled, button:enabled, [tabindex]");
 		// A tap can keep focus on the disclosure. Keyboard and validation jumps enter the field.
-		if (target || !section.previousElementSibling?.matches(":focus:not(:focus-visible)"))
+		if (target || !area.previousElementSibling?.matches(":focus:not(:focus-visible)"))
 			input?.focus({ preventScroll: true });
 		// Keep the active heading in view unless jumping to a validation error.
-		(target ?? section.parentElement)?.scrollIntoView?.({ block: target || size.width < 541 ? "start" : "nearest" });
+		(target ?? area.parentElement)?.scrollIntoView?.({ block: target || size.width < 541 ? "start" : "nearest" });
 		input?.scrollIntoView?.({ block: "nearest" });
 	}, [settings]);
 	useLayoutEffect(() => {
@@ -107,13 +112,12 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 		if (active && (fields.current?.contains(active) || pane.current?.contains(active)))
 			active.scrollIntoView?.({ block: "nearest" });
 	}, [size, focused]);
-	const summaryRow = (sheet: boolean, { name, summary, detail, inline, shortcuts, fields: controls }: SettingSection) => {
-		const Icon = sectionIcons[name];
+	const summaryRow = (sheet: boolean, { name, icon, summary, detail, inline, fields: controls }: SettingSection) => {
+		const Icon = icon ?? sectionIcons[name];
 		const content = typeof controls === "function" ? controls(configure) : controls;
 		// An optional source catalog may finish loading while Schedule is open.
 		const open = sheet && (settings === name || (name === "Trigger" || name === "Schedule") &&
 			(settings === "Trigger" || settings === "Schedule"));
-		if (open && shortcuts) return <div key={name} className="setting-fields direct-fields" ref={fields}>{content}</div>;
 		return <div key={name}>
 			<button type="button" className="ghost setting-summary" disabled={disabled} aria-expanded={sheet ? open : undefined}
 				onMouseDown={event => {
@@ -124,10 +128,6 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 					{(sheet || !settingsSummary) && !(open && (name === "Schedule" || name === "Trigger" || name === "Run context" || name === "Work items")) && issue?.section === name && <small role="alert">{issue.message}</small>}</span>
 				<ChevronIcon direction={open ? "down" : "right"} />
 			</button>
-			{!sheet && shortcuts?.map(({ field, icon: Shortcut, detail }) =>
-				<button key={field} className="ghost setting-summary" disabled={disabled} onClick={() => fix({ section: name, field, message: "" })}>
-					<Shortcut aria-hidden="true" /><span>{field}<small>{detail}</small></span><ChevronIcon direction="right" />
-				</button>)}
 			{!sheet && inline}
 			{open && <div className="setting-fields" ref={fields}>{content}</div>}
 		</div>;
@@ -166,9 +166,9 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 						<div hidden={focused} className={taskType ? "brief-files launch-files" : settingsTitle ? "editor-summaries" : "brief-files"}>
 							{attachments}
 							{settingsTitle ? (compact ? <button className="ghost" ref={opener} aria-label="Settings" aria-description={settingsSummary}
-								onMouseDown={event => event.preventDefault()} onClick={() => configure("Agent")}>
+								onMouseDown={event => event.preventDefault()} onClick={() => configure("")}>
 								<SlidersHorizontal />{settingsSummary}
-							</button> : !split && <>{summaries(false)}{summaryFooter}</>) : taskType ? <>
+							</button> : !split && <><strong>Run settings</strong>{summaries(false)}</>) : taskType ? <>
 								<button type="button" className="ghost" ref={opener} aria-label={"Settings · " + taskType}
 									aria-description={settingsSummary} aria-haspopup="dialog"
 									onMouseDown={event => {
@@ -185,7 +185,7 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 							</button>}
 						</div>
 					</div>
-					{split && !focused && <aside aria-label="Execution settings"><small>Execution</small>{summaries(false)}{summaryFooter}</aside>}
+					{split && !focused && <aside aria-label="Execution settings"><small>{settingsTitle ? "Run settings" : "Execution"}</small>{summaries(false)}</aside>}
 				</div>
 			</fieldset>
 			{!focused && settings === undefined && <Pull name="settings" read={refresh} />}
@@ -200,9 +200,18 @@ export function BriefEditor({ refresh, title, subtitle, progress, label, close, 
 				{more(() => show(false))}
 			</div>
 		</Sheet>}
-		{settings !== undefined && <Sheet title={settings === "Trigger" ? "Trigger" : settingsTitle ?? "Settings"} subtitle={settingsTitle && subtitle} progress={connectionProgress(phase, progress)}
+		{section ? section.page ? section.page(closeSetting) :
+			<Sheet back key={section.name} title={section.name === "Agent" ? "Agent & permissions" : section.name}
+				subtitle={subtitle} progress={connectionProgress(phase, progress)}
+				close={closeSetting} actions={<button onClick={closeSetting}><CheckIcon />Done</button>}>
+				<div className="brief-settings"><div className="setting-fields direct-fields" ref={fields}>
+					{typeof section.fields === "function" ? section.fields(configure) : section.fields}
+				</div></div>
+				<Pull name="settings" read={refresh} />
+			</Sheet> :
+			settings !== undefined && <Sheet title={settingsTitle ?? "Settings"} subtitle={settingsTitle && subtitle} progress={connectionProgress(phase, progress)}
 			closeIcon={taskType || settingsTitle ? <CheckIcon /> : undefined} close={() => configure(undefined)}>
-			<div className="brief-settings">{summaries(true)}{settingsFooter}</div>
+			<div className="brief-settings">{summaries(true)}</div>
 			<Pull name="settings" read={refresh} />
 		</Sheet>}
 		{typeof children === "function" ? children(fix) : children}

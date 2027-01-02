@@ -137,14 +137,14 @@ export function ResultReader({ row, lead, host, client, nav, stale, file, select
 
 // The turn pins a registered file ID, not a byte revision. Resolve only that
 // ID on the verified session and let Evidence pin the selected bytes.
-export function RunFiles({ scope, files, client, owner, openFile }: {
+export function RunFiles({ scope, files, client, owner, openFile, compact }: {
+	compact?: boolean;
 	openFile?: (file: Artifact) => void;
 	scope: Scope; files: NonNullable<AutomationDetailRecord["turn"]>["artifacts"]; client?: PairedClient; owner?: Session;
 }) {
 	const [file, select] = useView<Artifact | undefined>(scope, "evidence", undefined);
 	return <>
-		<strong data-anchor="files">Reports for you</strong>
-		<small>These stay in run history. Open a report to see its saved versions.</small>
+		{!compact && <strong data-anchor="files">Reports for you</strong>}
 		<div className="action-list">{files.map(({ id, path }) => {
 			const saved = owner?.artifactFiles?.find(row => row.id === id && row.registered);
 			return <ActionRow key={id} icon={<FileIcon path={path} />} disabled={!saved || !client}

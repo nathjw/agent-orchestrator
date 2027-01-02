@@ -16,7 +16,7 @@ const destinations = ["Tasks", "Inbox", "Queue", "Automations"] as const;
 type Destination = typeof destinations[number];
 export type TaskTab = "Team" | "Details" | "Chat" | "Run" | "Changes" | "Results";
 export type Detail =
-	| { kind: "automation"; automationId: string; projectId: string; createdAt: string;
+	| { kind: "automation"; view?: "context" | "versions"; check?: { sequence: number; checkedAt: string }; automationId: string; projectId: string; createdAt: string;
 		run?: { id: string; scheduledFor: string; sessionId?: string; revision?: number | null } }
 	| { kind: "task"; instance: string; agent: string; tab: TaskTab; orchestrator?: true; version?: string;
 		evidence?: string; gateRevision?: number; result?: { id: string; revision: number }; pr?: { url: string; number: number; checks: boolean };
