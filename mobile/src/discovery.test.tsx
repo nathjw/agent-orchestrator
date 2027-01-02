@@ -3443,14 +3443,15 @@ it("keeps paused instructions on failed history and refuses a mismatched run or 
 	fireEvent.click(button(/Morning survey/));
 	await respond("getAutomation", { automation: paused });
 	expect(screen.getByText("No upcoming runs")).toBeVisible();
-	expect(screen.getByText(paused.rrule)).toBeVisible();
-	fireEvent.click(button("View run history"));
+	expect(screen.getByText(paused.rrule + " · " + paused.timezone)).toBeVisible();
+	fireEvent.click(button("All activity"));
 	await respond("listAutomationRuns", {}, 503);
-	expect(screen.getByText(schedule.prompt)).toBeVisible();
 	fireEvent.click(button("Retry run history"));
 	await respond("listAutomationRuns", { runs: [{ ...occurrence, automationId: "different" }] });
 	expect(screen.getByText(/invalid data/)).toBeVisible();
-	fireEvent.click(button("Retry run history"));
+	fireEvent.click(button("Overview"));
+	expect(screen.getByText(schedule.prompt)).toBeVisible();
+	fireEvent.click(button("Activity"));
 	await respond("listAutomationRuns", { runs: [occurrence] });
 	fireEvent.click(button(/Completed · Session ended/));
 	await respond("getSession", { session: { ...task, projectId: "" } });
@@ -3517,6 +3518,96 @@ it("keeps the latest matching run in an open sheet after disconnect without enab
 	expect(sheet.queryByText("Open linked session")).toBeNull();
 });
 
+it.each([
+	{ scenario: "older released run", released: true, recoverable: true },
+	{ scenario: "without run details", runDetail: false, recoverable: true },
+	{ scenario: "cleared", checkpointGeneration: 4, recoverable: false },
+	{ scenario: "renamed", checkpointName: "next.txt", recoverable: false },
+	{ scenario: "saved", status: "saved", recoverable: false },
+])("offers checkpoint recovery only for a matching failed save ($scenario)", async ({
+	released, runDetail = true, checkpointName = "cursor.txt", checkpointGeneration = 3, status = "failed", recoverable,
+}) => {
+	const { view, respond } = paired("Home", false, "", "g", true);
+	const failed = { ...occurrence, status: "failed", stage: "checkpoint-finalize", attemptCount: 1,
+		checkpoint: { name: "cursor.txt", generation: 3, status } };
+	const manual = { ...occurrence, id: "manual", source: "manual", attemptCount: 1,
+		scheduledFor: "2026-01-01T00:05:00Z", finishedAt: "2026-01-01T00:06:00Z" };
+	const runs = released ? [manual, { ...failed, releasedFrom: 1, finishedAt: "2026-01-01T00:08:00Z" }] : [failed];
+	const row = { ...schedule, target: "standalone", projectId: "", revision: 1, checkpointName, checkpointGeneration, latestRun: runs[0] };
+	render(view());
+	fireEvent.click(button(/General Chat/));
+	menu("Automations");
+	await respond("listAutomations", { automations: [row] });
+	fireEvent.click(button(/Morning survey/));
+	await respond("getAutomation", { automation: row });
+	await respond("getAutomationCapabilities", { runDetail, checkpointMaxBytes: 262144 });
+	await respond("listAutomationRuns", { runs });
+	expect(!!screen.queryByRole("button", { name: /^Review save/ })).toBe(recoverable);
+});
+
+it.each([["Completed", "All"], ["Manual", "Manual"], ["Outcome unknown", "Outcome unknown"]])(
+	"restores the host-wide Runs filter %s as %s", async (savedFilter, selected) => {
+		const key = JSON.stringify([project.id, null, null, "automation/feed", null, "status"]);
+		const initial = JSON.stringify({ v: 1, handle: "Home", draftSchema: 2, entries: [[key, savedFilter]] });
+		const { view, respond } = paired("Home", false, initial, "g", true);
+		const run = { ...occurrence, source: "manual", attemptCount: 1 };
+		render(view());
+		fireEvent.click(button(/Atlas/));
+		menu("Automations");
+		await respond("getAutomationCapabilities", { runControls: true, runDetail: true });
+		await respond("listAutomations", { automations: [schedule] });
+		fireEvent.click(button("Runs"));
+		await respond("listHostAutomationRuns", { runs: [run] });
+		await respond("getAutomationRun", { run });
+		expect(button(/Morning survey.*Outcome unknown/)).toBeVisible();
+		fireEvent.click(button(selected === "All" ? "All runs" : selected));
+		const sheet = within(screen.getByRole("dialog", { name: "Filter runs" }));
+		expect(sheet.getByRole("button", { name: selected, pressed: true })).toBeVisible();
+	},
+);
+
+it("resolves new Library and Runs outcomes while an automation is open beside the list", async () => {
+	const width = window.innerWidth;
+	try {
+		window.innerWidth = 920;
+		const { view, respond, calls } = paired("Home", false, "", "g", true);
+		const caps = { runDetail: true, runControls: true };
+		const run = { ...occurrence, revision: 1, attemptCount: 1 };
+		const settings = { ...schedule, automationId: schedule.id, savedAt: schedule.createdAt, revision: 1, target: "project" };
+		const detail = { run, settings, turn: { id: run.id, sessionId: run.sessionId, startedAt: run.scheduledFor,
+			finishedAt: run.scheduledFor, outcome: "completed", truncated: false, artifacts: [] } };
+		render(view());
+		fireEvent.click(button(/Atlas/));
+		menu("Automations");
+		await respond("getAutomationCapabilities", caps);
+		await respond("listAutomations", { automations: [schedule] });
+		fireEvent.click(button(/Morning survey/));
+		await respond("getAutomation", { automation: schedule });
+		await respond("getAutomationCapabilities", caps);
+		more("Show list");
+		pull("Automation list");
+		await respond("listAutomations", { automations: [{ ...schedule, latestRun: run }] });
+		await respond("getAutomationRun", detail);
+		expect(button(/Morning survey.*Succeeded/)).toBeVisible();
+		fireEvent.click(button("Runs"));
+		more("Hide list");
+		await respond("listHostAutomationRuns", { runs: [run] });
+		expect(calls.filter(c => c.op === "getAutomationRun")).toHaveLength(1);
+		expect(screen.queryByText("Checking run outcomes…")).toBeNull();
+		more("Show list");
+		expect(screen.getByText("Checking run outcomes…")).toBeVisible();
+		fireEvent.click(button("All runs"));
+		fireEvent.click(button("Succeeded"));
+		expect(calls.filter(c => c.op === "getAutomationRun")).toHaveLength(2);
+		await respond("getAutomationRun", detail);
+		expect(screen.queryByText("Checking run outcomes…")).toBeNull();
+		expect(button(/Morning survey.*Succeeded/)).toBeVisible();
+		expect(button("Overview")).toBeVisible();
+	} finally {
+		window.innerWidth = width;
+	}
+});
+
 it("keeps a mixed page readable when one linked session ID exceeds the native route limit", async () => {
 	const { view, respond, calls } = paired();
 	const id = "a".repeat(127);
@@ -3532,7 +3623,7 @@ it("keeps a mixed page readable when one linked session ID exceeds the native ro
 	fireEvent.click(button(/Completed · Session ended/));
 	expect(screen.getByText(/can’t open this session ID/)).toBeVisible();
 	back();
-	fireEvent.click(button("Runs"));
+	fireEvent.click(button("Activity"));
 	await respond("listAutomationRuns", { runs: [long, { ...occurrence, id: "second", status: "running" }] });
 	fireEvent.click(button(/Completed · Session ended/));
 	expect(screen.getByText(/can’t open this session ID/)).toBeVisible();
@@ -3585,6 +3676,14 @@ const authoring = {
 const reviewCaps = { ...authoring, agents: [{ ...authoring.agents[0], approvalModes: ["auto", "bypass-permissions"],
 	memoryStatus: "available", memoryScope: "host" }] };
 
+async function saveSchedule(action: "Save changes" | "Create automation" = "Save changes") {
+	fireEvent.click(button("Review"));
+	const review = within(screen.getByRole("dialog", { name: action === "Save changes" ? /^Review changes/ : /^Review automation/ }));
+	const save = review.getByRole("button", { name: action });
+	expect(save).toBeEnabled();
+	await act(async () => { fireEvent.click(save); });
+}
+
 async function openOverview({ markPending = false, failPolicy = false, deviceEmail = "", projectId = "", enabled = false,
 	checkpoint = false, continueConversation = false, compactAfterSuccess = false, generation = 0 } = {}) {
 	const api = paired("Home", false, "", "g", true);
@@ -3616,6 +3715,47 @@ async function openOverview({ markPending = false, failPolicy = false, deviceEma
 	return { ...api, row, app, caps, preview };
 }
 
+it("locks a lost update reopened through Setup and retries the exact original PATCH", async () => {
+	const api = await openOverview({ deviceEmail: "First", projectId: "same" });
+	vi.useFakeTimers();
+	const launch = () => api.respond("getTaskLaunch", { defaults: { worker: "codex", projectId: "same", config: {} } });
+	const writes = () => api.calls.filter(call => call.op === "updateAutomation").map(call => call.args);
+	await launch();
+	fireEvent.click(button("Edit"));
+	await act(async () => {});
+	await launch();
+	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Keep the original workspace" } });
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	await api.respond("previewAutomation", { ...api.preview, repositories: [
+		{ name: "__root__", relativePath: ".", remote: "origin", branch: "main" },
+	] });
+	await saveSchedule();
+	await api.respond("getAutomationCapabilities", api.caps);
+	await launch();
+	const [original] = writes();
+	expect(original.body).toMatchObject({ prompt: "Keep the original workspace", requestId: expect.any(String) });
+	await api.respond("updateAutomation", {}, 504);
+	await api.respond("getAutomation", { automation: api.row });
+	await api.respond("getAutomationCapabilities", api.caps);
+	await launch();
+	fireEvent.click(button("Check saved automation"));
+	await api.respond("getAutomation", { automation: api.row });
+	await launch();
+	fireEvent.click(button("Setup"));
+	fireEvent.click(button(/^Workspace/));
+	await act(async () => {});
+	await launch();
+	expect(screen.queryByRole("dialog", { name: /^Workspace/ })).toBeNull();
+	const editor = within(screen.getByRole("dialog", { name: "Edit automation" }));
+	expect(editor.getByRole("button", { name: /^Workspace.*Private checkout/ })).toBeDisabled();
+	expect(screen.getByLabelText("Instructions")).toHaveAttribute("readonly");
+	expect(button("Retry save")).toBeEnabled();
+	await act(async () => { fireEvent.click(button("Retry save")); });
+	await api.respond("getAutomationCapabilities", api.caps);
+	await launch();
+	expect(writes()).toStrictEqual([original, original]);
+});
+
 it.each([["Effort", "high"], ["Model", "small"]])("keeps restored device login unconfirmed after changing %s", async (field, value) => {
 	const api = await openOverview({ deviceEmail: "First" });
 	vi.useFakeTimers();
@@ -3623,7 +3763,7 @@ it.each([["Effort", "high"], ["Model", "small"]])("keeps restored device login u
 	await act(async () => {});
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	await api.respond("previewAutomation", api.preview);
-	expect(button("Save changes")).toBeEnabled();
+	expect(button("Review")).toBeEnabled();
 	api.app.unmount();
 	api.scheduleHost.deviceEmail = "Second";
 	render(api.view());
@@ -3631,24 +3771,24 @@ it.each([["Effort", "high"], ["Model", "small"]])("keeps restored device login u
 	await api.respond("getAutomation", { automation: api.row });
 	await api.respond("getAutomationCapabilities", api.caps);
 	expect(button(/Confirm login .*Second/)).toBeVisible();
-	fireEvent.click(button(/^Codex · Default · Second/));
+	fireEvent.click(button(/^Agent & permissions\s*Codex · Default · Second/));
 	fireEvent.change(screen.getByLabelText(field), { target: { value } });
 	back();
 	await act(async () => {});
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	expect(api.calls.filter(call => call.op === "previewAutomation")).toHaveLength(1);
-	expect(button("Save changes")).toBeDisabled();
+	expect(button("Review")).toBeDisabled();
 	expect(button(/Confirm login .*Second/)).toBeVisible();
 	if (field === "Effort") fireEvent.click(button(/Confirm login .*Second/));
 	else {
-		fireEvent.click(button(/^Codex · Default · Second/));
+		fireEvent.click(button(/^Agent & permissions\s*Codex · Default · Second/));
 		fireEvent.change(screen.getByLabelText("Account"), { target: { value: "work" } });
 		back();
 	}
 	await act(async () => {});
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	await api.respond("previewAutomation", api.preview);
-	expect(button("Save changes")).toBeEnabled();
+	expect(button("Review")).toBeEnabled();
 	expect(JSON.stringify(phone.get("Home")) + api.saved()).not.toMatch(/First|Second/);
 });
 
@@ -3667,21 +3807,23 @@ it.each(["b", "c"])("checks the confirmed folder against folder %s after saving 
 	fireEvent.click(button(/Confirm host memories/));
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	await api.respond("previewAutomation", api.preview);
-	await act(async () => { fireEvent.click(button("Save changes")); });
+	await saveSchedule();
 	await api.respond("getAutomationCapabilities", api.caps);
 	// The folder may change again while the host is returning its receipt.
 	api.scheduleHost.memory = folder.repeat(64);
 	await api.respond("updateAutomation", { automation: api.row });
 	await api.respond("getAutomation", { automation: api.row });
-	expect(screen.queryByText("Save changes")).toBeNull();
+	expect(screen.queryByRole("dialog", { name: "Edit automation" })).toBeNull();
 	if (folder === "c") {
 		expect(screen.getByText(/AO memories changed/)).toBeVisible();
 		expect(button("Resume")).toBeDisabled();
+		fireEvent.click(button("Setup"));
 		expect(button("Preview full brief")).toBeDisabled();
 		return;
 	}
 	expect(screen.queryByText(/AO memories changed/)).toBeNull();
 	expect(button("Resume")).toBeEnabled();
+	fireEvent.click(button("Setup"));
 	expect(button("Preview full brief")).toBeEnabled();
 });
 
@@ -3696,14 +3838,28 @@ it("schedule review retries a failed policy read on overview refresh", async () 
 	expect(button("Resume")).toBeEnabled();
 });
 
+it("withholds Resume on Overview until the refreshed agent is verified", async () => {
+	const api = await openOverview();
+	vi.useFakeTimers();
+	expect(button("Resume")).toBeEnabled();
+	api.scheduleHost.holdModels = true;
+	await act(async () => { api.client.invalidate("periodic"); await vi.advanceTimersByTimeAsync(600); });
+	await api.respond("getAutomation", { automation: api.row });
+	await api.respond("getAutomationCapabilities", api.caps);
+	expect(button("Resume")).toBeDisabled();
+	await api.respond("getAgentModels", { agentId: api.row.harness, models: [] });
+	expect(button("Resume")).toBeEnabled();
+});
+
 it.each(["", "same"])("schedule review keeps the saved brief open during passive invalidation for workspace '%s'", async projectId => {
 	const api = await openOverview({ projectId });
 	vi.useFakeTimers();
 	const launch = { defaults: { worker: api.row.harness, projectId, config: {} } };
 	if (projectId) await api.respond("getTaskLaunch", launch);
-	const resume = button("Resume");
-	expect(resume).toBeEnabled();
-	fireEvent.click(button("Preview full brief"));
+	expect(button("Resume")).toBeEnabled();
+	fireEvent.click(button("Setup"));
+	const preview = button("Preview full brief");
+	fireEvent.click(preview);
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	const repositories = projectId ? [{ name: "__root__", relativePath: ".", remote: "origin", branch: "main" }] : undefined;
 	await api.respond("previewAutomation", { ...api.preview, repositories });
@@ -3712,13 +3868,16 @@ it.each(["", "same"])("schedule review keeps the saved brief open during passive
 	await act(async () => { api.client.invalidate("periodic"); await vi.advanceTimersByTimeAsync(600); });
 	expect(brief).toBeVisible();
 	if (projectId) expect(screen.getByRole("dialog", { name: "Agent brief" })).toHaveTextContent("origin/main");
-	expect(resume).toBeDisabled();
+	expect(preview).toBeDisabled();
 	await api.respond("getAutomation", { automation: api.row });
 	await api.respond("getAutomationCapabilities", api.caps);
 	if (projectId) await api.respond("getTaskLaunch", launch);
 	await api.respond("getAgentModels", { agentId: api.row.harness, models: [] });
 	expect(brief).toBeVisible();
-	expect(resume).toBeEnabled();
+	expect(preview).toBeEnabled();
+	back();
+	fireEvent.click(button("Overview"));
+	expect(button("Resume")).toBeEnabled();
 });
 
 it("schedule review compares a conflict with only policy and memories changed", async () => {
@@ -3755,23 +3914,24 @@ async function startSchedule(caps = authoring) {
 		rrule: "DTSTART:20261216T223000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=8;BYMINUTE=30",
 		nextRuns: ["2026-12-16T22:30:00Z", "2026-12-17T22:30:00Z"] };
 	await api.respond("previewAutomation", preview);
-	expect(button("Create automation")).toBeEnabled();
+	expect(button("Review")).toBeEnabled();
 	return { ...api, app, previews, writes, preview };
 }
 
 it.each(["CANCELLED", "429", "revoked policy"])("recovers a lost schedule save after %s with exactly the original intent", async failure => {
 	const { respond, writes, preview } = await startSchedule();
 	const freshCapabilities = failure === "revoked policy" ? { ...authoring, agents: [] } : authoring;
-	async function submit(label: string, caps: typeof authoring) {
-		expect(button(label)).toBeEnabled();
-		await act(async () => { fireEvent.click(button(label)); });
-		await respond("getAutomationCapabilities", caps);
+	async function retry() {
+		expect(button("Retry save")).toBeEnabled();
+		await act(async () => { fireEvent.click(button("Retry save")); });
+		await respond("getAutomationCapabilities", freshCapabilities);
 	}
 	async function refresh() {
 		await respond("listAutomations", { automations: [] });
 		await respond("getAutomationCapabilities", freshCapabilities);
 	}
-	await submit("Create automation", authoring);
+	await saveSchedule("Create automation");
+	await respond("getAutomationCapabilities", authoring);
 	const first = writes()[0].args;
 	expect(first.body).toMatchObject({ requestId: expect.any(String), rrule: preview.rrule });
 	await respond("createAutomation", {}, 504);
@@ -3781,12 +3941,12 @@ it.each(["CANCELLED", "429", "revoked policy"])("recovers a lost schedule save a
 		expect(writes()).toHaveLength(1);
 		return;
 	} else {
-		await submit("Retry save", freshCapabilities);
+		await retry();
 		await act(async () => writes()[1].reply({}, failure === "429" ? 429 : 0, failure === "429" ? undefined : failure));
 		await refresh();
 	}
 	expect(screen.getByLabelText("Instructions")).toHaveAttribute("readonly");
-	await submit("Retry save", freshCapabilities);
+	await retry();
 	expect(writes()).toHaveLength(3);
 	for (const request of writes()) expect(request.args).toEqual(first);
 	await respond("createAutomation", { automation: { ...schedule, ...preview, displayName: "Digest", target: "standalone",
@@ -3803,23 +3963,39 @@ it("refreshes elapsed schedule previews with the reviewed anchor and withholds s
 	await act(() => vi.advanceTimersByTimeAsync(5500));
 	expect(screen.queryByText("Upcoming runs")).toBeNull();
 	back();
-	expect(button("Create automation")).toBeDisabled();
+	expect(button("Review")).toBeDisabled();
 	expect(previews()).toHaveLength(2);
 	expect(previews()[1].args.body).toMatchObject({ rrule: preview.rrule });
 	await respond("previewAutomation", { ...preview, nextRuns: preview.nextRuns.slice(1) });
-	expect(button("Create automation")).toBeEnabled();
+	expect(button("Review")).toBeEnabled();
 	expect(screen.getByLabelText("Instructions")).toHaveValue("Review the map");
+});
+
+it("blocks creation if the preview expires during review and keeps the unsent draft on Back", async () => {
+	const { respond, preview, writes } = await startSchedule();
+	fireEvent.click(button("Review"));
+	const create = button("Create automation");
+	expect(create).toBeEnabled();
+	await act(() => vi.advanceTimersByTimeAsync(5500));
+	expect(create).toBeDisabled();
+	fireEvent.click(create);
+	expect(writes()).toHaveLength(0);
+	await respond("previewAutomation", { ...preview, nextRuns: preview.nextRuns.slice(1) });
+	expect(create).toBeEnabled();
+	back();
+	expect(screen.getByLabelText("Instructions")).toHaveValue("Review the map");
+	expect(writes()).toHaveLength(0);
 });
 
 it("checks agent availability again before sending a fresh schedule", async () => {
 	const { respond, writes } = await startSchedule();
-	await act(async () => { fireEvent.click(button("Create automation")); });
+	await saveSchedule("Create automation");
 	const removed = { ...authoring, agents: [] };
 	await respond("getAutomationCapabilities", removed); // preflight
 	await respond("getAutomationCapabilities", removed); // refreshed settings
 	expect(writes()).toHaveLength(0);
 	expect(screen.getByLabelText("Instructions")).not.toHaveAttribute("readonly");
-	expect(button("Create automation")).toBeDisabled();
+	expect(button("Review")).toBeDisabled();
 });
 
 it("stops refreshing when the host repeatedly returns an elapsed instant", async () => {
@@ -3828,7 +4004,7 @@ it("stops refreshing when the host repeatedly returns an elapsed instant", async
 	await respond("previewAutomation", preview);
 	await act(() => vi.advanceTimersByTimeAsync(5000));
 	expect(previews()).toHaveLength(2);
-	expect(button("Create automation")).toBeDisabled();
+	expect(button("Review")).toBeDisabled();
 	expect(button(/Refresh the preview/)).toBeVisible();
 });
 
@@ -3854,20 +4030,20 @@ it("drops obsolete editor selections and pending requests on recreation before o
 	header("New automation");
 	expect(screen.getByLabelText("Instructions")).toHaveValue("");
 	expect(screen.getByLabelText("Title")).toHaveValue("");
-	expect(button("Create automation")).toBeDisabled();
+	expect(button("Review")).toBeDisabled();
 	expect(api.calls.some(call => ["createAutomation", "updateAutomation"].includes(call.op))).toBe(false);
 });
 
 it.each(["Back", "interrupted", "recreated"])("schedule review checks memory consent after %s", async route => {
 	const api = await startSchedule(reviewCaps);
-	fireEvent.click(button(/^Use memories/));
+	fireEvent.click(button(/^Agent & permissions/));
 	fireEvent.click(screen.getByRole("switch", { name: "Use memories" }));
 	back();
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	await api.respond("previewAutomation", api.preview);
-	expect(button("Create automation")).toBeEnabled();
+	expect(button("Review")).toBeEnabled();
 	if (route !== "Back") {
-		await act(async () => { fireEvent.click(button("Create automation")); });
+		await saveSchedule("Create automation");
 		await api.respond("getAutomationCapabilities", reviewCaps);
 		await api.respond("createAutomation", {}, 504);
 		await api.respond("listAutomations", { automations: [] });
@@ -3887,7 +4063,7 @@ it.each(["Back", "interrupted", "recreated"])("schedule review checks memory con
 		header("Continue automation draft");
 		await act(async () => {});
 	}
-	const action = button(route === "Back" ? "Create automation" : "Retry save");
+	const action = button(route === "Back" ? "Review" : "Retry save");
 	expect(action).toBeDisabled();
 	fireEvent.click(button(/Confirm host memories/));
 	if (route === "Back") {
@@ -3908,7 +4084,8 @@ it("pauses an archived workspace schedule without authorizing resume for the mis
 	api.client.reconciled(0, []);
 	const writes = () => api.calls.filter(call => call.op === "updateAutomation");
 	async function confirm(label: string) {
-		fireEvent.click(button(label));
+		if (label === "Pause") more(label);
+		else fireEvent.click(button(label));
 		const dialog = screen.getByRole("dialog", { name: label + " this automation?" });
 		await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: label })); });
 	}
@@ -3931,8 +4108,10 @@ it("pauses an archived workspace schedule without authorizing resume for the mis
 it.each([[false, false], [true, false], [false, true], [true, true]])("reviews inherited effort and retries a prompt-only project save with checkpoint=%s and continuation=%s", async (checkpoint, continueConversation) => {
 	const api = await openOverview({ deviceEmail: "First", projectId: "same", checkpoint, continueConversation });
 	if (continueConversation) {
-		expect(screen.getByText("Continue conversation")).toBeVisible();
+		fireEvent.click(button("Setup"));
+		expect(button(/^Run context.*Continue conversation/)).toBeVisible();
 		expect(screen.queryByText("No shared history")).toBeNull();
+		fireEvent.click(button("Overview"));
 	}
 	vi.useFakeTimers();
 	const launch = (effort: string) => api.respond("getTaskLaunch", { defaults: {
@@ -3948,8 +4127,8 @@ it.each([[false, false], [true, false], [false, true], [true, true]])("reviews i
 	await api.respond("previewAutomation", { ...api.preview, repositories: [
 		{ name: "__root__", relativePath: ".", remote: "origin", branch: "main" },
 	] });
-	expect(button("Save changes")).toBeEnabled();
-	await act(async () => { fireEvent.click(button("Save changes")); });
+	expect(button("Review")).toBeEnabled();
+	await saveSchedule();
 	if (checkpoint || continueConversation) {
 		const review = screen.getByRole("dialog", { name: "Keep checkpoint?" });
 		if (checkpoint) expect(review).toHaveTextContent("Checkpoint cursor.txt (generation 3) will be kept");
@@ -3998,14 +4177,14 @@ it.each([true, false])("previews a renamed missing file with conversation availa
 	expect(api.calls.findLast(call => call.op === "previewAutomation")?.args.body).toMatchObject({ checkpointName: "replacement.txt" });
 	if (!valid) {
 		await api.respond("previewAutomation", { code: "CHECKPOINT_MISSING", message: "Saved turn missing." }, 409);
-		expect(button("Save changes")).toBeDisabled();
+		expect(button("Review")).toBeDisabled();
 		fireEvent.click(button(/^Run context.*Continue conversation/));
 		expect(screen.getAllByText(/Saved turn missing/).length).toBeGreaterThan(0);
 		expect(button("Clear run context")).toBeVisible();
 		return;
 	}
 	await api.respond("previewAutomation", api.preview);
-	fireEvent.click(button("Save changes"));
+	await saveSchedule();
 	await act(async () => { fireEvent.click(button("Change file handoff")); });
 	await api.respond("getAutomationCapabilities", caps);
 	const patch = api.calls.find(call => call.op === "updateAutomation")?.args.body;
@@ -4037,7 +4216,7 @@ it.each([false, true])("recovers a compaction-only schedule receipt after a newe
 	back();
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	await api.respond("previewAutomation", api.preview);
-	await act(async () => { fireEvent.click(button("Save changes")); });
+	await saveSchedule();
 	const writes = () => api.calls.filter(call => call.op === "updateAutomation");
 	if (on) {
 		expect(screen.getByRole("dialog", { name: "Turn off compaction?" })).toHaveTextContent(/queued runs.*fail before a worker starts/i);
@@ -4071,14 +4250,14 @@ it("recovers a pending model edit when the first conversation turn arrives befor
 	vi.useFakeTimers();
 	fireEvent.click(button("Edit"));
 	await act(async () => {});
-	fireEvent.click(button(/^Codex · Default · First/));
+	fireEvent.click(button(/^Agent & permissions\s*Codex · Default · First/));
 	fireEvent.change(screen.getByLabelText("Model"), { target: { value: "small" } });
 	back();
 	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Keep these edits" } });
 	await act(async () => {});
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	await api.respond("previewAutomation", api.preview);
-	fireEvent.click(button("Save changes"));
+	await saveSchedule();
 	await act(async () => { fireEvent.click(button("Keep checkpoint")); });
 	await api.respond("getAutomationCapabilities", api.caps);
 	const writes = () => api.calls.filter(call => call.op === "updateAutomation");
@@ -4105,7 +4284,7 @@ it("recovers a pending model edit when the first conversation turn arrives befor
 	expect(screen.queryByText("Retry save")).toBeNull();
 	expect(screen.getByLabelText("Instructions")).not.toHaveAttribute("readonly");
 	expect(screen.getByLabelText("Instructions")).toHaveValue("Keep these edits");
-	expect(button("Save changes")).toBeDisabled();
+	expect(button("Review")).toBeDisabled();
 	fireEvent.click(button(/^Run context.*Continue conversation/));
 	expect(button("Choose compatible agent")).toBeEnabled();
 });
@@ -4133,7 +4312,7 @@ it("keeps Continue with a compaction edit when another client switches the sched
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	expect(preview()).toMatchObject({ continueConversation: true, compactAfterSuccess: true });
 	await api.respond("previewAutomation", api.preview);
-	fireEvent.click(button("Save changes"));
+	await saveSchedule();
 	expect(screen.getByRole("dialog", { name: "Change conversation?" })).toHaveTextContent("Compact after each run on");
 	expect(api.calls.some(call => call.op === "updateAutomation")).toBe(false);
 	await act(async () => { fireEvent.click(button("Change conversation")); });
@@ -4152,7 +4331,7 @@ it("accepts the original schedule receipt after a later compaction edit", async 
 	fireEvent.change(screen.getByLabelText("Title"), { target: { value: receipt.displayName } });
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	await api.respond("previewAutomation", api.preview);
-	await act(async () => { fireEvent.click(button("Save changes")); });
+	await saveSchedule();
 	await api.respond("getAutomationCapabilities", api.caps);
 	await api.respond("updateAutomation", {}, 504);
 	const latest = { ...receipt, compactAfterSuccess: true, revision: 3 };
@@ -4180,17 +4359,18 @@ it("shows draft-only access in the timer brief and checkpoint confirmation after
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	await api.respond("previewAutomation", { ...api.preview,
 		workerInstructions: "Use ao work-queue mark-pending", draftOnlyInstructions: "Leave drafts for human review." });
-	const editor = within(screen.getByRole("region", { name: "Automation draft" }));
+	const editor = within(screen.getByRole("dialog", { name: "Edit automation" }));
 	expect(screen.getByText(/pick them up immediately/, { selector: "small" })).toBeVisible();
 	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "New instructions" } });
 	await act(async () => {});
 	expect(screen.getByText(/Drafts only.*2 drafts/, { selector: "small" })).toBeVisible();
-	fireEvent.click(editor.getByRole("button", { name: "Preview full brief" }));
+	fireEvent.click(editor.getByRole("button", { name: "More" }));
+	fireEvent.click(button("Preview full brief"));
 	const brief = screen.getByRole("dialog", { name: "Agent brief" });
 	expect(brief).toHaveTextContent("Leave drafts for human review");
 	expect(brief).not.toHaveTextContent("mark-pending");
 	back();
-	await act(async () => { fireEvent.click(button("Save changes")); });
+	await saveSchedule();
 	const review = screen.getByRole("dialog", { name: "Keep checkpoint?" });
 	expect(review).toHaveTextContent("Drafts only");
 	expect(review).not.toHaveTextContent("pick them up immediately");
@@ -4201,12 +4381,12 @@ it("reviews a memory-only change with a conversation checkpoint", async () => {
 	vi.useFakeTimers();
 	fireEvent.click(button("Edit"));
 	await act(async () => {});
-	fireEvent.click(button(/^Use memories/));
+	fireEvent.click(button(/^Agent & permissions/));
 	fireEvent.click(screen.getByRole("switch", { name: "Use memories" }));
 	back();
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	await api.respond("previewAutomation", api.preview);
-	fireEvent.click(button("Save changes"));
+	await saveSchedule();
 	expect(screen.getByRole("dialog", { name: "Keep checkpoint?" })).toHaveTextContent("already in the conversation");
 	await act(async () => { fireEvent.click(button("Keep checkpoint")); });
 	await api.respond("getAutomationCapabilities", api.caps);
@@ -4222,13 +4402,13 @@ it("clears the conversation checkpoint on a confirmed workspace move", async () 
 	fireEvent.click(button("Edit"));
 	await act(async () => {});
 	await api.respond("getTaskLaunch", launch);
-	fireEvent.click(button(/^same.*Private checkout/));
+	fireEvent.click(button(/^Workspace\s*same · Private checkout/));
 	fireEvent.click(button("No repository"));
 	back();
 	await api.respond("getAutomationCapabilities", api.caps);
 	await act(() => vi.advanceTimersByTimeAsync(300));
 	await api.respond("previewAutomation", api.preview);
-	fireEvent.click(button("Save changes"));
+	await saveSchedule();
 	const review = screen.getByRole("dialog", { name: "Change workspace?" });
 	expect(review).toHaveTextContent("clears the retained conversation");
 	await act(async () => { fireEvent.click(button("Change workspace")); });

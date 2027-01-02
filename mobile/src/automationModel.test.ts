@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { PairedClient } from "./client";
-import { readAutomation, readRun, runResult, versionPage, type Schedule } from "./automationModel";
+import { hostHistory, lastFinishedRun, readAutomation, readRun, runResult, versionPage, type Schedule } from "./automationModel";
 import { capabilities } from "./schedule";
 
 const at = "2026-12-16T22:30:00Z";
@@ -34,6 +34,24 @@ it("requires an assigned result for success and separates cancelled turns from f
 	expect(runResult({ ...run, status: "failed", sessionId: undefined, stage: "spawn" })).toBe("Failed");
 	expect(runResult({ ...run, status: "running", stage: "cleanup" }, "completed")).toBe("Running");
 	expect(runResult({ ...run, status: "pending", held: true })).toBe("Held");
+});
+
+it("selects the last finished run across loaded history without changing schedule order", () => {
+	const manual = { ...run, id: "manual", scheduledFor: "2026-12-16T22:35:00Z", finishedAt: "2026-12-16T22:36:00Z" };
+	const released = { ...run, id: "released", status: "failed" as const, finishedAt: "2026-12-17T08:38:00+10:00" };
+	const active = { ...run, id: "active", status: "running" as const, scheduledFor: "2026-12-16T22:39:00Z" };
+	const history = [active, manual, released];
+	expect(lastFinishedRun(history)).toBe(released);
+	expect(history).toEqual([active, manual, released]);
+	expect(lastFinishedRun([active])).toBeUndefined();
+});
+
+it("uses scheduled time for a last finished run missing its finish time and keeps ties stable", () => {
+	const earlier = { ...run, id: "older", scheduledFor: "2026-12-16T22:25:00Z" };
+	expect(lastFinishedRun([run, earlier])).toBe(run);
+	expect(lastFinishedRun([run, { ...earlier, finishedAt: at }])).toBe(run);
+	const later = { ...earlier, finishedAt: "2026-12-16T22:31:00Z" };
+	expect(lastFinishedRun([run, later])).toBe(later);
 });
 
 it("keeps legacy settings absent and accepts the session assigned after dispatch", async () => {
@@ -85,5 +103,32 @@ it("reconciles workspace changes only for the same scheduled worker instance", a
 	for (const patch of [{ createdAt: "2026-12-17T22:30:00Z" }, { id: "other" }, { kind: "orchestrator" },
 		{ target: "project" }, { target: "standalone" }, { revision: 0 }]) {
 		await expect(readAutomation(api({ automation: { ...moved, ...patch } }), signal, target)).rejects.toMatchObject({ failure: "MALFORMED" });
+	}
+});
+
+it("validates the owner of every cross-project run and its frozen settings", async () => {
+	const other = { ...run, automationId: "digest" };
+	const page = api({ runs: [run, other], nextCursor: "Mg" });
+	expect(await hostHistory(page, signal, "")).toEqual({ rows: [run, other], cursor: "Mg" });
+	await expect(hostHistory(api({ runs: [run, { ...other, automationId: "../other" }] }), signal, ""))
+		.rejects.toMatchObject({ failure: "MALFORMED" });
+	const owner = { automationId: run.automationId };
+	const detail = { run, settings: { ...settings, projectId: "lab-0", target: "worktree" }, turn };
+	expect(await readRun(api(detail), signal, owner, run)).toEqual(detail);
+	for (const patch of [{ run: other }, { settings: { ...settings, automationId: other.automationId } }, { settings: { ...settings, target: "unknown" } }]) {
+		await expect(readRun(api({ ...detail, ...patch }), signal, owner, run)).rejects.toMatchObject({ failure: "MALFORMED" });
+	}
+});
+
+it("accepts project run summaries across the host while enforcing any supplied owner", async () => {
+	const owner = { automationId: run.automationId };
+	const version = { ...settings, target: "project", projectId: "lab-0" };
+	const detail = { run, settings: version, turn };
+	expect(await readRun(api(detail), signal, owner, run)).toEqual(detail);
+	expect(await readRun(api(detail), signal, { ...owner, projectId: version.projectId }, run)).toEqual(detail);
+	await expect(readRun(api(detail), signal, { ...owner, projectId: "lab-1" }, run)).rejects.toMatchObject({ failure: "MALFORMED" });
+	for (const projectId of ["", "../other"]) {
+		await expect(readRun(api({ ...detail, settings: { ...version, projectId } }), signal, owner, run))
+			.rejects.toMatchObject({ failure: "MALFORMED" });
 	}
 });

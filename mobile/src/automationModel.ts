@@ -44,10 +44,14 @@ export function validDefinition(row: Automation) {
 		(row.latestRun === undefined || validRun(row.latestRun));
 }
 
-function validVersion(row: AutomationVersion, target: Schedule) {
-	return row && row.automationId === target.automationId && (row.target === "worktree" ? !!row.projectId && row.kind === "worker" :
-		row.target === "standalone" ? row.projectId === "" && row.kind === "worker" : row.projectId === target.projectId) &&
-		Number.isSafeInteger(row.revision) && row.revision > 0 && date(row.savedAt) && validSettings(row);
+function validVersion(row: AutomationVersion, target: { automationId: string; projectId?: string }) {
+	if (!row || row.automationId !== target.automationId || !Number.isSafeInteger(row.revision) ||
+		row.revision <= 0 || !date(row.savedAt) || !validSettings(row)) return false;
+	// Scheduled workers can change workspaces. Project and legacy versions stay bound to their owner.
+	if (row.target === "worktree") return !!row.projectId && row.kind === "worker";
+	if (row.target === "standalone") return row.projectId === "" && row.kind === "worker";
+	return (!row.target || row.target === "project" && !!row.projectId) &&
+		(target.projectId === undefined || row.projectId === target.projectId);
 }
 
 const malformed = (operation: string) => new HostError(operation, 0, undefined, undefined, "MALFORMED");
@@ -107,7 +111,7 @@ export function useConversationSource(client?: PairedClient, row?: Automation) {
 
 export type RunPin = NonNullable<Schedule["run"]>;
 
-export async function readRun(api: PairedClient, signal: AbortSignal, target: Schedule, pin: RunPin) {
+export async function readRun(api: PairedClient, signal: AbortSignal, target: { automationId: string; projectId?: string }, pin: RunPin) {
 	const { automationId } = target;
 	const { body } = await api.read("getAutomationRun", { automationId, runId: pin.id }, signal);
 	const { run, turn, settings, brief } = body;
@@ -137,6 +141,21 @@ export async function readRun(api: PairedClient, signal: AbortSignal, target: Sc
 export type Outcome = NonNullable<AutomationDetailRecord["turn"]>["outcome"];
 export function terminalRun(row: AutomationRun) {
 	return ["completed", "failed", "cancelled", "skipped"].includes(row.status);
+}
+
+// History is ordered by schedule. A released occurrence can finish after a newer manual run.
+export function lastFinishedRun(rows: AutomationRun[]) {
+	let last: AutomationRun | undefined;
+	let latest = -Infinity;
+	for (const row of rows) {
+		if (!terminalRun(row)) continue;
+		const time = Date.parse(row.finishedAt ?? row.scheduledFor);
+		if (time > latest) {
+			latest = time;
+			last = row;
+		}
+	}
+	return last;
 }
 
 export function runResult(row: AutomationRun, outcome?: Outcome) {
@@ -218,21 +237,22 @@ export function scheduleClock(timeZone: string, seconds = false) {
 	}
 }
 
-// History only supplies lifecycle status. Resolve historical zones and turn
-// outcomes two at a time, leaving two native slots free for navigation.
+// History only supplies lifecycle status. Resolve turn outcomes two at a
+// time, leaving two native slots free for navigation.
 // Retain excerpts only for the loaded occurrences on this connection.
-type Summary = { projectId?: string; repositories?: AutomationDetailRecord["run"]["repositories"]; sessionId?: string; outcome?: Outcome; text?: string; zone?: string; missing?: boolean;
+type Summary = { name?: string; projectId?: string; sessionId?: string; outcome?: Outcome; text?: string; missing?: boolean;
 	files?: NonNullable<AutomationDetailRecord["turn"]>["artifacts"] };
-const summaryKey = (row: AutomationRun) => JSON.stringify([row.id, row.scheduledFor, row.revision, row.sessionId,
+type SummaryRow = AutomationRun & { automationId?: string };
+const summaryKey = (row: SummaryRow) => JSON.stringify([row.automationId, row.id, row.scheduledFor, row.revision, row.sessionId,
 	row.status, row.finishedAt, row.errorMessage, row.stage, row.held, row.startedAt]);
-export function useRunResults(client: PairedClient | undefined, target: Schedule, rows: AutomationRun[], enabled: boolean) {
+export function useRunResults(client: PairedClient | undefined, target: Schedule | undefined, rows: SummaryRow[], enabled: boolean) {
 	const [snapshot, save] = useState<{ signal: AbortSignal; continuity: number; values: Map<string, Summary> }>();
 	const continuity = client?.continuity;
 	const values = snapshot && snapshot.signal === client?.signal && snapshot.continuity === continuity ? snapshot.values : undefined;
 	const keys = JSON.stringify(rows.map(summaryKey));
 	const [attempt, retry] = useState(0);
 	useEffect(() => {
-		if (!enabled || !client || continuity === undefined) return;
+		if (!enabled || !client || continuity === undefined || !rows.length) return;
 		const controller = new AbortController();
 		const { signal } = controller;
 		const results = new Map<string, Summary>();
@@ -243,13 +263,16 @@ export function useRunResults(client: PairedClient | undefined, target: Schedule
 			results.set(key, known);
 			return false;
 		});
-		async function read(api: PairedClient, row: AutomationRun) {
+		async function read(api: PairedClient, row: SummaryRow) {
 			const key = summaryKey(row);
 			try {
-				const { run, turn, settings } = await readRun(api, signal, target, row);
+				const owner = target ?? (row.automationId && { automationId: row.automationId });
+				if (!owner) throw malformed("getAutomationRun");
+				const { run, turn, settings } = await readRun(api, signal, owner, row);
 				const text = turn?.error || row.errorMessage || turn?.answer;
-				results.set(key, { projectId: settings?.projectId, repositories: run.repositories, sessionId: run.sessionId, outcome: turn?.outcome, zone: settings?.timezone,
-					files: reports(turn?.artifacts, run, settings?.checkpointName), text: text?.trim().slice(0, 240) });
+				results.set(key, { name: settings?.displayName, outcome: turn?.outcome,
+					...(target && { projectId: settings?.projectId, sessionId: run.sessionId,
+						files: reports(turn?.artifacts, run, settings?.checkpointName), text: text?.trim().slice(0, 240) }) });
 			} catch {
 				results.set(key, { missing: true });
 			}
@@ -266,5 +289,5 @@ export function useRunResults(client: PairedClient | undefined, target: Schedule
 		void resolve(client, continuity);
 		return () => controller.abort();
 	}, [client, continuity, keys, attempt, enabled]);
-	return { summary: (row: AutomationRun) => values?.get(summaryKey(row)), retry: () => retry(n => n + 1) };
+	return { summary: (row: SummaryRow) => values?.get(summaryKey(row)), retry: () => retry(n => n + 1) };
 }

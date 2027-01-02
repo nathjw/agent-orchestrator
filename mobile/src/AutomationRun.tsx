@@ -4,23 +4,24 @@ import { frozenAttempt } from "../../packages/product-ui/src/workflow-source";
 import { frozenMerge } from "../../packages/product-ui/src/automation-merge";
 import { ConversationEvidence, FileEvidence } from "../../packages/product-ui/src/ScheduleContext";
 import { DraftReceipts } from "../../packages/product-ui/src/DraftReceipts";
-import { staleGrant, queueWait, changedDraft, currentDraft, deletedDraft, type Receipt } from "../../packages/product-ui/src/schedule-drafts";
+import { runDraftPermission, staleGrant, queueWait, changedDraft, currentDraft, deletedDraft, type Receipt } from "../../packages/product-ui/src/schedule-drafts";
 import { itemTitle, readItem, readQueue } from "./queue";
 import { useRefreshRead } from "./Pull";
 import { itemRoute } from "./QueueRow";
-import { pinLabel, readablePin, reports, saveFailureLabel, type FilePin } from "../../packages/product-ui/src/schedule-file";
+import { pinLabel, readablePin, reports, type FilePin } from "../../packages/product-ui/src/schedule-file";
 import { useEvidence } from "./Evidence";
 import { denied, unexpectedApproval } from "../../packages/product-ui/src/automation-control";
 import { setupFailure } from "../../packages/product-ui/src/schedule-workspace";
+import { elapsed, runOrigin, StatusLine } from "./AutomationRows";
 import { Checkouts } from "./ScheduleSettings";
 import { useLayoutEffect, useState } from "react";
-import { ChevronRight, CircleAlert, CircleCheck, CircleStop, Clock, FileText, History, Info, ListChecks, MessageSquare } from "lucide-react";
+import { ChevronRight, Clock, FileText, History, Info, ListChecks, MessageSquare } from "lucide-react";
 import { bridgeIdentifier, readRun, runResult, scheduleClock, terminalRun, type RunPin, type Schedule } from "./automationModel";
 import { HostError, type Automation, type AutomationDetailRecord, type AutomationRun, type PairedClient } from "./client";
 import { instance, taskRoute, useLive, valid, type Query } from "./discovery";
 import type { Host } from "./hosts";
 import type { Navigation } from "./Shell";
-import { ScreenHeader } from "./Header";
+import { HeaderOptions, ScreenHeader } from "./Header";
 import { QueryState } from "./TaskList";
 import { Sheet } from "./Surface";
 import { capitalise, Disclosure, Fact, join } from "./WorkFacts";
@@ -52,13 +53,8 @@ export function runStatus(row: AutomationRun) {
 	return row.status === "completed" ? "Completed · Session ended" : capitalise(row.status);
 }
 
-export function elapsed(row: AutomationRun) {
-	if (!row.finishedAt || !row.startedAt) return;
-	const seconds = Math.floor((Date.parse(row.finishedAt) - Date.parse(row.startedAt)) / 1000);
-	return seconds < 0 ? undefined : (seconds >= 60 ? Math.floor(seconds / 60) + "m " : "") + seconds % 60 + "s";
-}
-
-export function RunLinks({ row, project, client, source, changed, open, files, openFile }: {
+export function RunLinks({ row, project, client, source, changed, open, files, openFile, reportsOnly }: {
+	reportsOnly?: boolean;
 	row: AutomationRun; project: string; client?: PairedClient; source?: HTMLButtonElement;
 	openFile?: (file: Artifact) => void; changed?: boolean; open: Navigation["open"]; files?: NonNullable<AutomationDetailRecord["turn"]>["artifacts"];
 }) {
@@ -80,7 +76,7 @@ export function RunLinks({ row, project, client, source, changed, open, files, o
 		if (linked.verified && linked.value && !pinned) pin(instance(linked.value));
 	}, [linked.verified, linked.value]);
 	return <>
-		{files && files.length > 0 && <RunFiles scope={scope} files={files} openFile={openFile}
+		{files && files.length > 0 && <RunFiles scope={scope} compact={reportsOnly} files={files} openFile={openFile}
 			client={linked.verified ? client : undefined} owner={linked.verified ? linked.value : undefined} />}
 		{changed ? <p role="alert">The run changed. Close this record and choose the run again.</p> :
 			!sessionId ? <p>No session link is available for this run.</p> :
@@ -89,7 +85,7 @@ export function RunLinks({ row, project, client, source, changed, open, files, o
 			linked.error?.status === 404 || linked.error?.status === 410 ?
 				<p role="alert">The linked session is unavailable on this host. The run record is still here.</p> :
 				<ReadStatus query={linked} client={client} name="linked session" />}
-		{linked.verified && linked.value && <button className="task-row secondary" data-anchor="session" data-destination={sessionId} data-created={linked.value.createdAt} onClick={event => {
+		{!reportsOnly && linked.verified && linked.value && <button className="task-row secondary" data-anchor="session" data-destination={sessionId} data-created={linked.value.createdAt} onClick={event => {
 			if (linked.value && client && !client.signal.aborted && linked.continuity === client.continuity) open(taskRoute(linked.value), source ?? event.currentTarget, project);
 		}}><MessageSquare /><span>Open linked session<small>{sessionId}</small></span><ChevronRight /></button>}
 	</>;
@@ -116,13 +112,6 @@ export function RunSheet({ row, definition, host, client, changed, close, open, 
 	</Sheet>;
 }
 
-export function ResultIcon({ result }: { result: string }) {
-	if (result === "Succeeded") return <CircleCheck className="schedule-success" />;
-	if (result === "Failed" || result === saveFailureLabel) return <CircleAlert className="danger" />;
-	if (result === "Cancelled") return <CircleStop />;
-	return <Clock />;
-}
-
 function Timeline({ run, settings, turn }: AutomationDetailRecord) {
 	const zone = settings?.timezone || undefined;
 	const time = scheduleClock(zone ?? "UTC", true);
@@ -135,7 +124,7 @@ function Timeline({ run, settings, turn }: AutomationDetailRecord) {
 		{ name: "Run finished", at: run.finishedAt },
 	].filter(event => event.at).sort((a, b) => Date.parse(a.at!) - Date.parse(b.at!));
 	return <>
-		<strong className="schedule-instructions" data-anchor="timeline">What happened</strong>
+
 		<small>{join(zone ?? "UTC · Original zone unknown", !!run.revision && "v" + run.revision,
 			run.attemptCount ? "Attempt " + run.attemptCount : "No attempts recorded")}</small>
 		<dl className="review-facts">
@@ -156,7 +145,8 @@ export function savedFileReader(client: PairedClient | undefined, project: strin
 	};
 }
 
-export function RunInspector({ target, pin, client, nav, host, name, refresh, status, controls, draftHostId, current }: {
+export function RunInspector({ target, pin, client, nav, host, name, refresh, status, controls, draftHostId, current, edit }: {
+	edit?: () => void;
 	current?: Automation;
 	draftHostId?: string;
 	controls?: (detail: AutomationDetailRecord, current: boolean) => React.ReactNode;
@@ -166,6 +156,8 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 	const scope = { project: target.projectId, form: "automation/run", instance: target.automationId, agent: pin.id,
 		version: JSON.stringify([target.createdAt, pin.scheduledFor, pin.revision]) };
 	const evidence = useEvidence(scope, client, true);
+	const [timeline, toggleTimeline] = useView(scope, "timeline", false);
+	const [commits, toggleCommits] = useView(scope, "commits", false);
 	const [diagnostics, expand] = useView(scope, "diagnostics", false);
 	const [brief, show] = useState(false);
 	const [full, readAll] = useView(scope, "full", false);
@@ -187,24 +179,40 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 	const blocked = run?.status === "failed" && !run.sessionId && !run.startedAt && run.stage === "spawn";
 	const finished = run && terminalRun(run);
 	return <>
-		<ScreenHeader title={"Run " + pin.id} notice={join(host.label, settings?.displayName ?? name)} />
+		<ScreenHeader title="Run details" notice={join(host.label, settings?.displayName ?? name)} />
+		<HeaderOptions more>
+			<button className="ghost" onClick={() => nav.open({ kind: "automation", automationId: target.automationId,
+				projectId: target.projectId, createdAt: target.createdAt })}><History />View automation</button>
+		</HeaderOptions>
 		<ReadingPane scope={scope} label="Run details" refresh={() => Promise.all([refresh(), query.refreshIfIdle()])}>
 			{status}
 			{(client || detail) && <ReadStatus query={query} client={client} name="run details" />}
 			{detail && run && result && <section className="schedule-detail">
-				<strong className="schedule-result" data-anchor="result"><ResultIcon result={result} />
-					{join(result, elapsed(run), !!run.revision && "v" + run.revision)}</strong>
-				{blocked && <strong>Launch blocked before a session started</strong>}
-				{run.held && <p>This match was held when paused.</p>}
+				<section className="automation-heading" data-anchor="result">
+					<div className="automation-line"><StatusLine result={result === "Completed" ? "Outcome unknown" : result}
+						note={!!run.revision ? "v" + run.revision : undefined} /><small>{elapsed(run)}</small></div>
+					<strong>{interaction ? "Approval denied" : blocked ? "Launch blocked before a session started" :
+						run.held ? "Held when paused" : error?.split("\n")[0].slice(0, 180) ||
+						(result === "Running" ? "Agent working" : settings?.displayName || name || "Run " + pin.id)}</strong>
+					<small>{join(scheduleClock(settings?.timezone || "UTC")(run.scheduledFor), settings?.timezone || "UTC", runOrigin(run))}</small>
+				</section>
+				{blocked && error && <p className="schedule-error">{error.split("\n")[0].slice(0, 180)}</p>}
+				{run.held && <p>Release using the current settings or skip this run permanently. Scheduled work waits until you resume.</p>}
+				{result === "Cancelled" && <p>This attempt ended. Earlier actions may have completed.</p>}
+				{result === "Running" && <p>Results will appear when the agent finishes.</p>}
 				{result === "Completed" && <p>Session ended. Original outcome unknown.</p>}
 				{run.stage && run.stage !== "completed" && <p>Stage · {capitalise(run.stage)}</p>}
 				{turn && !finished && <p>Agent outcome · {capitalise(turn.outcome)}. The run has not finished.</p>}
-				{error && !interaction && <div className="schedule-error">{error.split("\n")[0].slice(0, 180)}</div>}
+				{edit && result === "Failed" && <button className="ghost" onClick={edit}>Review automation settings</button>}
 				{interaction && <p>{denied}</p>}
+				{settings?.draftGrant && run.markPendingOverride != null && <p>{runDraftPermission(settings, run)}</p>}
 				{grantNotice && <p className="request-notice">{grantNotice}</p>}
 				<Proposals key={JSON.stringify([run.id, settings?.draftGrant?.projectId])} detail={detail}
 					hostId={draftHostId} nav={nav} client={query.verified ? client : undefined} />
-				{controls?.(detail, query.verified && !query.loading)}
+				{!!detail.drafts?.length && settings && <details className="automation-expand">
+					<summary>Permission at creation</summary>
+					<VersionFacts row={settings} run={run} effective={turn?.effectiveApprovalMode} />
+				</details>}
 				{retry && <>
 					<strong>Retry of {run.retryOf} · {retry.priorStatus}</strong>
 					<p>{retry.priorEffects} · {retry.priorArtifactCount} registered artifacts</p>
@@ -220,18 +228,25 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				</> : finished && <small>No answer recorded.</small>}
 				{turn?.truncated && <p>The host saved only part of this answer.</p>}
 				{setup && <p className="schedule-error">{setup}</p>}
-				<Checkouts project={owner} rows={run.repositories} pinned />
+				<RunLinks row={run} project={owner} client={query.verified ? client : undefined} open={nav.open} files={reports(turn?.artifacts, run, settings?.checkpointName)} />
 				{merge && <p className="merged">Merged · {merge}</p>}
 				<ConversationEvidence run={run} settings={settings} />
 				<FileEvidence run={run} name={settings?.checkpointName} reader={savedFileReader(query.verified ? client : undefined, owner, evidence.open)} />
-				<RunLinks row={run} project={owner} client={query.verified ? client : undefined} open={nav.open} files={reports(turn?.artifacts, run, settings?.checkpointName)} />
 				{run && <LinearEvidence evidence={frozenLinear(run, detail.brief)} />}
 				{settings?.trigger?.source === linearSource && <small className="schedule-prompt">{linearRule(settings.trigger)}</small>}
 				{attempt && <div className="schedule-prompt attempt-reference">{attempt}</div>}
-				<Timeline {...detail} />
-				{settings ? <VersionFacts row={settings} run={run} effective={turn?.effectiveApprovalMode} /> : <p>Historical settings unavailable. The original model and instructions are unknown.</p>}
-				{(detail.brief || settings) && <button className="ghost" data-anchor="brief" onClick={() => show(true)}>
+				<strong>Run details</strong>
+				{!settings && <p>Historical settings unavailable. The original model and instructions are unknown.</p>}
+				{(detail.brief || settings) && <button className="task-row secondary" data-anchor="brief" onClick={() => show(true)}>
 					<FileText />{detail.brief ? "Agent brief" : "Saved instructions"}{!!run.revision && " · v" + run.revision}</button>}
+				<details className="automation-expand" open={timeline} onToggle={e => toggleTimeline(e.currentTarget.open)}>
+					<summary><History />What happened</summary>
+					<Timeline {...detail} />
+				</details>
+				{!!run.repositories?.length && <details className="automation-expand" open={commits} onToggle={e => toggleCommits(e.currentTarget.open)}>
+					<summary>Pinned base commits</summary>
+					<Checkouts project={owner} rows={run.repositories} pinned />
+				</details>}
 				<Disclosure technical open={diagnostics} toggle={() => expand(!diagnostics)}>
 					<dl className="review-facts">
 						<Fact icon={History} name="Run ID">{run.id}</Fact>
@@ -256,6 +271,7 @@ export function RunInspector({ target, pin, client, nav, host, name, refresh, st
 				</Sheet>}
 			</section>}
 		</ReadingPane>
+		{detail && <div className="automation-footer">{controls?.(detail, query.verified && !query.loading)}</div>}
 		{evidence.viewer}
 	</>;
 }

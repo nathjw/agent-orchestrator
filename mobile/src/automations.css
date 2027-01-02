@@ -1,20 +1,11 @@
-.schedules { gap: .5rem; padding: .5rem; }
-.schedules > label { display: flex; align-items: center; gap: .75rem; color: var(--muted-foreground); }
-.schedules select { flex: 1; min-height: 48px; }
-.schedules h3 { margin: .5rem .5rem 0; font-size: .875rem; color: var(--muted-foreground); font-weight: 500; }
 .schedule-empty { display: grid; justify-items: center; text-align: center; gap: 1rem; margin: 12vh auto 0; max-width: 19rem; }
 .schedule-empty > svg { width: 2rem; height: 2rem; color: var(--muted-foreground); }
-.schedule-empty strong, .next-schedule strong { font-size: 1.25rem; }
+.schedule-empty strong { font-size: 1.25rem; }
 .schedule-empty button { width: fit-content; }
 .schedule-rows { border-radius: .875rem; background: var(--card); }
 .schedule-rows .task-row > span { flex: 1; }
 .schedule-rows .task-row:last-child { border-bottom: 0; }
 .schedule-rows .task-row .danger { color: var(--red); background: none; }
-.schedules .task-row > svg { background: var(--sidebar); padding: .375rem; border-radius: .5rem; width: 2rem; height: 2rem; }
-.schedule-detail { max-width: 46rem; margin-inline: auto; }
-.next-schedule { background: var(--card); padding: var(--pad); border: 1px solid var(--border); border-radius: .875rem; gap: .5rem; }
-.next-schedule > span { display: flex; gap: .5rem; align-items: center; font-size: .875rem; }
-.schedule-instructions { border-top: 1px solid var(--border); padding-top: var(--pad); }
 .schedule-prompt { white-space: pre-wrap; }
 
 .editor-summaries { flex: none; }
@@ -34,28 +25,19 @@
 .automation-days button[aria-pressed="true"] { border-color: var(--blue); background: var(--selected); color: var(--blue); }
 .automation-instant { display: flex; align-items: center; gap: .5rem; }
 .automation-instant svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
-.editor:has(.editor-summaries) > .sheet-content > .actions button:last-child { flex-grow: 1.65; }
-.automation-pause { padding: 0 .875rem .875rem; }
 
-.schedule-change { display: grid; gap: .5rem; }
-.schedule-result { display: flex; align-items: center; gap: .5rem; }
+.schedule-change { display: grid; gap: .5rem; border-radius: .875rem; background: var(--card); padding: .875rem; }
 .schedule-detail svg.schedule-success { color: var(--green); }
-.schedule-result svg.danger { color: var(--red); background: none; }
 .schedule-error { background: var(--card); padding: .75rem; border-radius: .75rem; overflow-wrap: anywhere; }
 .schedule-detail .markdown-body { min-width: 0; line-height: 1.55; overflow-wrap: anywhere; }
 .schedule-detail .markdown-body :is(pre, .table-scroll) { overflow-x: auto; }
-.schedule-detail .review-tabs button { border: 1px solid var(--border); color: inherit; min-width: 48px; }
-.schedule-detail .review-tabs button[aria-pressed=true] { color: var(--blue); border-color: currentColor; }
 .schedule-detail .markdown-body p { color: var(--foreground); font-size: 1rem; }
-.schedule-detail .schedule-waiting span { flex: 1; }
 .schedule-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
-.setting-summary + .setting-summary { border-top: 1px solid var(--border); }
 .brief-settings .setting-group:has(.direct-fields) { background: transparent; }
 .brief-settings .direct-fields { grid-template-columns: minmax(0, 1fr); padding: 0 0 1rem; }
 .direct-fields .memory-choice { padding: 0 .875rem .75rem; background: var(--card); border-radius: .875rem; }
 .direct-fields :is(input, select, button) { min-height: 48px; }
-.direct-fields + div, .direct-fields + div + div { background: var(--card); }
 
 .schedule-target { display: flex; gap: .5rem; flex-wrap: wrap; }
 .schedule-target button { min-height: 48px; border: 1px solid var(--border); color: inherit; }
@@ -67,24 +49,106 @@
 .invocation-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .invocation-actions button { flex: 1 1 8rem; min-height: 48px; min-width: 48px; }
 
-.event-rule { display: grid; grid-template-columns: minmax(0, 1fr); gap: .875rem; padding-top: .875rem; border-top: 1px solid var(--border); }
-.event-rule button { justify-self: start; }
-.setting-fields:has([data-anchor="Trigger"]) { grid-template-columns: minmax(0, 1fr); }
-.setting-fields:has([data-anchor="Trigger"]) :is(button, input, select) { min-height: 48px; min-width: 48px; }
-.event-check { display: grid; gap: .375rem; padding: var(--pad); overflow-wrap: anywhere; }
-.event-check .automation-instant .merged, .event-check .merge-warning {
-	background: color-mix(in srgb, currentColor 11%, transparent);
-	border-radius: .625rem; padding: .25rem .5rem; font-size: .875rem;
-}
-.event-check .merge-warning { color: var(--amber); padding: .75rem; }
-.event-check + .event-check { border-top: 1px solid var(--border); }
-.event-check button { justify-content: start; min-height: 48px; text-align: left; overflow-wrap: anywhere; }
+
 .task-row.sample-result { display: flex; align-items: center; gap: .75rem; justify-content: start; overflow-wrap: anywhere; }
 .task-row.sample-result svg.schedule-success { color: var(--green); }
 
 .event-sources button { min-height: 48px; }
-.event-sources .next-schedule { overflow-wrap: anywhere; }
 .event-sources .task-row span { flex: 1; }
 .attempt-reference { user-select: text; overflow-wrap: anywhere; }
 
 details.attempt-reference summary { min-height: 48px; display: flex; align-items: center; color: var(--blue); }
+
+.automation-tabs button { flex: 1 0 0; min-width: max(48px, 5rem); }
+.automation-line, .automation-filters, .automation-filters > div, .automation-segments, .automation-footer {
+	display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+}
+.automation-filters { font-size: .875rem; gap: .75rem; }
+.automation-filters > div { position: relative; min-width: 0; }
+.automation-filters > div:last-child { flex-shrink: 0; max-width: 48%; }
+.automation-filters > div label { min-width: 0; }
+.automation-filters select {
+	width: auto; max-width: 100%; text-overflow: ellipsis; margin: 0; padding: 0 1.25rem 0 1.375rem; min-height: 48px; background: transparent;
+	appearance: none; border: 0; font-size: .875rem;
+}
+.automation-filters svg, .automation-line svg { color: currentColor; width: 1rem; height: 1rem; }
+.automation-filters > div svg { position: absolute; pointer-events: none; color: var(--muted-foreground); }
+.automation-filters > div svg:last-child { right: 0; width: .875rem; }
+.automation-filters > button.ghost, .automation-line > button.ghost {
+	padding: .25rem 0; gap: .375rem; font-size: .875rem; line-height: 1.4;
+}
+.automation-filters > button.ghost { color: inherit; }
+.automation-filters small { font-size: .8125rem; text-align: end; }
+.schedules, .schedule-detail { margin-inline: auto; max-width: 46rem; width: 100%; font-size: .9375rem; gap: .75rem; }
+.schedules { padding: 0 .25rem; gap: .5rem; }
+.schedules h3 { font-weight: 600; font-size: .9375rem; margin: .625rem .125rem 0; }
+.schedules h3 small { margin-left: .25rem; font-weight: 400; }
+.automation-filters + h3 { margin-top: 0; }
+.schedule-rows { box-shadow: 0 0 0 1px var(--border); }
+.schedule-rows > .task-row {
+	display: flex; align-items: center; gap: .625rem; padding: .6875rem .75rem; border-radius: 0;
+	outline-offset: -3px; line-height: 1.4; min-height: 48px;
+}
+.schedule-rows .task-row:first-child { border-start-start-radius: .875rem; border-start-end-radius: .875rem; }
+.schedule-rows .task-row:last-child { border-end-start-radius: .875rem; border-end-end-radius: .875rem; }
+.schedule-rows .task-row > svg:first-child { width: 1.2rem; color: var(--blue); }
+.schedule-rows .task-row > svg:last-child { width: .9375rem; color: var(--muted-foreground); }
+.schedule-rows .task-row > svg.automation-icon {
+	background: var(--sidebar); padding: .5rem; border-radius: .625rem; width: 2.125rem; height: 2.125rem;
+}
+.schedule-rows .task-row > svg.automation-icon:not(.active) { color: var(--muted-foreground); }
+.task-row small.automation-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.automation-status { display: block; font-size: .8125rem; font-weight: 400; color: var(--muted-foreground); }
+.task-row .automation-status { margin-top: .1875rem; }
+.automation-status > span:first-child { display: inline-flex; vertical-align: bottom; gap: .3125rem; align-items: center; font-weight: 500; }
+.automation-status > span > svg, .task-row .automation-status > span > svg { width: .9375rem; height: .9375rem; color: inherit; }
+.automation-line > small { flex: none; max-width: 36%; }
+.automation-line:has(> button) { flex-wrap: wrap; margin-block: -.375rem; }
+.automation-heading { display: grid; gap: .375rem; padding: .375rem .125rem .625rem; }
+.automation-heading > strong { font-size: 1.25rem; line-height: 1.27; letter-spacing: -.025em; }
+.automation-heading > small { font-size: .875rem; }
+.automation-warning, .automation-review { display: grid; gap: .5rem; background: var(--card); padding: .875rem; border-radius: .875rem; }
+.automation-warning { color: var(--amber); background: color-mix(in srgb, var(--amber) 9%, transparent); }
+.automation-warning > :is(.task-row, .schedule-rows) { color: var(--foreground); }
+.automation-segments { gap: .25rem; }
+.automation-segments button { flex: 1; padding: .375rem; background: transparent; border: 1px solid var(--border); color: inherit; font-size: .875rem; }
+.automation-segments button[aria-pressed=true] { color: var(--blue); background: var(--selected); border-color: currentColor; }
+.automation-expand { padding: 0 .75rem; border-radius: .875rem; background: var(--card); overflow-wrap: anywhere; }
+.automation-expand[open] { padding-bottom: .875rem; }
+.automation-expand summary { cursor: pointer; min-height: 48px; padding-block: .8125rem; font-weight: 500; }
+.automation-expand summary svg { vertical-align: middle; margin-right: .5rem; color: var(--blue); width: 1.125rem; }
+.automation-expand[open] > :not(summary) { margin-top: .375rem; }
+.automation-footer:has(> :not(dialog)) {
+	flex: none; border-top: 1px solid var(--border); padding: .625rem .875rem;
+	background: var(--sidebar); max-height: 45%; overflow: auto; flex-wrap: wrap;
+}
+.automation-footer:empty { display: none; }
+.automation-footer > button { flex: 1 1 7rem; padding: .5rem; }
+.automation-footer > .invocation-actions { flex: 1.2 1 8rem; }
+.automation-footer button { font-size: .9375rem; gap: .5rem; }
+.automation-footer svg { width: 1.125rem; }
+.automation-footer > p { width: 100%; }
+
+.schedule-detail .action-list { background: var(--card); border-radius: .875rem; }
+.editor-summaries > strong { display: block; margin: .375rem 0 .625rem; font-size: .9375rem; }
+.editor-summaries .setting-summary > span > small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.brief-settings .setting-fields.direct-fields { padding: 0; }
+.direct-fields .automation-line > button { min-height: 48px; }
+.sheet-content:has(> .sheet-body .direct-fields) > .actions { border-top: 1px solid var(--border); padding: .625rem .875rem; }
+
+.automation-facts { margin: 0; background: var(--card); border-radius: .875rem; font-size: .875rem; }
+.automation-facts > div { display: flex; gap: .875rem; justify-content: space-between; padding: .75rem; }
+.automation-facts > div + div { border-top: 1px solid var(--border); }
+.automation-facts dt { color: var(--muted-foreground); flex-shrink: 0; max-width: 45%; }
+.automation-facts dd { text-align: end; margin: 0; }
+.schedule-rows details + details { border-top: 1px solid var(--border); }
+.schedule-rows .sample-result { cursor: pointer; border: 0; }
+
+.sheet .bar.back-heading { justify-content: start; padding-inline: 2px; gap: .375rem; }
+.sheet .bar.back-heading button { color: inherit; }
+.sheet .bar.back-heading h2 { flex: 1; }
+.sheet-body .next-schedule { display: grid; gap: .75rem; overflow-wrap: anywhere; }
+.sheet-body .next-schedule > div { background: var(--card); border-radius: .875rem; padding: .75rem; }
+.sheet-body .next-schedule > button { border: 1px solid var(--border); }
+.automation-review .setting-switch { padding-inline: 0; }
+.automation-review .setting-switch + small { margin: 0; }

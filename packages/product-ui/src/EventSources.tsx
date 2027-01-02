@@ -8,12 +8,14 @@ type Consumer = { id: string; displayName: string; enabled: boolean; trigger?: {
 type Props<T extends Consumer> = {
 	owner?: object; entries: Entry[]; items: T[]; current: boolean; refresh: () => void;
 	check: (source: typeof linearSource | typeof workflowSource | Opening["source"], scope: string, gaps?: number) => Promise<Health>;
+	single?: boolean;
+	present?: (source: Entry["source"], name: string, status: string, detail: ReactNode) => ReactNode;
 	consumer: (item: T) => ReactNode;
 	button: (label: string, click: () => void, disabled: boolean) => ReactNode;
 	confirm: (description: string, cancel: () => void, proceed: () => void, disabled: boolean) => ReactNode;
 };
 
-function Source<T extends Consumer>({ entry: { source, health }, owner, items, current, check, refresh, consumer, button, confirm }: Props<T> & { entry: Entry }) {
+function Source<T extends Consumer>({ entry: { source, health }, owner, items, current, check, refresh, consumer, button, confirm, present }: Props<T> & { entry: Entry }) {
 	const [review, setReview] = useState<string>();
 	const [busy, setBusy] = useState(false);
 	const [feedback, setFeedback] = useState<{ status?: string; text: string }>();
@@ -55,11 +57,12 @@ function Source<T extends Consumer>({ entry: { source, health }, owner, items, c
 			setBusy(false);
 		}
 	}
-	return <section className="next-schedule space-y-2 rounded-xl border bg-muted/50 p-4">
-		<h3 className="font-semibold">{name}</h3>
-		<p>{!current ? "Last known status · " : ""}{source.discoverWorkflows || source.discoverLinear ? "Host connection" :
+	const label = source.discoverWorkflows || source.discoverLinear ? "Host connection" :
 			users.length && !activeUsers && !issue ? "Polling paused" : linear && health.resyncRequired ? "Coverage gap" : linear && issue ? "Check Linear access" :
-			linear ? linearPollStatus(health) : healthLabel(health, source.id)}</p>
+			linear ? linearPollStatus(health) : healthLabel(health, source.id);
+	const detail = <section className="next-schedule space-y-2 rounded-xl border bg-muted/50 p-4">
+		{!present && <h3 className="font-semibold">{name}</h3>}
+		<p>{!current ? "Last known status · " : ""}{label}</p>
 		{!source.discoverWorkflows && !source.discoverLinear && <>
 			<small className="block text-muted-foreground">Last successful check · {time(health.succeededAt)}</small>
 			<small className="block text-muted-foreground">Next poll · {current && !health.resyncRequired && activeUsers ? time(health.nextPollAt) : "—"}</small>
@@ -76,18 +79,19 @@ function Source<T extends Consumer>({ entry: { source, health }, owner, items, c
 			(review !== snapshot ? " Source changed. Cancel and review again." : ""), () => setReview(undefined), () => void run(true), disabled || review !== snapshot)}
 		{(busy || message) && <p role="status">{busy ? "Checking…" : message}</p>}
 	</section>;
+	return present ? present(source, name, label, detail) : detail;
 }
 
 export function EventSources<T extends Consumer>(props: Props<T>) {
 	const { entries, items } = props;
 	const subscribed = new Set(entries.filter(e => e.source.workflowId || e.source.labelId).map(e => e.source.scope.split(".")[0]));
-	const rows = entries.filter(({ source, health }) => source.id === workflowSource || source.id === linearSource
+	const rows = props.single ? entries : entries.filter(({ source, health }) => source.id === workflowSource || source.id === linearSource
 		? !(source.discoverWorkflows || source.discoverLinear) || !subscribed.has(source.scope)
 		: (openingFor(source.id) && health.resyncRequired) || items.some(item => item.trigger?.source === source.id && item.trigger.scope === source.scope));
 	return <>
-		<p>The host checks for events. No inbound webhooks.</p>
-		{!entries.some(e => e.source.discoverWorkflows) && <p role="status" className="hint rounded-md bg-warning/10 p-3">{noConnection}</p>}
-		{items.some(item => item.trigger?.source === linearSource && !entries.some(e => e.source.id === linearSource &&
+		{!props.present && <p>The host checks for events. No inbound webhooks.</p>}
+		{(!props.present || !rows.length) && !entries.some(e => e.source.discoverWorkflows) && <p role="status" className="hint rounded-md bg-warning/10 p-3">{noConnection}</p>}
+		{!props.single && items.some(item => item.trigger?.source === linearSource && !entries.some(e => e.source.id === linearSource &&
 			e.source.scope === item.trigger?.scope?.split(".")[0])) && <p role="alert" className="hint text-warning">{disconnected}</p>}
 		{rows.map(entry => <Source {...props} entry={entry} key={entry.source.id + "@" + entry.source.scope} />)}
 	</>;

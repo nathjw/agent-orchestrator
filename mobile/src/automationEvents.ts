@@ -135,6 +135,19 @@ export function timer(t: Trigger) {
 	return t === undefined || t?.kind === "timer" && Object.keys(t).length === 1;
 }
 
+// Keep rules searchable, but leave the full filter expression to Setup and Checks.
+export function triggerSummary(t: Trigger, projects: Map<string, string>, client?: PairedClient, entries?: EventEntry[]) {
+	if (!knownEventTrigger(t)) return triggerLabel(t, client, entries);
+	if (t.source === completion) return "Task completed · " + (projects.get(t.scope) || scopeName(t.scope));
+	if (t.source === mergeSource) return "PR merged by AO · " + t.scope;
+	const source = sourceFor(entries, t.scope, t.source)?.source;
+	if (t.source === linearSource) return ["Label added", source?.resource, source?.labelId].filter(Boolean).join(" · ");
+	if (t.source === workflowSource) return ["Workflow completed", source?.resource,
+		workflowLabel(client, t.scope) || source?.workflowId].filter(Boolean).join(" · ");
+	const opening = openingFor(t.source);
+	return opening ? opening.title + " · " + openingRepository(opening.source, t.scope, entries) : triggerLabel(t, client, entries);
+}
+
 export function triggerLabel(t: Trigger, client?: PairedClient, entries?: EventEntry[], includeTitle = true) {
 	if (!t || timer(t)) return "Schedule";
 	if (t.source === linearSource) return linearTitle + " · " + linearRule(t);

@@ -43,6 +43,7 @@ export const PortalSheets = createContext<{ present?: () => () => void } | undef
 interface SheetProps {
 	closeLabel?: string;
 	closeIcon?: ReactNode;
+	back?: boolean;
 	descriptionId?: string;
 	icon?: ReactNode;
 	title: string;
@@ -74,7 +75,7 @@ function panelFocus(dialog: HTMLDialogElement) {
 	return first?.matches("button:enabled:not(.danger)") ? first : dialog.querySelector("button");
 }
 
-export function Sheet({ title, closeLabel, closeIcon, descriptionId, icon, subtitle, progress, returnAnchor, returnFocus, tools, children, actions, close,
+export function Sheet({ title, closeLabel, closeIcon, back, descriptionId, icon, subtitle, progress, returnAnchor, returnFocus, tools, children, actions, close,
 	dirty, discard, small, panel, titlePane, headerRef, anchorBar, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
 	const portal = useContext(PortalSheets);
 	const ref = useRef<HTMLDialogElement>(null);
@@ -149,9 +150,10 @@ export function Sheet({ title, closeLabel, closeIcon, descriptionId, icon, subti
 		observer?.observe(dialog);
 		return () => observer?.disconnect();
 	}, [anchorBar, safe]);
+	const leading = back || panel === "editor" || panel === "media" || panel === "reply-reader";
 	const exit = <button className="ghost" aria-label={closeLabel ?? (panel === "reply-reader" ? "Return to conversation" : done ? "Done" : "Close " + title)}
 		disabled={dismissDisabled} onClick={dismiss}>
-		{panel === "reply-reader" ? <ArrowLeft /> : done ? "Done" : closeIcon ?? <XIcon />}
+		{back || panel === "reply-reader" ? <ArrowLeft /> : done ? "Done" : closeIcon ?? <XIcon />}
 	</button>;
 	const dialog = <dialog ref={ref} data-download-target={downloadTarget || undefined} data-file-reader={fileReader || undefined} data-title-menu={titlePane && ""}
 		style={titlePane ?? (panel === "drawer" ? drawerSafe : safe)} aria-label={header ? undefined : title}
@@ -168,11 +170,11 @@ export function Sheet({ title, closeLabel, closeIcon, descriptionId, icon, subti
 		onClick={event => { if (event.target === event.currentTarget) dismiss(); }}
 		onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss(); }}>
 		<div className="sheet-content">
-			{header && <div ref={headerRef} className={subtitle ? "bar file-heading" : "bar"}>
-				{(panel === "editor" || panel === "media" || panel === "reply-reader") && exit}
+			{header && <div ref={headerRef} className={"bar" + (subtitle ? " file-heading" : "") + (back ? " back-heading" : "")}>
+				{leading && exit}
 				<h2 tabIndex={-1} id={titleId} aria-label={described ? title : undefined}>{icon}{caption ? <><bdi>{title}</bdi><small id={titleId + "-state"}>{caption}</small></> : title}</h2>
 				{tools}
-				{(!icon || closeLabel) && panel !== "editor" && panel !== "media" && panel !== "reply-reader" && exit}
+				{(!icon || closeLabel) && !leading && exit}
 			</div>}
 			<div className="sheet-body">{navigation && panel !== "files" && exit}{children}</div>
 			{actions && <div className="actions">{actions}</div>}
