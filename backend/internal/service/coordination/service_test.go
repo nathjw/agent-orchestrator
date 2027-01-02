@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -314,7 +315,7 @@ func TestCoordinationNativeAdmissionWinsOverStartupConfirmationFailure(t *testin
 	}
 }
 
-func coordinationFixture(t *testing.T) (*Service, *testTurns, *testMessenger, domain.SessionID, domain.SessionID) {
+func coordinationFixture(t testing.TB) (*Service, *testTurns, *testMessenger, domain.SessionID, domain.SessionID) {
 	t.Helper()
 	db := sqlitetest.MustOpen(t)
 	if err := db.UpsertProject(t.Context(), domain.ProjectRecord{ID: "coord", Path: t.TempDir(), RegisteredAt: time.Now()}); err != nil {
@@ -662,5 +663,54 @@ func TestSubmitRejectsDisabledPRReview(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "PR Review is temporarily disabled") {
 		t.Fatalf("submit: %v", err)
+	}
+}
+
+func BenchmarkCoordinationSweep(b *testing.B) {
+	svc, _, _, caller, target := coordinationFixture(b)
+	in := sendRequest(caller, target)
+	in.Message = strings.Repeat("pending request ", 128)
+	w, err := svc.Submit(b.Context(), in)
+	if err != nil || w.Phase != "running" {
+		b.Fatal(w.Phase, err)
+	}
+	for b.Loop() {
+		if err := svc.RunOnce(b.Context()); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestCoordinationSweepOnlyRotatesFullPages(t *testing.T) {
+	svc, st, _, caller, target := coordinationFixture(t)
+	svc.d.HoldWork = func(context.Context, domain.CoordinationWork) (bool, error) { return true, nil }
+	first := time.Unix(1700000000, 0).UTC()
+	add := func(n int) {
+		t.Helper()
+		_, fresh, err := st.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{
+			ID: fmt.Sprintf("held-%03d", n), RequestHash: "hash", CallerSessionID: caller, TargetSessionID: target,
+			Operation: "send", PayloadJSON: "{}", CreatedAt: first.Add(time.Duration(n) * time.Second),
+		})
+		if err != nil || !fresh {
+			t.Fatal(n, err)
+		}
+	}
+	add(0)
+	if err := svc.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	w, ok, err := st.GetCoordinationWork(t.Context(), "held-000")
+	if err != nil || !ok || !w.UpdatedAt.Equal(first) {
+		t.Fatalf("short page changed timestamp: %v %v", w.UpdatedAt, err)
+	}
+	for i := 1; i <= 100; i++ {
+		add(i)
+	}
+	if err := svc.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	next, err := st.ListOutstandingCoordinationWork(t.Context(), 1)
+	if err != nil || len(next) != 1 || next[0].ID != "held-100" {
+		t.Fatalf("full page failed to rotate: %v %v", next, err)
 	}
 }
