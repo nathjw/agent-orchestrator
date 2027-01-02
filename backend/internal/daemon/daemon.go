@@ -1102,7 +1102,10 @@ func Run(version, commit string) (retErr error) {
 	// the session's own must not replace its activity or transcript.
 	activity.chat, activity.jobs, activity.runtime = chatSvc, systemInstall, runtimeAdapter
 	activity.auth = agentAuthSvc
+	heapProfiles := newHeapProfiler(cfg.DataDir, os.Getenv("AO_HEAP_PROFILE_INTERVAL"), log)
+	defer heapProfiles.close()
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
+		HeapProfiles:        heapProfiles,
 		Workflows:           live.Coordinator,
 		DaemonUpdate:        updates,
 		DispatchGate:        gate,
@@ -1224,9 +1227,7 @@ func Run(version, commit string) (retErr error) {
 	var updateDone chan struct{}
 	var startupReconcileDone <-chan struct{}
 	var usageLimitResumeDone <-chan struct{}
-	var heapProfilesDone <-chan struct{}
 	runErr := srv.RunWithReady(ctx, func() {
-		heapProfilesDone = startHeapProfiles(ctx, cfg.DataDir, os.Getenv("AO_HEAP_PROFILE_INTERVAL"), log)
 		// Agent-readiness warming is advisory and idempotent, and request paths
 		// lazily Ensure on demand. Kick it here, after the listener is live, so its
 		// bounded subprocess probes no longer contend with the synchronous
@@ -1381,9 +1382,7 @@ func Run(version, commit string) (retErr error) {
 	// stop only cancels workers; deferred stopSignals keeps a second automatic
 	// SIGTERM from terminating the process while installer restoration runs.
 	stop()
-	if heapProfilesDone != nil {
-		<-heapProfilesDone
-	}
+	heapProfiles.close()
 	if updateDone != nil {
 		<-updateDone
 	}

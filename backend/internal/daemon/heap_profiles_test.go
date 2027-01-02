@@ -3,7 +3,6 @@ package daemon
 import (
 	"bytes"
 	"compress/gzip"
-	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -19,7 +18,7 @@ func TestHeapProfilesDisabled(t *testing.T) {
 	dir := t.TempDir()
 	for _, raw := range []string{"", "invalid", "-1m", "0s", "59s"} {
 		var logs bytes.Buffer
-		if done := startHeapProfiles(t.Context(), dir, raw, slog.New(slog.NewTextHandler(&logs, nil))); done != nil {
+		if p := newHeapProfiler(dir, raw, slog.New(slog.NewTextHandler(&logs, nil))); p.Status().State != "idle" {
 			t.Fatalf("profiling started for %q", raw)
 		}
 		if (raw == "") != (logs.Len() == 0) {
@@ -35,10 +34,9 @@ func TestHeapProfilesRotateAfterBaseline(t *testing.T) {
 	dataDir := t.TempDir()
 	dir := filepath.Join(dataDir, "heap-profiles")
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		done := startHeapProfiles(ctx, dataDir, "1m", slog.New(slog.DiscardHandler))
-		if done == nil {
+		p := newHeapProfiler(dataDir, "1m", slog.New(slog.DiscardHandler))
+		defer p.close()
+		if p.Status().Source != "environment" {
 			t.Fatal("profiling did not start")
 		}
 		synctest.Wait()
@@ -65,8 +63,7 @@ func TestHeapProfilesRotateAfterBaseline(t *testing.T) {
 			t.Fatal(err)
 		}
 		tick()
-		cancel()
-		<-done
+		p.close()
 		if got, err := os.ReadFile(baseline); err != nil || !bytes.Equal(first, got) {
 			t.Fatalf("baseline changed during rotation: %v", err)
 		}
@@ -133,5 +130,68 @@ func TestHeapProfileRejectsLinkedDirectory(t *testing.T) {
 	}
 	if files, err := os.ReadDir(target); err != nil || len(files) != 0 {
 		t.Fatalf("unexpected files in symlink target: %v, %v", files, err)
+	}
+}
+
+func TestHeapProfileCLICompletesAndRespectsOwner(t *testing.T) {
+	dataDir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		p := newHeapProfiler(dataDir, "", slog.New(slog.DiscardHandler))
+		defer p.close()
+		status, err := p.Start("lead")
+		if err != nil || status.Source != "cli" || status.State != "running" || status.Samples != 1 || status.Latest != "baseline.pprof" {
+			t.Fatal(status, err)
+		}
+		if _, err := p.Start("lead"); err == nil {
+			t.Fatal("concurrent start overwrote the baseline")
+		}
+		if _, err := p.Stop("other"); err == nil {
+			t.Fatal("another session stopped the capture")
+		}
+		if status, err := p.Stop("lead"); err != nil || status.State != "stopped" {
+			t.Fatal(status, err)
+		}
+		if _, err := p.Start("lead"); err == nil {
+			t.Fatal("restart bypassed cooldown")
+		}
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		if p.Status().Samples != 1 {
+			t.Fatal("captured after cancellation")
+		}
+		if _, err := p.Start("lead"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		if s := p.Status(); s.State != "complete" || s.Samples != 6 || s.Latest != "heap-5.pprof" {
+			t.Fatal(s)
+		}
+		if _, err := p.Start("lead"); err != nil {
+			t.Fatal(err)
+		}
+		p.close()
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		if s := p.Status(); s.Samples != 1 || s.State != "stopped" {
+			t.Fatal(s)
+		}
+		if _, err := p.Start("lead"); err == nil {
+			t.Fatal("started after shutdown")
+		}
+	})
+}
+
+func TestHeapProfileCLILeavesOperatorScheduleAlone(t *testing.T) {
+	p := newHeapProfiler(t.TempDir(), "5m", slog.New(slog.DiscardHandler))
+	defer p.close()
+	if _, err := p.Start("lead"); err == nil {
+		t.Fatal("overrode configured environment interval")
+	}
+	if _, err := p.Stop(""); err == nil {
+		t.Fatal("disabled configured profiling")
+	}
+	if s := p.Status(); s.Source != "environment" || s.State != "running" || s.Interval != "5m0s" {
+		t.Fatal(s)
 	}
 }

@@ -28,8 +28,27 @@ Forward only the authenticated port. Never expose the primary API.
 
 ## Profile daemon heap growth
 
-Go heap profiling is off by default. To diagnose memory growth, run
-`systemctl --user edit ao-host.service` and add this override.
+Go heap profiling is off by default. Each capture forces garbage collection,
+which can briefly slow the daemon.
+
+### Capture five minutes with the CLI
+
+Ask your project lead agent or orchestrator to run `ao heap-profile start`,
+or run it from the local host CLI. No service restart is needed. The daemon
+writes `baseline.pprof` immediately and then `heap-1.pprof` through
+`heap-5.pprof` at one-minute intervals. It stops automatically after the
+sixth snapshot. A new run replaces the files as it captures each sample.
+
+Use `ao heap-profile status --json` to check the state, sample count and
+latest filename. The initiating session or the local host CLI can run
+`ao heap-profile stop` to cancel future samples and keep the files.
+One capture can run at a time. Allow a minute after the last snapshot
+before starting another run. Restarting the daemon ends a CLI capture.
+
+### Configure continuous profiling
+
+For longer investigations, run `systemctl --user edit ao-host.service`
+and add this override.
 
 ```ini
 [Service]
@@ -37,13 +56,18 @@ Environment=AO_HEAP_PROFILE_INTERVAL=5m
 ```
 
 Restart the service when idle. Use a Go duration of at least one minute.
-An invalid interval leaves profiling off and logs a warning. Each snapshot
-forces garbage collection, which can briefly slow the daemon.
+An invalid interval leaves automatic profiling off and logs a warning.
+The CLI can check the configured schedule but cannot override or stop it.
+To disable it, remove the override and restart when idle.
 
 The first successful capture after one interval becomes `baseline.pprof`.
-Later captures rotate through `heap-1.pprof` to `heap-5.pprof`. These files
-live in `$AO_DATA_DIR/heap-profiles` and can contain internal paths and stack
-traces. Keep them private. Profiling opens no HTTP endpoint.
+Later captures rotate through `heap-1.pprof` to `heap-5.pprof`.
+
+### Compare snapshots
+
+Both modes write to `$AO_DATA_DIR/heap-profiles`. These profiles can contain
+internal paths and stack traces. Keep them private. The local control route
+returns status only. It does not serve profile data or expose a pprof listener.
 
 On a standard Linux installation, compare the first two captures with Go
 installed. For a longer comparison, substitute a newer file from the same
@@ -55,8 +79,7 @@ ls -lt *.pprof
 go tool pprof -top -inuse_space -base baseline.pprof heap-1.pprof
 ```
 
-To stop profiling, remove the interval override and restart when idle.
-Existing profiles remain on disk until replaced or removed.
+Profiles remain on disk until replaced or removed.
 
 ## Outbound automation readers
 

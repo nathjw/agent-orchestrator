@@ -27,6 +27,15 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
+// HeapProfileStatus exposes capture progress without profile data or host paths.
+type HeapProfileStatus struct {
+	State    string `json:"state" enum:"idle,running,stopped,complete,failed"`
+	Source   string `json:"source,omitempty" enum:"cli,environment"`
+	Interval string `json:"interval,omitempty"`
+	Samples  int    `json:"samples"`
+	Latest   string `json:"latest,omitempty" description:"Filename of the last successful capture in heap-profiles"`
+}
+
 // SubmitCoordinationRequest explicitly registers one turn-completion callback.
 type SubmitCoordinationRequest struct {
 	Purpose            domain.MessagePurpose     `json:"purpose,omitempty"`
