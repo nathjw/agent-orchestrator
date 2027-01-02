@@ -21,7 +21,7 @@ type fixture struct {
 	svc   *sessionsearch.Service
 }
 
-func newFixture(t *testing.T, roots sessionsearch.TranscriptRoots) fixture {
+func newFixture(t testing.TB, roots sessionsearch.TranscriptRoots) fixture {
 	t.Helper()
 	store := sqlitetest.MustOpen(t)
 	svc := sessionsearch.New(sessionsearch.Options{
@@ -37,7 +37,7 @@ func newFixture(t *testing.T, roots sessionsearch.TranscriptRoots) fixture {
 }
 
 // seedChatSession creates a Chat session with one conversation and returns it.
-func seedChatSession(t *testing.T, store *sqlite.Store, projectID, sessionID, conversationID string) domain.SessionRecord {
+func seedChatSession(t testing.TB, store *sqlite.Store, projectID, sessionID, conversationID string) domain.SessionRecord {
 	t.Helper()
 	ctx := context.Background()
 	if err := store.UpsertProject(ctx, domain.ProjectRecord{
@@ -1131,5 +1131,49 @@ func TestReindexWithoutAnIndexIsUnavailable(t *testing.T) {
 	svc := sessionsearch.New(sessionsearch.Options{})
 	if err := svc.RequestReindex(); err == nil {
 		t.Fatal("RequestReindex without a store succeeded")
+	}
+}
+
+func BenchmarkUnchangedSearchSweep(b *testing.B) {
+	f := newFixture(b, sessionsearch.TranscriptRoots{ClaudeProjects: b.TempDir()})
+	for i := range 128 {
+		seedChatSession(b, f.store, "proj", fmt.Sprintf("s-%d", i), fmt.Sprintf("c-%d", i))
+	}
+	if _, err := f.svc.IndexAll(b.Context()); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if n, err := f.svc.Sweep(b.Context()); err != nil || n != 0 {
+			b.Fatal(n, err)
+		}
+	}
+}
+
+func TestSweepRetriesUnavailableSourceWithMatchingStamp(t *testing.T) {
+	f := newFixture(t, sessionsearch.TranscriptRoots{ClaudeProjects: t.TempDir()})
+	session := seedChatSession(t, f.store, "p", "s", "conv")
+	appendUserMessage(t, f.store, session, "conv", "msg", "turn", "hello")
+	ctx := t.Context()
+	if _, err := f.svc.IndexAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	key := sessionsearch.ChatSourceKey(string(session.ID))
+	source, ok, err := f.store.GetSessionSearchSource(ctx, key)
+	if err != nil || !ok || source.Stamp == "" {
+		t.Fatal(source, err)
+	}
+	if got := conversationFor(t, f.store, string(session.ID)).IndexedStamp; got != source.Stamp {
+		t.Fatalf("active stamp %q, want %q", got, source.Stamp)
+	}
+	source.State = domain.SessionSearchSourceUnavailable
+	if err := f.store.UpsertSessionSearchSource(ctx, source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after, ok, err := f.store.GetSessionSearchSource(ctx, key)
+	if err != nil || !ok || after.State != domain.SessionSearchSourceActive || after.Stamp != source.Stamp {
+		t.Fatal(after, err)
 	}
 }

@@ -1079,7 +1079,7 @@ func (s *Store) GetSessionSearchSource(ctx context.Context, sourceKey string) (d
 	var source domain.SessionSearchSource
 	var kind, state string
 	var updatedAt int64
-	err := s.searchReader().QueryRowContext(ctx, `
+	err := s.preparedSearch.QueryRowContext(ctx, `
 SELECT source_key, kind, session_id, project_id, harness, path, cursor_value,
        file_size, file_mtime, fingerprint, stamp, doc_count, state, last_error_code, updated_at
 FROM session_search_sources WHERE source_key = ?`, sourceKey,
@@ -1171,10 +1171,13 @@ func (s *Store) ListSessionSearchConversations(ctx context.Context) ([]domain.Se
 SELECT c.id, COALESCE(c.current_session_id, r.session_id), COALESCE(s.project_id, c.project_id, ''),
        c.provider_title, c.active_branch_id, c.latest_sequence,
        COALESCE(s.display_name, ''), COALESCE(s.harness, ''), COALESCE(c.current_review_id, ''),
-       COALESCE(s.branch, ''), s.created_at, c.created_at
+       COALESCE(s.branch, ''), s.created_at, c.created_at, COALESCE(src.stamp, '')
 FROM conversations c
 LEFT JOIN review r ON r.id = c.current_review_id
 LEFT JOIN sessions s ON s.id = COALESCE(c.current_session_id, r.session_id)
+LEFT JOIN session_search_sources src ON src.state='active'
+    AND src.source_key=CASE WHEN COALESCE(c.current_review_id, '') <> ''
+        THEN 'review:' || c.current_review_id ELSE 'chat:' || c.current_session_id END
 WHERE
     -- A session's own transcript: the same conversation the palette's chat
     -- search treats as the session's (project scope first, then newest), so a
@@ -1205,7 +1208,7 @@ ORDER BY c.created_at, c.id`)
 			&conversation.ID, &conversation.SessionID, &conversation.ProjectID,
 			&conversation.ProviderTitle, &conversation.ActiveBranchID, &conversation.LatestSequence,
 			&conversation.DisplayName, &harness, &conversation.ReviewID, &conversation.Branch,
-			&sessionCreated, &conversationCreated,
+			&sessionCreated, &conversationCreated, &conversation.IndexedStamp,
 		); err != nil {
 			return nil, fmt.Errorf("scan session search conversation: %w", err)
 		}

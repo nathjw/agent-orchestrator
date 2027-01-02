@@ -549,3 +549,25 @@ func splitFields(value string) []string {
 	}
 	return fields
 }
+
+func BenchmarkSearchIdentifierExpansion(b *testing.B) {
+	for _, tc := range []struct{ name, line string }{
+		{"prose", "The worker is waiting for the next request. "},
+		{"code", "Please check src/auth/login_test.ts and parseHTTPResponse before merging. "},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			body := strings.Repeat(tc.line, 180)
+			for b.Loop() {
+				domain.SessionSearchSplitIdentifiers(body, 200)
+			}
+		})
+	}
+}
+
+func TestSessionSearchExpansionOrderAndBudget(t *testing.T) {
+	body := "ready\u2003(foo/foo)\tHTTPServer/foo.go\nxyz-abc"
+	want := body + "\n" + domain.SessionSearchExpansionMarker + " foo go http httpserver server"
+	if got := domain.SessionSearchSplitIdentifiers(body, 1); got != want {
+		t.Fatalf("expanded %q, want %q", got, want)
+	}
+}

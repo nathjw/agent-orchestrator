@@ -142,7 +142,7 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 
 // CoordinationJoinForMember reads a member's immutable join/lead binding.
 func (s *Store) CoordinationJoinForMember(ctx context.Context, id string) (string, domain.SessionID, bool, error) {
-	row, err := s.qr.GetCoordinationJoinMember(ctx, id)
+	row, err := s.preparedReads.GetCoordinationJoinMember(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", false, nil
 	}
@@ -151,7 +151,7 @@ func (s *Store) CoordinationJoinForMember(ctx context.Context, id string) (strin
 
 // SetCoordinationJoinMessage saves the first synthesis frame for exact replay.
 func (s *Store) SetCoordinationJoinMessage(ctx context.Context, id, message string) (string, error) {
-	work, err := s.qr.GetCoordinationWork(ctx, id)
+	work, err := s.preparedReads.GetCoordinationWork(ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -166,7 +166,7 @@ func (s *Store) SetCoordinationJoinMessage(ctx context.Context, id, message stri
 
 // GetCoordinationWork reads one durable request without executing it.
 func (s *Store) GetCoordinationWork(ctx context.Context, id string) (domain.CoordinationWork, bool, error) {
-	row, err := s.qr.GetCoordinationWork(ctx, id)
+	row, err := s.preparedReads.GetCoordinationWork(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.CoordinationWork{}, false, nil
 	}
@@ -181,7 +181,7 @@ func (s *Store) ListCoordinationWorkByCaller(ctx context.Context, caller domain.
 
 // ListOutstandingCoordinationWork selects bounded work and pending callbacks for recovery.
 func (s *Store) ListOutstandingCoordinationWork(ctx context.Context, limit int) ([]domain.CoordinationWork, error) {
-	rows, err := s.qr.ListOutstandingCoordinationWork(ctx, boundedCoordinationLimit(limit))
+	rows, err := s.preparedReads.ListOutstandingCoordinationWork(ctx, boundedCoordinationLimit(limit))
 	return coordinationRows(rows), err
 }
 
@@ -242,7 +242,7 @@ func (s *Store) BindCoordinationSpawn(ctx context.Context, id string, rec domain
 
 // BeginCoordinationDispatch records intent before provider input is written.
 func (s *Store) BeginCoordinationDispatch(ctx context.Context, id string, mode domain.SessionMode, launch string, now time.Time) (bool, error) {
-	work, err := s.qr.GetCoordinationWork(ctx, id)
+	work, err := s.preparedReads.GetCoordinationWork(ctx, id)
 	if err != nil {
 		return false, err
 	}
@@ -332,7 +332,7 @@ func admitQueueAttention(ctx context.Context, q *gen.Queries, item string, targe
 
 // DeferCoordinationDispatch requeues only work not yet accepted by its provider.
 func (s *Store) DeferCoordinationDispatch(ctx context.Context, id string, now time.Time) error {
-	work, err := s.qr.GetCoordinationWork(ctx, id)
+	work, err := s.preparedReads.GetCoordinationWork(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -349,7 +349,7 @@ func (s *Store) DeferCoordinationDispatch(ctx context.Context, id string, now ti
 
 // AcceptCoordinationChatTurn binds work to the Chat turn that accepted it.
 func (s *Store) AcceptCoordinationChatTurn(ctx context.Context, id, turnID string, now time.Time) error {
-	work, err := s.qr.GetCoordinationWork(ctx, id)
+	work, err := s.preparedReads.GetCoordinationWork(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -369,7 +369,7 @@ func (s *Store) FinishCoordinationWork(ctx context.Context, id, outcome, excerpt
 	if !domain.ValidCoordinationOutcome(outcome) || now.IsZero() {
 		return errors.New("invalid coordination outcome")
 	}
-	work, err := s.qr.GetCoordinationWork(ctx, id)
+	work, err := s.preparedReads.GetCoordinationWork(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -411,7 +411,7 @@ func (s *Store) SetCoordinationWakeState(ctx context.Context, id, state, message
 	if state == "accepted" {
 		accepted = timeToNullTime(now)
 	}
-	work, err := s.qr.GetCoordinationWork(ctx, id)
+	work, err := s.preparedReads.GetCoordinationWork(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -429,7 +429,7 @@ func (s *Store) SetCoordinationWakeState(ctx context.Context, id, state, message
 
 // BeginCoordinationWake records callback dispatch before provider input is written.
 func (s *Store) BeginCoordinationWake(ctx context.Context, id string, now time.Time) (bool, error) {
-	work, err := s.qr.GetCoordinationWork(ctx, id)
+	work, err := s.preparedReads.GetCoordinationWork(ctx, id)
 	if err != nil {
 		return false, err
 	}
@@ -441,7 +441,7 @@ func (s *Store) BeginCoordinationWake(ctx context.Context, id string, now time.T
 
 // TouchCoordinationWork keeps recovery sweeps fair when older callers are locked.
 func (s *Store) TouchCoordinationWork(ctx context.Context, id string, now time.Time) error {
-	work, err := s.qr.GetCoordinationWork(ctx, id)
+	work, err := s.preparedReads.GetCoordinationWork(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -466,7 +466,7 @@ func (s *Store) CoordinationNativeProtocol(ctx context.Context, id domain.Sessio
 // CoordinationChatTurn reads the exact accepted message, never the session's
 // newest turn: queued prompts and unrelated later work must not complete it.
 func (s *Store) CoordinationChatTurn(ctx context.Context, id domain.SessionID, messageID string) (domain.ConversationTurn, string, bool, error) {
-	row, err := s.qr.CoordinationChatTurn(ctx, gen.CoordinationChatTurnParams{SessionID: id, ClientMessageID: messageID, TurnID: ""})
+	row, err := s.preparedReads.CoordinationChatTurn(ctx, gen.CoordinationChatTurnParams{SessionID: id, ClientMessageID: messageID, TurnID: ""})
 	return coordinationChatTurnResult(row, err)
 }
 
@@ -477,7 +477,7 @@ func (s *Store) WorkflowAgentDrainPending(ctx context.Context, conversationID st
 
 // CoordinationChatTurnByID follows a steer's recorded target through batching.
 func (s *Store) CoordinationChatTurnByID(ctx context.Context, id domain.SessionID, turnID string) (domain.ConversationTurn, string, bool, error) {
-	row, err := s.qr.CoordinationChatTurn(ctx, gen.CoordinationChatTurnParams{SessionID: id, ClientMessageID: "", TurnID: turnID})
+	row, err := s.preparedReads.CoordinationChatTurn(ctx, gen.CoordinationChatTurnParams{SessionID: id, ClientMessageID: "", TurnID: turnID})
 	return coordinationChatTurnResult(row, err)
 }
 

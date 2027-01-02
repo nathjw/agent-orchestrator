@@ -382,12 +382,21 @@ func (q *Queries) FindWorkQueueItemForRequest(ctx context.Context, requestID str
 }
 
 const findWorkQueueItemForSession = `-- name: FindWorkQueueItemForSession :one
-SELECT i.id, i.project_id, i.lane_id, i.position, i.settings_json, i.creation_hash, i.state, i.phase, i.outcome, i.error, i.lead_session_id, i.orchestrator_id, i.attempt, i.dispatch_id, i.dispatch_accepted, i.cancel_requested, i.resume_generation, i.revision, i.created_at, i.updated_at, i.started_at, i.completed_at, i.title, i.draft, i.attachments_json, i.category, i.raised_by_session_id, i.raised_by_name, i.runtime_failures, i.pr_cycle, i.followup_failure_revision, i.original_lane_id, i.root_hold_operation_id, i.last_task_hold_at, i.task_group_id, i.parallelisable, i.obsolete_agents, i.prompt, i.raised_by_run_id FROM work_queue_items i JOIN sessions s ON s.id=?1
+SELECT i.id, i.project_id, i.lane_id, i.position, i.settings_json, i.creation_hash, i.state, i.phase, i.outcome, i.error, i.lead_session_id, i.orchestrator_id, i.attempt, i.dispatch_id, i.dispatch_accepted, i.cancel_requested, i.resume_generation, i.revision, i.created_at, i.updated_at, i.started_at, i.completed_at, i.title, i.draft, i.attachments_json, i.category, i.raised_by_session_id, i.raised_by_name, i.runtime_failures, i.pr_cycle, i.followup_failure_revision, i.original_lane_id, i.root_hold_operation_id, i.last_task_hold_at, i.task_group_id, i.parallelisable, i.obsolete_agents, i.prompt, i.raised_by_run_id FROM sessions s
 LEFT JOIN sessions p ON p.id=s.task_parent_id
-WHERE i.lead_session_id=s.id OR i.lead_session_id=s.task_parent_id
-OR COALESCE(p.client_request_id,s.client_request_id)='work:queue-lead-'||i.id LIMIT 1
+JOIN work_queue_items i ON i.rowid IN (
+    SELECT bound.rowid FROM work_queue_items bound
+    WHERE bound.lead_session_id<>'' AND bound.lead_session_id IN (s.id,s.task_parent_id)
+    UNION ALL
+    SELECT launching.rowid FROM work_queue_items launching
+    WHERE launching.id=substr(COALESCE(p.client_request_id,s.client_request_id),length('work:queue-lead-')+1)
+      AND COALESCE(p.client_request_id,s.client_request_id)='work:queue-lead-'||launching.id
+)
+WHERE s.id=?1 LIMIT 1
 `
 
+// Look up the indexed lead and launch request separately. The parent owns
+// an agent's launch request, including the interval before the lead binds.
 func (q *Queries) FindWorkQueueItemForSession(ctx context.Context, sessionID domain.SessionID) (WorkQueueItem, error) {
 	row := q.db.QueryRowContext(ctx, findWorkQueueItemForSession, sessionID)
 	var i WorkQueueItem

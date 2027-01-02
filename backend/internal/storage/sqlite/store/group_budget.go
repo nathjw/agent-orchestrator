@@ -161,7 +161,7 @@ func protectGroupHistory(ctx context.Context, q *gen.Queries, id domain.SessionI
 }
 
 func (s *Store) QueueBudgetBlocked(ctx context.Context, id string) (bool, error) {
-	return s.qr.QueueBudgetBlocked(ctx, id)
+	return s.preparedReads.QueueBudgetBlocked(ctx, id)
 }
 
 // Polling also recovers persisted shutdown requests independently of usage

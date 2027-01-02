@@ -641,12 +641,16 @@ func (s *Service) IndexChat(ctx context.Context, conversation domain.SessionSear
 	return s.indexChatWithStamp(ctx, conversation, nil)
 }
 
-// indexChatWithStamp is IndexChat with an optional pre-read aggregate. The sweep
-// passes one so an unchanged conversation is skipped without loading its
-// timeline; the backfill passes nil because it must read everything anyway.
+// indexChatWithStamp uses a pre-read aggregate during sweeps and backfills.
+// A direct IndexChat call has no stamp and reads the timeline afresh.
 func (s *Service) indexChatWithStamp(ctx context.Context, conversation domain.SessionSearchConversation, stamp *domain.SessionSearchConversationStamp) (int, error) {
 	if s == nil || s.store == nil {
 		return 0, errors.New("session search: store is required")
+	}
+	// The conversation list includes the active index stamp. Skip unchanged
+	// sources before allocating and decoding a cursor per conversation.
+	if stamp != nil && conversation.IndexedStamp != "" && conversation.IndexedStamp == stampFingerprint(*stamp) {
+		return 0, nil
 	}
 	sourceKey := conversationSourceKey(conversation)
 	previous, hadPrevious, err := s.store.GetSessionSearchSource(ctx, sourceKey)
@@ -1264,8 +1268,7 @@ func (s *Service) indexAll(ctx context.Context) (int, error) {
 
 // Sweep indexes what changed since the last pass: conversations whose content
 // fingerprint moved and transcripts whose size or mtime moved. It is cheap
-// enough to run on a timer because unchanged sources cost one read of their own
-// rows and one comparison.
+// enough to run on a timer because unchanged chats only need a stamp comparison.
 func (s *Service) Sweep(ctx context.Context) (int, error) {
 	if s == nil || s.store == nil {
 		return 0, errors.New("session search: store is required")

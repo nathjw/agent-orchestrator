@@ -186,6 +186,18 @@ SELECT EXISTS(SELECT 1 FROM workflow_runs r
  AND json_extract(i.settings_json,'$.workflowSnapshot')=r.snapshot
  AND COALESCE(json_extract(i.settings_json,'$.autoMerge'),0)=0);
 
+-- name: WorkflowHostTask :one
+-- Read the current owner and lifecycle together, without loading the
+-- command journal, planning outputs or review history for status display.
+SELECT sqlc.embed(task_workflows), o.run_id,
+    CAST(EXISTS(SELECT 1 FROM task_operations op
+        WHERE op.task_id=task_workflows.task_id
+          AND op.phase NOT IN ('succeeded','failed','cancelled')) AS BOOLEAN) AS operating
+FROM sessions s
+JOIN task_workflows ON task_workflows.task_id=COALESCE(s.task_parent_id,s.id)
+JOIN workflow_owners o ON o.root=task_workflows.task_id
+WHERE s.id=sqlc.arg(session_id);
+
 -- name: WorkflowOwner :one
 SELECT o.* FROM workflow_owners o JOIN sessions s ON o.root=COALESCE(s.task_parent_id,s.id)
 WHERE s.id=?;

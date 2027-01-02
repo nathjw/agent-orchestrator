@@ -597,13 +597,19 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	if err := s.processPauses(ctx); err != nil {
 		failures = append(failures, err)
 	}
-	rows, err := s.d.Store.ListOutstandingCoordinationWork(ctx, 100)
+	const sweepLimit = 100
+	rows, err := s.d.Store.ListOutstandingCoordinationWork(ctx, sweepLimit)
 	if err != nil {
 		return errors.Join(append(failures, err)...)
 	}
 	for _, w := range rows {
 		if err := s.Process(ctx, w.ID); err != nil {
 			failures = append(failures, err)
+		}
+		// Only a full page can leave another request waiting behind this
+		// one. A shorter page needs no timestamp writes to rotate the queue.
+		if len(rows) < sweepLimit {
+			continue
 		}
 		if err := s.d.Store.TouchCoordinationWork(ctx, w.ID, s.d.Now().UTC()); err != nil {
 			failures = append(failures, err)
