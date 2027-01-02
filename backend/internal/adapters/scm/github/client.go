@@ -83,18 +83,22 @@ type Client struct {
 	graphqlURL string
 	userAgent  string
 
-	mu       sync.Mutex
-	etagOut  map[string]string // key (method+path+query) -> last-seen ETag
-	bodyOut  map[string][]byte // key -> last-seen body for 304 replay
-	cacheLRU []string          // insertion-order keys for FIFO eviction
+	mu         sync.Mutex
+	cache      map[string]cachedResponse
+	cacheOrder []string // insertion order for FIFO eviction
+	cacheBytes int      // total size of cached response bodies
 }
 
-// cacheMaxEntries caps the number of distinct (method,path,query) tuples
-// the in-memory ETag cache will track. A single Provider observes one PR
-// at a time today, but the follow-up poller will reuse one Provider for
-// the whole daemon — without a cap, long-running daemons would grow this
-// map forever.
-const cacheMaxEntries = 512
+type cachedResponse struct {
+	etag string
+	body []byte
+}
+
+const (
+	cacheMaxEntries   = 512
+	cacheMaxBytes     = 32 << 20
+	cacheMaxBodyBytes = 1 << 20
+)
 
 // NewClient returns a Client. It is intentionally tolerant of nil
 // dependencies: production passes a TokenSource; tests sometimes leave it
@@ -106,8 +110,7 @@ func NewClient(opts ClientOptions) *Client {
 		restBase:   opts.RESTBase,
 		graphqlURL: opts.GraphQLURL,
 		userAgent:  opts.UserAgent,
-		etagOut:    map[string]string{},
-		bodyOut:    map[string][]byte{},
+		cache:      make(map[string]cachedResponse),
 	}
 	if c.http == nil {
 		c.http = &http.Client{Timeout: 30 * time.Second}
@@ -187,12 +190,10 @@ func (c *Client) doRESTWithETag(ctx context.Context, path string, q url.Values, 
 func (c *Client) doREST(ctx context.Context, method, path string, q url.Values, body any) (RESTResponse, error) {
 	cacheable := method == http.MethodGet
 	cacheKey := method + " " + path + "?" + q.Encode()
-	var prevETag string
-	var prevBody []byte
+	var prev cachedResponse
 	if cacheable {
 		c.mu.Lock()
-		prevETag = c.etagOut[cacheKey]
-		prevBody = c.bodyOut[cacheKey]
+		prev = c.cache[cacheKey]
 		c.mu.Unlock()
 	}
 
@@ -217,8 +218,8 @@ func (c *Client) doREST(ctx context.Context, method, path string, q url.Values, 
 		req.Header.Set("Content-Type", "application/json")
 	}
 	setRESTHeaders(req, c.userAgent)
-	if prevETag != "" {
-		req.Header.Set("If-None-Match", prevETag)
+	if prev.etag != "" {
+		req.Header.Set("If-None-Match", prev.etag)
 	}
 	if err := c.authorize(ctx, req); err != nil {
 		return RESTResponse{notSent: true}, err
@@ -231,15 +232,21 @@ func (c *Client) doREST(ctx context.Context, method, path string, q url.Values, 
 	defer func() { _ = resp.Body.Close() }()
 
 	if cacheable && resp.StatusCode == http.StatusNotModified {
-		// Replay the cached body. Update the ETag if GitHub returned a
-		// fresher one — some endpoints rotate ETags on weak revalidation.
-		newETag := resp.Header.Get("ETag")
-		if newETag != "" && newETag != prevETag {
+		if prev.etag == "" {
+			return RESTResponse{}, fmt.Errorf("github scm: unexpected 304 for %s without a cached response", path)
+		}
+		// A concurrent request can replace or evict the entry while the GET
+		// is in flight. Only rotate the validator of the version we sent.
+		newETag := firstNonEmptyHeader(resp.Header.Get("ETag"), prev.etag)
+		if newETag != prev.etag {
 			c.mu.Lock()
-			c.etagOut[cacheKey] = newETag
+			if current := c.cache[cacheKey]; current.etag == prev.etag {
+				current.etag = newETag
+				c.cache[cacheKey] = current
+			}
 			c.mu.Unlock()
 		}
-		return RESTResponse{StatusCode: resp.StatusCode, NotModified: true, ETag: newETag, Body: prevBody}, nil
+		return RESTResponse{StatusCode: resp.StatusCode, NotModified: true, ETag: newETag, Body: prev.body}, nil
 	}
 
 	b, readErr := io.ReadAll(resp.Body)
@@ -249,11 +256,8 @@ func (c *Client) doREST(ctx context.Context, method, path string, q url.Values, 
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		etag := resp.Header.Get("ETag")
-		if cacheable && etag != "" {
-			// Defensive copy: GitHub's HTTP body is owned by net/http's
-			// buffer pool. Holding the raw slice in our cache would let a
-			// later caller mutate or alias the same backing array.
-			c.storeCacheEntry(cacheKey, etag, append([]byte(nil), b...))
+		if cacheable {
+			c.storeCacheEntry(cacheKey, etag, b)
 		}
 		return RESTResponse{StatusCode: resp.StatusCode, ETag: etag, Body: b}, nil
 	}
@@ -386,23 +390,39 @@ func (c *Client) fetchPlainText(ctx context.Context, path string) ([]byte, error
 	return nil, classifyError(resp, body)
 }
 
-// storeCacheEntry records one (ETag, body) pair under cacheKey and evicts
-// the oldest entry once cacheMaxEntries is exceeded. FIFO is intentional:
-// the access pattern is "one PR per poll cycle"; an LRU would just add
-// bookkeeping without changing eviction order in practice.
+// An uncacheable replacement also invalidates the previous validator. Keep
+// only an exact-sized copy so the byte budget accounts for the whole buffer.
 func (c *Client) storeCacheEntry(cacheKey, etag string, body []byte) {
+	cacheable := etag != "" && len(body) <= cacheMaxBodyBytes
+	var saved []byte
+	if cacheable {
+		saved = make([]byte, len(body))
+		copy(saved, body)
+	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, exists := c.etagOut[cacheKey]; !exists {
-		c.cacheLRU = append(c.cacheLRU, cacheKey)
+	prev, exists := c.cache[cacheKey]
+	c.cacheBytes -= len(prev.body)
+	if !cacheable {
+		if exists {
+			delete(c.cache, cacheKey)
+			i := slices.Index(c.cacheOrder, cacheKey)
+			c.cacheOrder = slices.Delete(c.cacheOrder, i, i+1)
+		}
+		return
 	}
-	c.etagOut[cacheKey] = etag
-	c.bodyOut[cacheKey] = body
-	for len(c.cacheLRU) > cacheMaxEntries {
-		evict := c.cacheLRU[0]
-		c.cacheLRU = c.cacheLRU[1:]
-		delete(c.etagOut, evict)
-		delete(c.bodyOut, evict)
+	if !exists {
+		c.cacheOrder = append(c.cacheOrder, cacheKey)
+	}
+	c.cache[cacheKey] = cachedResponse{etag: etag, body: saved}
+	c.cacheBytes += len(saved)
+	for len(c.cache) > cacheMaxEntries || c.cacheBytes > cacheMaxBytes {
+		evict := c.cacheOrder[0]
+		c.cacheOrder[0] = ""
+		c.cacheOrder = c.cacheOrder[1:]
+		c.cacheBytes -= len(c.cache[evict].body)
+		delete(c.cache, evict)
 	}
 }
 
