@@ -106,7 +106,7 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 	if err != nil {
 		return nil, err
 	}
-	p, err := flow.PinnedImplementation(raw, o.Snapshot, o.WorkflowRef, false, false)
+	p, err := h.inspectionPlans.LoadPinned(raw, o.Snapshot, o.WorkflowRef)
 	a := &Implementation{opening: o.Brief, Versions: h.Versions, AssignmentRequest: o.RequestID, Coordinator: h.Coordinator, Run: Run{Root: domain.SessionID(o.Root), ID: o.RunID}, Plan: p, Sessions: h.Sessions, Auto: h.Auto, Review: h.Review, Lifecycle: h.Lifecycle, Merge: h.Merge}
 	problem := ""
 	automatic := true
@@ -335,7 +335,7 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 		if err != nil || !found || rec.ExecutionBlocked() || rec.IsTerminated || rec.Mode != domain.SessionModeChat || rec.Activity.State != domain.ActivityIdle || rec.HibernatedAt != nil || rec.ProvisionState.IsProvisioning() || rec.ProvisionState == domain.SessionProvisionFailed {
 			return err
 		}
-		task, found, err := h.Store.GetTaskWorkflow(ctx, id)
+		task, found, err := h.Store.WorkflowHostTask(ctx, id, false)
 		if err != nil || !found || task.WorkflowRun != o.RunID || task.Operation != nil || task.CompletedAt != nil || task.Lifecycle != domain.TaskOpen {
 			return err
 		}
@@ -359,7 +359,7 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 		}
 	}
 	a.parkLead = o.RequestID == "" && openingAwaitsResume(rec)
-	task, found, err := h.Store.GetTaskWorkflow(ctx, id)
+	task, found, err := h.Store.WorkflowHostTask(ctx, id, a.Plan.Planning())
 	if err != nil || !found || task.WorkflowRun != o.RunID {
 		return err
 	}

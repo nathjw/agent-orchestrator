@@ -253,17 +253,39 @@ func (s *Store) PriorWorkflowReceipt(ctx context.Context, root domain.SessionID)
 	return id, err
 }
 
+// WorkflowHostTask returns the lifecycle and run identity used by the
+// workflow host. Planning needs output readiness and an in-flight task
+// operation needs the full snapshot. Keep those on the detailed read path.
+func (s *Store) WorkflowHostTask(ctx context.Context, id domain.SessionID, planning bool) (domain.TaskWorkflow, bool, error) {
+	if planning {
+		return s.GetTaskWorkflow(ctx, id)
+	}
+	row, err := s.preparedReads.WorkflowHostTask(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.TaskWorkflow{}, false, nil
+	}
+	if err != nil {
+		return domain.TaskWorkflow{}, false, err
+	}
+	if row.Operating {
+		return s.GetTaskWorkflow(ctx, id)
+	}
+	task := taskWorkflowFromRow(row.TaskWorkflow)
+	task.WorkflowRun = row.RunID
+	return task, true, nil
+}
+
 func (s *Store) LiveWorkflows(ctx context.Context) ([]gen.WorkflowOwner, error) {
-	return s.qr.LiveWorkflows(ctx)
+	return s.preparedReads.LiveWorkflows(ctx)
 }
 func (s *Store) WorkflowOwner(ctx context.Context, id domain.SessionID) (gen.WorkflowOwner, error) {
 	return s.qr.WorkflowOwner(ctx, id)
 }
 func (s *Store) WorkflowRun(ctx context.Context, id string) (gen.WorkflowRun, error) {
-	return s.qr.GetWorkflowRun(ctx, id)
+	return s.preparedReads.GetWorkflowRun(ctx, id)
 }
 func (s *Store) WorkflowGraph(ctx context.Context, digest string) (string, error) {
-	return s.qr.WorkflowGraph(ctx, digest)
+	return s.preparedReads.WorkflowGraph(ctx, digest)
 }
 
 func (s *Store) workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow) error {

@@ -59,10 +59,19 @@ ORDER BY (s.id = i.orchestrator_id) DESC, s.created_at DESC, s.updated_at DESC, 
 LIMIT 1;
 
 -- name: FindWorkQueueItemForSession :one
-SELECT i.* FROM work_queue_items i JOIN sessions s ON s.id=sqlc.arg(session_id)
+-- Look up the indexed lead and launch request separately. The parent owns
+-- an agent's launch request, including the interval before the lead binds.
+SELECT i.* FROM sessions s
 LEFT JOIN sessions p ON p.id=s.task_parent_id
-WHERE i.lead_session_id=s.id OR i.lead_session_id=s.task_parent_id
-OR COALESCE(p.client_request_id,s.client_request_id)='work:queue-lead-'||i.id LIMIT 1;
+JOIN work_queue_items i ON i.rowid IN (
+    SELECT bound.rowid FROM work_queue_items bound
+    WHERE bound.lead_session_id<>'' AND bound.lead_session_id IN (s.id,s.task_parent_id)
+    UNION ALL
+    SELECT launching.rowid FROM work_queue_items launching
+    WHERE launching.id=substr(COALESCE(p.client_request_id,s.client_request_id),length('work:queue-lead-')+1)
+      AND COALESCE(p.client_request_id,s.client_request_id)='work:queue-lead-'||launching.id
+)
+WHERE s.id=sqlc.arg(session_id) LIMIT 1;
 
 -- name: ListInheritedQueueReviewers :many
 -- The launch request identifies the queue item even before its lead ID is saved.

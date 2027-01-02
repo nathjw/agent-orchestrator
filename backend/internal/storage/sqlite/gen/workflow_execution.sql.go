@@ -2111,6 +2111,45 @@ func (q *Queries) WorkflowHistory(ctx context.Context, runID string) ([]Workflow
 	return items, nil
 }
 
+const workflowHostTask = `-- name: WorkflowHostTask :one
+SELECT task_workflows.task_id, task_workflows.epoch, task_workflows.revision, task_workflows.completion_reason, task_workflows.completed_at, task_workflows.updated_at, task_workflows.delivery_after, task_workflows.review_auto_archive_on_merge, task_workflows.lifecycle, task_workflows.previous_lifecycle, o.run_id,
+    CAST(EXISTS(SELECT 1 FROM task_operations op
+        WHERE op.task_id=task_workflows.task_id
+          AND op.phase NOT IN ('succeeded','failed','cancelled')) AS BOOLEAN) AS operating
+FROM sessions s
+JOIN task_workflows ON task_workflows.task_id=COALESCE(s.task_parent_id,s.id)
+JOIN workflow_owners o ON o.root=task_workflows.task_id
+WHERE s.id=?1
+`
+
+type WorkflowHostTaskRow struct {
+	TaskWorkflow TaskWorkflow
+	RunID        string
+	Operating    bool
+}
+
+// Read the current owner and lifecycle together, without loading the
+// command journal, planning outputs or review history for status display.
+func (q *Queries) WorkflowHostTask(ctx context.Context, sessionID domain.SessionID) (WorkflowHostTaskRow, error) {
+	row := q.db.QueryRowContext(ctx, workflowHostTask, sessionID)
+	var i WorkflowHostTaskRow
+	err := row.Scan(
+		&i.TaskWorkflow.TaskID,
+		&i.TaskWorkflow.Epoch,
+		&i.TaskWorkflow.Revision,
+		&i.TaskWorkflow.CompletionReason,
+		&i.TaskWorkflow.CompletedAt,
+		&i.TaskWorkflow.UpdatedAt,
+		&i.TaskWorkflow.DeliveryAfter,
+		&i.TaskWorkflow.ReviewAutoArchiveOnMerge,
+		&i.TaskWorkflow.Lifecycle,
+		&i.TaskWorkflow.PreviousLifecycle,
+		&i.RunID,
+		&i.Operating,
+	)
+	return i, err
+}
+
 const workflowInputs = `-- name: WorkflowInputs :many
 SELECT path,sha FROM workflow_inputs WHERE root=? ORDER BY position
 `

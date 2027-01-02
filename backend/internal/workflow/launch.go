@@ -37,6 +37,16 @@ func PinnedImplementation(raw, digest, ref string, queued, merge bool) (Plan, er
 	if err != nil {
 		return Plan{}, err
 	}
+	return p.checkPinned(ref, queued, merge)
+}
+
+// LoadPinned shares only the immutable compiled graph. The caller still
+// reads the current bytes and checks the owner's contract on every poll.
+func (cache *InspectionPlans) LoadPinned(raw, digest, ref string) (Plan, error) {
+	return cache.Load(raw, digest).checkPinned(ref, false, false)
+}
+
+func (p Plan) checkPinned(ref string, queued, merge bool) (Plan, error) {
 	if p.snapshot.Root != ref || ref == "" {
 		return Plan{}, errors.New("workflow reference mismatch")
 	}
@@ -46,7 +56,7 @@ func PinnedImplementation(raw, digest, ref string, queued, merge bool) (Plan, er
 		}
 		return p, nil
 	}
-	if _, err = p.ImplementationRoute(); err != nil {
+	if _, err := p.ImplementationRoute(); err != nil {
 		return Plan{}, err
 	}
 	if queued {

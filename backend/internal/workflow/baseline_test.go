@@ -36,3 +36,36 @@ func TestPreAgentsQueuedImplementation(t *testing.T) {
 	x := start(t, p, brief(), true)
 	x.expect(x.send(), "task.lead")
 }
+
+func BenchmarkHostPlan(b *testing.B) {
+	launch, err := ResolveImplementation(domain.ImplementationWorkflow, "codex", "default", "default", "", false, false)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var plans InspectionPlans
+	for b.Loop() {
+		if _, err := plans.LoadPinned(launch.Graph, launch.Snapshot, domain.ImplementationWorkflow); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestHostPlanRechecksBytesAndReference(t *testing.T) {
+	launch, err := ResolveImplementation(domain.ImplementationWorkflow, "codex", "default", "default", "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plans InspectionPlans
+	if _, err := plans.LoadPinned(launch.Graph, launch.Snapshot, domain.ImplementationWorkflow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plans.LoadPinned(launch.Graph, launch.Snapshot, "wrong"); err == nil {
+		t.Fatal("wrong reference accepted")
+	}
+	if _, err := plans.LoadPinned("{}", launch.Snapshot, domain.ImplementationWorkflow); err == nil {
+		t.Fatal("changed graph accepted")
+	}
+	if _, err := plans.LoadPinned(launch.Graph, "different", domain.ImplementationWorkflow); err == nil {
+		t.Fatal("changed approval accepted")
+	}
+}

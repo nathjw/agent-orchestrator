@@ -144,6 +144,6 @@ func (s *Store) SetTaskAutoMerge(ctx context.Context, id domain.SessionID, enabl
 
 // ListTaskAutoMergeWork returns coordination work relevant to the task's merge barriers.
 func (s *Store) ListTaskAutoMergeWork(ctx context.Context, id domain.SessionID) ([]domain.CoordinationWork, error) {
-	rows, err := s.qr.ListTaskAutoMergeWork(ctx, id)
+	rows, err := s.preparedReads.ListTaskAutoMergeWork(ctx, id)
 	return coordinationRows(rows), err
 }
